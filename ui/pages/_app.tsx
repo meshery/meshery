@@ -80,7 +80,7 @@ import { useThemePreference } from '@/theme/hooks';
 import { CssBaseline, NoSsr, SistentThemeProvider } from '@/theme';
 import { ErrorBoundary } from '@sistent/sistent';
 import { LoadSessionGuard } from '@/rtk-query/ability';
-import { useGetLoggedInUserQuery } from '@/rtk-query/user';
+import { useGetLoggedInUserQuery, useGetSelectedOrganization } from '@/rtk-query/user';
 import CustomErrorFallback from '@/components/shared/ErrorBoundary/ErrorBoundary';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import {
@@ -149,33 +149,35 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   });
 
   // ── PermissionProvider: CASL adapter ──────────────────────
-  // Sistent permission checks are delegated to the existing CASL `ability` instance here.
-  // If CASL is replaced later, only this adapter should need to change.
+  // This is the ONLY place CASL is referenced for UI component permissions.
+  // To drop CASL later, change this one function — zero Sistent changes needed.
   const userHasPermission = useCallback(
     (key) => ability.can(key.id, _.lowerCase(key.function)),
     // `ability` is a module-level singleton; the reference never changes.
     // Re-creating this callback is intentionally avoided.
-
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
   const { data: loggedInUser } = useGetLoggedInUserQuery({});
+  const { selectedOrganization } = useGetSelectedOrganization();
 
   const permissionUserContext = useMemo(() => {
     const firstName = loggedInUser?.firstName || loggedInUser?.first_name || '';
     const lastName = loggedInUser?.lastName || loggedInUser?.last_name || '';
-    const userName = `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
+    const userName =
+      `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
 
     // Show the provider/registration org (e.g. "Meshery Cloud", "Exoscale")
     // identity regardless of which org they've switched to.
-    const orgName = providerCapabilities?.providerName || '';
+    const orgName = providerCapabilities?.providerName || selectedOrganization?.name || '';
 
     return {
       userName,
       orgName,
       roleNames: loggedInUser?.roleNames || [],
     };
-  }, [loggedInUser, providerCapabilities?.providerName]);
+  }, [loggedInUser, providerCapabilities?.providerName, selectedOrganization]);
 
   // Holds the live controller-status SSE subscription ({ dispose }) so
   // initSubscriptions can tear down the previous stream and the bootstrap
