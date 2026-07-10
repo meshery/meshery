@@ -9,6 +9,7 @@ import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { getPodRestarts } from './pod-restarts';
 import { FormatId } from '@/components/data-formatter';
+import SessionActionsCell from '@/components/sessions/SessionActionsCell';
 
 export const buildPodColumns = ({
   switchView,
@@ -197,6 +198,25 @@ export const buildPodColumns = ({
         },
       },
     },
+    {
+      name: 'sessions',
+      label: 'Actions',
+      options: {
+        sort: false,
+        filter: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(_value, tableMeta) {
+          return (
+            <SessionActionsCell
+              resource={meshSyncResources[tableMeta.rowIndex]}
+              k8sConfig={k8sConfig}
+            />
+          );
+        },
+      },
+    },
   ];
   const specColumnIndex = columns.findIndex((column) => column.name === 'spec.attribute');
 
@@ -215,6 +235,7 @@ export const buildPodColumns = ({
       ['metadata.creationTimestamp', 'l'],
       ['status.attribute', 'm'],
       ['spec.attribute', 'm'],
+      ['sessions', 'xs'],
     ],
     columns,
   };

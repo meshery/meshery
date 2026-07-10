@@ -7,6 +7,8 @@ import {
   OperatorDataFormatter,
   Paper,
   styled,
+  Tab,
+  Tabs,
   Typography,
   useHasPermission,
   useResourceCleanData,
@@ -24,6 +26,8 @@ import { useRouter } from 'next/router';
 import GetKubernetesNodeIcon from './utils';
 import { CONNECTION_STATES, CoreConnectionKinds } from '@/utils/Enum';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
+import SessionPanel from '@/components/sessions/SessionPanel';
+import type { SessionKind } from 'lib/sessions/protocol';
 
 const Container = styled('div')({
   margin: '1rem auto',
@@ -60,6 +64,12 @@ const TitleContent = styled('div')({
   alignItems: 'center',
 });
 
+/** Fixed-height host for a session pane, so xterm's fit addon has something to measure. */
+const SessionPane = styled('div')({
+  height: '32rem',
+  flexDirection: 'column',
+});
+
 type DashboardViewProps = {
   setView: (view: string) => void;
   resource?: Record<string, any> | null;
@@ -72,6 +82,11 @@ type DashboardTitleProps = {
   kind?: string;
   model?: string;
 };
+
+/** Resource kinds that host interactive sessions, as MeshSync spells them. */
+const SESSION_KINDS: Record<string, string> = { Pod: 'pod' };
+
+type DetailTab = 'details' | SessionKind;
 
 const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
   const ping = useKubernetesHook();
@@ -154,6 +169,16 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
     },
   );
 
+  const [tab, setTab] = useState<DetailTab>('details');
+  // A tab's panel stays mounted once visited, so switching back to Details does
+  // not kill a live shell or restart a log stream.
+  const [visited, setVisited] = useState<Set<DetailTab>>(() => new Set(['details']));
+
+  const selectTab = (next: DetailTab) => {
+    setTab(next);
+    setVisited((current) => (current.has(next) ? current : new Set(current).add(next)));
+  };
+
   if (!resource) return null;
 
   const context = getK8sContextFromClusterId(resource.cluster_id, k8sConfig);
@@ -162,6 +187,20 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
     : undefined;
   const connectionStatus = connection?.status || CONNECTION_STATES.DISCONNECTED;
   const iconSrc = normalizeStaticImagePath(resource.component_metadata?.styles?.svgColor);
+
+  // Session tabs appear only for resource kinds that can host one. Whether this
+  // particular resource currently admits a terminal is resolved server-side by
+  // SessionPanel, against live state rather than this cached MeshSync row.
+  const connectionId = context?.connectionId;
+  const sessionResource = SESSION_KINDS[resource.kind];
+  const sessionTarget =
+    sessionResource && resource.metadata?.name
+      ? {
+          resource: sessionResource,
+          namespace: resource.metadata.namespace,
+          name: resource.metadata.name,
+        }
+      : null;
 
   return (
     <Container>
@@ -201,13 +240,47 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
               iconSrc={'/static/img/integrations/kubernetes.svg'}
             />
           </Header>
-          <ErrorBoundary>
-            <OperatorDataFormatter
-              data={cleanData}
-              FormatStructuredData={ResourceDetailFormatData}
-              ReactJsonFormatter={JSONViewFormatter}
-            />
-          </ErrorBoundary>
+          {sessionTarget && connectionId ? (
+            <Tabs
+              value={tab}
+              onChange={(_, next: DetailTab) => selectTab(next)}
+              sx={{ borderBottom: 1, borderColor: 'divider', marginBottom: '0.5rem' }}
+            >
+              <Tab value="details" label="Details" sx={{ textTransform: 'none' }} />
+              <Tab value="logs" label="Logs" sx={{ textTransform: 'none' }} />
+              <Tab value="terminal" label="Terminal" sx={{ textTransform: 'none' }} />
+            </Tabs>
+          ) : null}
+
+          <Box hidden={tab !== 'details'}>
+            <ErrorBoundary>
+              <OperatorDataFormatter
+                data={cleanData}
+                FormatStructuredData={ResourceDetailFormatData}
+                ReactJsonFormatter={JSONViewFormatter}
+              />
+            </ErrorBoundary>
+          </Box>
+
+          {sessionTarget && connectionId
+            ? (['logs', 'terminal'] as SessionKind[]).map((kind) =>
+                visited.has(kind) ? (
+                  <SessionPane
+                    key={kind}
+                    // Hidden, not unmounted: see `visited` above.
+                    style={{ display: tab === kind ? 'flex' : 'none' }}
+                  >
+                    <ErrorBoundary>
+                      <SessionPanel
+                        connectionId={connectionId}
+                        target={sessionTarget}
+                        kind={kind}
+                      />
+                    </ErrorBoundary>
+                  </SessionPane>
+                ) : null,
+              )
+            : null}
         </Box>
       </Paper>
     </Container>
