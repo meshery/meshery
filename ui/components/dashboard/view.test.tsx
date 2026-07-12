@@ -36,6 +36,10 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
   };
 });
 
+vi.mock('@/components/sessions/SessionActionsCell', () => ({
+  default: () => <div data-testid="session-actions" />,
+}));
+
 vi.mock('@/constants/common', () => ({
   FALLBACK_MESHERY_IMAGE_PATH: '/fallback.svg',
   KUBERNETES: 'kubernetes',
