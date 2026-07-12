@@ -36,8 +36,8 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
   };
 });
 
-vi.mock('@/components/sessions/SessionActionsCell', () => ({
-  default: () => <div data-testid="session-actions" />,
+vi.mock('@/components/console/ConsoleActionsCell', () => ({
+  default: () => <div data-testid="console-actions" />,
 }));
 
 vi.mock('@/constants/common', () => ({

@@ -9,7 +9,7 @@ import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { getPodRestarts } from './pod-restarts';
 import { FormatId } from '@/components/data-formatter';
-import SessionActionsCell from '@/components/sessions/SessionActionsCell';
+import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
 export const buildPodColumns = ({
   switchView,
@@ -199,7 +199,7 @@ export const buildPodColumns = ({
       },
     },
     {
-      name: 'sessions',
+      name: 'console',
       label: 'Actions',
       options: {
         sort: false,
@@ -209,7 +209,7 @@ export const buildPodColumns = ({
         },
         customBodyRender: function CustomBody(_value, tableMeta) {
           return (
-            <SessionActionsCell
+            <ConsoleActionsCell
               resource={meshSyncResources[tableMeta.rowIndex]}
               k8sConfig={k8sConfig}
             />
@@ -235,7 +235,7 @@ export const buildPodColumns = ({
       ['metadata.creationTimestamp', 'l'],
       ['status.attribute', 'm'],
       ['spec.attribute', 'm'],
-      ['sessions', 'xs'],
+      ['console', 'xs'],
     ],
     columns,
   };
