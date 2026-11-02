@@ -1705,16 +1705,18 @@ func assertFileDescriptorClosed(t *testing.T, path string) {
 	// On Linux, verify that no open file descriptor in /proc/self/fd points to the path.
 	if runtime.GOOS == "linux" {
 		fds, err := os.ReadDir("/proc/self/fd")
-		if err == nil {
-			absPath, err := filepath.Abs(path)
-			if err != nil {
-				absPath = path
-			}
-			for _, fd := range fds {
-				target, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
-				if err == nil && target == absPath {
-					t.Fatalf("expected file descriptor for %s to be closed, but found open fd /proc/self/fd/%s", path, fd.Name())
-				}
+		if err != nil {
+			t.Fatalf("cannot inspect /proc/self/fd: %v", err)
+		}
+		targetInfo, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("cannot stat path %s: %v", path, err)
+		}
+		for _, fd := range fds {
+			fdPath := filepath.Join("/proc/self/fd", fd.Name())
+			fdInfo, err := os.Stat(fdPath)
+			if err == nil && os.SameFile(targetInfo, fdInfo) {
+				t.Fatalf("expected file descriptor for %s to be closed, but found open fd /proc/self/fd/%s", path, fd.Name())
 			}
 		}
 	}
