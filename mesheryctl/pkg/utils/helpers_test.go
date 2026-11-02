@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -431,6 +432,12 @@ func TestCreateConfigFile(t *testing.T) {
 	if err != nil {
 		t.Errorf("CreateConfigFile error = %v", err)
 	}
+
+	if _, err := os.Stat(DefaultConfigPath); os.IsNotExist(err) {
+		t.Errorf("expected config file to exist at %s", DefaultConfigPath)
+	}
+
+	assertFileDescriptorClosed(t, DefaultConfigPath)
 }
 
 func TestValidateURL(t *testing.T) {
@@ -1691,4 +1698,29 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
+}
+
+func assertFileDescriptorClosed(t *testing.T, path string) {
+	t.Helper()
+	// On Linux, verify that no open file descriptor in /proc/self/fd points to the path.
+	if runtime.GOOS == "linux" {
+		fds, err := os.ReadDir("/proc/self/fd")
+		if err == nil {
+			absPath, err := filepath.Abs(path)
+			if err != nil {
+				absPath = path
+			}
+			for _, fd := range fds {
+				target, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
+				if err == nil && target == absPath {
+					t.Fatalf("expected file descriptor for %s to be closed, but found open fd /proc/self/fd/%s", path, fd.Name())
+				}
+			}
+		}
+	}
+	// On Windows, removing an open file fails with sharing violation / permission denied,
+	// verifying descriptor closure.
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("expected file descriptor to be closed so file can be removed, got error: %v", err)
+	}
 }
