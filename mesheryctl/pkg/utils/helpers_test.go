@@ -1664,6 +1664,9 @@ func TestUploadFileWithParams(t *testing.T) {
 	if !strings.HasPrefix(req.Header.Get("Content-Type"), "multipart/form-data") {
 		t.Errorf("expected multipart/form-data content type, got %s", req.Header.Get("Content-Type"))
 	}
+	if err := os.Remove(sampleFile); err != nil {
+		t.Errorf("expected file descriptor to be closed so file can be removed, got error: %v", err)
+	}
 
 	nonExistent := filepath.Join(tmpDir, "does-not-exist.txt")
 	_, err = UploadFileWithParams("http://localhost:9081/api/upload", params, "file", nonExistent)
