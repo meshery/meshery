@@ -794,6 +794,11 @@ func resetVariables() {
 	certPath = ""
 	pageSize = 25
 	pageNumber = 1
+	requestHeaderFlags = nil
+	requestCookieFlags = nil
+	requestHeaders = ""
+	requestCookies = ""
+	contentType = ""
 }
 
 func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
