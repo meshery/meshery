@@ -435,6 +435,13 @@ func run() int {
 		lProv.SeedContent(log)
 	})
 
+	if guestSigner != nil {
+		if err := checkGuestModeProviders(provs); err != nil {
+			log.Error(err)
+			os.Exit(1)
+		}
+	}
+
 	// Remaining providers are registered. Build the tracker now and kick off
 	// the boot-time availability probe + post-probe SyncPreferences
 	// activation in a background goroutine, so a slow remote cannot

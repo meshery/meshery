@@ -21,6 +21,7 @@ const (
 	ErrInitializingKeysRegistrationCode           = "meshery-server-1013"
 	ErrStartingMetricsServerCode                  = "meshery-server-1530"
 	ErrInvalidGuestModeConfigCode                 = "meshery-server-1526"
+	ErrGuestModeWithLocalProviderCode             = "meshery-server-1529"
 )
 
 func ErrStartingMetricsServer(err error) error {
@@ -87,5 +88,16 @@ func ErrInvalidGuestModeConfig(err error) error {
 		[]string{err.Error()},
 		[]string{"GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes"},
 		[]string{"Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"},
+	)
+}
+
+func ErrGuestModeWithLocalProvider() error {
+	return errors.New(
+		ErrGuestModeWithLocalProviderCode,
+		errors.Fatal,
+		[]string{"Guest mode cannot run with the Local provider"},
+		[]string{"GUEST_MODE is on and the Local provider is registered"},
+		[]string{"The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in"},
+		[]string{"Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"},
 	)
 }
