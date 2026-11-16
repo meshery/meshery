@@ -5,6 +5,7 @@ import (
 
 	"time"
 
+	"github.com/meshery/meshery/server/internal/guest"
 	"github.com/meshery/meshkit/utils/events"
 )
 
@@ -287,7 +288,10 @@ type HandlerConfig struct {
 	// GraphQLHandler           http.Handler
 	// GraphQLPlaygroundHandler http.Handler
 	PlaygroundBuild bool
-	Providers       map[string]Provider
+	// GuestSigner issues and verifies guest cookies. It is nil unless GUEST_MODE
+	// is on, and a nil signer means guest mode adds nothing to any request.
+	GuestSigner *guest.Signer
+	Providers   map[string]Provider
 	// ProviderTracker is the authoritative availability state for
 	// Providers. /api/providers reads its snapshot and
 	// /api/providers/stream subscribes to its updates so the provider

@@ -19,6 +19,7 @@ const (
 	ErrClosingDatabaseInstanceCode                = "meshery-server-1011"
 	ErrInitializingRegistryManagerCode            = "meshery-server-1012"
 	ErrInitializingKeysRegistrationCode           = "meshery-server-1013"
+	ErrInvalidGuestModeConfigCode                 = "meshery-server-1504"
 )
 
 func ErrInitializingRegistryManager(err error) error {
@@ -71,4 +72,15 @@ func ErrClosingDatabaseInstance(err error) error {
 
 func ErrInitializingKeysRegistration(err error) error {
 	return errors.New(ErrInitializingKeysRegistrationCode, errors.Fatal, []string{"could not initialize keys registry manager"}, []string{err.Error()}, []string{"could not migrate tables into the database"}, []string{"make sure the database instance passed is not nil"})
+}
+
+func ErrInvalidGuestModeConfig(err error) error {
+	return errors.New(
+		ErrInvalidGuestModeConfigCode,
+		errors.Fatal,
+		[]string{"Guest mode is configured incorrectly"},
+		[]string{err.Error()},
+		[]string{"GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes"},
+		[]string{"Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"},
+	)
 }
