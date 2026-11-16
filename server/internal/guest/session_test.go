@@ -111,16 +111,24 @@ func TestIssueGivesDistinctSessions(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	s := newTestSigner(t, testKey, time.Hour, &now)
 
-	seen := make(map[string]bool)
+	seenIDs, seenValues := make(map[ID]bool), make(map[string]bool)
 	for range 100 {
 		session, value, err := s.Issue()
 		if err != nil {
 			t.Fatalf("Issue: %v", err)
 		}
-		if seen[session.ID] || seen[value] {
-			t.Fatalf("duplicate session %q", session.ID)
+		if seenIDs[session.ID] || seenValues[value] {
+			t.Fatalf("duplicate session %x", session.ID)
 		}
-		seen[session.ID], seen[value] = true, true
+		seenIDs[session.ID], seenValues[value] = true, true
+
+		// A valid version 4 UUID, so it is usable wherever the server expects one.
+		if v := session.ID[6] >> 4; v != 4 {
+			t.Fatalf("UUID version = %d, want 4", v)
+		}
+		if variant := session.ID[8] >> 6; variant != 0b10 {
+			t.Fatalf("UUID variant bits = %02b, want 10", variant)
+		}
 	}
 }
 
