@@ -16,11 +16,54 @@ import (
 // the gate answers it itself instead of asking a provider.
 const guestUserRoute = "/api/user"
 
-// guestRules is every request a guest may make: a method and the route template
-// the router registers it under. Anything not listed is refused. Add a rule only
-// for a request that is safe without an account.
-var guestRules = []guest.Rule{
-	{Method: http.MethodGet, Template: guestUserRoute},
+var (
+	readOnly = []string{http.MethodGet}
+	readHead = []string{http.MethodGet, http.MethodHead}
+)
+
+// GuestRules returns every request a guest may make: a method and the route
+// template the router registers it under. Anything not listed is refused.
+//
+// The list has two parts. The first answers who the guest is. The second is what
+// a visitor with no account has to reach to load the app and sign in, so turning
+// guest mode on does not break signing in: the provider chooser, the sign-in
+// round trip, the static files, and the health probes (which carry no cookie, so
+// refusing them would get the pod restarted). Every rule is read-only. A route
+// that needs an account, or changes anything, does not belong here.
+//
+// The route-walk test in package router holds the same list as a literal, so
+// changing it is a visible change to what a guest can reach.
+func GuestRules() []guest.Rule {
+	var rules []guest.Rule
+	add := func(methods []string, templates ...string) {
+		for _, template := range templates {
+			for _, method := range methods {
+				rules = append(rules, guest.Rule{Method: method, Template: template})
+			}
+		}
+	}
+
+	// Who am I. Answered by the gate itself.
+	add(readOnly, guestUserRoute)
+
+	// Choosing a provider and signing in. /api/user/token is where the provider
+	// sends the browser back with its token, and /auth/redirect stores it.
+	add(readOnly,
+		"/api/provider", "/api/providers", "/api/providers/stream",
+		"/provider", "/provider/_next", "/provider/favicon.ico",
+		"/auth/login", "/auth/redirect", "/user/login", "/api/user/token",
+		"/error",
+	)
+
+	// The app shell and its static files. "/" is still behind the provider
+	// authentication, which sends a visitor with no token to the provider chooser.
+	add(readOnly, "/favicon.ico")
+	add(readHead, "/", "/_next", "/ui/public/static/img/meshmodels")
+
+	// Kubernetes health probes.
+	add(readOnly, "/healthz/live", "/healthz/ready")
+
+	return rules
 }
 
 // GuestMiddleware returns the guest gate for the router to install, or nil when
@@ -30,9 +73,9 @@ func (h *Handler) GuestMiddleware() func(http.Handler) http.Handler {
 	if h.config == nil || h.config.GuestSigner == nil {
 		return nil
 	}
-	allow, err := guest.NewAllowlist(guestRules...)
+	allow, err := guest.NewAllowlist(GuestRules()...)
 	if err != nil {
-		// guestRules is fixed in this file, so an error here is a typo in it, and
+		// GuestRules is fixed in this file, so an error here is a typo in it, and
 		// the tests build the gate and fail on it before it can ship.
 		panic(err)
 	}
