@@ -248,6 +248,8 @@ const (
 	ErrInvalidClientEventCode    = "meshery-server-1489"
 	ErrNilProviderCode           = "meshery-server-1492"
 	ErrRequestTooLargeCode       = "meshery-server-1494"
+	ErrGuestNotAllowedCode       = "meshery-server-1505"
+	ErrGuestSessionCode          = "meshery-server-1506"
 )
 
 var (
@@ -1326,5 +1328,27 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+func ErrGuestNotAllowed() error {
+	return errors.New(
+		ErrGuestNotAllowedCode,
+		errors.Alert,
+		[]string{"This action needs you to sign in"},
+		[]string{"Guest mode only permits a fixed set of requests, and this one is not among them"},
+		[]string{"The request was made without signing in"},
+		[]string{"Sign in to use this feature"},
+	)
+}
+
+func ErrGuestSession(err error) error {
+	return errors.New(
+		ErrGuestSessionCode,
+		errors.Alert,
+		[]string{"Could not start a guest session"},
+		[]string{err.Error()},
+		[]string{"The server could not read from the system's secure random source"},
+		[]string{"Retry the request; if it keeps failing, check the host's entropy source"},
 	)
 }
