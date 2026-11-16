@@ -99,7 +99,7 @@ func TestGuestMiddlewareIsNilWhenGuestModeIsOff(t *testing.T) {
 }
 
 // Building the gate through the Handler runs the real rule list, so a typo in
-// guestRules fails here and not at a user's first request.
+// GuestRules fails here and not at a user's first request.
 func TestGuestMiddlewareBuildsFromTheRealRules(t *testing.T) {
 	signer, err := guest.NewSigner(guestTestKey, time.Hour)
 	if err != nil {
@@ -351,7 +351,7 @@ func TestGuestUser(t *testing.T) {
 
 func BenchmarkGuestGate(b *testing.B) {
 	signer, _ := guest.NewSigner(guestTestKey, time.Hour)
-	allow, _ := guest.NewAllowlist(guestRules...)
+	allow, _ := guest.NewAllowlist(GuestRules()...)
 	log, _ := logger.New("guest_bench", logger.Options{})
 	gate := newGuestGate(signer, allow, log)
 
