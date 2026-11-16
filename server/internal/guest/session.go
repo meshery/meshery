@@ -38,10 +38,15 @@ var ErrKeyTooShort = errors.New("guest: signing key is shorter than 32 bytes")
 // value and a decoded value cannot hide altered trailing bits.
 var encoding = base64.RawURLEncoding.Strict()
 
+// ID identifies a guest. It is a random version 4 UUID in its 16 byte form, so
+// it converts directly to the UUID type the rest of the server uses for users
+// (uuid.UUID(id)) and costs nothing to compare or copy.
+type ID [idLen]byte
+
 // Session is a verified guest session.
 type Session struct {
 	// ID identifies the guest. It is random, and meaningful only on this server.
-	ID string
+	ID ID
 	// Expires is the instant the session stops being valid.
 	Expires time.Time
 }
@@ -87,12 +92,14 @@ func (s *Signer) Issue() (Session, string, error) {
 	if _, err := rand.Read(buf[:idLen]); err != nil {
 		return Session{}, "", err
 	}
+	buf[6] = buf[6]&0x0f | 0x40 // version 4
+	buf[8] = buf[8]&0x3f | 0x80 // RFC 4122 variant
 
 	expires := s.now().Add(s.ttl).Truncate(time.Second)
 	binary.BigEndian.PutUint64(buf[idLen:payloadLen], uint64(expires.Unix()))
 	copy(buf[payloadLen:], s.tag(buf[:payloadLen]))
 
-	return Session{ID: encoding.EncodeToString(buf[:idLen]), Expires: expires}, encoding.EncodeToString(buf[:]), nil
+	return Session{ID: ID(buf[:idLen]), Expires: expires}, encoding.EncodeToString(buf[:]), nil
 }
 
 // Verify checks a cookie value and returns the session it carries. It reports
@@ -115,7 +122,7 @@ func (s *Signer) Verify(value string) (Session, bool) {
 		return Session{}, false
 	}
 
-	return Session{ID: encoding.EncodeToString(buf[:idLen]), Expires: expires}, true
+	return Session{ID: ID(buf[:idLen]), Expires: expires}, true
 }
 
 // tag is the HMAC-SHA256 of the payload.
