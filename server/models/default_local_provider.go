@@ -1912,7 +1912,7 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	conn.ID = id
 	// A partial payload (e.g. the UI's connect action sending only {status}, or an
 	// FSM status transition sending only {kind, metadata, status}) must not
-	// clobber the columns it omits — UpdateConnection writes every column.
+	// clobber the columns it omits - UpdateConnection writes every column.
 	// Backfill omitted fields and immutable row metadata from the persisted row.
 	existing, gerr := l.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if gerr != nil {
@@ -1934,17 +1934,22 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 		owner = existing.Owner
 	}
 	connection := connections.Connection{
-		ID:             id,
-		Name:           conn.Name,
-		ConnectionType: conn.Type,
-		SubType:        conn.SubType,
-		Kind:           conn.Kind,
-		Metadata:       conn.MetaData,
-		Status:         conn.Status,
-		Owner:          owner,
-		CreatedAt:      createdAt,
-		UpdatedAt:      time.Now(),
-		CredentialID:   conn.CredentialID,
+		ID:               id,
+		Name:             conn.Name,
+		Description:      conn.Description,
+		Url:              conn.Url,
+		ConnectionType:   conn.Type,
+		SubType:          conn.SubType,
+		Kind:             conn.Kind,
+		ModelReference:   conn.ModelReference,
+		ConnectionSchema: conn.ConnectionSchema,
+		CredentialSchema: conn.CredentialSchema,
+		Metadata:         conn.MetaData,
+		Status:           conn.Status,
+		Owner:            owner,
+		CreatedAt:        createdAt,
+		UpdatedAt:        time.Now(),
+		CredentialID:     conn.CredentialID,
 	}
 	return l.UpdateConnection(nil, &connection)
 }
