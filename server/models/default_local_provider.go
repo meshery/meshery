@@ -1926,13 +1926,18 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	}
 	createdAt := time.Now()
 	var owner *core.Uuid
-	if existing != nil {
-		connections.MergePayloadOntoExisting(conn, existing)
-		if !existing.CreatedAt.IsZero() {
-			createdAt = existing.CreatedAt
-		}
-		owner = existing.Owner
+	// The lookup must succeed before the full-row write: a failure here means
+	// the backfill cannot read the stored attributes, and persisting the merged
+	// row anyway would write zero values over columns like description, url and
+	// the schema maps. A missing row is also not creatable through this path.
+	if existing == nil {
+		return nil, ErrResultNotFound(fmt.Errorf("connection %s not found", id))
 	}
+	connections.MergePayloadOntoExisting(conn, existing)
+	if !existing.CreatedAt.IsZero() {
+		createdAt = existing.CreatedAt
+	}
+	owner = existing.Owner
 	connection := connections.Connection{
 		ID:               id,
 		Name:             conn.Name,
