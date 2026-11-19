@@ -227,8 +227,8 @@ The documentation sidebar is generated automatically from the Hugo content tree 
 **How sidebar navigation works:**
 
 - A directory containing an `_index.md` file defines a section and appears as a parent entry in the sidebar.
-- Markdown pages and subdirectories within a section appear as child entries.
-- Nested directories with their own `_index.md` files create nested sections.
+- Markdown pages in a section appear as child entries. A subdirectory without its own `_index.md` does not create a separate section; its pages remain part of the enclosing section.
+- A nested directory containing `_index.md` can create a nested section when its parent is a branch bundle. Hugo does not treat subdirectories inside a leaf bundle (a directory containing `index.md`) as independently publishable sections.
 - The sidebar uses page front matter and Hugo's content hierarchy to determine labels, visibility, and ordering.
 
 **Relevant front matter fields:**
@@ -243,10 +243,11 @@ The documentation sidebar is generated automatically from the Hugo content tree 
 
 1. Create or move the Markdown page into the appropriate directory under `docs/content/en/`.
 2. Ensure the parent section contains an `_index.md` file.
-3. Set the page's front matter, including `title` and `weight` where appropriate.
-4. Use `toc_hide: true` only when the page should be excluded from the sidebar.
-5. Also check the front matter of all ancestor sections. If any ancestor section has `toc_hide: true`, the sidebar excludes that section and its descendants.
-6. Check the sidebar implementation in `docs/layouts/partials/sidebar-tree.html` and `docs/layouts/partials/sidebar.html` when investigating rendering or navigation issues.
+3. Before creating a nested section, check whether the parent directory is a leaf bundle containing `index.md`. If it is, do not place a nested `_index.md` inside it expecting a new section. Place the nested section outside the leaf bundle, or restructure the parent as a branch bundle with `_index.md` at its root.
+4. Set the page's front matter, including `title` and `weight` where appropriate.
+5. Use `toc_hide: true` only when the page should be excluded from the sidebar.
+6. Also check the front matter of all ancestor sections. If any ancestor section has `toc_hide: true`, the sidebar excludes that section and its descendants.
+7. Check the sidebar implementation in `docs/layouts/partials/sidebar-tree.html` and `docs/layouts/partials/sidebar.html` when investigating rendering or navigation issues.
 
 The `sidebar.html` partial renders the navigation tree by calling `sidebar-tree.html` directly, using `partialCached` or `partial` depending on the page count.
 
