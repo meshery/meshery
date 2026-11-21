@@ -52,6 +52,14 @@ mesheryctl filter delete [filter-name | ID]
 // Import a WASM filter from a local file or remote URI
 mesheryctl filter import [filepath | URI]
 `,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
+				return ErrInvalidFilterCommand(args[0], "")
+			}
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &filterFlagsProvided)
 	},
@@ -72,9 +80,6 @@ mesheryctl filter import [filepath | URI]
 		}
 		if len(args) == 0 {
 			return cmd.Help()
-		}
-		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
-			return ErrInvalidFilterCommand(args[0], "")
 		}
 		return nil
 	},
