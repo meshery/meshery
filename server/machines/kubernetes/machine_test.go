@@ -280,12 +280,21 @@ func TestWithSetupLock_WaitsForConnectionSetup(t *testing.T) {
 		close(started)
 
 		connected, err := machinectx.WithSetupLock(func(ctx models.K8sContext) error {
+			if machinectx.setupLock.TryLock() {
+				machinectx.setupLock.Unlock()
+				t.Errorf("setupLock should remain held during callback")
+			}
 			if ctx.ID != "ctx-1" {
 				t.Errorf("context ID = %q, want ctx-1", ctx.ID)
 			}
 			close(callbackDone)
 			return nil
 		})
+		if !machinectx.setupLock.TryLock() {
+			t.Error("setupLock should be released after callback")
+		} else {
+			machinectx.setupLock.Unlock()
+		}
 
 		result <- connected
 		errResult <- err
