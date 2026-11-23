@@ -47,6 +47,30 @@ func TestSanitizeOrderInput(t *testing.T) {
 			expected: "created_at asc",
 		},
 		{
+			name:     "acronym run stays intact when folding",
+			order:    "userID desc",
+			columns:  []string{"user_id"},
+			expected: "user_id desc",
+		},
+		{
+			name:     "performance profile lastRun folds to its aliased column",
+			order:    "lastRun desc",
+			columns:  []string{"updated_at", "created_at", "name", "last_run"},
+			expected: "last_run desc",
+		},
+		{
+			name:     "designs and filters sort by visibility ascending",
+			order:    "visibility asc",
+			columns:  []string{"created_at", "updated_at", "name", "visibility"},
+			expected: "visibility asc",
+		},
+		{
+			name:     "designs and filters sort by visibility descending",
+			order:    "visibility desc",
+			columns:  []string{"created_at", "updated_at", "name", "visibility"},
+			expected: "visibility desc",
+		},
+		{
 			name:     "column outside the whitelist is ignored",
 			order:    "password desc",
 			columns:  validColumns,
