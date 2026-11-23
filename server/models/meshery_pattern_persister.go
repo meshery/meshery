@@ -100,7 +100,7 @@ func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
 
 // GetMesheryPatterns returns a page of local designs matching the supplied filters.
 func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, page, pageSize uint64, updatedAfter string, visibility []string) ([]byte, error) {
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name", "visibility"})
 
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
