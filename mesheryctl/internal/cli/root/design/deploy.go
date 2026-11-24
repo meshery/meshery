@@ -61,24 +61,24 @@ var deployDesignCmd = &cobra.Command{
 // Deploy design by providing file path
 mesheryctl design deploy -f [filepath] -s [source type]
 
-// Deploy a saved design by name
-mesheryctl design deploy [design-name]
+mesheryctl design deploy -f ./pattern.yml -s manifest
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 
 		flagValidator := mesheryctlflags.GetFlagValidator()
-		designDeployValidSourceTypes, err := getDesignSourceTypes()
-		if err != nil {
-			return err
-		}
+		designDeployValidSourceTypes := GetDesignSourceTypes()
 
-		err = flagValidator.Validator.RegisterValidation("design-source-type", func(fl validator.FieldLevel) bool {
-			if sourceType, ok := fl.Field().Interface().(string); ok {
-				for _, validType := range designDeployValidSourceTypes {
-					if strings.EqualFold(sourceType, validType) {
-						return true
-					}
+		err := flagValidator.Validator.RegisterValidation("design-source-type", func(fl validator.FieldLevel) bool {
+			if st, ok := fl.Field().Interface().(string); ok {
+				if st == "" {
+					return true
+				}
+				canonical, err := ValidateAndNormalizeSourceType(st)
+				if err == nil {
+					// Normalize the flag value in-place during PreRunE so downstream execution receives the canonical schema type.
+					designDeployFlags.SourceType = string(canonical)
+					return true
 				}
 			}
 			return false
@@ -92,18 +92,8 @@ mesheryctl design deploy [design-name]
 		return flagValidator.Validate(&designDeployFlags)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
-		designDeployFlags.File = strings.TrimSpace(designDeployFlags.File)
-		hasFile := designDeployFlags.File != ""
-		hasDesignName := strings.TrimSpace(strings.Join(args, " ")) != ""
-
-		if len(args) > 0 && !hasDesignName {
-			return utils.ErrInvalidArgument(fmt.Errorf("design name cannot be empty"))
-		}
-		if !hasDesignName && !hasFile {
+		if designDeployFlags.File == "" && len(args) == 0 {
 			return ErrDeployDesign()
-		}
-		if len(args) > 0 && hasFile {
-			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a design name and the --file flag"))
 		}
 		return nil
 	},
@@ -117,43 +107,29 @@ mesheryctl design deploy [design-name]
 		// pattern name has been passed
 		if len(args) > 0 {
 			// Merge args to get pattern-name
-			patternName := strings.TrimSpace(strings.Join(args, " "))
+			patternName := strings.Join(args, " ")
 
+			queryParams := url.Values{}
+			queryParams.Set("populate", "pattern_file")
+			queryParams.Set("search", url.QueryEscape(patternName))
+			urlPath := fmt.Sprintf("%s?%s", patternURLPath, queryParams.Encode())
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
 
-			fetchPage := func(page uint) (*models.PatternsAPIResponse, error) {
-				queryParams := url.Values{}
-				queryParams.Set("populate", "pattern_file")
-				queryParams.Set("search", patternName)
-				if page > 0 {
-					queryParams.Set("page", strconv.FormatUint(uint64(page), 10))
-				}
-				urlPath := fmt.Sprintf("%s?%s", patternURLPath, queryParams.Encode())
-				return api.Fetch[models.PatternsAPIResponse](urlPath)
-			}
-
-			allPatterns, err := fetchAllPatternPages(fetchPage)
+			response, err := api.Fetch[models.PatternsAPIResponse](urlPath)
 			if err != nil {
 				return err
 			}
 
 			index := 0
-			matches := exactNameMatches(allPatterns, patternName)
-			if len(matches) == 0 {
+			if len(response.Patterns) == 0 {
 				return ErrDesignNotFound(patternName)
-			} else if len(matches) == 1 {
-				patternFile, err = patterns.GetPatternFormat(matches[0].PatternFile)
-				if err != nil {
-					return ErrParseDesignFile(err)
-				}
+			} else if len(response.Patterns) == 1 {
+				patternFile, _ = patterns.GetPatternFormat(response.Patterns[0].PatternFile)
 			} else {
 				// Multiple patterns with same name
-				index = multiplepatternsConfirmation(matches)
-				patternFile, err = patterns.GetPatternFormat(matches[index].PatternFile)
-				if err != nil {
-					return ErrParseDesignFile(err)
-				}
+				index = multiplepatternsConfirmation(response.Patterns)
+				patternFile, _ = patterns.GetPatternFormat(response.Patterns[index].PatternFile)
 			}
 		} else if designDeployFlags.SkipSave {
 			patternFile, err = readPatternFromFile(designDeployFlags.File)
@@ -171,17 +147,10 @@ mesheryctl design deploy [design-name]
 				return err
 			}
 
-			patternFile, err = patterns.GetPatternFormat(pattern.PatternFile)
-			if err != nil {
-				return ErrParseDesignFile(err)
-			}
+			patternFile, _ = patterns.GetPatternFormat(pattern.PatternFile)
 		}
 
-		patternFileByt, err := yaml.Marshal(patternFile)
-		if err != nil {
-			return utils.ErrMarshal(err)
-		}
-
+		patternFileByt, _ := yaml.Marshal(patternFile)
 		payload := models.MesheryPatternFileDeployPayload{
 			PatternFile: string(patternFileByt),
 		}
@@ -249,5 +218,5 @@ func multiplepatternsConfirmation(profiles []models.MesheryPattern) int {
 func init() {
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.File, "file", "f", "", "Path to design file")
 	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipSave, "skip-save", "", false, "Skip saving a design")
-	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file (ex. manifest / compose / helm)")
+	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file (ex. manifest / compose / helm / kustomize / design)")
 }
