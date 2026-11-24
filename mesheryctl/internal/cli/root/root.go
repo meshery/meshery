@@ -97,7 +97,7 @@ func Execute() error {
 	//log formatter for improved UX
 	// Removing printing command usage on error
 	RootCmd.SilenceUsage = true
-	err := RootCmd.Execute()
+	err := utils.ExecuteWithLoggedErrors(RootCmd)
 	logErrorCode(err)
 	return err
 }
