@@ -1,18 +1,17 @@
-export const URLValidator = (url) => {
-  if (typeof url !== 'string' || !url) {
-    return null;
+// The URL parser repairs input such as `http:/host`, `http:\\host` and embedded
+// spaces, so the scheme with both slashes and the absence of whitespace are
+// checked as typed before parsing.
+const HTTP_URL_PREFIX = /^https?:\/\//i;
+
+export const URLValidator = (url: unknown): boolean => {
+  if (typeof url !== 'string' || !HTTP_URL_PREFIX.test(url) || /\s/.test(url)) {
+    return false;
   }
 
-  const compulsoryProtocolValidUrlPattern = new RegExp(
-    '(^(http|https|nats|tcp):\\/\\/)' + // compulsory protocol
-      '((([a-z\\d]([a-z\\d-]*[a-z\\d])*)\\.{0,})+[a-z]{0,}|' + // domain name
-      'localhost|' +
-      '((\\d{1,3}.){3}\\d{1,3}))' + // OR ip (v4) address
-      '(\\:\\d+)?(/[-a-z\\d%_.~+]*)*' + // port and path
-      '(\\?[;&a-z\\d%_.~+=-]*)?' + // query string
-      '(\\#[-a-z\\d_]*)?$',
-    'i',
-  ); // fragment locator
-
-  return url.match(compulsoryProtocolValidUrlPattern);
+  try {
+    new URL(url);
+    return true;
+  } catch {
+    return false;
+  }
 };
