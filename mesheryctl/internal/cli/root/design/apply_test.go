@@ -313,4 +313,7 @@ func TestDesignDeployRequestErrorSurfacesServerDetail(t *testing.T) {
 	if desc := meshkiterrors.GetLDescription(err); desc != validationErrorDetail {
 		t.Errorf("expected the server's long description %q, got %q", validationErrorDetail, desc)
 	}
+	if remedy := meshkiterrors.GetRemedy(err); !strings.Contains(remedy, "Verify that the Kubernetes connection status is 'Connected'") {
+		t.Errorf("expected the server's suggested remediation in %q", remedy)
+	}
 }

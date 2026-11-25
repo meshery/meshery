@@ -203,45 +203,49 @@ func ErrEvaluateDesignResponse(err error) error {
 		[]string{"Ensure the design file is valid", "Check that the Meshery server is running and accessible", "Verify that the server has the required policies loaded"})
 }
 
-func ErrDesignValidationFailed(err error) error {
-	return errors.New(ErrDesignValidationFailedCode, errors.Alert,
+// ErrDesignValidationFailed reports a failed deploy request; serverRemedies are
+// the suggestedRemediation entries from the server's error body.
+func ErrDesignValidationFailed(err error, serverRemedies ...string) error {
+	// The literal slices keep the remediation visible to the error-docs generator.
+	e := errors.New(ErrDesignValidationFailedCode, errors.Alert,
 		[]string{"Meshery Server could not deploy the design"},
 		[]string{err.Error()},
 		[]string{"Meshery Server rejected the design during validation, or hit an internal error while deploying it"},
 		[]string{"Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation", "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"})
+	e.SuggestedRemediation = append(e.SuggestedRemediation, serverRemedies...)
+	return e
 }
 
 // mesheryServerError is the wire shape Meshery Server uses for non-2xx
 // responses written through WriteMeshkitError.
 type mesheryServerError struct {
-	Error           string   `json:"error"`
-	LongDescription []string `json:"longDescription"`
+	Error                string   `json:"error"`
+	SuggestedRemediation []string `json:"suggestedRemediation"`
+	LongDescription      []string `json:"longDescription"`
 }
 
-// serverErrorCause extracts the actionable detail from a server error body,
-// falling back to the short description and then to the body itself.
-//
-// It deliberately reads less than the client contract in
-// docs/content/en/project/contributing/error-contract.md: mesheryctl supplies
-// its own remediation, and a non-JSON body is passed through as the cause.
-func serverErrorCause(body string) string {
+// serverErrorCause extracts the actionable detail and the server's suggested
+// remediation from a server error body. A body that is not JSON is returned
+// as the cause, since a proxy in front of the server can answer a 500 with HTML.
+func serverErrorCause(body string) (string, []string) {
 	var resp mesheryServerError
 	if err := json.Unmarshal([]byte(body), &resp); err != nil {
-		return body
+		return body, nil
 	}
 
 	if detail := strings.TrimSpace(strings.Join(resp.LongDescription, "\n")); detail != "" {
-		return detail
+		return detail, resp.SuggestedRemediation
 	}
 	if short := strings.TrimSpace(resp.Error); short != "" {
-		return short
+		return short, resp.SuggestedRemediation
 	}
-	return body
+	return body, resp.SuggestedRemediation
 }
 
 func designDeployRequestError(err error, skipValidation bool) error {
 	if !skipValidation && errors.GetCode(err) == utils.ErrMesheryServerInternalErrorCode {
-		return ErrDesignValidationFailed(stderrors.New(serverErrorCause(errors.GetLDescription(err))))
+		cause, serverRemedies := serverErrorCause(errors.GetLDescription(err))
+		return ErrDesignValidationFailed(stderrors.New(cause), serverRemedies...)
 	}
 	return err
 }
