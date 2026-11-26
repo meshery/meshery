@@ -4,7 +4,7 @@
 {{- /* Nested system commands are keyed like "system-token" in the data file but live at system/token. Only the system- prefix is rewritten, so other hyphenated keys keep their own path. */ -}}
 {{- $command_dir := replaceRE "^system-" "system/" $command_name -}}
 
-<div class="mesheryctl-table-wrapper">
+<div class="mesheryctl-table-wrapper" tabindex="0" aria-label="Mesheryctl command reference table">
 <table class="mesheryctl-reference-table">
 <thead>
   <tr>
