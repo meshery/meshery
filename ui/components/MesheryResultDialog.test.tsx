@@ -77,4 +77,31 @@ describe('MesheryResultDialog', () => {
     expect(screen.getAllByText('Kubeproxy version:')).toHaveLength(1);
     expect(screen.getByText('v1.30.9')).toBeTruthy();
   });
+
+  it('renders without crashing when kubernetes.nodes or runner_results.DurationHistogram is missing', () => {
+    render(
+      <MesheryResultDialog
+        close={vi.fn()}
+        rowData={{
+          name: 'test-run',
+          runner_results: {
+            URL: 'http://example.com',
+            RequestedQPS: '10',
+            ActualQPS: 10,
+            NumThreads: 2,
+            SocketCount: 2,
+            RequestedDuration: '5s',
+            ActualDuration: 5000000000,
+            kubernetes: {
+              server_version: 'v1.30.0',
+            },
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Environment')).toBeInTheDocument();
+    expect(screen.getByText('v1.30.0')).toBeInTheDocument();
+    expect(screen.getByText('Load Profile')).toBeInTheDocument();
+  });
 });
