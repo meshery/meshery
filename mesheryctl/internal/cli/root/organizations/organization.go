@@ -10,6 +10,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type cmdOrganizationFlags struct {
+	Count bool `json:"count" validate:"boolean"`
+}
+
+var organizationFlags cmdOrganizationFlags
+
 var (
 	availableSubcommands = []*cobra.Command{listOrgCmd}
 	organizationsApiPath = "api/identity/orgs"
@@ -29,11 +35,7 @@ mesheryctl organization --count
 mesheryctl organization list
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
-		count, err := cmd.Flags().GetBool("count")
-		if err != nil {
-			return err
-		}
-		if utils.IsValidCountUsage(count, args) {
+		if utils.IsValidCountUsage(organizationFlags.Count, args) {
 			return nil
 		}
 		if len(args) == 0 {
@@ -42,7 +44,7 @@ mesheryctl organization list
 			}
 			return utils.ErrInvalidArgument(errors.New("please provide a subcommand with the command"))
 		}
-		err = utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid command. Use 'mesheryctl organization --help' to display usage guide", args[0]))
+		err := utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid command. Use 'mesheryctl organization --help' to display usage guide", args[0]))
 		return utils.LogCommandError(cmd, err)
 	},
 	RunE: func(_ *cobra.Command, _ []string) error {
@@ -56,7 +58,7 @@ mesheryctl organization list
 }
 
 func init() {
-	OrgCmd.Flags().BoolP("count", "", false, "total number of registered organizations")
+	OrgCmd.Flags().BoolVarP(&organizationFlags.Count, "count", "", false, "total number of registered organizations")
 	OrgCmd.AddCommand(availableSubcommands...)
 
 }

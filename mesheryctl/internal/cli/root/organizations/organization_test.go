@@ -149,7 +149,9 @@ func TestOrganizationCountArgs(t *testing.T) {
 				Args: OrgCmd.Args,
 				Run:  func(*cobra.Command, []string) {},
 			}
-			cmd.Flags().Bool("count", false, "")
+			previousCount := organizationFlags.Count
+			t.Cleanup(func() { organizationFlags.Count = previousCount })
+			cmd.Flags().BoolVar(&organizationFlags.Count, "count", false, "")
 			args := append([]string{}, tt.args...)
 			if tt.count {
 				args = append([]string{"--count"}, args...)

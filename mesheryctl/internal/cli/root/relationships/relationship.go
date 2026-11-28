@@ -25,6 +25,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type cmdRelationshipFlags struct {
+	Count bool `json:"count" validate:"boolean"`
+}
+
+var relationshipFlags cmdRelationshipFlags
+
 var (
 	availableSubcommands = []*cobra.Command{viewCmd, generateCmd, listCmd, searchCmd}
 	relationshipApiPath  = "api/registry/relationships"
@@ -60,18 +66,14 @@ mesheryctl relationship search [--kind <kind>] [--type <type>] [--subtype <subty
 mesheryctl relationship view [model-name]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
-		count, err := cmd.Flags().GetBool("count")
-		if err != nil {
-			return err
-		}
-		if utils.IsValidCountUsage(count, args) {
+		if utils.IsValidCountUsage(relationshipFlags.Count, args) {
 			return nil
 		}
 		if len(args) == 0 {
 			errMsg := "Usage: mesheryctl relationship [subcommand]\nRun 'mesheryctl relationship --help' to see detailed help message"
 			return utils.ErrInvalidArgument(fmt.Errorf("no command specified. %s", errMsg))
 		}
-		err = utils.ErrInvalidArgument(errors.New(utils.RelationshipsError(fmt.Sprintf("'%s' is an invalid subcommand. Please provide required options from [%s]. Use 'mesheryctl relationship --help' to display usage guide.\n", args[0], utils.SubcommandNames(availableSubcommands)), "relationship")))
+		err := utils.ErrInvalidArgument(errors.New(utils.RelationshipsError(fmt.Sprintf("'%s' is an invalid subcommand. Please provide required options from [%s]. Use 'mesheryctl relationship --help' to display usage guide.\n", args[0], utils.SubcommandNames(availableSubcommands)), "relationship")))
 		return utils.LogCommandError(cmd, err)
 	},
 	RunE: func(_ *cobra.Command, _ []string) error {
@@ -89,7 +91,7 @@ mesheryctl relationship view [model-name]
 
 func init() {
 	RelationshipCmd.AddCommand(availableSubcommands...)
-	RelationshipCmd.Flags().BoolP("count", "c", false, "(optional) Get the number of relationship(s) in total")
+	RelationshipCmd.Flags().BoolVarP(&relationshipFlags.Count, "count", "c", false, "(optional) Get the number of relationship(s) in total")
 }
 
 func generateRelationshipDataToDisplay(relationshipResponse *MeshmodelRelationshipsAPIResponse) ([][]string, int64) {
