@@ -1,0 +1,105 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useDispatch } from 'react-redux';
+import { notificationCenterApi } from '../../../rtk-query/notificationCenter';
+
+const DELETE_CHUNK_SIZE = 100;
+export const MAX_PAGES = 1000;
+
+type NotificationPage = { events?: { id: string }[] | null; totalCount?: number };
+
+export class DeleteAllNotificationsError extends Error {
+  constructor(
+    readonly stage: 'collect' | 'delete',
+    readonly deleted = 0,
+    readonly total = 0,
+    readonly reason?: unknown,
+  ) {
+    super(
+      stage === 'collect'
+        ? 'Failed to fetch notifications. No notifications were deleted.'
+        : `Failed to delete notifications: ${deleted} of ${total} were deleted.`,
+    );
+  }
+}
+
+const collectNotificationIds = async (fetchPage: (page: number) => Promise<NotificationPage>) => {
+  const ids = new Set<string>();
+  let pageSize = 0;
+  let maxPages = MAX_PAGES;
+  for (let page = 0; page < maxPages; page++) {
+    const response = await fetchPage(page).catch((error) => {
+      throw new DeleteAllNotificationsError('collect', 0, 0, error);
+    });
+    const events = response?.events || [];
+    const known = ids.size;
+    events.forEach((event) => ids.add(event.id));
+    if (page === 0) {
+      pageSize = events.length;
+      if (pageSize > 0 && typeof response?.totalCount === 'number') {
+        maxPages = Math.min(MAX_PAGES, Math.ceil(response.totalCount / pageSize) + 1);
+      }
+    }
+    if (events.length < pageSize || events.length === 0) return [...ids];
+    if (ids.size === known) break;
+  }
+  throw new DeleteAllNotificationsError('collect');
+};
+
+export const deleteAllNotifications = async (
+  fetchPage: (page: number) => Promise<NotificationPage>,
+  deleteIds: (ids: string[]) => Promise<unknown>,
+) => {
+  const ids = await collectNotificationIds(fetchPage);
+  for (let start = 0; start < ids.length; start += DELETE_CHUNK_SIZE) {
+    await deleteIds(ids.slice(start, start + DELETE_CHUNK_SIZE)).catch((error) => {
+      throw new DeleteAllNotificationsError('delete', start, ids.length, error);
+    });
+  }
+};
+
+type RunState = { isPending: boolean; outcome?: { error: Error | null; changed: boolean } };
+let runState: RunState = { isPending: false };
+const listeners = new Set<() => void>();
+const setRunState = (next: RunState) => {
+  runState = next;
+  listeners.forEach((listener) => listener());
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+const getRunState = () => runState;
+const { getEvents, deleteEvents } = notificationCenterApi.endpoints;
+
+export const useDeleteAllNotifications = (onSettled: () => void) => {
+  const dispatch = useDispatch();
+  const { isPending, outcome } = useSyncExternalStore(subscribe, getRunState, getRunState);
+  const outcomeOnMount = useRef(outcome);
+  const isNew = outcome !== outcomeOnMount.current;
+
+  useEffect(() => {
+    if (isNew && outcome?.changed) onSettled();
+  }, [outcome]);
+
+  const deleteAll = () => {
+    if (runState.isPending) return;
+    setRunState({ ...runState, isPending: true });
+    const fetchPage = (page: number) =>
+      dispatch(
+        getEvents.initiate({ page, filters: {} }, { subscribe: false, forceRefetch: true }),
+      ).unwrap();
+    const deleteIds = (ids: string[]) => {
+      const request = dispatch(deleteEvents.initiate({ ids }));
+      return request.unwrap().finally(request.reset);
+    };
+    deleteAllNotifications(fetchPage, deleteIds).then(
+      () => setRunState({ isPending: false, outcome: { error: null, changed: true } }),
+      (error) => {
+        console.error(error?.reason ?? error);
+        setRunState({ isPending: false, outcome: { error, changed: error?.stage !== 'collect' } });
+      },
+    );
+  };
+
+  return { deleteAll, isPending, error: isNew ? (outcome?.error ?? null) : null };
+};
