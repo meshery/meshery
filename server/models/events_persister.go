@@ -373,6 +373,9 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 				for key, value := range event.Metadata {
 					merged[key] = value
 				}
+				// Each map passed the size limit on its own, but their union
+				// may not, so the merge is bounded by the same policy.
+				merged = GuardEventMetadataSize(events.Event{Category: event.Category, Action: event.Action, Metadata: merged}, e.Log).Metadata
 				// Metadata is a gorm `serializer:json` field, and that
 				// serializer runs for a struct field, not for a column named
 				// in an Updates map - handing the map over directly fails the
