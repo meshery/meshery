@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // jsdom does not implement IntersectionObserver; EventsView constructs one
@@ -32,7 +32,7 @@ const sliceState = {
   isNotificationCenterOpen: true,
   events: [{ id: 'e1', description: 'Event 1', severity: 'informational', status: 'unread' }],
   areAllChecked: false,
-  checkedEvents: [],
+  checkedEvents: [] as { id: string }[],
   selectedSeverity: 'informational',
   hasMore: false,
   loadError: false,
@@ -71,6 +71,19 @@ vi.mock('../../../store/slices/events', () => ({
   }),
 }));
 
+const deleteAllRun = {
+  deleteAll: vi.fn(),
+  isPending: false,
+  error: null as Error | null,
+  onSettled: () => {},
+};
+vi.mock('./deleteAllNotifications', () => ({
+  useDeleteAllNotifications: (onSettled: () => void) => {
+    deleteAllRun.onSettled = onSettled;
+    return deleteAllRun;
+  },
+}));
+
 vi.mock('../../../rtk-query/notificationCenter', () => ({
   useDeleteEventsMutation: () => [deleteEventsMutation, { isLoading: false }],
   useGetEventsSummaryQuery: () => summaryQuery,
@@ -98,10 +111,11 @@ vi.mock('@sistent/sistent', () => ({
       {children}
     </button>
   ),
-  Checkbox: ({ checked, onChange }: any) => (
+  Checkbox: ({ checked, onChange, disabled }: any) => (
     <input
       type="checkbox"
       data-testid="bulk-checkbox"
+      disabled={disabled}
       checked={Boolean(checked)}
       readOnly
       onChange={(e) => onChange?.(e, e.target.checked)}
@@ -263,6 +277,70 @@ beforeEach(() => {
   sliceState.loadError = false;
   sliceState.view_to_fetch_on_open = { page: 0, filters: {} };
   sliceState.uiConfig = { title: 'Notifications', history_mode: false, icon: null };
+  deleteAllRun.deleteAll.mockReset();
+  deleteAllRun.isPending = false;
+  deleteAllRun.error = null;
+});
+
+const deleteAllButton = () => screen.getByRole('button', { name: /clear all notifications/i });
+const selectedDeleteButton = () => screen.getByTestId('delete-icon').closest('button');
+const lastLoadEventsArgs = () =>
+  dispatchMock.mock.calls.filter(([action]) => action?.type === 'events/loadEvents').at(-1)?.[0]
+    .args;
+
+describe('Clear all notifications', () => {
+  it('starts with one click, without a selection, even when the view is empty', () => {
+    sliceState.events = [];
+    render(<NotificationCenter />);
+
+    fireEvent.click(deleteAllButton());
+
+    expect(deleteAllRun.deleteAll).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('bulk-checkbox')).not.toBeInTheDocument();
+  });
+
+  it('blocks itself and the selection actions while it runs', () => {
+    deleteAllRun.isPending = true;
+    sliceState.checkedEvents = [{ id: 'e1' }];
+    render(<NotificationCenter />);
+
+    expect(deleteAllButton()).toBeDisabled();
+    expect(deleteAllButton()).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('bulk-checkbox')).toBeDisabled();
+    expect(selectedDeleteButton()).toBeDisabled();
+  });
+
+  it('shows a failure with a retry', () => {
+    deleteAllRun.error = new Error('Failed to fetch notifications. No notifications were deleted.');
+    render(<NotificationCenter />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/No notifications were deleted/);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(deleteAllRun.deleteAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads the first page with the filters last asked for once it settles', async () => {
+    sliceState.view_to_fetch_on_open = { page: 0, filters: { status: 'unread' } };
+    render(<NotificationCenter />);
+
+    await act(async () => deleteAllRun.onSettled());
+    expect(lastLoadEventsArgs()?.slice(1)).toEqual([0, { status: 'unread' }]);
+
+    fireEvent.click(screen.getByTestId('filter-button'));
+    await act(async () => deleteAllRun.onSettled());
+    expect(lastLoadEventsArgs()?.slice(1)).toEqual([0, { status: 'read' }]);
+  });
+
+  it('keeps "delete selected" scoped to the checked notifications', () => {
+    sliceState.checkedEvents = [{ id: 'e1' }];
+    deleteEventsMutation.mockReturnValue(Promise.resolve({ data: null }));
+    render(<NotificationCenter />);
+
+    fireEvent.click(selectedDeleteButton()!);
+
+    expect(deleteEventsMutation).toHaveBeenCalledWith({ ids: ['e1'] });
+    expect(deleteAllRun.deleteAll).not.toHaveBeenCalled();
+  });
 });
 
 describe('NotificationCenter (default export)', () => {
