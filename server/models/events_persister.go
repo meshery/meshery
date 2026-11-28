@@ -332,7 +332,7 @@ func (l *DefaultLocalProvider) PersistStandaloneConnectionDeletion(event events.
 	defer correlatedEventsMu.Unlock()
 
 	event = PrepareEventForPersistence(withServerSource(event), l.EventsPersister.Log)
-	if replayed, ok, err := l.EventsPersister.replayedEvent(event); err != nil {
+	if replayed, ok, err := l.replayedEvent(event); err != nil {
 		return PersistedEvent{}, ErrPersistEvent(err)
 	} else if ok {
 		return replayed, nil
