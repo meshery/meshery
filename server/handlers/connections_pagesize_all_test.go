@@ -357,14 +357,28 @@ func TestGetConnectionsPageSizeAllProviderErrorMidWalk(t *testing.T) {
 }
 
 // A provider that ignores the page number keeps returning the same full page;
-// the walk must stop once a page adds nothing new instead of looping.
+// the walk must stop once a page adds nothing new instead of looping, and
+// fail rather than report 100 of 250 rows as a complete list. A walk that
+// already holds totalCount rows still succeeds.
 func TestGetConnectionsPageSizeAllStopsWhenPageAddsNothing(t *testing.T) {
 	stub := &scriptedProvider{first: scriptedConnections(100), total: 250, stuck: true}
-	rec, page := getAllPage(t, stub, "pageSize=all")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body: %s", rec.Code, rec.Body.String())
+	rec, _ := getAllPage(t, stub, "pageSize=all")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
 	}
-	if stub.reads != 2 || len(page.Connections) != 100 {
-		t.Fatalf("reads=%d returned=%d, want reads=2 returned=100", stub.reads, len(page.Connections))
+	if strings.Contains(rec.Body.String(), `"connections"`) {
+		t.Fatalf("error response carries a partial connections list: %s", rec.Body.String())
+	}
+	if stub.reads != 2 {
+		t.Fatalf("provider reads = %d, want 2", stub.reads)
+	}
+
+	complete := &scriptedProvider{first: scriptedConnections(100), total: 100, stuck: true}
+	rec, page := getAllPage(t, complete, "pageSize=all")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("complete walk status = %d, body: %s", rec.Code, rec.Body.String())
+	}
+	if complete.reads != 1 || len(page.Connections) != 100 || page.TotalCount != 100 {
+		t.Fatalf("reads=%d returned=%d totalCount=%d, want 1/100/100", complete.reads, len(page.Connections), page.TotalCount)
 	}
 }
