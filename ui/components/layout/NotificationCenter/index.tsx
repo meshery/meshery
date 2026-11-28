@@ -272,9 +272,11 @@ const RetryAlert = ({ message, onRetry }) => (
     }}
   >
     <Typography variant="body2">{message}</Typography>
-    <Button variant="outlined" size="small" onClick={onRetry}>
-      Retry
-    </Button>
+    {onRetry && (
+      <Button variant="outlined" size="small" onClick={onRetry}>
+        Retry
+      </Button>
+    )}
   </Box>
 );
 
@@ -537,7 +539,7 @@ const NotificationCenterDrawer = () => {
                   {deleteAllRun.error && !deleteAllRun.isPending && (
                     <RetryAlert
                       message={deleteAllRun.error.message}
-                      onRetry={deleteAllRun.deleteAll}
+                      onRetry={deleteAllRun.error.stage !== 'incomplete' && deleteAllRun.deleteAll}
                     />
                   )}
 

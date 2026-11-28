@@ -53,8 +53,8 @@ describe('deleteAllNotifications', () => {
     const deleteIds = vi.fn(async () => null);
 
     await expect(deleteAllNotifications(fetchPage, deleteIds)).rejects.toMatchObject({
-      stage: 'collect',
-      message: expect.stringMatching(/No notifications were deleted/),
+      stage: 'incomplete',
+      message: 'Clear all notifications: listing incomplete. No notifications were deleted.',
     });
     expect(deleteIds).not.toHaveBeenCalled();
     expect(fetchPage.mock.calls.length).toBeLessThanOrEqual(MAX_PAGES);

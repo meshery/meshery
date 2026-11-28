@@ -319,6 +319,17 @@ describe('Clear all notifications', () => {
     expect(deleteAllRun.deleteAll).toHaveBeenCalledTimes(1);
   });
 
+  it('offers no retry when the listing was incomplete', () => {
+    deleteAllRun.error = Object.assign(
+      new Error('Clear all notifications: listing incomplete. No notifications were deleted.'),
+      { stage: 'incomplete' },
+    );
+    render(<NotificationCenter />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/listing incomplete/);
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
   it('reloads the first page with the filters last asked for once it settles', async () => {
     sliceState.view_to_fetch_on_open = { page: 0, filters: { status: 'unread' } };
     render(<NotificationCenter />);

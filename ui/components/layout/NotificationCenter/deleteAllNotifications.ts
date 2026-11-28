@@ -9,7 +9,7 @@ type NotificationPage = { events?: { id: string }[] | null; totalCount?: number 
 
 export class DeleteAllNotificationsError extends Error {
   constructor(
-    readonly stage: 'collect' | 'delete',
+    readonly stage: 'collect' | 'incomplete' | 'delete',
     readonly deleted = 0,
     readonly total = 0,
     readonly reason?: unknown,
@@ -17,7 +17,9 @@ export class DeleteAllNotificationsError extends Error {
     super(
       stage === 'collect'
         ? 'Failed to fetch notifications. No notifications were deleted.'
-        : `Failed to delete notifications: ${deleted} of ${total} were deleted.`,
+        : stage === 'incomplete'
+          ? 'Clear all notifications: listing incomplete. No notifications were deleted.'
+          : `Failed to delete notifications: ${deleted} of ${total} were deleted.`,
     );
   }
 }
@@ -42,7 +44,7 @@ const collectNotificationIds = async (fetchPage: (page: number) => Promise<Notif
     if (events.length < pageSize || events.length === 0) return [...ids];
     if (ids.size === known) break;
   }
-  throw new DeleteAllNotificationsError('collect');
+  throw new DeleteAllNotificationsError('incomplete');
 };
 
 export const deleteAllNotifications = async (
@@ -57,7 +59,8 @@ export const deleteAllNotifications = async (
   }
 };
 
-type RunState = { isPending: boolean; outcome?: { error: Error | null; changed: boolean } };
+type RunError = Error & { stage?: DeleteAllNotificationsError['stage'] };
+type RunState = { isPending: boolean; outcome?: { error: RunError | null; changed: boolean } };
 let runState: RunState = { isPending: false };
 const listeners = new Set<() => void>();
 const setRunState = (next: RunState) => {
@@ -96,7 +99,7 @@ export const useDeleteAllNotifications = (onSettled: () => void) => {
       () => setRunState({ isPending: false, outcome: { error: null, changed: true } }),
       (error) => {
         console.error(error?.reason ?? error);
-        setRunState({ isPending: false, outcome: { error, changed: error?.stage !== 'collect' } });
+        setRunState({ isPending: false, outcome: { error, changed: error?.stage === 'delete' } });
       },
     );
   };
