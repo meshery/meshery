@@ -196,7 +196,7 @@ func (h *Handler) handleFilterPOST(
 		return
 	}
 	filterResource := ""
-	if parsedBody.Config != nil || !existing {
+	if parsedBody.Config != nil || (!existing && (parsedBody.URL == "" || parsedBody.FilterData != nil || provider.GetProviderType() != models.LocalProviderType)) {
 		config := ""
 		if parsedBody.Config != nil {
 			config = *parsedBody.Config
