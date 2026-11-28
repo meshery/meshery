@@ -69,7 +69,8 @@ describe('downloadContent', () => {
     } as unknown as HTMLElement);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
     createElementSpy.mockRestore();
     vi.unstubAllGlobals();
   });
