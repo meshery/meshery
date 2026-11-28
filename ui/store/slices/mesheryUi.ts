@@ -21,13 +21,18 @@ const persistSessionItem = (key: string, value: unknown): void => {
     if (!storage) {
       return;
     }
-    if (value === undefined) {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) {
       storage.removeItem(key);
     } else {
-      storage.setItem(key, JSON.stringify(value));
+      storage.setItem(key, serialized);
     }
   } catch {
-    // Ignore storage access or quota errors in restricted browser contexts.
+    try {
+      window.sessionStorage?.removeItem(key);
+    } catch {
+      // Ignore storage access or quota errors in restricted browser contexts.
+    }
   }
 };
 
