@@ -29,7 +29,7 @@ import { Responsive } from 'react-grid-layout/legacy';
 import debounceWidthProvider from './debounceWidthProvider';
 import { DEFAULT_LAYOUT, LOCAL_PROVIDER_LAYOUT, OVERVIEW_LAYOUT } from './defaultLayout';
 import { applyMinSizeConstraints } from './layoutConstraints';
-import { removeWidgetFromLayout } from './layoutWidgets';
+import { addWidgetToLayouts, removeWidgetFromLayout } from './layoutWidgets';
 import { useGetUserPrefQuery, useUpdateUserPrefMutation } from '@/rtk-query/user';
 import getWidgets from './widgets/getWidgets';
 import WidgetErrorFallback from './widgets/WidgetErrorFallback';
@@ -217,14 +217,7 @@ const Dashboard = () => {
       y: 10,
       ...widget.defaultSizing,
     };
-    const updatedLayouts = {
-      lg: [...dashboardLayout.lg, newComponent],
-      md: [...dashboardLayout.md, newComponent],
-      sm: [...dashboardLayout.sm, newComponent],
-      xs: [...dashboardLayout.xs, newComponent],
-      xxs: [...dashboardLayout.xxs, newComponent],
-    };
-    setDashboardLayout(updatedLayouts);
+    setDashboardLayout(addWidgetToLayouts(dashboardLayout, newComponent));
   };
   const { handleError, handleSuccess } = useNotificationHandlers();
 

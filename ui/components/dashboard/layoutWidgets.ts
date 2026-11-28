@@ -14,3 +14,17 @@ export const removeWidgetFromLayout = <T extends LayoutItem>(
   ...layouts,
   [breakpoint]: (layouts[breakpoint] || []).filter((item) => item.i !== key),
 });
+
+// Adds the widget to every breakpoint that doesn't already have it. A widget removed
+// from one breakpoint is still on the others, and a second copy there would give two
+// grid items the same key.
+export const addWidgetToLayouts = <T extends LayoutItem>(
+  layouts: Layouts<T>,
+  widget: T,
+): Layouts<T> =>
+  Object.fromEntries(
+    Object.entries(layouts).map(([breakpoint, items]) => [
+      breakpoint,
+      items.some((item) => item.i === widget.i) ? items : [...items, widget],
+    ]),
+  );
