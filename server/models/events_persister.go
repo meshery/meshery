@@ -299,7 +299,7 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event) ([
 
 	var resolved []events.Event
 	now := time.Now().UTC()
-	err := l.EventsPersister.DB.Transaction(func(tx *gorm.DB) error {
+	err := l.DB.Transaction(func(tx *gorm.DB) error {
 		var open []events.Event
 		if err := tx.Where("correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ?",
 			*event.CorrelationKey, uuid.Nil).Find(&open).Error; err != nil {
@@ -331,13 +331,13 @@ func (l *DefaultLocalProvider) PersistStandaloneConnectionDeletion(event events.
 	correlatedEventsMu.Lock()
 	defer correlatedEventsMu.Unlock()
 
-	event = PrepareEventForPersistence(withServerSource(event), l.EventsPersister.Log)
+	event = PrepareEventForPersistence(withServerSource(event), l.Log)
 	if replayed, ok, err := l.replayedEvent(event); err != nil {
 		return PersistedEvent{}, ErrPersistEvent(err)
 	} else if ok {
 		return replayed, nil
 	}
-	err := l.EventsPersister.DB.Transaction(func(tx *gorm.DB) error {
+	err := l.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&event).Error; err != nil {
 			return err
 		}
