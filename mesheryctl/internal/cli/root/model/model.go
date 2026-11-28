@@ -82,11 +82,7 @@ mesheryctl model build [model-name]/[model-version]
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
-		count, err := cmd.Flags().GetBool("count")
-		if err != nil {
-			return err
-		}
-		if utils.IsValidCountUsage(count, args) {
+		if utils.IsValidCountUsage(modelFlags.Count, args) {
 			return nil
 		}
 		if len(args) == 0 {
@@ -95,7 +91,7 @@ mesheryctl model build [model-name]/[model-version]
 			}
 			return utils.ErrInvalidArgument(errors.New("please provide a subcommand"))
 		}
-		err = utils.ErrInvalidArgument(errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.\n", args[0]), "model")))
+		err := utils.ErrInvalidArgument(errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.\n", args[0]), "model")))
 		return utils.LogCommandError(cmd, err)
 	},
 	RunE: func(_ *cobra.Command, _ []string) error {

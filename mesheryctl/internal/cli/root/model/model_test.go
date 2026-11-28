@@ -69,7 +69,9 @@ func TestModelArgs(t *testing.T) {
 				Args: ModelCmd.Args,
 				Run:  func(*cobra.Command, []string) {},
 			}
-			cmd.Flags().Bool("count", false, "")
+			previousCount := modelFlags.Count
+			t.Cleanup(func() { modelFlags.Count = previousCount })
+			cmd.Flags().BoolVar(&modelFlags.Count, "count", false, "")
 			args := append([]string{}, tt.args...)
 			if tt.count {
 				args = append([]string{"--count"}, args...)

@@ -10,6 +10,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type cmdConnectionFlags struct {
+	Count bool `json:"count" validate:"boolean"`
+}
+
+var connectionFlags cmdConnectionFlags
+
 const connectionApiPath = "api/integrations/connections"
 
 var (
@@ -42,17 +48,13 @@ mesheryctl connection view [connection-name|connection-id]
 mesheryctl connection delete [connection_id]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
-		count, err := cmd.Flags().GetBool("count")
-		if err != nil {
-			return err
-		}
-		if utils.IsValidCountUsage(count, args) {
+		if utils.IsValidCountUsage(connectionFlags.Count, args) {
 			return nil
 		}
 		if len(args) == 0 {
 			return utils.ErrInvalidArgument(errors.New("no subcommand provided for connection"))
 		}
-		err = utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Use 'mesheryctl connection --help' to display usage", args[0]))
+		err := utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Use 'mesheryctl connection --help' to display usage", args[0]))
 		return utils.LogCommandError(cmd, err)
 	},
 	RunE: func(_ *cobra.Command, _ []string) error {
@@ -70,5 +72,5 @@ mesheryctl connection delete [connection_id]
 
 func init() {
 	ConnectionsCmd.AddCommand(availableSubcommands...)
-	ConnectionsCmd.Flags().BoolP("count", "c", false, "Display the count of total available connections")
+	ConnectionsCmd.Flags().BoolVarP(&connectionFlags.Count, "count", "c", false, "Display the count of total available connections")
 }
