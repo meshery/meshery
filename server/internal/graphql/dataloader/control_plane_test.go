@@ -246,3 +246,104 @@ func TestControlPlane_DuplicateClusterIDs(t *testing.T) {
 	assert.Len(t, res[0].Members, 1)
 	assert.Equal(t, "istiod-dup", res[0].Members[0].Name)
 }
+
+// TestControlPlane_ImageReferenceParsing checks the version and image
+// organization that GetControlPlaneState reads from a control plane pod's
+// first container image, across the image reference forms that Kubernetes
+// accepts: registry hosts with a port, short Docker Hub references, and
+// references pinned by digest with or without a tag.
+func TestControlPlane_ImageReferenceParsing(t *testing.T) {
+	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	tests := []struct {
+		name        string
+		selector    model.MeshType
+		namespace   string
+		image       string
+		wantMember  bool
+		wantVersion string
+	}{
+		{
+			name:        "registry host and tag",
+			selector:    model.MeshTypeIstio,
+			namespace:   "istio-system",
+			image:       "docker.io/istio/pilot:1.20.0",
+			wantMember:  true,
+			wantVersion: "1.20.0",
+		},
+		{
+			name:        "registry host with port and tag",
+			selector:    model.MeshTypeIstio,
+			namespace:   "istio-system",
+			image:       "registry.local:5000/istio/pilot:1.20.0",
+			wantMember:  true,
+			wantVersion: "1.20.0",
+		},
+		{
+			name:        "registry host with port and no tag",
+			selector:    model.MeshTypeIstio,
+			namespace:   "istio-system",
+			image:       "localhost:5000/istio/pilot",
+			wantMember:  true,
+			wantVersion: "unknown",
+		},
+		{
+			name:        "digest without tag",
+			selector:    model.MeshTypeIstio,
+			namespace:   "istio-system",
+			image:       "docker.io/istio/pilot@" + digest,
+			wantMember:  true,
+			wantVersion: "unknown",
+		},
+		{
+			name:        "tag and digest",
+			selector:    model.MeshTypeIstio,
+			namespace:   "istio-system",
+			image:       "docker.io/istio/pilot:1.20.0@" + digest,
+			wantMember:  true,
+			wantVersion: "1.20.0",
+		},
+		{
+			name:        "cilium image with registry host, tag and digest",
+			selector:    model.MeshTypeCiliumServiceMesh,
+			namespace:   "kube-system",
+			image:       "quay.io/cilium/cilium:v1.15.0@" + digest,
+			wantMember:  true,
+			wantVersion: "v1.15.0",
+		},
+		{
+			name:        "cilium image as short Docker Hub reference",
+			selector:    model.MeshTypeCiliumServiceMesh,
+			namespace:   "kube-system",
+			image:       "cilium/cilium:v1.15.0",
+			wantMember:  true,
+			wantVersion: "v1.15.0",
+		},
+		{
+			name:       "non-cilium image in kube-system is filtered out",
+			selector:   model.MeshTypeCiliumServiceMesh,
+			namespace:  "kube-system",
+			image:      "registry.k8s.io/coredns/coredns:v1.11.1",
+			wantMember: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dbHandler, _ := setupTestDB(t)
+			seedPod(t, dbHandler, "pod-image", "cluster-image", "control-plane", tc.namespace, tc.image)
+			prov := &mockProvider{dbHandler: dbHandler}
+
+			res, err := model.GetControlPlaneState(context.Background(), []model.MeshType{tc.selector}, prov, []string{"cluster-image"})
+			require.NoError(t, err)
+			require.Len(t, res, 1)
+
+			if !tc.wantMember {
+				assert.Empty(t, res[0].Members)
+				return
+			}
+			require.Len(t, res[0].Members, 1)
+			assert.Equal(t, tc.wantVersion, res[0].Members[0].Version)
+		})
+	}
+}

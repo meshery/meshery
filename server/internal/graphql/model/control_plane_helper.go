@@ -84,8 +84,8 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 				}
 				var imageOrgs = make(map[string]bool)
 				for _, c := range objspec.Containers {
-					if len(strings.Split(c.Image, "/")) > 1 {
-						imageOrgs[strings.Split(c.Image, "/")[1]] = true // Extracting image org from <domainname>/<imageorg>/<imagename>
+					if org, _ := parseContainerImage(c.Image); org != "" {
+						imageOrgs[org] = true
 					}
 				}
 				version := "unknown"
@@ -94,14 +94,16 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 					continue
 				}
 
-				if len(strings.Split(objspec.Containers[0].Image, ":")) > 1 {
-					version = strings.Split(objspec.Containers[0].Image, ":")[1]
+				if len(objspec.Containers) > 0 {
+					if _, tag := parseContainerImage(objspec.Containers[0].Image); tag != "" {
+						version = tag
+					}
 				}
 
 				members = append(members, &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0],
-					Version:   strings.Split(version, "@")[0],
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
@@ -171,8 +173,8 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 				}
 				var imageOrgs = make(map[string]bool)
 				for _, c := range objspec.Containers {
-					if len(strings.Split(c.Image, "/")) > 1 {
-						imageOrgs[strings.Split(c.Image, "/")[1]] = true
+					if org, _ := parseContainerImage(c.Image); org != "" {
+						imageOrgs[org] = true
 					}
 				}
 				version := "unknown"
@@ -180,14 +182,16 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 					continue
 				}
 
-				if len(objspec.Containers) > 0 && len(strings.Split(objspec.Containers[0].Image, ":")) > 1 {
-					version = strings.Split(objspec.Containers[0].Image, ":")[1]
+				if len(objspec.Containers) > 0 {
+					if _, tag := parseContainerImage(objspec.Containers[0].Image); tag != "" {
+						version = tag
+					}
 				}
 
 				membersByCluster[obj.ClusterID] = append(membersByCluster[obj.ClusterID], &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0],
-					Version:   strings.Split(version, "@")[0],
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
@@ -202,6 +206,41 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 	}
 
 	return resultMap, nil
+}
+
+// parseContainerImage returns the image organization and the tag of a
+// container image reference such as "quay.io/cilium/cilium:v1.15.0@sha256:...".
+//
+// The organization is the first repository path component after the registry
+// host, and is empty for single-component images such as "nginx". The first
+// path component is treated as a registry host only when it contains a "." or
+// a ":" or is "localhost", the same rule the Docker reference grammar
+// (github.com/distribution/reference) uses, so short Docker Hub references
+// such as "cilium/cilium:v1.15.0" keep their organization.
+//
+// The tag is the text after the last ":" that follows the last "/", taken
+// after any "@digest" suffix is removed. This keeps a registry port, as in
+// "registry.local:5000/istio/pilot", from being read as the tag. The tag is
+// empty when the reference has none, for example when it is pinned only by
+// digest.
+func parseContainerImage(image string) (org, tag string) {
+	name := image
+	if i := strings.Index(name, "@"); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		tag = name[i+1:]
+		name = name[:i]
+	}
+
+	parts := strings.Split(name, "/")
+	if len(parts) > 1 && (strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost") {
+		parts = parts[1:]
+	}
+	if len(parts) > 1 {
+		org = parts[0]
+	}
+	return org, tag
 }
 
 // haveCommonElements returns true if any element of slice a exists in map b.
