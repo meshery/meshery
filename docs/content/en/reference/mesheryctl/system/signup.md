@@ -23,7 +23,7 @@ the address you gave; enter it at the prompt (type 'r' to have the code sent
 again). When the address is verified, an API token is saved for the current
 context, exactly as 'mesheryctl system login' saves one, so you are signed in.
 
-The password is always read from the terminal with hidden input and has to be
+The password is always read from the terminal at a masked prompt and has to be
 confirmed; there is no password flag. Missing --email, --first-name and
 --last-name values are asked for interactively. Sign-up needs an interactive
 terminal and a running Meshery Server. The Local provider has no accounts.

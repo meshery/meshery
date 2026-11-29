@@ -57,7 +57,7 @@ the address you gave; enter it at the prompt (type 'r' to have the code sent
 again). When the address is verified, an API token is saved for the current
 context, exactly as 'mesheryctl system login' saves one, so you are signed in.
 
-The password is always read from the terminal with hidden input and has to be
+The password is always read from the terminal at a masked prompt and has to be
 confirmed; there is no password flag. Missing --email, --first-name and
 --last-name values are asked for interactively. Sign-up needs an interactive
 terminal and a running Meshery Server. The Local provider has no accounts.`,
@@ -81,25 +81,25 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
-			return err
+			return reportSignupError(err)
 		}
 
 		// if a temp context is set using the -c flag, use it as the current context
 		if err := mctlCfg.SetCurrentContext(tempContext); err != nil {
-			return ErrGetCurrentContext(err)
+			return reportSignupError(ErrGetCurrentContext(err))
 		}
 
 		currCtx, err := mctlCfg.GetCurrentContext()
 		if err != nil {
-			return ErrGetCurrentContext(err)
+			return reportSignupError(ErrGetCurrentContext(err))
 		}
 
 		isRunning, err := utils.IsMesheryRunning(currCtx)
 		if err != nil {
-			return utils.ErrMesheryCheckRunningStatus(err)
+			return reportSignupError(utils.ErrMesheryCheckRunningStatus(err))
 		}
 		if !isRunning {
-			return utils.ErrMesheryServerNotRunning(currCtx.GetPlatform())
+			return reportSignupError(utils.ErrMesheryServerNotRunning(currCtx.GetPlatform()))
 		}
 
 		provider, providerKey, err := utils.SelectProvider(mctlCfg, systemSignupFlags.Provider)
@@ -116,6 +116,14 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 		baseURL, err := signupBaseURL(provider)
 		if err != nil {
 			return reportSignupError(err)
+		}
+
+		// Resolve where the token goes before anything is created: the minted
+		// token is shown once and the PKCE verifier lives only in this
+		// process, so a failure here after sign-up could not be recovered.
+		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
+		if err != nil {
+			return reportSignupError(utils.ErrAttachAuthToken(err))
 		}
 
 		parent := cmd.Context()
@@ -141,12 +149,8 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 		if providerKey != "" {
 			persistedProvider = providerKey
 		}
-		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
-		if err != nil {
-			return utils.ErrAttachAuthToken(err)
-		}
 		if err := writeSignupToken(token.GetLocation(), persistedProvider, accessToken); err != nil {
-			return err
+			return reportSignupError(err)
 		}
 
 		utils.Log.Info("Account created and verified. You are signed in.")

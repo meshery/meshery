@@ -22,6 +22,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,6 +109,15 @@ type mockCloud struct {
 	redirectCreateTo string         // create answers 307 to this URL
 	challengeCount   int
 	calls            map[string]int
+
+	rejectAllPasswords bool
+	dropCreate         int // create: close the connection without answering this many times
+	create500          int // create: answer a MeshKit 500 this many times
+	createBodies       [][]byte
+	noDate             bool          // omit the Date header
+	challengeLifetime  time.Duration // default one minute
+	verifyFailCode     signupmodel.AccountSignupErrorCode
+	verifyFailStatus   int
 }
 
 var verifierPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
@@ -123,7 +134,7 @@ func (m *mockCloud) failUpstream(w http.ResponseWriter, op string) bool {
 }
 
 func newMockCloud(t *testing.T) *mockCloud {
-	m := &mockCloud{t: t, id: uuid.Must(uuid.NewV4()), code: "123456", attempts: 5, resendsLeft: 3, upstreamFailures: map[string]int{}, calls: map[string]int{}, retryAfter: "3"}
+	m := &mockCloud{t: t, id: uuid.Must(uuid.NewV4()), challengeLifetime: time.Minute, code: "123456", attempts: 5, resendsLeft: 3, upstreamFailures: map[string]int{}, calls: map[string]int{}, retryAfter: "3"}
 	m.srv = httptest.NewServer(http.HandlerFunc(m.handle))
 	t.Cleanup(m.srv.Close)
 	return m
@@ -159,6 +170,9 @@ func (m *mockCloud) state() signupmodel.AccountSignup {
 func (m *mockCloud) handle(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.noDate {
+		w.Header()["Date"] = nil
+	}
 	if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 		m.sawAuthHeader = true
 	}
@@ -175,7 +189,7 @@ func (m *mockCloud) handle(w http.ResponseWriter, r *http.Request) {
 		m.challengeCount++
 		writeJSON(w, http.StatusCreated, signupmodel.AccountSignupChallenge{
 			Challenge: testChallenge, Algorithm: signupmodel.Sha256LeadingZeroBits,
-			Difficulty: testDifficulty, ExpiresAt: time.Now().Add(time.Minute),
+			Difficulty: testDifficulty, ExpiresAt: time.Now().Add(m.challengeLifetime),
 		})
 	case r.URL.Path == signupCreatePath:
 		m.create(w, r)
@@ -189,6 +203,23 @@ func (m *mockCloud) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *mockCloud) create(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	m.createBodies = append(m.createBodies, body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if m.dropCreate > 0 {
+		m.dropCreate--
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+		return
+	}
+	if m.create500 > 0 {
+		m.create500--
+		writeJSON(w, 500, map[string]string{"code": "meshery-cloud-1", "error": "boom"})
+		return
+	}
 	if m.failUpstream(w, "create") {
 		return
 	}
@@ -232,7 +263,7 @@ func (m *mockCloud) create(w http.ResponseWriter, r *http.Request) {
 		m.apiError(w, 409, signupmodel.AccountSignupErrorCodeEmailInUse, "exists", nil, nil)
 		return
 	}
-	if len(m.rejectPasswords) > 0 && p.Password == m.rejectPasswords[0] {
+	if m.rejectAllPasswords || (len(m.rejectPasswords) > 0 && p.Password == m.rejectPasswords[0]) {
 		m.apiError(w, 422, signupmodel.AccountSignupErrorCodePasswordRejected, "weak", nil, []string{"password is too common"})
 		return
 	}
@@ -280,6 +311,10 @@ func (m *mockCloud) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !m.checkVerifier(w, p.CodeVerifier) {
+		return
+	}
+	if m.verifyFailCode != "" {
+		m.apiError(w, m.verifyFailStatus, m.verifyFailCode, "nope", nil, nil)
 		return
 	}
 	if m.locked {
@@ -330,6 +365,14 @@ func (m *mockCloud) resend(w http.ResponseWriter, r *http.Request) {
 	m.attempts = 5
 	m.code = "654321"
 	writeJSON(w, http.StatusAccepted, m.state())
+}
+
+// bodies returns the create bodies received so far; the handler may still be
+// finishing a connection the client already saw closed, so read under the lock.
+func (m *mockCloud) bodies() [][]byte {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([][]byte(nil), m.createBodies...)
 }
 
 func newTestFlow(m *mockCloud, p signupPrompter) (*signupFlow, *bytes.Buffer, *[]time.Duration) {
@@ -444,11 +487,13 @@ func TestSignupProvisioningWaitsRetryAfter(t *testing.T) {
 func TestSignupProvisioningTimesOut(t *testing.T) {
 	m := newMockCloud(t)
 	m.provisioningPoll = 1000
-	f, _, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
+	f, out, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
 	f.maxProvisionWait = 10 * time.Second
+	// The timeout is not fatal: the loop offers to keep waiting and, with no
+	// further answers scripted, the prompt is what ends the run.
 	_, err := f.run(context.Background(), testInput)
-	if meshkitErrors.GetCode(err) != ErrSignupTimeoutCode {
-		t.Fatalf("err = %v", err)
+	if err == nil || !strings.Contains(out.String(), "keep waiting") {
+		t.Fatalf("err=%v out=%s", err, out.String())
 	}
 }
 
@@ -649,8 +694,8 @@ func TestSignupRefusalAfterCreatePointsToEmailLink(t *testing.T) {
 }
 
 func TestSignupDoesNotFollowRedirects(t *testing.T) {
-	var hits int
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	var hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
 	defer other.Close()
 	m := newMockCloud(t)
 	m.redirectCreateTo = other.URL + "/steal"
@@ -659,8 +704,8 @@ func TestSignupDoesNotFollowRedirects(t *testing.T) {
 	if meshkitErrors.GetCode(err) != ErrSignupUnexpectedResponseCode {
 		t.Fatalf("err = %v", err)
 	}
-	if hits != 0 {
-		t.Fatalf("the redirect target received %d request(s); the body must not follow a redirect", hits)
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("the redirect target received %d request(s); the body must not follow a redirect", n)
 	}
 	if strings.Contains(out.String()+fmt.Sprint(err), testInput.Password) {
 		t.Error("password leaked into output")
@@ -683,11 +728,11 @@ func TestSignupHonoursLongRetryAfter(t *testing.T) {
 	m2 := newMockCloud(t)
 	m2.provisioningPoll = 1
 	m2.retryAfter = "100"
-	f2, _, slept2 := newTestFlow(m2, &scriptedPrompter{texts: []string{"123456"}})
+	f2, out2, slept2 := newTestFlow(m2, &scriptedPrompter{texts: []string{"123456"}})
 	f2.maxProvisionWait = time.Minute
-	_, err := f2.run(context.Background(), testInput)
-	if meshkitErrors.GetCode(err) != ErrSignupTimeoutCode || len(*slept2) != 0 {
-		t.Fatalf("err=%v slept=%v: a Retry-After beyond the budget must time out without polling early", err, *slept2)
+	_, _ = f2.run(context.Background(), testInput)
+	if !strings.Contains(out2.String(), "keep waiting") || len(*slept2) != 0 {
+		t.Fatalf("out=%s slept=%v: a Retry-After beyond the budget must time out without polling early", out2.String(), *slept2)
 	}
 }
 
@@ -894,6 +939,7 @@ func TestSignupCmdEndToEnd(t *testing.T) {
 	newSignupPrompter = func() signupPrompter { return prompter }
 
 	systemSignupFlags = cmdSystemSignupFlags{Provider: "cloud-key", Email: "jane@example.com", FirstName: "Jane", LastName: "Doe"}
+	t.Cleanup(func() { signupCmd.SetOut(nil); signupCmd.SetContext(nil) })
 	signupCmd.SetContext(context.Background())
 	var out bytes.Buffer
 	signupCmd.SetOut(&out)
@@ -925,5 +971,222 @@ func TestSignupCmdEndToEnd(t *testing.T) {
 	err = signupCmd.RunE(signupCmd, nil)
 	if meshkitErrors.GetCode(err) != ErrSignupLocalProviderCode {
 		t.Fatalf("local provider: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------- second review
+
+func TestSignupThreePasswordRejectionsEndWithoutExtraPrompts(t *testing.T) {
+	m := newMockCloud(t)
+	m.rejectAllPasswords = true
+	// Two re-prompts (password + confirm each) are possible; the third rejection must not prompt again.
+	p := &scriptedPrompter{passwords: []string{"another password 1", "another password 1", "another password 2", "another password 2"}}
+	f, _, _ := newTestFlow(m, p)
+	_, err := f.run(context.Background(), testInput)
+	if meshkitErrors.GetCode(err) != ErrSignupRefusedCode || !strings.Contains(meshkitErrors.GetLDescription(err), "password") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(p.passwords) != 0 {
+		t.Errorf("unused passwords left: %d", len(p.passwords))
+	}
+	if len(m.bodies()) != 3 {
+		t.Errorf("create attempts = %d, want 3", len(m.bodies()))
+	}
+}
+
+func TestSignupCreateReplaysIdenticalPayloadAfterTransportFailure(t *testing.T) {
+	m := newMockCloud(t)
+	m.dropCreate = 1
+	m.create500 = 1
+	f, _, slept := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(m.bodies()) != 3 {
+		t.Fatalf("create requests = %d, want 3", len(m.bodies()))
+	}
+	for i := 1; i < 3; i++ {
+		if !bytes.Equal(m.bodies()[0], m.bodies()[i]) {
+			t.Errorf("replay %d changed the payload (codeChallenge/proofOfWork must be identical)", i)
+		}
+	}
+	if m.challengeCount != 1 {
+		t.Errorf("challenges = %d: a replay must not fetch a new challenge", m.challengeCount)
+	}
+	if len(*slept) != 2 {
+		t.Errorf("backoffs = %v", *slept)
+	}
+}
+
+func TestSignupCreateGivesUpBoundedAndPointsToEmail(t *testing.T) {
+	m := newMockCloud(t)
+	m.dropCreate = 100
+	f, out, _ := newTestFlow(m, &scriptedPrompter{})
+	_, err := f.run(context.Background(), testInput)
+	if meshkitErrors.GetCode(err) != ErrSignupRequestCode {
+		t.Fatalf("err = %v", err)
+	}
+	if len(m.bodies()) != signupUpstreamRetries+1 {
+		t.Errorf("create requests = %d, want %d", len(m.bodies()), signupUpstreamRetries+1)
+	}
+	if !strings.Contains(out.String(), "verification email") {
+		t.Errorf("no pointer to the verification email: %s", out.String())
+	}
+}
+
+func TestSignupCreateTransportFailureNotReplayedOnCancel(t *testing.T) {
+	m := newMockCloud(t)
+	m.dropCreate = 100
+	f, _, _ := newTestFlow(m, &scriptedPrompter{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.run(ctx, testInput); err == nil {
+		t.Fatal("expected an error")
+	}
+	if len(m.bodies()) > 1 {
+		t.Errorf("create requests = %d after cancel", len(m.bodies()))
+	}
+}
+
+func TestSignupChallengeWithoutDateUsesExpiresAt(t *testing.T) {
+	m := newMockCloud(t)
+	m.noDate = true
+	f, _, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+}
+
+func TestSignupChallengeExpiredByServerClock(t *testing.T) {
+	m := newMockCloud(t)
+	m.challengeLifetime = -time.Minute
+	f, _, _ := newTestFlow(m, &scriptedPrompter{})
+	_, err := f.run(context.Background(), testInput)
+	if meshkitErrors.GetCode(err) != ErrSignupProofOfWorkCode {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSolveProofOfWorkStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	_, err := solveProofOfWork(ctx, testChallenge, "a@b.co", 32, time.Time{}, time.Now)
+	if meshkitErrors.GetCode(err) != ErrSignupProofOfWorkCode || time.Since(start) > time.Second {
+		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+}
+
+func TestSignupVerifyRefusalMessages(t *testing.T) {
+	for _, tc := range []struct {
+		code   signupmodel.AccountSignupErrorCode
+		status int
+		want   string
+		not    string
+	}{
+		{signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere, 409, "already verified", "not yet verified"},
+		{signupmodel.AccountSignupErrorCodeSignupCompleted, 409, "already verified", "not yet verified"},
+		{signupmodel.AccountSignupErrorCodeSignupExpired, 410, "not yet verified", "already verified"},
+	} {
+		m := newMockCloud(t)
+		m.verifyFailCode, m.verifyFailStatus = tc.code, tc.status
+		f, out, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
+		_, err := f.run(context.Background(), testInput)
+		if meshkitErrors.GetCode(err) != ErrSignupRefusedCode {
+			t.Fatalf("%s: err = %v", tc.code, err)
+		}
+		if !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), tc.not) {
+			t.Errorf("%s: output %q", tc.code, out.String())
+		}
+		if !strings.Contains(meshkitErrors.GetRemedy(err), "system login") && tc.code != signupmodel.AccountSignupErrorCodeSignupExpired {
+			t.Errorf("%s: remedy %q", tc.code, meshkitErrors.GetRemedy(err))
+		}
+	}
+}
+
+func TestSignupProvisioningTimeoutLetsUserKeepWaiting(t *testing.T) {
+	m := newMockCloud(t)
+	m.provisioningPoll = 4 // 3s each against a 10s budget: the first attempt times out
+	f, out, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456", "123456"}})
+	f.maxProvisionWait = 10 * time.Second
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(out.String(), "keep waiting") {
+		t.Errorf("output: %s", out.String())
+	}
+}
+
+func TestSignupResendCooldownUsesServerClock(t *testing.T) {
+	m := newMockCloud(t)
+	m.resendAllowed = time.Now().Add(-5 * time.Second) // the server would accept a resend now
+	f, _, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"r", "654321"}})
+	f.now = func() time.Time { return time.Now().Add(-time.Hour) } // local clock far behind
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if m.resends != 1 {
+		t.Errorf("a skewed local clock blocked an allowed resend (resends=%d)", m.resends)
+	}
+}
+
+func TestSignupStripsControlCharsFromServerText(t *testing.T) {
+	if got := sanitizeForDisplay("a\x1b[31mred\x07\n"); strings.ContainsAny(got, "\x1b\x07\n") {
+		t.Errorf("sanitized = %q", got)
+	}
+	e := &signupAPIError{Status: 400, AccountSignupError: signupmodel.AccountSignupError{Code: "x", Message: "\x1b]0;pwn\x07boom"}}
+	if msg := describeAPIError(e); strings.ContainsRune(msg, 0x1b) {
+		t.Errorf("message = %q", msg)
+	}
+	reasons := []string{"\x1b[2Jbad"}
+	e.Reasons = &reasons
+	if r := reasonsSuffix(e); strings.ContainsRune(r, 0x1b) {
+		t.Errorf("reasons = %q", r)
+	}
+}
+
+func TestSignupCmdResolvesTokenLocationBeforeAnyRequest(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir := t.TempDir()
+	meshery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/system/version":
+			w.WriteHeader(http.StatusOK)
+		case "/api/providers":
+			writeJSON(w, 200, map[string]utils.Provider{"cloud-key": {ProviderName: "Meshery Cloud", ProviderURL: cloud.srv.URL}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer meshery.Close()
+	// The context names no token, so there is nowhere to save one.
+	cfg := filepath.Join(dir, "config.yaml")
+	yaml := fmt.Sprintf("contexts:\n  local:\n    endpoint: %s\n    platform: docker\n    components: []\n    channel: stable\n    version: latest\ncurrent-context: local\ntokens: []\n", meshery.URL)
+	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	utils.SetupCustomContextEnv(t, cfg)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origInteractive, origPrompter, origFlags := utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags
+	t.Cleanup(func() {
+		utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags = origInteractive, origPrompter, origFlags
+		signupCmd.SetOut(nil)
+		signupCmd.SetContext(nil)
+	})
+	utils.IsInteractiveTerminal = func() bool { return true }
+	newSignupPrompter = func() signupPrompter {
+		return &scriptedPrompter{texts: []string{"123456"}, passwords: []string{"correct horse battery", "correct horse battery"}}
+	}
+	systemSignupFlags = cmdSystemSignupFlags{Provider: "cloud-key", Email: "jane@example.com", FirstName: "Jane", LastName: "Doe"}
+	signupCmd.SetContext(context.Background())
+	signupCmd.SetOut(&bytes.Buffer{})
+
+	err := signupCmd.RunE(signupCmd, nil)
+	if err == nil {
+		t.Fatal("expected an error: no token entry for the context")
+	}
+	if cloud.challengeCount != 0 || len(cloud.bodies()) != 0 {
+		t.Errorf("the account was created (challenges=%d creates=%d) although the token could not be saved", cloud.challengeCount, len(cloud.bodies()))
 	}
 }
