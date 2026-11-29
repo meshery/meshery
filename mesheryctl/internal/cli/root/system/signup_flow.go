@@ -29,9 +29,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitErrors "github.com/meshery/meshkit/errors"
+	core "github.com/meshery/schemas/models/core"
 	signupmodel "github.com/meshery/schemas/models/v1beta3/account_signup"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -55,7 +57,6 @@ const (
 	// Bounds on server-controlled waiting.
 	signupMaxProvisionWait = 2 * time.Minute
 	signupMinRetryAfter    = 1 * time.Second
-	signupMaxRetryAfter    = 30 * time.Second
 	signupInProgressWait   = 2 * time.Second // contract: retry signup_in_progress after 2 s
 	signupUpstreamRetries  = 3
 	signupMaxCreateTries   = 3
@@ -80,18 +81,63 @@ func (e *signupAPIError) Error() string {
 	return fmt.Sprintf("sign-up refused (HTTP %d, %s): %s", e.Status, e.Code, e.Message)
 }
 
+// signupContractCodes are the AccountSignupError codes the contract defines.
+// A body whose code is anything else (for example the "meshery-cloud-NNNN"
+// code of a MeshKit 500 body) is not a sign-up refusal.
+var signupContractCodes = map[signupmodel.AccountSignupErrorCode]bool{
+	signupmodel.AccountSignupErrorCodeEmailInUse:              true,
+	signupmodel.AccountSignupErrorCodeInvalidRequest:          true,
+	signupmodel.AccountSignupErrorCodePasswordRejected:        true,
+	signupmodel.AccountSignupErrorCodeProofOfWorkExpired:      true,
+	signupmodel.AccountSignupErrorCodeProofOfWorkInvalid:      true,
+	signupmodel.AccountSignupErrorCodeProofOfWorkReused:       true,
+	signupmodel.AccountSignupErrorCodeResendLimitReached:      true,
+	signupmodel.AccountSignupErrorCodeSignupCompleted:         true,
+	signupmodel.AccountSignupErrorCodeSignupExpired:           true,
+	signupmodel.AccountSignupErrorCodeSignupInProgress:        true,
+	signupmodel.AccountSignupErrorCodeSignupNotFound:          true,
+	signupmodel.AccountSignupErrorCodeSignupRejected:          true,
+	signupmodel.AccountSignupErrorCodeSignupUnavailable:       true,
+	signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere: true,
+	signupmodel.AccountSignupErrorCodeUpstreamUnavailable:     true,
+	signupmodel.AccountSignupErrorCodeVerificationCodeExpired: true,
+	signupmodel.AccountSignupErrorCodeVerificationCodeInvalid: true,
+	signupmodel.AccountSignupErrorCodeVerificationLocked:      true,
+}
+
 // signupAPI is the HTTP client for the four sign-up operations.
 type signupAPI struct {
 	baseURL string
 	http    *http.Client
-	sleep   func(time.Duration)
+	sleep   sleepFunc
+}
+
+// sleepFunc waits for d, or returns early with the context's error.
+type sleepFunc func(ctx context.Context, d time.Duration) error
+
+// sleepContext is the real sleepFunc: Ctrl+C (which cancels ctx) interrupts the wait.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 func newSignupAPI(baseURL string) *signupAPI {
 	return &signupAPI{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: signupHTTPTimeout},
-		sleep:   time.Sleep,
+		http: &http.Client{
+			Timeout: signupHTTPTimeout,
+			// Never follow a redirect: a 307 or 308 would replay the POST body
+			// (password, verifier, code) to wherever Location points. A
+			// redirect is reported as an unexpected answer instead.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		sleep: sleepContext,
 	}
 }
 
@@ -103,9 +149,11 @@ type signupResponse struct {
 
 // call posts payload (nil for no body) as JSON, with no credentials, and
 // returns the answer when its status is one of want. 429 and contract
-// refusals become errors; a 502 upstream_unavailable is retried with backoff
-// because every operation is safe to repeat.
-func (a *signupAPI) call(ctx context.Context, op, path string, payload any, want ...int) (*signupResponse, error) {
+// refusals become errors. A 502 upstream_unavailable is retried with backoff
+// only when replaySafe is set: creating a sign-up and verifying a code can be
+// repeated harmlessly, but repeating a resend can mail a second code, spend
+// resend budget and invalidate a code that was in fact delivered.
+func (a *signupAPI) call(ctx context.Context, op, path string, payload any, replaySafe bool, want ...int) (*signupResponse, error) {
 	var body []byte
 	if payload != nil {
 		var err error
@@ -129,11 +177,13 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, want
 			return nil, ErrSignupRateLimited(strings.TrimSpace(resp.Header.Get("Retry-After")))
 		}
 		var apiErr signupmodel.AccountSignupError
-		if json.Unmarshal(resp.Body, &apiErr) != nil || apiErr.Code == "" {
-			return nil, ErrSignupUnexpectedResponse(op, resp.Status, truncateForDisplay(resp.Body))
+		if resp.Status == http.StatusInternalServerError || json.Unmarshal(resp.Body, &apiErr) != nil || !signupContractCodes[apiErr.Code] {
+			return nil, ErrSignupUnexpectedResponse(op, resp.Status, describeUnexpectedBody(resp.Body))
 		}
-		if apiErr.Code == signupmodel.AccountSignupErrorCodeUpstreamUnavailable && attempt < signupUpstreamRetries {
-			a.sleep(backoff)
+		if replaySafe && apiErr.Code == signupmodel.AccountSignupErrorCodeUpstreamUnavailable && attempt < signupUpstreamRetries {
+			if err := a.sleep(ctx, backoff); err != nil {
+				return nil, ErrSignupRequest(op, err)
+			}
 			backoff *= 2
 			continue
 		}
@@ -175,24 +225,39 @@ func decodeSignupBody[T any](op string, resp *signupResponse) (T, error) {
 	return out, nil
 }
 
-func truncateForDisplay(b []byte) string {
-	s := strings.TrimSpace(string(b))
-	if len(s) > 200 {
-		s = s[:200] + "..."
+// describeUnexpectedBody returns the sentence of a MeshKit error body (the
+// 429 and 500 shape), else a short, rune-safe excerpt of the body.
+func describeUnexpectedBody(b []byte) string {
+	var mk core.MeshkitError
+	if json.Unmarshal(b, &mk) == nil && strings.TrimSpace(mk.Error) != "" {
+		return truncateForDisplay(mk.Error)
+	}
+	return truncateForDisplay(string(b))
+}
+
+func truncateForDisplay(s string) string {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > 200 {
+		s = string([]rune(s)[:200]) + "..."
 	}
 	return s
 }
 
-func (a *signupAPI) createChallenge(ctx context.Context) (signupmodel.AccountSignupChallenge, error) {
-	resp, err := a.call(ctx, "createAccountSignupChallenge", signupChallengePath, nil, http.StatusCreated)
+// createChallenge returns the challenge and the server's clock at the time it
+// was issued (the response Date header; zero when absent or malformed).
+func (a *signupAPI) createChallenge(ctx context.Context) (signupmodel.AccountSignupChallenge, time.Time, error) {
+	const op = "createAccountSignupChallenge"
+	resp, err := a.call(ctx, op, signupChallengePath, nil, true, http.StatusCreated)
 	if err != nil {
-		return signupmodel.AccountSignupChallenge{}, err
+		return signupmodel.AccountSignupChallenge{}, time.Time{}, err
 	}
-	return decodeSignupBody[signupmodel.AccountSignupChallenge]("createAccountSignupChallenge", resp)
+	ch, err := decodeSignupBody[signupmodel.AccountSignupChallenge](op, resp)
+	serverNow, _ := http.ParseTime(resp.Header.Get("Date"))
+	return ch, serverNow, err
 }
 
 func (a *signupAPI) createSignup(ctx context.Context, p signupmodel.AccountSignupPayload) (signupmodel.AccountSignup, error) {
-	resp, err := a.call(ctx, "createAccountSignup", signupCreatePath, p, http.StatusAccepted)
+	resp, err := a.call(ctx, "createAccountSignup", signupCreatePath, p, true, http.StatusAccepted)
 	if err != nil {
 		return signupmodel.AccountSignup{}, err
 	}
@@ -201,7 +266,7 @@ func (a *signupAPI) createSignup(ctx context.Context, p signupmodel.AccountSignu
 
 func (a *signupAPI) resendCode(ctx context.Context, id, verifier string) (signupmodel.AccountSignup, error) {
 	path := signupCreatePath + "/" + url.PathEscape(id) + "/resend-code"
-	resp, err := a.call(ctx, "resendAccountSignupCode", path, signupmodel.AccountSignupResendPayload{CodeVerifier: verifier}, http.StatusAccepted)
+	resp, err := a.call(ctx, "resendAccountSignupCode", path, signupmodel.AccountSignupResendPayload{CodeVerifier: verifier}, false, http.StatusAccepted)
 	if err != nil {
 		return signupmodel.AccountSignup{}, err
 	}
@@ -213,7 +278,7 @@ func (a *signupAPI) resendCode(ctx context.Context, id, verifier string) (signup
 func (a *signupAPI) verify(ctx context.Context, id string, p signupmodel.AccountSignupVerificationPayload) (*signupmodel.AccountSignupCompletion, time.Duration, error) {
 	const op = "verifyAccountSignup"
 	path := signupCreatePath + "/" + url.PathEscape(id) + "/verify"
-	resp, err := a.call(ctx, op, path, p, http.StatusCreated, http.StatusAccepted)
+	resp, err := a.call(ctx, op, path, p, true, http.StatusCreated, http.StatusAccepted)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -227,8 +292,9 @@ func (a *signupAPI) verify(ctx context.Context, id string, p signupmodel.Account
 	return &c, 0, nil
 }
 
-// parseRetryAfter reads a delay-seconds Retry-After, clamped to a sane range
-// so a hostile or broken server cannot stall the CLI.
+// parseRetryAfter reads a delay-seconds Retry-After, with a floor of one
+// second. The server's value is honoured as given; the caller bounds the
+// total wait.
 func parseRetryAfter(v string) time.Duration {
 	secs, err := strconv.Atoi(strings.TrimSpace(v))
 	if err != nil {
@@ -237,9 +303,6 @@ func parseRetryAfter(v string) time.Duration {
 	d := time.Duration(secs) * time.Second
 	if d < signupMinRetryAfter {
 		return signupMinRetryAfter
-	}
-	if d > signupMaxRetryAfter {
-		return signupMaxRetryAfter
 	}
 	return d
 }
@@ -327,7 +390,7 @@ type signupFlow struct {
 	api     *signupAPI
 	prompt  signupPrompter
 	out     io.Writer
-	sleep   func(time.Duration)
+	sleep   sleepFunc
 	now     func() time.Time
 	rand    io.Reader
 	spinner func(label string) (stop func())
@@ -350,14 +413,18 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 
 	su, err := f.create(ctx, &in, challenge)
 	if err != nil {
-		return "", toSignupError(err)
+		return "", toSignupError(err, false)
 	}
 	f.state = su.Verification
 	f.say("A six-digit verification code was sent to %s.", su.Email)
 
 	completion, err := f.verifyLoop(ctx, su.ID.String(), verifier)
 	if err != nil {
-		return "", toSignupError(err)
+		// The account is registered, but the verifier lives only in this
+		// process, so a new run cannot continue it (a new challenge for the
+		// same email answers email_in_use). Say how to finish instead.
+		f.say("Your account is registered but not yet verified. Finish through the link in the verification email, then run `mesheryctl system login`.")
+		return "", toSignupError(err, true)
 	}
 	if completion.Token.AccessToken == "" {
 		return "", ErrSignupUnexpectedResponse("verifyAccountSignup", http.StatusCreated, "no access token in the answer")
@@ -413,7 +480,7 @@ func (f *signupFlow) create(ctx context.Context, in *signupInput, codeChallenge 
 }
 
 func (f *signupFlow) solve(ctx context.Context, email string) (signupmodel.AccountSignupProofOfWork, error) {
-	ch, err := f.api.createChallenge(ctx)
+	ch, serverNow, err := f.api.createChallenge(ctx)
 	if err != nil {
 		return signupmodel.AccountSignupProofOfWork{}, err
 	}
@@ -423,8 +490,18 @@ func (f *signupFlow) solve(ctx context.Context, email string) (signupmodel.Accou
 	if ch.Difficulty < signupMinDifficulty || ch.Difficulty > signupMaxDifficulty {
 		return signupmodel.AccountSignupProofOfWork{}, ErrSignupProofOfWork(fmt.Sprintf("The provider asked for difficulty %d, outside the supported range %d-%d.", ch.Difficulty, signupMinDifficulty, signupMaxDifficulty))
 	}
-	if !ch.ExpiresAt.After(f.now()) {
-		return signupmodel.AccountSignupProofOfWork{}, ErrSignupProofOfWork("The provider issued a challenge that has already expired.")
+
+	// The challenge lifetime is measured on the server's clock (expiresAt
+	// minus the response Date), then applied to the local monotonic clock, so
+	// a skewed local clock neither rejects every challenge nor outruns the
+	// real expiry. Without a usable Date, expiresAt is the deadline as is.
+	deadline := ch.ExpiresAt
+	if !serverNow.IsZero() {
+		lifetime := ch.ExpiresAt.Sub(serverNow)
+		if lifetime <= 0 {
+			return signupmodel.AccountSignupProofOfWork{}, ErrSignupProofOfWork("The provider issued a challenge that has already expired.")
+		}
+		deadline = f.now().Add(lifetime)
 	}
 
 	stop := func() {}
@@ -433,7 +510,7 @@ func (f *signupFlow) solve(ctx context.Context, email string) (signupmodel.Accou
 	} else {
 		f.say("Solving proof-of-work challenge (difficulty %d)...", ch.Difficulty)
 	}
-	solution, err := solveProofOfWork(ctx, ch.Challenge, email, ch.Difficulty, ch.ExpiresAt, f.now)
+	solution, err := solveProofOfWork(ctx, ch.Challenge, email, ch.Difficulty, deadline, f.now)
 	stop()
 	if err != nil {
 		return signupmodel.AccountSignupProofOfWork{}, err
@@ -463,8 +540,18 @@ func (f *signupFlow) verifyLoop(ctx context.Context, id, verifier string) (*sign
 		if err == nil {
 			return completion, nil
 		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
 		var apiErr *signupAPIError
 		if !stderrors.As(err, &apiErr) {
+			// A rate limit or a transient transport failure does not lose
+			// the sign-up: keep the verifier and let the user try again.
+			switch meshkitErrors.GetCode(err) {
+			case ErrSignupRateLimitedCode, ErrSignupRequestCode, ErrSignupUnexpectedResponseCode:
+				f.say("Could not verify the code right now: %s Enter the code again to retry.", firstShortDescription(err))
+				continue
+			}
 			return nil, err
 		}
 		switch apiErr.Code {
@@ -475,9 +562,17 @@ func (f *signupFlow) verifyLoop(ctx context.Context, id, verifier string) (*sign
 				f.say("That code is not correct. Type 'r' to resend the code.")
 			}
 		case signupmodel.AccountSignupErrorCodeVerificationCodeExpired:
+			if f.state.ResendsRemaining <= 0 {
+				return nil, errResendsExhausted()
+			}
 			f.say("That code has expired. Type 'r' to send a new one.")
 		case signupmodel.AccountSignupErrorCodeVerificationLocked:
+			if f.state.ResendsRemaining <= 0 {
+				return nil, errResendsExhausted()
+			}
 			f.say("Too many wrong codes. Type 'r' to send a new code, which resets the attempts.")
+		case signupmodel.AccountSignupErrorCodeUpstreamUnavailable:
+			f.say("The provider's identity service is unavailable. Enter the code again to retry.")
 		default:
 			return nil, err
 		}
@@ -501,6 +596,8 @@ func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*si
 		} else if completion != nil {
 			return completion, nil
 		}
+		// Honour the server's Retry-After; one that does not fit the
+		// remaining budget would mean polling early, so give up instead.
 		waited += retryAfter
 		if waited > f.maxProvisionWait {
 			return nil, ErrSignupTimeout(f.maxProvisionWait.String())
@@ -509,8 +606,7 @@ func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*si
 			f.say("Your account is being provisioned...")
 			announced = true
 		}
-		f.sleep(retryAfter)
-		if err := ctx.Err(); err != nil {
+		if err := f.sleep(ctx, retryAfter); err != nil {
 			return nil, ErrSignupRequest("verifyAccountSignup", err)
 		}
 	}
@@ -535,11 +631,15 @@ func (f *signupFlow) resend(ctx context.Context, id, verifier string) error {
 				signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere:
 				return err
 			}
-			f.say("Could not resend the code: %s", apiErr.Message)
+			f.say("Could not resend the code: %s", describeAPIError(apiErr))
 			return nil
 		}
-		if meshkitErrors.GetCode(err) == ErrSignupRateLimitedCode {
-			f.say("The provider is rate limiting requests. Wait a moment and try again.")
+		if ctx.Err() != nil {
+			return err
+		}
+		switch meshkitErrors.GetCode(err) {
+		case ErrSignupRateLimitedCode, ErrSignupRequestCode, ErrSignupUnexpectedResponseCode:
+			f.say("Could not resend the code right now: %s Type 'r' to try again, or enter the code you have.", firstShortDescription(err))
 			return nil
 		}
 		return err
@@ -574,7 +674,8 @@ func (f *signupFlow) promptNewPassword() (string, error) {
 }
 
 func validateSignupPassword(pw string) error {
-	if len(pw) < 8 || len(pw) > 256 {
+	// The contract counts characters, not bytes.
+	if n := utf8.RuneCountInString(pw); n < 8 || n > 256 {
 		return stderrors.New("the password must be 8 to 256 characters")
 	}
 	return nil
@@ -582,17 +683,21 @@ func validateSignupPassword(pw string) error {
 
 // toSignupError turns a contract refusal into a MeshKit error with a clear
 // message and next step; other errors pass through.
-func toSignupError(err error) error {
+func toSignupError(err error, created bool) error {
 	var apiErr *signupAPIError
 	if !stderrors.As(err, &apiErr) {
 		return err
 	}
-	msg, fix := describeSignupRefusal(apiErr)
+	msg, fix := describeSignupRefusal(apiErr, created)
 	return ErrSignupRefused(string(apiErr.Code), msg, fix)
 }
 
-func describeSignupRefusal(e *signupAPIError) (message, remediation string) {
-	const retry = "Run `mesheryctl system signup` to start again."
+func describeSignupRefusal(e *signupAPIError, created bool) (message, remediation string) {
+	retry := "Run `mesheryctl system signup` to start again."
+	if created {
+		// A new run would answer email_in_use: the account already exists.
+		retry = "Finish through the link in the verification email, then run `mesheryctl system login`."
+	}
 	switch e.Code {
 	case signupmodel.AccountSignupErrorCodeEmailInUse:
 		return "An account already exists for this email address.", "Sign in with `mesheryctl system login`, or recover the account from the provider's sign-in page."
@@ -619,11 +724,37 @@ func describeSignupRefusal(e *signupAPIError) (message, remediation string) {
 	case signupmodel.AccountSignupErrorCodeProofOfWorkInvalid, signupmodel.AccountSignupErrorCodeProofOfWorkExpired, signupmodel.AccountSignupErrorCodeProofOfWorkReused:
 		return "The provider did not accept the proof-of-work solution.", retry
 	}
-	msg := e.Message
-	if msg == "" {
-		msg = fmt.Sprintf("The provider refused the request (HTTP %d).", e.Status)
+	return describeAPIError(e), retry
+}
+
+// describeAPIError is the provider's message, or a generic one when it sent none.
+func describeAPIError(e *signupAPIError) string {
+	if e.Message == "" {
+		return fmt.Sprintf("The provider refused the request (HTTP %d).", e.Status)
 	}
-	return msg, retry
+	return e.Message
+}
+
+// errResendsExhausted ends a sign-up whose code cannot be used and for which
+// no resend is left, instead of prompting forever.
+func errResendsExhausted() error {
+	return &signupAPIError{Status: http.StatusConflict, AccountSignupError: signupmodel.AccountSignupError{
+		Code:    signupmodel.AccountSignupErrorCodeResendLimitReached,
+		Message: "No more verification codes can be sent for this sign-up.",
+	}}
+}
+
+// firstShortDescription is the headline and remediation of a MeshKit error, for one-line messages.
+func firstShortDescription(err error) string {
+	msg := strings.TrimSpace(meshkitErrors.GetSDescription(err))
+	if msg == "" {
+		return "the request failed."
+	}
+	msg = strings.TrimRight(msg, ".") + "."
+	if fix := strings.TrimSpace(meshkitErrors.GetRemedy(err)); fix != "" {
+		msg += " " + fix
+	}
+	return msg
 }
 
 func reasonsSuffix(e *signupAPIError) string {

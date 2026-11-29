@@ -2251,7 +2251,7 @@
         "long_description": "",
         "short_description": "",
         "probable_cause": "The provider is unreachable or the network connection was interrupted\nThe provider answered with a body that is not valid JSON",
-        "suggested_remediation": "Check your network connection and the provider URL, then run `mesheryctl system signup` again"
+        "suggested_remediation": "Check your network connection and the provider URL, then try again"
       },
       "1271": {
         "name": "ErrSignupRefusedCode",

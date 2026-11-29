@@ -17,6 +17,7 @@ package system
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/meshery/meshkit/errors"
 )
@@ -652,7 +653,7 @@ func ErrSignupRequest(operation string, err error) error {
 		[]string{fmt.Sprintf("Unable to complete sign-up request %q", operation)},
 		[]string{fmt.Sprintf("The request to the provider failed: %v", err)},
 		[]string{"The provider is unreachable or the network connection was interrupted", "The provider answered with a body that is not valid JSON"},
-		[]string{"Check your network connection and the provider URL, then run `mesheryctl system signup` again"}), err)
+		[]string{"Check your network connection and the provider URL, then try again"}), err)
 }
 
 // ErrSignupRefused is returned when the provider refuses a sign-up operation.
@@ -670,8 +671,8 @@ func ErrSignupRefused(code, message, remediation string) error {
 // ErrSignupRateLimited is returned when the provider answers 429.
 func ErrSignupRateLimited(retryAfter string) error {
 	wait := "a little while"
-	if retryAfter != "" {
-		wait = retryAfter + " seconds"
+	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
+		wait = fmt.Sprintf("%d seconds", secs)
 	}
 	return errors.New(
 		ErrSignupRateLimitedCode,
@@ -679,7 +680,7 @@ func ErrSignupRateLimited(retryAfter string) error {
 		[]string{"Too many sign-up requests"},
 		[]string{"The provider is rate limiting sign-up requests from this network."},
 		[]string{"Sign-up requests are limited per client network and globally"},
-		[]string{fmt.Sprintf("Wait %s and run `mesheryctl system signup` again", wait)})
+		[]string{fmt.Sprintf("Wait %s and try again.", wait)})
 }
 
 // ErrSignupProofOfWork is returned when the proof-of-work challenge cannot be solved.

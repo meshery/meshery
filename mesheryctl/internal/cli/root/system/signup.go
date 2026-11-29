@@ -15,6 +15,7 @@
 package system
 
 import (
+	"context"
 	"crypto/rand"
 	stderrors "errors"
 	"io"
@@ -23,12 +24,14 @@ import (
 	"os/signal"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/manifoldco/promptui"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitErrors "github.com/meshery/meshkit/errors"
+	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -101,17 +104,28 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 
 		provider, providerKey, err := utils.SelectProvider(mctlCfg, systemSignupFlags.Provider)
 		if err != nil {
-			return reportSignupError(err)
+			// A structured error (for example an unknown --provider) already
+			// names its cause and remediation; anything else is a failure to
+			// reach the Meshery Server, as in `system login`.
+			var structured *meshkitErrors.Error
+			if stderrors.As(err, &structured) {
+				return reportSignupError(err)
+			}
+			return errors.Wrap(err, "unable to list providers: Unable to reach Meshery Server. Verify system readiness with `mesheryctl system check`.")
 		}
 		baseURL, err := signupBaseURL(provider)
 		if err != nil {
 			return reportSignupError(err)
 		}
 
-		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+		parent := cmd.Context()
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, stop := signal.NotifyContext(parent, os.Interrupt)
 		defer stop()
 
-		flow := newSignupFlow(newSignupAPI(baseURL), terminalSignupPrompter{}, cmd.OutOrStdout())
+		flow := newSignupFlow(newSignupAPI(baseURL), newSignupPrompter(), cmd.OutOrStdout())
 		in, err := flow.collectInput(systemSignupFlags)
 		if err != nil {
 			return reportSignupError(err)
@@ -174,17 +188,19 @@ func signupBaseURL(p utils.Provider) (string, error) {
 	return base, nil
 }
 
+// newSignupPrompter returns the prompter the command reads from; tests replace it.
+var newSignupPrompter = func() signupPrompter { return terminalSignupPrompter{} }
+
 func newSignupFlow(api *signupAPI, p signupPrompter, out io.Writer) *signupFlow {
 	f := &signupFlow{
 		api:              api,
 		prompt:           p,
 		out:              out,
-		sleep:            time.Sleep,
+		sleep:            sleepContext,
 		now:              time.Now,
 		rand:             rand.Reader,
 		maxProvisionWait: signupMaxProvisionWait,
 	}
-	api.sleep = time.Sleep
 	if utils.IsInteractiveTerminal() {
 		f.spinner = func(label string) func() {
 			s := utils.CreateDefaultSpinner(label, "")
@@ -203,7 +219,7 @@ func (f *signupFlow) collectInput(flags cmdSystemSignupFlags) (signupInput, erro
 	var in signupInput
 	var err error
 	ask := func(label, preset string, validate func(string) error) (string, error) {
-		if preset != "" {
+		if preset = strings.TrimSpace(preset); preset != "" {
 			return preset, nil
 		}
 		return f.prompt.Text(label, validate)
@@ -233,7 +249,7 @@ func (f *signupFlow) collectInput(flags cmdSystemSignupFlags) (signupInput, erro
 
 func validateSignupEmail(s string) error {
 	s = strings.TrimSpace(s)
-	if len(s) > 254 {
+	if utf8.RuneCountInString(s) > 254 {
 		return stderrors.New("the email address is too long")
 	}
 	addr, err := mail.ParseAddress(s)
@@ -245,7 +261,7 @@ func validateSignupEmail(s string) error {
 
 func validateSignupName(s string) error {
 	s = strings.TrimSpace(s)
-	if s == "" || len(s) > 64 {
+	if n := utf8.RuneCountInString(s); n == 0 || n > 64 {
 		return stderrors.New("must be 1 to 64 characters")
 	}
 	return nil

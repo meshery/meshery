@@ -4227,7 +4227,7 @@
         "The provider answered with a body that is not valid JSON"
       ],
       "suggestedRemediation": [
-        "Check your network connection and the provider URL, then run `mesheryctl system signup` again"
+        "Check your network connection and the provider URL, then try again"
       ]
     },
     {
