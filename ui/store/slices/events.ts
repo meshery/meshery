@@ -1,5 +1,31 @@
-import { createEntityAdapter, createSlice, isPlainObject } from '@reduxjs/toolkit';
+import {
+  createEntityAdapter,
+  createSlice,
+  isPlainObject,
+  type PayloadAction,
+} from '@reduxjs/toolkit';
 import { SEVERITY, STATUS } from '../../components/layout/NotificationCenter/constants';
+
+interface PushEventPayload {
+  id: string | number;
+  severity?: string;
+  status?: string;
+  [key: string]: any;
+}
+
+interface UpdateIsEventCheckedPayload {
+  id: string | number;
+  value?: unknown;
+  [key: string]: any;
+}
+
+const isPushEventPayload = (obj: unknown): obj is PushEventPayload => {
+  return isPlainObject(obj) && Boolean((obj as Record<string, any>)?.id);
+};
+
+const isUpdateEventCheckedPayload = (obj: unknown): obj is UpdateIsEventCheckedPayload => {
+  return isPlainObject(obj) && Boolean((obj as Record<string, any>)?.id);
+};
 
 const initialState = {
   current_view: {
@@ -182,19 +208,20 @@ export const eventsSlice = createSlice({
       state.current_view.failed_request = action.payload || null;
     },
 
-    pushEvent: (state, action) => {
-      if (!isPlainObject(action?.payload) || !action.payload.id) {
+    pushEvent: (state, action: PayloadAction<PushEventPayload>) => {
+      const payload = action?.payload;
+      if (!isPushEventPayload(payload)) {
         return;
       }
       const event = {
-        ...action.payload,
+        ...payload,
         severity:
-          typeof action.payload?.severity === 'string'
-            ? action.payload.severity.trim() || defaultEventProperties.severity
+          typeof payload?.severity === 'string'
+            ? payload.severity.trim() || defaultEventProperties.severity
             : defaultEventProperties.severity,
         status:
-          typeof action.payload?.status === 'string'
-            ? action.payload.status.trim() || defaultEventProperties.status
+          typeof payload?.status === 'string'
+            ? payload.status.trim() || defaultEventProperties.status
             : defaultEventProperties.status,
       };
       // The server broadcasts an occurrence counted on, or the resolution of,
@@ -221,8 +248,9 @@ export const eventsSlice = createSlice({
 
     updateEvent: eventsEntityAdapter.updateOne,
     updateEvents: eventsEntityAdapter.updateMany,
-    updateIsEventChecked: (state, { payload }) => {
-      if (!isPlainObject(payload) || !payload.id) {
+    updateIsEventChecked: (state, action: PayloadAction<UpdateIsEventCheckedPayload>) => {
+      const payload = action?.payload;
+      if (!isUpdateEventCheckedPayload(payload)) {
         return;
       }
       const { id, value } = payload;
