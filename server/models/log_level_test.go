@@ -39,6 +39,10 @@ func TestResolveLogLevelFromEnvironment(t *testing.T) {
 		debug     string
 		want      logrus.Level
 		wantError bool
+		// wantInUse is the level the warning must say the server uses, and
+		// notInUse a level it must not claim.
+		wantInUse string
+		notInUse  string
 	}{
 		{name: "unset", want: logrus.InfoLevel},
 		{name: "empty", logLevel: "", set: true, want: logrus.InfoLevel},
@@ -48,13 +52,13 @@ func TestResolveLogLevelFromEnvironment(t *testing.T) {
 		{name: "debug number", logLevel: "5", set: true, want: logrus.DebugLevel},
 		{name: "trace", logLevel: "6", set: true, want: logrus.TraceLevel},
 		{name: "surrounding whitespace", logLevel: " 2 ", set: true, want: logrus.ErrorLevel},
-		{name: "level name", logLevel: "debug", set: true, want: logrus.InfoLevel, wantError: true},
+		{name: "level name", logLevel: "debug", set: true, want: logrus.InfoLevel, wantError: true, wantInUse: "4 (info)"},
 		{name: "above trace", logLevel: "7", set: true, want: logrus.InfoLevel, wantError: true},
 		{name: "negative", logLevel: "-1", set: true, want: logrus.InfoLevel, wantError: true},
 		{name: "fraction", logLevel: "4.5", set: true, want: logrus.InfoLevel, wantError: true},
 		{name: "DEBUG overrides a valid level", logLevel: "2", set: true, debug: "true", want: logrus.DebugLevel},
 		{name: "DEBUG overrides trace", logLevel: "6", set: true, debug: "true", want: logrus.DebugLevel},
-		{name: "DEBUG with an invalid level still reports it", logLevel: "verbose", set: true, debug: "true", want: logrus.DebugLevel, wantError: true},
+		{name: "DEBUG with an invalid level still reports it", logLevel: "verbose", set: true, debug: "true", want: logrus.DebugLevel, wantError: true, wantInUse: "5 (debug)", notInUse: "info"},
 		{name: "DEBUG false keeps the level", logLevel: "3", set: true, debug: "false", want: logrus.WarnLevel},
 	}
 	for _, tc := range tests {
@@ -74,6 +78,12 @@ func TestResolveLogLevelFromEnvironment(t *testing.T) {
 				// The warning is all an operator sees, so it must name the bad value.
 				if !strings.Contains(err.Error(), tc.logLevel) {
 					t.Errorf("ResolveLogLevel() error = %q, want it to contain the value %q", err, tc.logLevel)
+				}
+				if tc.wantInUse != "" && !strings.Contains(err.Error(), tc.wantInUse) {
+					t.Errorf("ResolveLogLevel() error = %q, want it to name the level in use, %q", err, tc.wantInUse)
+				}
+				if tc.notInUse != "" && strings.Contains(err.Error(), tc.notInUse) {
+					t.Errorf("ResolveLogLevel() error = %q, want it not to claim %q", err, tc.notInUse)
 				}
 			} else if err != nil {
 				t.Errorf("ResolveLogLevel() error = %v, want nil", err)
