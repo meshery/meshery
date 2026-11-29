@@ -67,8 +67,8 @@ section[class*="tabbed"] {
   color: var(--color-secondary-dark);
   border: 1px solid #ddd;
   border-top: 2px solid var(--brand-color);
-  border-bottom: 1px solid var(--background-primary);
-  background-color: var(--background-primary);
+  border-bottom: 1px solid var(--color-primary-light);
+  background-color: var(--color-primary-light);
   margin-bottom: -1px;
   z-index: 1;
 }
