@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useStore } from 'react-redux';
 import { notificationCenterApi } from '../../../rtk-query/notificationCenter';
 
 const DELETE_CHUNK_SIZE = 100;
@@ -114,6 +114,7 @@ export const useIsDeletingAllNotifications = () => useRunState().isPending;
 
 export const useDeleteAllNotifications = (onSettled: () => void) => {
   const dispatch = useDispatch();
+  const store = useStore();
   const { isPending, outcome } = useRunState();
   const outcomeOnMount = useRef(outcome);
   const isNew = outcome !== outcomeOnMount.current;
@@ -125,10 +126,14 @@ export const useDeleteAllNotifications = (onSettled: () => void) => {
   const deleteAll = () => {
     if (runState.isPending) return;
     setRunState({ ...runState, isPending: true });
+    const fetchEvents = fetchAfterPendingRead(store, (args: { page: number; filters: object }) =>
+      dispatch(getEvents.initiate(args, { subscribe: false, forceRefetch: true })),
+    );
     const fetchPage = (page: number) =>
-      dispatch(
-        getEvents.initiate({ page, filters: {} }, { subscribe: false, forceRefetch: true }),
-      ).unwrap();
+      fetchEvents({ page, filters: {} }).then((result) => {
+        if (result.isError) throw result.error;
+        return result.data;
+      });
     const deleteIds = (ids: string[]) => {
       const request = dispatch(deleteEvents.initiate({ ids }));
       return request.unwrap().finally(request.reset);
