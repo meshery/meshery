@@ -272,6 +272,7 @@ The active theme is represented by the `dark-mode` class on the `body` element.
   `light-mode` and `dark-mode`.
 - When `mode` is not set, the site follows `prefers-color-scheme`. Changes to the
   operating system theme are applied only while no explicit choice is stored.
+  If `window.matchMedia` is unavailable, the site defaults to dark mode.
 - Theme changes are synchronized across open tabs through the `storage` event.
 - The early theme script exposes `window.applyDocsTheme` so the navbar script can
   reuse the same class and image update logic.
@@ -302,7 +303,7 @@ brand accents. When adding a new theme-aware color, define its light value in
 2. Inspect `localStorage.mode` to verify whether an explicit choice is stored.
 3. Check the computed value of the relevant CSS variable in browser developer
    tools rather than only inspecting the SCSS source.
-4. Test with `localStorage.mode` cleared to follow the operating system setting.
+4. Test with `localStorage.mode` cleared and the page reloaded to follow the operating system setting.
 5. Verify both themes at desktop and mobile widths, including images and
    component-specific overrides.
 
