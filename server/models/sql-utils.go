@@ -94,7 +94,7 @@ func setNewDBInstance() error {
 		LogLevel: logLevel,
 	})
 	if err != nil {
-		return fmt.Errorf("create the logger for the database: %w", err)
+		return ErrInitLogger(err)
 	}
 
 	handler, err := database.New(database.Options{
