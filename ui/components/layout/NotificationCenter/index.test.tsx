@@ -56,6 +56,7 @@ const sliceState = {
 
 vi.mock('react-redux', () => ({
   useDispatch: () => dispatchMock,
+  useStore: () => null,
   useSelector: (sel: any) =>
     sel({
       events: {
@@ -92,6 +93,7 @@ const deleteAllRun = {
   onSettled: () => {},
 };
 vi.mock('./deleteAllNotifications', () => ({
+  fetchAfterPendingRead: (_store: unknown, fetch: unknown) => fetch,
   useDeleteAllNotifications: (onSettled: () => void) => {
     deleteAllRun.onSettled = onSettled;
     return deleteAllRun;

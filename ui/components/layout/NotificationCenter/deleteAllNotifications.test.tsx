@@ -14,6 +14,7 @@ import eventsReducer, { loadEvents, selectEvents } from '../../../store/slices/e
 import {
   MAX_PAGES,
   deleteAllNotifications,
+  fetchAfterPendingRead,
   useDeleteAllNotifications,
   useIsDeletingAllNotifications,
 } from './deleteAllNotifications';
@@ -102,6 +103,7 @@ describe('useDeleteAllNotifications with the real store', () => {
   let requests: string[];
   let fail: { get?: number; delete?: number };
   let gate: Promise<void> | undefined;
+  let unreadGate: Promise<void> | undefined;
 
   const respond = (status: number, body?: unknown) =>
     new Response(body === undefined ? '' : JSON.stringify(body), { status });
@@ -111,6 +113,7 @@ describe('useDeleteAllNotifications with the real store', () => {
     requests = [];
     fail = {};
     gate = undefined;
+    unreadGate = undefined;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
       const request = input as Request;
       const params = new URL(request.url).searchParams;
@@ -118,8 +121,10 @@ describe('useDeleteAllNotifications with the real store', () => {
         const page = Number(params.get('page'));
         requests.push(`GET ${page} ${params.get('status') ?? 'all'}`);
         await gate;
+        const rows = pageOf(serverIds, page, Number(params.get('pagesize')));
+        if (params.get('status') === 'unread') await unreadGate;
         if (fail.get === page) return respond(500, {});
-        return respond(200, pageOf(serverIds, page, Number(params.get('pagesize'))));
+        return respond(200, rows);
       }
       const { ids } = JSON.parse(await request.text());
       requests.push(`DELETE ${ids.length}`);
@@ -140,8 +145,9 @@ describe('useDeleteAllNotifications with the real store', () => {
         getDefault({ serializableCheck: false, immutableCheck: false }).concat(api.middleware),
     });
     const { getEvents } = notificationCenterApi.endpoints;
-    const fetchEvents = (args: any) =>
-      store.dispatch(getEvents.initiate(args, { subscribe: false }));
+    const fetchEvents = fetchAfterPendingRead(store, (args: any) =>
+      store.dispatch(getEvents.initiate(args, { forceRefetch: true })),
+    );
     const reload = vi.fn(() =>
       store.dispatch(loadEvents(fetchEvents, 0, { status: 'unread' }) as any),
     );
@@ -150,7 +156,7 @@ describe('useDeleteAllNotifications with the real store', () => {
     requests = [];
     const wrapper = ({ children }: any) => <Provider store={store}>{children}</Provider>;
     const mount = () => renderHook(() => useDeleteAllNotifications(reload), { wrapper });
-    return { store, reload, mount, hook: mount() };
+    return { store, reload, mount, fetchEvents, hook: mount() };
   };
 
   it('deletes notifications beyond the loaded page, listing them all first', async () => {
@@ -223,4 +229,38 @@ describe('useDeleteAllNotifications with the real store', () => {
     expect(serverIds).toEqual([]);
     expect(reload).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    { result: 'every delete succeeding', fail: {}, shown: [] as string[], switchTo: undefined },
+    { result: 'a delete failing', fail: { delete: 2 }, shown: makeIds(150).slice(100, 115) },
+    { result: 'the filter changing meanwhile', fail: {}, shown: [], switchTo: { status: 'read' } },
+  ])(
+    'Clear all notifications: reloads the view from a read sent after the last delete, with $result',
+    async ({ fail: failures, shown, switchTo }) => {
+      serverIds = makeIds(150);
+      const { store, reload, hook, fetchEvents } = await setup();
+      let release = () => {};
+      unreadGate = new Promise((resolve) => (release = resolve));
+      const older = store.dispatch(loadEvents(fetchEvents, 0, { status: 'unread' }) as any);
+      await waitFor(() => expect(requests).toEqual(['GET 0 unread']));
+      fail = failures;
+
+      act(() => hook.result.current.deleteAll());
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      unreadGate = undefined;
+      if (switchTo) store.dispatch(loadEvents(fetchEvents, 0, switchTo) as any);
+      release();
+      await older;
+      await reload.mock.results[0]!.value;
+
+      await waitFor(() =>
+        expect(selectEvents(store.getState()).map(({ id }: any) => id)).toEqual(shown),
+      );
+      const lastDelete = requests.findLastIndex((r) => r.startsWith('DELETE'));
+      expect(requests.slice(lastDelete + 1)).toContain('GET 0 unread');
+      expect(store.getState().events.current_view.filters).toEqual(
+        switchTo ?? { status: 'unread' },
+      );
+    },
+  );
 });
