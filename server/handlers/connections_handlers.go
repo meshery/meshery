@@ -437,6 +437,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	obj := "connections"
 
 	if err != nil {
+		h.log.Error(err)
 		h.log.Error(ErrQueryGet(obj))
 		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
 		return
@@ -457,11 +458,14 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 // query, applying it here instead: a connection whose status changes
 // mid-walk can then neither move across a page boundary nor shift the
 // offsets of the rows after it. The result is sorted into the requested
-// order. Rows are de-duplicated by ID, and a full page that adds no new rows
-// before totalCount is reached fails the request, so a provider that ignores
-// the page number can neither keep it looping nor pass off a partial list.
-// A connection deleted during the walk can still shift one row past a
-// boundary and drop it from the result.
+// order. Rows are de-duplicated by ID. The walk ends once it holds the
+// totalCount the latest page reports, so a connection deleted mid-walk lowers
+// the target instead of failing the request. A page that is short, or that
+// adds no new rows, before that count is reached fails the request, so a
+// provider that ignores the page number or caps its page size can neither
+// keep it looping nor pass off a partial list as complete. Deleting a row
+// the walk has already read can still shift one later row past a boundary
+// and drop it from the result.
 func getAllConnections(req *http.Request, provider models.Provider, userID, search, order, filter string, status, kind, connType []string, name string) (*connections.ConnectionPage, error) {
 	const pageSize = 100
 	wantStatus := make(map[string]bool, len(status))
@@ -494,11 +498,11 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 				all.Connections = append(all.Connections, c)
 			}
 		}
-		if len(p.Connections) < pageSize || len(seen) >= all.TotalCount {
+		if len(seen) >= p.TotalCount {
 			break
 		}
-		if added == 0 {
-			return nil, ErrGetConnections(fmt.Errorf("provider repeated page %d without new rows after %d of %d connections", page, len(seen), all.TotalCount))
+		if len(p.Connections) < pageSize || added == 0 {
+			return nil, ErrGetConnections(fmt.Errorf("provider stopped after %d of %d connections: page %d returned %d rows, %d new", len(seen), p.TotalCount, page, len(p.Connections), added))
 		}
 	}
 	sortConnections(all.Connections, order)
@@ -509,7 +513,8 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 }
 
 // sortConnections orders rows the way ConnectionPersister would for the same
-// order parameter, falling back to its updated_at desc default.
+// order parameter, falling back to its updated_at desc default and breaking
+// ties on id.
 func sortConnections(conns []*connections.Connection, order string) {
 	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
@@ -523,12 +528,20 @@ func sortConnections(conns []*connections.Connection, order string) {
 		}
 		switch col {
 		case "name":
-			return a.Name < b.Name
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
 		case "created_at":
-			return a.CreatedAt.Before(b.CreatedAt)
+			if !a.CreatedAt.Equal(b.CreatedAt) {
+				return a.CreatedAt.Before(b.CreatedAt)
+			}
 		default:
-			return a.UpdatedAt.Before(b.UpdatedAt)
+			if !a.UpdatedAt.Equal(b.UpdatedAt) {
+				return a.UpdatedAt.Before(b.UpdatedAt)
+			}
 		}
+		// Ties fall back to id asc, as ConnectionPersister orders them.
+		return conns[i].ID.String() < conns[j].ID.String()
 	})
 }
 

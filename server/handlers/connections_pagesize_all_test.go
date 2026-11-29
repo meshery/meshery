@@ -382,3 +382,110 @@ func TestGetConnectionsPageSizeAllStopsWhenPageAddsNothing(t *testing.T) {
 		t.Fatalf("reads=%d returned=%d totalCount=%d, want 1/100/100", complete.reads, len(page.Connections), page.TotalCount)
 	}
 }
+
+// A provider that caps its page size below the walk's request returns a short
+// first page while still reporting the full total; that must fail rather than
+// pass the first page off as the complete list.
+func TestGetConnectionsPageSizeAllShortPageBeforeTotalFails(t *testing.T) {
+	stub := &scriptedProvider{first: scriptedConnections(50), total: 250}
+	rec, _ := getAllPage(t, stub, "pageSize=all")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"connections"`) {
+		t.Fatalf("error response carries a partial connections list: %s", rec.Body.String())
+	}
+	if stub.reads != 1 {
+		t.Fatalf("provider reads = %d, want 1", stub.reads)
+	}
+}
+
+// deleteDuringWalkProvider deletes one not-yet-read connection right after the
+// first page is read, so the last page comes back short and the total drops.
+type deleteDuringWalkProvider struct {
+	*models.DefaultLocalProvider
+	victim core.Uuid
+	reads  int
+}
+
+func (p *deleteDuringWalkProvider) GetConnections(req *http.Request, userID string, page, pageSize int, search, order, filter string, status, kind, connType []string, name string) (*connections.ConnectionPage, error) {
+	res, err := p.DefaultLocalProvider.GetConnections(req, userID, page, pageSize, search, order, filter, status, kind, connType, name)
+	p.reads++
+	if p.reads == 1 {
+		if _, derr := p.ConnectionPersister.DeleteConnectionById(p.victim); derr != nil {
+			return nil, derr
+		}
+	}
+	return res, err
+}
+
+// A connection deleted mid-walk shrinks the total along with the last page, so
+// the walk still completes and returns every remaining connection.
+func TestGetConnectionsPageSizeAllSurvivesDeleteDuringWalk(t *testing.T) {
+	persister, _ := newPageSizeAllPersister(t)
+	const count = 250
+	var saved []*connections.Connection
+	for i := 0; i < count; i++ {
+		c, err := persister.SaveConnection(&connections.Connection{Name: fmt.Sprintf("prom-%03d", i), Kind: "prometheus", ConnectionType: "observability", SubType: "monitoring", Status: connections.CONNECTED})
+		if err != nil {
+			t.Fatalf("save connection: %v", err)
+		}
+		saved = append(saved, c)
+	}
+	victim := saved[count-1] // newest, so it sits on the last created_at page
+	stub := &deleteDuringWalkProvider{DefaultLocalProvider: &models.DefaultLocalProvider{ConnectionPersister: persister}, victim: victim.ID}
+
+	rec, page := getAllPage(t, stub, "pageSize=all")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", rec.Code, rec.Body.String())
+	}
+	got := make(map[core.Uuid]bool, count)
+	for _, c := range page.Connections {
+		got[c.ID] = true
+	}
+	for _, c := range saved[:count-1] {
+		if !got[c.ID] {
+			t.Fatalf("connection %s missing from the result", c.Name)
+		}
+	}
+	if got[victim.ID] || len(page.Connections) != count-1 || page.TotalCount != count-1 {
+		t.Fatalf("returned=%d totalCount=%d victimReturned=%v, want %d without the deleted connection", len(page.Connections), page.TotalCount, got[victim.ID], count-1)
+	}
+}
+
+// Ties in the requested column are ordered by id, as ConnectionPersister
+// orders them, so pageSize=all lists tied rows in the same order as the
+// regular paged reads.
+func TestGetConnectionsPageSizeAllOrdersTiesLikePagedReads(t *testing.T) {
+	persister, db := newPageSizeAllPersister(t)
+	const count = 150
+	base := time.Now().Add(-time.Hour).UTC()
+	for i := 0; i < count; i++ {
+		// Same name for every row and increasing created_at, so the created_at
+		// walk order differs from the id order the persister uses for ties.
+		ts := base.Add(time.Duration(i) * time.Second)
+		c := &connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4())), Name: "dup", Kind: "prometheus", Status: connections.CONNECTED, CreatedAt: ts, UpdatedAt: ts}
+		if err := db.Create(c).Error; err != nil {
+			t.Fatalf("create connection: %v", err)
+		}
+	}
+	provider := &models.DefaultLocalProvider{ConnectionPersister: persister}
+
+	_, all := getAllPage(t, provider, "pageSize=all&order=name%20asc")
+	var paged []*connections.Connection
+	for p := 0; p*100 < count; p++ {
+		rec, pg := getAllPage(t, provider, fmt.Sprintf("page=%d&pageSize=100&order=name%%20asc", p))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("page %d status = %d", p, rec.Code)
+		}
+		paged = append(paged, pg.Connections...)
+	}
+	if len(all.Connections) != count || len(paged) != count {
+		t.Fatalf("all=%d paged=%d, want %d each", len(all.Connections), len(paged), count)
+	}
+	for i := range paged {
+		if all.Connections[i].ID != paged[i].ID {
+			t.Fatalf("row %d: pageSize=all has %s, paged reads have %s", i, all.Connections[i].ID, paged[i].ID)
+		}
+	}
+}
