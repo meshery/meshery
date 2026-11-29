@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -309,9 +310,21 @@ func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 	return true
 }
 
+// designGraphJSON encodes the components and relationships of a design, the
+// part of a pass's input that its actions change. A pass that leaves them
+// unchanged hands the next pass the same input, so running it cannot progress -
+// as with an update_component to a key the component envelope cannot hold.
+func designGraphJSON(design pattern.PatternFile) ([]byte, error) {
+	return json.Marshal(struct {
+		Components    []*component.ComponentDefinition       `json:"components"`
+		Relationships []*relationship.RelationshipDefinition `json:"relationships"`
+	}{design.Components, design.Relationships})
+}
+
 // MAX_RE_EVALUATION_DEPTH is the maximum number of re-evaluation passes. The loop also
-// stops early when the caller's evalIterations limit is reached, or when the response
-// contains no further re-evaluation-triggering actions. Reaching this depth limit logs a
+// stops early when the caller's evalIterations limit is reached, when the response
+// contains no further re-evaluation-triggering actions, or when a pass leaves the
+// design's components and relationships unchanged. Reaching this depth limit logs a
 // warning and returns a partial result.
 const MAX_RE_EVALUATION_DEPTH = 5
 
@@ -468,6 +481,8 @@ func (h *Handler) EvaluateDesign(
 		var evaluationResponse pattern.EvaluationResponse
 		var err error
 
+		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
+
 		if useGoEngine && h.GoEngine != nil {
 			evaluationResponse, err = h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
 		} else {
@@ -505,7 +520,10 @@ func (h *Handler) EvaluateDesign(
 		lastEvaluationResponse.Actions = append(lastEvaluationResponse.Actions, evaluationResponse.Actions...)
 		mergeTraceUnique(&lastEvaluationResponse.Trace, &evaluationResponse.Trace)
 
-		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) {
+		graphAfter, graphAfterErr := designGraphJSON(evaluationResponse.Design)
+		designUnchanged := graphBeforeErr == nil && graphAfterErr == nil && bytes.Equal(graphBefore, graphAfter)
+
+		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) || designUnchanged {
 			if h.log != nil {
 				h.log.Info("Evaluation completed in iteration ", i+1)
 			}

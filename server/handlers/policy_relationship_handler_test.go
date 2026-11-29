@@ -19,6 +19,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	policyv1beta1 "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/schemas/models/core"
@@ -1648,4 +1649,108 @@ func TestPolicyEvalTimeout_WarnsOncePerHandler(t *testing.T) {
 	other, otherBuf := newHandler()
 	assert.Equal(t, defaultPolicyEvalTimeout, other.policyEvalTimeout())
 	assert.Equal(t, 1, strings.Count(otherBuf.String(), "ignoring POLICY_EVAL_TIMEOUT"))
+}
+
+// TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged drives the default Rego
+// engine with a mutatedRef of ["name"], a top-level key ComponentDefinition does
+// not model (shipped aws-secretsmanager-controller relationships use it). Rego
+// emits update_component for it on every pass, but decoding its design drops
+// the key, so a pass changes nothing and running another cannot help. The loop
+// must stop after the first pass instead of running to the depth limit.
+func TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged(t *testing.T) {
+	ruleID, err := uuid.FromString("00000000-0000-0000-0000-0000000000f1")
+	require.NoError(t, err)
+	secretID, err := uuid.FromString("00000000-0000-0000-0000-0000000000f2")
+	require.NoError(t, err)
+	relID, err := uuid.FromString("00000000-0000-0000-0000-0000000000f3")
+	require.NoError(t, err)
+
+	rule := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Rule"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "rule-1",
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"eventBusName": "bus-alpha"},
+		},
+	}
+	rule.ID = ruleID
+	secret := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Secret"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "secret-1",
+		Configuration:  map[string]interface{}{},
+	}
+	secret.ID = secretID
+
+	mRef := relationship.MutatorRef{[]string{"configuration", "spec", "eventBusName"}}
+	tRef := relationship.MutatedRef{[]string{"name"}}
+	status := relationship.RelationshipDefinitionStatus("approved")
+	fromKind, toKind := "Rule", "Secret"
+	selectors := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{{
+					ID:   &ruleID,
+					Kind: &fromKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatorRef: &mRef,
+					},
+				}},
+				To: []relationship.SelectorItem{{
+					ID:   &secretID,
+					Kind: &toKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatedRef: &tRef,
+					},
+				}},
+			},
+		},
+	}
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Edge,
+		RelationshipType: "non-binding",
+		SubType:          "network",
+		Status:           &status,
+		Model:            model.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectors,
+	}
+	rel.ID = relID
+
+	design := pattern.PatternFile{
+		Version:       "0.0.1",
+		Components:    []*component.ComponentDefinition{rule, secret},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	rm, _ := newTestRegistryManager(t)
+	rego, err := policies.NewRegoInstance(models.PoliciesPath, rm)
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+	log, err := logger.New("policy-eval-unchanged-test", logger.Options{Output: &buf, LogLevel: int(logrus.InfoLevel)})
+	require.NoError(t, err)
+	h := &Handler{log: log, registryManager: rm, Rego: rego}
+
+	viper.Set("USE_GO_POLICY_ENGINE", false)
+
+	resp, err := h.EvaluateDesign(pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
+	require.NoError(t, err)
+
+	phantom := false
+	for _, a := range resp.Actions {
+		if a.Op == "update_component" {
+			phantom = true
+		}
+	}
+	require.True(t, phantom, "precondition: the engine must emit update_component for the unholdable key")
+
+	assert.Contains(t, buf.String(), "Evaluation completed in iteration 1",
+		"a pass that changes nothing must end the loop rather than repeat until the iteration limit")
+
+	for _, c := range resp.Design.Components {
+		if c.ID == secretID {
+			assert.Equal(t, "secret-1", string(c.DisplayName))
+			assert.Empty(t, c.Configuration, "an envelope reference must not be written into configuration")
+		}
+	}
 }
