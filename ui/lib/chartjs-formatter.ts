@@ -724,7 +724,7 @@ export function makeMultiChart(rawdata, results) {
   };
 
   const label_trunc = function (str) {
-    if (str.length > length) {
+    if (str.length > 20) {
       return str.match(/.{1,20}/g);
     } else {
       return str;
