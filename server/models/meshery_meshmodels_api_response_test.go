@@ -118,11 +118,31 @@ func topLevelKeysMeshmodels(m map[string]json.RawMessage) []string {
 }
 
 func TestFindDuplicateComponents_Empty(t *testing.T) {
-	if got := FindDuplicateComponents(nil); len(got) != 0 {
-		t.Errorf("expected empty slice for nil input, got len=%d", len(got))
+	if got := FindDuplicateComponents(nil); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for nil input, got %#v", got)
 	}
-	if got := FindDuplicateComponents([]component.ComponentDefinition{}); len(got) != 0 {
-		t.Errorf("expected empty slice for empty input, got len=%d", len(got))
+	if got := FindDuplicateComponents([]component.ComponentDefinition{}); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for empty input, got %#v", got)
+	}
+}
+
+func TestMeshmodelComponentsDuplicateAPIResponse_MarshalEmptyComponentsEmitsEmptyArray(t *testing.T) {
+	p := MeshmodelComponentsDuplicateAPIResponse{
+		Page:       1,
+		PageSize:   25,
+		TotalCount: 0,
+		Components: FindDuplicateComponents(nil),
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if string(top["components"]) != "[]" {
+		t.Errorf("expected components to be [] on wire, got %s", string(top["components"]))
 	}
 }
 
@@ -133,14 +153,23 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 				Kind:    "CustomWorkload",
 				Version: "v1",
 			},
-			Model: nil, // Must not panic
+			Model: nil, // Missing model
 		},
 		{
 			Component: component.Component{
 				Kind:    "CustomWorkload",
 				Version: "v1",
 			},
-			Model: nil, // Same kind & version with nil model -> duplicate
+			Model: nil, // Missing model -> duplicate of index 0
+		},
+		{
+			Component: component.Component{
+				Kind:    "CustomWorkload",
+				Version: "v1",
+			},
+			Model: &model.ModelDefinition{
+				Name: "", // Non-nil model with empty name -> NOT duplicate of missing model
+			},
 		},
 		{
 			Component: component.Component{
@@ -154,8 +183,8 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 	}
 
 	result := FindDuplicateComponents(comps)
-	if len(result) != 3 {
-		t.Fatalf("expected 3 results, got %d", len(result))
+	if len(result) != 4 {
+		t.Fatalf("expected 4 results, got %d", len(result))
 	}
 
 	if result[0].Duplicates != 1 {
@@ -165,7 +194,10 @@ func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
 		t.Errorf("expected 1 duplicate for second nil-model component, got %d", result[1].Duplicates)
 	}
 	if result[2].Duplicates != 0 {
-		t.Errorf("expected 0 duplicates for unique component, got %d", result[2].Duplicates)
+		t.Errorf("expected 0 duplicates for empty-name model (must not bucket with nil model), got %d", result[2].Duplicates)
+	}
+	if result[3].Duplicates != 0 {
+		t.Errorf("expected 0 duplicates for unique component, got %d", result[3].Duplicates)
 	}
 }
 
@@ -206,8 +238,11 @@ func TestFindDuplicateComponents_Counts(t *testing.T) {
 }
 
 func TestFindDuplicateModels(t *testing.T) {
-	if got := FindDuplicateModels(nil); len(got) != 0 {
-		t.Errorf("expected empty slice for nil input, got len=%d", len(got))
+	if got := FindDuplicateModels(nil); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for nil input, got %#v", got)
+	}
+	if got := FindDuplicateModels([]model.ModelDefinition{}); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for empty input, got %#v", got)
 	}
 
 	models := []model.ModelDefinition{
@@ -229,6 +264,26 @@ func TestFindDuplicateModels(t *testing.T) {
 	}
 	if result[2].Duplicates != 0 {
 		t.Errorf("expected 0 duplicates for unique model, got %d", result[2].Duplicates)
+	}
+}
+
+func TestMeshmodelsDuplicateAPIResponse_MarshalEmptyModelsEmitsEmptyArray(t *testing.T) {
+	p := MeshmodelsDuplicateAPIResponse{
+		Page:       1,
+		PageSize:   25,
+		TotalCount: 0,
+		Models:     FindDuplicateModels(nil),
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if string(top["models"]) != "[]" {
+		t.Errorf("expected models to be [] on wire, got %s", string(top["models"]))
 	}
 }
 

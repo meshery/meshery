@@ -487,21 +487,34 @@ func (p *MeshmodelRegistrantsAPIResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type componentKey struct {
+	kind      string
+	version   string
+	modelName string
+	hasModel  bool
+}
+
 func FindDuplicateComponents(components []component.ComponentDefinition) []DuplicateResponseComponent {
 	n := len(components)
 	if n == 0 {
 		return []DuplicateResponseComponent{}
 	}
 
-	set := make(map[string]int, n)
-	keys := make([]string, n)
+	set := make(map[componentKey]int, n)
+	keys := make([]componentKey, n)
 
 	for i := range components {
-		modelName := ""
-		if components[i].Model != nil {
+		var modelName string
+		hasModel := components[i].Model != nil
+		if hasModel {
 			modelName = components[i].Model.Name
 		}
-		key := components[i].Component.Kind + "@" + components[i].Component.Version + "@" + modelName
+		key := componentKey{
+			kind:      components[i].Component.Kind,
+			version:   components[i].Component.Version,
+			modelName: modelName,
+			hasModel:  hasModel,
+		}
 		keys[i] = key
 		set[key]++
 	}
@@ -518,17 +531,25 @@ func FindDuplicateComponents(components []component.ComponentDefinition) []Dupli
 	return comps
 }
 
+type modelKey struct {
+	name    string
+	version string
+}
+
 func FindDuplicateModels(models []model.ModelDefinition) []DuplicateResponseModels {
 	n := len(models)
 	if n == 0 {
 		return []DuplicateResponseModels{}
 	}
 
-	set := make(map[string]int, n)
-	keys := make([]string, n)
+	set := make(map[modelKey]int, n)
+	keys := make([]modelKey, n)
 
 	for i := range models {
-		key := models[i].Name + "@" + models[i].Version
+		key := modelKey{
+			name:    models[i].Name,
+			version: models[i].Version,
+		}
 		keys[i] = key
 		set[key]++
 	}
