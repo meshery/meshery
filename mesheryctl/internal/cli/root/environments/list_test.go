@@ -101,6 +101,37 @@ func TestListEnvironment(t *testing.T) {
 			ExpectedResponse: "list.environment.page2.golden",
 			ExpectError:      false,
 		},
+		{
+			Name:             "list environments as JSON",
+			Args:             []string{"list", "--orgId", testConstants["orgId"], "--output-format", "json"},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.response.golden",
+			ExpectedResponse: "list.environment.json.golden",
+			ExpectError:      false,
+		},
+		{
+			Name:             "list environments as YAML for the requested page",
+			Args:             []string{"list", "--orgId", testConstants["orgId"], "--output-format", "yaml", "--page", "2", "--pagesize", "5"},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=1&pagesize=5", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.response.golden",
+			ExpectedResponse: "list.environment.yaml.golden",
+			ExpectError:      false,
+		},
+		{
+			Name:             "count takes precedence over JSON output",
+			Args:             []string{"list", "--orgId", testConstants["orgId"], "--output-format", "json", "--count"},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.response.golden",
+			ExpectedResponse: "list.environment.count.golden",
+			ExpectError:      false,
+		},
+		{
+			Name:          "reject unsupported output format",
+			Args:          []string{"list", "--orgId", testConstants["orgId"], "--output-format", "xml"},
+			Fixture:       "list.environment.response.golden",
+			ExpectError:   true,
+			ExpectedError: fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml"),
+		},
 	}
 
 	mesheryctlflags.InitValidators(EnvironmentCmd)
