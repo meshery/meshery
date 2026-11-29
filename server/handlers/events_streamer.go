@@ -451,7 +451,7 @@ STOP:
 
 		// Yield to the scheduler without going unresponsive to client
 		// disconnection: a bare time.Sleep would leave the handler pinned
-		// for up to 5 seconds after the request context is cancelled.
+		// for up to 5 seconds after the stream context is cancelled.
 		select {
 		case <-notify.Done():
 		case <-time.After(5 * time.Second):
