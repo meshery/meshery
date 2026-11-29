@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-
-	mkerrors "github.com/meshery/meshkit/errors"
 	"runtime"
+	"strings"
 	"testing"
 
+	mkerrors "github.com/meshery/meshkit/errors"
+
 	"github.com/meshery/meshery/server/models"
-	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -198,6 +198,8 @@ func TestViewCmdArgs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			previousViewAll := filterViewFlagsProvided.ViewAllFlag
+			t.Cleanup(func() { filterViewFlagsProvided.ViewAllFlag = previousViewAll })
 			filterViewFlagsProvided.ViewAllFlag = tt.viewAll
 			err := viewCmd.Args(viewCmd, tt.args)
 			if tt.expectError {
