@@ -26,6 +26,7 @@ import {
 } from './constants';
 import Notification from './notification';
 import { useDeleteAllNotifications } from './deleteAllNotifications';
+import ConfirmModal from '../../shared/Modal/ConfirmModal';
 import {
   Container,
   DarkBackdrop,
@@ -260,7 +261,7 @@ const Loading = () => {
   );
 };
 
-const RetryAlert = ({ message, onRetry }) => (
+const RetryAlert = ({ message, onRetry, disabled = false }) => (
   <Box
     role="alert"
     sx={{
@@ -273,14 +274,14 @@ const RetryAlert = ({ message, onRetry }) => (
   >
     <Typography variant="body2">{message}</Typography>
     {onRetry && (
-      <Button variant="outlined" size="small" onClick={onRetry}>
+      <Button variant="outlined" size="small" disabled={disabled} onClick={onRetry}>
         Retry
       </Button>
     )}
   </Box>
 );
 
-const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll } }) => {
+const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll, error } }) => {
   const checkedEvents = useSelector(selectCheckedEvents);
   const noEventsPresent = useSelector((state) => selectEvents(state).length === 0);
   const [deleteEvents, { isLoading: isDeleting }] = useDeleteEventsMutation();
@@ -290,6 +291,15 @@ const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll } }) 
   // if multiple updates can be triggered from same mutator , only single bulk action is allowed at a time
   const [curentOngoingUpdate, setCurrentOngoingUpdate] = useState(null);
   const isActionInProgress = isDeleting || isUpdatingStatus || isDeletingAll;
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+  const requestDeleteAll = () => {
+    if (!isActionInProgress) setIsConfirmOpen(true);
+  };
+  const confirmDeleteAll = () => {
+    if (isActionInProgress) return;
+    setIsConfirmOpen(false);
+    deleteAll();
+  };
 
   const dispatch = useDispatch();
   const areAllEventsChecked = useSelector(selectAreAllEventsChecked);
@@ -343,61 +353,82 @@ const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll } }) 
   };
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '0.15rem',
-      }}
-    >
-      {!noEventsPresent && (
-        <Box sx={{ display: 'flex', alignItems: 'center' }}>
-          <Checkbox
-            checked={areAllEventsChecked}
-            color="primary"
-            disabled={isDeletingAll}
-            onChange={handleCheckboxChange}
-          />
-          <Typography variant="body2">
-            {areAllEventsChecked ? `Selected ${checkedEvents.length} notifications` : 'Select All'}
-          </Typography>
-        </Box>
-      )}
-      <Collapse in={checkedEvents.length > 0} sx={{ marginLeft: 'auto', marginRight: '1rem' }}>
-        <Box sx={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <BulkActionButton
-            tooltip="Delete selected notifications"
-            Icon={DeleteIcon}
-            isLoading={isDeleting}
-            onClick={handleDelete}
-          />
-          <BulkActionButton
-            tooltip="Mark selected notifications as read"
-            Icon={ReadIcon}
-            isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.READ}
-            onClick={() => handleChangeStatus(STATUS.READ)}
-          />
-          <BulkActionButton
-            tooltip="Mark selected notifications as unread"
-            Icon={UnreadIcon}
-            isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.UNREAD}
-            onClick={() => handleChangeStatus(STATUS.UNREAD)}
-          />
-        </Box>
-      </Collapse>
-      <Button
-        variant="text"
-        size="small"
-        color="error"
-        aria-busy={isDeletingAll}
-        disabled={isActionInProgress}
-        onClick={deleteAll}
+    <>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '0.15rem',
+        }}
       >
-        Clear all notifications
-        {isDeletingAll && <CircularProgress size={14} sx={{ marginLeft: '0.5rem' }} />}
-      </Button>
-    </Box>
+        {!noEventsPresent && (
+          <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <Checkbox
+              checked={areAllEventsChecked}
+              color="primary"
+              disabled={isDeletingAll}
+              onChange={handleCheckboxChange}
+            />
+            <Typography variant="body2">
+              {areAllEventsChecked
+                ? `Selected ${checkedEvents.length} notifications`
+                : 'Select All'}
+            </Typography>
+          </Box>
+        )}
+        <Collapse in={checkedEvents.length > 0} sx={{ marginLeft: 'auto', marginRight: '1rem' }}>
+          <Box sx={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+            <BulkActionButton
+              tooltip="Delete selected notifications"
+              Icon={DeleteIcon}
+              isLoading={isDeleting}
+              onClick={handleDelete}
+            />
+            <BulkActionButton
+              tooltip="Mark selected notifications as read"
+              Icon={ReadIcon}
+              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.READ}
+              onClick={() => handleChangeStatus(STATUS.READ)}
+            />
+            <BulkActionButton
+              tooltip="Mark selected notifications as unread"
+              Icon={UnreadIcon}
+              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.UNREAD}
+              onClick={() => handleChangeStatus(STATUS.UNREAD)}
+            />
+          </Box>
+        </Collapse>
+        <Button
+          variant="text"
+          size="small"
+          color="error"
+          aria-busy={isDeletingAll}
+          disabled={isActionInProgress}
+          onClick={requestDeleteAll}
+        >
+          Clear all notifications
+          {isDeletingAll && <CircularProgress size={14} sx={{ marginLeft: '0.5rem' }} />}
+        </Button>
+      </Box>
+      {error && !isDeletingAll && (
+        <RetryAlert
+          message={error.message}
+          disabled={isActionInProgress}
+          onRetry={error.stage !== 'incomplete' && requestDeleteAll}
+        />
+      )}
+      <ConfirmModal
+        isOpen={isConfirmOpen}
+        onClose={() => setIsConfirmOpen(false)}
+        onConfirm={confirmDeleteAll}
+        title="Clear all notifications"
+        message="Are you sure you want to delete all notifications, including read, unread, hidden and unloaded notifications? This action cannot be undone."
+        confirmText="Delete"
+        variant="danger"
+        isConfirmDisabled={isActionInProgress}
+      />
+    </>
   );
 };
 
@@ -536,12 +567,6 @@ const NotificationCenterDrawer = () => {
                 <Container>
                   <Filter handleFilter={handleFilter}></Filter>
                   <BulkActions deleteAllRun={deleteAllRun} />
-                  {deleteAllRun.error && !deleteAllRun.isPending && (
-                    <RetryAlert
-                      message={deleteAllRun.error.message}
-                      onRetry={deleteAllRun.error.stage !== 'incomplete' && deleteAllRun.deleteAll}
-                    />
-                  )}
 
                   {isLoadingFilters ? (
                     <Loading />

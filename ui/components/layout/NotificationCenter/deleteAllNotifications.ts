@@ -26,7 +26,10 @@ export class DeleteAllNotificationsError extends Error {
 
 const collectNotificationIds = async (fetchPage: (page: number) => Promise<NotificationPage>) => {
   const ids = new Set<string>();
+  const incomplete = new DeleteAllNotificationsError('incomplete');
   let pageSize = 0;
+  let total: number | undefined;
+  let reported: number | undefined;
   let maxPages = MAX_PAGES;
   for (let page = 0; page < maxPages; page++) {
     const response = await fetchPage(page).catch((error) => {
@@ -35,16 +38,24 @@ const collectNotificationIds = async (fetchPage: (page: number) => Promise<Notif
     const events = response?.events || [];
     const known = ids.size;
     events.forEach((event) => ids.add(event.id));
+    reported = typeof response?.totalCount === 'number' ? response.totalCount : undefined;
     if (page === 0) {
       pageSize = events.length;
-      if (pageSize > 0 && typeof response?.totalCount === 'number') {
-        maxPages = Math.min(MAX_PAGES, Math.ceil(response.totalCount / pageSize) + 1);
+      total = reported;
+      if (pageSize > 0 && total !== undefined) {
+        maxPages = Math.min(MAX_PAGES, Math.ceil(total / pageSize) + 1);
       }
+    } else if (total !== undefined && (reported === undefined || reported < total)) {
+      throw incomplete;
     }
-    if (events.length < pageSize || events.length === 0) return [...ids];
-    if (ids.size === known) break;
+    if (events.length < pageSize || events.length === 0) {
+      if (total !== undefined && ids.size < total) throw incomplete;
+      return [...ids];
+    }
+    if (ids.size === known) throw incomplete;
   }
-  throw new DeleteAllNotificationsError('incomplete');
+  if (total !== undefined && ids.size === total && reported === total) return [...ids];
+  throw incomplete;
 };
 
 export const deleteAllNotifications = async (
@@ -73,10 +84,13 @@ const subscribe = (listener: () => void) => {
 };
 const getRunState = () => runState;
 const { getEvents, deleteEvents } = notificationCenterApi.endpoints;
+const useRunState = () => useSyncExternalStore(subscribe, getRunState, getRunState);
+
+export const useIsDeletingAllNotifications = () => useRunState().isPending;
 
 export const useDeleteAllNotifications = (onSettled: () => void) => {
   const dispatch = useDispatch();
-  const { isPending, outcome } = useSyncExternalStore(subscribe, getRunState, getRunState);
+  const { isPending, outcome } = useRunState();
   const outcomeOnMount = useRef(outcome);
   const isNew = outcome !== outcomeOnMount.current;
 
