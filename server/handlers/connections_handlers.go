@@ -423,8 +423,8 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 
 	// Filters are passed as repeated query params — the standard convention
 	// across the API (e.g. ?kind=kubernetes&kind=meshery&status=connected). No
-	// per-param JSON decoding. An empty value (`?status=`) means no filter,
-	// not a filter for the empty string.
+	// per-param JSON decoding. An empty or whitespace-only value (`?status=`)
+	// means no filter, not a filter for that literal string.
 	queryParam := struct {
 		Status []string
 		Kind   []string
