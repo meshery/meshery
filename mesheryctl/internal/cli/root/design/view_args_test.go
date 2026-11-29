@@ -9,6 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+const designViewPublicUsageContract = `Usage: mesheryctl design view [design-name | ID] [flags]
+Run 'mesheryctl design view --help' to see detailed help message`
+
+func expectedUnexpectedViewArgs(extraArgs []string) error {
+	return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", extraArgs, designViewPublicUsageContract))
+}
+
 func TestViewCmdArgs(t *testing.T) {
 	testCases := []struct {
 		Name          string
@@ -40,14 +47,14 @@ func TestViewCmdArgs(t *testing.T) {
 			Args:          []string{"my-design", "extra-arg"},
 			AllFlag:       false,
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"extra-arg"}, designViewUsageMsg)),
+			ExpectedError: expectedUnexpectedViewArgs([]string{"extra-arg"}),
 		},
 		{
 			Name:          "invalid with multiple unexpected positional arguments",
 			Args:          []string{"my-design", "extra-arg1", "extra-arg2"},
 			AllFlag:       false,
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"extra-arg1", "extra-arg2"}, designViewUsageMsg)),
+			ExpectedError: expectedUnexpectedViewArgs([]string{"extra-arg1", "extra-arg2"}),
 		},
 		{
 			Name:          "invalid with positional argument and --all flag",
