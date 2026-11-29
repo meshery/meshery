@@ -78,7 +78,9 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 
 	// Count total records
 	count := int64(0)
-	query.Table("workspaces").Count(&count)
+	if err := query.Table("workspaces").Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
 
 	workspacesFetched := []workspace.Workspace{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
@@ -87,7 +89,9 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 	}
 	// Fetch all workspaces if pageSize is "all"
 	if pageSize == "all" {
-		query.Find(&workspacesFetched)
+		if err := query.Find(&workspacesFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	} else {
 		// Convert page and pageSize from string to uint
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
@@ -96,7 +100,9 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 		}
 
 		// Fetch workspaces with pagination
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&workspacesFetched)
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&workspacesFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	// Convert fetched workspaces to AvailableWorkspace type
@@ -366,7 +372,9 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	query = query.Order(order)
 
 	count := int64(0)
-	query.Count(&count)
+	if err := query.Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
 
 	if page == "" {
 		page = "0"
@@ -383,14 +391,18 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	}
 
 	if pageSize == "all" {
-		query.Find(&environmentsFetched)
+		if err := query.Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	} else {
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
 
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched)
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	environmentsPage := &environment.EnvironmentPage{
@@ -542,7 +554,9 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	query = query.Order(order)
 
 	count := int64(0)
-	query.Count(&count)
+	if err := query.Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
 
 	// Handle pagination
 	if page == "" {
@@ -560,14 +574,18 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	}
 
 	if pageSize == "all" {
-		query.Find(&designsFetched)
+		if err := query.Find(&designsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	} else {
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 64)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
 
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&designsFetched)
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&designsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	for _, d := range designsFetched {

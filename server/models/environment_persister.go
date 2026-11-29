@@ -54,7 +54,9 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 
 	// Count total records
 	count := int64(0)
-	query.Table("environments").Count(&count)
+	if err := query.Table("environments").Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
 
 	environmentsFetched := []environment.Environment{}
 
@@ -72,7 +74,9 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 	}
 	// Fetch all environments if pageSize is "all"
 	if pageSize == "all" {
-		query.Find(&environmentsFetched)
+		if err := query.Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	} else {
 		// Convert page and pageSize from string to uint
 		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
@@ -81,7 +85,9 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 		}
 
 		// Fetch environments with pagination
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched)
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	// Prepare the response
