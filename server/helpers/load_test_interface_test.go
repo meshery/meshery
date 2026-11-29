@@ -7,8 +7,8 @@ import (
 )
 
 func TestHTTPRunnerResultsUnmarshalJSON(t *testing.T) {
-	t.Run("preserves RetCodes and ActualDuration from JSON numbers", func(t *testing.T) {
-		payload := []byte(`{"RequestedQPS":100,"ActualDuration":5.5,"RetCodes":{"200":500,"500":3}}`)
+	t.Run("preserves RetCodes and ActualDuration including large int64 counts", func(t *testing.T) {
+		payload := []byte(`{"RequestedQPS":100,"ActualDuration":5.5,"RetCodes":{"200":500,"500":3,"201":9007199254740993}}`)
 		var res HTTPRunnerResults
 		if err := json.Unmarshal(payload, &res); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -19,8 +19,8 @@ func TestHTTPRunnerResultsUnmarshalJSON(t *testing.T) {
 		if res.ActualDuration != 5500*time.Millisecond {
 			t.Fatalf("expected ActualDuration %v, got %v", 5500*time.Millisecond, res.ActualDuration)
 		}
-		if res.RetCodes[200] != 500 || res.RetCodes[500] != 3 || len(res.RetCodes) != 2 {
-			t.Fatalf("expected RetCodes map[200:500 500:3], got %v", res.RetCodes)
+		if res.RetCodes[200] != 500 || res.RetCodes[500] != 3 || res.RetCodes[201] != 9007199254740993 || len(res.RetCodes) != 3 {
+			t.Fatalf("expected exact RetCodes counts, got %v", res.RetCodes)
 		}
 	})
 
@@ -35,6 +35,22 @@ func TestHTTPRunnerResultsUnmarshalJSON(t *testing.T) {
 		}
 		if len(res.RetCodes) != 0 {
 			t.Fatalf("expected empty RetCodes, got %v", res.RetCodes)
+		}
+	})
+
+	t.Run("returns error on non-numeric RetCodes key", func(t *testing.T) {
+		payload := []byte(`{"RequestedQPS":10,"ActualDuration":1.0,"RetCodes":{"abc":1}}`)
+		var res HTTPRunnerResults
+		if err := json.Unmarshal(payload, &res); err == nil {
+			t.Fatalf("expected error for non-numeric RetCodes key, got nil")
+		}
+	})
+
+	t.Run("returns error on non-numeric RetCodes value", func(t *testing.T) {
+		payload := []byte(`{"RequestedQPS":10,"ActualDuration":1.0,"RetCodes":{"200":"500"}}`)
+		var res HTTPRunnerResults
+		if err := json.Unmarshal(payload, &res); err == nil {
+			t.Fatalf("expected error for non-numeric RetCodes value, got nil")
 		}
 	})
 
