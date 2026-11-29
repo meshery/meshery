@@ -44,9 +44,10 @@ import (
 )
 
 const (
-	testDifficulty = 8
-	testChallenge  = "asc1.AAAAAAAAAAAAAAAAAAAAAA.8.1700000000.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	testAccessTok  = "test-access-token-value"
+	testDifficulty      = 8
+	testChallenge       = "asc1.AAAAAAAAAAAAAAAAAAAAAA.8.1700000000.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	testChallengeSecond = "asc1.BBBBBBBBBBBBBBBBBBBBBB.8.1700000000.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+	testAccessTok       = "test-access-token-value"
 )
 
 // scriptedPrompter answers prompts from queues so tests need no terminal.
@@ -108,6 +109,7 @@ type mockCloud struct {
 	retryAfter       string         // Retry-After of a provisioning 202 (default "3")
 	redirectCreateTo string         // create answers 307 to this URL
 	challengeCount   int
+	lastChallenge    string // the challenge most recently issued
 	calls            map[string]int
 
 	rejectAllPasswords bool
@@ -209,8 +211,15 @@ func (m *mockCloud) handle(w http.ResponseWriter, r *http.Request) {
 			m.rateLimited(w)
 			return
 		}
+		// Issue a distinct challenge after the first, so a client that
+		// resubmits the old one is caught by the create validation.
+		challenge := testChallenge
+		if m.challengeCount > 1 {
+			challenge = testChallengeSecond
+		}
+		m.lastChallenge = challenge
 		writeJSON(w, http.StatusCreated, signupmodel.AccountSignupChallenge{
-			Challenge: testChallenge, Algorithm: signupmodel.Sha256LeadingZeroBits,
+			Challenge: challenge, Algorithm: signupmodel.Sha256LeadingZeroBits,
 			Difficulty: testDifficulty, ExpiresAt: time.Now().Add(m.challengeLifetime),
 		})
 	case r.URL.Path == signupCreatePath:
@@ -280,7 +289,7 @@ func (m *mockCloud) create(w http.ResponseWriter, r *http.Request) {
 	if p.ClientName != "mesheryctl" || p.CodeChallengeMethod != signupmodel.S256 {
 		m.t.Errorf("clientName=%q method=%q", p.ClientName, p.CodeChallengeMethod)
 	}
-	if p.ProofOfWork.Challenge != testChallenge {
+	if p.ProofOfWork.Challenge != m.lastChallenge {
 		m.apiError(w, 422, signupmodel.AccountSignupErrorCodeProofOfWorkInvalid, "bad challenge", nil, nil)
 		return
 	}
@@ -456,7 +465,7 @@ func TestSignupHappyPathWritesToken(t *testing.T) {
 	if tok != testAccessTok {
 		t.Fatalf("token = %q", tok)
 	}
-	if m.sawAuthHeader {
+	if m.authHeaderSeen() {
 		t.Error("sign-up requests must carry no credentials")
 	}
 	if strings.Contains(out.String(), testAccessTok) {
@@ -492,8 +501,8 @@ func TestSignupResendThenVerify(t *testing.T) {
 	if _, err := f.run(context.Background(), testInput); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if m.resends != 1 {
-		t.Errorf("resends = %d", m.resends)
+	if m.resendCount() != 1 {
+		t.Errorf("resends = %d", m.resendCount())
 	}
 	if !strings.Contains(out.String(), "new verification code") {
 		t.Errorf("output: %s", out.String())
@@ -521,8 +530,8 @@ func TestSignupExpiredCodeOffersResend(t *testing.T) {
 	if !strings.Contains(out.String(), "expired") || !strings.Contains(out.String(), "'r'") {
 		t.Errorf("resend not offered: %s", out.String())
 	}
-	if m.resends != 1 {
-		t.Errorf("resends = %d", m.resends)
+	if m.resendCount() != 1 {
+		t.Errorf("resends = %d", m.resendCount())
 	}
 }
 
@@ -543,6 +552,11 @@ func TestSignupProvisioningTimesOut(t *testing.T) {
 	m.provisioningPoll = 1000
 	f, out, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
 	f.maxProvisionWait = 10 * time.Second
+	// The budget is elapsed time, so advance the clock by each simulated
+	// wait instead of depending on real scheduling.
+	now := time.Now()
+	f.now = func() time.Time { return now }
+	f.sleep = func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }
 	// The timeout is not fatal: the loop offers to keep waiting and, with no
 	// further answers scripted, the prompt is what ends the run.
 	_, err := f.run(context.Background(), testInput)
@@ -786,6 +800,10 @@ func TestSignupHonoursLongRetryAfter(t *testing.T) {
 	m2.retryAfter = "100"
 	f2, out2, slept2 := newTestFlow(m2, &scriptedPrompter{texts: []string{"123456", ""}})
 	f2.maxProvisionWait = time.Minute
+	// A fixed clock makes the remaining-delay assertion exact instead of
+	// depending on how promptly the process is scheduled.
+	fixedNow := time.Now()
+	f2.now = func() time.Time { return fixedNow }
 	if _, err := f2.run(context.Background(), testInput); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -794,8 +812,8 @@ func TestSignupHonoursLongRetryAfter(t *testing.T) {
 	}
 	// The first attempt gave up without polling early; continuing waits out
 	// the Retry-After it gave up on, then repeats the same verify request.
-	if len(*slept2) != 1 || (*slept2)[0] < 99*time.Second || (*slept2)[0] > 100*time.Second {
-		t.Fatalf("slept = %v, want one wait of about 100s before the repeat", *slept2)
+	if len(*slept2) != 1 || (*slept2)[0] != 100*time.Second {
+		t.Fatalf("slept = %v, want one wait of exactly 100s before the repeat", *slept2)
 	}
 }
 
@@ -838,8 +856,8 @@ func TestSignupUpstreamRetryOnlyForReplaySafeOps(t *testing.T) {
 	if len(*slept) != 2 || (*slept)[0] != time.Second || (*slept)[1] != 2*time.Second {
 		t.Errorf("create backoff = %v, want [1s 2s]", *slept)
 	}
-	if m.calls["resend"] != 2 || m.resends != 1 {
-		t.Errorf("resend calls=%d delivered=%d: a 502 on resend must not be retried automatically", m.calls["resend"], m.resends)
+	if m.callCount("resend") != 2 || m.resendCount() != 1 {
+		t.Errorf("resend calls=%d delivered=%d: a 502 on resend must not be retried automatically", m.callCount("resend"), m.resendCount())
 	}
 	if !strings.Contains(out.String(), "Could not resend") {
 		t.Errorf("output: %s", out.String())
@@ -900,8 +918,8 @@ func TestSignupResendCooldown(t *testing.T) {
 	if _, err := f.run(context.Background(), testInput); err != nil {
 		t.Fatal(err)
 	}
-	if m.calls["resend"] != 0 || !strings.Contains(out.String(), "can be requested in") {
-		t.Errorf("resend calls=%d output=%s", m.calls["resend"], out.String())
+	if m.callCount("resend") != 0 || !strings.Contains(out.String(), "can be requested in") {
+		t.Errorf("resend calls=%d output=%s", m.callCount("resend"), out.String())
 	}
 }
 
@@ -912,8 +930,21 @@ func TestSignupFreshChallengeAfterPowReused(t *testing.T) {
 	if _, err := f.run(context.Background(), testInput); err != nil {
 		t.Fatal(err)
 	}
-	if m.challengeCount != 2 {
-		t.Errorf("challenges fetched = %d, want 2", m.challengeCount)
+	if m.challengesFetched() != 2 {
+		t.Errorf("challenges fetched = %d, want 2", m.challengesFetched())
+	}
+	// The second create must submit the distinct second challenge, not the
+	// reused first one.
+	bodies := m.bodies()
+	if len(bodies) != 2 {
+		t.Fatalf("creates = %d, want 2", len(bodies))
+	}
+	var second signupmodel.AccountSignupPayload
+	if err := json.Unmarshal(bodies[1], &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.ProofOfWork.Challenge != testChallengeSecond {
+		t.Errorf("second create challenge = %q, want the fresh challenge", second.ProofOfWork.Challenge)
 	}
 }
 
@@ -1073,8 +1104,8 @@ func TestSignupCreateReplaysIdenticalPayloadAfterTransportFailure(t *testing.T) 
 			t.Errorf("replay %d changed the payload (codeChallenge/proofOfWork must be identical)", i)
 		}
 	}
-	if m.challengeCount != 1 {
-		t.Errorf("challenges = %d: a replay must not fetch a new challenge", m.challengeCount)
+	if m.challengesFetched() != 1 {
+		t.Errorf("challenges = %d: a replay must not fetch a new challenge", m.challengesFetched())
 	}
 	if len(*slept) != 2 {
 		t.Errorf("backoffs = %v", *slept)
@@ -1182,6 +1213,11 @@ func TestSignupProvisioningTimeoutLetsUserKeepWaiting(t *testing.T) {
 	m.provisioningPoll = 4 // 3s each against a 10s budget: the first attempt times out
 	f, out, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456", ""}})
 	f.maxProvisionWait = 10 * time.Second
+	// The budget is elapsed time, so advance the clock by each simulated
+	// wait instead of depending on real scheduling.
+	now := time.Now()
+	f.now = func() time.Time { return now }
+	f.sleep = func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }
 	if _, err := f.run(context.Background(), testInput); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1198,8 +1234,8 @@ func TestSignupResendCooldownUsesServerClock(t *testing.T) {
 	if _, err := f.run(context.Background(), testInput); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if m.resends != 1 {
-		t.Errorf("a skewed local clock blocked an allowed resend (resends=%d)", m.resends)
+	if m.resendCount() != 1 {
+		t.Errorf("a skewed local clock blocked an allowed resend (resends=%d)", m.resendCount())
 	}
 }
 
@@ -1259,8 +1295,8 @@ func TestSignupCmdResolvesTokenLocationBeforeAnyRequest(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error: no token entry for the context")
 	}
-	if cloud.challengeCount != 0 || len(cloud.bodies()) != 0 {
-		t.Errorf("the account was created (challenges=%d creates=%d) although the token could not be saved", cloud.challengeCount, len(cloud.bodies()))
+	if cloud.challengesFetched() != 0 || len(cloud.bodies()) != 0 {
+		t.Errorf("the account was created (challenges=%d creates=%d) although the token could not be saved", cloud.challengesFetched(), len(cloud.bodies()))
 	}
 }
 
@@ -1353,6 +1389,39 @@ func (m *mockCloud) uas() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]string(nil), m.userAgents...)
+}
+
+// The accessors below read handler-owned state under the lock, as bodies and
+// uas do: receiving an HTTP response does not order the handler's writes
+// before the test's reads.
+func (m *mockCloud) resendCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.resends
+}
+
+func (m *mockCloud) challengesFetched() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.challengeCount
+}
+
+func (m *mockCloud) callCount(op string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls[op]
+}
+
+func (m *mockCloud) authHeaderSeen() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sawAuthHeader
+}
+
+func (m *mockCloud) codesSent() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.verifyCodes...)
 }
 
 func TestSignupUserAgentOnEveryRequest(t *testing.T) {
@@ -1554,8 +1623,8 @@ func TestSignupProvisioningContinueReusesAcceptedCode(t *testing.T) {
 	if tok != testAccessTok {
 		t.Fatalf("token = %q", tok)
 	}
-	if len(m.verifyCodes) != 2 || m.verifyCodes[0] != "123456" || m.verifyCodes[1] != "123456" {
-		t.Errorf("verify codes = %v, want the accepted code repeated", m.verifyCodes)
+	if codes := m.codesSent(); len(codes) != 2 || codes[0] != "123456" || codes[1] != "123456" {
+		t.Errorf("verify codes = %v, want the accepted code repeated", codes)
 	}
 }
 
@@ -1583,8 +1652,8 @@ func TestSignupResendInProgressRecordsCooldown(t *testing.T) {
 	if _, err := f.run(context.Background(), testInput); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if m.resends != 0 {
-		t.Errorf("resends = %d, want 0 (the refused resend must not be replayed early)", m.resends)
+	if m.resendCount() != 0 {
+		t.Errorf("resends = %d, want 0 (the refused resend must not be replayed early)", m.resendCount())
 	}
 	if !strings.Contains(out.String(), "wait 2 second(s) before resending") || !strings.Contains(out.String(), "can be requested in") {
 		t.Errorf("no resend cooldown guidance: %s", out.String())
@@ -1681,5 +1750,101 @@ func TestSignupCmdTrimsFlagValuesBeforeValidation(t *testing.T) {
 	}
 	if systemSignupFlags.Email != "jane@example.com" || systemSignupFlags.FirstName != "Jane" || systemSignupFlags.LastName != "Doe" {
 		t.Errorf("flags not trimmed: %+v", systemSignupFlags)
+	}
+}
+
+func TestSignupBaseURLRequiresHTTPS(t *testing.T) {
+	for _, tc := range []struct {
+		url     string
+		wantErr string
+	}{
+		{"https://cloud.layer5.io", ""},
+		{"http://localhost:9081", ""},
+		{"http://127.0.0.1:9081", ""},
+		{"http://[::1]:9081", ""},
+		{"http://cloud.layer5.io", ErrSignupInvalidInputCode},
+		{"ftp://cloud.layer5.io", ErrSignupInvalidInputCode},
+		{"cloud.layer5.io", ErrSignupInvalidInputCode},
+		{"", ErrSignupLocalProviderCode},
+	} {
+		_, err := signupBaseURL(utils.Provider{ProviderName: "Meshery", ProviderURL: tc.url})
+		if tc.wantErr == "" && err != nil {
+			t.Errorf("signupBaseURL(%q): %v", tc.url, err)
+		}
+		if tc.wantErr != "" && meshkitErrors.GetCode(err) != tc.wantErr {
+			t.Errorf("signupBaseURL(%q) code = %q, want %q (err %v)", tc.url, meshkitErrors.GetCode(err), tc.wantErr, err)
+		}
+	}
+}
+
+func TestSignupRateLimitWaitBounds(t *testing.T) {
+	if wait, ok := rateLimitWait("60"); !ok || wait != 60*time.Second {
+		t.Errorf("rateLimitWait(60) = %v, %v", wait, ok)
+	}
+	// A value whose nanosecond conversion would wrap must be rejected, not
+	// read as a short wait.
+	if _, ok := rateLimitWait("18446744074"); ok {
+		t.Error("rateLimitWait accepted an overflowing Retry-After")
+	}
+	if _, ok := rateLimitWait("61"); ok {
+		t.Error("rateLimitWait accepted a wait over the bound")
+	}
+}
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, fmt.Errorf("connection reset") }
+func (failingBody) Close() error             { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A response whose body cannot be read still carries its Retry-After: a
+// provisioning 202 must yield its delay, and a 429 must be waited out.
+func TestSignupBodyReadFailurePreservesRetryAfter(t *testing.T) {
+	api := newSignupAPI("https://example.invalid")
+	api.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusAccepted,
+			Header:        http.Header{"Retry-After": {"7"}},
+			Body:          failingBody{},
+			ContentLength: -1,
+		}, nil
+	})
+	completion, retryAfter, err := api.verify(context.Background(), "id", signupmodel.AccountSignupVerificationPayload{})
+	if err != nil || completion != nil || retryAfter != 7*time.Second {
+		t.Errorf("verify = %v, %v, %v; want nil, 7s, nil", completion, retryAfter, err)
+	}
+
+	calls := 0
+	var slept []time.Duration
+	api.sleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
+	api.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return &http.Response{
+				StatusCode:    http.StatusTooManyRequests,
+				Header:        http.Header{"Retry-After": {"5"}},
+				Body:          failingBody{},
+				ContentLength: -1,
+			}, nil
+		}
+		body, _ := json.Marshal(signupmodel.AccountSignupChallenge{
+			Challenge: testChallenge, Algorithm: signupmodel.Sha256LeadingZeroBits,
+			Difficulty: testDifficulty, ExpiresAt: time.Now().Add(time.Minute),
+		})
+		return &http.Response{
+			StatusCode:    http.StatusCreated,
+			Header:        http.Header{"Date": {time.Now().UTC().Format(http.TimeFormat)}},
+			Body:          io.NopCloser(bytes.NewReader(body)),
+			ContentLength: int64(len(body)),
+		}, nil
+	})
+	if _, _, err := api.createChallenge(context.Background()); err != nil {
+		t.Fatalf("createChallenge: %v", err)
+	}
+	if len(slept) != 1 || slept[0] != 5*time.Second {
+		t.Errorf("slept = %v, want one 5s rate-limit wait", slept)
 	}
 }

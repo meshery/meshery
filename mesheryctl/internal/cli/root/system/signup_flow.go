@@ -79,6 +79,7 @@ const (
 
 	opCreateSignup    = "createAccountSignup"
 	opCreateChallenge = "createAccountSignupChallenge"
+	opVerifySignup    = "verifyAccountSignup"
 
 	// A 429 on a challenge or create is waited out when its Retry-After is
 	// at most signupMaxRateLimitWait, up to signupRateLimitRetries times and
@@ -223,17 +224,25 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 	for attempt := 0; ; attempt++ {
 		resp, err := a.once(ctx, op, path, body)
 		if err != nil {
-			if op == opCreateSignup {
-				a.createMaybeApplied = true
-			}
-			if mode == callReplayAll && ctx.Err() == nil && attempt < signupUpstreamRetries {
-				if serr := a.sleep(ctx, backoff); serr != nil {
-					return nil, ErrSignupRequest(op, serr)
+			// A body that could not be read still carries its status and
+			// headers. A 429 and a provisioning 202 are decided from
+			// Retry-After alone, so those answers are usable as they are;
+			// any other answer needs its body and stays a failure.
+			usable := resp != nil && (resp.Status == http.StatusTooManyRequests ||
+				(resp.Status == http.StatusAccepted && op == opVerifySignup))
+			if !usable {
+				if op == opCreateSignup {
+					a.createMaybeApplied = true
 				}
-				backoff *= 2
-				continue
+				if mode == callReplayAll && ctx.Err() == nil && attempt < signupUpstreamRetries {
+					if serr := a.sleep(ctx, backoff); serr != nil {
+						return nil, ErrSignupRequest(op, serr)
+					}
+					backoff *= 2
+					continue
+				}
+				return nil, err
 			}
-			return nil, err
 		}
 		for _, w := range want {
 			if resp.Status == w {
@@ -306,7 +315,10 @@ func (a *signupAPI) once(ctx context.Context, op, path string, body []byte) (*si
 	defer utils.SafeClose(res.Body)
 	data, err := io.ReadAll(io.LimitReader(res.Body, signupMaxBody))
 	if err != nil {
-		return nil, ErrSignupRequest(op, err)
+		// The headers arrived even though the body did not: return both,
+		// so call can still honour a 429 or a provisioning 202, whose
+		// decisions need only Retry-After.
+		return &signupResponse{Status: res.StatusCode, Header: res.Header, Body: data}, ErrSignupRequest(op, err)
 	}
 	return &signupResponse{Status: res.StatusCode, Header: res.Header, Body: data}, nil
 }
@@ -398,7 +410,7 @@ func (a *signupAPI) resendCode(ctx context.Context, id, verifier string) (signup
 // verify returns the completion on 201, or (nil, retryAfter, nil) while the
 // account is still being provisioned (202).
 func (a *signupAPI) verify(ctx context.Context, id string, p signupmodel.AccountSignupVerificationPayload) (*signupmodel.AccountSignupCompletion, time.Duration, error) {
-	const op = "verifyAccountSignup"
+	const op = opVerifySignup
 	path := signupCreatePath + "/" + url.PathEscape(id) + "/verify"
 	resp, err := a.call(ctx, op, path, p, callReplayUpstream, http.StatusCreated, http.StatusAccepted)
 	if err != nil {
@@ -418,14 +430,12 @@ func (a *signupAPI) verify(ctx context.Context, id string, p signupmodel.Account
 // is a positive number no longer than signupMaxRateLimitWait.
 func rateLimitWait(v string) (time.Duration, bool) {
 	secs, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil || secs <= 0 {
+	// Bound the seconds before converting: a huge value multiplied by
+	// time.Second wraps around and would pass a duration comparison.
+	if err != nil || secs <= 0 || secs > int(signupMaxRateLimitWait/time.Second) {
 		return 0, false
 	}
-	d := time.Duration(secs) * time.Second
-	if d > signupMaxRateLimitWait {
-		return 0, false
-	}
-	return d, true
+	return time.Duration(secs) * time.Second, true
 }
 
 // parseRetryAfter reads a delay-seconds Retry-After, with a floor of one
@@ -637,7 +647,8 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 		return "", toSignupError(err, true)
 	}
 	if completion.Token.AccessToken == "" {
-		return "", ErrSignupUnexpectedResponse("verifyAccountSignup", http.StatusCreated, "no access token in the answer")
+		f.say("Your account is verified, but the provider did not return a sign-in token. Sign in with `mesheryctl system login`.")
+		return "", ErrSignupUnexpectedResponse(opVerifySignup, http.StatusCreated, "no access token in the answer")
 	}
 	return completion.Token.AccessToken, nil
 }
@@ -688,6 +699,7 @@ func (f *signupFlow) create(ctx context.Context, in *signupInput, codeChallenge 
 }
 
 func (f *signupFlow) solve(ctx context.Context, email string) (signupmodel.AccountSignupProofOfWork, error) {
+	start := f.now()
 	ch, serverNow, err := f.api.createChallenge(ctx)
 	if err != nil {
 		return signupmodel.AccountSignupProofOfWork{}, err
@@ -702,10 +714,12 @@ func (f *signupFlow) solve(ctx context.Context, email string) (signupmodel.Accou
 	// The challenge lifetime is measured on the server's clock (expiresAt
 	// minus the response Date), then applied to the local monotonic clock, so
 	// a skewed local clock neither rejects every challenge nor outruns the
-	// real expiry. Without a usable Date, expiresAt is the deadline as is.
+	// real expiry. The time the answer spent reaching us, measured on the
+	// same local clock, is subtracted so a slow body does not restart the
+	// lifetime. Without a usable Date, expiresAt is the deadline as is.
 	deadline := ch.ExpiresAt
 	if !serverNow.IsZero() {
-		lifetime := ch.ExpiresAt.Sub(serverNow)
+		lifetime := ch.ExpiresAt.Sub(serverNow) - f.now().Sub(start)
 		if lifetime <= 0 {
 			return signupmodel.AccountSignupProofOfWork{}, ErrSignupProofOfWork("The provider issued a challenge that has already expired.")
 		}
@@ -822,9 +836,10 @@ func (f *signupFlow) verifyLoop(ctx context.Context, id, verifier string) (*sign
 
 // verify submits the code and, while the account is provisioning, repeats
 // the same request after Retry-After seconds, up to maxProvisionWait overall.
+// The budget is elapsed time, including each poll's response latency, not
+// just the sum of the waits.
 func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*signupmodel.AccountSignupCompletion, error) {
 	payload := signupmodel.AccountSignupVerificationPayload{Code: code, CodeVerifier: verifier}
-	var waited time.Duration
 	announced := false
 	// A repeat must wait out the Retry-After a previous attempt gave up on.
 	if wait := f.notBefore.Sub(f.now()); wait > 0 {
@@ -834,6 +849,7 @@ func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*si
 		}
 	}
 	f.notBefore = time.Time{}
+	start := f.now()
 	for {
 		completion, retryAfter, err := f.api.verify(ctx, id, payload)
 		if err != nil {
@@ -847,10 +863,10 @@ func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*si
 		}
 		// Honour the server's Retry-After; one that does not fit the
 		// remaining budget would mean polling early, so give up instead.
-		waited += retryAfter
-		if waited > f.maxProvisionWait {
+		elapsed := f.now().Sub(start)
+		if elapsed+retryAfter > f.maxProvisionWait {
 			f.notBefore = f.now().Add(retryAfter)
-			return nil, ErrSignupTimeout(f.maxProvisionWait.String())
+			return nil, ErrSignupTimeout((elapsed + retryAfter).String())
 		}
 		if !announced {
 			f.say("Your account is being provisioned...")

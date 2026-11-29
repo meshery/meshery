@@ -20,7 +20,9 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"net"
 	"net/mail"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -202,13 +204,34 @@ func writeSignupToken(location, provider, accessToken string) error {
 }
 
 // signupBaseURL returns the Cloud base URL of a provider. A provider without
-// a URL, such as the Local provider, has no accounts to create.
+// a URL, such as the Local provider, has no accounts to create. Sign-up sends
+// the password, verification code and verifier and receives the access token,
+// so a remote provider must use HTTPS; plain HTTP is accepted only for a
+// loopback URL, for local development.
 func signupBaseURL(p utils.Provider) (string, error) {
 	base := strings.TrimSpace(p.ProviderURL)
 	if base == "" {
 		return "", ErrSignupLocalProvider(p.ProviderName)
 	}
-	return base, nil
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return "", ErrSignupInvalidInput(fmt.Sprintf("Provider %q has an unusable URL %q.", p.ProviderName, base))
+	}
+	if u.Scheme == "https" {
+		return base, nil
+	}
+	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
+		return base, nil
+	}
+	return "", ErrSignupInvalidInput(fmt.Sprintf("Provider %q URL %q does not use HTTPS, so sign-up would send the password without TLS. Choose a remote provider with an HTTPS URL.", p.ProviderName, base))
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // newSignupPrompter returns the prompter the command reads from; tests replace it.
