@@ -89,12 +89,17 @@ func TestGetConnectionsSorting(t *testing.T) {
 	db := newMigratedDB(t)
 	cp := &ConnectionPersister{DB: db}
 
+	// Fixture values are chosen so every asserted order below differs from
+	// the updated_at desc fallback (gamma, beta, alpha): the subTypes are
+	// spread so subType asc runs alpha, beta, gamma, and the three
+	// connection types are distinct so type asc/desc each have a single
+	// deterministic order.
 	c1 := &connections.Connection{
 		ID:             mustUUID(t),
 		Name:           "alpha-conn",
 		Kind:           "kubernetes",
 		ConnectionType: "platform",
-		SubType:        "orchestration",
+		SubType:        "metrics",
 		Status:         connections.CONNECTED,
 		CreatedAt:      time.Now().Add(-3 * time.Hour),
 		UpdatedAt:      time.Now().Add(-3 * time.Hour),
@@ -113,8 +118,8 @@ func TestGetConnectionsSorting(t *testing.T) {
 		ID:             mustUUID(t),
 		Name:           "gamma-conn",
 		Kind:           "prometheus",
-		ConnectionType: "telemetry",
-		SubType:        "metrics",
+		ConnectionType: "discovery",
+		SubType:        "orchestration",
 		Status:         connections.REGISTERED,
 		CreatedAt:      time.Now().Add(-1 * time.Hour),
 		UpdatedAt:      time.Now().Add(-1 * time.Hour),
@@ -155,25 +160,33 @@ func TestGetConnectionsSorting(t *testing.T) {
 			page.Connections[0].Kind, page.Connections[1].Kind, page.Connections[2].Kind)
 	}
 
-	// 3. Sort by wire alias "type asc": platform (c1), telemetry (c2/c3)
+	// 3. Sort by wire alias "type asc": discovery (c3), platform (c1), telemetry (c2).
+	// The full sequence differs from the updated_at desc fallback (c3, c2, c1),
+	// so the assertion fails if the alias stops mapping to connection_type.
 	page, err = cp.GetConnections("", "type asc", 0, 10, "", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("GetConnections type asc: %v", err)
 	}
-	if page.Connections[0].ConnectionType != "platform" {
-		t.Errorf("expected first element to have type 'platform', got %q", page.Connections[0].ConnectionType)
+	if page.Connections[0].ConnectionType != "discovery" || page.Connections[1].ConnectionType != "platform" || page.Connections[2].ConnectionType != "telemetry" {
+		t.Errorf("unexpected order for type asc: %v, %v, %v",
+			page.Connections[0].ConnectionType, page.Connections[1].ConnectionType, page.Connections[2].ConnectionType)
 	}
 
-	// 4. Sort by wire alias "type desc": telemetry (c2/c3), platform (c1)
+	// 4. Sort by wire alias "type desc": telemetry (c2), platform (c1), discovery (c3).
+	// Asserting the full sequence: checking only the last element could not
+	// distinguish this order from the updated_at desc fallback.
 	page, err = cp.GetConnections("", "type desc", 0, 10, "", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("GetConnections type desc: %v", err)
 	}
-	if page.Connections[2].ConnectionType != "platform" {
-		t.Errorf("expected last element to have type 'platform', got %q", page.Connections[2].ConnectionType)
+	if page.Connections[0].ConnectionType != "telemetry" || page.Connections[1].ConnectionType != "platform" || page.Connections[2].ConnectionType != "discovery" {
+		t.Errorf("unexpected order for type desc: %v, %v, %v",
+			page.Connections[0].ConnectionType, page.Connections[1].ConnectionType, page.Connections[2].ConnectionType)
 	}
 
-	// 5. Sort by camelCase "subType asc": metrics (c3), monitoring (c2), orchestration (c1)
+	// 5. Sort by camelCase "subType asc": metrics (c1), monitoring (c2), orchestration (c3).
+	// The fixture subTypes are spread so this order differs from the
+	// updated_at desc fallback (c3, c2, c1); previously it coincided with it.
 	page, err = cp.GetConnections("", "subType asc", 0, 10, "", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("GetConnections subType asc: %v", err)
