@@ -87,4 +87,27 @@ describe('adapter slice', () => {
     expect(updateAdaptersInfo({ meshAdapters: [] }).type).toBe('adapter/updateAdaptersInfo');
     expect(setAdapter({ selectedAdapter: '' }).type).toBe('adapter/setAdapter');
   });
+
+  it('updateAdaptersInfo ignores nullish, non-plain-object, and non-array payloads', () => {
+    const initial = adapterReducer(undefined, { type: 'init' } as any);
+    expect(adapterReducer(initial, updateAdaptersInfo(undefined as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo(null as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo([] as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo(new Date(0) as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo({ meshAdapters: null } as never))).toBe(
+      initial,
+    );
+    expect(adapterReducer(initial, updateAdaptersInfo({ meshAdapters: 'bad' } as never))).toBe(
+      initial,
+    );
+  });
+
+  it('setAdapter ignores nullish, non-plain-object, and non-string payloads', () => {
+    const initial = adapterReducer(undefined, { type: 'init' } as any);
+    expect(adapterReducer(initial, setAdapter(undefined as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter(null as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter([] as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter({ selectedAdapter: null } as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter({ selectedAdapter: 123 } as never))).toBe(initial);
+  });
 });
