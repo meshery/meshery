@@ -36,3 +36,25 @@ func TestErrGenerateComponentFormat(t *testing.T) {
 		t.Errorf("short description %q still contains a literal format verb", sdesc)
 	}
 }
+
+// TestErrParsingSheetFormat is a regression test for issue #22753: the probable
+// cause carried a bare "%s" verb that was never fed through Sprintf, so the sheet
+// name never appeared and a literal "%s" surfaced to the user. The probable cause
+// must now contain the interpolated sheet name and no literal format verb.
+func TestErrParsingSheetFormat(t *testing.T) {
+	const obj = "Models"
+	underlying := errors.New("boom")
+
+	err := ErrParsingSheet(underlying, obj)
+	if err == nil {
+		t.Fatal("ErrParsingSheet returned nil, expected a wrapped error")
+	}
+
+	cause := meshkiterrors.GetCause(err)
+	if !strings.Contains(cause, obj) {
+		t.Errorf("probable cause %q does not contain interpolated sheet name %q", cause, obj)
+	}
+	if strings.Contains(cause, "%s") || strings.Contains(cause, "%v") {
+		t.Errorf("probable cause %q still contains a literal format verb", cause)
+	}
+}
