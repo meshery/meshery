@@ -101,7 +101,7 @@ To register a connection with a remote provider, you need to follow these steps:
 4. In **Configure Connection** (or **Import Kubeconfig** for Kubernetes), fill in the connection details, and in **Associate Credential** (when applicable), select an existing credential or create a new one.
 5. In **Review & Create** (or **Review Contexts** for Kubernetes), review your details and click **Create Connection** (or **Import** for Kubernetes).
 
-Once the connection is registered, Meshery will verify its reachability and usability. If successful, the connection will transition to the "Registered" state. From there, you can choose to administratively process the connection and transition it to the "Connected" state.
+When you click **Create Connection**, Meshery registers the connection and then immediately attempts to connect to it (verifying reachability and credentials unless **Bypass credential verification** is enabled). On success, the connection transitions to the **Connected** state; if verification was bypassed or connecting fails after registration, it remains **Registered**, and if an error occurs during creation, the wizard displays the error on **Review & Create** so you can retry. For Kubernetes (**Import**), reachable clusters connect when selected, while unreachable or failed contexts remain unconnected or report import errors on **Review Contexts**.
 
 Note that some connections, such as the registration of Meshery server with remote providers, can self-transition to valid states.
 
