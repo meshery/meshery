@@ -1,4 +1,4 @@
-import { createEntityAdapter, createSlice } from '@reduxjs/toolkit';
+import { createEntityAdapter, createSlice, isPlainObject } from '@reduxjs/toolkit';
 import { SEVERITY, STATUS } from '../../components/layout/NotificationCenter/constants';
 
 const initialState = {
@@ -157,18 +157,20 @@ export const eventsSlice = createSlice({
 
     setEvents: (state, action) => {
       // state.events = action.payload || []
+      const payload = Array.isArray(action?.payload) ? action.payload : [];
       eventsEntityAdapter.removeAll(state);
-      eventsEntityAdapter.addMany(state, action.payload);
+      eventsEntityAdapter.addMany(state, payload);
 
-      state.current_view.has_more = action.payload.length == 0 ? false : true;
+      state.current_view.has_more = payload.length == 0 ? false : true;
       state.current_view.load_error = false;
       state.current_view.failed_request = null;
     },
 
     pushEvents: (state, action) => {
       // state.events = [...state.events, ...action.payload]
-      eventsEntityAdapter.addMany(state, action.payload);
-      state.current_view.has_more = action.payload.length == 0 ? false : true;
+      const payload = Array.isArray(action?.payload) ? action.payload : [];
+      eventsEntityAdapter.addMany(state, payload);
+      state.current_view.has_more = payload.length == 0 ? false : true;
       state.current_view.load_error = false;
       state.current_view.failed_request = null;
     },
@@ -181,10 +183,19 @@ export const eventsSlice = createSlice({
     },
 
     pushEvent: (state, action) => {
+      if (!isPlainObject(action?.payload) || !action.payload.id) {
+        return;
+      }
       const event = {
         ...action.payload,
-        severity: action.payload?.severity?.trim() || defaultEventProperties.severity,
-        status: action.payload?.status?.trim() || defaultEventProperties.status,
+        severity:
+          typeof action.payload?.severity === 'string'
+            ? action.payload.severity.trim() || defaultEventProperties.severity
+            : defaultEventProperties.severity,
+        status:
+          typeof action.payload?.status === 'string'
+            ? action.payload.status.trim() || defaultEventProperties.status
+            : defaultEventProperties.status,
       };
       // The server broadcasts an occurrence counted on, or the resolution of,
       // an open condition as the condition's stored event, so an event already
@@ -211,11 +222,14 @@ export const eventsSlice = createSlice({
     updateEvent: eventsEntityAdapter.updateOne,
     updateEvents: eventsEntityAdapter.updateMany,
     updateIsEventChecked: (state, { payload }) => {
+      if (!isPlainObject(payload) || !payload.id) {
+        return;
+      }
       const { id, value } = payload;
       eventsEntityAdapter.updateOne(state, {
         id,
         changes: {
-          checked: value,
+          checked: Boolean(value),
         },
       });
     },
@@ -253,20 +267,19 @@ export const eventsSlice = createSlice({
     },
 
     openNotificationCenter: (state, action) => {
-      console.log('Opening notification center with view:', action.payload);
+      console.log('Opening notification center with view:', action?.payload);
       state.isNotificationCenterOpen = true;
-      const viewToOpen = isSerializable(action.payload.view_to_open)
-        ? action.payload.view_to_open
-        : undefined;
+      const payload = action?.payload || {};
+      const viewToOpen = isSerializable(payload.view_to_open) ? payload.view_to_open : undefined;
       state.view_to_fetch_on_open = viewToOpen || initialState.view_to_fetch_on_open;
       if (viewToOpen) {
         state.current_view = viewToOpen;
       }
 
-      if (action.payload.ui) {
+      if (payload.ui) {
         state.ui = {
           ...state.ui,
-          ...serializableUi(action.payload.ui),
+          ...serializableUi(payload.ui),
         };
       }
     },

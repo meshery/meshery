@@ -7,6 +7,7 @@ import eventsReducer, {
   toggleNotificationCenter,
   closeNotificationCenter,
   openNotificationCenter,
+  updateIsEventChecked,
   isSerializable,
   loadEvents,
   loadNextPage,
@@ -513,5 +514,36 @@ describe('openNotificationCenter', () => {
     const closed = eventsReducer(opened, closeNotificationCenter());
     expect(closed.ui.icon).toBeUndefined();
     expect(closed.ui.title).toBe('Notifications');
+  });
+
+  describe('defensive guards for nullish and malformed payloads', () => {
+    it('openNotificationCenter safely handles undefined payload', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      expect(() =>
+        eventsReducer(initial, openNotificationCenter(undefined as never)),
+      ).not.toThrow();
+      const state = eventsReducer(initial, openNotificationCenter(undefined as never));
+      expect(state.isNotificationCenterOpen).toBe(true);
+      expect(state.view_to_fetch_on_open).toEqual(initial.view_to_fetch_on_open);
+    });
+
+    it('setEvents and pushEvents safely handle nullish or non-array payloads', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      expect(() => eventsReducer(initial, setEvents(undefined as never))).not.toThrow();
+      expect(() => eventsReducer(initial, setEvents(null as never))).not.toThrow();
+      expect(() => eventsReducer(initial, pushEvents(undefined as never))).not.toThrow();
+      expect(() => eventsReducer(initial, pushEvents(null as never))).not.toThrow();
+      const state = eventsReducer(initial, setEvents(null as never));
+      expect(state.current_view.has_more).toBe(false);
+    });
+
+    it('pushEvent and updateIsEventChecked ignore nullish or missing id payloads', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      expect(eventsReducer(initial, pushEvent(undefined as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent(null as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent({} as never))).toBe(initial);
+      expect(eventsReducer(initial, updateIsEventChecked(undefined as never))).toBe(initial);
+      expect(eventsReducer(initial, updateIsEventChecked({} as never))).toBe(initial);
+    });
   });
 });
