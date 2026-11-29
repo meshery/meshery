@@ -753,11 +753,11 @@ func TestSignupFatalAfterCreateDoesNotAdviseRerun(t *testing.T) {
 }
 
 func TestSignupRefusalAfterCreatePointsToEmailLink(t *testing.T) {
-	_, fix := describeSignupRefusal(&signupAPIError{Status: 410, AccountSignupError: signupmodel.AccountSignupError{Code: signupmodel.AccountSignupErrorCodeSignupNotFound}}, true)
+	_, fix := describeSignupRefusal(&signupAPIError{Status: 410, AccountSignupError: signupmodel.AccountSignupError{Code: signupmodel.AccountSignupErrorCodeSignupNotFound}}, true, false)
 	if !strings.Contains(fix, "verification email") || !strings.Contains(fix, "system login") {
 		t.Errorf("remediation = %q", fix)
 	}
-	_, fix = describeSignupRefusal(&signupAPIError{Status: 404, AccountSignupError: signupmodel.AccountSignupError{Code: signupmodel.AccountSignupErrorCodeSignupNotFound}}, false)
+	_, fix = describeSignupRefusal(&signupAPIError{Status: 404, AccountSignupError: signupmodel.AccountSignupError{Code: signupmodel.AccountSignupErrorCodeSignupNotFound}}, false, false)
 	if !strings.Contains(fix, "system signup") {
 		t.Errorf("remediation = %q", fix)
 	}
@@ -1649,6 +1649,10 @@ func TestSignupResendInProgressRecordsCooldown(t *testing.T) {
 	// held by the recorded two-second cooldown without another request,
 	// and the original code still verifies.
 	f, out, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"r", "r", "123456"}})
+	// A fixed clock keeps the second 'r' inside the two-second cooldown
+	// however long the test is paused before it.
+	fixedNow := time.Now()
+	f.now = func() time.Time { return fixedNow }
 	if _, err := f.run(context.Background(), testInput); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1662,13 +1666,20 @@ func TestSignupResendInProgressRecordsCooldown(t *testing.T) {
 
 func TestSignupInvalidRequestRemedyAfterCreate(t *testing.T) {
 	e := &signupAPIError{Status: 400, AccountSignupError: signupmodel.AccountSignupError{Code: signupmodel.AccountSignupErrorCodeInvalidRequest, Message: "bad"}}
-	_, fix := describeSignupRefusal(e, true)
+	_, fix := describeSignupRefusal(e, true, false)
 	if !strings.Contains(fix, "verification email") || strings.Contains(fix, "signup` again") {
 		t.Errorf("post-create remedy = %q", fix)
 	}
-	_, fix = describeSignupRefusal(e, false)
+	_, fix = describeSignupRefusal(e, false, false)
 	if !strings.Contains(fix, "Correct the details") {
 		t.Errorf("pre-create remedy = %q", fix)
+	}
+	// After a create that may have been applied, the remedy must agree with
+	// run's conditional account-exists message: the verification email
+	// first, and correcting the details only when no email arrived.
+	_, fix = describeSignupRefusal(e, false, true)
+	if !strings.Contains(fix, "verification email if one arrived") || !strings.Contains(fix, "correct the details") {
+		t.Errorf("uncertain-create remedy = %q", fix)
 	}
 }
 

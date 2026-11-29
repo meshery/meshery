@@ -628,7 +628,7 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 			// email_in_use.
 			f.say("If the sign-up was accepted before this failure, the account exists: look for the verification email and finish through its link, then run `mesheryctl system login`.")
 		}
-		return "", toSignupError(err, false)
+		return "", toSignupError(err, false, f.api.createMaybeApplied)
 	}
 	f.setState(su.Verification, serverNow)
 	f.say("A six-digit verification code was sent to %s.", truncateForDisplay(string(su.Email)))
@@ -644,7 +644,7 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 		} else {
 			f.say("Your account is registered but not yet verified. Finish through the link in the verification email, then run `mesheryctl system login`.")
 		}
-		return "", toSignupError(err, true)
+		return "", toSignupError(err, true, false)
 	}
 	if completion.Token.AccessToken == "" {
 		f.say("Your account is verified, but the provider did not return a sign-in token. Sign in with `mesheryctl system login`.")
@@ -954,17 +954,19 @@ func validateSignupPassword(pw string) error {
 }
 
 // toSignupError turns a contract refusal into a MeshKit error with a clear
-// message and next step; other errors pass through.
-func toSignupError(err error, created bool) error {
+// message and next step; other errors pass through. created says the account
+// is registered; uncertain says a create may have been applied before the
+// failure, so its remedy must agree with the conditional message run prints.
+func toSignupError(err error, created, uncertain bool) error {
 	var apiErr *signupAPIError
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	msg, fix := describeSignupRefusal(apiErr, created)
+	msg, fix := describeSignupRefusal(apiErr, created, uncertain)
 	return ErrSignupRefused(string(apiErr.Code), msg, fix)
 }
 
-func describeSignupRefusal(e *signupAPIError, created bool) (message, remediation string) {
+func describeSignupRefusal(e *signupAPIError, created, uncertain bool) (message, remediation string) {
 	retry := "Run `mesheryctl system signup` to start again."
 	if created {
 		// A new run would answer email_in_use: the account already exists.
@@ -980,6 +982,12 @@ func describeSignupRefusal(e *signupAPIError, created bool) (message, remediatio
 			// The account exists, so a new sign-up would be refused; the
 			// recovery is the verification email, as run already said.
 			return "The provider rejected the sign-up details." + reasonsSuffix(e), retry
+		}
+		if uncertain {
+			// The create may have been applied before this refusal, so
+			// neither remedy alone is safe: follow the verification email
+			// if one arrived, and only correct the details when none did.
+			return "The provider rejected the sign-up details." + reasonsSuffix(e), "Finish through the link in the verification email if one arrived, then run `mesheryctl system login`; if no verification email arrived, correct the details and run `mesheryctl system signup` again."
 		}
 		return "The provider rejected the sign-up details." + reasonsSuffix(e), "Correct the details and run `mesheryctl system signup` again."
 	case signupmodel.AccountSignupErrorCodeSignupRejected:
