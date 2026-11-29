@@ -60,9 +60,9 @@ func (h *Handler) GetConnectionDefinitions(rw http.ResponseWriter, r *http.Reque
 	})
 	if err != nil {
 		if h != nil && h.log != nil {
-			h.log.Error(ErrQueryGet("connection definitions"))
+			h.log.Error(ErrGetConnectionDefinitions(err))
 		}
-		writeMeshkitError(rw, ErrQueryGet("connection definitions"), http.StatusInternalServerError)
+		writeMeshkitError(rw, ErrGetConnectionDefinitions(err), http.StatusInternalServerError)
 		return
 	}
 
@@ -116,9 +116,9 @@ func (h *Handler) GetConnectionDefinitionByID(rw http.ResponseWriter, r *http.Re
 	})
 	if err != nil {
 		if h != nil && h.log != nil {
-			h.log.Error(ErrQueryGet("connection definition"))
+			h.log.Error(ErrGetConnectionDefinition(err))
 		}
-		writeMeshkitError(rw, ErrQueryGet("connection definition"), http.StatusInternalServerError)
+		writeMeshkitError(rw, ErrGetConnectionDefinition(err), http.StatusInternalServerError)
 		return
 	}
 	defs := connectionDefinitionsFromEntities(entities)
@@ -222,7 +222,7 @@ func (h *Handler) UpdateConnectionDefinition(rw http.ResponseWriter, r *http.Req
 			writeJSONError(rw, fmt.Sprintf("connection definition with id %s not found", id), http.StatusNotFound)
 			return
 		}
-		_err := ErrQueryGet(obj)
+		_err := ErrGetConnectionDefinition(err)
 		if h != nil && h.log != nil {
 			h.log.Error(_err)
 		}
