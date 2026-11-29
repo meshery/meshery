@@ -81,7 +81,7 @@ The server log levels can be configured at runtime by changing the env variable 
  - Trace level - 6
 ```
 
-The default setting for the `LOG_LEVEL` is `4` (Info). However, if the `DEBUG` environmental variable is configured as `TRUE`, it supersedes the value set in the `LOG_LEVEL` environmental variable, and the logging level is then adjusted to `5`(Debug).
+The default setting for the `LOG_LEVEL` is `4` (Info). A value that is not a whole number from `0` to `6`, such as `debug`, also gives `4`, and the server logs a warning that names it. However, if the `DEBUG` environmental variable is configured as `TRUE`, it supersedes the value set in the `LOG_LEVEL` environmental variable, and the logging level is then adjusted to `5`(Debug), at startup and when `server-config.env` changes at runtime.
 
 ### Runtime Configuration Environment Variables
 
