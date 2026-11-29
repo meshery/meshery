@@ -23,11 +23,16 @@ export interface PerformanceFormSetters {
   setDisableTest: (v: boolean) => void;
   setUrlError: (v: boolean) => void;
   url: string;
+  getUrl?: () => string;
   additionalOptions: string;
 }
 
-export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) =>
-  additionalOptions ? !isValidJSON(additionalOptions) : !URLValidator(url);
+export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
+  if (url && !URLValidator(url)) {
+    return true;
+  }
+  return additionalOptions ? !isValidJSON(additionalOptions) : !URLValidator(url);
+};
 
 /**
  * createPerformanceFormChangeHandler builds the `handleChange(name)(event)`
@@ -57,8 +62,11 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     setDisableTest,
     setUrlError,
     url,
+    getUrl,
     additionalOptions,
   } = setters;
+  let currentUrl = url;
+  const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
 
   return (name: string) => (event: any) => {
     const { value } = event.target;
@@ -77,6 +85,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     }
 
     if (name === 'url') {
+      currentUrl = value;
       if (value !== '') {
         if (!URLValidator(value)) {
           setUrlError(true);
@@ -106,7 +115,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
               if (fileContent !== '') JSON.parse(fileContent);
               setAdditionalOptions(fileContent);
               setJsonError(false);
-              setDisableTest(shouldDisablePerformanceTest(url, fileContent));
+              setDisableTest(shouldDisablePerformanceTest(getCurrentUrl(), fileContent));
             } catch {
               setAdditionalOptions(event.target.result);
               setJsonError(true);
@@ -122,7 +131,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
           if (value !== '') JSON.parse(value);
           setAdditionalOptions(value);
           setJsonError(false);
-          setDisableTest(shouldDisablePerformanceTest(url, value));
+          setDisableTest(shouldDisablePerformanceTest(getCurrentUrl(), value));
         } catch {
           setAdditionalOptions(value);
           setJsonError(true);

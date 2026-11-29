@@ -21,7 +21,7 @@ describe('performance-handlers: URL validation state', () => {
   const setDisableTest = vi.fn();
   const setUrlError = vi.fn();
 
-  const buildHandler = (additionalOptions = '', url = '') =>
+  const buildHandler = (additionalOptions = '', url = '', getUrl?: () => string) =>
     createPerformanceFormChangeHandler({
       setProfileName,
       setMeshName,
@@ -39,6 +39,7 @@ describe('performance-handlers: URL validation state', () => {
       setDisableTest,
       setUrlError,
       url,
+      getUrl,
       additionalOptions,
     });
 
@@ -116,14 +117,32 @@ describe('performance-handlers: URL validation state', () => {
     expect(setDisableTest).toHaveBeenCalledWith(true);
   });
 
-  it('enables the test when typed additional options become valid after an invalid URL', () => {
+  it('keeps the test disabled when typed additional options become valid while a nonempty URL is invalid', () => {
     const handleChange = buildHandler('', 'not-a-url');
     handleChange('additional_options')({
       target: { value: '{"profile":"fast"}', getAttribute: () => 'text' },
     });
 
     expect(setJsonError).toHaveBeenCalledWith(false);
+    expect(setDisableTest).toHaveBeenCalledWith(true);
+  });
+
+  it('enables the test when typed additional options become valid with an empty URL', () => {
+    const handleChange = buildHandler('', '');
+    handleChange('additional_options')({
+      target: { value: '{"profile":"fast"}', getAttribute: () => 'text' },
+    });
+
+    expect(setJsonError).toHaveBeenCalledWith(false);
     expect(setDisableTest).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps the test disabled when a valid additionalOptions JSON exists and an invalid nonempty URL is entered', () => {
+    const handleChange = buildHandler('{"profile":"fast"}', '');
+    handleChange('url')({ target: { value: 'not-a-url' } });
+
+    expect(setUrlError).toHaveBeenCalledWith(true);
+    expect(setDisableTest).toHaveBeenCalledWith(true);
   });
 
   const uploadAdditionalOptionsFile = (content: string, url: string) => {
@@ -183,11 +202,55 @@ describe('performance-handlers: URL validation state', () => {
     expect(setDisableTest).toHaveBeenCalledWith(true);
   });
 
-  it('disables test for whitespace-only and non-string additionalOptions without throwing', () => {
+  it('uses the current URL when an empty-file upload completes after URL changes', () => {
+    const originalFileReader = globalThis.FileReader;
+    const readers: Array<{ onload: ((event: any) => void) | null }> = [];
+    class PendingFileReaderMock {
+      onload: ((event: any) => void) | null = null;
+      readAsText() {
+        readers.push(this);
+      }
+    }
+    globalThis.FileReader = PendingFileReaderMock as any;
+
+    try {
+      let currentUrl = '';
+      const handleChange = buildHandler('', currentUrl, () => currentUrl);
+      handleChange('additional_options')({
+        target: { value: '', files: [{ name: 'empty.json' }], getAttribute: () => 'file' },
+      });
+
+      currentUrl = 'https://example.com';
+      readers[0].onload?.({ target: { result: '' } });
+
+      expect(setJsonError).toHaveBeenCalledWith(false);
+      expect(setDisableTest).toHaveBeenCalledWith(false);
+
+      vi.clearAllMocks();
+
+      currentUrl = 'https://example.com';
+      const handleChangeReverse = buildHandler('', currentUrl, () => currentUrl);
+      handleChangeReverse('additional_options')({
+        target: { value: '', files: [{ name: 'empty.json' }], getAttribute: () => 'file' },
+      });
+
+      currentUrl = '';
+      readers[1].onload?.({ target: { result: '' } });
+
+      expect(setJsonError).toHaveBeenCalledWith(false);
+      expect(setDisableTest).toHaveBeenCalledWith(true);
+    } finally {
+      globalThis.FileReader = originalFileReader;
+    }
+  });
+
+  it('disables test for whitespace-only, non-string additionalOptions, or invalid nonempty URLs without throwing', () => {
     expect(shouldDisablePerformanceTest('https://example.com', '   ')).toBe(true);
     expect(shouldDisablePerformanceTest('https://example.com', { invalid: true })).toBe(true);
     expect(shouldDisablePerformanceTest('https://example.com', 123)).toBe(true);
     expect(shouldDisablePerformanceTest('https://example.com', null)).toBe(false);
     expect(shouldDisablePerformanceTest('not-a-url', null)).toBe(true);
+    expect(shouldDisablePerformanceTest('not-a-url', '{"profile":"fast"}')).toBe(true);
+    expect(shouldDisablePerformanceTest('', '{"profile":"fast"}')).toBe(false);
   });
 });

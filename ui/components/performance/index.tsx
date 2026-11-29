@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ModalBody, ModalFooter, NoSsr, useHasPermission } from '@sistent/sistent';
 import LoadTestTimerDialog from '../load-test-timer-dialog';
 import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
@@ -91,6 +91,8 @@ const MesheryPerformanceComponent_ = (props) => {
   const [disableTestState, setDisableTest] = useState(
     shouldDisablePerformanceTest(urlState, additionalOptionsState),
   );
+  const latestUrlRef = useRef(urlState);
+  latestUrlRef.current = urlState;
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [availableAdaptersState, setAvailableAdapters] = useState([]);
@@ -149,13 +151,14 @@ const MesheryPerformanceComponent_ = (props) => {
     setContentType,
     setReqBody,
     setLoadGenerator,
-    setUrl,
+    setUrl: (nextUrl) => { latestUrlRef.current = nextUrl; setUrl(nextUrl); },
     setCaCertificate,
     setAdditionalOptions,
     setJsonError,
     setDisableTest,
     setUrlError,
     url: urlState,
+    getUrl: () => latestUrlRef.current,
     additionalOptions: additionalOptionsState,
   });
 
