@@ -10,10 +10,11 @@ import {
   GridPaginationStyles,
 } from '../designs/patterns/Grid.styles';
 import { RJSFModalWrapper } from '../shared/Modal/Modal';
-import CAN from '@/utils/can';
+
 import { Keys } from '@meshery/schemas/permissions';
 import { Modal as SistentModal } from '@sistent/sistent';
 import Filter from '../../public/static/img/drawer-icons/filter_svg';
+import { getFilterConfig } from './filterConfig';
 
 const INITIAL_GRID_SIZE = { xl: 6, md: 6, xs: 12 };
 
@@ -83,7 +84,7 @@ function FilterCardGridItem({
         name={filter.name}
         updatedAt={filter.updatedAt}
         createdAt={filter.createdAt}
-        ownerId={filter.userId}
+        ownerId={filter.owner}
         filterResource={yaml}
         canPublishFilter={canPublishFilter}
         handlePublishModal={handlePublishModal}
@@ -191,14 +192,6 @@ function FiltersGrid({
     });
   };
 
-  const getYamlConfig = (filter_resource: string) => {
-    if (filter_resource) {
-      return JSON.parse(filter_resource).settings.config;
-    }
-
-    return '';
-  };
-
   return (
     <div>
       {!selectedFilter.show && (
@@ -207,7 +200,7 @@ function FiltersGrid({
             <FilterCardGridItem
               key={filter.id}
               filter={filter}
-              yamlConfig={getYamlConfig(filter.filter_resource)}
+              yamlConfig={getFilterConfig(filter)}
               handleClone={() => handleClone(filter.id, filter.name)}
               handleDownload={handleDownload}
               handleSubmit={handleSubmit}
@@ -226,21 +219,15 @@ function FiltersGrid({
             <GridNoTextStyles align="center" color="textSecondary">
               No Filters Found
             </GridNoTextStyles>
-            <div>
+            <div style={{ marginRight: '2rem' }}>
               <Button
                 aria-label="Add Application"
                 variant="contained"
                 color="primary"
-                disabled={
-                  !CAN(
-                    Keys.CatalogManagementImportFilter.id,
-                    Keys.CatalogManagementImportFilter.function,
-                  )
-                }
+                permissionKey={Keys.CatalogManagementImportFilter}
                 size="large"
                 // @ts-ignore
                 onClick={handleUploadImport}
-                style={{ marginRight: '2rem' }}
               >
                 <GridAddIconStyles />
                 Import Filter

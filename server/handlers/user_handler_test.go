@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gorilla/mux"
@@ -46,9 +48,14 @@ func TestGetUserByIDHandler_InvalidUUIDReturnsJSON(t *testing.T) {
 }
 
 // TestGetUserByIDHandler_ProviderErrorReturnsJSON covers the upstream-fetch
-// failure path. The handler must still emit a structured JSON error body on
-// 404 so the client does not choke on the meshkit "Unable to fetch data..."
-// string that starts with the letter 'U'.
+// failure path. The handler must emit a structured JSON error body so the
+// client does not choke on the meshkit "Unable to fetch data..." string that
+// starts with the letter 'U'.
+//
+// The status is 502, not the 404 this asserted previously: a provider error
+// that carries no HTTP status of its own is an upstream failure, and claiming
+// "not found" invents a fact about the user record we have no evidence for.
+// See providerStatus in handlers/utils.go.
 func TestGetUserByIDHandler_ProviderErrorReturnsJSON(t *testing.T) {
 	h := newTestHandler(t, map[string]models.Provider{}, "")
 	provider := &userSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}, err: fmt.Errorf("remote blew up")}
@@ -60,8 +67,31 @@ func TestGetUserByIDHandler_ProviderErrorReturnsJSON(t *testing.T) {
 
 	h.GetUserByIDHandler(rec, req, nil, nil, provider)
 
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404, got %d (body=%q)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d (body=%q)", rec.Code, rec.Body.String())
+	}
+	assertJSONErrorEnvelope(t, rec.Result())
+}
+
+// TestGetUserByIDHandler_PropagatesProviderStatus is the counterpart: when the
+// provider DID report a status, that status must reach the client verbatim
+// rather than being flattened to a fabricated 404.
+func TestGetUserByIDHandler_PropagatesProviderStatus(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	provider := &userSpyProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		err:                  models.ErrFetch(fmt.Errorf("forbidden"), "User", http.StatusForbidden),
+	}
+	provider.Initialize()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/user/profile/00000000-0000-0000-0000-000000000001", nil)
+	req = mux.SetURLVars(req, map[string]string{"id": "00000000-0000-0000-0000-000000000001"})
+	rec := httptest.NewRecorder()
+
+	h.GetUserByIDHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d (body=%q)", rec.Code, rec.Body.String())
 	}
 	assertJSONErrorEnvelope(t, rec.Result())
 }
@@ -136,5 +166,113 @@ func assertJSONErrorEnvelope(t *testing.T, resp *http.Response) {
 	msg, ok := decoded["error"].(string)
 	if !ok || msg == "" {
 		t.Errorf("expected non-empty error field, got %+v", decoded)
+	}
+}
+
+
+func TestUserHandlers_NilGuards(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+
+	// GetUserByIDHandler nil provider
+	{
+		req := httptest.NewRequest(http.MethodGet, "/api/user/profile/00000000-0000-0000-0000-000000000001", nil)
+		req = mux.SetURLVars(req, map[string]string{"id": "00000000-0000-0000-0000-000000000001"})
+		rec := httptest.NewRecorder()
+		h.GetUserByIDHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("GetUserByIDHandler status = %d, want 500; body: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+			t.Errorf("expected error body to contain %s, got: %s", ErrNilProviderCode, rec.Body.String())
+		}
+	}
+
+	// GetUsers nil provider (with token in context to isolate nil-provider guard from ErrFetchToken)
+	{
+		req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+		ctx := context.WithValue(req.Context(), models.TokenCtxKey, "test-token")
+		req = req.WithContext(ctx)
+		rec := httptest.NewRecorder()
+		h.GetUsers(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("GetUsers status = %d, want 500; body: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+			t.Errorf("expected error body to contain %s, got: %s", ErrNilProviderCode, rec.Body.String())
+		}
+	}
+
+	// UserPrefsHandler GET with nil provider succeeds (GET only encodes prefObj and does not require provider)
+	{
+		req := httptest.NewRequest(http.MethodGet, "/api/user/prefs", nil)
+		rec := httptest.NewRecorder()
+		h.UserPrefsHandler(rec, req, &models.Preference{}, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Errorf("UserPrefsHandler GET with nil provider status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// UserPrefsHandler POST with nil provider returns 500
+	{
+		req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{}`))
+		rec := httptest.NewRecorder()
+		h.UserPrefsHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("UserPrefsHandler POST nil provider status = %d, want 500; body: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+			t.Errorf("expected error body to contain %s, got: %s", ErrNilProviderCode, rec.Body.String())
+		}
+	}
+
+	// UserPrefsHandler POST with null JSON body returns 400
+	{
+		mockProv := &models.DefaultLocalProvider{}
+		req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader("null"))
+		rec := httptest.NewRecorder()
+		h.UserPrefsHandler(rec, req, nil, nil, mockProv)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("UserPrefsHandler POST null body status = %d, want 400; body: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), ErrRequestBodyCode) {
+			t.Errorf("expected error body to contain %s, got: %s", ErrRequestBodyCode, rec.Body.String())
+		}
+	}
+
+	// UserPrefsHandler POST with nil user returns 400
+	{
+		mockProv := &models.DefaultLocalProvider{}
+		req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{}`))
+		rec := httptest.NewRecorder()
+		h.UserPrefsHandler(rec, req, nil, nil, mockProv)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("UserPrefsHandler POST with nil user status = %d, want 400; body: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// ShareDesignHandler nil provider
+	{
+		req := httptest.NewRequest(http.MethodPost, "/api/user/design/share", nil)
+		rec := httptest.NewRecorder()
+		h.ShareDesignHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("ShareDesignHandler status = %d, want 500; body: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+			t.Errorf("expected error body to contain %s, got: %s", ErrNilProviderCode, rec.Body.String())
+		}
+	}
+
+	// ShareFilterHandler nil provider
+	{
+		req := httptest.NewRequest(http.MethodPost, "/api/user/filter/share", nil)
+		rec := httptest.NewRecorder()
+		h.ShareFilterHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("ShareFilterHandler status = %d, want 500; body: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+			t.Errorf("expected error body to contain %s, got: %s", ErrNilProviderCode, rec.Body.String())
+		}
 	}
 }

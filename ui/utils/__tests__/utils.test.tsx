@@ -31,6 +31,7 @@ vi.mock('react-redux', () => ({
   useSelector: (sel: (s: unknown) => unknown) => hoisted.useSelectorMock(sel),
 }));
 
+import { MESHERY_EXTENSION_EVENT } from '@sistent/sistent';
 import {
   ConditionalTooltip,
   ResizableCell,
@@ -298,9 +299,17 @@ describe('getSharableCommonHostAndprotocolLink', () => {
     );
   });
 
-  it('returns an extension/meshmap link with filter id for filter_resource', () => {
-    expect(getSharableCommonHostAndprotocolLink({ filter_resource: 'foo', id: 'f-1' })).toBe(
+  it('returns an extension/meshmap link with filter id for filterResource resources', () => {
+    expect(getSharableCommonHostAndprotocolLink({ filterResource: '{}', id: 'f-1' })).toBe(
       'http://localhost:9081/extension/meshmap?filter=f-1',
+    );
+  });
+
+  // Filters saved without a configuration carry an empty filterResource; they
+  // are still filters and need a share link.
+  it('returns a filter link when filterResource is empty', () => {
+    expect(getSharableCommonHostAndprotocolLink({ filterResource: '', id: 'f-2' })).toBe(
+      'http://localhost:9081/extension/meshmap?filter=f-2',
     );
   });
 
@@ -484,9 +493,35 @@ describe('getComponentFromDesign', () => {
 });
 
 describe('getDesignVersion', () => {
-  it('returns the published version when visibility is published', () => {
+  it('returns the published version from camelCase catalogData when visibility is published', () => {
+    expect(
+      getDesignVersion({ visibility: 'published', catalogData: { publishedVersion: '1.2.3' } }),
+    ).toBe('1.2.3');
+  });
+
+  it('prefers camelCase catalogData.publishedVersion over legacy snake_case catalog_data.published_version', () => {
+    expect(
+      getDesignVersion({
+        visibility: 'published',
+        catalogData: { publishedVersion: '2.0.0' },
+        catalog_data: { published_version: '1.0.0' },
+      }),
+    ).toBe('2.0.0');
+  });
+
+  it('falls back to legacy snake_case catalog_data.published_version when catalogData is absent', () => {
     expect(
       getDesignVersion({ visibility: 'published', catalog_data: { published_version: '1.2.3' } }),
+    ).toBe('1.2.3');
+  });
+
+  it('falls back to legacy snake_case catalog_data.published_version when catalogData.publishedVersion is empty', () => {
+    expect(
+      getDesignVersion({
+        visibility: 'published',
+        catalogData: { publishedVersion: '' },
+        catalog_data: { published_version: '1.2.3' },
+      }),
     ).toBe('1.2.3');
   });
 
@@ -508,6 +543,17 @@ describe('urlEncodeArrayParam / urlEncodeParams', () => {
 
   it('builds repeated key=value pairs from an array', () => {
     expect(urlEncodeArrayParam('id', ['a', 'b'])).toBe('id=a&id=b');
+  });
+
+  it('returns empty string for null, undefined, or empty array', () => {
+    expect(urlEncodeArrayParam('id', undefined)).toBe('');
+    expect(urlEncodeArrayParam('id', null)).toBe('');
+    expect(urlEncodeArrayParam('id', [])).toBe('');
+    expect(urlEncodeArrayParam('id', {} as any)).toBe('');
+  });
+
+  it('url encodes array elements with special characters', () => {
+    expect(urlEncodeArrayParam('filter', ['a b', 'c&d'])).toBe('filter=a%20b&filter=c%26d');
   });
 
   it('produces a query string from a record', () => {
@@ -574,7 +620,7 @@ describe('event-bus router helpers', () => {
     setLocation('http://localhost:9081/extension/meshmap');
     openViewScopedToDesignInOperator('My Design', 'd-1', { push: vi.fn() });
     expect(eventBus.publish).toHaveBeenCalledWith({
-      type: 'OPEN_VIEW_SCOPED_TO_DESIGN',
+      type: MESHERY_EXTENSION_EVENT.OpenViewScopedToDesign,
       data: { designId: 'd-1', designName: 'My Design' },
     });
   });
@@ -592,7 +638,7 @@ describe('event-bus router helpers', () => {
   it('publishes MERGE_DESIGN unconditionally', () => {
     mergeDesignWithCurrent('d-1', 'D1');
     expect(eventBus.publish).toHaveBeenCalledWith({
-      type: 'MERGE_DESIGN',
+      type: MESHERY_EXTENSION_EVENT.MergeDesign,
       data: { id: 'd-1', name: 'D1' },
     });
   });
@@ -600,7 +646,13 @@ describe('event-bus router helpers', () => {
   it('openDesignInExtension publishes inside extension and routes outside', () => {
     setLocation('http://localhost:9081/extension/meshmap');
     openDesignInExtension('d-1', 'D1', { push: vi.fn() });
-    expect(eventBus.publish).toHaveBeenCalled();
+    // Asserting the exact event, not just that something was published: the
+    // published literal is the half of the contract the extension matches on,
+    // and a rename of it is invisible to a bare `toHaveBeenCalled`.
+    expect(eventBus.publish).toHaveBeenCalledWith({
+      type: MESHERY_EXTENSION_EVENT.OpenDesignInExtension,
+      data: { designId: 'd-1', designName: 'D1' },
+    });
     eventBus.publish.mockClear();
     setLocation('http://localhost:9081/dashboard');
     const router = { push: vi.fn() };
@@ -611,7 +663,10 @@ describe('event-bus router helpers', () => {
   it('openViewInExtension publishes inside extension and routes outside', () => {
     setLocation('http://localhost:9081/extension/meshmap');
     openViewInExtension('v-1', 'V1', { push: vi.fn() });
-    expect(eventBus.publish).toHaveBeenCalled();
+    expect(eventBus.publish).toHaveBeenCalledWith({
+      type: MESHERY_EXTENSION_EVENT.OpenViewInExtension,
+      data: { viewId: 'v-1', viewName: 'V1' },
+    });
     eventBus.publish.mockClear();
     setLocation('http://localhost:9081/dashboard');
     const router = { push: vi.fn() };

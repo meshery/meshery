@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 
 	"github.com/meshery/meshery/server/models"
@@ -17,12 +18,29 @@ func (h *Handler) GetUsersKeys(w http.ResponseWriter, req *http.Request, _ *mode
 		return
 	}
 
+	if provider == nil {
+		nilProviderErr := ErrNilProvider()
+		h.log.Error(nilProviderErr)
+		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+		return
+	}
+
 	q := req.URL.Query()
 	orgID := mux.Vars(req)["orgID"]
+	if orgID != "" {
+		if _, err := uuid.FromString(orgID); err != nil {
+			invalidOrgIDErr := models.ErrInvalidUUID(fmt.Errorf("invalid organization ID %q: %w", orgID, err))
+			h.log.Error(invalidOrgIDErr)
+			writeMeshkitError(w, invalidOrgIDErr, http.StatusBadRequest)
+			return
+		}
+	}
+
 	resp, err := provider.GetUsersKeys(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"), orgID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrGetUsersKeys(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 

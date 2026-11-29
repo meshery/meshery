@@ -9,7 +9,7 @@ vi.mock('billboard.js', () => ({
   donut: () => 'donut',
 }));
 
-vi.mock('../../BBChart', () => ({
+vi.mock('../../general/BBChart', () => ({
   default: (props: { options: unknown }) => {
     bbChartSpy(props.options);
     return <div data-testid="bb-chart" />;
@@ -54,13 +54,16 @@ vi.mock('@sistent/sistent', () => ({
     children,
     value,
     onChange,
+    inputProps,
   }: {
     children?: React.ReactNode;
     value?: string;
     onChange?: (event: { target: { value: string } }) => void;
+    inputProps?: { 'aria-label'?: string };
   }) => (
     <select
       data-testid="namespace-select"
+      aria-label={inputProps?.['aria-label']}
       value={value}
       onChange={(e) => onChange?.({ target: { value: e.target.value } } as never)}
     >
@@ -70,6 +73,7 @@ vi.mock('@sistent/sistent', () => ({
   Typography: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
     <p className={className}>{children}</p>
   ),
+  useHasPermission: () => canSpy(),
 }));
 
 vi.mock('@/theme', () => ({
@@ -135,6 +139,7 @@ describe('WorkloadChart', () => {
     );
     const select = screen.getByTestId('namespace-select');
     expect(select).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Namespace' })).toBeInTheDocument();
     fireEvent.change(select, { target: { value: 'kube-system' } });
     expect(handleSetNamespace).toHaveBeenCalledWith('kube-system');
   });

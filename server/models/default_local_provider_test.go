@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -53,6 +54,63 @@ func TestSaveUserCredentialReturnsPopulatedCredential(t *testing.T) {
 	}
 }
 
+// TestGetUserCredentialsRejectsUnsanitizedOrderInput verifies that GetUserCredentials
+// no longer passes the caller-supplied "order" query parameter straight into gorm's
+// Order(), which treats a plain string as raw, unescaped SQL. Without sanitization,
+// arbitrary attacker-controlled text (e.g. "foobar asc", or a crafted SQL injection
+// payload) reaches the database driver directly -- an unpatched sibling of the
+// SQL injection vulnerabilities already fixed elsewhere (CVE-2024-35181, CVE-2024-35182)
+// via models.SanitizeOrderInput, which this endpoint had been missed by.
+func TestGetUserCredentialsRejectsUnsanitizedOrderInput(t *testing.T) {
+	provider := newTestProviderWithCredentialDB(t)
+
+	userID, err := uuid.NewV4()
+	if err != nil {
+		t.Fatalf("failed to generate user id: %v", err)
+	}
+
+	for _, name := range []string{"b-cred", "a-cred"} {
+		cred := &Credential{Name: name, Type: "token", UserId: userID}
+		if _, err := provider.SaveUserCredential("tok", cred); err != nil {
+			t.Fatalf("failed to seed credential %q: %v", name, err)
+		}
+	}
+
+	t.Run("rejects unsanitized order input", func(t *testing.T) {
+		// "foobar" is not a real column. Pre-fix, this string was handed straight to
+		// gorm's Order(), which built `ORDER BY foobar asc` and the query failed with
+		// a driver-level "no such column" error -- proof the raw input reached SQL
+		// construction unsanitized. Post-fix, SanitizeOrderInput rejects it outright
+		// and Order() becomes a no-op, so the query must still succeed.
+		page, err := provider.GetUserCredentials(nil, userID.String(), 0, 10, "", "foobar asc")
+		if err != nil {
+			t.Fatalf("unsanitized order value reached the query and caused an error: %v", err)
+		}
+		if page.TotalCount != 2 {
+			t.Errorf("got TotalCount=%d, want 2", page.TotalCount)
+		}
+	})
+
+	t.Run("accepts legitimate order input", func(t *testing.T) {
+		// A legitimate, allowlisted order value must still work after sanitization.
+		page, err := provider.GetUserCredentials(nil, userID.String(), 0, 10, "", "name asc")
+		if err != nil {
+			t.Fatalf("unexpected error with legitimate order value: %v", err)
+		}
+		if len(page.Credentials) != 2 || page.Credentials[0].Name != "a-cred" || page.Credentials[1].Name != "b-cred" {
+			t.Fatalf("got order %v, want [a-cred b-cred]", credentialNames(page.Credentials))
+		}
+	})
+}
+
+func credentialNames(creds []Credential) []string {
+	names := make([]string, len(creds))
+	for i, c := range creds {
+		names[i] = c.Name
+	}
+	return names
+}
+
 // TestEventsPersisterPersistEventAcceptsStructValue verifies that PersistEvent
 // successfully writes events when called with a struct value (the shape
 // callers pass via `PersistSystemEvent(*event)`). The function previously
@@ -90,7 +148,7 @@ func TestEventsPersisterPersistEventAcceptsStructValue(t *testing.T) {
 		Build()
 	built.ID = eventID
 
-	if err := persister.PersistEvent(*built, ""); err != nil {
+	if _, err := persister.PersistEvent(*built, ""); err != nil {
 		t.Fatalf("PersistEvent returned error: %v", err)
 	}
 
@@ -135,7 +193,7 @@ func TestEventsPersisterPersistSystemEventAcceptsStructValue(t *testing.T) {
 		Build()
 	built.ID = eventID
 
-	if err := persister.PersistSystemEvent(*built); err != nil {
+	if _, err := persister.PersistSystemEvent(*built); err != nil {
 		t.Fatalf("PersistSystemEvent returned error: %v", err)
 	}
 }
@@ -317,5 +375,50 @@ func TestDefaultLocalProviderInstallExtension_ReplacesMatchingNavigatorExtension
 	}
 	if provider.Extensions.Navigator[0].Component != "/provider/navigator/meshmap/index.js?packageVersion=new" {
 		t.Fatalf("expected replacement component to be stored, got %q", provider.Extensions.Navigator[0].Component)
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+
+	if err := db.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate k8s context tables: %v", err)
+	}
+
+	dbHandler := &database.Handler{DB: db}
+	provider := &DefaultLocalProvider{
+		GenericPersister:           dbHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: dbHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: dbHandler},
+	}
+
+	k8sCtx := K8sContext{
+		ID:      "ctx-1",
+		Name:    "unreachable-without-instance-id",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+
+	conn, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if err != nil {
+		t.Fatalf("SaveK8sContext failed with nil MesheryInstanceID: %v", err)
+	}
+	if conn.ID == uuid.Nil {
+		t.Fatal("expected persisted connection to receive a non-nil UUID")
+	}
+	if got, _ := conn.Metadata["mesheryInstanceId"].(string); got != "" {
+		t.Fatalf("expected empty mesheryInstanceId metadata for nil MesheryInstanceID, got %q", got)
+	}
+	if got, _ := conn.Metadata["kubernetesServerId"].(string); got != "" {
+		t.Fatalf("expected empty kubernetesServerId metadata for nil KubernetesServerID, got %q", got)
 	}
 }

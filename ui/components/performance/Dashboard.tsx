@@ -4,10 +4,19 @@ import PerformanceCalendar from './PerformanceCalendar';
 import MesheryPerformanceComponent from './index';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
-import CAN from '@/utils/can';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '@/components/general/error-404/index';
-import { Modal, Button, Grid2, Paper, Typography, useTheme, styled } from '@sistent/sistent';
+import {
+  Modal,
+  Button,
+  Grid2,
+  Paper,
+  Typography,
+  useTheme,
+  styled,
+  useHasPermission,
+} from '@sistent/sistent';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import { useDispatch } from 'react-redux';
 import { useGetPerformanceProfilesQuery } from '@/rtk-query/performance-profile';
@@ -56,6 +65,7 @@ const Separator = styled('div')(({ theme, vertical }) => ({
 }));
 
 function Dashboard() {
+  const hasViewPermission = useHasPermission(Keys.PerformanceManagementViewPerformanceProfiles);
   const [profiles, setProfiles] = useState({ count: 0, profiles: [] });
   const [tests, setTests] = useState({ count: 0, tests: [] });
   const [runTest, setRunTest] = useState(false);
@@ -68,25 +78,35 @@ function Dashboard() {
     isFetching: isFetchingProfiles,
     isError: isProfilesError,
     error: profilesError,
-  } = useGetPerformanceProfilesQuery({
-    page: 0,
-    pagesize: 10,
-    search: '',
-    order: '',
-  });
+  } = useGetPerformanceProfilesQuery(
+    {
+      page: 0,
+      pagesize: 10,
+      search: '',
+      order: '',
+    },
+    {
+      skip: !hasViewPermission,
+    },
+  );
   const {
     data: performanceResultsData,
     isFetching: isFetchingResults,
     isError: isResultsError,
     error: resultsError,
-  } = useGetPerformanceResultsQuery({
-    page: '0',
-    pagesize: '10',
-    search: '',
-    order: '',
-    from: '',
-    to: '',
-  });
+  } = useGetPerformanceResultsQuery(
+    {
+      page: '0',
+      pagesize: '10',
+      search: '',
+      order: '',
+      from: '',
+      to: '',
+    },
+    {
+      skip: !hasViewPermission,
+    },
+  );
 
   useEffect(() => {
     dispatch(updateProgressAction({ showProgress: isFetchingProfiles || isFetchingResults }));
@@ -121,20 +141,19 @@ function Dashboard() {
   function handleError(msg) {
     return function (error) {
       dispatch(updateProgressAction({ showProgress: false }));
+      // RTK Query errors are objects ({ status, data }), so interpolating
+      // them directly would show "[object Object]".
+      const { message } = formatApiError(error, msg);
       notify({
-        message: `${msg}: ${error}`,
+        message,
         event_type: EVENT_TYPES.ERROR,
-        details: error.toString(),
       });
     };
   }
 
   return (
     <>
-      {CAN(
-        Keys.PerformanceManagementViewPerformanceProfiles.id,
-        Keys.PerformanceManagementViewPerformanceProfiles.function,
-      ) ? (
+      {hasViewPermission ? (
         <>
           <Grid2
             container
@@ -175,12 +194,7 @@ function Dashboard() {
                       <div style={{ margin: '2rem 0 0 auto', width: 'fit-content' }}>
                         <StyledButton
                           onClick={() => setRunTest(true)}
-                          disabled={
-                            !CAN(
-                              Keys.PerformanceManagementRunTest.id,
-                              Keys.PerformanceManagementRunTest.function,
-                            )
-                          }
+                          permissionKey={Keys.PerformanceManagementRunTest}
                           variant="contained"
                         >
                           Run Test
@@ -236,7 +250,7 @@ function Dashboard() {
           </Modal>
         </>
       ) : (
-        <DefaultError />
+        <DefaultError permissionKey={Keys.PerformanceManagementViewPerformanceProfiles} />
       )}
     </>
   );
