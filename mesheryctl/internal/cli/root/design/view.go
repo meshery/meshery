@@ -17,6 +17,7 @@ package design
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
@@ -54,7 +55,7 @@ var viewCmd = &cobra.Command{
 		if len(args) > 0 && designViewFlagsProvided.All {
 			return utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified"))
 		}
-		if len(args) == 0 && !designViewFlagsProvided.All {
+		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !designViewFlagsProvided.All {
 			return ErrDesignNameOrIDNotSpecified()
 		}
 		return nil

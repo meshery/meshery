@@ -57,6 +57,20 @@ func TestViewCmdArgs(t *testing.T) {
 			ExpectedError: utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified")),
 		},
 		{
+			Name:          "invalid with whitespace positional argument and --all flag",
+			Args:          []string{"   "},
+			AllFlag:       true,
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified")),
+		},
+		{
+			Name:          "invalid with whitespace positional argument and no --all flag",
+			Args:          []string{"   "},
+			AllFlag:       false,
+			ExpectError:   true,
+			ExpectedError: ErrDesignNameOrIDNotSpecified(),
+		},
+		{
 			Name:          "invalid with zero arguments and no --all flag",
 			Args:          []string{},
 			AllFlag:       false,
