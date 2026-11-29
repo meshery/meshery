@@ -290,7 +290,8 @@ var correlatedEventsMu sync.Mutex
 // for which correlatesEvent holds, in one transaction, and returns the event as
 // stored.
 func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedEvent, error) {
-	if e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "sqlite" {
+	isSQLite := e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "sqlite"
+	if isSQLite {
 		correlatedEventsMu.Lock()
 		defer correlatedEventsMu.Unlock()
 	}
