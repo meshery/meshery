@@ -102,6 +102,11 @@ const MeshModelComponent_ = ({
   const [modelFilters, setModelsFilters] = useState<{ page: number }>({ page: 0 });
   const [registrantFilters, setRegistrantsFilters] = useState<{ page: number }>({ page: 0 });
   const [componentsFilters, setComponentsFilters] = useState<{ page: number }>({ page: 0 });
+  const [prevSearchText, setPrevSearchText] = useState(searchText);
+  if (searchText !== prevSearchText) {
+    setPrevSearchText(searchText);
+    if (componentsFilters.page !== 0) setComponentsFilters({ page: 0 });
+  }
   const [relationshipsFilters, setRelationshipsFilters] = useState<{ page: number }>({ page: 0 });
   const [connectionsFilters, setConnectionsFilters] = useState<{ page: number }>({ page: 0 });
 

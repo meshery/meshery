@@ -265,4 +265,30 @@ describe('MeshModelComponent components infinite scroll', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(mockGetComponentsData).toHaveBeenCalledTimes(1);
   });
+
+  it('starts again from the first components page after a search is cleared', async () => {
+    mockGetComponentsData.mockResolvedValue({ data: { components: [component('c-x')] } });
+    const { rerender } = render(<MeshModelComponent />);
+
+    await waitFor(() => expect(mockGetComponentsData).toHaveBeenCalledTimes(1));
+    act(() => {
+      loadNextComponentsPage();
+    });
+    await waitFor(() => expect(mockGetComponentsData).toHaveBeenCalledTimes(2));
+    expect(mockGetComponentsData.mock.calls[1][0].params).toMatchObject({ page: 1 });
+
+    rerender(<MeshModelComponent externalSearchText="istio" />);
+    await waitFor(() =>
+      expect(mockGetComponentsData.mock.lastCall?.[0].params).toMatchObject({ search: 'istio' }),
+    );
+
+    rerender(<MeshModelComponent externalSearchText="" />);
+    await waitFor(() =>
+      expect(mockGetComponentsData.mock.lastCall?.[0].params).toMatchObject({ search: '' }),
+    );
+    expect(mockGetComponentsData.mock.lastCall?.[0].params).toMatchObject({
+      page: 0,
+      pagesize: 25,
+    });
+  });
 });
