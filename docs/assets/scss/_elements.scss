@@ -169,7 +169,7 @@ body:not(.dark-mode) {
   .td-content a {
     color: var(--sidebar-text-color);
 
-    > * {
+    > *:not(.btn-primary) {
       color: inherit;
     }
 
@@ -185,4 +185,3 @@ body:not(.dark-mode) {
     text-underline-offset: 2px;
   }
 }
-
