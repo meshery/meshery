@@ -69,4 +69,25 @@ describe('addWidgetToLayouts', () => {
     expect(result).not.toBe(layouts);
     expect(layouts.lg.map((w) => w.i)).toEqual(['OVERVIEW']);
   });
+
+  it('gives each breakpoint its own copy of the widget', () => {
+    const layouts = { lg: [item('OVERVIEW')], md: [item('OVERVIEW')] };
+    const widget = item('LATEST_BLOGS');
+
+    const result = addWidgetToLayouts(layouts, widget);
+
+    expect(result.lg[1]).toEqual(widget);
+    expect(result.lg[1]).not.toBe(widget);
+    expect(result.lg[1]).not.toBe(result.md[1]);
+  });
+
+  it('does not create a breakpoint the layouts do not have', () => {
+    const layouts = { lg: [item('OVERVIEW')], sm: [item('OVERVIEW')] };
+
+    const result = addWidgetToLayouts(layouts, item('LATEST_BLOGS'));
+
+    expect(Object.keys(result)).toEqual(['lg', 'sm']);
+    expect(result.lg.map((w) => w.i)).toEqual(['OVERVIEW', 'LATEST_BLOGS']);
+    expect(result.sm.map((w) => w.i)).toEqual(['OVERVIEW', 'LATEST_BLOGS']);
+  });
 });

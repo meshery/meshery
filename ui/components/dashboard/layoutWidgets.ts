@@ -17,7 +17,9 @@ export const removeWidgetFromLayout = <T extends LayoutItem>(
 
 // Adds the widget to every breakpoint that doesn't already have it. A widget removed
 // from one breakpoint is still on the others, and a second copy there would give two
-// grid items the same key.
+// grid items the same key. Each breakpoint gets its own copy of the item.
+// Only the breakpoints present in `layouts` are touched: the dashboard writes all five
+// every time it saves, and one that is missing is not created here.
 export const addWidgetToLayouts = <T extends LayoutItem>(
   layouts: Layouts<T>,
   widget: T,
@@ -25,6 +27,6 @@ export const addWidgetToLayouts = <T extends LayoutItem>(
   Object.fromEntries(
     Object.entries(layouts).map(([breakpoint, items]) => [
       breakpoint,
-      items.some((item) => item.i === widget.i) ? items : [...items, widget],
+      items.some((item) => item.i === widget.i) ? items : [...items, { ...widget }],
     ]),
   );
