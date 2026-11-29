@@ -189,6 +189,11 @@ func buildModelSource(name string, flags cmdRegistryInitFlags) (modelSource, err
 	} else if !isValidSourceKind(kind) {
 		return modelSource{}, ErrRegistryInit(fmt.Errorf("invalid --source-kind %q: must be one of %s, %s or %s", flags.SourceKind, sourceKindGithub, sourceKindArtifactHub, sourceKindHTTP))
 	}
+	// Check the URL against the kind on both paths, so an explicit
+	// --source-kind cannot produce an invalid or mismatched source.url.
+	if err := validateSourceForKind(source, kind); err != nil {
+		return modelSource{}, err
+	}
 
 	displayName := strings.TrimSpace(flags.DisplayName)
 	if displayName == "" {
@@ -258,25 +263,71 @@ func isValidSourceKind(kind string) bool {
 	return false
 }
 
-// detectSourceKind infers source.kind from the source URL.
-func detectSourceKind(source string) (string, error) {
+// parseSourceURL checks that source is an absolute URL with a host, and
+// returns it with its lowercased host (without a leading "www.").
+func parseSourceURL(source string) (*url.URL, string, error) {
 	if source == "" {
-		return "", ErrRegistryInit(fmt.Errorf("--source must not be empty"))
+		return nil, "", ErrRegistryInit(fmt.Errorf("--source must not be empty"))
 	}
 	u, err := url.Parse(source)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", ErrRegistryInit(fmt.Errorf("--source %q is not a valid URL", source))
+		return nil, "", ErrRegistryInit(fmt.Errorf("--source %q is not a valid URL", source))
 	}
-	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	return u, strings.TrimPrefix(strings.ToLower(u.Hostname()), "www."), nil
+}
+
+func isGithubSource(u *url.URL, host string) bool {
+	return host == "github.com" && (u.Scheme == "git" || u.Scheme == "http" || u.Scheme == "https")
+}
+
+func isArtifactHubSource(u *url.URL, host string) bool {
+	return host == "artifacthub.io" && (u.Scheme == "http" || u.Scheme == "https")
+}
+
+func isHTTPSource(u *url.URL) bool {
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
+// detectSourceKind infers source.kind from the source URL. git:// URLs are
+// only recognised on github.com; other hosts need an explicit --source-kind.
+func detectSourceKind(source string) (string, error) {
+	u, host, err := parseSourceURL(source)
+	if err != nil {
+		return "", err
+	}
 	switch {
-	case u.Scheme == "git" || host == "github.com":
+	case isGithubSource(u, host):
 		return sourceKindGithub, nil
-	case host == "artifacthub.io":
+	case isArtifactHubSource(u, host):
 		return sourceKindArtifactHub, nil
-	case u.Scheme == "http" || u.Scheme == "https":
+	case isHTTPSource(u):
 		return sourceKindHTTP, nil
 	}
 	return "", ErrRegistryInit(fmt.Errorf("cannot detect the source kind of %q; pass --source-kind (%s, %s or %s)", source, sourceKindGithub, sourceKindArtifactHub, sourceKindHTTP))
+}
+
+// validateSourceForKind checks that source is a valid URL of the given kind:
+// github needs github.com over git, http or https; artifacthub needs
+// artifacthub.io over http or https; http needs an http or https URL.
+func validateSourceForKind(source, kind string) error {
+	u, host, err := parseSourceURL(source)
+	if err != nil {
+		return err
+	}
+	var ok bool
+	var want string
+	switch kind {
+	case sourceKindGithub:
+		ok, want = isGithubSource(u, host), "a github.com URL over git, http or https"
+	case sourceKindArtifactHub:
+		ok, want = isArtifactHubSource(u, host), "an artifacthub.io URL over http or https"
+	case sourceKindHTTP:
+		ok, want = isHTTPSource(u), "an http or https URL"
+	}
+	if !ok {
+		return ErrRegistryInit(fmt.Errorf("--source %q does not match --source-kind %s: expected %s", source, kind, want))
+	}
+	return nil
 }
 
 // defaultRegistrant derives the registrant from the source kind; --registrant overrides it.
@@ -301,10 +352,11 @@ func displayNameFromModelName(name string) string {
 	return strings.Join(strings.Fields(strings.Join(words, " ")), " ")
 }
 
-// scaffoldModelSource writes the manifest and any missing placeholders under
-// modelDir and returns the files it wrote. An existing model-source.yaml is
-// only replaced when force is set; existing SVGs, overrides and version
-// folders are never modified.
+// scaffoldModelSource writes any missing placeholders and then the manifest
+// under modelDir, and returns the files it wrote. Placeholders are written
+// first so a failure leaves no manifest behind and the command can simply be
+// rerun. An existing model-source.yaml is only replaced when force is set;
+// existing SVGs, overrides and version folders are never modified.
 func scaffoldModelSource(modelDir string, ms modelSource, force bool) ([]string, error) {
 	if info, err := os.Stat(modelDir); err == nil && !info.IsDir() {
 		return nil, ErrRegistryInit(fmt.Errorf("%s exists and is not a directory", modelDir))
@@ -330,25 +382,50 @@ func scaffoldModelSource(modelDir string, ms modelSource, force bool) ([]string,
 		}
 	}
 
-	if err := os.WriteFile(manifestPath, content, registryInitFilePerm); err != nil {
-		return nil, ErrRegistryInit(err)
-	}
-	written := []string{manifestPath}
-
 	placeholders := map[string]string{filepath.Join(overridesDir, ".gitkeep"): ""}
 	for _, name := range svgFiles {
 		placeholders[filepath.Join(svgDir, name)] = placeholderSVG
 	}
+	var created []string
 	for _, path := range sortedKeys(placeholders) {
-		created, err := writeIfMissing(path, placeholders[path])
+		wrote, err := writeIfMissing(path, placeholders[path])
 		if err != nil {
 			return nil, ErrRegistryInit(err)
 		}
-		if created {
-			written = append(written, path)
+		if wrote {
+			created = append(created, path)
 		}
 	}
-	return written, nil
+
+	if err := writeManifest(manifestPath, content, force); err != nil {
+		return nil, err
+	}
+	return append([]string{manifestPath}, created...), nil
+}
+
+// writeManifest creates the manifest. Without force it only creates a new
+// file (O_EXCL), so a manifest that appeared after the earlier existence check
+// is never truncated; with force it replaces the file.
+func writeManifest(path string, content []byte, force bool) error {
+	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if force {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	f, err := os.OpenFile(path, flags, registryInitFilePerm)
+	if os.IsExist(err) {
+		return ErrRegistryInit(fmt.Errorf("%s already exists; pass --force to overwrite it", path))
+	}
+	if err != nil {
+		return ErrRegistryInit(err)
+	}
+	if _, err := f.Write(content); err != nil {
+		_ = f.Close()
+		return ErrRegistryInit(err)
+	}
+	if err := f.Close(); err != nil {
+		return ErrRegistryInit(err)
+	}
+	return nil
 }
 
 // marshalModelSource renders the manifest with 2-space indentation, matching
@@ -366,10 +443,21 @@ func marshalModelSource(ms modelSource) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// writeIfMissing creates path with content unless it already exists.
+// writeIfMissing creates path with content unless a file already exists
+// there. Anything other than a regular file in its place is an error, so a
+// broken scaffold is reported instead of skipped.
 func writeIfMissing(path, content string) (bool, error) {
+	if info, err := os.Stat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("%s exists and is not a regular file", path)
+		}
+		return false, nil
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, registryInitFilePerm)
 	if os.IsExist(err) {
+		// created by someone else since the Stat above; leave it alone
 		return false, nil
 	}
 	if err != nil {

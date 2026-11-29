@@ -96,6 +96,7 @@ func TestDetectSourceKind(t *testing.T) {
 		{name: "github https", source: "https://github.com/cert-manager/cert-manager", want: sourceKindGithub},
 		{name: "github www", source: "https://www.github.com/cert-manager/cert-manager", want: sourceKindGithub},
 		{name: "git scheme", source: "git://github.com/cert-manager/cert-manager/master/deploy/crds", want: sourceKindGithub},
+		{name: "git scheme on another host", source: "git://gitlab.example.com/org/repo", wantErr: true},
 		{name: "artifact hub", source: testArtifactHubSource, want: sourceKindArtifactHub},
 		{name: "http manifest", source: "https://example.com/manifests/crds.yaml", want: sourceKindHTTP},
 		{name: "unsupported scheme", source: "ftp://example.com/crds.yaml", wantErr: true},
@@ -147,6 +148,37 @@ func TestBuildModelSource(t *testing.T) {
 			wantKind:       sourceKindHTTP,
 			wantRegistrant: "meshery",
 			wantDisplay:    "Cert Manager",
+		},
+		{
+			name:           "explicit kind matching the source",
+			modify:         func(f *cmdRegistryInitFlags) { f.SourceKind = "artifacthub" },
+			wantKind:       sourceKindArtifactHub,
+			wantRegistrant: "artifacthub",
+			wantDisplay:    "Cert Manager",
+		},
+		{
+			name: "explicit kind with a malformed source",
+			modify: func(f *cmdRegistryInitFlags) {
+				f.Source = "not-a-url"
+				f.SourceKind = "http"
+			},
+			wantErr: "is not a valid URL",
+		},
+		{
+			name: "explicit artifacthub kind with a different host",
+			modify: func(f *cmdRegistryInitFlags) {
+				f.Source = "https://example.com/pkg"
+				f.SourceKind = "artifacthub"
+			},
+			wantErr: "does not match --source-kind artifacthub",
+		},
+		{
+			name: "explicit github kind with a non-GitHub git URL",
+			modify: func(f *cmdRegistryInitFlags) {
+				f.Source = "git://gitlab.example.com/org/repo"
+				f.SourceKind = "github"
+			},
+			wantErr: "does not match --source-kind github",
 		},
 		{
 			name:    "invalid source kind",
@@ -307,6 +339,46 @@ func TestRegistryInitExistingModelWithoutManifest(t *testing.T) {
 	data, err := os.ReadFile(versionFile)
 	require.NoError(t, err)
 	assert.Equal(t, `{"name":"cert-manager"}`, string(data), "existing version folders must be left untouched")
+}
+
+func TestRegistryInitPlaceholderFailureLeavesNoManifest(t *testing.T) {
+	// A directory where a placeholder SVG belongs makes the scaffold fail.
+	// Placeholders are written before the manifest, so no manifest is left
+	// behind and the command can be rerun once the obstruction is removed.
+	modelsDir := t.TempDir()
+	modelDir := filepath.Join(modelsDir, "cert-manager")
+	require.NoError(t, os.MkdirAll(filepath.Join(modelDir, "svg", "color.svg"), 0o755))
+	setRegistryInitFlags(t, validInitFlags(modelsDir))
+
+	err := initCmd.RunE(initCmd, []string{"cert-manager"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not a regular file")
+
+	_, statErr := os.Stat(filepath.Join(modelDir, modelSourceFileName))
+	assert.True(t, os.IsNotExist(statErr), "no manifest may be written when a placeholder fails")
+
+	require.NoError(t, os.RemoveAll(filepath.Join(modelDir, "svg", "color.svg")))
+	require.NoError(t, initCmd.RunE(initCmd, []string{"cert-manager"}), "rerun without --force must succeed")
+}
+
+func TestWriteManifest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), modelSourceFileName)
+	require.NoError(t, os.WriteFile(path, []byte("existing: true\n"), 0o644))
+
+	// Without force an existing manifest is never truncated, even if it
+	// appeared after the earlier existence check.
+	err := writeManifest(path, []byte("new: true\n"), false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--force")
+	data, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	assert.Equal(t, "existing: true\n", string(data))
+
+	// With force it is replaced in full.
+	require.NoError(t, writeManifest(path, []byte("new: true\n"), true))
+	data, readErr = os.ReadFile(path)
+	require.NoError(t, readErr)
+	assert.Equal(t, "new: true\n", string(data))
 }
 
 func TestRegistryInitModelPathIsAFile(t *testing.T) {
