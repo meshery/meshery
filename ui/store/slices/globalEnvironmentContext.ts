@@ -1,4 +1,23 @@
-import { createSlice, isPlainObject } from '@reduxjs/toolkit';
+import { createSlice, isPlainObject, type PayloadAction } from '@reduxjs/toolkit';
+
+interface SelectEnvPayload {
+  environment: { id: string; [key: string]: any };
+  selectedConnections?: any[];
+}
+
+interface UnselectEnvPayload {
+  envId: string;
+}
+
+interface SelectConnectionPayload {
+  env: { id: string; [key: string]: any };
+  connection: { id: string; [key: string]: any };
+}
+
+interface UnselectConnectionPayload {
+  envId: string;
+  connectionId: string;
+}
 
 export const globalEnvironmentContextSlice = createSlice({
   name: 'globalEnvironmentContext',
@@ -11,7 +30,7 @@ export const globalEnvironmentContextSlice = createSlice({
   },
 
   reducers: {
-    selectEnv: (state, action) => {
+    selectEnv: (state, action: PayloadAction<SelectEnvPayload>) => {
       if (!isPlainObject(action.payload) || !action.payload.environment?.id) {
         return;
       }
@@ -21,7 +40,7 @@ export const globalEnvironmentContextSlice = createSlice({
         selectedConnections: Array.isArray(selectedConnections) ? selectedConnections : [],
       };
     },
-    unselectEnv: (state, action) => {
+    unselectEnv: (state, action: PayloadAction<UnselectEnvPayload>) => {
       if (!isPlainObject(action.payload) || !action.payload.envId) {
         return;
       }
@@ -29,7 +48,7 @@ export const globalEnvironmentContextSlice = createSlice({
       delete state.selectedEnvs[envId];
     },
 
-    selectConnection: (state, action) => {
+    selectConnection: (state, action: PayloadAction<SelectConnectionPayload>) => {
       if (
         !isPlainObject(action.payload) ||
         !action.payload.env?.id ||
@@ -52,20 +71,18 @@ export const globalEnvironmentContextSlice = createSlice({
       state.selectedEnvs[env.id].selectedConnections.push(connection);
     },
 
-    unselectConnection: (state, action) => {
-      if (!isPlainObject(action.payload) || !action.payload.envId) {
+    unselectConnection: (state, action: PayloadAction<UnselectConnectionPayload>) => {
+      if (!isPlainObject(action.payload) || !action.payload.envId || !action.payload.connectionId) {
         return;
       }
       const { envId, connectionId } = action.payload;
-      if (
-        !state.selectedEnvs[envId] ||
-        !Array.isArray(state.selectedEnvs[envId].selectedConnections)
-      ) {
+      const envEntry = state.selectedEnvs[envId];
+      if (!envEntry || !Array.isArray(envEntry.selectedConnections)) {
         return;
       }
-      state.selectedEnvs[envId].selectedConnections = state.selectedEnvs[
-        envId
-      ].selectedConnections.filter((connection) => connection?.id !== connectionId);
+      envEntry.selectedConnections = envEntry.selectedConnections.filter(
+        (connection) => connection?.id !== connectionId,
+      );
     },
   },
 });
@@ -117,8 +134,10 @@ const selectIsConnectionSelected = (state, envId, connectionId) => {
 // (e.g. a component rendered under a different Redux store).
 const EMPTY_SELECTED_ENVS = {};
 
-const selectSelectedEnvs = (state) =>
-  state?.globalEnvironmentContext?.selectedEnvs ?? EMPTY_SELECTED_ENVS;
+const selectSelectedEnvs = (state) => {
+  const envs = state?.globalEnvironmentContext?.selectedEnvs;
+  return isPlainObject(envs) ? envs : EMPTY_SELECTED_ENVS;
+};
 
 const selectIsEnvSelected = (state, envId) => Boolean(selectSelectedEnvs(state)[envId]);
 

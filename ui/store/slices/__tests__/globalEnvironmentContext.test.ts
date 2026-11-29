@@ -399,6 +399,47 @@ describe('globalEnvironmentContext slice', () => {
       expect(globalEnvironmentContextReducer(initial, unselectConnection({} as never))).toBe(
         initial,
       );
+      expect(
+        globalEnvironmentContextReducer(initial, unselectConnection({ envId: env1.id } as never)),
+      ).toBe(initial);
+      expect(
+        globalEnvironmentContextReducer(
+          initial,
+          unselectConnection({ connectionId: k8sConn.id } as never),
+        ),
+      ).toBe(initial);
+
+      // Verify populated state with null entry is left untouched when connectionId is missing
+      const stateWithNullEntry = {
+        selectedEnvs: {
+          [env1.id]: {
+            ...env1,
+            selectedConnections: [null as any, k8sConn],
+          },
+        },
+      };
+      const res = globalEnvironmentContextReducer(
+        stateWithNullEntry as any,
+        unselectConnection({ envId: env1.id } as never),
+      );
+      expect(res.selectedEnvs[env1.id].selectedConnections).toEqual([null, k8sConn]);
+    });
+
+    it('selectSelectedEnvs and selectors fall back safely when selectedEnvs is missing or malformed', () => {
+      const stateWithoutEnvs = {
+        globalEnvironmentContext: {},
+      } as any;
+      const stateWithNullEnvs = {
+        globalEnvironmentContext: { selectedEnvs: null },
+      } as any;
+      expect(selectSelectedEnvs(stateWithoutEnvs)).toEqual({});
+      expect(selectSelectedEnvs(stateWithNullEnvs)).toEqual({});
+      expect(selectIsEnvSelected(stateWithoutEnvs, env1.id)).toBe(false);
+      expect(selectIsEnvSelected(stateWithNullEnvs, env1.id)).toBe(false);
+      expect(selectSelectedConnections(stateWithoutEnvs, env1.id)).toEqual([]);
+      expect(selectSelectedConnections(stateWithNullEnvs, env1.id)).toEqual([]);
+      expect(selectAllSelectedConnections(stateWithoutEnvs)).toEqual([]);
+      expect(selectAllSelectedConnections(stateWithNullEnvs)).toEqual([]);
     });
 
     it('selectAllSelectedConnections handles environments without selectedConnections array', () => {
