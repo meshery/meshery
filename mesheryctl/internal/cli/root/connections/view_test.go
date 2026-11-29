@@ -540,3 +540,101 @@ func TestConnectionViewNotFoundOutput(t *testing.T) {
 		}
 	})
 }
+
+func TestConnectionViewBlankAndTrimmedArgs(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	t.Run("given an empty argument then return invalid argument error", func(t *testing.T) {
+		defer utils.ResetCommandFlags(ConnectionsCmd, t)
+		httpmock.Reset()
+		utils.TokenFlag = utils.GetToken(t)
+
+		var buf bytes.Buffer
+		ConnectionsCmd.SetOut(&buf)
+		ConnectionsCmd.SetErr(&buf)
+		ConnectionsCmd.SetArgs([]string{"view", ""})
+
+		err := ConnectionsCmd.Execute()
+		wantErr := utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)).Error()
+		if err == nil || err.Error() != wantErr {
+			t.Fatalf("expected error %q, got %v", wantErr, err)
+		}
+		if httpmock.GetTotalCallCount() != 0 {
+			t.Fatalf("expected no HTTP calls for empty argument, got %d", httpmock.GetTotalCallCount())
+		}
+	})
+
+	t.Run("given a whitespace-only argument then return invalid argument error", func(t *testing.T) {
+		defer utils.ResetCommandFlags(ConnectionsCmd, t)
+		httpmock.Reset()
+		utils.TokenFlag = utils.GetToken(t)
+
+		var buf bytes.Buffer
+		ConnectionsCmd.SetOut(&buf)
+		ConnectionsCmd.SetErr(&buf)
+		ConnectionsCmd.SetArgs([]string{"view", "   "})
+
+		err := ConnectionsCmd.Execute()
+		wantErr := utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)).Error()
+		if err == nil || err.Error() != wantErr {
+			t.Fatalf("expected error %q, got %v", wantErr, err)
+		}
+		if httpmock.GetTotalCallCount() != 0 {
+			t.Fatalf("expected no HTTP calls for whitespace-only argument, got %d", httpmock.GetTotalCallCount())
+		}
+	})
+
+	t.Run("given a whitespace-padded UUID then trim and fetch by ID", func(t *testing.T) {
+		defer utils.ResetCommandFlags(ConnectionsCmd, t)
+		httpmock.Reset()
+		utils.TokenFlag = utils.GetToken(t)
+
+		testUUID := "11111111-1111-4111-8111-111111111111"
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
+			httpmock.NewJsonResponderOrPanic(200, &connection.Connection{
+				ID:   uuid.Must(uuid.FromString(testUUID)),
+				Name: "trimmed-uuid-conn",
+			}))
+
+		var buf bytes.Buffer
+		ConnectionsCmd.SetOut(&buf)
+		ConnectionsCmd.SetErr(&buf)
+		ConnectionsCmd.SetArgs([]string{"view", "  " + testUUID + "  "})
+
+		if err := ConnectionsCmd.Execute(); err != nil {
+			t.Fatalf("unexpected error executing ConnectionsCmd with padded UUID: %v", err)
+		}
+	})
+
+	t.Run("given a whitespace-padded name then trim and search by name", func(t *testing.T) {
+		defer utils.ResetCommandFlags(ConnectionsCmd, t)
+		httpmock.Reset()
+		utils.TokenFlag = utils.GetToken(t)
+
+		connName := "trimmed-name-conn"
+		query := url.Values{}
+		query.Add("search", connName)
+		query.Add("pagesize", "all")
+		httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/integrations/connections?%s", testContext.BaseURL, query.Encode()),
+			httpmock.NewJsonResponderOrPanic(200, connection.ConnectionPage{
+				TotalCount: 1,
+				Connections: []*connection.Connection{
+					{
+						ID:   uuid.Must(uuid.NewV4()),
+						Name: connName,
+					},
+				},
+			}))
+
+		var buf bytes.Buffer
+		ConnectionsCmd.SetOut(&buf)
+		ConnectionsCmd.SetErr(&buf)
+		ConnectionsCmd.SetArgs([]string{"view", "  " + connName + "  "})
+
+		if err := ConnectionsCmd.Execute(); err != nil {
+			t.Fatalf("unexpected error executing ConnectionsCmd with padded name: %v", err)
+		}
+	})
+}
