@@ -82,7 +82,7 @@ section[class*="tabbed"] {
 section[class*="tabbed"] [class*="tab-container"] > input:checked + label {
   font-size: 0.95em;
   padding: 10px 20px 10px 10px;
-  border-bottom-color: #fff;  /* Match content background */
+  border-bottom-color: var(--color-primary-light);  /* Match content background */
   position: relative;
   z-index: 2;  /* Ensure tab appears above content border */
 }
