@@ -88,7 +88,7 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		outputFormat := strings.ToLower(environmentListFlagsProvided.OutputFormat)
 		if outputFormat != "table" {
 			if err := display.ValidateOutputFormat(outputFormat); err != nil {
-				return fmt.Errorf("invalid output format %q: choose table, json, or yaml", environmentListFlagsProvided.OutputFormat)
+				return utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", environmentListFlagsProvided.OutputFormat))
 			}
 		}
 		return nil

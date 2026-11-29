@@ -132,14 +132,14 @@ func TestListEnvironment(t *testing.T) {
 			Args:          []string{"list", "--orgId", testConstants["orgId"], "--output-format", "xml", "--count"},
 			Fixture:       "list.environment.response.golden",
 			ExpectError:   true,
-			ExpectedError: fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml"),
+			ExpectedError: utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml")),
 		},
 		{
 			Name:          "reject unsupported output format",
 			Args:          []string{"list", "--orgId", testConstants["orgId"], "--output-format", "xml"},
 			Fixture:       "list.environment.response.golden",
 			ExpectError:   true,
-			ExpectedError: fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml"),
+			ExpectedError: utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml")),
 		},
 	}
 
