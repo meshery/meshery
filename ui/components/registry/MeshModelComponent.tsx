@@ -410,6 +410,7 @@ const MeshModelComponent_ = ({
     checked,
     searchText,
     modelFilters,
+    componentsFilters,
     registrantFilters,
     connectionsFilters,
   ]);
