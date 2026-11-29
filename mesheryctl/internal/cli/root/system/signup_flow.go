@@ -20,14 +20,17 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -58,9 +61,11 @@ const (
 	// Bounds on server-controlled waiting.
 	signupMaxProvisionWait = 2 * time.Minute
 	signupMinRetryAfter    = 1 * time.Second
-	signupInProgressWait   = 2 * time.Second // contract: retry signup_in_progress after 2 s
-	signupUpstreamRetries  = 3
-	signupMaxCreateTries   = 3
+	// signupMaxRetryAfterSeconds bounds a parsed Retry-After (one day).
+	signupMaxRetryAfterSeconds = 24 * 60 * 60
+	signupInProgressWait       = 2 * time.Second // contract: retry signup_in_progress after 2 s
+	signupUpstreamRetries      = 3
+	signupMaxCreateTries       = 3
 
 	// The contract allows difficulty 8..32; anything else is not a challenge
 	// this client will grind on.
@@ -68,6 +73,8 @@ const (
 	signupMaxDifficulty = 32
 
 	signupPoWAlgorithm = "sha256-leading-zero-bits"
+
+	opCreateSignup = "createAccountSignup"
 )
 
 var signupCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
@@ -111,6 +118,9 @@ type signupAPI struct {
 	baseURL string
 	http    *http.Client
 	sleep   sleepFunc
+	// createMaybeApplied records that a createAccountSignup request failed
+	// with an unknown outcome (transport failure or 5xx), whatever came after.
+	createMaybeApplied bool
 }
 
 // sleepFunc waits for d, or returns early with the context's error.
@@ -182,6 +192,9 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 	for attempt := 0; ; attempt++ {
 		resp, err := a.once(ctx, op, path, body)
 		if err != nil {
+			if op == opCreateSignup {
+				a.createMaybeApplied = true
+			}
 			if mode == callReplayAll && ctx.Err() == nil && attempt < signupUpstreamRetries {
 				if serr := a.sleep(ctx, backoff); serr != nil {
 					return nil, ErrSignupRequest(op, serr)
@@ -201,6 +214,9 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 		}
 		var apiErr signupmodel.AccountSignupError
 		if resp.Status == http.StatusInternalServerError || json.Unmarshal(resp.Body, &apiErr) != nil || !signupContractCodes[apiErr.Code] {
+			if op == opCreateSignup && resp.Status >= 500 {
+				a.createMaybeApplied = true
+			}
 			if mode == callReplayAll && resp.Status >= 500 && attempt < signupUpstreamRetries {
 				if serr := a.sleep(ctx, backoff); serr != nil {
 					return nil, ErrSignupRequest(op, serr)
@@ -299,7 +315,7 @@ func (a *signupAPI) createChallenge(ctx context.Context) (signupmodel.AccountSig
 
 // createSignup returns the sign-up and the server's clock when it answered.
 func (a *signupAPI) createSignup(ctx context.Context, p signupmodel.AccountSignupPayload) (signupmodel.AccountSignup, time.Time, error) {
-	return a.signupAnswer(ctx, "createAccountSignup", signupCreatePath, p, callReplayAll)
+	return a.signupAnswer(ctx, opCreateSignup, signupCreatePath, p, callReplayAll)
 }
 
 func (a *signupAPI) signupAnswer(ctx context.Context, op, path string, payload any, mode callMode) (signupmodel.AccountSignup, time.Time, error) {
@@ -340,9 +356,18 @@ func (a *signupAPI) verify(ctx context.Context, id string, p signupmodel.Account
 // second. The server's value is honoured as given; the caller bounds the
 // total wait.
 func parseRetryAfter(v string) time.Duration {
-	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	v = strings.TrimSpace(v)
+	secs, err := strconv.Atoi(v)
+	if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(v, "-") {
+		secs, err = signupMaxRetryAfterSeconds, nil
+	}
 	if err != nil {
 		return signupInProgressWait
+	}
+	// Cap before multiplying so a huge value cannot overflow into a tiny or
+	// negative wait; anything this long exceeds the caller's budget anyway.
+	if secs > signupMaxRetryAfterSeconds {
+		secs = signupMaxRetryAfterSeconds
 	}
 	d := time.Duration(secs) * time.Second
 	if d < signupMinRetryAfter {
@@ -394,25 +419,60 @@ func normalizeSignupEmail(email string) string {
 
 // solveProofOfWork finds a decimal counter such that SHA-256 of
 // challenge|lowercase(trim(email))|solution has at least difficulty leading
-// zero bits. It gives up when ctx is done or the deadline passes.
+// zero bits. The search is spread over one worker per CPU, each trying every
+// k-th counter value, and ends on the first hit, when ctx is done, or when the
+// deadline passes.
 func solveProofOfWork(ctx context.Context, challenge, email string, difficulty int, deadline time.Time, now func() time.Time) (string, error) {
 	prefix := []byte(challenge + "|" + normalizeSignupEmail(email) + "|")
-	buf := make([]byte, 0, len(prefix)+20)
-	for n := uint64(0); ; n++ {
-		if n&0xFFFF == 0 {
-			if err := ctx.Err(); err != nil {
-				return "", ErrSignupProofOfWork("The proof-of-work search was cancelled.")
-			}
-			if !deadline.IsZero() && !now().Before(deadline) {
-				return "", ErrSignupProofOfWork("The challenge expired before a solution was found.")
-			}
-		}
-		buf = strconv.AppendUint(append(buf[:0], prefix...), n, 10)
-		sum := sha256.Sum256(buf)
-		if leadingZeroBits(sum[:]) >= difficulty {
-			return string(buf[len(prefix):]), nil
-		}
+	workers := runtime.NumCPU()
+	if workers < 1 {
+		workers = 1
 	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	found := make(chan string, workers)
+	expired := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(first uint64) {
+			defer wg.Done()
+			buf := make([]byte, 0, len(prefix)+20)
+			for i, n := uint64(0), first; ; i, n = i+1, n+uint64(workers) {
+				if i&0xFFFF == 0 {
+					if cctx.Err() != nil {
+						return
+					}
+					if !deadline.IsZero() && !now().Before(deadline) {
+						expired <- struct{}{}
+						return
+					}
+				}
+				buf = strconv.AppendUint(append(buf[:0], prefix...), n, 10)
+				sum := sha256.Sum256(buf)
+				if leadingZeroBits(sum[:]) >= difficulty {
+					found <- string(buf[len(prefix):])
+					return
+				}
+			}
+		}(uint64(w))
+	}
+
+	var (
+		solution string
+		err      error
+	)
+	select {
+	case solution = <-found:
+	case <-expired:
+		err = ErrSignupProofOfWork("The challenge expired before a solution was found.")
+	case <-ctx.Done():
+		err = ErrSignupProofOfWork("The proof-of-work search was cancelled.")
+	}
+	cancel()
+	wg.Wait()
+	return solution, err
 }
 
 // ---------------------------------------------------------------- flow
@@ -442,6 +502,9 @@ type signupFlow struct {
 	maxProvisionWait time.Duration
 
 	state signupmodel.AccountSignupVerificationState
+	// notBefore is the earliest time verify may be repeated: the server's
+	// Retry-After of a provisioning answer the wait budget could not cover.
+	notBefore time.Time
 	// resendAt is when the server will accept a resend, on the local
 	// monotonic clock (see setState).
 	resendAt time.Time
@@ -472,10 +535,10 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 
 	su, serverNow, err := f.create(ctx, &in, challenge)
 	if err != nil {
-		switch meshkitErrors.GetCode(err) {
-		case ErrSignupRequestCode, ErrSignupUnexpectedResponseCode:
-			// The request may have been applied before the failure, and a new
-			// run (new PKCE challenge) would then answer email_in_use.
+		if f.api.createMaybeApplied {
+			// A create whose outcome is unknown was sent; it may have been
+			// applied, and a new run (new PKCE challenge) would then answer
+			// email_in_use.
 			f.say("If the sign-up was accepted before this failure, the account exists: look for the verification email and finish through its link, then run `mesheryctl system login`.")
 		}
 		return "", toSignupError(err, false)
@@ -658,6 +721,14 @@ func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*si
 	payload := signupmodel.AccountSignupVerificationPayload{Code: code, CodeVerifier: verifier}
 	var waited time.Duration
 	announced := false
+	// A repeat must wait out the Retry-After a previous attempt gave up on.
+	if wait := f.notBefore.Sub(f.now()); wait > 0 {
+		f.say("The provider asked to wait %d more second(s) before checking again...", int(wait.Seconds())+1)
+		if err := f.sleep(ctx, wait); err != nil {
+			return nil, ErrSignupRequest("verifyAccountSignup", err)
+		}
+	}
+	f.notBefore = time.Time{}
 	for {
 		completion, retryAfter, err := f.api.verify(ctx, id, payload)
 		if err != nil {
@@ -673,6 +744,7 @@ func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*si
 		// remaining budget would mean polling early, so give up instead.
 		waited += retryAfter
 		if waited > f.maxProvisionWait {
+			f.notBefore = f.now().Add(retryAfter)
 			return nil, ErrSignupTimeout(f.maxProvisionWait.String())
 		}
 		if !announced {

@@ -600,7 +600,7 @@ func TestPKCEPair(t *testing.T) {
 }
 
 func TestParseRetryAfterClamps(t *testing.T) {
-	for in, want := range map[string]time.Duration{"5": 5 * time.Second, "0": time.Second, "9999": 9999 * time.Second, "": 2 * time.Second, "x": 2 * time.Second} {
+	for in, want := range map[string]time.Duration{"5": 5 * time.Second, "0": time.Second, "9999": 9999 * time.Second, "9999999999": 24 * time.Hour, "99999999999999999999999": 24 * time.Hour, "-5": time.Second, "": 2 * time.Second, "x": 2 * time.Second} {
 		if got := parseRetryAfter(in); got != want {
 			t.Errorf("%q: %v want %v", in, got, want)
 		}
@@ -728,11 +728,18 @@ func TestSignupHonoursLongRetryAfter(t *testing.T) {
 	m2 := newMockCloud(t)
 	m2.provisioningPoll = 1
 	m2.retryAfter = "100"
-	f2, out2, slept2 := newTestFlow(m2, &scriptedPrompter{texts: []string{"123456"}})
+	f2, out2, slept2 := newTestFlow(m2, &scriptedPrompter{texts: []string{"123456", "123456"}})
 	f2.maxProvisionWait = time.Minute
-	_, _ = f2.run(context.Background(), testInput)
-	if !strings.Contains(out2.String(), "keep waiting") || len(*slept2) != 0 {
-		t.Fatalf("out=%s slept=%v: a Retry-After beyond the budget must time out without polling early", out2.String(), *slept2)
+	if _, err := f2.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(out2.String(), "keep waiting") {
+		t.Fatalf("out=%s", out2.String())
+	}
+	// The first attempt gave up without polling early; entering the code
+	// again waits out the Retry-After it gave up on before verifying.
+	if len(*slept2) != 1 || (*slept2)[0] < 99*time.Second || (*slept2)[0] > 100*time.Second {
+		t.Fatalf("slept = %v, want one wait of about 100s before the repeat", *slept2)
 	}
 }
 
@@ -1188,5 +1195,88 @@ func TestSignupCmdResolvesTokenLocationBeforeAnyRequest(t *testing.T) {
 	}
 	if cloud.challengeCount != 0 || len(cloud.bodies()) != 0 {
 		t.Errorf("the account was created (challenges=%d creates=%d) although the token could not be saved", cloud.challengeCount, len(cloud.bodies()))
+	}
+}
+
+func TestSolveProofOfWorkParallelIsValid(t *testing.T) {
+	sol, err := solveProofOfWork(context.Background(), testChallenge, "Jane@Example.com", 18, time.Time{}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range sol {
+		if c < '0' || c > '9' {
+			t.Fatalf("solution %q is not a decimal counter", sol)
+		}
+	}
+	d := sha256.Sum256([]byte(testChallenge + "|jane@example.com|" + sol))
+	if leadingZeroBits(d[:]) < 18 {
+		t.Errorf("solution %q has %d zero bits", sol, leadingZeroBits(d[:]))
+	}
+}
+
+func TestSignupUnknownCreateOutcomeNoticeSurvivesLaterRefusal(t *testing.T) {
+	m := newMockCloud(t)
+	m.dropCreate = 1
+	m.rateLimitCreate = true // the replay is then rate limited
+	f, out, _ := newTestFlow(m, &scriptedPrompter{})
+	_, err := f.run(context.Background(), testInput)
+	if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(out.String(), "verification email") {
+		t.Errorf("no unknown-outcome notice: %s", out.String())
+	}
+}
+
+func TestSignupCmdTokenWriteFailureGuidesToLogin(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := filepath.Join(blocker, "auth.json") // a file where a directory is needed
+	meshery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/system/version":
+			w.WriteHeader(http.StatusOK)
+		case "/api/providers":
+			writeJSON(w, 200, map[string]utils.Provider{"cloud-key": {ProviderName: "Meshery Cloud", ProviderURL: cloud.srv.URL}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer meshery.Close()
+	cfg := filepath.Join(dir, "config.yaml")
+	yaml := fmt.Sprintf("contexts:\n  local:\n    endpoint: %s\n    token: default\n    platform: docker\n    components: []\n    channel: stable\n    version: latest\ncurrent-context: local\ntokens:\n  - location: %s\n    name: default\n", meshery.URL, tokenPath)
+	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	utils.SetupCustomContextEnv(t, cfg)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origInteractive, origPrompter, origFlags := utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags
+	t.Cleanup(func() {
+		utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags = origInteractive, origPrompter, origFlags
+		signupCmd.SetOut(nil)
+		signupCmd.SetContext(nil)
+	})
+	utils.IsInteractiveTerminal = func() bool { return true }
+	newSignupPrompter = func() signupPrompter {
+		return &scriptedPrompter{texts: []string{"123456"}, passwords: []string{"correct horse battery", "correct horse battery"}}
+	}
+	systemSignupFlags = cmdSystemSignupFlags{Provider: "cloud-key", Email: "jane@example.com", FirstName: "Jane", LastName: "Doe"}
+	signupCmd.SetContext(context.Background())
+	var out bytes.Buffer
+	signupCmd.SetOut(&out)
+
+	if err := signupCmd.RunE(signupCmd, nil); err == nil {
+		t.Fatal("expected the token write to fail")
+	}
+	if !strings.Contains(out.String(), "could not be saved") || !strings.Contains(out.String(), "system login") {
+		t.Errorf("no recovery guidance: %q", out.String())
+	}
+	if strings.Contains(out.String(), testAccessTok) {
+		t.Error("token printed")
 	}
 }

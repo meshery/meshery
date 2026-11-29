@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/rand"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"net/mail"
 	"os"
@@ -150,6 +151,8 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 			persistedProvider = providerKey
 		}
 		if err := writeSignupToken(token.GetLocation(), persistedProvider, accessToken); err != nil {
+			// The token was shown once and is lost, but the account exists.
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
 			return reportSignupError(err)
 		}
 
