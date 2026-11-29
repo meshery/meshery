@@ -104,6 +104,7 @@ describe('useDeleteAllNotifications with the real store', () => {
   let fail: { get?: number; delete?: number };
   let gate: Promise<void> | undefined;
   let unreadGate: Promise<void> | undefined;
+  let allGate: Promise<void> | undefined;
 
   const respond = (status: number, body?: unknown) =>
     new Response(body === undefined ? '' : JSON.stringify(body), { status });
@@ -114,6 +115,7 @@ describe('useDeleteAllNotifications with the real store', () => {
     fail = {};
     gate = undefined;
     unreadGate = undefined;
+    allGate = undefined;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
       const request = input as Request;
       const params = new URL(request.url).searchParams;
@@ -123,6 +125,7 @@ describe('useDeleteAllNotifications with the real store', () => {
         await gate;
         const rows = pageOf(serverIds, page, Number(params.get('pagesize')));
         if (params.get('status') === 'unread') await unreadGate;
+        if (!params.has('status')) await allGate;
         if (fail.get === page) return respond(500, {});
         return respond(200, rows);
       }
@@ -228,6 +231,24 @@ describe('useDeleteAllNotifications with the real store', () => {
     expect(requests.filter((r) => r === 'GET 0 all')).toHaveLength(1);
     expect(serverIds).toEqual([]);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('Clear all notifications: fetchAfterPendingRead', async () => {
+    const { store, hook, fetchEvents } = await setup();
+    let release = () => {};
+    allGate = new Promise((resolve) => (release = resolve));
+    const older = store.dispatch(loadEvents(fetchEvents, 0, {}) as any);
+    await waitFor(() => expect(requests).toEqual(['GET 0 all']));
+    serverIds = ['fresh', ...serverIds];
+
+    act(() => hook.result.current.deleteAll());
+    allGate = undefined;
+    release();
+    await older;
+
+    await waitFor(() => expect(hook.result.current.isPending).toBe(false));
+    expect(hook.result.current.error).toBeNull();
+    expect(serverIds).toEqual([]);
   });
 
   it.each([
