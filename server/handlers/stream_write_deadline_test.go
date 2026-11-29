@@ -175,7 +175,7 @@ func TestWriteEventStream_BoundsEveryWrite(t *testing.T) {
 	rec := newDeadlineRecorder()
 	done := make(chan struct{})
 	go func() {
-		writeEventStream(ctx, rec, respChan, newTestLogger(t), rec)
+		writeEventStream(ctx, rec, respChan, newTestLogger(t), rec, nil)
 		close(done)
 	}()
 

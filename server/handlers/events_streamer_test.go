@@ -182,7 +182,7 @@ func TestWriteEventStream_StopsOnContextCancellation(t *testing.T) {
 
 	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
 	go func() {
-		writeEventStream(ctx, w, respChan, log, flusher)
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
 		close(done)
 	}()
 
@@ -832,4 +832,61 @@ func TestClientEventHandler_SuccessWithNilSystemIDAndNilBroadcaster(t *testing.T
 	if !spy.persistClientEventCalled.Load() {
 		t.Fatal("provider.PersistClientEvent should be called")
 	}
+}
+
+type errResponseWriter struct {
+	header http.Header
+}
+
+func (e *errResponseWriter) Header() http.Header {
+	if e.header == nil {
+		e.header = make(http.Header)
+	}
+	return e.header
+}
+
+func (e *errResponseWriter) Write([]byte) (int, error) {
+	return 0, fmt.Errorf("broken pipe")
+}
+
+func (e *errResponseWriter) WriteHeader(int) {}
+
+// TestWriteEventStream_WriteErrorCancelsStream verifies that a write failure in
+// writeEventStream cancels the shared stream context so producer goroutines
+// stop without waiting for the outer request context to cancel.
+func TestWriteEventStream_WriteErrorCancelsStream(t *testing.T) {
+	log := newTestLogger(t)
+	reqCtx, reqCancel := context.WithCancel(context.Background())
+	defer reqCancel()
+
+	streamCtx, cancelStream := context.WithCancel(reqCtx)
+	defer cancelStream()
+
+	eb := _events.NewEventStreamer()
+	respChan := make(chan []byte)
+
+	listenerDone := make(chan struct{})
+	subscribed := make(chan struct{})
+	go func() {
+		defer close(listenerDone)
+		listenForCoreEvents(streamCtx, eb, respChan, log, nil, func(streamer *_events.EventStreamer, ch chan interface{}) {
+			streamer.Subscribe(ch)
+			close(subscribed)
+		})
+	}()
+
+	waitForSignal(t, subscribed, "core event subscription")
+
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		writeEventStream(streamCtx, &errResponseWriter{}, respChan, log, nil, cancelStream)
+	}()
+
+	// Publish an event; writeEventStream will fail on Write and cancel streamCtx,
+	// which must unblock listenForCoreEvents even though reqCtx is still active.
+	eb.Publish(&meshes.EventsResponse{Summary: "test"})
+
+	waitForSignal(t, writerDone, "writeEventStream exit on write error")
+	waitForSignal(t, listenerDone, "listenForCoreEvents exit after stream cancellation")
 }

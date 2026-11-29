@@ -277,17 +277,20 @@ func PersistAndPublishSystemEvent(persister SystemEventPersister, broadcaster *B
 	return nil
 }
 
-// correlatedEventsMu serializes correlated writes for dialects without
-// PostgreSQL advisory locks. SQLite fails one of two transactions that both
-// read and then write ("database is locked") instead of waiting.
+// correlatedEventsMu serializes correlated creates within this process when
+// backed by SQLite. The local provider's persister and the system event sink
+// are separate EventsPersister values over one SQLite database, and SQLite
+// fails one of two transactions that both read and then write ("database is
+// locked") instead of waiting. Other dialectors (e.g. PostgreSQL) handle
+// concurrent row/index conflicts in the database, and the partial unique index
+// still guards the invariant against any writer.
 var correlatedEventsMu sync.Mutex
 
 // persistCorrelatedEvent applies the createEvent correlation steps to an event
 // for which correlatesEvent holds, in one transaction, and returns the event as
 // stored.
 func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedEvent, error) {
-	isPostgres := e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "postgres"
-	if !isPostgres {
+	if e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "sqlite" {
 		correlatedEventsMu.Lock()
 		defer correlatedEventsMu.Unlock()
 	}
