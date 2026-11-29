@@ -29,5 +29,5 @@ func ReadBody(body io.Reader) ([]byte, error) {
 // and non-object JSON values such as null, scalars, or arrays.
 func IsJSONObject(body []byte) bool {
 	trimmed := bytes.TrimSpace(body)
-	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(body)
 }
