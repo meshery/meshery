@@ -151,7 +151,10 @@ const MesheryPerformanceComponent_ = (props) => {
     setContentType,
     setReqBody,
     setLoadGenerator,
-    setUrl: (nextUrl) => { latestUrlRef.current = nextUrl; setUrl(nextUrl); },
+    setUrl: (nextUrl) => {
+      latestUrlRef.current = nextUrl;
+      setUrl(nextUrl);
+    },
     setCaCertificate,
     setAdditionalOptions,
     setJsonError,
