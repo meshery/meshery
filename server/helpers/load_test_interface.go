@@ -130,18 +130,36 @@ func (r *HTTPRunnerResults) UnmarshalJSON(data []byte) error {
 	r.RequestedQPS = fmt.Sprint(rr.RequestedQPS)
 
 	updatedMap := make(map[int]int64)
-	marshalledMap := rr.RetCodes.(map[string]interface{})
-
-	for k, v := range marshalledMap {
-		key, _ := strconv.Atoi(k)
-		val, ok := v.(uint64)
-		if ok {
-			updatedMap[key] = int64(val)
+	if rr.RetCodes != nil {
+		marshalledMap, ok := rr.RetCodes.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("invalid RetCodes field type %T", rr.RetCodes)
+		}
+		for k, v := range marshalledMap {
+			key, err := strconv.Atoi(k)
+			if err != nil {
+				continue
+			}
+			switch val := v.(type) {
+			case float64:
+				updatedMap[key] = int64(val)
+			case uint64:
+				updatedMap[key] = int64(val)
+			case int64:
+				updatedMap[key] = val
+			case int:
+				updatedMap[key] = int64(val)
+			}
 		}
 	}
 
-	duration := rr.ActualDuration.(float64)
-	r.ActualDuration = time.Duration(duration * 1e9)
+	if rr.ActualDuration != nil {
+		duration, ok := rr.ActualDuration.(float64)
+		if !ok {
+			return fmt.Errorf("invalid ActualDuration field type %T", rr.ActualDuration)
+		}
+		r.ActualDuration = time.Duration(duration * 1e9)
+	}
 	r.RetCodes = updatedMap
 	return nil
 }
