@@ -288,6 +288,26 @@ func TestControlPlane_ImageReferenceParsing(t *testing.T) {
 			wantVersion: "unknown",
 		},
 		{
+			name:        "bare localhost registry host and tag",
+			selector:    model.MeshTypeIstio,
+			namespace:   "istio-system",
+			image:       "localhost/istio/pilot:1.20.0",
+			wantMember:  true,
+			wantVersion: "1.20.0",
+		},
+		{
+			// Only Cilium filters members by image organization, so this is
+			// the case that fails if bare "localhost" is not treated as a
+			// registry host: the organization would be read as "localhost"
+			// and the pod would be dropped.
+			name:        "cilium image behind bare localhost registry host",
+			selector:    model.MeshTypeCiliumServiceMesh,
+			namespace:   "kube-system",
+			image:       "localhost/cilium/cilium:v1.15.0",
+			wantMember:  true,
+			wantVersion: "v1.15.0",
+		},
+		{
 			name:        "digest without tag",
 			selector:    model.MeshTypeIstio,
 			namespace:   "istio-system",
