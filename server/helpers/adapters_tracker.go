@@ -329,6 +329,8 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 
 // extractAdapterPort parses the numeric TCP port from an adapter location.
 // Supported formats include "host:port", "[ipv6]:port", "scheme://host:port", and bare "port".
+// The returned port is canonical decimal, so equivalent representations such as
+// "010000" and "10000" compare equal against a container's PublicPort.
 func extractAdapterPort(location string) (string, error) {
 	loc := strings.TrimSpace(location)
 	if loc == "" {
@@ -352,5 +354,5 @@ func extractAdapterPort(location string) (string, error) {
 	if err != nil || n < 1 || n > 65535 {
 		return "", fmt.Errorf("invalid port in adapter location %q", location)
 	}
-	return port, nil
+	return strconv.Itoa(n), nil
 }

@@ -158,6 +158,8 @@ func TestExtractAdapterPort(t *testing.T) {
 		{name: "scheme host and port", location: "http://meshery-istio:10000", wantPort: "10000"},
 		{name: "ipv6 host and port", location: "[::1]:10000", wantPort: "10000"},
 		{name: "bare port", location: "10000", wantPort: "10000"},
+		{name: "leading-zero bare port", location: "010000", wantPort: "10000"},
+		{name: "leading-zero host and port", location: "meshery-istio:010000", wantPort: "10000"},
 		{name: "padded host and port", location: "  meshery-istio:10001  ", wantPort: "10001"},
 		{name: "empty location", location: "", wantErr: true},
 		{name: "portless hostname", location: "meshery-istio", wantErr: true},
