@@ -15,6 +15,7 @@ import {
   MAX_PAGES,
   deleteAllNotifications,
   useDeleteAllNotifications,
+  useIsDeletingAllNotifications,
 } from './deleteAllNotifications';
 
 const makeIds = (count: number, prefix = 'n') =>
@@ -39,6 +40,41 @@ describe('deleteAllNotifications', () => {
 
     expect(deleteIds.mock.calls.map(([chunk]) => [...chunk].sort())).toEqual([makeIds(20).sort()]);
   });
+
+  it('Clear all notifications: deletes exactly 15 * MAX_PAGES notifications when the reported total stays the same', async () => {
+    const ids = makeIds(15 * MAX_PAGES);
+    const fetchPage = vi.fn(async (page: number) => pageOf(ids, page));
+    const deleteIds = vi.fn(async (_ids: string[]) => null);
+
+    await deleteAllNotifications(fetchPage, deleteIds);
+
+    expect(fetchPage).toHaveBeenCalledTimes(MAX_PAGES);
+    expect(deleteIds.mock.calls.flatMap(([chunk]) => chunk)).toHaveLength(15 * MAX_PAGES);
+  });
+
+  it.each([
+    { reported: 'the reported total drops', staleTotal: false },
+    { reported: 'the reported total stays stale', staleTotal: true },
+  ])(
+    'Clear all notifications: deletes nothing when another tab removes a listed notification and $reported',
+    async ({ staleTotal }) => {
+      let ids = makeIds(40);
+      const seen: string[] = [];
+      const fetchPage = async (page: number) => {
+        const response = { ...pageOf(ids, page), ...(staleTotal && { totalCount: 40 }) };
+        seen.push(...response.events.map(({ id }) => id));
+        ids = page === 0 ? ids.filter((id) => id !== 'n1') : ids;
+        return response;
+      };
+      const deleteIds = vi.fn(async () => null);
+
+      await expect(deleteAllNotifications(fetchPage, deleteIds)).rejects.toMatchObject({
+        stage: 'incomplete',
+      });
+      expect(seen).not.toContain('n16');
+      expect(deleteIds).not.toHaveBeenCalled();
+    },
+  );
 
   const fullPage = (page: number) => makeIds(15, `p${page}-`).map((id) => ({ id }));
   it.each([
@@ -154,6 +190,20 @@ describe('useDeleteAllNotifications with the real store', () => {
     await waitFor(() => expect(selectEvents(store.getState())).toEqual([]));
     expect(hook.result.current.error).toBeNull();
     expect(serverIds).toEqual([]);
+  });
+
+  it('Clear all notifications: reports the shared run as pending to a hook mounted after it started', async () => {
+    const { hook } = await setup();
+    let release = () => {};
+    gate = new Promise((resolve) => (release = resolve));
+
+    act(() => hook.result.current.deleteAll());
+    hook.unmount();
+    const remounted = renderHook(() => useIsDeletingAllNotifications());
+    expect(remounted.result.current).toBe(true);
+    release();
+
+    await waitFor(() => expect(remounted.result.current).toBe(false));
   });
 
   it('runs once across a closed and reopened drawer and reloads only the open one', async () => {
