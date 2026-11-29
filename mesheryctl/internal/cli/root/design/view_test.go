@@ -1,6 +1,7 @@
 package design
 
 import (
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -88,6 +89,15 @@ func TestDesignView(t *testing.T) {
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError:    ErrDesignNameOrIDNotSpecified(),
+		},
+		{
+			Name:             "given unexpected extra argument when design view then error is thrown",
+			Args:             []string{"view", "desgin", "unexpected-arg"},
+			ExpectedResponse: "",
+			URLs:             []utils.MockURL{},
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"unexpected-arg"}, designViewUsageMsg)),
 		},
 		{
 			Name:             "given nonexistent design provided when design view then error is thrown",
