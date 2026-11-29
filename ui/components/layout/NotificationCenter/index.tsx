@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CustomTooltip, NoSsr } from '@sistent/sistent';
 import {
   alpha,
@@ -25,7 +25,7 @@ import {
   getStatusStyle,
 } from './constants';
 import Notification from './notification';
-import { useDeleteAllNotifications } from './deleteAllNotifications';
+import { fetchAfterPendingRead, useDeleteAllNotifications } from './deleteAllNotifications';
 import ConfirmModal from '../../shared/Modal/ConfirmModal';
 import {
   Container,
@@ -66,7 +66,7 @@ import UnreadIcon from '../../../assets/icons/UnreadIcon';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { useActorRef } from '@xstate/react';
 import { operationsCenterActor } from 'machines/operationsCenter';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { DeleteIcon, ErrorBoundary } from '@sistent/sistent';
 import CustomErrorFallback from '../../shared/ErrorBoundary/ErrorBoundary';
 
@@ -492,7 +492,12 @@ const NotificationCenterDrawer = () => {
     setDrawerAnchor: setAnchorEl,
   } = useContext(NotificationCenterContext);
   const isNotificationCenterOpen = useSelector((state) => state.events.isNotificationCenterOpen);
-  const [fetchEvents, { isFetching }] = useLazyGetEventsQuery();
+  const store = useStore();
+  const [triggerFetchEvents, { isFetching }] = useLazyGetEventsQuery();
+  const fetchEvents = useMemo(
+    () => fetchAfterPendingRead(store, triggerFetchEvents),
+    [store, triggerFetchEvents],
+  );
   const hasMore = useSelector((state) => state.events.current_view.has_more);
   const loadError = useSelector(selectLoadError);
   const initialViewToLoad = useSelector((state) => state.events.view_to_fetch_on_open);

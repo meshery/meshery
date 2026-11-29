@@ -86,6 +86,30 @@ const getRunState = () => runState;
 const { getEvents, deleteEvents } = notificationCenterApi.endpoints;
 const useRunState = () => useSyncExternalStore(subscribe, getRunState, getRunState);
 
+type EventsStore = { getState: () => any; subscribe: (listener: () => void) => () => void };
+type EventsRequest = PromiseLike<{ requestId?: string }> & { requestId: string };
+
+export const fetchAfterPendingRead =
+  <T, R extends EventsRequest>(store: EventsStore, fetch: (args: T) => R) =>
+  async (args: T) => {
+    const selectRead = getEvents.select(args as any);
+    const isPending = () => selectRead(store.getState()).status === 'pending';
+    for (;;) {
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          if (isPending()) return;
+          unsubscribe();
+          resolve();
+        };
+        const unsubscribe = store.subscribe(finish);
+        finish();
+      });
+      const request = fetch(args);
+      const result = await request;
+      if (result.requestId === request.requestId) return result;
+    }
+  };
+
 export const useIsDeletingAllNotifications = () => useRunState().isPending;
 
 export const useDeleteAllNotifications = (onSettled: () => void) => {
