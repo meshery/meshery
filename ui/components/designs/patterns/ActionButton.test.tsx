@@ -194,4 +194,31 @@ describe('ActionButton', () => {
     expect(screen.getByTestId('pattern-btn-action-delete')).toBeInTheDocument();
     expect(screen.getByTestId('action-btn-option-Edit')).toBeInTheDocument();
   });
+
+  it('clears option tooltip title in interactive mode and sets it in single-click mode', () => {
+    render(
+      <ActionButton
+        options={[{ label: 'Deploy', icon: <svg data-testid="deploy-icon" />, onClick: vi.fn() }]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Action' }));
+    const interactiveOptionTooltip = screen
+      .getByTestId('deploy-icon')
+      .closest('[data-testid="custom-tooltip"]');
+    expect(interactiveOptionTooltip).toHaveAttribute('data-title', '');
+
+    fireEvent.click(screen.getByTestId('action-btn-toggle'));
+    const directOptionTooltip = screen
+      .getByTestId('deploy-icon')
+      .closest('[data-testid="custom-tooltip"]');
+    expect(directOptionTooltip).toHaveAttribute('data-title', 'Deploy');
+  });
+
+  it('wraps the primary Action button in a span inside its tooltip', () => {
+    render(<ActionButton options={[]} />);
+    const mainBtn = screen.getByRole('button', { name: 'Action' });
+    expect(mainBtn.parentElement?.tagName).toBe('SPAN');
+    expect(mainBtn.parentElement?.parentElement).toHaveAttribute('data-testid', 'custom-tooltip');
+  });
 });

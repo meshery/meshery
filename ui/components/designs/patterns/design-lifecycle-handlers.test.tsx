@@ -275,4 +275,134 @@ describe('buildDesignLifecycleHandlers', () => {
     expect(deps.notify).toHaveBeenCalledTimes(1);
     expect(deps.notify).toHaveBeenCalledWith(expectedError);
   });
+
+  it('directDeploy and directUndeploy emit error and abort when selectedK8sContexts is empty', async () => {
+    const deps = { ...makeDeps(), selectedK8sContexts: [] };
+    const handlers = buildDesignLifecycleHandlers(deps);
+
+    await handlers.directDeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(deps.handleDeploy).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('No Kubernetes context selected'),
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+
+    deps.notify.mockClear();
+    await handlers.directUndeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(deps.handleUndeploy).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('No Kubernetes context selected'),
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
+  it('directDeploy and directUndeploy prompt with modalRef and abort if cancelled', async () => {
+    const modalRef = { current: { show: vi.fn().mockResolvedValue('CANCEL') } };
+    const deps = { ...makeDeps(), modalRef };
+    const handlers = buildDesignLifecycleHandlers(deps);
+
+    await handlers.directDeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(modalRef.current.show).toHaveBeenCalledWith(
+      expect.objectContaining({ primaryOption: 'DEPLOY' }),
+    );
+    expect(deps.handleDeploy).not.toHaveBeenCalled();
+
+    modalRef.current.show.mockResolvedValueOnce('DEPLOY');
+    await handlers.directDeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(deps.handleDeploy).toHaveBeenCalledTimes(1);
+
+    modalRef.current.show.mockResolvedValueOnce('CANCEL');
+    await handlers.directUndeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(deps.handleUndeploy).not.toHaveBeenCalled();
+
+    modalRef.current.show.mockResolvedValueOnce('UNDEPLOY');
+    await handlers.directUndeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(deps.handleUndeploy).toHaveBeenCalledTimes(1);
+  });
+
+  it('directDeploy notifies INFO before await and reports ERROR on { error } or rejection', async () => {
+    const deps = makeDeps();
+    let resolveDeploy: (v: unknown) => void = () => {};
+    deps.handleDeploy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDeploy = resolve;
+        }),
+    );
+    const handlers = buildDesignLifecycleHandlers(deps);
+
+    const deployPromise = handlers.directDeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(deps.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Deploying design "My Design"',
+        event_type: expect.objectContaining({ type: 'info' }),
+      }),
+    );
+
+    resolveDeploy({ error: { data: { message: 'cluster unreachable' } } });
+    await deployPromise;
+
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: 'Failed to deploy design "My Design": cluster unreachable',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+
+    deps.notify.mockClear();
+    deps.handleUndeploy.mockRejectedValueOnce(new Error('network error'));
+    await handlers.directUndeploy(undefined, 'yaml', 'My Design', 'id-1');
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: 'Failed to undeploy design "My Design": network error',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
+  it('directValidate and directDryRun guard missing actor and notify on completion results', () => {
+    const depsNoActor = { ...makeDeps(), designValidationActorRef: undefined };
+    const noActorHandlers = buildDesignLifecycleHandlers(depsNoActor);
+
+    noActorHandlers.directValidate(undefined, 'yaml', 'My Design');
+    expect(depsNoActor.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('unavailable'),
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+
+    const deps = makeDeps();
+    const handlers = buildDesignLifecycleHandlers(deps);
+
+    handlers.directValidate(undefined, 'yaml', 'My Design');
+    const validateCmd = deps.designValidationActorRef.send.mock.calls[0][0];
+    validateCmd.returnAddress.send({
+      type: 'DESIGN_VALIDATION_DONE',
+      data: { validationResults: { comp1: { errors: [] } } },
+    });
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: 'Validation passed for "My Design"',
+        event_type: expect.objectContaining({ type: 'success' }),
+      }),
+    );
+
+    handlers.directDryRun(undefined, 'yaml', 'My Design');
+    const dryRunCmd = deps.designValidationActorRef.send.mock.calls[1][0];
+    dryRunCmd.returnAddress.send({
+      type: 'DESIGN_VALIDATION_DONE',
+      data: { validationResults: [{ type: 'ComponentError', errors: ['err1', 'err2'] }] },
+    });
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: 'Dry run found 2 errors in "My Design"',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
 });

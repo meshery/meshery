@@ -112,11 +112,16 @@ describe('createPatternsActions', () => {
     keys.forEach((key) => expect(typeof (actions as any)[key]).toBe('function'));
   });
 
-  it('handleDeploy encodes the design file and invokes the deploy mutation', async () => {
+  it('handleDeploy encodes the design file, invokes the deploy mutation, and returns its result', async () => {
     const deps = baseDeps();
+    const mutationResult = { data: { message: 'ok' } };
+    deps.deployPatternMutation.mockResolvedValueOnce(mutationResult);
     const actions = createPatternsActions(deps);
 
-    await actions.handleDeploy({ design: { id: 'd1', body: 'x' }, selectedK8sContexts: ['ctx-1'] });
+    const result = await actions.handleDeploy({
+      design: { id: 'd1', body: 'x' },
+      selectedK8sContexts: ['ctx-1'],
+    });
 
     expect(encodeDesignFile).toHaveBeenCalledWith({ id: 'd1', body: 'x' });
     expect(deps.deployPatternMutation).toHaveBeenCalledWith({
@@ -124,19 +129,26 @@ describe('createPatternsActions', () => {
       patternId: 'd1',
       selectedK8sContexts: ['ctx-1'],
     });
+    expect(result).toBe(mutationResult);
   });
 
-  it('handleUndeploy invokes the undeploy mutation', async () => {
+  it('handleUndeploy invokes the undeploy mutation and returns its result', async () => {
     const deps = baseDeps();
+    const mutationResult = { error: { status: 500 } };
+    deps.undeployPatternMutation.mockResolvedValueOnce(mutationResult);
     const actions = createPatternsActions(deps);
 
-    await actions.handleUndeploy({ design: { id: 'd2' }, selectedK8sContexts: ['ctx-2'] });
+    const result = await actions.handleUndeploy({
+      design: { id: 'd2' },
+      selectedK8sContexts: ['ctx-2'],
+    });
 
     expect(deps.undeployPatternMutation).toHaveBeenCalledWith({
       patternFile: 'encoded:{"id":"d2"}',
       patternId: 'd2',
       selectedK8sContexts: ['ctx-2'],
     });
+    expect(result).toBe(mutationResult);
   });
 
   it('handleUploadImport opens the import modal', () => {

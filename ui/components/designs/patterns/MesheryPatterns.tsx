@@ -367,6 +367,7 @@ function MesheryPatterns({
     handleDeploy,
     handleUndeploy,
     notify,
+    modalRef,
   });
 
   const userCanEdit = (pattern) => canEditDesign(user, pattern, canEditDesignPermission);

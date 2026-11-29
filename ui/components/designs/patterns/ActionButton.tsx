@@ -72,22 +72,24 @@ export default function ActionButton({
         {...rest}
       >
         <CustomTooltip title="Invoke actions interactively" placement="top">
-          <Button
-            sx={{
-              padding: '6px 9px',
-              borderTopLeftRadius: '8px',
-              borderBottomLeftRadius: '8px',
-              borderTopRightRadius: 0,
-              borderBottomRightRadius: 0,
-              height: '35px',
-            }}
-            onClick={handleActionButtonClick}
-            variant="outlined"
-            permissionKey={permissionKey}
-            permissionAction={permissionAction}
-          >
-            {label}
-          </Button>
+          <span>
+            <Button
+              sx={{
+                padding: '6px 9px',
+                borderTopLeftRadius: '8px',
+                borderBottomLeftRadius: '8px',
+                borderTopRightRadius: 0,
+                borderBottomRightRadius: 0,
+                height: '35px',
+              }}
+              onClick={handleActionButtonClick}
+              variant="outlined"
+              permissionKey={permissionKey}
+              permissionAction={permissionAction}
+            >
+              {label}
+            </Button>
+          </span>
         </CustomTooltip>
         <CustomTooltip title="Invoke actions in single click" placement="top">
           <Button
@@ -144,11 +146,7 @@ export default function ActionButton({
                     padding: interactiveMode ? '6px 16px' : '6px 12px',
                   }}
                 >
-                  <CustomTooltip
-                    title={option.label}
-                    placement="left"
-                    disableHoverListener={interactiveMode}
-                  >
+                  <CustomTooltip title={interactiveMode ? '' : option.label} placement="left">
                     <Box
                       sx={{
                         display: 'flex',
