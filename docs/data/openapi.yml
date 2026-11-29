@@ -65,6 +65,8 @@ tags:
     description: APIs for managing Meshery views.
   - name: Academy_API_Academy
     description: Operations related to Meshery Academy content and curriculum
+  - name: AccountSignup_accountSignups
+    description: Programmatic, unauthenticated account sign-up with email verification.
   - name: BlowhornHealth_blowhornHealth
     description: Operations related to Blowhorn health.
   - name: Claim_claims
