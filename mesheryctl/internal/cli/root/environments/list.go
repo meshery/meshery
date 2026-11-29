@@ -81,12 +81,15 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, &environmentListFlagsProvided); err != nil {
 			return err
 		}
+		// Validate the format before the count shortcut so that an invalid
+		// value such as "--count --output-format xml" still fails early
+		// instead of silently falling back to the count. Table output is
+		// handled separately and is not a ValidateOutputFormat value.
 		outputFormat := strings.ToLower(environmentListFlagsProvided.OutputFormat)
-		if environmentListFlagsProvided.Count || outputFormat == "table" {
-			return nil
-		}
-		if err := display.ValidateOutputFormat(outputFormat); err != nil {
-			return fmt.Errorf("invalid output format %q: choose table, json, or yaml", environmentListFlagsProvided.OutputFormat)
+		if outputFormat != "table" {
+			if err := display.ValidateOutputFormat(outputFormat); err != nil {
+				return fmt.Errorf("invalid output format %q: choose table, json, or yaml", environmentListFlagsProvided.OutputFormat)
+			}
 		}
 		return nil
 	},
