@@ -2,6 +2,7 @@ package prometheus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -375,6 +376,57 @@ func TestMetadataPassthrough(t *testing.T) {
 	}
 	if gotMetric != "up" {
 		t.Errorf("metric = %q, want up", gotMetric)
+	}
+}
+
+// TestQueryRangeBatchIsolatesInvalidJSONBody verifies that a 200 OK upstream
+// response containing non-JSON, truncated JSON, whitespace, or an empty body
+// is reported as a per-query error with Body == nil rather than leaving invalid
+// bytes in BatchResult.Body (which would fail json.Marshal for the whole batch).
+func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
+	const okPayload = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("query") {
+		case "ok":
+			_, _ = w.Write([]byte(okPayload))
+		case "html":
+			_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
+		case "empty":
+			w.WriteHeader(http.StatusOK)
+		case "whitespace":
+			_, _ = w.Write([]byte("   \n\t  "))
+		case "truncated":
+			_, _ = w.Write([]byte(`{"status":"success"`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "", nil)
+	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
+		{ID: "q_ok", Query: "ok"},
+		{ID: "q_html", Query: "html"},
+		{ID: "q_empty", Query: "empty"},
+		{ID: "q_ws", Query: "whitespace"},
+		{ID: "q_trunc", Query: "truncated"},
+	})
+	if len(results) != 5 {
+		t.Fatalf("expected 5 results, got %d", len(results))
+	}
+	if results[0].Err != nil || string(results[0].Body) != okPayload {
+		t.Fatalf("q_ok: got body=%q err=%v, want body=%q err=nil", string(results[0].Body), results[0].Err, okPayload)
+	}
+	for _, r := range results[1:] {
+		if r.Err == nil {
+			t.Errorf("%s: expected non-nil error for invalid JSON body, got nil (body=%q)", r.ID, string(r.Body))
+		}
+		if r.Body != nil {
+			t.Errorf("%s: expected nil Body on invalid JSON error, got %q", r.ID, string(r.Body))
+		}
+	}
+	if _, err := json.Marshal(results); err != nil {
+		t.Fatalf("json.Marshal(results) failed: %v", err)
 	}
 }
 
