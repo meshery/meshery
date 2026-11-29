@@ -126,6 +126,8 @@ func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relation
 		actions := generateActionsToApplyOnDesign(designWithIdentified, policy)
 		phaseActions = append(phaseActions, actions...)
 	}
+	phaseActions, errs = dropUnholdableEnvelopeUpdates(designWithIdentified, phaseActions)
+	e.logPatchErrors(errs)
 
 	allActions = append(allActions, identifyActions...)
 	allActions = append(allActions, inventoryActions...)

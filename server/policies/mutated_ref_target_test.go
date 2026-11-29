@@ -2,6 +2,7 @@ package policies
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -535,5 +536,58 @@ func TestUnappliedPatchIsReported(t *testing.T) {
 	}
 	if got := string(componentByID(applied, busID).DisplayName); got != "event-bus-original" {
 		t.Errorf("a failed patch must leave the field unchanged, got %q", got)
+	}
+}
+
+type recordingLogger struct{ warnings []string }
+
+func (l *recordingLogger) Info(...any) {}
+
+func (l *recordingLogger) Warnf(format string, args ...any) {
+	l.warnings = append(l.warnings, fmt.Sprintf(format, args...))
+}
+
+// TestUnholdableEnvelopeMutatedRefIsNotReported covers a mutatedRef naming a
+// top-level key ComponentDefinition does not model (shipped
+// aws-secretsmanager-controller relationships use ["name"]). The write cannot
+// land anywhere, so the engine must not report an update for it: a reported
+// update keeps the handler re-evaluating to its depth limit and lists a
+// component that never changed. The dropped write must still be logged.
+func TestUnholdableEnvelopeMutatedRefIsNotReported(t *testing.T) {
+	design, _, busID, _ := buildMutationDesign(
+		[]string{"configuration", "spec", "eventBusName"},
+		[]string{"name"},
+		"bus-alpha",
+	)
+
+	log := &recordingLogger{}
+	engine := NewGoEngine(log)
+
+	current := *design
+	for pass := 1; pass <= 2; pass++ {
+		resp, err := engine.EvaluateDesign(current, nil)
+		if err != nil {
+			t.Fatalf("pass %d: evaluation failed: %v", pass, err)
+		}
+		if got := countMutationActions(resp.Actions, busID.String()); got != 0 {
+			t.Errorf("pass %d: %d update action(s) emitted for a field the component cannot hold", pass, got)
+		}
+		for _, c := range resp.Trace.ComponentsUpdated {
+			if c.ID == busID {
+				t.Errorf("pass %d: unchanged component listed in trace.ComponentsUpdated", pass)
+			}
+		}
+		bus := componentByID(&resp.Design, busID)
+		if got := string(bus.DisplayName); got != "event-bus-original" {
+			t.Errorf("pass %d: displayName = %q, want unchanged", pass, got)
+		}
+		if len(bus.Configuration) != 0 {
+			t.Errorf("pass %d: configuration = %#v, want unchanged (empty)", pass, bus.Configuration)
+		}
+		current = resp.Design
+	}
+
+	if len(log.warnings) == 0 {
+		t.Error("the dropped write must be reported as a patch error")
 	}
 }

@@ -339,6 +339,42 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 	return errs
 }
 
+// dropUnholdableEnvelopeUpdates removes envelope updates whose value would not
+// read back from the component after being applied, returning one error per
+// dropped update. The envelope decodes into ComponentDefinition, so a key it does
+// not model (a top-level "name") is discarded on the way back; emitting the
+// update anyway would report a change that never happened and re-emit it on
+// every pass, so the design would never reach a fixed point.
+func dropUnholdableEnvelopeUpdates(design *pattern.PatternFile, actions []PolicyAction) ([]PolicyAction, []error) {
+	kept := make([]PolicyAction, 0, len(actions))
+	var errs []error
+	for _, a := range actions {
+		if (a.Op == UpdateComponentOp || a.Op == UpdateComponentConfigurationOp) && !isConfigurationPath(a.UpdatePath) {
+			if err := checkEnvelopeHolds(design, a); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		kept = append(kept, a)
+	}
+	return kept, errs
+}
+
+func checkEnvelopeHolds(design *pattern.PatternFile, a PolicyAction) error {
+	comp := componentDeclarationByID(design, a.ID)
+	if comp == nil {
+		return nil
+	}
+	trial := *comp
+	if err := patchComponentEnvelope(&trial, []patching.Patch{{Path: a.UpdatePath, Value: a.UpdateValue}}, nil); err != nil {
+		return fmt.Errorf("patching envelope of component %s: %w", a.ID, err)
+	}
+	if !deepEqual(a.UpdateValue, configurationForComponentAtPath(a.UpdatePath, &trial, design)) {
+		return fmt.Errorf("component %s cannot hold a value at %v: the envelope does not model that field", a.ID, a.UpdatePath)
+	}
+	return nil
+}
+
 // patchComponentEnvelope applies envelope-targeted patches and removals through
 // the same JSON projection of the component that
 // configurationForComponentAtPath reads through, then folds the result back onto
