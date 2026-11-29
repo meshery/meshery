@@ -128,6 +128,36 @@ func TestAutoMigrateSystemTablesIndexesEventQueries(t *testing.T) {
 	t.Fatalf("the severity count query does not use idx_events_owner_status_severity; plan: %+v", plan)
 }
 
+func TestAutoMigrateSystemTablesIndexesOpenConnectionRecovery(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := AutoMigrateSystemTables(&db); err != nil {
+			t.Fatalf("AutoMigrateSystemTables run %d: %v", i+1, err)
+		}
+	}
+	for _, index := range []string{"idx_events_open_correlation", "idx_events_open_correlation_key"} {
+		if !db.Migrator().HasIndex("events", index) {
+			t.Fatalf("AutoMigrateSystemTables did not create the %q index", index)
+		}
+	}
+	var plan []struct{ Detail string }
+	err = db.Raw(`EXPLAIN QUERY PLAN SELECT * FROM events
+		WHERE correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ?`,
+		"meshery-server/k8s-connection/example/unreachable", uuid.Nil).Scan(&plan).Error
+	if err != nil {
+		t.Fatalf("explain the open connection recovery query: %v", err)
+	}
+	for _, step := range plan {
+		if strings.Contains(step.Detail, "USING INDEX idx_events_open_correlation_key (correlation_key=?)") {
+			return
+		}
+	}
+	t.Fatalf("the open connection recovery query does not seek by correlation_key; plan: %+v", plan)
+}
+
 // TestAutoMigrateSystemTablesMigratesPurposeOnExistingTable reproduces the migration
 // scenario where an existing database created before the purpose column was introduced
 // (e.g. v1beta1 Environment schema on stable-v1.0.76) undergoes migration. AutoMigrateSystemTables
