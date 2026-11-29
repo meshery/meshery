@@ -500,4 +500,25 @@ describe('makeMultiChart', () => {
     const qps = chart.data.datasets.find((d: any) => d.label === 'QPS');
     expect(qps.yAxisID).toBe('qps');
   });
+
+  it('keeps labels of 20 characters or fewer as strings instead of arrays', () => {
+    const res = makeResult({ Labels: '' });
+    const chart = makeMultiChart(null, [res]);
+    const label = chart.data.labels[0];
+
+    expect(typeof label).toBe('string');
+    expect(label.length).toBeLessThanOrEqual(20);
+  });
+
+  it('splits labels longer than 20 characters into 20-character chunks', () => {
+    const res = makeResult({ Labels: 'very-long-label-for-truncation-check' });
+    const chart = makeMultiChart(null, [res]);
+    const label = chart.data.labels[0];
+
+    expect(Array.isArray(label)).toBe(true);
+    expect(label.length).toBeGreaterThan(1);
+    label.forEach((chunk: string) => {
+      expect(chunk.length).toBeLessThanOrEqual(20);
+    });
+  });
 });
