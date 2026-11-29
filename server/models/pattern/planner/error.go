@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	ErrInvalidComponentIDCode   = "meshery-server-1498"
 	ErrInvalidDependencyCode    = "meshery-server-1475"
 	ErrUnresolvedDependencyCode = "meshery-server-1476"
 	ErrAmbiguousDependencyCode  = "meshery-server-1477"
@@ -93,5 +94,17 @@ func ErrUnknownPlanNode(missing, referencedBy string) error {
 		[]string{fmt.Sprintf("%s refers to %s, but no component with that identifier is being acted on", referencedBy, missing)},
 		[]string{"The design is internally inconsistent: it declares a dependency on a component that it does not contain"},
 		[]string{"Open the design in Meshery, remove or repoint the dangling dependency, and try again"},
+	)
+}
+
+// ErrInvalidComponentID reports a component whose ID is missing or shared.
+func ErrInvalidComponentID(design, component, reason string) error {
+	return errors.New(
+		ErrInvalidComponentIDCode,
+		errors.Alert,
+		[]string{"A component has an invalid identifier"},
+		[]string{fmt.Sprintf("Component %q of design %q has an invalid identifier: %s", component, design, reason)},
+		[]string{"A component has no ID or shares its ID with another component"},
+		[]string{"Open the design and assign a unique, non-empty ID to every component"},
 	)
 }

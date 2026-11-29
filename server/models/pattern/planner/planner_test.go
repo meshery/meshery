@@ -400,3 +400,30 @@ func TestCreatePlanRejectsCyclicDependencies(t *testing.T) {
 		t.Error("Plan.IsFeasible() = true, want false for a dependency cycle")
 	}
 }
+
+func TestCreatePlanRejectsMissingComponentID(t *testing.T) {
+	comp := newComponent("missing-id")
+	comp.ID = uuid.Nil
+
+	plan, err := CreatePlan(newDesign("missing-id-design", comp), nil, false)
+	if plan != nil {
+		t.Fatal("expected nil plan")
+	}
+	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	}
+}
+
+func TestCreatePlanRejectsDuplicateComponentID(t *testing.T) {
+	first := newComponent("frontend")
+	second := newComponent("backend")
+	second.ID = first.ID
+
+	plan, err := CreatePlan(newDesign("duplicate-id-design", first, second), nil, false)
+	if plan != nil {
+		t.Fatal("expected nil plan")
+	}
+	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	}
+}
