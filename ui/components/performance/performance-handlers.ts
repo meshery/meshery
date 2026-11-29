@@ -102,8 +102,8 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
           reader.onload = (event: any) => {
             try {
               const fileContent = event.target.result;
-              // Validate JSON
-              JSON.parse(fileContent);
+              // Validate JSON (empty file means no options, matching typed input)
+              if (fileContent !== '') JSON.parse(fileContent);
               setAdditionalOptions(fileContent);
               setJsonError(false);
               setDisableTest(shouldDisablePerformanceTest(url, fileContent));

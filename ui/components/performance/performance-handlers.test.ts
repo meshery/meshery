@@ -126,19 +126,19 @@ describe('performance-handlers: URL validation state', () => {
     expect(setDisableTest).toHaveBeenCalledWith(false);
   });
 
-  it('reconciles test enablement after an additional-options file upload', () => {
+  const uploadAdditionalOptionsFile = (content: string, url: string) => {
     const originalFileReader = globalThis.FileReader;
     class FileReaderMock {
       onload: ((event: any) => void) | null = null;
 
       readAsText() {
-        this.onload?.({ target: { result: '{invalid-json' } });
+        this.onload?.({ target: { result: content } });
       }
     }
     globalThis.FileReader = FileReaderMock as any;
 
     try {
-      const handleChange = buildHandler('', 'https://example.com');
+      const handleChange = buildHandler('', url);
       handleChange('additional_options')({
         target: {
           value: '',
@@ -146,12 +146,33 @@ describe('performance-handlers: URL validation state', () => {
           getAttribute: () => 'file',
         },
       });
-
-      expect(setJsonError).toHaveBeenCalledWith(true);
-      expect(setDisableTest).toHaveBeenCalledWith(true);
     } finally {
       globalThis.FileReader = originalFileReader;
     }
+  };
+
+  it('reconciles test enablement after an additional-options file upload', () => {
+    uploadAdditionalOptionsFile('{invalid-json', 'https://example.com');
+
+    expect(setAdditionalOptions).toHaveBeenCalledWith('{invalid-json');
+    expect(setJsonError).toHaveBeenCalledWith(true);
+    expect(setDisableTest).toHaveBeenCalledWith(true);
+  });
+
+  it('clears jsonError and reconciles test enablement after an empty-file upload', () => {
+    uploadAdditionalOptionsFile('', 'https://example.com');
+
+    expect(setAdditionalOptions).toHaveBeenCalledWith('');
+    expect(setJsonError).toHaveBeenCalledWith(false);
+    expect(setDisableTest).toHaveBeenCalledWith(false);
+
+    vi.clearAllMocks();
+
+    uploadAdditionalOptionsFile('', 'not-a-url');
+
+    expect(setAdditionalOptions).toHaveBeenCalledWith('');
+    expect(setJsonError).toHaveBeenCalledWith(false);
+    expect(setDisableTest).toHaveBeenCalledWith(true);
   });
 
   it('keeps test disabled when a valid URL is entered with whitespace-only additionalOptions', () => {
