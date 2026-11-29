@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	ErrInvalidComponentIDCode   = "meshery-server-1498"
+	ErrInvalidComponentIDCode   = "meshery-server-1499"
 	ErrInvalidDependencyCode    = "meshery-server-1475"
 	ErrUnresolvedDependencyCode = "meshery-server-1476"
 	ErrAmbiguousDependencyCode  = "meshery-server-1477"
