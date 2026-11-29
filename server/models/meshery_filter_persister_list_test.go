@@ -81,16 +81,22 @@ func TestGetMesheryCatalogFilters_ReturnsPublishedOnly(t *testing.T) {
 	seedListFilter(t, db, "published", Published)
 	seedListFilter(t, db, "private", Private)
 
-	resp, err := mfp.GetMesheryCatalogFilters("0", "10", "", "")
-	if err != nil {
-		t.Fatalf("GetMesheryCatalogFilters: %v", err)
-	}
-	var page FiltersAPIResponse
-	if err := json.Unmarshal(resp, &page); err != nil {
-		t.Fatalf("decode page: %v", err)
-	}
-	if page.TotalCount != 1 || len(page.Filters) != 1 || page.Filters[0].Name != "published" {
-		t.Errorf("page = %+v, want only the published filter", page)
+	// A page size of 0 loads every record through a separate Find, so cover
+	// the success path of both branches.
+	for _, pageSize := range []string{"10", "0"} {
+		t.Run("pagesize="+pageSize, func(t *testing.T) {
+			resp, err := mfp.GetMesheryCatalogFilters("0", pageSize, "", "")
+			if err != nil {
+				t.Fatalf("GetMesheryCatalogFilters: %v", err)
+			}
+			var page FiltersAPIResponse
+			if err := json.Unmarshal(resp, &page); err != nil {
+				t.Fatalf("decode page: %v", err)
+			}
+			if page.TotalCount != 1 || len(page.Filters) != 1 || page.Filters[0].Name != "published" {
+				t.Errorf("page = %+v, want only the published filter", page)
+			}
+		})
 	}
 }
 
