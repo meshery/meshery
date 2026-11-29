@@ -488,44 +488,58 @@ func (p *MeshmodelRegistrantsAPIResponse) UnmarshalJSON(data []byte) error {
 }
 
 func FindDuplicateComponents(components []component.ComponentDefinition) []DuplicateResponseComponent {
-	set := make(map[string]int)
+	n := len(components)
+	if n == 0 {
+		return []DuplicateResponseComponent{}
+	}
 
-	for _, comp := range components {
-		key := comp.Component.Kind + "@" + comp.Component.Version + "@" + comp.Model.Name
+	set := make(map[string]int, n)
+	keys := make([]string, n)
+
+	for i := range components {
+		modelName := ""
+		if components[i].Model != nil {
+			modelName = components[i].Model.Name
+		}
+		key := components[i].Component.Kind + "@" + components[i].Component.Version + "@" + modelName
+		keys[i] = key
 		set[key]++
 	}
 
-	var comps []DuplicateResponseComponent
+	comps := make([]DuplicateResponseComponent, n)
 
-	for _, comp := range components {
-		key := comp.Component.Kind + "@" + comp.Component.Version + "@" + comp.Model.Name
-
-		comps = append(comps, DuplicateResponseComponent{
-			ComponentDefinition: comp,
-			Duplicates:          set[key] - 1,
-		})
+	for i := range components {
+		comps[i] = DuplicateResponseComponent{
+			ComponentDefinition: components[i],
+			Duplicates:          set[keys[i]] - 1,
+		}
 	}
 
 	return comps
 }
 
 func FindDuplicateModels(models []model.ModelDefinition) []DuplicateResponseModels {
-	set := make(map[string]int)
+	n := len(models)
+	if n == 0 {
+		return []DuplicateResponseModels{}
+	}
 
-	for _, model := range models {
-		key := model.Name + "@" + model.Version
+	set := make(map[string]int, n)
+	keys := make([]string, n)
+
+	for i := range models {
+		key := models[i].Name + "@" + models[i].Version
+		keys[i] = key
 		set[key]++
 	}
 
-	var mods []DuplicateResponseModels
+	mods := make([]DuplicateResponseModels, n)
 
-	for _, model := range models {
-		key := model.Name + "@" + model.Version
-
-		mods = append(mods, DuplicateResponseModels{
-			ModelDefinition: model,
-			Duplicates:      set[key] - 1,
-		})
+	for i := range models {
+		mods[i] = DuplicateResponseModels{
+			ModelDefinition: models[i],
+			Duplicates:      set[keys[i]] - 1,
+		}
 	}
 
 	return mods
