@@ -40,10 +40,21 @@ func TestAdapterSubcommandsArgs(t *testing.T) {
 				ExpectError: false,
 			},
 			{
-				Name:          c.Name + " invalid with extra positional arguments",
+				Name:        c.Name + " valid with single quoted multi-word mesh name",
+				Args:        []string{"cilium service mesh"},
+				ExpectError: false,
+			},
+			{
+				Name:          c.Name + " invalid with extra positional argument",
 				Args:          []string{"linkerd", "istio"},
 				ExpectError:   true,
-				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("accepts at most 1 arg, received %d\n\n%s", 2, c.UsageMsg)),
+				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"istio"}, c.UsageMsg)),
+			},
+			{
+				Name:          c.Name + " invalid with unquoted multi-word mesh name",
+				Args:          []string{"cilium", "service", "mesh"},
+				ExpectError:   true,
+				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"service", "mesh"}, c.UsageMsg)),
 			},
 		}
 

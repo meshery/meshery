@@ -39,12 +39,7 @@ mesheryctl adapter remove linkerd
 // Remove a Linkerd control plane found under a specific namespace (linkerd-ns)
 mesheryctl adapter remove linkerd --namespace linkerd-ns
 		`,
-		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) > 1 {
-				return utils.ErrInvalidArgument(fmt.Errorf("accepts at most 1 arg, received %d\n\n%s", len(args), removeUsageMsg))
-			}
-			return nil
-		},
+		Args: validateAdapterArgs(removeUsageMsg),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			utils.Log.Info("Verifying prerequisites...")
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())

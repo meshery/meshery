@@ -57,12 +57,7 @@ mesheryctl adapter validate istio --adapter meshery-istio --spec smi
 	`,
 	Annotations: linkDocMeshValidate,
 	Long:        `Validate predefined conformance to different standard specifications`,
-	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) > 1 {
-			return utils.ErrInvalidArgument(fmt.Errorf("accepts at most 1 arg, received %d\n\n%s", len(args), validateUsageMsg))
-		}
-		return nil
-	},
+	Args:        validateAdapterArgs(validateUsageMsg),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		utils.Log.Info("Verifying prerequisites...")
 

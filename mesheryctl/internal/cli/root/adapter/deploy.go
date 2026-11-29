@@ -52,12 +52,7 @@ mesheryctl adapter deploy linkerd --namespace linkerd-ns
 mesheryctl adapter deploy linkerd --watch
 		`,
 		Annotations: linkDocMeshDeploy,
-		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) > 1 {
-				return utils.ErrInvalidArgument(fmt.Errorf("accepts at most 1 arg, received %d\n\n%s", len(args), deployUsageMsg))
-			}
-			return nil
-		},
+		Args:        validateAdapterArgs(deployUsageMsg),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			utils.Log.Info("Verifying prerequisites...")
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())

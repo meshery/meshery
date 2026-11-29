@@ -124,6 +124,17 @@ func validateMesh(mctlCfg *config.MesheryCtlConfig, meshName string) (string, er
 	return meshNames[i], nil
 }
 
+// validateAdapterArgs enforces at most one positional argument before PreRunE
+// network/auth checks and names any unexpected trailing arguments in the error.
+func validateAdapterArgs(usageMsg string) cobra.PositionalArgs {
+	return func(_ *cobra.Command, args []string) error {
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args[1:], usageMsg))
+		}
+		return nil
+	}
+}
+
 // parseAndValidateMesh parses the positional arg into a normalized mesh name,
 // prompts the user if no mesh was specified, and validates that an adapter is available.
 // At most one positional arg is accepted; extra args are rejected by Args validation

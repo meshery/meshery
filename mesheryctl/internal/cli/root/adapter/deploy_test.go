@@ -59,6 +59,27 @@ func TestDeployMesh(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name: "Test Deploy Cilium Service Mesh",
+			Args: []string{"deploy", "cilium service mesh"},
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/system/sync",
+					Response:     "sync.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation",
+					Response:     "deploy.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "deploy.cilium.output.golden",
+			Token:            filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:      false,
+		},
+		{
 			Name: "Test Deploy Cilium Service Mesh with a hyphenated name",
 			Args: []string{"deploy", "cilium-service-mesh"},
 			URLs: []utils.MockURL{
