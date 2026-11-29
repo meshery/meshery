@@ -1,6 +1,6 @@
 # Zaina Meraj
 
-Hi! I'm a second-year BSc Computer Science student at City St George's, University of London, and a Full Stack Developer intern at Advance Media Group.
+Hi! I'm a third year BSc Computer Science student at City St George's, University of London, and a Full Stack Developer intern at MashTech Sol.
 
 - **Skills:** React, JavaScript, HTML/CSS, Python, Java, SQL, AWS, Git
 - **Interests:** Meshery UI, docs and tutorials, Playwright tests
