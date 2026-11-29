@@ -41,4 +41,4 @@ A URL must point at the file itself, not at a web page that shows it.
     - **CSV Import**: step through uploading the model, component, and relationship CSV files. Each step offers a template to download.
 4. Click **Import**. The model appears in the **Models** list.
 
-<a href="./images/ImportModel.gif"><img alt="Import-Model" style="width:100%;max-width:1200px;height:auto;" src="./images/ImportModel.gif" /></a>
+<a href="./images/ImportModel.gif"><img alt="Import-Model" style="width:100%;max-width:600px;height:auto;" src="./images/ImportModel.gif" /></a>
