@@ -136,6 +136,7 @@ vi.mock('./CreateRelationshipModal', () => ({
 // components callback so the test can play the role of the scroll observer.
 let scrollRefCalls = 0;
 let loadNextComponentsPage: () => void = () => {};
+let routerSearchQuery: string | null = null;
 
 vi.mock('./hooks', () => ({
   useInfiniteScrollRef: (callback: () => void) => {
@@ -145,7 +146,7 @@ vi.mock('./hooks', () => ({
     return vi.fn();
   },
   useMeshModelComponentRouter: () => ({
-    searchQuery: null,
+    searchQuery: routerSearchQuery,
     selectedPageSize: 25,
     selectedTab: 'Components',
   }),
@@ -181,6 +182,7 @@ describe('MeshModelComponent components infinite scroll', () => {
   beforeEach(() => {
     scrollRefCalls = 0;
     loadNextComponentsPage = () => {};
+    routerSearchQuery = null;
 
     modelsResState = { data: undefined, isLoading: false, isFetching: false };
     relationshipsResState = { data: undefined, isLoading: false, isFetching: false };
@@ -239,5 +241,28 @@ describe('MeshModelComponent components infinite scroll', () => {
     await waitFor(() =>
       expect(getByTestId('meshery-tree-view')).toHaveAttribute('data-count', '2'),
     );
+  });
+
+  it('does not repeat the search request when the list is scrolled during a search', async () => {
+    routerSearchQuery = 'istio';
+    const { getByTestId } = render(<MeshModelComponent />);
+
+    await waitFor(() => expect(mockGetComponentsData).toHaveBeenCalledTimes(1));
+    expect(mockGetComponentsData.mock.calls[0][0].params).toMatchObject({
+      page: 0,
+      pagesize: 'all',
+      search: 'istio',
+    });
+    await waitFor(() =>
+      expect(getByTestId('meshery-tree-view')).toHaveAttribute('data-count', '1'),
+    );
+
+    act(() => {
+      loadNextComponentsPage();
+    });
+
+    // A search already returns every match, so scrolling has nothing more to load.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockGetComponentsData).toHaveBeenCalledTimes(1);
   });
 });

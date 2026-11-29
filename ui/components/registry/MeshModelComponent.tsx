@@ -186,8 +186,11 @@ const MeshModelComponent_ = ({
   }, [canViewRegistry, registrantsRes, hasMoreRegistrants]);
 
   const loadNextComponentsPage = useCallback(() => {
+    // A search fetches every match in one request (page 0, pagesize 'all'),
+    // so there is no next page to load; bumping the page would only repeat it.
     if (
       !canViewRegistry ||
+      searchText ||
       componentsRes.isLoading ||
       componentsRes.isFetching ||
       !hasMoreComponents
@@ -195,7 +198,7 @@ const MeshModelComponent_ = ({
       return;
     }
     setComponentsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
-  }, [canViewRegistry, componentsRes, hasMoreComponents]);
+  }, [canViewRegistry, searchText, componentsRes, hasMoreComponents]);
 
   const loadNextRelationshipsPage = useCallback(() => {
     if (
