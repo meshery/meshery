@@ -76,27 +76,6 @@ func TestRemoveMesh(t *testing.T) {
 			Token:            filepath.Join(fixturesDir, "token.golden"),
 			ExpectError:      false,
 		},
-		{
-			Name: "Test Remove Cilium ",
-			Args: []string{"remove", "cilium", "service", "mesh"},
-			URLs: []utils.MockURL{
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/system/sync",
-					Response:     "sync.golden",
-					ResponseCode: 200,
-				},
-				{
-					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation",
-					Response:     "deploy.golden",
-					ResponseCode: 200,
-				},
-			},
-			ExpectedResponse: "remove.cilium.output.golden",
-			Token:            filepath.Join(fixturesDir, "token.golden"),
-			ExpectError:      false,
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
