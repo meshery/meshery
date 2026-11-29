@@ -1,4 +1,4 @@
-package main
+package models
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ import (
 // invalid, as the environment variable docs describe.
 const defaultLogLevel = logrus.InfoLevel
 
-// resolveLogLevel decides the level Meshery Server logs at from LOG_LEVEL and
+// ResolveLogLevel decides the level Meshery Server logs at from LOG_LEVEL and
 // DEBUG in v, which may come from the environment or server-config.env.
 //
 // LOG_LEVEL is a whole number from 0 (panic) to 6 (trace); surrounding
@@ -25,7 +25,7 @@ const defaultLogLevel = logrus.InfoLevel
 //
 // DEBUG=true forces 5 (debug), whatever LOG_LEVEL holds; an invalid LOG_LEVEL
 // is still reported.
-func resolveLogLevel(v *viper.Viper) (logrus.Level, error) {
+func ResolveLogLevel(v *viper.Viper) (logrus.Level, error) {
 	level := defaultLogLevel
 	var err error
 	if configured := strings.TrimSpace(v.GetString("LOG_LEVEL")); configured != "" {

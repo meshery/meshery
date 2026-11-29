@@ -1,4 +1,4 @@
-package main
+package models
 
 import (
 	"os"
@@ -62,21 +62,21 @@ func TestResolveLogLevelFromEnvironment(t *testing.T) {
 			setLogLevelEnv(t, "LOG_LEVEL", tc.logLevel, tc.set)
 			setLogLevelEnv(t, "DEBUG", tc.debug, tc.debug != "")
 
-			got, err := resolveLogLevel(newLogLevelTestViper())
+			got, err := ResolveLogLevel(newLogLevelTestViper())
 
 			if got != tc.want {
-				t.Errorf("resolveLogLevel() level = %v, want %v", got, tc.want)
+				t.Errorf("ResolveLogLevel() level = %v, want %v", got, tc.want)
 			}
 			if tc.wantError {
 				if err == nil {
-					t.Fatalf("resolveLogLevel() error = nil, want an error naming LOG_LEVEL %q", tc.logLevel)
+					t.Fatalf("ResolveLogLevel() error = nil, want an error naming LOG_LEVEL %q", tc.logLevel)
 				}
 				// The warning is all an operator sees, so it must name the bad value.
 				if !strings.Contains(err.Error(), tc.logLevel) {
-					t.Errorf("resolveLogLevel() error = %q, want it to contain the value %q", err, tc.logLevel)
+					t.Errorf("ResolveLogLevel() error = %q, want it to contain the value %q", err, tc.logLevel)
 				}
 			} else if err != nil {
-				t.Errorf("resolveLogLevel() error = %v, want nil", err)
+				t.Errorf("ResolveLogLevel() error = %v, want nil", err)
 			}
 		})
 	}
@@ -110,13 +110,13 @@ func TestResolveLogLevelFromConfigFile(t *testing.T) {
 				t.Fatalf("ReadInConfig() failed with error: %v", err)
 			}
 
-			got, err := resolveLogLevel(v)
+			got, err := ResolveLogLevel(v)
 
 			if got != tc.want {
-				t.Errorf("resolveLogLevel() level = %v, want %v", got, tc.want)
+				t.Errorf("ResolveLogLevel() level = %v, want %v", got, tc.want)
 			}
 			if gotError := err != nil; gotError != tc.wantError {
-				t.Errorf("resolveLogLevel() error = %v, want error: %v", err, tc.wantError)
+				t.Errorf("ResolveLogLevel() error = %v, want error: %v", err, tc.wantError)
 			}
 		})
 	}
@@ -134,9 +134,9 @@ func TestResolveLogLevelWithoutConfigFile(t *testing.T) {
 		t.Fatal("ReadInConfig() of a missing file returned nil, want an error")
 	}
 
-	got, err := resolveLogLevel(v)
+	got, err := ResolveLogLevel(v)
 
 	if got != logrus.InfoLevel || err != nil {
-		t.Errorf("resolveLogLevel() = %v, %v, want %v, nil", got, err, logrus.InfoLevel)
+		t.Errorf("ResolveLogLevel() = %v, %v, want %v, nil", got, err, logrus.InfoLevel)
 	}
 }

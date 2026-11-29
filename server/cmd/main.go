@@ -75,7 +75,7 @@ func main() {
 	}
 
 	// An invalid LOG_LEVEL falls back to info; it is reported once the logger exists.
-	logLevel, logLevelErr := resolveLogLevel(viper.GetViper())
+	logLevel, logLevelErr := models.ResolveLogLevel(viper.GetViper())
 	logOption := logger.Options{
 		Format:   logger.SyslogLogFormat,
 		LogLevel: int(logLevel),
@@ -94,11 +94,11 @@ func main() {
 
 	viper.OnConfigChange(func(event fsnotify.Event) {
 		log.Info("received change for", event.Name)
-		level, levelErr := resolveLogLevel(viper.GetViper())
+		level, levelErr := models.ResolveLogLevel(viper.GetViper())
+		log.SetLevel(level)
 		if levelErr != nil {
 			log.Warnf("%v", levelErr)
 		}
-		log.SetLevel(level)
 	})
 
 	// Use INSTANCE_ID from the environment or config when it is a valid UUID,

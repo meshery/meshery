@@ -10,7 +10,6 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 )
 
@@ -22,13 +21,11 @@ func (ra *RegisterAction) ExecuteOnEntry(ctx context.Context, machineCtx interfa
 
 // Execute verifies the reachable Prometheus instance and assigns its connection details.
 func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
-	logLevel := viper.GetInt("LOG_LEVEL")
-	if viper.GetBool("DEBUG") {
-		logLevel = int(logrus.DebugLevel)
-	}
+	// The server warns about an invalid LOG_LEVEL once at boot, so the error is not repeated here.
+	logLevel, _ := models.ResolveLogLevel(viper.GetViper())
 	log, err := logger.New("meshery", logger.Options{
 		Format:   logger.SyslogLogFormat,
-		LogLevel: logLevel,
+		LogLevel: int(logLevel),
 	})
 	if err != nil {
 		return machines.NoOp, nil, models.ErrInitLogger(err)
