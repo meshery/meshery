@@ -1676,7 +1676,7 @@ func TestMapGet(t *testing.T) {
 			name:    "top-level non-existing key",
 			mp:      sampleMap,
 			keys:    []string{"missing"},
-			wantVal: sampleMap,
+			wantVal: nil,
 			wantOk:  false,
 		},
 		{
