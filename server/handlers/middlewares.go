@@ -605,7 +605,8 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // resolution of the connection's unreachable condition when it became
 // reachable again. A repeat of a failure that left the status unchanged is a
 // Recurrence: it is counted on the open condition without notifying anyone. A
-// routine successful Discovery reports nothing.
+// routine successful Discovery retries unresolved local conditions without
+// creating a new event when no condition remains open.
 func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
 	if err == nil && event != nil && event.ResolvedAt == nil {
 		if _, local := provider.(*models.DefaultLocalProvider); local {
