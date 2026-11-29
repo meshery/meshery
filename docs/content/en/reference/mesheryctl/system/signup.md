@@ -26,7 +26,8 @@ context, exactly as 'mesheryctl system login' saves one, so you are signed in.
 The password is always read from the terminal at a masked prompt and has to be
 confirmed; there is no password flag. Missing --email, --first-name and
 --last-name values are asked for interactively. Sign-up needs an interactive
-terminal and a running Meshery Server. The Local provider has no accounts.
+terminal, a running Meshery Server, and a remote provider with the account
+sign-up API enabled. The Local provider has no accounts.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

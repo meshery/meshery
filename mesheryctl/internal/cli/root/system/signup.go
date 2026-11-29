@@ -61,7 +61,8 @@ context, exactly as 'mesheryctl system login' saves one, so you are signed in.
 The password is always read from the terminal at a masked prompt and has to be
 confirmed; there is no password flag. Missing --email, --first-name and
 --last-name values are asked for interactively. Sign-up needs an interactive
-terminal and a running Meshery Server. The Local provider has no accounts.`,
+terminal, a running Meshery Server, and a remote provider with the account
+sign-up API enabled. The Local provider has no accounts.`,
 	Args: cobra.NoArgs,
 	Example: `
 // Create an account, choosing the remote provider interactively.
@@ -71,6 +72,12 @@ mesheryctl system signup
 mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane --last-name Doe
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// Trim before validating, as collectInput does: a flag value with
+		// surrounding spaces is the same value, not an invalid one.
+		systemSignupFlags.Provider = strings.TrimSpace(systemSignupFlags.Provider)
+		systemSignupFlags.Email = strings.TrimSpace(systemSignupFlags.Email)
+		systemSignupFlags.FirstName = strings.TrimSpace(systemSignupFlags.FirstName)
+		systemSignupFlags.LastName = strings.TrimSpace(systemSignupFlags.LastName)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &systemSignupFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -95,7 +102,20 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 			return reportSignupError(ErrGetCurrentContext(err))
 		}
 
-		isRunning, err := utils.IsMesheryRunning(currCtx)
+		parent := cmd.Context()
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, stop := signal.NotifyContext(parent, os.Interrupt)
+		defer stop()
+
+		// Bound the startup requests: a Meshery endpoint that accepts a
+		// connection but never answers must not hang the command before
+		// the sign-up client's own timeout applies.
+		startupCtx, cancelStartup := context.WithTimeout(ctx, signupHTTPTimeout)
+		defer cancelStartup()
+
+		isRunning, err := utils.IsMesheryRunningContext(startupCtx, currCtx)
 		if err != nil {
 			return reportSignupError(utils.ErrMesheryCheckRunningStatus(err))
 		}
@@ -103,7 +123,7 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 			return reportSignupError(utils.ErrMesheryServerNotRunning(currCtx.GetPlatform()))
 		}
 
-		provider, providerKey, err := utils.SelectProvider(mctlCfg, systemSignupFlags.Provider)
+		provider, providerKey, err := utils.SelectProviderContext(startupCtx, mctlCfg, systemSignupFlags.Provider)
 		if err != nil {
 			// A structured error (for example an unknown --provider) already
 			// names its cause and remediation; anything else is a failure to
@@ -127,13 +147,6 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 			return reportSignupError(utils.ErrAttachAuthToken(err))
 		}
 
-		parent := cmd.Context()
-		if parent == nil {
-			parent = context.Background()
-		}
-		ctx, stop := signal.NotifyContext(parent, os.Interrupt)
-		defer stop()
-
 		flow := newSignupFlow(newSignupAPI(baseURL), newSignupPrompter(), cmd.OutOrStdout())
 		in, err := flow.collectInput(systemSignupFlags)
 		if err != nil {
@@ -144,8 +157,11 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 			return reportSignupError(err)
 		}
 
-		// Persist what login would: the registration key when --provider named
-		// one, otherwise the provider's display name.
+		// Persist the registration key the selection resolved to, on both
+		// the --provider and interactive paths: the server resolves the
+		// meshery-provider cookie by registration key first, so a display
+		// name that equals another registration's key would route later
+		// requests to that other provider.
 		persistedProvider := provider.ProviderName
 		if providerKey != "" {
 			persistedProvider = providerKey

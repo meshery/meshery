@@ -4222,6 +4222,7 @@
       },
       "numericCode": "1270",
       "severity": "alert",
+      "shortDescription": "Unable to complete sign-up request",
       "probableCause": [
         "The provider is unreachable or the network connection was interrupted",
         "The provider answered with a body that is not valid JSON"
@@ -4317,6 +4318,7 @@
       },
       "numericCode": "1276",
       "severity": "alert",
+      "shortDescription": "Unexpected answer to sign-up request",
       "probableCause": [
         "The provider does not implement the account sign-up API",
         "The provider is misconfigured or temporarily unavailable"

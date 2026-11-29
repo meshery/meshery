@@ -2249,7 +2249,7 @@
         "code": "1270",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "",
+        "short_description": "Unable to complete sign-up request",
         "probable_cause": "The provider is unreachable or the network connection was interrupted\nThe provider answered with a body that is not valid JSON",
         "suggested_remediation": "Check your network connection and the provider URL, then try again"
       },
@@ -2303,7 +2303,7 @@
         "code": "1276",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "",
+        "short_description": "Unexpected answer to sign-up request",
         "probable_cause": "The provider does not implement the account sign-up API\nThe provider is misconfigured or temporarily unavailable",
         "suggested_remediation": "Verify the provider supports sign-up and try again later"
       }

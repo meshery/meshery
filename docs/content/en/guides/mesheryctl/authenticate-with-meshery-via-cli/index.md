@@ -70,7 +70,7 @@ If `mesheryctl` runs on a machine with no browser, such as a remote server or a 
 
 ## Create an account from the CLI
 
-`mesheryctl system signup` creates a Layer5 Cloud account without a browser, then signs you in with it. It needs a running Meshery Server and an interactive terminal, and it does not work with the Local provider.
+`mesheryctl system signup` creates a Layer5 Cloud account without a browser, then signs you in with it. It needs a running Meshery Server, an interactive terminal, and a remote provider with the account sign-up API enabled, and it does not work with the Local provider.
 
 ```bash
 mesheryctl system signup -p Meshery

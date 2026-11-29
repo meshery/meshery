@@ -650,8 +650,8 @@ func ErrSignupRequest(operation string, err error) error {
 	return wrapMeshkitError(errors.New(
 		ErrSignupRequestCode,
 		errors.Alert,
-		[]string{fmt.Sprintf("Unable to complete sign-up request %q", operation)},
-		[]string{fmt.Sprintf("The request to the provider failed: %v", err)},
+		[]string{"Unable to complete sign-up request"},
+		[]string{fmt.Sprintf("The sign-up request %q to the provider failed: %v", operation, err)},
 		[]string{"The provider is unreachable or the network connection was interrupted", "The provider answered with a body that is not valid JSON"},
 		[]string{"Check your network connection and the provider URL, then try again"}), err)
 }
@@ -721,8 +721,8 @@ func ErrSignupUnexpectedResponse(operation string, status int, body string) erro
 	return errors.New(
 		ErrSignupUnexpectedResponseCode,
 		errors.Alert,
-		[]string{fmt.Sprintf("Unexpected answer to sign-up request %q", operation)},
-		[]string{fmt.Sprintf("The provider answered HTTP %d: %s", status, body)},
+		[]string{"Unexpected answer to sign-up request"},
+		[]string{fmt.Sprintf("The provider answered sign-up request %q with HTTP %d: %s", operation, status, body)},
 		[]string{"The provider does not implement the account sign-up API", "The provider is misconfigured or temporarily unavailable"},
 		[]string{"Verify the provider supports sign-up and try again later"})
 }

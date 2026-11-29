@@ -61,8 +61,11 @@ const (
 	// Bounds on server-controlled waiting.
 	signupMaxProvisionWait = 2 * time.Minute
 	signupMinRetryAfter    = 1 * time.Second
-	// signupMaxRetryAfterSeconds bounds a parsed Retry-After (one day).
-	signupMaxRetryAfterSeconds = 24 * 60 * 60
+	// signupMaxRetryAfterSeconds is an overflow guard for a parsed
+	// Retry-After, far beyond any wait budget: a delay the provider asked
+	// for is never shortened to fit, because polling early would break the
+	// contract's wait. 9e9 seconds times time.Second stays inside int64.
+	signupMaxRetryAfterSeconds = 9_000_000_000
 	signupInProgressWait       = 2 * time.Second // contract: retry signup_in_progress after 2 s
 	signupUpstreamRetries      = 3
 	signupMaxCreateTries       = 3
@@ -126,8 +129,9 @@ type signupAPI struct {
 	baseURL string
 	http    *http.Client
 	sleep   sleepFunc
-	// createMaybeApplied records that a createAccountSignup request failed
-	// with an unknown outcome (transport failure or 5xx), whatever came after.
+	// createMaybeApplied records that a createAccountSignup request may
+	// have been applied but its outcome could not be confirmed: a transport
+	// failure, a 5xx, or a 202 whose body could not be decoded.
 	createMaybeApplied bool
 	userAgent          string
 	// notice reports to the user that a request is being waited out.
@@ -376,6 +380,12 @@ func (a *signupAPI) signupAnswer(ctx context.Context, op, path string, payload a
 		return signupmodel.AccountSignup{}, time.Time{}, err
 	}
 	su, err := decodeSignupBody[signupmodel.AccountSignup](op, resp)
+	if err != nil && op == opCreateSignup && resp.Status == http.StatusAccepted {
+		// A 202 means the create was accepted, even when its body is
+		// malformed or was truncated at signupMaxBody: the account may
+		// exist, and the PKCE verifier cannot be reused in a new run.
+		a.createMaybeApplied = true
+	}
 	serverNow, _ := http.ParseTime(resp.Header.Get("Date"))
 	return su, serverNow, err
 }
@@ -419,19 +429,19 @@ func rateLimitWait(v string) (time.Duration, bool) {
 }
 
 // parseRetryAfter reads a delay-seconds Retry-After, with a floor of one
-// second. The server's value is honoured as given; the caller bounds the
-// total wait.
+// second. The server's value is honoured as given and never shortened: the
+// caller bounds the total wait by giving up, not by polling early. The only
+// cap is an overflow guard far beyond any wait budget.
 func parseRetryAfter(v string) time.Duration {
 	v = strings.TrimSpace(v)
-	secs, err := strconv.Atoi(v)
+	secs64, err := strconv.ParseInt(v, 10, 64)
 	if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(v, "-") {
-		secs, err = signupMaxRetryAfterSeconds, nil
+		secs64, err = signupMaxRetryAfterSeconds, nil
 	}
 	if err != nil {
 		return signupInProgressWait
 	}
-	// Cap before multiplying so a huge value cannot overflow into a tiny or
-	// negative wait; anything this long exceeds the caller's budget anyway.
+	secs := secs64
 	if secs > signupMaxRetryAfterSeconds {
 		secs = signupMaxRetryAfterSeconds
 	}
@@ -717,21 +727,44 @@ func (f *signupFlow) solve(ctx context.Context, email string) (signupmodel.Accou
 }
 
 func (f *signupFlow) verifyLoop(ctx context.Context, id, verifier string) (*signupmodel.AccountSignupCompletion, error) {
+	// provisioningCode is a code the provider accepted with a provisioning
+	// 202 whose wait outlasted the budget. The contract repeats the same
+	// verify request after the wait, so continuing reuses this code instead
+	// of prompting for a new one.
+	provisioningCode := ""
 	for {
-		answer, err := f.prompt.Text("Verification code (type 'r' to resend the code)", nil)
-		if err != nil {
-			return nil, err
-		}
-		answer = strings.TrimSpace(answer)
-		if strings.EqualFold(answer, "r") || strings.EqualFold(answer, "resend") {
-			if err := f.resend(ctx, id, verifier); err != nil {
+		var answer string
+		if provisioningCode != "" {
+			reply, err := f.prompt.Text("Account still provisioning. Press Enter to keep waiting, or type 'q' to stop", nil)
+			if err != nil {
 				return nil, err
 			}
-			continue
-		}
-		if !signupCodePattern.MatchString(answer) {
-			f.say("The code is six digits. Type 'r' to resend it.")
-			continue
+			reply = strings.TrimSpace(reply)
+			if strings.EqualFold(reply, "q") || strings.EqualFold(reply, "quit") {
+				return nil, ErrSignupTimeout(f.maxProvisionWait.String())
+			}
+			if reply != "" {
+				f.say("Press Enter to keep waiting with the same code, or type 'q' to stop.")
+				continue
+			}
+			answer = provisioningCode
+		} else {
+			var err error
+			answer, err = f.prompt.Text("Verification code (type 'r' to resend the code)", nil)
+			if err != nil {
+				return nil, err
+			}
+			answer = strings.TrimSpace(answer)
+			if strings.EqualFold(answer, "r") || strings.EqualFold(answer, "resend") {
+				if err := f.resend(ctx, id, verifier); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if !signupCodePattern.MatchString(answer) {
+				f.say("The code is six digits. Type 'r' to resend it.")
+				continue
+			}
 		}
 
 		completion, err := f.verify(ctx, id, answer, verifier)
@@ -750,13 +783,18 @@ func (f *signupFlow) verifyLoop(ctx context.Context, id, verifier string) (*sign
 				f.say("Could not verify the code right now: %s Enter the code again to retry.", firstShortDescription(err))
 				continue
 			case ErrSignupTimeoutCode:
-				// The code was accepted and provisioning is slow; repeating
-				// the same code inside the contract's replay window is safe.
-				f.say("Your account is still being provisioned. Enter the code again to keep waiting.")
+				// The code was accepted and provisioning is slow; the
+				// contract repeats the same request after the wait, so
+				// keep this code for the continue prompt.
+				provisioningCode = answer
+				f.say("Your account is still being provisioned. Press Enter to keep waiting.")
 				continue
 			}
 			return nil, err
 		}
+		// A refusal means the code needs correcting or replacing, so the
+		// next prompt asks for a code again.
+		provisioningCode = ""
 		switch apiErr.Code {
 		case signupmodel.AccountSignupErrorCodeVerificationCodeInvalid:
 			if apiErr.AttemptsRemaining != nil {
@@ -842,6 +880,12 @@ func (f *signupFlow) resend(ctx context.Context, id, verifier string) error {
 				signupmodel.AccountSignupErrorCodeResendLimitReached, signupmodel.AccountSignupErrorCodeSignupCompleted,
 				signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere:
 				return err
+			case signupmodel.AccountSignupErrorCodeSignupInProgress:
+				// The contract asks for a two-second delay before this
+				// refusal is retried; record it so an immediate 'r' waits.
+				f.resendAt = f.now().Add(signupInProgressWait)
+				f.say("The provider asked to wait %d second(s) before resending the code.", int(signupInProgressWait.Seconds()))
+				return nil
 			}
 			f.say("Could not resend the code: %s", describeAPIError(apiErr))
 			return nil
@@ -916,6 +960,11 @@ func describeSignupRefusal(e *signupAPIError, created bool) (message, remediatio
 	case signupmodel.AccountSignupErrorCodePasswordRejected:
 		return "The password does not meet the provider's password policy." + reasonsSuffix(e), retry
 	case signupmodel.AccountSignupErrorCodeInvalidRequest:
+		if created {
+			// The account exists, so a new sign-up would be refused; the
+			// recovery is the verification email, as run already said.
+			return "The provider rejected the sign-up details." + reasonsSuffix(e), retry
+		}
 		return "The provider rejected the sign-up details." + reasonsSuffix(e), "Correct the details and run `mesheryctl system signup` again."
 	case signupmodel.AccountSignupErrorCodeSignupRejected:
 		return "The sign-up was blocked by the provider's spam or validation checks.", "Do not retry; contact the provider if you believe this is a mistake."
