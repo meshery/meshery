@@ -33,8 +33,8 @@ var deleteCmd = &cobra.Command{
 // A unique prefix of the name or ID can also be provided. If the prefix is not unique, the first match will be deleted.
 mesheryctl filter delete [filter-name | ID]
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
-		const usage = "Usage: mesheryctl filter delete [filter-name | ID]\nRun 'mesheryctl filter delete --help' to see detailed help message"
+	Args: func(cmd *cobra.Command, args []string) error {
+		usage := fmt.Sprintf("Usage: mesheryctl filter %s\nRun 'mesheryctl filter %s --help' to see detailed help message", cmd.Use, cmd.Name())
 		switch len(args) {
 		case 0:
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
