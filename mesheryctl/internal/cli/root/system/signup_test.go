@@ -81,7 +81,6 @@ type mockCloud struct {
 	srv *httptest.Server
 
 	mu            sync.Mutex
-	challengeUsed bool
 	id            uuid.UUID
 	codeChallenge string
 	email         string
@@ -946,7 +945,7 @@ func TestSignupCmdEndToEnd(t *testing.T) {
 	newSignupPrompter = func() signupPrompter { return prompter }
 
 	systemSignupFlags = cmdSystemSignupFlags{Provider: "cloud-key", Email: "jane@example.com", FirstName: "Jane", LastName: "Doe"}
-	t.Cleanup(func() { signupCmd.SetOut(nil); signupCmd.SetContext(nil) })
+	t.Cleanup(func() { signupCmd.SetOut(nil); signupCmd.SetContext(context.TODO()) })
 	signupCmd.SetContext(context.Background())
 	var out bytes.Buffer
 	signupCmd.SetOut(&out)
@@ -1179,7 +1178,7 @@ func TestSignupCmdResolvesTokenLocationBeforeAnyRequest(t *testing.T) {
 	t.Cleanup(func() {
 		utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags = origInteractive, origPrompter, origFlags
 		signupCmd.SetOut(nil)
-		signupCmd.SetContext(nil)
+		signupCmd.SetContext(context.TODO())
 	})
 	utils.IsInteractiveTerminal = func() bool { return true }
 	newSignupPrompter = func() signupPrompter {
@@ -1259,7 +1258,7 @@ func TestSignupCmdTokenWriteFailureGuidesToLogin(t *testing.T) {
 	t.Cleanup(func() {
 		utils.IsInteractiveTerminal, newSignupPrompter, systemSignupFlags = origInteractive, origPrompter, origFlags
 		signupCmd.SetOut(nil)
-		signupCmd.SetContext(nil)
+		signupCmd.SetContext(context.TODO())
 	})
 	utils.IsInteractiveTerminal = func() bool { return true }
 	newSignupPrompter = func() signupPrompter {

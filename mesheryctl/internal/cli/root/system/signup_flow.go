@@ -21,7 +21,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -552,7 +551,7 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 		// process, so a new run cannot continue it (a new challenge for the
 		// same email answers email_in_use). Say how to finish instead.
 		var apiErr *signupAPIError
-		if stderrors.As(err, &apiErr) && (apiErr.Code == signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere || apiErr.Code == signupmodel.AccountSignupErrorCodeSignupCompleted) {
+		if errors.As(err, &apiErr) && (apiErr.Code == signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere || apiErr.Code == signupmodel.AccountSignupErrorCodeSignupCompleted) {
 			f.say("Your account is already verified. Sign in with `mesheryctl system login`.")
 		} else {
 			f.say("Your account is registered but not yet verified. Finish through the link in the verification email, then run `mesheryctl system login`.")
@@ -586,7 +585,7 @@ func (f *signupFlow) create(ctx context.Context, in *signupInput, codeChallenge 
 		}
 		var apiErr *signupAPIError
 		// Only start another attempt when one is left; otherwise report the refusal.
-		if !stderrors.As(err, &apiErr) || attempt >= signupMaxCreateTries {
+		if !errors.As(err, &apiErr) || attempt >= signupMaxCreateTries {
 			return signupmodel.AccountSignup{}, time.Time{}, err
 		}
 		switch apiErr.Code {
@@ -675,7 +674,7 @@ func (f *signupFlow) verifyLoop(ctx context.Context, id, verifier string) (*sign
 			return nil, err
 		}
 		var apiErr *signupAPIError
-		if !stderrors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) {
 			// A rate limit or a transient transport failure does not lose
 			// the sign-up: keep the verifier and let the user try again.
 			switch meshkitErrors.GetCode(err) {
@@ -733,7 +732,7 @@ func (f *signupFlow) verify(ctx context.Context, id, code, verifier string) (*si
 		completion, retryAfter, err := f.api.verify(ctx, id, payload)
 		if err != nil {
 			var apiErr *signupAPIError
-			if !stderrors.As(err, &apiErr) || apiErr.Code != signupmodel.AccountSignupErrorCodeSignupInProgress {
+			if !errors.As(err, &apiErr) || apiErr.Code != signupmodel.AccountSignupErrorCodeSignupInProgress {
 				return nil, err
 			}
 			retryAfter = signupInProgressWait
@@ -769,7 +768,7 @@ func (f *signupFlow) resend(ctx context.Context, id, verifier string) error {
 	su, serverNow, err := f.api.resendCode(ctx, id, verifier)
 	if err != nil {
 		var apiErr *signupAPIError
-		if stderrors.As(err, &apiErr) {
+		if errors.As(err, &apiErr) {
 			switch apiErr.Code {
 			case signupmodel.AccountSignupErrorCodeSignupNotFound, signupmodel.AccountSignupErrorCodeSignupExpired,
 				signupmodel.AccountSignupErrorCodeResendLimitReached, signupmodel.AccountSignupErrorCodeSignupCompleted,
@@ -821,7 +820,7 @@ func (f *signupFlow) promptNewPassword() (string, error) {
 func validateSignupPassword(pw string) error {
 	// The contract counts characters, not bytes.
 	if n := utf8.RuneCountInString(pw); n < 8 || n > 256 {
-		return stderrors.New("the password must be 8 to 256 characters")
+		return errors.New("the password must be 8 to 256 characters")
 	}
 	return nil
 }
@@ -830,7 +829,7 @@ func validateSignupPassword(pw string) error {
 // message and next step; other errors pass through.
 func toSignupError(err error, created bool) error {
 	var apiErr *signupAPIError
-	if !stderrors.As(err, &apiErr) {
+	if !errors.As(err, &apiErr) {
 		return err
 	}
 	msg, fix := describeSignupRefusal(apiErr, created)
