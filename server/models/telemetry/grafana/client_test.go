@@ -723,6 +723,8 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 		switch r.URL.Query().Get("query") {
 		case "ok":
 			_, _ = w.Write([]byte(okPayload))
+		case "ok_ws":
+			_, _ = w.Write([]byte(" \t\r\n" + okPayload + "\r\n "))
 		case "html":
 			_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
 		case "empty":
@@ -739,6 +741,10 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 			_, _ = w.Write([]byte("[]"))
 		case "string":
 			_, _ = w.Write([]byte(`"ok"`))
+		case "leading_ff":
+			_, _ = w.Write([]byte("\f" + okPayload))
+		case "trailing_ff":
+			_, _ = w.Write([]byte(okPayload + "\f"))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -748,6 +754,7 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 	c := New(srv.URL, "", nil)
 	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
 		{ID: "q_ok", DS: "prom-uid", Query: "ok"},
+		{ID: "q_ok_ws", DS: "prom-uid", Query: "ok_ws"},
 		{ID: "q_html", DS: "prom-uid", Query: "html"},
 		{ID: "q_empty", DS: "prom-uid", Query: "empty"},
 		{ID: "q_ws", DS: "prom-uid", Query: "whitespace"},
@@ -756,14 +763,19 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 		{ID: "q_number", DS: "prom-uid", Query: "number"},
 		{ID: "q_array", DS: "prom-uid", Query: "array"},
 		{ID: "q_string", DS: "prom-uid", Query: "string"},
+		{ID: "q_leading_ff", DS: "prom-uid", Query: "leading_ff"},
+		{ID: "q_trailing_ff", DS: "prom-uid", Query: "trailing_ff"},
 	})
-	if len(results) != 9 {
-		t.Fatalf("expected 9 results, got %d", len(results))
+	if len(results) != 12 {
+		t.Fatalf("expected 12 results, got %d", len(results))
 	}
 	if results[0].Err != nil || string(results[0].Body) != okPayload {
 		t.Fatalf("q_ok: got body=%q err=%v, want body=%q err=nil", string(results[0].Body), results[0].Err, okPayload)
 	}
-	for _, r := range results[1:] {
+	if results[1].Err != nil || strings.TrimSpace(string(results[1].Body)) != okPayload {
+		t.Fatalf("q_ok_ws: got body=%q err=%v, want trimmed body=%q err=nil", string(results[1].Body), results[1].Err, okPayload)
+	}
+	for _, r := range results[2:] {
 		if r.Err == nil || !strings.Contains(r.Err.Error(), "invalid JSON") {
 			t.Errorf("%s: expected invalid JSON error, got %v (body=%q)", r.ID, r.Err, string(r.Body))
 		}
