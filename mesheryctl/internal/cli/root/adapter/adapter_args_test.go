@@ -17,9 +17,24 @@ func TestAdapterSubcommandsArgs(t *testing.T) {
 		Cmd      *cobra.Command
 		UsageMsg string
 	}{
-		{Name: "deploy", Cmd: deployCmd, UsageMsg: deployUsageMsg},
-		{Name: "remove", Cmd: removeCmd, UsageMsg: removeUsageMsg},
-		{Name: "validate", Cmd: validateCmd, UsageMsg: validateUsageMsg},
+		{
+			Name: "deploy",
+			Cmd:  deployCmd,
+			UsageMsg: `Usage: mesheryctl adapter deploy [mesh-name] [flags]
+Run 'mesheryctl adapter deploy --help' to see detailed help message`,
+		},
+		{
+			Name: "remove",
+			Cmd:  removeCmd,
+			UsageMsg: `Usage: mesheryctl adapter remove [mesh-name] [flags]
+Run 'mesheryctl adapter remove --help' to see detailed help message`,
+		},
+		{
+			Name: "validate",
+			Cmd:  validateCmd,
+			UsageMsg: `Usage: mesheryctl adapter validate [mesh-name] [flags]
+Run 'mesheryctl adapter validate --help' to see detailed help message`,
+		},
 	}
 
 	for _, c := range cmds {
@@ -48,13 +63,13 @@ func TestAdapterSubcommandsArgs(t *testing.T) {
 				Name:          c.Name + " invalid with extra positional argument",
 				Args:          []string{"linkerd", "istio"},
 				ExpectError:   true,
-				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"istio"}, c.UsageMsg)),
+				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): [\"istio\"]\n\n%s", c.UsageMsg)),
 			},
 			{
 				Name:          c.Name + " invalid with unquoted multi-word mesh name",
 				Args:          []string{"cilium", "service", "mesh"},
 				ExpectError:   true,
-				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"service", "mesh"}, c.UsageMsg)),
+				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): [\"service\" \"mesh\"]\n\n%s", c.UsageMsg)),
 			},
 		}
 

@@ -148,7 +148,7 @@ func parseAndValidateMesh(mctlCfg *config.MesheryCtlConfig, args []string) error
 		//     args = Linkerd -> ["LINKERD"] -> "LINKERD"
 		//     args = "nginx service mesh" -> "NGINX_SERVICE_MESH" (single quoted arg)
 		r, _ := regexp.Compile(`\W`)
-		meshName = r.ReplaceAllString(strings.ToUpper(strings.Join(args, "_")), "_")
+		meshName = r.ReplaceAllString(strings.ToUpper(args[0]), "_")
 	}
 
 	var err error
