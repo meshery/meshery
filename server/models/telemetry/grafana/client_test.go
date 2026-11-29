@@ -710,9 +710,9 @@ func TestQueryRangeFallbackStillReturnsNotFoundWhenResolvedUID404s(t *testing.T)
 }
 
 // TestQueryRangeBatchIsolatesInvalidJSONBody verifies that a 200 OK upstream
-// response containing non-JSON, truncated JSON, whitespace, or an empty body
-// is reported as a per-query error with Body == nil rather than leaving invalid
-// bytes in BatchResult.Body (which would fail json.Marshal for the whole batch).
+// response containing non-JSON, truncated JSON, whitespace, an empty body, or
+// non-object JSON (null, scalar, array) is reported as a per-query error with
+// Body == nil rather than leaving invalid or non-object bytes in BatchResult.Body.
 func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 	const okPayload = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -731,6 +731,14 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 			_, _ = w.Write([]byte("   \n\t  "))
 		case "truncated":
 			_, _ = w.Write([]byte(`{"status":"success"`))
+		case "null":
+			_, _ = w.Write([]byte("null"))
+		case "number":
+			_, _ = w.Write([]byte("123"))
+		case "array":
+			_, _ = w.Write([]byte("[]"))
+		case "string":
+			_, _ = w.Write([]byte(`"ok"`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -744,16 +752,20 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 		{ID: "q_empty", DS: "prom-uid", Query: "empty"},
 		{ID: "q_ws", DS: "prom-uid", Query: "whitespace"},
 		{ID: "q_trunc", DS: "prom-uid", Query: "truncated"},
+		{ID: "q_null", DS: "prom-uid", Query: "null"},
+		{ID: "q_number", DS: "prom-uid", Query: "number"},
+		{ID: "q_array", DS: "prom-uid", Query: "array"},
+		{ID: "q_string", DS: "prom-uid", Query: "string"},
 	})
-	if len(results) != 5 {
-		t.Fatalf("expected 5 results, got %d", len(results))
+	if len(results) != 9 {
+		t.Fatalf("expected 9 results, got %d", len(results))
 	}
 	if results[0].Err != nil || string(results[0].Body) != okPayload {
 		t.Fatalf("q_ok: got body=%q err=%v, want body=%q err=nil", string(results[0].Body), results[0].Err, okPayload)
 	}
 	for _, r := range results[1:] {
-		if r.Err == nil {
-			t.Errorf("%s: expected non-nil error for invalid JSON body, got nil (body=%q)", r.ID, string(r.Body))
+		if r.Err == nil || !strings.Contains(r.Err.Error(), "invalid JSON") {
+			t.Errorf("%s: expected invalid JSON error, got %v (body=%q)", r.ID, r.Err, string(r.Body))
 		}
 		if r.Body != nil {
 			t.Errorf("%s: expected nil Body on invalid JSON error, got %q", r.ID, string(r.Body))

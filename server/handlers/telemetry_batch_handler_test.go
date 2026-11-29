@@ -28,6 +28,8 @@ func TestGrafanaTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t *t
 			_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
 		case "empty_200":
 			w.WriteHeader(http.StatusOK)
+		case "null_200":
+			_, _ = w.Write([]byte("null"))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -50,7 +52,7 @@ func TestGrafanaTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t *t
 		log:    newTestLogger(t),
 	}
 
-	reqBody := `{"start":"1","end":"2","step":"15","queries":[{"id":"ok","ds":"prom","query":"up"},{"id":"html","ds":"prom","query":"html_login"},{"id":"empty","ds":"prom","query":"empty_200"}]}`
+	reqBody := `{"start":"1","end":"2","step":"15","queries":[{"id":"ok","ds":"prom","query":"up"},{"id":"html","ds":"prom","query":"html_login"},{"id":"empty","ds":"prom","query":"empty_200"},{"id":"null","ds":"prom","query":"null_200"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/telemetry/grafana/"+connID.String()+"/query_range_batch", strings.NewReader(reqBody))
 	req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
 	rec := httptest.NewRecorder()
@@ -66,15 +68,15 @@ func TestGrafanaTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t *t
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("batch response was not valid JSON: %v (raw=%q)", err, rec.Body.String())
 	}
-	if len(resp.Results) != 3 {
-		t.Fatalf("expected 3 results, got %d", len(resp.Results))
+	if len(resp.Results) != 4 {
+		t.Fatalf("expected 4 results, got %d", len(resp.Results))
 	}
 	if resp.Results[0].ID != "ok" || resp.Results[0].Error != "" || string(resp.Results[0].Response) != okPayload {
 		t.Errorf("healthy query corrupted: %+v", resp.Results[0])
 	}
 	for _, item := range resp.Results[1:] {
-		if item.Error == "" {
-			t.Errorf("item %q: expected inline error, got empty (response=%q)", item.ID, string(item.Response))
+		if !strings.Contains(item.Error, "invalid JSON") {
+			t.Errorf("item %q: expected inline invalid JSON error, got %q (response=%q)", item.ID, item.Error, string(item.Response))
 		}
 		if len(item.Response) != 0 {
 			t.Errorf("item %q: expected empty response on error, got %q", item.ID, string(item.Response))
@@ -92,6 +94,8 @@ func TestPrometheusTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t
 			_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
 		case "empty_200":
 			w.WriteHeader(http.StatusOK)
+		case "null_200":
+			_, _ = w.Write([]byte("null"))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -114,7 +118,7 @@ func TestPrometheusTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t
 		log:    newTestLogger(t),
 	}
 
-	reqBody := `{"start":"1","end":"2","step":"15","queries":[{"id":"ok","query":"up"},{"id":"html","query":"html_login"},{"id":"empty","query":"empty_200"}]}`
+	reqBody := `{"start":"1","end":"2","step":"15","queries":[{"id":"ok","query":"up"},{"id":"html","query":"html_login"},{"id":"empty","query":"empty_200"},{"id":"null","query":"null_200"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/telemetry/prometheus/"+connID.String()+"/query_range_batch", strings.NewReader(reqBody))
 	req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
 	rec := httptest.NewRecorder()
@@ -130,15 +134,15 @@ func TestPrometheusTelemetryQueryRangeBatchHandler_IsolatesInvalidUpstreamJSON(t
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("batch response was not valid JSON: %v (raw=%q)", err, rec.Body.String())
 	}
-	if len(resp.Results) != 3 {
-		t.Fatalf("expected 3 results, got %d", len(resp.Results))
+	if len(resp.Results) != 4 {
+		t.Fatalf("expected 4 results, got %d", len(resp.Results))
 	}
 	if resp.Results[0].ID != "ok" || resp.Results[0].Error != "" || string(resp.Results[0].Response) != okPayload {
 		t.Errorf("healthy query corrupted: %+v", resp.Results[0])
 	}
 	for _, item := range resp.Results[1:] {
-		if item.Error == "" {
-			t.Errorf("item %q: expected inline error, got empty (response=%q)", item.ID, string(item.Response))
+		if !strings.Contains(item.Error, "invalid JSON") {
+			t.Errorf("item %q: expected inline invalid JSON error, got %q (response=%q)", item.ID, item.Error, string(item.Response))
 		}
 		if len(item.Response) != 0 {
 			t.Errorf("item %q: expected empty response on error, got %q", item.ID, string(item.Response))
