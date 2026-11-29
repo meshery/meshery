@@ -67,7 +67,7 @@ mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 </div>
 </pre> 
 
-List one page of environments as JSON or YAML for scripting. The structured output contains the environment page returned by the API, including pagination and total-count fields. Use `--page` and `--pagesize` to select a page; unlike table output, structured output does not prompt for additional pages. When `--count` is supplied, it takes precedence over `--output-format`.
+List one page of environments as JSON or YAML for scripting. The structured output contains the environment page returned by the API, including pagination and total-count fields. Use `--page` and `--pagesize` to select a page; unlike table output, structured output does not prompt for additional pages. After `--output-format` is validated, `--count` takes precedence over JSON or YAML output.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
