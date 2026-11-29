@@ -399,23 +399,7 @@ func CreateTempAuthServer(fn func(http.ResponseWriter, *http.Request)) (*http.Se
 
 // InitiateLogin initates the login process
 func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, error) {
-	// Get the providers info
-	providers, err := GetProviderInfo(mctlCfg)
-	if err != nil {
-		return nil, err
-	}
-
-	// Let the user select a provider
-	var provider Provider
-	providerKey := ""
-	if option != "" {
-		// If option is given by user
-		provider, providerKey, err = chooseDirectProvider(providers, option)
-	} else {
-		// Trigger prompt
-		provider, err = selectProviderPrompt(providers)
-	}
-
+	provider, providerKey, err := SelectProvider(mctlCfg, option)
 	if err != nil {
 		return nil, err
 	}
@@ -488,6 +472,36 @@ func rewriteTokenProvider(data []byte, providerKey string) []byte {
 		return data
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+// SelectProvider asks the Meshery Server for its providers and returns the one
+// the user picked: the one named by option (a display name or registration key,
+// as for `--provider`) or, when option is empty, the one chosen at an
+// interactive prompt. The second return value is the registration key the
+// provider is keyed by in /api/providers; it is empty on the interactive path.
+func SelectProvider(mctlCfg *config.MesheryCtlConfig, option string) (Provider, string, error) {
+	providers, err := GetProviderInfo(mctlCfg)
+	if err != nil {
+		return Provider{}, "", err
+	}
+	if option != "" {
+		return chooseDirectProvider(providers, option)
+	}
+	provider, err := selectProviderPrompt(providers)
+	return provider, "", err
+}
+
+// MarshalTokenFile returns the token file contents for a provider and an
+// access token, in the shape the Meshery Server's /api/token answers with and
+// AddAuthDetails reads back: {"meshery-provider": ..., "token": ...}.
+func MarshalTokenFile(provider, accessToken string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]string{providerName: provider, tokenName: accessToken}); err != nil {
+		return nil, ErrMarshal(err)
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 // GetProviderInfo queries meshery API for the provider info
