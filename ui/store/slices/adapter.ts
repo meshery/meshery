@@ -1,4 +1,22 @@
-import { createSlice, isPlainObject } from '@reduxjs/toolkit';
+import { createSlice, isPlainObject, type PayloadAction } from '@reduxjs/toolkit';
+
+interface UpdateAdaptersInfoPayload {
+  meshAdapters: Record<string, any>[];
+  [key: string]: any;
+}
+
+interface SetAdapterPayload {
+  selectedAdapter: string;
+  [key: string]: any;
+}
+
+const isUpdateAdaptersInfoPayload = (obj: unknown): obj is UpdateAdaptersInfoPayload => {
+  return isPlainObject(obj) && Array.isArray((obj as Record<string, any>).meshAdapters);
+};
+
+const isSetAdapterPayload = (obj: unknown): obj is SetAdapterPayload => {
+  return isPlainObject(obj) && typeof (obj as Record<string, any>).selectedAdapter === 'string';
+};
 
 const initialState = {
   meshAdapters: [],
@@ -10,18 +28,20 @@ const adapterSlice = createSlice({
   name: 'adapter',
   initialState,
   reducers: {
-    updateAdaptersInfo: (state, action) => {
-      if (!isPlainObject(action.payload) || !Array.isArray(action.payload.meshAdapters)) {
+    updateAdaptersInfo: (state, action: PayloadAction<UpdateAdaptersInfoPayload>) => {
+      const payload = action?.payload;
+      if (!isUpdateAdaptersInfoPayload(payload)) {
         return;
       }
-      state.meshAdapters = action.payload.meshAdapters.filter(isPlainObject);
+      state.meshAdapters = payload.meshAdapters.filter(isPlainObject);
       state.meshAdaptersts = Date.now();
     },
-    setAdapter: (state, action) => {
-      if (!isPlainObject(action.payload) || typeof action.payload.selectedAdapter !== 'string') {
+    setAdapter: (state, action: PayloadAction<SetAdapterPayload>) => {
+      const payload = action?.payload;
+      if (!isSetAdapterPayload(payload)) {
         return;
       }
-      state.selectedAdapter = action.payload.selectedAdapter;
+      state.selectedAdapter = payload.selectedAdapter;
     },
   },
 });
