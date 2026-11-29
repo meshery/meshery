@@ -81,9 +81,8 @@ When it starts, MeshSync serves two HTTP endpoints on port `11000`:
 
 - `GET /healthz` - liveness; always returns `200` while the process is alive.
 - `GET /readyz` - startup readiness; see the
-  [Broker configuration guide][broker-config] for its semantics.
-
-[broker-config]: ../../../guides/infrastructure-management/configuring-operator-meshsync-broker/#health-endpoints-and-probes
+  [Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}})
+  for its semantics.
 
 # Scalability and Performance
 

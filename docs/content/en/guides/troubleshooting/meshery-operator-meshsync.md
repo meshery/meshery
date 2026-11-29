@@ -80,8 +80,6 @@ For the full walkthrough of the Kubernetes connection lifecycle, its components,
 
 Some common failure situations that Meshery users might face are described below.
 
-[broker-config]: ../infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes
-
 1. **Situation:** No deployment of Meshery Operator, MeshSync, and Broker.
    1. **Probable cause:** Meshery Server cannot connect to Kubernetes cluster; cluster unreachable or kubeconfig without proper permissions needed to deploy Meshery Operator; Kubernetes config initialization issues.
 1. **Situation:** Meshery Operator with MeshSync and Broker deployed, but Meshery Server is not receiving data from MeshSync or data the [Meshery Database]({{< ref "concepts/architecture/database/index.md" >}}) is stale.
@@ -111,7 +109,7 @@ Some common failure situations that Meshery users might face are described below
         ```
 
       - Check MeshSync startup readiness with `/readyz` (see the
-        [Broker configuration guide][broker-config]).
+        [Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}})).
         For current connectivity, check the connection's **Diagnostics**
         section in Meshery and inspect MeshSync and Meshery Server logs:
 
@@ -348,7 +346,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
 
 {{% alert color="info" title="What readiness does and does not mean" %}}
 For `/readyz` semantics and how to check current Broker connectivity, see the
-[Broker configuration guide][broker-config]. Allow discovery time after a
+[Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}}). Allow discovery time after a
 restart for informer caches to populate.
 {{% /alert %}}
 
