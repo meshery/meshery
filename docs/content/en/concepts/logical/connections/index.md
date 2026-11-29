@@ -98,8 +98,8 @@ To register a connection with a remote provider, you need to follow these steps:
 1. Obtain any required credentials or access tokens from the target system or provider.
 2. Open the Meshery UI, navigate to **Lifecycle → Connections**, and click **Create Connection** to open the [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}).
 3. In **Choose Connection**, select the connection kind you want to create.
-4. In **Configure Connection**, fill in the connection details, and in **Associate Credential** (when applicable), select an existing credential or create a new one.
-5. In **Review & Create**, review your details and click **Create Connection**.
+4. In **Configure Connection** (or **Import Kubeconfig** for Kubernetes), fill in the connection details, and in **Associate Credential** (when applicable), select an existing credential or create a new one.
+5. In **Review & Create** (or **Review Contexts** for Kubernetes), review your details and click **Create Connection** (or **Import** for Kubernetes).
 
 Once the connection is registered, Meshery will verify its reachability and usability. If successful, the connection will transition to the "Registered" state. From there, you can choose to administratively process the connection and transition it to the "Connected" state.
 
