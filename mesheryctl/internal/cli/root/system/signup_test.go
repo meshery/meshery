@@ -117,6 +117,18 @@ type mockCloud struct {
 	challengeLifetime  time.Duration // default one minute
 	verifyFailCode     signupmodel.AccountSignupErrorCode
 	verifyFailStatus   int
+
+	challenge429   int    // challenge: answer 429 this many times
+	create429      int    // create: answer 429 this many times
+	resend429      int    // resend: answer 429 this many times
+	rlRetryAfter   string // Retry-After of those 429s (default "5")
+	resendFailCode signupmodel.AccountSignupErrorCode
+	userAgents     []string
+}
+
+func (m *mockCloud) rateLimited(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", m.rlRetryAfter)
+	writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})
 }
 
 var verifierPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
@@ -133,7 +145,7 @@ func (m *mockCloud) failUpstream(w http.ResponseWriter, op string) bool {
 }
 
 func newMockCloud(t *testing.T) *mockCloud {
-	m := &mockCloud{t: t, id: uuid.Must(uuid.NewV4()), challengeLifetime: time.Minute, code: "123456", attempts: 5, resendsLeft: 3, upstreamFailures: map[string]int{}, calls: map[string]int{}, retryAfter: "3"}
+	m := &mockCloud{t: t, id: uuid.Must(uuid.NewV4()), challengeLifetime: time.Minute, code: "123456", attempts: 5, resendsLeft: 3, upstreamFailures: map[string]int{}, calls: map[string]int{}, retryAfter: "3", rlRetryAfter: "5"}
 	m.srv = httptest.NewServer(http.HandlerFunc(m.handle))
 	t.Cleanup(m.srv.Close)
 	return m
@@ -176,6 +188,7 @@ func (m *mockCloud) handle(w http.ResponseWriter, r *http.Request) {
 		m.sawAuthHeader = true
 	}
 	m.cmdsSeen = append(m.cmdsSeen, r.Method+" "+r.URL.Path)
+	m.userAgents = append(m.userAgents, r.Header.Get("User-Agent"))
 	if r.Method != http.MethodPost {
 		m.t.Errorf("unexpected method %s", r.Method)
 	}
@@ -186,6 +199,11 @@ func (m *mockCloud) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == signupChallengePath:
 		m.challengeCount++
+		if m.challenge429 > 0 {
+			m.challenge429--
+			m.rateLimited(w)
+			return
+		}
 		writeJSON(w, http.StatusCreated, signupmodel.AccountSignupChallenge{
 			Challenge: testChallenge, Algorithm: signupmodel.Sha256LeadingZeroBits,
 			Difficulty: testDifficulty, ExpiresAt: time.Now().Add(m.challengeLifetime),
@@ -224,6 +242,11 @@ func (m *mockCloud) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.redirectCreateTo != "" {
 		http.Redirect(w, r, m.redirectCreateTo, http.StatusTemporaryRedirect)
+		return
+	}
+	if m.create429 > 0 {
+		m.create429--
+		m.rateLimited(w)
 		return
 	}
 	if m.powReused > 0 {
@@ -346,6 +369,15 @@ func (m *mockCloud) verify(w http.ResponseWriter, r *http.Request) {
 
 func (m *mockCloud) resend(w http.ResponseWriter, r *http.Request) {
 	if m.failUpstream(w, "resend") {
+		return
+	}
+	if m.resend429 > 0 {
+		m.resend429--
+		m.rateLimited(w)
+		return
+	}
+	if m.resendFailCode != "" {
+		m.apiError(w, 404, m.resendFailCode, "nope", nil, nil)
 		return
 	}
 	var p signupmodel.AccountSignupResendPayload
@@ -683,7 +715,7 @@ func TestSignupFatalAfterCreateDoesNotAdviseRerun(t *testing.T) {
 
 func TestSignupRefusalAfterCreatePointsToEmailLink(t *testing.T) {
 	_, fix := describeSignupRefusal(&signupAPIError{Status: 410, AccountSignupError: signupmodel.AccountSignupError{Code: signupmodel.AccountSignupErrorCodeSignupNotFound}}, true)
-	if strings.Contains(fix, "system signup") || !strings.Contains(fix, "system login") {
+	if !strings.Contains(fix, "verification email") || !strings.Contains(fix, "system login") {
 		t.Errorf("remediation = %q", fix)
 	}
 	_, fix = describeSignupRefusal(&signupAPIError{Status: 404, AccountSignupError: signupmodel.AccountSignupError{Code: signupmodel.AccountSignupErrorCodeSignupNotFound}}, false)
@@ -1277,5 +1309,179 @@ func TestSignupCmdTokenWriteFailureGuidesToLogin(t *testing.T) {
 	}
 	if strings.Contains(out.String(), testAccessTok) {
 		t.Error("token printed")
+	}
+}
+
+// ---------------------------------------------------------------- cloud report follow-ups
+
+func (m *mockCloud) uas() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.userAgents...)
+}
+
+func TestSignupUserAgentOnEveryRequest(t *testing.T) {
+	orig := signupVersion
+	signupVersion = func() string { return "v9.9.9" }
+	t.Cleanup(func() { signupVersion = orig })
+
+	m := newMockCloud(t)
+	m.upstreamFailures["create"] = 1 // a retry
+	m.provisioningPoll = 1           // a poll
+	m.challenge429, m.create429 = 1, 1
+	f, _, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"000000", "r", "654321"}})
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	uas := m.uas()
+	if len(uas) < 8 {
+		t.Fatalf("only %d requests recorded", len(uas))
+	}
+	for i, ua := range uas {
+		if ua != "mesheryctl/v9.9.9" {
+			t.Errorf("request %d User-Agent = %q", i, ua)
+		}
+	}
+	paths := strings.Join(m.cmdsSeen, " ")
+	for _, want := range []string{signupChallengePath, signupCreatePath, "/verify", "/resend-code"} {
+		if !strings.Contains(paths, want) {
+			t.Errorf("operation %s was not exercised", want)
+		}
+	}
+}
+
+func TestSignupUserAgentFallback(t *testing.T) {
+	orig := signupVersion
+	t.Cleanup(func() { signupVersion = orig })
+	for _, v := range []string{"", "Not Set", "  "} {
+		signupVersion = func() string { return v }
+		if got := signupUserAgent(); got != "mesheryctl/dev" {
+			t.Errorf("version %q: %q", v, got)
+		}
+	}
+}
+
+func TestSignupChallengeAndCreate429AreWaitedOut(t *testing.T) {
+	m := newMockCloud(t)
+	m.challenge429, m.create429 = 1, 2
+	f, out, slept := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	want := []time.Duration{5 * time.Second, 5 * time.Second, 5 * time.Second}
+	if fmt.Sprint(*slept) != fmt.Sprint(want) {
+		t.Errorf("slept = %v, want %v", *slept, want)
+	}
+	if !strings.Contains(out.String(), "rate limiting") {
+		t.Errorf("no notice: %s", out.String())
+	}
+}
+
+func TestSignup429BeyondBoundExitsWithWaitTime(t *testing.T) {
+	for _, op := range []string{"challenge", "create"} {
+		m := newMockCloud(t)
+		m.rlRetryAfter = "300"
+		if op == "challenge" {
+			m.challenge429 = 1
+		} else {
+			m.create429 = 1
+		}
+		f, _, slept := newTestFlow(m, &scriptedPrompter{})
+		_, err := f.run(context.Background(), testInput)
+		if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode || !strings.Contains(meshkitErrors.GetRemedy(err), "300 seconds") || len(*slept) != 0 {
+			t.Errorf("%s: err=%v slept=%v", op, err, *slept)
+		}
+	}
+}
+
+func TestSignup429RetriesAreBounded(t *testing.T) {
+	m := newMockCloud(t)
+	m.challenge429 = 1000
+	m.rlRetryAfter = "30"
+	f, _, slept := newTestFlow(m, &scriptedPrompter{})
+	_, err := f.run(context.Background(), testInput)
+	if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode {
+		t.Fatalf("err = %v", err)
+	}
+	var total time.Duration
+	for _, d := range *slept {
+		total += d
+	}
+	if len(*slept) > signupRateLimitRetries || total > signupRateLimitBudget {
+		t.Errorf("waited %v in %d sleeps", total, len(*slept))
+	}
+}
+
+func TestSignup429MissingOrJunkRetryAfterExits(t *testing.T) {
+	m := newMockCloud(t)
+	m.challenge429 = 1
+	m.rlRetryAfter = "Fri, 01 Jan 2027 00:00:00 GMT"
+	f, _, slept := newTestFlow(m, &scriptedPrompter{})
+	if _, err := f.run(context.Background(), testInput); meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode || len(*slept) != 0 {
+		t.Fatalf("err=%v slept=%v", err, *slept)
+	}
+}
+
+func TestSignup429WaitIsCancellable(t *testing.T) {
+	m := newMockCloud(t)
+	m.create429 = 5
+	f, _, _ := newTestFlow(m, &scriptedPrompter{})
+	ctx, cancel := context.WithCancel(context.Background())
+	f.api.sleep = func(c context.Context, d time.Duration) error { cancel(); return sleepContext(c, d) }
+	start := time.Now()
+	_, err := f.run(ctx, testInput)
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+}
+
+func TestSignupResend429ShowsWaitAndContinues(t *testing.T) {
+	m := newMockCloud(t)
+	m.resend429 = 1
+	m.rlRetryAfter = "9"
+	f, out, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"r", "r", "654321"}})
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(out.String(), "9 seconds") {
+		t.Errorf("Retry-After not shown: %s", out.String())
+	}
+}
+
+func TestSignupNotFoundIsTerminalWithClearMessage(t *testing.T) {
+	m := newMockCloud(t)
+	m.verifyFailCode, m.verifyFailStatus = signupmodel.AccountSignupErrorCodeSignupNotFound, 404
+	f, _, _ := newTestFlow(m, &scriptedPrompter{texts: []string{"123456"}})
+	_, err := f.run(context.Background(), testInput)
+	if meshkitErrors.GetCode(err) != ErrSignupRefusedCode ||
+		!strings.Contains(meshkitErrors.GetLDescription(err), "verifier") ||
+		!strings.Contains(meshkitErrors.GetRemedy(err), "verification email") {
+		t.Fatalf("verify 404: %v", err)
+	}
+
+	m2 := newMockCloud(t)
+	m2.resendFailCode = signupmodel.AccountSignupErrorCodeSignupNotFound
+	f2, _, _ := newTestFlow(m2, &scriptedPrompter{texts: []string{"r"}})
+	_, err = f2.run(context.Background(), testInput)
+	if meshkitErrors.GetCode(err) != ErrSignupRefusedCode || !strings.Contains(meshkitErrors.GetRemedy(err), "verification email") {
+		t.Fatalf("resend 404: %v", err)
+	}
+}
+
+func TestSignupHTMLBlockPageIsNotDumped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("<html><body>Attention Required! SECRET-BLOCK-MARKER</body></html>"))
+	}))
+	defer srv.Close()
+	f := &signupFlow{api: newSignupAPI(srv.URL), prompt: &scriptedPrompter{}, out: &bytes.Buffer{}, now: time.Now, rand: rand.Reader, sleep: sleepContext}
+	_, err := f.run(context.Background(), testInput)
+	desc := meshkitErrors.GetLDescription(err) + meshkitErrors.GetSDescription(err)
+	if meshkitErrors.GetCode(err) != ErrSignupUnexpectedResponseCode || !strings.Contains(desc, "403") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(desc, "<html") || strings.Contains(desc, "SECRET-BLOCK-MARKER") {
+		t.Errorf("HTML dumped: %s", desc)
 	}
 }

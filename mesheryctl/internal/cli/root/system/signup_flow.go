@@ -34,6 +34,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitErrors "github.com/meshery/meshkit/errors"
 	core "github.com/meshery/schemas/models/core"
@@ -73,7 +74,15 @@ const (
 
 	signupPoWAlgorithm = "sha256-leading-zero-bits"
 
-	opCreateSignup = "createAccountSignup"
+	opCreateSignup    = "createAccountSignup"
+	opCreateChallenge = "createAccountSignupChallenge"
+
+	// A 429 on a challenge or create is waited out when its Retry-After is
+	// at most signupMaxRateLimitWait, up to signupRateLimitRetries times and
+	// signupRateLimitBudget in total.
+	signupMaxRateLimitWait = 60 * time.Second
+	signupRateLimitRetries = 3
+	signupRateLimitBudget  = 2 * time.Minute
 )
 
 var signupCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
@@ -120,6 +129,9 @@ type signupAPI struct {
 	// createMaybeApplied records that a createAccountSignup request failed
 	// with an unknown outcome (transport failure or 5xx), whatever came after.
 	createMaybeApplied bool
+	userAgent          string
+	// notice reports to the user that a request is being waited out.
+	notice func(string)
 }
 
 // sleepFunc waits for d, or returns early with the context's error.
@@ -137,9 +149,23 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// signupVersion supplies mesheryctl's build version; tests replace it.
+var signupVersion = constants.GetMesheryctlVersion
+
+// signupUserAgent is the User-Agent of every sign-up request. Some edge
+// networks refuse the default Go agent with a 403 block page.
+func signupUserAgent() string {
+	v := strings.TrimSpace(signupVersion())
+	if v == "" || v == "Not Set" {
+		v = "dev"
+	}
+	return "mesheryctl/" + v
+}
+
 func newSignupAPI(baseURL string) *signupAPI {
 	return &signupAPI{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		userAgent: signupUserAgent(),
 		http: &http.Client{
 			Timeout: signupHTTPTimeout,
 			// Never follow a redirect: a 307 or 308 would replay the POST body
@@ -188,6 +214,8 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 	}
 
 	backoff := time.Second
+	rateLimitRetries := 0
+	var rateLimitWaited time.Duration
 	for attempt := 0; ; attempt++ {
 		resp, err := a.once(ctx, op, path, body)
 		if err != nil {
@@ -209,7 +237,23 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 			}
 		}
 		if resp.Status == http.StatusTooManyRequests {
-			return nil, ErrSignupRateLimited(strings.TrimSpace(resp.Header.Get("Retry-After")))
+			retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
+			// Nothing has been spent before a challenge or a create is
+			// accepted, so a short Retry-After is waited out (bounded in
+			// length, count and total) instead of ending the command.
+			if wait, ok := rateLimitWait(retryAfter); ok && (op == opCreateSignup || op == opCreateChallenge) &&
+				rateLimitRetries < signupRateLimitRetries && rateLimitWaited+wait <= signupRateLimitBudget {
+				rateLimitRetries++
+				rateLimitWaited += wait
+				if a.notice != nil {
+					a.notice(fmt.Sprintf("The provider is rate limiting requests. Waiting %d second(s) before trying again...", int(wait.Seconds())))
+				}
+				if serr := a.sleep(ctx, wait); serr != nil {
+					return nil, ErrSignupRequest(op, serr)
+				}
+				continue
+			}
+			return nil, ErrSignupRateLimited(retryAfter)
 		}
 		var apiErr signupmodel.AccountSignupError
 		if resp.Status == http.StatusInternalServerError || json.Unmarshal(resp.Body, &apiErr) != nil || !signupContractCodes[apiErr.Code] {
@@ -223,7 +267,7 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 				backoff *= 2
 				continue
 			}
-			return nil, ErrSignupUnexpectedResponse(op, resp.Status, describeUnexpectedBody(resp.Body))
+			return nil, ErrSignupUnexpectedResponse(op, resp.Status, describeUnexpectedBody(resp.Body, resp.Header.Get("Content-Type")))
 		}
 		if mode != callOnce && apiErr.Code == signupmodel.AccountSignupErrorCodeUpstreamUnavailable && attempt < signupUpstreamRetries {
 			if err := a.sleep(ctx, backoff); err != nil {
@@ -249,6 +293,7 @@ func (a *signupAPI) once(ctx context.Context, op, path string, body []byte) (*si
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", a.userAgent)
 
 	res, err := a.http.Do(req)
 	if err != nil {
@@ -272,10 +317,18 @@ func decodeSignupBody[T any](op string, resp *signupResponse) (T, error) {
 
 // describeUnexpectedBody returns the sentence of a MeshKit error body (the
 // 429 and 500 shape), else a short, rune-safe excerpt of the body.
-func describeUnexpectedBody(b []byte) string {
+func describeUnexpectedBody(b []byte, contentType string) string {
 	var mk core.MeshkitError
 	if json.Unmarshal(b, &mk) == nil && strings.TrimSpace(mk.Error) != "" {
 		return truncateForDisplay(mk.Error)
+	}
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 {
+		return "an empty body"
+	}
+	// An HTML page (for example a CDN or firewall block page) is not shown.
+	if !strings.Contains(strings.ToLower(contentType), "json") || trimmed[0] == '<' {
+		return "a non-JSON body (not shown), possibly a firewall or proxy block page"
 	}
 	return truncateForDisplay(string(b))
 }
@@ -302,7 +355,7 @@ func truncateForDisplay(s string) string {
 // createChallenge returns the challenge and the server's clock at the time it
 // was issued (the response Date header; zero when absent or malformed).
 func (a *signupAPI) createChallenge(ctx context.Context) (signupmodel.AccountSignupChallenge, time.Time, error) {
-	const op = "createAccountSignupChallenge"
+	const op = opCreateChallenge
 	resp, err := a.call(ctx, op, signupChallengePath, nil, callReplayAll, http.StatusCreated)
 	if err != nil {
 		return signupmodel.AccountSignupChallenge{}, time.Time{}, err
@@ -349,6 +402,20 @@ func (a *signupAPI) verify(ctx context.Context, id string, p signupmodel.Account
 		return nil, 0, err
 	}
 	return &c, 0, nil
+}
+
+// rateLimitWait reads a 429 Retry-After in seconds. It is usable only when it
+// is a positive number no longer than signupMaxRateLimitWait.
+func rateLimitWait(v string) (time.Duration, bool) {
+	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || secs <= 0 {
+		return 0, false
+	}
+	d := time.Duration(secs) * time.Second
+	if d > signupMaxRateLimitWait {
+		return 0, false
+	}
+	return d, true
 }
 
 // parseRetryAfter reads a delay-seconds Retry-After, with a floor of one
@@ -527,6 +594,7 @@ func (f *signupFlow) say(format string, args ...any) {
 
 // run performs the whole sign-up and returns the minted API token.
 func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
+	f.api.notice = func(msg string) { f.say("%s", msg) }
 	verifier, challenge, err := newPKCEPair(f.rand)
 	if err != nil {
 		return "", ErrSignupRequest("pkce", err)
@@ -852,7 +920,8 @@ func describeSignupRefusal(e *signupAPIError, created bool) (message, remediatio
 	case signupmodel.AccountSignupErrorCodeSignupRejected:
 		return "The sign-up was blocked by the provider's spam or validation checks.", "Do not retry; contact the provider if you believe this is a mistake."
 	case signupmodel.AccountSignupErrorCodeSignupNotFound:
-		return "The sign-up was not found.", retry
+		return "The sign-up is unknown to the provider, or this process's verifier does not match it.",
+			"Finish through the link in the verification email, then run `mesheryctl system login`; if no verification email arrived, run `mesheryctl system signup` again."
 	case signupmodel.AccountSignupErrorCodeSignupExpired:
 		return "The sign-up expired before it was verified.", "Finish through the link in the verification email, or recover the account from the provider's sign-in page."
 	case signupmodel.AccountSignupErrorCodeResendLimitReached:
