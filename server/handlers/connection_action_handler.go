@@ -334,8 +334,9 @@ func (h *Handler) flushMeshsyncAction(
 // reconcileMeshsyncDeploymentMode drives the FSM's controller helper to tear
 // down the previous MeshSync setup and (re)deploy it for newMode. Teardown
 // never uninstalls the cluster-scoped Meshery Operator. It reads the live
-// machine context, so it must run after the connection's FSM exists (i.e. the
-// connection is connected). Safe to run in a detached goroutine.
+// machine context, so it requires the connection's FSM in the tracker, and
+// skips reconciliation via WithConnectedK8sContext when the connection is
+// disconnected. Safe to run in a detached goroutine.
 //
 // merged is the connection's resolved (layered) controllers configuration. It
 // is stashed on the helper before the handlers are re-attached because the
