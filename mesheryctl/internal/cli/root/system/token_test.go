@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -1067,6 +1068,9 @@ func TestCheckNewTokenNameRejectsBlankNames(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("checkNewTokenName(1)(%q) error = %v, wantErr %v", tt.args, err, tt.wantErr)
 			}
+			if tt.wantErr && !strings.Contains(err.Error(), "token name is required") {
+				t.Errorf("checkNewTokenName(1)(%q) error = %q, want it to say the token name is required", tt.args, err)
+			}
 		})
 	}
 }
@@ -1079,6 +1083,8 @@ func TestTokenCommandsValidateBlankNames(t *testing.T) {
 
 	if err := createTokenCmd.Args(createTokenCmd, blank); err == nil {
 		t.Error("token create accepted a whitespace-only name")
+	} else if !strings.Contains(err.Error(), "blank name") {
+		t.Errorf("token create error for a whitespace-only name = %q, want it to mention a blank name", err)
 	}
 	if err := deleteTokenCmd.Args(deleteTokenCmd, blank); err != nil {
 		t.Errorf("token delete rejected a whitespace-only name, so an existing blank-named token cannot be removed: %v", err)

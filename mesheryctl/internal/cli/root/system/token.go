@@ -69,7 +69,7 @@ func checkTokenName(n int) cobra.PositionalArgs {
 func checkNewTokenName(n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if len(args) != n || strings.TrimSpace(args[0]) == "" {
-			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty string", n, len(args))
+			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or blank name", n, len(args))
 		}
 		return nil
 	}
