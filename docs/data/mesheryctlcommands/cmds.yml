@@ -1159,6 +1159,9 @@ environment:
           name: --orgId
           description: organization id
           usage: mesheryctl environment list --orgID [orgId]
+        output-format:
+          name: -o, --output-format
+          description: (optional) format to display in [table|json|yaml] (default "table")
     view:
       name: view
       description: view a environments registered in Meshery Server
