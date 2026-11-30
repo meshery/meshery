@@ -107,6 +107,7 @@ function FiltersCard_({
           fullScreen={fullScreen}
           name={name}
           toggleFullScreen={toggleFullScreen}
+          onClose={toggleFullScreen}
           config_file={filterResource}
           setYaml={setYaml}
           deleteHandler={deleteHandler}

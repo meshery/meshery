@@ -69,6 +69,10 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
 
   return (name: string) => (event: any) => {
+    if (!event || !event.target) {
+      return;
+    }
+
     const { value } = event.target;
     if (name === 'caCertificate') {
       if (!event.target.files?.length) return;
@@ -78,7 +82,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
       reader.addEventListener('load', (evt: any) => {
         setCaCertificate({
           name: file.name,
-          file: evt.target.result,
+          file: evt?.target?.result,
         });
       });
       reader.readAsText(file);
@@ -101,23 +105,26 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
 
     if (name === 'additional_options') {
       // Check if the target event is an input element (typing) or a file input (upload)
-      const isFileUpload = event.target.getAttribute('type') === 'file';
+      const isFileUpload =
+        typeof event.target.getAttribute === 'function'
+          ? event.target.getAttribute('type') === 'file'
+          : event.target.type === 'file';
 
       if (isFileUpload) {
         // Handle file upload
-        const file = event.target.files[0];
+        const file = event.target.files?.[0];
         if (file) {
           const reader = new FileReader();
-          reader.onload = (event: any) => {
+          reader.onload = (uploadEvent: any) => {
             try {
-              const fileContent = event.target.result;
+              const fileContent = uploadEvent?.target?.result ?? '';
               // Validate JSON (empty file means no options, matching typed input)
               if (fileContent !== '') JSON.parse(fileContent);
               setAdditionalOptions(fileContent);
               setJsonError(false);
               setDisableTest(shouldDisablePerformanceTest(getCurrentUrl(), fileContent));
             } catch {
-              setAdditionalOptions(event.target.result);
+              setAdditionalOptions(uploadEvent?.target?.result ?? '');
               setJsonError(true);
               setDisableTest(true);
             }
