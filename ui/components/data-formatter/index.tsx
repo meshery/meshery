@@ -112,6 +112,10 @@ export const FormatId = ({ id }) => {
   }, []);
   const copyToClipboard = (e) => {
     e.stopPropagation();
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     if (!id || !navigator.clipboard) return;
     navigator.clipboard
       .writeText(id)
