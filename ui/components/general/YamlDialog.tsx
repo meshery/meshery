@@ -15,6 +15,21 @@ import { UnControlled as CodeMirror } from './CodeMirror';
 import { YamlDialogTitleText, StyledDialog } from './YamlDialog.styles';
 import { StyledCodeMirrorWrapper } from '../designs/patterns/Cards.styles';
 
+interface YAMLDialogProps {
+  fullScreen: boolean;
+  name: string;
+  toggleFullScreen: () => void;
+  config_file: string;
+  setYaml: (val: string) => void;
+  deleteHandler: () => void;
+  updateHandler: () => void;
+  isReadOnly?: boolean;
+  type?: 'pattern' | 'filter' | string;
+  updatePermissionKey?: string;
+  deletePermissionKey?: string;
+  onClose?: () => void;
+}
+
 const YAMLDialog = ({
   fullScreen,
   name,
@@ -27,7 +42,13 @@ const YAMLDialog = ({
   type,
   updatePermissionKey,
   deletePermissionKey,
-}) => {
+  onClose,
+}: YAMLDialogProps) => {
+  const isFilter = type === 'filter';
+  const resourceLabel = isFilter ? 'Filter' : 'Design';
+  const dialogTitleId = `${isFilter ? 'filter' : 'pattern'}-dialog-title`;
+  const fullscreenLabel = fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen';
+
   const defaultUpdateKey =
     type === 'pattern'
       ? Keys.CatalogManagementEditDesign
@@ -51,16 +72,17 @@ const YAMLDialog = ({
   }
   return (
     <Dialog
-      aria-labelledby="filter-dialog-title"
+      aria-labelledby={dialogTitleId}
       open
+      onClose={onClose || toggleFullScreen}
       maxWidth="md"
       fullScreen={fullScreen}
       fullWidth={!fullScreen}
     >
-      <StyledDialog disableTypography id="filter-dialog-title">
+      <StyledDialog disableTypography id={dialogTitleId}>
         <YamlDialogTitleText variant="h6">{name}</YamlDialogTitleText>
-        <Tooltip title="Exit Fullscreen" arrow placement="bottom">
-          <IconButton onClick={toggleFullScreen} size="large">
+        <Tooltip title={fullscreenLabel} arrow placement="bottom">
+          <IconButton onClick={toggleFullScreen} size="large" aria-label={fullscreenLabel}>
             {fullScreen ? (
               <FullScreenExitIcon fill="currentColor" />
             ) : (
@@ -90,9 +112,9 @@ const YAMLDialog = ({
       <Divider />
       {!isReadOnly && (
         <DialogActions>
-          <Tooltip title="Update Pattern">
+          <Tooltip title={`Update ${resourceLabel}`}>
             <IconButton
-              aria-label="Update"
+              aria-label={`Update ${resourceLabel}`}
               color="primary"
               onClick={updateHandler}
               size="large"
@@ -101,9 +123,9 @@ const YAMLDialog = ({
               <SaveIcon />
             </IconButton>
           </Tooltip>
-          <Tooltip title="Delete Filter">
+          <Tooltip title={`Delete ${resourceLabel}`}>
             <IconButton
-              aria-label="Delete"
+              aria-label={`Delete ${resourceLabel}`}
               color="primary"
               onClick={deleteHandler}
               size="large"
