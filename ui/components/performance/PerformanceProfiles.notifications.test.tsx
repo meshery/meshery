@@ -72,10 +72,6 @@ vi.mock('../connections/common', () => ({
 vi.mock('./style', () => ({
   ButtonTextWrapper: ({ children }: any) => <span>{children}</span>,
   ProfileContainer: ({ children }: any) => <div>{children}</div>,
-  ViewSwitchBUtton: ({ children }: any) => <div>{children}</div>,
-}));
-vi.mock('@/assets/styles/general/tool.styles', () => ({
-  ToolWrapper: ({ children }: any) => <div>{children}</div>,
 }));
 vi.mock('./PerformanceProfileGrid', () => ({
   default: ({ deleteHandler }: any) => (
