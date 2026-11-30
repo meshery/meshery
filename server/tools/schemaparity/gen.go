@@ -392,7 +392,8 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 		return true
 	}
 
-	// Smallest whole number in range, starting from 1 when unbounded below.
+	// First whole number to try: the smallest above a lower bound, else 1, or
+	// the largest below an upper bound when 1 is out of range.
 	start := 1.0
 	switch {
 	case hasLo:
