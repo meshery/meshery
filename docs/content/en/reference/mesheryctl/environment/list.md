@@ -67,28 +67,26 @@ mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 </div>
 </pre> 
 
-List one page of environments as JSON or YAML for scripting. The structured output contains the environment page returned by the API, including pagination and total-count fields. Use `--page` and `--pagesize` to select a page; unlike table output, structured output does not prompt for additional pages. After `--output-format` is validated, `--count` takes precedence over JSON or YAML output.
-
+List environments as JSON for use in scripts
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl environment list --orgId [orgId] --output-format json
-mesheryctl environment list --orgId [orgId] -o yaml --page [page] --pagesize [pagesize]
 
 </div>
 </div>
-</pre>
+</pre> 
 
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -c, --count          (optional) Display count only
-  -h, --help           help for list
-      --orgId string   Organization ID
+  -c, --count                  (optional) Display count only
+  -h, --help                   help for list
+      --orgId string           Organization ID
   -o, --output-format string   (optional) format to display in [table|json|yaml] (default "table")
-      --page int       (optional) Page number of paginated results (default 1)
-      --pagesize int   (optional) Number of results per page (default 10)
+      --page int               (optional) Page number of paginated results (default 1)
+      --pagesize int           (optional) Number of results per page (default 10)
 
 </div>
 </pre>
