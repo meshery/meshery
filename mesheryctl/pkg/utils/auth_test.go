@@ -15,6 +15,7 @@
 package utils
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshkit/errors"
@@ -990,5 +992,53 @@ func TestReadTokenAllowsEmptyTokenFileForLocalProvider(t *testing.T) {
 	}
 	if tokenObj[providerName] != "Local" {
 		t.Fatalf("expected provider Local, got %q", tokenObj[providerName])
+	}
+}
+
+func TestProviderPromptEntriesKeepRegistrationKeys(t *testing.T) {
+	// A display name that equals another registration's key must still map
+	// to the key of the entry the user picked.
+	provs := map[string]Provider{
+		"cloud-a": {ProviderName: "Meshery", ProviderURL: "https://cloud-a.example"},
+		"cloud-b": {ProviderName: "cloud-a", ProviderURL: "https://cloud-b.example"},
+	}
+	keys, providers, names := providerPromptEntries(provs)
+	if len(keys) != 2 || len(providers) != 2 || len(names) != 2 {
+		t.Fatalf("entries = %v %v %v", keys, providers, names)
+	}
+	for i := range keys {
+		if providers[i] != provs[keys[i]] || names[i] != provs[keys[i]].ProviderName {
+			t.Fatalf("entry %d misaligned: key %q provider %+v name %q", i, keys[i], providers[i], names[i])
+		}
+	}
+	// The entry displayed as "cloud-a" is registered under "cloud-b".
+	found := false
+	for i, name := range names {
+		if name == "cloud-a" {
+			found = true
+			if keys[i] != "cloud-b" {
+				t.Fatalf("display name cloud-a maps to key %q, want cloud-b", keys[i])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("display name cloud-a missing from prompt entries")
+	}
+}
+
+func TestGetProviderInfoContextBoundsHangingEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := GetProviderInfoContext(ctx, newTestMctCfg(server.URL)); err == nil {
+		t.Fatal("expected an error from a hanging provider endpoint")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("provider info request took %v, want it bounded by the context", elapsed)
 	}
 }

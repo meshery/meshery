@@ -253,4 +253,45 @@ describe('performance-handlers: URL validation state', () => {
     expect(shouldDisablePerformanceTest('not-a-url', '{"profile":"fast"}')).toBe(true);
     expect(shouldDisablePerformanceTest('', '{"profile":"fast"}')).toBe(false);
   });
+
+  it('safely handles nullish, empty, or missing event targets without throwing', () => {
+    const handleChange = buildHandler();
+    expect(() => handleChange('url')(null as any)).not.toThrow();
+    expect(() => handleChange('url')(undefined as any)).not.toThrow();
+    expect(() => handleChange('url')({} as any)).not.toThrow();
+    expect(() => handleChange('profileName')({} as any)).not.toThrow();
+    expect(() => handleChange('caCertificate')({ target: {} } as any)).not.toThrow();
+  });
+
+  it('handles additional_options events when target lacks getAttribute method', () => {
+    const handleChange = buildHandler('', 'https://example.com');
+    // Without getAttribute, should fallback to target.type and parse valid json string
+    expect(() =>
+      handleChange('additional_options')({
+        target: { value: '{"profile":"fast"}' },
+      }),
+    ).not.toThrow();
+    expect(setJsonError).toHaveBeenCalledWith(false);
+    expect(setDisableTest).toHaveBeenCalledWith(false);
+
+    // Fallback when target.type === 'file'
+    const originalFileReader = globalThis.FileReader;
+    const readAsTextMock = vi.fn();
+    class MockFileReader {
+      readAsText = readAsTextMock;
+      onload: ((event: any) => void) | null = null;
+    }
+    globalThis.FileReader = MockFileReader as any;
+
+    try {
+      expect(() =>
+        handleChange('additional_options')({
+          target: { type: 'file', files: [{ name: 'options.json' }] },
+        }),
+      ).not.toThrow();
+      expect(readAsTextMock).toHaveBeenCalled();
+    } finally {
+      globalThis.FileReader = originalFileReader;
+    }
+  });
 });

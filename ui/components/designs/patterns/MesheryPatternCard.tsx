@@ -122,6 +122,7 @@ function MesheryPatternCard_({
           fullScreen={fullScreen}
           name={name}
           toggleFullScreen={toggleFullScreen}
+          onClose={toggleFullScreen}
           config_file={formattedPatternFile}
           setYaml={setYaml}
           updateHandler={updateHandler}
