@@ -4,7 +4,7 @@
   "description": "the service mesh management plane",
   "main": "index.js",
   "scripts": {
-    "dev": "node init && node ui_dev_server.js",
+    "dev": "node ui_dev_server.js",
     "build": "npm run clean && next build",
     "start": "NODE_ENV=production node server.js",
     "lint": "eslint . --cache",
