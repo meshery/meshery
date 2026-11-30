@@ -450,6 +450,15 @@ func TestHandlePaginationAsyncPreservesExistingQueryParameters(t *testing.T) {
 			expectedURL: "/api/workspaces?filter=a&filter=b&orgId=org-1&page=0&pagesize=10",
 		},
 		{
+			name: "rejects invalid query escapes without sending a request",
+			displayData: DisplayDataAsync{
+				UrlPath:          "api/workspaces?orgId=org-1&filter=%zz",
+				DisplayCountOnly: true,
+				DataType:         "workspace",
+			},
+			wantError: true,
+		},
+		{
 			name: "rejects invalid URL escapes without sending a request",
 			displayData: DisplayDataAsync{
 				UrlPath:          "api/workspaces%zz",

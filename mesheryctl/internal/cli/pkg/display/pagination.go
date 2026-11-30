@@ -49,7 +49,10 @@ func HandlePaginationAsync[T any](
 			return ErrPagination(err, currentPage)
 		}
 
-		query := parsedURL.Query()
+		query, err := url.ParseQuery(parsedURL.RawQuery)
+		if err != nil {
+			return ErrPagination(err, currentPage)
+		}
 		if query.Get("page") == "" {
 			query.Set("page", fmt.Sprintf("%d", currentPage))
 		}
