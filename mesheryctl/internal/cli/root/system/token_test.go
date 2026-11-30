@@ -1045,8 +1045,8 @@ tokens:
 	})
 }
 
-func TestCheckTokenNameRejectsBlankNames(t *testing.T) {
-	validate := checkTokenName(1)
+func TestCheckNewTokenNameRejectsBlankNames(t *testing.T) {
+	validate := checkNewTokenName(1)
 
 	tests := []struct {
 		name    string
@@ -1065,8 +1065,25 @@ func TestCheckTokenNameRejectsBlankNames(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validate(createTokenCmd, tt.args)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("checkTokenName(1)(%q) error = %v, wantErr %v", tt.args, err, tt.wantErr)
+				t.Fatalf("checkNewTokenName(1)(%q) error = %v, wantErr %v", tt.args, err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestTokenCommandsValidateBlankNames pins which validator each command uses:
+// create must reject a whitespace-only name, while delete must still accept one
+// so a blank-named token left by an earlier version can be removed.
+func TestTokenCommandsValidateBlankNames(t *testing.T) {
+	blank := []string{"   "}
+
+	if err := createTokenCmd.Args(createTokenCmd, blank); err == nil {
+		t.Error("token create accepted a whitespace-only name")
+	}
+	if err := deleteTokenCmd.Args(deleteTokenCmd, blank); err != nil {
+		t.Errorf("token delete rejected a whitespace-only name, so an existing blank-named token cannot be removed: %v", err)
+	}
+	if err := deleteTokenCmd.Args(deleteTokenCmd, []string{""}); err == nil {
+		t.Error("token delete accepted an empty name")
 	}
 }
