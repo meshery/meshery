@@ -105,11 +105,19 @@ vi.mock('./TabCard', () => ({
   ),
 }));
 
+// The real tree's onScroll handler bumps `page[view]` through setPage when the
+// list reaches the bottom; keep setPage so a test can do the same.
+let treeSetPage: (updater: any) => void = () => {};
 vi.mock('./MesheryTreeView', () => ({
-  default: ({ data, view }: any) => (
-    <div data-testid="meshery-tree-view" data-view={view} data-count={data?.length ?? 0} />
-  ),
+  default: ({ data, view, setPage }: any) => {
+    treeSetPage = setPage;
+    return <div data-testid="meshery-tree-view" data-view={view} data-count={data?.length ?? 0} />;
+  },
 }));
+const treeScrolledToBottom = (view: string) =>
+  act(() => {
+    treeSetPage((prev: any) => ({ ...prev, [view]: Number(prev[view]) + 1 }));
+  });
 
 vi.mock('./MeshModelDetails', () => ({
   default: () => <div data-testid="mesh-model-details" />,
@@ -326,6 +334,40 @@ describe('MeshModelComponent components infinite scroll', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(mockGetComponentsData).toHaveBeenCalledTimes(callsAfterSearch);
+  });
+
+  it('does not abort or repeat the search request when the tree reaches the bottom', async () => {
+    const search = createControllableQueryPromise<any>();
+    mockGetComponentsData.mockReset();
+    mockGetComponentsData
+      .mockResolvedValueOnce({ data: { components: [component('c-1')] } })
+      .mockReturnValueOnce(search.promise)
+      .mockResolvedValue({ data: { components: [component('c-other')] } });
+    const { rerender, getByTestId } = render(<MeshModelComponent />);
+    await waitFor(() => expect(mockGetComponentsData).toHaveBeenCalledTimes(1));
+
+    // Scrolled to the bottom before searching.
+    treeScrolledToBottom('Components');
+    rerender(<MeshModelComponent externalSearchText="Gateway" />);
+    await waitFor(() => expect(mockGetComponentsData).toHaveBeenCalledTimes(2));
+    expect(mockGetComponentsData.mock.calls[1][0].params).toMatchObject({
+      page: 0,
+      pagesize: 'all',
+      search: 'Gateway',
+    });
+
+    // Scrolled to the bottom again while the search is active.
+    treeScrolledToBottom('Components');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockGetComponentsData).toHaveBeenCalledTimes(2);
+    expect(search.promise.abort).not.toHaveBeenCalled();
+
+    await act(async () => {
+      search.resolve({ data: { components: [component('gw-1'), component('gw-2')] } });
+    });
+    await waitFor(() =>
+      expect(getByTestId('meshery-tree-view')).toHaveAttribute('data-count', '2'),
+    );
   });
 
   it('starts again from the first components page after a search is cleared', async () => {

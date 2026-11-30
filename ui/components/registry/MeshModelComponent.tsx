@@ -425,7 +425,10 @@ const MeshModelComponent_ = ({
     canViewRegistry,
     cancelActiveFetch,
     view,
-    page,
+    // Only the Models page is read by a fetch (Registrants). The tree's scroll
+    // handler bumps the other entries, which must not re-run (and abort or
+    // repeat) the active request.
+    page.Models,
     rowsPerPage,
     checked,
     searchText,
