@@ -28,7 +28,7 @@ type disagreement struct {
 }
 
 type parityReport struct {
-	Schemas, SkippedLoad           int
+	Schemas, SkippedLoad, Panicked int
 	Kinds                          map[string]*verdictTally
 	QriValidate, KinValidate       time.Duration
 	QriValidations, KinValidations int
@@ -99,6 +99,16 @@ func runParity(modelsDir, outPath string) error {
 	}
 
 	err := walkComponents(modelsDir, func(rel string, cf componentFile) {
+		var commit []func()
+		defer func() {
+			if r := recover(); r != nil {
+				rep.Panicked++
+				return
+			}
+			for _, f := range commit {
+				f()
+			}
+		}()
 		schemaBytes := []byte(cf.Component.Schema)
 
 		qs := &qri.Schema{}
@@ -111,7 +121,7 @@ func runParity(modelsDir, outPath string) error {
 		if json.Unmarshal(schemaBytes, &doc) != nil {
 			return
 		}
-		rep.Schemas++
+		commit = append(commit, func() { rep.Schemas++ })
 
 		validate := func(v interface{}) (qriErr, kinErr error) {
 			b, _ := json.Marshal(v)
@@ -120,8 +130,8 @@ func runParity(modelsDir, outPath string) error {
 
 			start := time.Now()
 			errs, err := qs.ValidateBytes(context.Background(), b)
-			rep.QriValidate += time.Since(start)
-			rep.QriValidations++
+			qd := time.Since(start)
+			commit = append(commit, func() { rep.QriValidate += qd; rep.QriValidations++ })
 			if err != nil {
 				qriErr = err
 			} else if len(errs) > 0 {
@@ -130,19 +140,19 @@ func runParity(modelsDir, outPath string) error {
 
 			start = time.Now()
 			kinErr = ks.VisitJSON(generic, kinOptions...)
-			rep.KinValidate += time.Since(start)
-			rep.KinValidations++
+			kd := time.Since(start)
+			commit = append(commit, func() { rep.KinValidate += kd; rep.KinValidations++ })
 			return
 		}
 
 		minimal := gen(doc, nil, 0, &genCtx{})
 		q, k := validate(minimal)
-		record("generated valid (required fields only)", rel, nil, minimal, q, k)
+		commit = append(commit, func() { record("generated valid (required fields only)", rel, nil, minimal, q, k) })
 
 		var targets []target
 		full := gen(doc, nil, 0, &genCtx{full: true, maxDepth: 3, targets: &targets})
 		qf, kf := validate(full)
-		record("generated valid (all properties, depth ≤ 3)", rel, nil, full, qf, kf)
+		commit = append(commit, func() { record("generated valid (all properties, depth ≤ 3)", rel, nil, full, qf, kf) })
 		// Mutations only make sense on an instance both validators accept.
 		if qf != nil || kf != nil {
 			return
@@ -167,7 +177,7 @@ func runParity(modelsDir, outPath string) error {
 				continue
 			}
 			q, k := validate(inst)
-			record(m.kind, rel, m.path, m.value, q, k)
+			commit = append(commit, func() { record(m.kind, rel, m.path, m.value, q, k) })
 		}
 	})
 	if err != nil {

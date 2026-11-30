@@ -21,7 +21,6 @@ type target struct {
 	path     []interface{} // string keys / int indexes from the root
 	schema   map[string]interface{}
 	required bool // the last key is listed in the parent's required
-	parent   map[string]interface{}
 }
 
 // merge flattens allOf (Kubernetes wraps every $ref'd type as allOf:[{...}])
@@ -112,9 +111,7 @@ var formatSamples = map[string]string{
 	"duration": "1s", "cidr": "10.0.0.0/8", "int-or-string": "1", "quantity": "1",
 }
 
-// gen builds a value that should satisfy s. It returns ok=false when it can't
-// be confident (for example an unsatisfiable-looking pattern), so callers can
-// count those separately.
+// gen builds a value that should satisfy s.
 func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} {
 	s := asMap(raw)
 	if s == nil {
@@ -171,7 +168,7 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 			p := append(append([]interface{}{}, path...), n)
 			obj[n] = gen(props[n], p, depth+1, c)
 			if c.targets != nil {
-				*c.targets = append(*c.targets, target{path: p, schema: merge(asMap(props[n])), required: req[n], parent: s})
+				*c.targets = append(*c.targets, target{path: p, schema: merge(asMap(props[n])), required: req[n]})
 			}
 		}
 		// required properties that have no schema of their own
