@@ -1285,10 +1285,8 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 		if err := s.ctrlHelper.ResyncMeshsync(context.Background()); err == nil {
 			t.Fatal("expected ResyncMeshsync to fail when disconnected")
 		}
-		for _, ev := range s.provider.snapshot() {
-			if ev.Severity == events.Error || strings.Contains(ev.Description, "embedded MeshSync restarted") {
-				t.Fatalf("unexpected event for disconnected reapply: severity=%s description=%q", ev.Severity, ev.Description)
-			}
+		if persisted := s.provider.snapshot(); len(persisted) != 0 {
+			t.Fatalf("expected no events for disconnected reapply, got %+v", persisted)
 		}
 	})
 
@@ -1307,13 +1305,8 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 		if err := s.ctrlHelper.ResyncMeshsync(context.Background()); err == nil {
 			t.Fatal("expected ResyncMeshsync to fail when disconnected")
 		}
-		for _, ev := range s.provider.snapshot() {
-			if strings.Contains(ev.Description, "embedded MeshSync restarted") {
-				t.Fatalf("unexpected restart event for disconnected connection: %q", ev.Description)
-			}
-			if strings.Contains(ev.Description, "MeshSync deployment mode changed and reconciled") {
-				t.Fatalf("unexpected mode-change success event for disconnected connection: %q", ev.Description)
-			}
+		if persisted := s.provider.snapshot(); len(persisted) != 0 {
+			t.Fatalf("expected no events for disconnected mode-change update, got %+v", persisted)
 		}
 	})
 
