@@ -14,7 +14,7 @@ Manage Meshery connections
 
 ## Synopsis
 
-View and manage your Meshery connection.
+View and manage your Meshery connections.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -74,7 +74,7 @@ mesheryctl connection create --type minikube
 </div>
 </pre> 
 
-List all the connection
+List all the connections
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -88,6 +88,16 @@ mesheryctl connection list
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl connection list --count
+
+</div>
+</div>
+</pre> 
+
+View details of a specific connection
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl connection view [connection-name|connection-id]
 
 </div>
 </div>
@@ -117,7 +127,7 @@ mesheryctl connection delete [connection_id]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -125,4 +135,4 @@ mesheryctl connection delete [connection_id]
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.
