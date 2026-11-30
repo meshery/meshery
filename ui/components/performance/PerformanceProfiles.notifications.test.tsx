@@ -98,6 +98,7 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
       </button>
     ),
     CustomColumnVisibilityControl: () => null,
+    DataTableToolbar: ({ viewSwitch }: any) => <div>{viewSwitch}</div>,
     SearchBar: () => null,
     useHasPermission: () => true,
   };
