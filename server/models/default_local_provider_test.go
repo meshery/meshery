@@ -471,11 +471,79 @@ func TestDefaultLocalProviderSaveK8sContext_DuplicateReturnsErrContextAlreadyPer
 		t.Fatalf("expected second connection ID %s to match existing connection ID %s", secondConn.ID, firstConn.ID)
 	}
 
+	if secondConn.Status == "" {
+		t.Fatal("expected second connection to have non-empty status (DISCOVERED)")
+	}
+
 	savedCtx, err := provider.MesheryK8sContextPersister.GetMesheryK8sContext(k8sCtx.ID)
 	if err != nil {
 		t.Fatalf("expected context to be persisted: %v", err)
 	}
 	if savedCtx.ConnectionID != firstConn.ID.String() {
 		t.Fatalf("expected context ConnectionID to be %s, got %s", firstConn.ID.String(), savedCtx.ConnectionID)
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContext_UpdatesUnlinkedContextConnectionID(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+
+	if err := db.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate k8s context tables: %v", err)
+	}
+
+	dbHandler := &database.Handler{DB: db}
+	provider := &DefaultLocalProvider{
+		GenericPersister:           dbHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: dbHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: dbHandler},
+	}
+
+	// Insert an existing context row with empty ConnectionID
+	unlinkedCtx := K8sContext{
+		ID:      "ctx-unlinked-test",
+		Name:    "cluster-unlinked",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+	if _, err := provider.MesheryK8sContextPersister.SaveMesheryK8sContext(unlinkedCtx); err != nil {
+		t.Fatalf("failed to pre-populate unlinked context: %v", err)
+	}
+
+	// Now save the context through SaveK8sContext with an existing connection
+	connID := uuid.Must(uuid.NewV4())
+	existingConn := &connections.Connection{
+		ID:     connID,
+		Name:   "cluster-unlinked",
+		Kind:   "kubernetes",
+		Status: connections.DISCOVERED,
+	}
+	if _, err := provider.ConnectionPersister.SaveConnection(existingConn); err != nil {
+		t.Fatalf("failed to save connection: %v", err)
+	}
+
+	unlinkedCtx.ConnectionID = connID.String()
+	resConn, err := provider.SaveK8sContext("", unlinkedCtx, nil)
+	if !errors.Is(err, ErrContextAlreadyPersisted) {
+		t.Fatalf("expected ErrContextAlreadyPersisted, got %v", err)
+	}
+	if resConn.ID != connID {
+		t.Fatalf("expected returned connection ID %s, got %s", connID, resConn.ID)
+	}
+
+	persisted, err := provider.MesheryK8sContextPersister.GetMesheryK8sContext(unlinkedCtx.ID)
+	if err != nil {
+		t.Fatalf("failed to get persisted context: %v", err)
+	}
+	if persisted.ConnectionID != connID.String() {
+		t.Fatalf("expected ConnectionID to be updated to %s, got %s", connID.String(), persisted.ConnectionID)
 	}
 }

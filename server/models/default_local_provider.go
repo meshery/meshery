@@ -533,6 +533,12 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		conn, status, _ := l.GetConnectionByID("", connID)
 		if status >= http.StatusOK && status < http.StatusMultipleChoices && conn != nil && conn.Kind == "kubernetes" {
 			k8sContext.ConnectionID = connID.String()
+			if conn.Status == "" {
+				conn.Status = connections.DISCOVERED
+				if l.ConnectionPersister != nil {
+					_, _ = l.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.DISCOVERED)
+				}
+			}
 			if l.MesheryK8sContextPersister != nil {
 				_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
 			}

@@ -105,6 +105,9 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 
 		// Check if there is already an entry for this context
 		if err := tx.First(&mesheryK8sContext, "id = ?", mkc.ID).Error; err == nil {
+			if mkc.ConnectionID != "" && mesheryK8sContext.ConnectionID != mkc.ConnectionID {
+				_ = tx.Model(&mesheryK8sContext).Update("connection_id", mkc.ConnectionID).Error
+			}
 			return ErrContextAlreadyPersisted
 		}
 
