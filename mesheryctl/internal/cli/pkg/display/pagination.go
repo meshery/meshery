@@ -20,8 +20,9 @@ var serverAndNetworkErrors = []string{
 }
 
 // HandlePaginationAsync fetches and processes paginated results from the Meshery API,
-// filling missing or empty page, pagesize, and search query values while preserving
-// non-empty values on displayData.UrlPath.
+// filling missing or empty page and pagesize values and using SearchTerm only when
+// search is missing or empty. Non-empty query values on displayData.UrlPath take
+// precedence; malformed URLs or query strings return a pagination error.
 func HandlePaginationAsync[T any](
 	displayData DisplayDataAsync,
 	pageHandlerFunc pageHandler[T],
