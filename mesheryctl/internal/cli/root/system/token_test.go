@@ -45,6 +45,44 @@ func TestCheckTokenNameRejectsBlankName(t *testing.T) {
 	}
 }
 
+func TestTokenCreateWhitespaceNameLeavesConfigUnchanged(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalCfgFile := utils.CfgFile
+	originalDefaultConfigPath := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.CfgFile = originalCfgFile
+		utils.DefaultConfigPath = originalDefaultConfigPath
+		viper.Reset()
+		BreakupFunc()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+
+	b := utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetOut(b)
+	SystemCmd.SetArgs([]string{"token", "create", "   "})
+	err := SystemCmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "token name is required")
+
+	after, readErr := os.ReadFile(configPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, original, string(after), "whitespace-only create must leave the meshconfig unchanged")
+}
+
 func TestTokenCreateCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
