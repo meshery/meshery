@@ -19,12 +19,18 @@ interface UpdateIsEventCheckedPayload {
   [key: string]: any;
 }
 
+const isValidEntityId = (id: unknown): id is string | number => {
+  return (
+    (typeof id === 'string' && id.trim() !== '') || (typeof id === 'number' && !Number.isNaN(id))
+  );
+};
+
 const isPushEventPayload = (obj: unknown): obj is PushEventPayload => {
-  return isPlainObject(obj) && Boolean((obj as Record<string, any>)?.id);
+  return isPlainObject(obj) && isValidEntityId((obj as Record<string, any>)?.id);
 };
 
 const isUpdateEventCheckedPayload = (obj: unknown): obj is UpdateIsEventCheckedPayload => {
-  return isPlainObject(obj) && Boolean((obj as Record<string, any>)?.id);
+  return isPlainObject(obj) && isValidEntityId((obj as Record<string, any>)?.id);
 };
 
 const initialState = {

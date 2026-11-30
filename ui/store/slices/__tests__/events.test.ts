@@ -545,5 +545,30 @@ describe('openNotificationCenter', () => {
       expect(eventsReducer(initial, updateIsEventChecked(undefined as never))).toBe(initial);
       expect(eventsReducer(initial, updateIsEventChecked({} as never))).toBe(initial);
     });
+
+    it('pushEvent and updateIsEventChecked accept numeric 0 ID and reject non-primitive/empty IDs', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      const pushed = eventsReducer(
+        initial,
+        pushEvent({ id: 0, severity: 'info', status: 'unread' } as never),
+      );
+      expect(pushed.entities[0]).toBeDefined();
+      expect(pushed.entities[0]?.id).toBe(0);
+
+      const checked = eventsReducer(pushed, updateIsEventChecked({ id: 0, value: true } as never));
+      expect(checked.entities[0]?.checked).toBe(true);
+
+      // Rejects empty string, whitespace-only, object, or NaN IDs
+      expect(eventsReducer(initial, pushEvent({ id: '' } as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent({ id: '   ' } as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent({ id: NaN } as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent({ id: { toString: null } } as never))).toBe(initial);
+      expect(
+        eventsReducer(
+          pushed,
+          updateIsEventChecked({ id: { toString: null }, value: true } as never),
+        ),
+      ).toBe(pushed);
+    });
   });
 });
