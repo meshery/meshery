@@ -22,7 +22,7 @@ var (
 	ErrPurgeReadModelsDirCode    = "mesheryctl-1250"
 	ErrPurgeRemoveCode           = "mesheryctl-1251"
 	ErrPurgeUnsafePathCode       = "mesheryctl-1252"
-	ErrPrerequisiteFailedCode    = "mesheryctl-1268"
+	ErrPrerequisiteFailedCode    = "mesheryctl-1277"
 )
 
 func ErrUpdateRegistry(err error, path string) error {
