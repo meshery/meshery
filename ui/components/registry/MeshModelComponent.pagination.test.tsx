@@ -266,6 +266,68 @@ describe('MeshModelComponent components infinite scroll', () => {
     expect(mockGetComponentsData).toHaveBeenCalledTimes(1);
   });
 
+  // The real scroll observer is created in a setTimeout and can fire with a
+  // callback captured on an earlier render. Such a stale call must not advance
+  // past a page that has not arrived yet, or it cancels the in-flight fetch and
+  // the list never grows.
+  it('does not skip ahead or cancel the in-flight page when a stale scroll callback fires', async () => {
+    const pageOne = createControllableQueryPromise<any>();
+    mockGetComponentsData.mockReset();
+    mockGetComponentsData
+      .mockResolvedValueOnce({ data: { components: [component('c-1')] } })
+      .mockReturnValueOnce(pageOne.promise)
+      .mockResolvedValue({ data: { components: [component('c-extra')] } });
+    const { getByTestId } = render(<MeshModelComponent />);
+
+    await waitFor(() =>
+      expect(getByTestId('meshery-tree-view')).toHaveAttribute('data-count', '1'),
+    );
+    const staleCallback = loadNextComponentsPage;
+
+    act(() => {
+      staleCallback();
+    });
+    await waitFor(() => expect(mockGetComponentsData).toHaveBeenCalledTimes(2));
+    expect(mockGetComponentsData.mock.calls[1][0].params).toMatchObject({ page: 1 });
+
+    // The observer fires again with the callback from before page 1 was requested.
+    act(() => {
+      staleCallback();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockGetComponentsData).toHaveBeenCalledTimes(2);
+    expect(pageOne.promise.abort).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pageOne.resolve({ data: { components: [component('c-26')] } });
+    });
+    await waitFor(() =>
+      expect(getByTestId('meshery-tree-view')).toHaveAttribute('data-count', '2'),
+    );
+  });
+
+  it('does not repeat the search request when a stale scroll callback fires during a search', async () => {
+    mockGetComponentsData.mockResolvedValue({ data: { components: [component('c-x')] } });
+    const { rerender } = render(<MeshModelComponent />);
+    await waitFor(() => expect(mockGetComponentsData).toHaveBeenCalledTimes(1));
+    // Captured before the search started, so its closure has no search text.
+    const staleCallback = loadNextComponentsPage;
+
+    rerender(<MeshModelComponent externalSearchText="istio-ingress" />);
+    await waitFor(() =>
+      expect(mockGetComponentsData.mock.lastCall?.[0].params).toMatchObject({
+        search: 'istio-ingress',
+      }),
+    );
+    const callsAfterSearch = mockGetComponentsData.mock.calls.length;
+
+    act(() => {
+      staleCallback();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockGetComponentsData).toHaveBeenCalledTimes(callsAfterSearch);
+  });
+
   it('starts again from the first components page after a search is cleared', async () => {
     mockGetComponentsData.mockResolvedValue({ data: { components: [component('c-x')] } });
     const { rerender } = render(<MeshModelComponent />);

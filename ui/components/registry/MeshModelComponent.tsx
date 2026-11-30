@@ -190,19 +190,31 @@ const MeshModelComponent_ = ({
     setRegistrantsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
   }, [canViewRegistry, registrantsRes, hasMoreRegistrants]);
 
+  // The scroll observer is created asynchronously and can call a callback from
+  // an earlier render, so the guard reads the latest rendered state instead of
+  // the closure. Otherwise a stale call bumps the page while a fetch is in
+  // flight, which cancels that fetch (so no page is ever appended) or repeats
+  // an active search request.
+  const componentsPagingRef = useRef(null);
+  componentsPagingRef.current = {
+    canViewRegistry,
+    searchText,
+    isBusy: componentsRes.isLoading || componentsRes.isFetching,
+    hasMore: hasMoreComponents,
+    loadedPage: componentsData?.page || 0,
+  };
   const loadNextComponentsPage = useCallback(() => {
+    const latest = componentsPagingRef.current;
+    const loadedPage = latest.loadedPage;
     // A search fetches every match in one request (page 0, pagesize 'all'),
     // so there is no next page to load; bumping the page would only repeat it.
-    if (
-      !canViewRegistry ||
-      searchText ||
-      componentsRes.isLoading ||
-      componentsRes.isFetching ||
-      !hasMoreComponents
-    ) {
+    if (!latest.canViewRegistry || latest.searchText || latest.isBusy || !latest.hasMore) {
       return;
     }
-    setComponentsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
+    // Only advance once the page last requested has actually been received.
+    setComponentsFilters((prev) =>
+      prev.page === loadedPage ? { ...prev, page: prev.page + 1 } : prev,
+    );
   }, [canViewRegistry, searchText, componentsRes, hasMoreComponents]);
 
   const loadNextRelationshipsPage = useCallback(() => {
