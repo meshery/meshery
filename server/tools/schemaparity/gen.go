@@ -354,6 +354,10 @@ func isContainer(v interface{}) bool {
 	return false
 }
 
+// maxMultipleSteps bounds the search for a whole-number multiple of a
+// fractional multipleOf in an integer range.
+const maxMultipleSteps = 1000
+
 // maxGeneratedLength caps the strings built for minLength / maxLength, so a
 // schema with a huge limit cannot make the harness allocate that much memory.
 const maxGeneratedLength = 1 << 16
@@ -414,6 +418,19 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 		up := math.Ceil(start/m) * m
 		if inRange(up) && (!integer || up == math.Trunc(up)) {
 			return up
+		}
+		if integer {
+			// A fractional multipleOf (1.5, say) has only some whole-number
+			// multiples (3, 6, …), so walk the multiples in range for one.
+			for k, i := math.Ceil(start/m), 0; i < maxMultipleSteps; k, i = k+1, i+1 {
+				v := k * m
+				if hasHi && v > hi {
+					break
+				}
+				if r := math.Round(v); math.Abs(v-r) < 1e-9 && inRange(r) {
+					return r
+				}
+			}
 		}
 		if hasHi {
 			down := math.Floor(hi/m) * m

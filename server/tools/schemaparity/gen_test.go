@@ -137,6 +137,8 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 		{"numeric exclusiveMaximum of one for a number", `{"type": "number", "exclusiveMaximum": 1}`, 0},
 		{"fractional range for a number", `{"type": "number", "minimum": 0.25, "maximum": 0.5}`, 0.375},
 		{"numeric exclusiveMinimum for a number", `{"type": "number", "exclusiveMinimum": 2.5}`, 3},
+		{"integer with a fractional multipleOf", `{"type": "integer", "minimum": 1, "maximum": 8, "multipleOf": 1.5}`, 3},
+		{"integer with a fractional multipleOf and no bounds", `{"type": "integer", "multipleOf": 2.5}`, 5},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
