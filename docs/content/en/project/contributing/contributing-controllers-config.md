@@ -568,6 +568,14 @@ Writes are asynchronous with respect to the cluster: the override persists even
 if the apply fails, and the failure surfaces as an event rather than an HTTP
 error, because the configuration re-applies on the next connect.
 
+Live application and deployment-mode reconciliation
+(`applyControllersConfigToConnection`, `reconcileMeshsyncDeploymentMode`, and
+`handleMeshSyncDeploymentModeChange`) serialize against Kubernetes disconnect
+through `MachineCtx.WithConnectedK8sContext` (and re-check `IsDisconnected`
+before cluster apply in operator mode). A disconnected or disconnecting
+connection skips handler attachment, MeshSync restart, and apply-event
+emission, leaving the persisted configuration to apply on the next connect.
+
 ## Known gaps
 
 Tracked here so they are not rediscovered. Each is a defect, not a design.
@@ -680,7 +688,12 @@ Unit coverage that exists today:
   restart-only-on-watch-list-change, and the `Skipped[]` reporting.
 - `server/handlers/controllers_config_handlers_test.go` - the four endpoints:
   validation rejection, the layered response shape, clearing an override, and
-  that an unreadable override is skipped rather than reconciled.
+  that an unreadable override is skipped rather than reconciled; plus tracked
+  handler lifecycle coverage verifying that disconnected or disconnecting
+  connections skip embedded MeshSync restarts, operator apply,
+  `reapplyControllersConfigToTrackedConnections`, mode reconciliation, and
+  apply events, serialize with `DisconnectAction`, and use context snapshots
+  under concurrent refreshes.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure
