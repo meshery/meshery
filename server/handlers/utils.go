@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -110,6 +111,15 @@ const (
 	defaultPageSize = 25
 	queryParamTrue  = "true"
 )
+
+// getPageSizeParam reads the canonical camelCase pageSize query parameter,
+// falling back to legacy lowercase pagesize for backwards compatibility.
+func getPageSizeParam(q url.Values) string {
+	if pageSize := q.Get("pageSize"); pageSize != "" {
+		return pageSize
+	}
+	return q.Get("pagesize")
+}
 
 func getPaginationParams(req *http.Request) (page, offset, limit int, search, order, sortOnCol, status string) {
 
