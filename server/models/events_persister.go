@@ -277,27 +277,33 @@ func PersistAndPublishSystemEvent(persister SystemEventPersister, broadcaster *B
 	return nil
 }
 
-// correlatedEventsMu serializes correlated creates within this process when
-// backed by SQLite. The local provider's persister and the system event sink
-// are separate EventsPersister values over one SQLite database, and SQLite
-// fails one of two transactions that both read and then write ("database is
-// locked") instead of waiting. Other dialectors (e.g. PostgreSQL) handle
-// concurrent row/index conflicts in the database, and the partial unique index
-// still guards the invariant against any writer.
+// correlatedEventsMu serializes correlated writes for dialectors without
+// PostgreSQL advisory locks. SQLite fails one of two transactions that both
+// read and then write ("database is locked") instead of waiting.
 var correlatedEventsMu sync.Mutex
 
 // persistCorrelatedEvent applies the createEvent correlation steps to an event
 // for which correlatesEvent holds, in one transaction, and returns the event as
 // stored.
 func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedEvent, error) {
-	isSQLite := e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "sqlite"
-	if isSQLite {
+	isPostgres := e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "postgres"
+	if !isPostgres {
 		correlatedEventsMu.Lock()
 		defer correlatedEventsMu.Unlock()
 	}
 
 	var persisted PersistedEvent
 	err := e.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec(
+				"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
+				event.Owner.String(),
+				*event.CorrelationKey,
+			).Error; err != nil {
+				return err
+			}
+		}
+
 		// An event already recorded, sent again, is a retry of that event,
 		// not another occurrence or the resolution of the condition. The ID is
 		// looked up among every stored event, not only the condition's open

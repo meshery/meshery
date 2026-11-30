@@ -71,8 +71,14 @@ func newPostgresCorrelationTestPersister(t *testing.T) (*EventsPersister, string
 	})
 
 	handler := &database.Handler{DB: db}
-	if err := AutoMigrateSystemTables(handler); err != nil {
-		t.Fatalf("migrate PostgreSQL test database: %v", err)
+	if err := db.AutoMigrate(&events.Event{}, &EventIdempotencyBinding{}); err != nil {
+		t.Fatalf("migrate PostgreSQL event tables: %v", err)
+	}
+	if err := migrateEventCorrelationIndex(handler); err != nil {
+		t.Fatalf("migrate PostgreSQL event correlation index: %v", err)
+	}
+	if err := migrateEventQueryIndexes(handler); err != nil {
+		t.Fatalf("migrate PostgreSQL event query indexes: %v", err)
 	}
 	return &EventsPersister{DB: handler}, applicationName
 }
@@ -133,28 +139,6 @@ func mustPersist(t *testing.T, p *EventsPersister, event *events.Event) Persiste
 type postgresPersistResult struct {
 	persisted PersistedEvent
 	err       error
-}
-
-func TestOpenCorrelatedEventQueryUsesPostgresRowLock(t *testing.T) {
-	db, err := gorm.Open(postgres.New(postgres.Config{
-		DSN:                  "host=localhost dbname=meshery sslmode=disable",
-		PreferSimpleProtocol: true,
-	}), &gorm.Config{
-		DryRun:               true,
-		DisableAutomaticPing: true,
-	})
-	if err != nil {
-		t.Fatalf("open dry-run PostgreSQL dialector: %v", err)
-	}
-
-	var open events.Event
-	result := openCorrelatedEventQuery(db, mustUUID(t), "test/correlation").Find(&open)
-	if result.Error != nil {
-		t.Fatalf("generate PostgreSQL open-event query: %v", result.Error)
-	}
-	if !strings.Contains(strings.ToUpper(result.Statement.SQL.String()), "FOR UPDATE") {
-		t.Fatalf("production open-event query has no row lock:\n%s", result.Statement.SQL.String())
-	}
 }
 
 func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
