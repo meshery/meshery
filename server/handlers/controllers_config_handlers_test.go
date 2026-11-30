@@ -22,6 +22,7 @@ import (
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"gorm.io/driver/sqlite"
@@ -824,6 +825,10 @@ func newTrackedControllersConfigTestSetup(t *testing.T, mode connections.Meshsyn
 		nil,
 		&systemID,
 	)
+	ctrlHelper.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		<-ctx.Done()
+		return nil
+	})
 	ctrlHelper.SetMeshsyncDeploymentMode(mode)
 	t.Cleanup(func() {
 		ctrlHelper.RemoveMeshSyncDataHandler(context.Background(), k8sCtx.ID)
