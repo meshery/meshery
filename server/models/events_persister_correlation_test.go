@@ -220,6 +220,56 @@ func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
 	}
 }
 
+func TestPersistCorrelatedEventPostgresLocksAreScopedToOwnerAndKey(t *testing.T) {
+	p, _ := newPostgresCorrelationTestPersister(t)
+	owner := mustUUID(t)
+	otherOwner := mustUUID(t)
+	key := "meshery-server/postgres/locked-key"
+
+	tx := p.DB.Begin()
+	if tx.Error != nil {
+		t.Fatalf("begin advisory-lock transaction: %v", tx.Error)
+	}
+	defer tx.Rollback()
+	if err := tx.Exec(
+		"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
+		owner.String(),
+		key,
+	).Error; err != nil {
+		t.Fatalf("lock owner/key pair: %v", err)
+	}
+
+	for _, test := range []struct {
+		name  string
+		owner core.Uuid
+		key   string
+	}{
+		{name: "different key", owner: owner, key: key + "/other"},
+		{name: "different owner", owner: otherOwner, key: key},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			done := make(chan postgresPersistResult, 1)
+			go func() {
+				event := conditionEvent(test.owner, test.key, "independent condition").Build()
+				persisted, err := p.PersistEvent(*event, "")
+				done <- postgresPersistResult{persisted: persisted, err: err}
+			}()
+
+			select {
+			case got := <-done:
+				if got.err != nil {
+					t.Fatalf("persist independent event: %v", got.err)
+				}
+				if got.persisted.Disposition != EventCreated {
+					t.Fatalf("disposition = %s, want created", got.persisted.Disposition)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("event for a different owner/key pair blocked on the held advisory lock")
+			}
+		})
+	}
+}
+
 func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
