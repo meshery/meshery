@@ -18,7 +18,13 @@ const isSetAdapterPayload = (obj: unknown): obj is SetAdapterPayload => {
   return isPlainObject(obj) && typeof (obj as Record<string, any>).selectedAdapter === 'string';
 };
 
-const initialState = {
+interface AdapterState {
+  meshAdapters: Record<string, any>[];
+  meshAdaptersts: number;
+  selectedAdapter: string;
+}
+
+const initialState: AdapterState = {
   meshAdapters: [],
   meshAdaptersts: Date.now(),
   selectedAdapter: '',
