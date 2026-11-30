@@ -106,7 +106,7 @@ func newPostgresCorrelationTestPersister(t *testing.T) (*EventsPersister, string
 		}
 	})
 
-	handler := &database.Handler{DB: db}
+		handler := &database.Handler{DB: db}
 	if err := db.AutoMigrate(&events.Event{}, &EventIdempotencyBinding{}); err != nil {
 		t.Fatalf("migrate PostgreSQL event tables in disposable schema %q: %v", schemaName, err)
 	}

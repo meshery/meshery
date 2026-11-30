@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -918,6 +920,48 @@ func (e *errResponseWriter) Write([]byte) (int, error) {
 
 func (e *errResponseWriter) WriteHeader(int) {}
 
+type testMeshEventService struct {
+	meshes.UnimplementedMeshServiceServer
+	eventSent    chan struct{}
+	streamClosed chan struct{}
+}
+
+func (s *testMeshEventService) MeshName(context.Context, *meshes.MeshNameRequest) (*meshes.MeshNameResponse, error) {
+	return &meshes.MeshNameResponse{}, nil
+}
+
+func (s *testMeshEventService) StreamEvents(_ *meshes.EventsRequest, stream grpc.ServerStreamingServer[meshes.EventsResponse]) error {
+	if err := stream.Send(&meshes.EventsResponse{Summary: "adapter stream event"}); err != nil {
+		close(s.streamClosed)
+		return err
+	}
+	close(s.eventSent)
+	<-stream.Context().Done()
+	close(s.streamClosed)
+	return stream.Context().Err()
+}
+
+type failingSSEResponseWriter struct {
+	http.ResponseWriter
+	writeFailed chan struct{}
+	writeOnce   sync.Once
+}
+
+func (w *failingSSEResponseWriter) Write([]byte) (int, error) {
+	if w.writeFailed != nil {
+		w.writeOnce.Do(func() { close(w.writeFailed) })
+	}
+	return 0, fmt.Errorf("broken pipe")
+}
+
+func (w *failingSSEResponseWriter) Flush() {
+	w.ResponseWriter.(http.Flusher).Flush()
+}
+
+func (w *failingSSEResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // TestWriteEventStream_WriteErrorCancelsStream verifies that a write failure in
 // writeEventStream cancels the shared stream context so producer goroutines
 // stop without waiting for the outer request context to cancel.
@@ -956,4 +1000,109 @@ func TestWriteEventStream_WriteErrorCancelsStream(t *testing.T) {
 
 	waitForSignal(t, writerDone, "writeEventStream exit on write error")
 	waitForSignal(t, listenerDone, "listenForCoreEvents exit after stream cancellation")
+}
+
+func TestEventStreamHandler_WriteErrorStopsAdapterProducer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for local adapter: %v", err)
+	}
+	grpcServer := grpc.NewServer()
+	adapter := &testMeshEventService{
+		eventSent:    make(chan struct{}),
+		streamClosed: make(chan struct{}),
+	}
+	meshes.RegisterMeshServiceServer(grpcServer, adapter)
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		_ = grpcServer.Serve(listener)
+	}()
+	defer func() {
+		grpcServer.Stop()
+		<-serveDone
+	}()
+
+	log := newTestLogger(t)
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	pref := &models.Preference{MeshAdapters: []*models.Adapter{{Location: listener.Addr().String()}}}
+	h := &Handler{
+		config:       &models.HandlerConfig{},
+		log:          log,
+		SystemID:     &systemID,
+		EventsBuffer: _events.NewEventStreamer(),
+	}
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.EventStreamHandler(&failingSSEResponseWriter{ResponseWriter: w}, r, pref, user, nil)
+	}))
+	defer httpServer.Close()
+
+	client := &http.Client{Timeout: 5 * testTimeout}
+	response, err := client.Get(httpServer.URL)
+	if err != nil {
+		t.Fatalf("request local event stream: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("event stream status = %d, want %d", response.StatusCode, http.StatusOK)
+	}
+
+	waitForSignal(t, adapter.eventSent, "local adapter event through event stream handler")
+	waitForSignal(t, adapter.streamClosed, "adapter stream cancellation after HTTP writer failure")
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		t.Fatalf("read completed event stream response: %v", err)
+	}
+}
+
+func TestEventStreamHandler_WriteErrorStopsCoreProducer(t *testing.T) {
+	log := newTestLogger(t)
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	h := &Handler{
+		config:       &models.HandlerConfig{},
+		log:          log,
+		SystemID:     &systemID,
+		EventsBuffer: _events.NewEventStreamer(),
+	}
+	writeFailed := make(chan struct{})
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.EventStreamHandler(&failingSSEResponseWriter{
+			ResponseWriter: w,
+			writeFailed:    writeFailed,
+		}, r, &models.Preference{}, user, nil)
+	}))
+	defer httpServer.Close()
+
+	client := &http.Client{Timeout: 5 * testTimeout}
+	response, err := client.Get(httpServer.URL)
+	if err != nil {
+		t.Fatalf("request local event stream: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("event stream status = %d, want %d", response.StatusCode, http.StatusOK)
+	}
+
+	publishDone := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-writeFailed:
+				return
+			case <-publishDone:
+				return
+			case <-ticker.C:
+				h.EventsBuffer.Publish(&meshes.EventsResponse{Summary: "core stream event"})
+			}
+		}
+	}()
+	defer close(publishDone)
+
+	waitForSignal(t, writeFailed, "core event causes HTTP writer failure")
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		t.Fatalf("read completed event stream response: %v", err)
+	}
 }
