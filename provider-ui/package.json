@@ -5,8 +5,8 @@
   "main": "index.js",
   "scripts": {
     "dev": "node init && node ui_dev_server.js",
-    "build": "node init && npm run clean && next build",
-    "start": "node init && NODE_ENV=production node server.js",
+    "build": "npm run clean && next build",
+    "start": "NODE_ENV=production node server.js",
     "lint": "eslint . --cache",
     "lint:fix": "eslint . --cache --fix",
     "clean": "rm -rf .next,out"
