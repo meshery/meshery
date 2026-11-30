@@ -132,6 +132,9 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 		{"boolean exclusiveMaximum", `{"type": "integer", "minimum": 0, "maximum": 1, "exclusiveMaximum": true}`, 0},
 		{"numeric exclusiveMaximum", `{"type": "integer", "exclusiveMaximum": 0}`, -1},
 		{"maximum below the default start", `{"type": "integer", "maximum": -3}`, -3},
+		{"numeric exclusiveMaximum of one", `{"type": "integer", "exclusiveMaximum": 1}`, 0},
+		{"boolean exclusiveMaximum of one without minimum", `{"type": "integer", "maximum": 1, "exclusiveMaximum": true}`, 0},
+		{"numeric exclusiveMaximum of one for a number", `{"type": "number", "exclusiveMaximum": 1}`, 0},
 		{"fractional range for a number", `{"type": "number", "minimum": 0.25, "maximum": 0.5}`, 0.375},
 		{"numeric exclusiveMinimum for a number", `{"type": "number", "exclusiveMinimum": 2.5}`, 3},
 	}

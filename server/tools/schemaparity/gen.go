@@ -400,7 +400,7 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 		if loEx && start == lo {
 			start++
 		}
-	case hasHi && hi < 1:
+	case hasHi && !inRange(1):
 		start = math.Floor(hi)
 		if hiEx && start == hi {
 			start--
