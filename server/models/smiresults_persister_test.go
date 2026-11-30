@@ -114,7 +114,7 @@ func TestSMIResultsPersister_CRUD_And_NotFound(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, ErrResultNotFoundCode, mkerrors.GetCode(err))
 
-	// 4. WriteResult on existing record (update)
+	// 4. WriteResult on existing record (atomic upsert update)
 	smiRes.PassingPercentage = "95%"
 	smiRes.Status = "partial"
 	updatedData, err := json.Marshal(smiRes)
@@ -131,7 +131,21 @@ func TestSMIResultsPersister_CRUD_And_NotFound(t *testing.T) {
 	assert.Equal(t, "95%", fetchedUpdated.PassingPercentage)
 	assert.Equal(t, "partial", fetchedUpdated.Status)
 
-	// 5. GetResults (pagination, 0-indexed page)
+	// 5. Add second record with older date to pin down date desc ordering
+	idOlder := core.Uuid(uuid.Must(uuid.NewV4()))
+	smiResOlder := SmiResult{
+		ID:          idOlder,
+		Date:        "2026-10-15",
+		MeshName:    "Linkerd",
+		MeshVersion: "2.14.0",
+		Status:      "pass",
+	}
+	dataOlder, err := json.Marshal(smiResOlder)
+	require.NoError(t, err)
+	err = p.WriteResult(idOlder, dataOlder)
+	require.NoError(t, err)
+
+	// GetResults (pagination, 0-indexed page)
 	listBytes, err := p.GetResults(0, 10)
 	require.NoError(t, err)
 	require.NotNil(t, listBytes)
@@ -139,15 +153,28 @@ func TestSMIResultsPersister_CRUD_And_NotFound(t *testing.T) {
 	var page SmiResultPage
 	err = json.Unmarshal(listBytes, &page)
 	require.NoError(t, err)
-	assert.Equal(t, 1, page.TotalCount)
-	assert.Len(t, page.Results, 1)
+	assert.Equal(t, 2, page.TotalCount)
+	require.Len(t, page.Results, 2)
+	// Assert newer date comes first (date desc ordering)
+	assert.Equal(t, "2026-11-30", page.Results[0].Date)
+	assert.Equal(t, "2026-10-15", page.Results[1].Date)
 
-	// 6. DeleteResult
+	// 6. DeleteResult on existing record
 	err = p.DeleteResult(id)
 	require.NoError(t, err)
 
 	deletedBytes, err := p.GetResult(id)
 	assert.Nil(t, deletedBytes)
+	require.Error(t, err)
+	assert.Equal(t, ErrResultNotFoundCode, mkerrors.GetCode(err))
+
+	// 7. DeleteResult on non-existent record returns ErrResultNotFound
+	err = p.DeleteResult(nonExistentID)
+	require.Error(t, err)
+	assert.Equal(t, ErrResultNotFoundCode, mkerrors.GetCode(err))
+
+	// 8. UpdateResult on non-existent record returns ErrResultNotFound
+	err = p.UpdateResult(nonExistentID, SmiResultWithID{})
 	require.Error(t, err)
 	assert.Equal(t, ErrResultNotFoundCode, mkerrors.GetCode(err))
 }

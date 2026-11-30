@@ -7,6 +7,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/core"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SMIResultsPersister assists with persisting SMI results in store
@@ -59,7 +60,7 @@ func (s *SMIResultsPersister) GetResults(page, pageSize uint64) ([]byte, error) 
 	return bd, nil
 }
 
-// WriteResult persists the result
+// WriteResult persists the result atomically using upsert
 func (s *SMIResultsPersister) WriteResult(key core.Uuid, result []byte) error {
 	if s == nil || s.DB == nil {
 		return ErrDBConnection
@@ -77,16 +78,11 @@ func (s *SMIResultsPersister) WriteResult(key core.Uuid, result []byte) error {
 	r.ID = key
 	r.SmiResult.ID = key
 
-	var existing SmiResultWithID
-	err = s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).First(&existing).Error
-	if err == nil {
-		return s.UpdateResult(key, r)
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrDBRead(err)
-	}
-
-	if err := s.DB.Model(&SmiResultWithID{}).Create(&r).Error; err != nil {
+	err = s.DB.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		UpdateAll: true,
+	}).Create(&r).Error
+	if err != nil {
 		return ErrDBCreate(err)
 	}
 	return nil
@@ -97,8 +93,12 @@ func (s *SMIResultsPersister) DeleteResult(key core.Uuid) error {
 	if s == nil || s.DB == nil {
 		return ErrDBConnection
 	}
-	if err := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).Delete(&SmiResultWithID{}).Error; err != nil {
-		return ErrDBDelete(err, key.String())
+	res := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).Delete(&SmiResultWithID{})
+	if res.Error != nil {
+		return ErrDBDelete(res.Error, key.String())
+	}
+	if res.RowsAffected == 0 {
+		return ErrResultNotFound(gorm.ErrRecordNotFound)
 	}
 	return nil
 }
@@ -132,8 +132,12 @@ func (s *SMIResultsPersister) UpdateResult(key core.Uuid, res SmiResultWithID) e
 	if s == nil || s.DB == nil {
 		return ErrDBConnection
 	}
-	if err := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).UpdateColumns(res).Error; err != nil {
-		return ErrDBPut(err)
+	result := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).UpdateColumns(res)
+	if result.Error != nil {
+		return ErrDBPut(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(gorm.ErrRecordNotFound)
 	}
 	return nil
 }
