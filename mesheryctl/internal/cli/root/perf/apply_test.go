@@ -154,25 +154,47 @@
 package perf
 
 import (
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
+	"github.com/spf13/viper"
 )
 
-func clearPerfFlags() {
-	profileName = ""
-	testURL = ""
-	testName = ""
-	testMesh = ""
-	qps = ""
-	concurrentRequests = ""
-	testDuration = ""
-	loadGenerator = ""
-	loadTestBody = ""
-	filePath = ""
+func clearPerfFlags(t *testing.T) {
+	t.Helper()
+	globals := []*string{
+		&profileName,
+		&testURL,
+		&testName,
+		&testMesh,
+		&qps,
+		&concurrentRequests,
+		&testDuration,
+		&loadGenerator,
+		&loadTestBody,
+		&filePath,
+	}
+	saved := make([]string, len(globals))
+	for i, g := range globals {
+		saved[i] = *g
+		*g = ""
+	}
+	t.Cleanup(func() {
+		for i, g := range globals {
+			*g = saved[i]
+		}
+	})
 }
 
 // TestPerformanceTestParams_FallbackWith verifies that unset fields are populated from fallback,
@@ -223,16 +245,26 @@ func TestPerformanceTestParams_FallbackWith(t *testing.T) {
 	}
 }
 
-// TestPerformanceTestParams_Validate tests validation rules for URL, QPS, concurrency, and test body.
+// TestPerformanceTestParams_Validate tests validation rules for URL, duration, QPS, concurrency, and test body.
 func TestPerformanceTestParams_Validate(t *testing.T) {
 	// Valid params pass validation
 	valid := PerformanceTestParams{
 		URL:                "https://valid.example.com",
+		Duration:           "30s",
 		QPS:                "10",
 		ConcurrentRequests: "2",
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("expected valid params to pass validation, got: %v", err)
+	}
+
+	// Valid whole-second millisecond duration passes validation
+	validMillis := PerformanceTestParams{
+		URL:      "https://valid.example.com",
+		Duration: "2000ms",
+	}
+	if err := validMillis.Validate(); err != nil {
+		t.Fatalf("expected whole-second duration '2000ms' to pass validation, got: %v", err)
 	}
 
 	// Missing URL
@@ -247,6 +279,24 @@ func TestPerformanceTestParams_Validate(t *testing.T) {
 	err = invalidURL.Validate()
 	if err == nil || meshkiterrors.GetCode(err) != ErrNotValidURLCode {
 		t.Errorf("expected ErrNotValidURLCode, got %v", err)
+	}
+
+	// Invalid Duration (non-parseable string)
+	invalidDuration := PerformanceTestParams{
+		URL:      "https://valid.example.com",
+		Duration: "abc",
+	}
+	if err = invalidDuration.Validate(); err == nil {
+		t.Error("expected invalid duration 'abc' to fail validation, got nil")
+	}
+
+	// Invalid Duration (sub-second duration rejected by splitTestDuration)
+	subSecondDuration := PerformanceTestParams{
+		URL:      "https://valid.example.com",
+		Duration: "500ms",
+	}
+	if err = subSecondDuration.Validate(); err == nil {
+		t.Error("expected sub-second duration '500ms' to fail validation, got nil")
 	}
 
 	// Invalid QPS
@@ -418,8 +468,7 @@ func TestExtractProfileParams(t *testing.T) {
 
 // TestResolvePerformanceParams_Precedence verifies the strict precedence: Flags > File > Profile > Defaults.
 func TestResolvePerformanceParams_Precedence(t *testing.T) {
-	clearPerfFlags()
-	defer resetVariables()
+	clearPerfFlags(t)
 
 	tempDir := t.TempDir()
 	smpFile := filepath.Join(tempDir, "smp.yaml")
@@ -490,8 +539,7 @@ test:
 
 // TestResolvePerformanceParams_ProfileFallback verifies fallback to profile when no file is provided.
 func TestResolvePerformanceParams_ProfileFallback(t *testing.T) {
-	clearPerfFlags()
-	defer resetVariables()
+	clearPerfFlags(t)
 
 	profile := perfprofile.PerformanceProfile{
 		Name:              "profile-target",
@@ -539,10 +587,70 @@ func TestResolvePerformanceParams_ProfileFallback(t *testing.T) {
 	}
 }
 
+// TestResolvePerformanceParams_SMPFileFallsBackToProfile verifies that when an SMP file omits
+// optional parameters (such as duration, mesh, loadGenerator, endpointUrls, or body), unresolved
+// fields fall back to the existing performance profile while fields set in the SMP file still win.
+func TestResolvePerformanceParams_SMPFileFallsBackToProfile(t *testing.T) {
+	clearPerfFlags(t)
+
+	tempDir := t.TempDir()
+	smpFile := filepath.Join(tempDir, "partial-smp.yaml")
+	smpContent := `
+test:
+  name: partial-smp-test
+  clients:
+    - rps: 150
+      connections: 6
+`
+	if err := os.WriteFile(smpFile, []byte(smpContent), 0o600); err != nil {
+		t.Fatalf("failed to write partial smp file: %v", err)
+	}
+
+	profile := perfprofile.PerformanceProfile{
+		Name:              "existing-profile",
+		Endpoints:         []string{"https://profile.example.com"},
+		LoadGenerators:    []string{"wrk2"},
+		ConcurrentRequest: 2,
+		QPS:               50,
+		Duration:          "45s",
+		ServiceMesh:       "linkerd",
+		RequestBody:       "profile-body",
+	}
+
+	resolved, err := resolvePerformanceParams(PerformanceTestParams{}, smpFile, &profile, false)
+	if err != nil {
+		t.Fatalf("unexpected error resolving partial SMP file with profile: %v", err)
+	}
+
+	if resolved.Name != "partial-smp-test" {
+		t.Errorf("expected Name from SMP file, got %q", resolved.Name)
+	}
+	if resolved.QPS != "150" {
+		t.Errorf("expected QPS from SMP file, got %q", resolved.QPS)
+	}
+	if resolved.ConcurrentRequests != "6" {
+		t.Errorf("expected ConcurrentRequests from SMP file, got %q", resolved.ConcurrentRequests)
+	}
+	if resolved.URL != "https://profile.example.com" {
+		t.Errorf("expected URL to fall back to profile, got %q", resolved.URL)
+	}
+	if resolved.Duration != "45s" {
+		t.Errorf("expected Duration to fall back to profile, got %q", resolved.Duration)
+	}
+	if resolved.Mesh != "linkerd" {
+		t.Errorf("expected Mesh to fall back to profile, got %q", resolved.Mesh)
+	}
+	if resolved.LoadGenerator != "wrk2" {
+		t.Errorf("expected LoadGenerator to fall back to profile, got %q", resolved.LoadGenerator)
+	}
+	if resolved.Body != "profile-body" {
+		t.Errorf("expected Body to fall back to profile, got %q", resolved.Body)
+	}
+}
+
 // TestResolvePerformanceParams_ApplyDefaults verifies standard defaults are applied when unset across all sources.
 func TestResolvePerformanceParams_ApplyDefaults(t *testing.T) {
-	clearPerfFlags()
-	defer resetVariables()
+	clearPerfFlags(t)
 
 	flags := PerformanceTestParams{
 		URL: "https://example.com",
@@ -575,8 +683,7 @@ func TestResolvePerformanceParams_ApplyDefaults(t *testing.T) {
 
 // TestPerformanceTestParams_ApplyToGlobals verifies syncing parameters back to package global variables.
 func TestPerformanceTestParams_ApplyToGlobals(t *testing.T) {
-	clearPerfFlags()
-	defer resetVariables()
+	clearPerfFlags(t)
 
 	params := PerformanceTestParams{
 		Name:               "global-name",
@@ -616,13 +723,6 @@ func TestPerformanceTestParams_ApplyToGlobals(t *testing.T) {
 		t.Errorf("expected loadTestBody 'global-body', got %q", loadTestBody)
 	}
 }
-
-	"github.com/jarcoal/httpmock"
-	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
-	"github.com/spf13/viper"
-)
 
 func TestSplitTestDuration(t *testing.T) {
 	tests := []struct {
