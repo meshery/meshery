@@ -44,7 +44,7 @@ func TestSearchModel(t *testing.T) {
 		{
 			Name:             "given a quoted multi-word argument provided when running mesheryctl model search then the whole phrase is searched",
 			Args:             []string{"search", "model test", "--page", "1", "--pagesize", "10"},
-			URL:              fmt.Sprintf("/%s?search=%s&page=0&pagesize=10", modelsApiPath, url.QueryEscape("model test")),
+			URL:              fmt.Sprintf("/%s?page=0&pagesize=10&search=%s", modelsApiPath, url.QueryEscape("model test")),
 			Fixture:          "search.model.api.response.golden",
 			ExpectedResponse: "search.model.output.golden",
 			ExpectError:      false,
