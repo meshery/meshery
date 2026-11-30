@@ -53,6 +53,12 @@ func (p *environmentPayloadWire) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (h *Handler) logError(err error) {
+	if h != nil && h.log != nil {
+		h.log.Error(err)
+	}
+}
+
 func (h *Handler) GetEnvironments(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
 	token, ok := req.Context().Value(models.TokenCtxKey).(string)
 	if !ok {
@@ -60,12 +66,7 @@ func (h *Handler) GetEnvironments(w http.ResponseWriter, req *http.Request, _ *m
 		return
 	}
 
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -73,9 +74,7 @@ func (h *Handler) GetEnvironments(w http.ResponseWriter, req *http.Request, _ *m
 
 	orgID := q.Get("orgId")
 	if orgID == "" {
-		if h != nil && h.log != nil {
-			h.log.Error(errors.New("orgId is required"))
-		}
+		h.logError(errors.New("orgId is required"))
 		writeJSONError(w, "orgId is required", http.StatusBadRequest)
 		return
 	}
@@ -86,18 +85,14 @@ func (h *Handler) GetEnvironments(w http.ResponseWriter, req *http.Request, _ *m
 			return
 		}
 		handlerErr := ErrGetEnvironments(err)
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 	}
 }
 
@@ -115,30 +110,21 @@ func (h *Handler) GetEnvironmentByIDHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
 	q := r.URL.Query()
 	orgID := q.Get("orgId")
 	if orgID == "" {
-		if h != nil && h.log != nil {
-			h.log.Error(errors.New("orgId is required"))
-		}
+		h.logError(errors.New("orgId is required"))
 		writeJSONError(w, "orgId is required", http.StatusBadRequest)
 		return
 	}
 	resp, err := provider.GetEnvironmentByID(r, environmentID, orgID)
 	if err != nil {
 		handlerErr := ErrGetEnvironment(err)
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		status := providerStatus(err)
 		if isNotFoundError(err, status) {
 			writeMeshkitError(w, handlerErr, http.StatusNotFound)
@@ -150,27 +136,18 @@ func (h *Handler) GetEnvironmentByIDHandler(w http.ResponseWriter, r *http.Reque
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 	}
 }
 
 func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
 	bd, err := io.ReadAll(req.Body)
 	if err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
+		h.logError(ErrRequestBody(err))
 		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
 		return
 	}
@@ -180,9 +157,7 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	obj := "environment"
 
 	if err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(models.ErrUnmarshal(err, obj))
-		}
+		h.logError(models.ErrUnmarshal(err, obj))
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
 		return
 	}
@@ -191,9 +166,7 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	resp, err := provider.SaveEnvironment(req, &environment, "", false)
 	if err != nil {
 		handlerErr := ErrSaveEnvironment(err)
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
@@ -206,9 +179,7 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 	}
 }
 
@@ -218,21 +189,14 @@ func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
 	resp, err := provider.DeleteEnvironment(r, environmentID)
 	if err != nil {
 		handlerErr := ErrDeleteEnvironment(err)
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		status := providerStatus(err)
 		if isNotFoundError(err, status) {
 			writeMeshkitError(w, handlerErr, http.StatusNotFound)
@@ -244,9 +208,7 @@ func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 	}
 }
 
@@ -256,20 +218,13 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
 	bd, err := io.ReadAll(req.Body)
 	if err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
+		h.logError(ErrRequestBody(err))
 		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
 		return
 	}
@@ -279,9 +234,7 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	obj := "environment"
 
 	if err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(models.ErrUnmarshal(err, obj))
-		}
+		h.logError(models.ErrUnmarshal(err, obj))
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
 		return
 	}
@@ -290,9 +243,7 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	resp, err := provider.UpdateEnvironment(req, &environment, environmentID)
 	if err != nil {
 		handlerErr := ErrUpdateEnvironment(err)
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		status := providerStatus(err)
 		if isNotFoundError(err, status) {
 			writeMeshkitError(w, handlerErr, http.StatusNotFound)
@@ -305,9 +256,7 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	respJSON, err := json.Marshal(resp)
 	if err != nil {
 		marshalErr := models.ErrMarshal(err, "environment update response")
-		if h != nil && h.log != nil {
-			h.log.Error(marshalErr)
-		}
+		h.logError(marshalErr)
 		writeMeshkitError(w, marshalErr, http.StatusInternalServerError)
 		return
 	}
@@ -320,9 +269,7 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	w.WriteHeader(http.StatusOK)
 	if _, err = w.Write(respJSON); err != nil {
 		// Headers already committed; log only. Writing another body would corrupt the stream.
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 		return
 	}
 }
@@ -337,30 +284,21 @@ func (h *Handler) AddConnectionToEnvironmentHandler(w http.ResponseWriter, r *ht
 		return
 	}
 
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
 	resp, err := provider.AddConnectionToEnvironment(r, environmentID, connectionID)
 	if err != nil {
 		handlerErr := ErrEnvironmentConnection(err, "assign connection to")
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 	}
 }
 
@@ -374,30 +312,21 @@ func (h *Handler) RemoveConnectionFromEnvironmentHandler(w http.ResponseWriter, 
 		return
 	}
 
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
 	resp, err := provider.RemoveConnectionFromEnvironment(r, environmentID, connectionID)
 	if err != nil {
 		handlerErr := ErrEnvironmentConnection(err, "remove connection from")
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 	}
 }
 
@@ -407,12 +336,7 @@ func (h *Handler) GetConnectionsOfEnvironmentHandler(w http.ResponseWriter, r *h
 		return
 	}
 
-	if provider == nil {
-		nilProviderErr := ErrNilProvider()
-		if h != nil && h.log != nil {
-			h.log.Error(nilProviderErr)
-		}
-		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 
@@ -424,16 +348,12 @@ func (h *Handler) GetConnectionsOfEnvironmentHandler(w http.ResponseWriter, r *h
 			return
 		}
 		handlerErr := ErrEnvironmentConnection(err, "list the connections of")
-		if h != nil && h.log != nil {
-			h.log.Error(handlerErr)
-		}
+		h.logError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(err)
-		}
+		h.logError(err)
 	}
 }

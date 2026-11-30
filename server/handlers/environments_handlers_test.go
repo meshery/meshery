@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/stretchr/testify/assert"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
@@ -596,6 +597,7 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 
 	t.Run("GetEnvironmentByIDHandler", func(t *testing.T) {
@@ -606,6 +608,7 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 
 	t.Run("SaveEnvironment", func(t *testing.T) {
@@ -615,6 +618,7 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 
 	t.Run("DeleteEnvironmentHandler", func(t *testing.T) {
@@ -625,6 +629,7 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 
 	t.Run("UpdateEnvironmentHandler", func(t *testing.T) {
@@ -635,6 +640,7 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 
 	t.Run("AddConnectionToEnvironmentHandler", func(t *testing.T) {
@@ -645,6 +651,7 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 
 	t.Run("RemoveConnectionFromEnvironmentHandler", func(t *testing.T) {
@@ -655,6 +662,7 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 
 	t.Run("GetConnectionsOfEnvironmentHandler", func(t *testing.T) {
@@ -665,12 +673,12 @@ func TestEnvironmentHandlers_NilProvider(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 	})
 }
 
 // TestEnvironmentHandlers_NilLogger verifies that handlers with nil logger do not panic.
 func TestEnvironmentHandlers_NilLogger(t *testing.T) {
-	const validUUID = "11111111-1111-1111-1111-111111111111"
 	h := &Handler{
 		config: &models.HandlerConfig{
 			Providers:          map[string]models.Provider{},
