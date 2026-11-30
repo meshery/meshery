@@ -29,6 +29,15 @@ type disagreement struct {
 
 type parityReport struct {
 	Schemas, SkippedLoad, Panicked int
+	// UnresolvedRef schemas contain a $ref that kin-openapi cannot resolve
+	// without a loader. They are set aside so "found unresolved ref" is not
+	// counted as a rejection of the instance.
+	UnresolvedRef         int
+	UnresolvedRefExamples []string
+	// SkippedMutations are mutations not applied, by kind (for example a
+	// maxLength too large to build a longer string for).
+	SkippedMutations               map[string]int
+	Walk                           walkStats
 	Kinds                          map[string]*verdictTally
 	QriValidate, KinValidate       time.Duration
 	QriValidations, KinValidations int
@@ -68,7 +77,7 @@ func short(s string, n int) string {
 }
 
 func runParity(modelsDir, outPath string) error {
-	rep := &parityReport{Kinds: map[string]*verdictTally{}}
+	rep := &parityReport{Kinds: map[string]*verdictTally{}, SkippedMutations: map[string]int{}}
 
 	record := func(kind, file string, path []interface{}, value interface{}, qriErr, kinErr error) {
 		t := rep.tally(kind)
@@ -98,7 +107,7 @@ func runParity(modelsDir, outPath string) error {
 		}
 	}
 
-	err := walkComponents(modelsDir, func(rel string, cf componentFile) {
+	ws, err := walkComponents(modelsDir, func(rel string, cf componentFile) {
 		var commit []func()
 		defer func() {
 			if r := recover(); r != nil {
@@ -115,6 +124,13 @@ func runParity(modelsDir, outPath string) error {
 		ks := &openapi3.Schema{}
 		if json.Unmarshal(schemaBytes, qs) != nil || json.Unmarshal(schemaBytes, ks) != nil {
 			rep.SkippedLoad++
+			return
+		}
+		if refs := unresolvedRefs(ks); len(refs) > 0 {
+			rep.UnresolvedRef++
+			if len(rep.UnresolvedRefExamples) < 5 {
+				rep.UnresolvedRefExamples = append(rep.UnresolvedRefExamples, fmt.Sprintf("%s (%s)", rel, refs[0]))
+			}
 			return
 		}
 		var doc interface{}
@@ -172,6 +188,11 @@ func runParity(modelsDir, outPath string) error {
 			muts = sampled
 		}
 		for _, m := range muts {
+			if m.skip != "" {
+				kind := m.kind + ": " + m.skip
+				commit = append(commit, func() { rep.SkippedMutations[kind]++ })
+				continue
+			}
 			inst, ok := apply(full, m)
 			if !ok {
 				continue
@@ -183,13 +204,29 @@ func runParity(modelsDir, outPath string) error {
 	if err != nil {
 		return err
 	}
+	rep.Walk = ws
 
 	printParity(rep)
 	return writeJSON(outPath, rep)
 }
 
 func printParity(rep *parityReport) {
-	fmt.Printf("## Parity: %d schemas both validators load (%d skipped: a validator could not load them; %d skipped: a validator panicked)\n\n", rep.Schemas, rep.SkippedLoad, rep.Panicked)
+	fmt.Printf("## Parity: %d schemas both validators load (%d skipped: a validator could not load them; %d skipped: a validator panicked; %d skipped: unresolved $ref)\n", rep.Schemas, rep.SkippedLoad, rep.Panicked, rep.UnresolvedRef)
+	rep.Walk.print()
+	for _, e := range rep.UnresolvedRefExamples {
+		fmt.Printf("- unresolved $ref: `%s`\n", e)
+	}
+	if len(rep.SkippedMutations) > 0 {
+		keys := make([]string, 0, len(rep.SkippedMutations))
+		for k := range rep.SkippedMutations {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Printf("- mutations not applied, %s: %d\n", k, rep.SkippedMutations[k])
+		}
+	}
+	fmt.Println()
 	fmt.Println("| Case | Instances | Both accept | Both reject | Only qri rejects | Only kin rejects |")
 	fmt.Println("|---|---:|---:|---:|---:|---:|")
 	kinds := make([]string, 0, len(rep.Kinds))

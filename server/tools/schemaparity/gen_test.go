@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -113,4 +115,126 @@ func TestConciseKinErrorHasNoSchemaDump(t *testing.T) {
 	assert.Contains(t, err.Error(), "replicas")
 	assert.NotContains(t, err.Error(), "Schema:")
 	assert.NotContains(t, err.Error(), "a long description")
+}
+
+// Every generated number must sit inside the schema's bounds whenever the
+// bounds can be met (reviewed on #24688).
+func TestGenNumberStaysInBounds(t *testing.T) {
+	cases := []struct {
+		name   string
+		schema string
+		want   float64
+	}{
+		{"min and max", `{"type": "integer", "minimum": 5, "maximum": 9}`, 5},
+		{"multipleOf rounds up inside max", `{"type": "integer", "minimum": 3, "maximum": 12, "multipleOf": 5}`, 5},
+		{"multipleOf steps down when rounding up overshoots", `{"type": "integer", "minimum": 5, "maximum": 9, "multipleOf": 4}`, 8},
+		{"boolean exclusiveMinimum", `{"type": "integer", "minimum": 0, "exclusiveMinimum": true}`, 1},
+		{"boolean exclusiveMaximum", `{"type": "integer", "minimum": 0, "maximum": 1, "exclusiveMaximum": true}`, 0},
+		{"numeric exclusiveMaximum", `{"type": "integer", "exclusiveMaximum": 0}`, -1},
+		{"maximum below the default start", `{"type": "integer", "maximum": -3}`, -3},
+		{"fractional range for a number", `{"type": "number", "minimum": 0.25, "maximum": 0.5}`, 0.375},
+		{"numeric exclusiveMinimum for a number", `{"type": "number", "exclusiveMinimum": 2.5}`, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := decode(t, tc.schema)
+			got := gen(s, nil, 0, &genCtx{})
+			assert.Equal(t, tc.want, got)
+
+			ks := &openapi3.Schema{}
+			require.NoError(t, json.Unmarshal([]byte(tc.schema), ks))
+			assert.NoError(t, ks.VisitJSON(got, kinOptions...))
+		})
+	}
+}
+
+// When the bounds can't be met there is no valid value; gen returns the lower
+// bound and both validators reject it, which is not a disagreement.
+func TestGenNumberUnsatisfiable(t *testing.T) {
+	s := decode(t, `{"type": "integer", "minimum": 5, "maximum": 6, "multipleOf": 4}`)
+	assert.Equal(t, 5.0, gen(s, nil, 0, &genCtx{}))
+}
+
+func TestLengthMutationsStayWithinBudget(t *testing.T) {
+	ms := mutationsFor(target{path: []interface{}{"f"}, schema: decode(t, `{"type": "string", "minLength": 1, "maxLength": 1e9}`)})
+	var longer, shorter *mutation
+	for i := range ms {
+		switch ms[i].kind {
+		case "longer than maxLength":
+			longer = &ms[i]
+		case "shorter than minLength":
+			shorter = &ms[i]
+		}
+	}
+	require.NotNil(t, longer)
+	assert.NotEmpty(t, longer.skip, "a maxLength above the budget must be skipped, not allocated")
+	assert.Nil(t, longer.value)
+	require.NotNil(t, shorter)
+	assert.Empty(t, shorter.skip)
+	assert.Equal(t, "", shorter.value)
+
+	got := gen(decode(t, `{"type": "string", "minLength": 1e9}`), nil, 0, &genCtx{})
+	assert.LessOrEqual(t, len(got.(string)), maxGeneratedLength)
+}
+
+func TestUnresolvedRefs(t *testing.T) {
+	ks := &openapi3.Schema{}
+	require.NoError(t, json.Unmarshal([]byte(`{"type": "object", "properties": {
+		"a": {"$ref": "#/$defs/A"},
+		"b": {"type": "array", "items": {"allOf": [{"$ref": "#/definitions/B"}]}},
+		"c": {"type": "string"}
+	}}`), ks))
+	assert.ElementsMatch(t, []string{"#/$defs/A", "#/definitions/B"}, unresolvedRefs(ks))
+
+	plain := &openapi3.Schema{}
+	require.NoError(t, json.Unmarshal([]byte(`{"type": "object", "properties": {"c": {"type": "string"}}}`), plain))
+	assert.Empty(t, unresolvedRefs(plain))
+}
+
+// The latency phase must time a mutation that both validators reject. A field
+// with no type accepts a wrong-type mutation, so the next candidate (removing
+// a required field) is the one to use.
+func TestFirstInvalidUsesVerdicts(t *testing.T) {
+	schema := `{"type": "object", "required": ["free"], "properties": {"free": {"properties": {}}}}`
+	check, err := newVerdicts([]byte(schema))
+	require.NoError(t, err)
+
+	var targets []target
+	valid := gen(decode(t, schema), nil, 0, &genCtx{full: true, maxDepth: 3, targets: &targets})
+	require.Empty(t, check.bothAccept(valid))
+
+	inst, ok := firstInvalid(valid, targets, check)
+	require.True(t, ok)
+	q, k := check.rejects(inst)
+	assert.True(t, q && k, "firstInvalid returned %v, which is not rejected by both", inst)
+	assert.NotContains(t, inst, "free")
+}
+
+func TestLatencyRejectsNonPositiveRuns(t *testing.T) {
+	for _, runs := range []int{0, -1} {
+		err := latency([]string{"unused.json"}, runs)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "-runs must be at least 1")
+	}
+}
+
+func TestWalkComponentsCountsUnparseableFiles(t *testing.T) {
+	dir := t.TempDir()
+	comp := filepath.Join(dir, "m", "v1", "v1.0.0", "components")
+	require.NoError(t, os.MkdirAll(comp, 0o755))
+	write := func(name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(comp, name), []byte(body), 0o600))
+	}
+	write("Good.json", `{"component": {"kind": "Good", "schema": "{\"type\": \"object\"}"}}`)
+	write("Empty.json", `{"component": {"kind": "Empty", "schema": ""}}`)
+	write("Broken.json", `{"component": `)
+	write("WrongShape.json", `{"component": {"schema": 42}}`)
+
+	var seen []string
+	ws, err := walkComponents(dir, func(rel string, _ componentFile) { seen = append(seen, rel) })
+	require.NoError(t, err)
+	assert.Equal(t, []string{"m/v1/v1.0.0/components/Good.json"}, seen)
+	assert.Equal(t, 1, ws.EmptySchema)
+	assert.Equal(t, 2, ws.Unparseable)
+	assert.ElementsMatch(t, []string{"m/v1/v1.0.0/components/Broken.json", "m/v1/v1.0.0/components/WrongShape.json"}, ws.UnparseableFiles)
 }

@@ -30,6 +30,16 @@ go run ./server/tools/schemaparity -phase latency models/kubedb-crds/2026.11.15/
 
 For each component, the parity phase builds two configs that should be valid (required fields only, and all properties to depth 3). If both validators accept the full config, it applies up to 60 single-field mutations across the schema: wrong type, `null`, missing required field, enum, bounds, length, `minItems`, invalid `format`, and `null` on a `nullable` field (which should be accepted). Each result is classed as both accept, both reject, or accepted by only one validator, with examples of every disagreement.
 
+Every phase reports the component definition files it could not use: files that are not valid JSON or not shaped like a component definition, and files with an empty schema. The parity phase also sets aside, and counts separately:
+
+- schemas a validator can't load, or that make a validator panic
+- schemas with a `$ref` that kin-openapi can't resolve without a loader, so its "found unresolved ref" error isn't counted as a rejection
+- length mutations above a 64 KiB budget, so a huge `maxLength` can't exhaust memory
+
+Generated numbers stay within `minimum`/`maximum`, `exclusiveMinimum`/`exclusiveMaximum` (boolean and numeric forms) and `multipleOf` whenever the bounds can be met.
+
+The latency phase only reports valid-path timings when both validators accept the generated instance. It times the first mutation that both validators reject as the invalid path, and prints `n/a` with the reason otherwise. `-runs` sets the runs per measurement (the median is reported) and must be at least 1.
+
 `kinopts.go` holds the kin-openapi options the migration uses:
 
 - **Concise errors.** By default, a kin-openapi `SchemaError` embeds the failing subschema and value as indented JSON. On nested Kubernetes schemas that makes `invalid settings: …` messages several KB long, and formatting them is the main cost of rejecting a config.

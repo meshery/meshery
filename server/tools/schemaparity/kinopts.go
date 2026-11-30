@@ -37,3 +37,60 @@ var kinOptions = []openapi3.SchemaValidationOption{
 	openapi3.WithStringFormatValidator("ipv4", openapi3.NewIPValidator(true)),
 	openapi3.WithStringFormatValidator("ipv6", openapi3.NewIPValidator(false)),
 }
+
+// unresolvedRefs lists the $ref values in s that kin-openapi left unresolved.
+// Component schemas are loaded with plain json.Unmarshal, without a loader, so
+// any $ref stays unresolved and VisitJSON reports "found unresolved ref" as if
+// it were an ordinary validation error. Callers use this to set such schemas
+// aside instead of counting those errors as rejections.
+func unresolvedRefs(s *openapi3.Schema) []string {
+	var refs []string
+	seen := map[*openapi3.Schema]bool{}
+	var visitRef func(r *openapi3.SchemaRef)
+	var visit func(s *openapi3.Schema)
+	visitRef = func(r *openapi3.SchemaRef) {
+		if r == nil {
+			return
+		}
+		if r.Value == nil {
+			if r.Ref != "" {
+				refs = append(refs, r.Ref)
+			}
+			return
+		}
+		visit(r.Value)
+	}
+	visitRefs := func(rs openapi3.SchemaRefs) {
+		for _, r := range rs {
+			visitRef(r)
+		}
+	}
+	visitMap := func(m openapi3.Schemas) {
+		for _, r := range m {
+			visitRef(r)
+		}
+	}
+	visit = func(s *openapi3.Schema) {
+		if s == nil || seen[s] {
+			return
+		}
+		seen[s] = true
+		visitRefs(s.OneOf)
+		visitRefs(s.AnyOf)
+		visitRefs(s.AllOf)
+		visitRefs(s.PrefixItems)
+		visitRef(s.Not)
+		visitRef(s.Items)
+		visitRef(s.Contains)
+		visitRef(s.PropertyNames)
+		visitRef(s.If)
+		visitRef(s.Then)
+		visitRef(s.Else)
+		visitRef(s.AdditionalProperties.Schema)
+		visitMap(s.Properties)
+		visitMap(s.PatternProperties)
+		visitMap(s.DependentSchemas)
+	}
+	visit(s)
+	return refs
+}

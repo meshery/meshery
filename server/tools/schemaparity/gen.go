@@ -162,7 +162,7 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 		}
 		sort.Strings(names)
 		for _, n := range names {
-			if !req[n] && !(c.full && depth < c.maxDepth) {
+			if !req[n] && (!c.full || depth >= c.maxDepth) {
 				continue
 			}
 			p := append(append([]interface{}{}, path...), n)
@@ -205,25 +205,7 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 		}
 		return arr
 	case "integer", "number":
-		lo, hasLo := num(s["minimum"])
-		hi, hasHi := num(s["maximum"])
-		if !hasLo {
-			lo = 1
-			if hasHi && hi < 1 {
-				lo = hi
-			}
-		}
-		if ex, ok := s["exclusiveMinimum"].(bool); ok && ex && hasLo {
-			lo++
-		}
-		if exn, ok := num(s["exclusiveMinimum"]); ok && lo <= exn {
-			lo = exn + 1
-		}
-		v := math.Ceil(lo)
-		if m, ok := num(s["multipleOf"]); ok && m > 0 {
-			v = math.Ceil(v/m) * m
-		}
-		return v
+		return genNumber(s, schemaType(s) == "integer")
 	case "boolean":
 		return true
 	case "string":
@@ -234,7 +216,12 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 			}
 		}
 		if ml, ok := num(s["minLength"]); ok && float64(len(str)) < ml {
-			str += strings.Repeat("x", int(ml)-len(str))
+			// Past the budget the value stays short and both validators
+			// reject it, which shows up as "both reject" on the generated
+			// cases rather than as a disagreement.
+			if ml <= maxGeneratedLength {
+				str += strings.Repeat("x", int(ml)-len(str))
+			}
 		}
 		if ml, ok := num(s["maxLength"]); ok && float64(len(str)) > ml {
 			str = str[:int(ml)]
@@ -251,7 +238,8 @@ type mutation struct {
 	path        []interface{}
 	value       interface{} // new value (ignored for remove)
 	remove      bool
-	expectValid bool // nullable null is valid by the schema's intent
+	expectValid bool   // nullable null is valid by the schema's intent
+	skip        string // set when the mutation is not applied, with the reason
 }
 
 func mutationsFor(t target) []mutation {
@@ -285,10 +273,18 @@ func mutationsFor(t target) []mutation {
 		ms = append(ms, mutation{kind: "above maximum", path: t.path, value: hi + 1})
 	}
 	if ml, ok := num(s["minLength"]); ok && ml > 0 {
-		ms = append(ms, mutation{kind: "shorter than minLength", path: t.path, value: strings.Repeat("x", int(ml)-1)})
+		if ml-1 > maxGeneratedLength {
+			ms = append(ms, mutation{kind: "shorter than minLength", path: t.path, skip: overBudget})
+		} else {
+			ms = append(ms, mutation{kind: "shorter than minLength", path: t.path, value: strings.Repeat("x", int(ml)-1)})
+		}
 	}
 	if ml, ok := num(s["maxLength"]); ok {
-		ms = append(ms, mutation{kind: "longer than maxLength", path: t.path, value: strings.Repeat("x", int(ml)+1)})
+		if ml+1 > maxGeneratedLength {
+			ms = append(ms, mutation{kind: "longer than maxLength", path: t.path, skip: overBudget})
+		} else {
+			ms = append(ms, mutation{kind: "longer than maxLength", path: t.path, value: strings.Repeat("x", int(ml)+1)})
+		}
 	}
 	if typ == "array" {
 		if mi, ok := num(s["minItems"]); ok && mi > 0 {
@@ -356,4 +352,90 @@ func isContainer(v interface{}) bool {
 		return true
 	}
 	return false
+}
+
+// maxGeneratedLength caps the strings built for minLength / maxLength, so a
+// schema with a huge limit cannot make the harness allocate that much memory.
+const maxGeneratedLength = 1 << 16
+
+var overBudget = fmt.Sprintf("length limit above %d", maxGeneratedLength)
+
+// genNumber returns a number inside the schema's bounds: minimum / maximum,
+// exclusiveMinimum / exclusiveMaximum in both the boolean (OpenAPI 3.0) and
+// numeric (JSON Schema Draft-06+) forms, and multipleOf. It prefers a small
+// whole number, and falls back to the middle of the range when no whole number
+// (or no multiple) fits. If the bounds can't be met, it returns the lower
+// bound, and both validators reject it as a generated-valid miss.
+func genNumber(s map[string]interface{}, integer bool) float64 {
+	lo, hasLo := num(s["minimum"])
+	hi, hasHi := num(s["maximum"])
+	loEx, hiEx := false, false
+	if b, ok := s["exclusiveMinimum"].(bool); ok && b && hasLo {
+		loEx = true
+	}
+	if b, ok := s["exclusiveMaximum"].(bool); ok && b && hasHi {
+		hiEx = true
+	}
+	if n, ok := num(s["exclusiveMinimum"]); ok && (!hasLo || n >= lo) {
+		lo, hasLo, loEx = n, true, true
+	}
+	if n, ok := num(s["exclusiveMaximum"]); ok && (!hasHi || n <= hi) {
+		hi, hasHi, hiEx = n, true, true
+	}
+	inRange := func(v float64) bool {
+		if hasLo && (v < lo || (loEx && v == lo)) {
+			return false
+		}
+		if hasHi && (v > hi || (hiEx && v == hi)) {
+			return false
+		}
+		return true
+	}
+
+	// Smallest whole number in range, starting from 1 when unbounded below.
+	start := 1.0
+	switch {
+	case hasLo:
+		start = math.Ceil(lo)
+		if loEx && start == lo {
+			start++
+		}
+	case hasHi && hi < 1:
+		start = math.Floor(hi)
+		if hiEx && start == hi {
+			start--
+		}
+	}
+
+	m, hasMul := num(s["multipleOf"])
+	hasMul = hasMul && m > 0
+	if hasMul {
+		up := math.Ceil(start/m) * m
+		if inRange(up) && (!integer || up == math.Trunc(up)) {
+			return up
+		}
+		if hasHi {
+			down := math.Floor(hi/m) * m
+			if hiEx && down == hi {
+				down -= m
+			}
+			if inRange(down) && (!integer || down == math.Trunc(down)) {
+				return down
+			}
+		}
+		if hasLo {
+			return lo
+		}
+		return start
+	}
+	if inRange(start) {
+		return start
+	}
+	if !integer && hasLo && hasHi {
+		return lo + (hi-lo)/2
+	}
+	if hasLo {
+		return lo
+	}
+	return start
 }

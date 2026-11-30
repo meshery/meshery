@@ -38,7 +38,7 @@ func nullableProbe(modelsDir string) error {
 	nodes, files := 0, 0
 	var example string
 
-	err := walkComponents(modelsDir, func(rel string, cf componentFile) {
+	ws, err := walkComponents(modelsDir, func(rel string, cf componentFile) {
 		if !strings.Contains(cf.Component.Schema, "nullable") {
 			return
 		}
@@ -90,5 +90,6 @@ func nullableProbe(modelsDir string) error {
 	if example != "" {
 		fmt.Printf("\nExample qri rejection: `%s`\n", example)
 	}
+	ws.print()
 	return nil
 }

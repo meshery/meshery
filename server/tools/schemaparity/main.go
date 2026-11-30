@@ -40,10 +40,32 @@ type componentFile struct {
 	} `json:"component"`
 }
 
+// walkStats counts the component definition files a walk could not use.
+type walkStats struct {
+	// Unparseable files are not valid JSON, or not shaped like a component
+	// definition. Measuring load failures is the point of these tools, so they
+	// are reported rather than dropped.
+	Unparseable      int      `json:"unparseable"`
+	UnparseableFiles []string `json:"unparseableFilesSample,omitempty"`
+	// EmptySchema files have no component.schema (mostly annotations, which
+	// validateWorkload skips).
+	EmptySchema int `json:"emptySchema"`
+}
+
+func (w walkStats) print() {
+	fmt.Printf("\nComponent definitions skipped: %d with an empty schema, %d that could not be parsed", w.EmptySchema, w.Unparseable)
+	if len(w.UnparseableFiles) > 0 {
+		fmt.Printf(" (e.g. `%s`)", strings.Join(w.UnparseableFiles, "`, `"))
+	}
+	fmt.Println()
+}
+
 // walkComponents calls fn for every component definition under modelsDir that
 // has a non-empty schema. rel is the path relative to modelsDir, with slashes.
-func walkComponents(modelsDir string, fn func(rel string, cf componentFile)) error {
-	return filepath.WalkDir(modelsDir, func(path string, d fs.DirEntry, err error) error {
+// Files it cannot use are counted in the returned walkStats.
+func walkComponents(modelsDir string, fn func(rel string, cf componentFile)) (walkStats, error) {
+	var ws walkStats
+	err := filepath.WalkDir(modelsDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -54,17 +76,27 @@ func walkComponents(modelsDir string, fn func(rel string, cf componentFile)) err
 		if err != nil {
 			return err
 		}
-		var cf componentFile
-		if json.Unmarshal(raw, &cf) != nil || strings.TrimSpace(cf.Component.Schema) == "" {
-			return nil
-		}
 		rel, err := filepath.Rel(modelsDir, path)
 		if err != nil {
 			return err
 		}
-		fn(filepath.ToSlash(rel), cf)
+		rel = filepath.ToSlash(rel)
+		var cf componentFile
+		if err := json.Unmarshal(raw, &cf); err != nil {
+			ws.Unparseable++
+			if len(ws.UnparseableFiles) < 5 {
+				ws.UnparseableFiles = append(ws.UnparseableFiles, rel)
+			}
+			return nil
+		}
+		if strings.TrimSpace(cf.Component.Schema) == "" {
+			ws.EmptySchema++
+			return nil
+		}
+		fn(rel, cf)
 		return nil
 	})
+	return ws, err
 }
 
 // loadOutcome is what one validator did with one schema in the load phase.
@@ -119,7 +151,7 @@ func loadKin(schema []byte) (o loadOutcome) {
 
 func runLoad(modelsDir, outPath string) error {
 	var rows []loadRow
-	err := walkComponents(modelsDir, func(rel string, cf componentFile) {
+	ws, err := walkComponents(modelsDir, func(rel string, cf componentFile) {
 		sb := []byte(cf.Component.Schema)
 		rows = append(rows, loadRow{File: rel, Kind: cf.Component.Kind, Qri: loadQri(sb), Kin: loadKin(sb)})
 	})
@@ -130,6 +162,11 @@ func runLoad(modelsDir, outPath string) error {
 	fmt.Printf("## Load phase: %d component schemas\n\n", len(rows))
 	fmt.Println("| Validator | Load failures | Panics | `{}` accepted | Total load time |")
 	fmt.Println("|---|---:|---:|---:|---:|")
+	type failures struct {
+		name   string
+		groups map[string][]string
+	}
+	var all []failures
 	for _, v := range []struct {
 		name string
 		get  func(loadRow) loadOutcome
@@ -157,9 +194,16 @@ func runLoad(modelsDir, outPath string) error {
 			}
 		}
 		fmt.Printf("| %s | %d | %d | %d | %s |\n", v.name, lf, pn, ok, total.Round(time.Millisecond))
-		defer printGroups(v.name, groups) // print after the table
+		all = append(all, failures{v.name, groups})
 	}
-	return writeJSON(outPath, rows)
+	ws.print()
+	for _, f := range all {
+		printGroups(f.name, f.groups)
+	}
+	return writeJSON(outPath, struct {
+		Skipped walkStats `json:"skipped"`
+		Rows    []loadRow `json:"rows"`
+	}{ws, rows})
 }
 
 func printGroups(name string, groups map[string][]string) {
