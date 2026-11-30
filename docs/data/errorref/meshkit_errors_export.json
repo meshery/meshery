@@ -2036,6 +2036,15 @@
         "short_description": "In-process GKE token minting is active for an IP endpoint",
         "probable_cause": "The kubeconfig names a GKE control plane by IP address, and the GKE API confirmed that IP and CA certificate belong to a cluster in the ADC project, GOOGLE_CLOUD_PROJECT or GOOGLE_PROJECT",
         "suggested_remediation": "No action is needed if this cluster should use in-process token minting\nTo use the exec plugin for this context instead, disable in-process cloud auth for that context's kubeconfig user (every context sharing that user switches with it), or set MESHKIT_DISABLE_INPROCESS_CLOUD_AUTH=true for the whole process"
+      },
+      "11353": {
+        "name": "ErrGetClusterIDCode",
+        "code": "11353",
+        "severity": "Alert",
+        "long_description": "Failed to retrieve the kube-system namespace UID.",
+        "short_description": "Failed to resolve Kubernetes cluster ID",
+        "probable_cause": "The Kubernetes API server may be unreachable, or the credentials may lack permission to read the kube-system namespace.",
+        "suggested_remediation": "Verify that the cluster is reachable and that the configured credentials have permission to get the kube-system namespace."
       }
     }
   }

@@ -2,7 +2,11 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
+
+	"github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
 // TestMeshmodelsAPIResponse_MarshalEmitsBothKeyFlavors locks in the
@@ -111,4 +115,210 @@ func topLevelKeysMeshmodels(m map[string]json.RawMessage) []string {
 		keys = append(keys, k)
 	}
 	return keys
+}
+
+func TestFindDuplicateComponents_Empty(t *testing.T) {
+	if got := FindDuplicateComponents(nil); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for nil input, got %#v", got)
+	}
+	if got := FindDuplicateComponents([]component.ComponentDefinition{}); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for empty input, got %#v", got)
+	}
+}
+
+func TestMeshmodelComponentsDuplicateAPIResponse_MarshalEmptyComponentsEmitsEmptyArray(t *testing.T) {
+	p := MeshmodelComponentsDuplicateAPIResponse{
+		Page:       1,
+		PageSize:   25,
+		TotalCount: 0,
+		Components: FindDuplicateComponents(nil),
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if string(top["components"]) != "[]" {
+		t.Errorf("expected components to be [] on wire, got %s", string(top["components"]))
+	}
+}
+
+func TestFindDuplicateComponents_NilModelSafe(t *testing.T) {
+	comps := []component.ComponentDefinition{
+		{
+			Component: component.Component{
+				Kind:    "CustomWorkload",
+				Version: "v1",
+			},
+			Model: nil, // Missing model
+		},
+		{
+			Component: component.Component{
+				Kind:    "CustomWorkload",
+				Version: "v1",
+			},
+			Model: nil, // Missing model -> duplicate of index 0
+		},
+		{
+			Component: component.Component{
+				Kind:    "CustomWorkload",
+				Version: "v1",
+			},
+			Model: &model.ModelDefinition{
+				Name: "", // Non-nil model with empty name -> NOT duplicate of missing model
+			},
+		},
+		{
+			Component: component.Component{
+				Kind:    "Pod",
+				Version: "v1",
+			},
+			Model: &model.ModelDefinition{
+				Name: "kubernetes",
+			},
+		},
+	}
+
+	result := FindDuplicateComponents(comps)
+	if len(result) != 4 {
+		t.Fatalf("expected 4 results, got %d", len(result))
+	}
+
+	if result[0].Duplicates != 1 {
+		t.Errorf("expected 1 duplicate for first nil-model component, got %d", result[0].Duplicates)
+	}
+	if result[1].Duplicates != 1 {
+		t.Errorf("expected 1 duplicate for second nil-model component, got %d", result[1].Duplicates)
+	}
+	if result[2].Duplicates != 0 {
+		t.Errorf("expected 0 duplicates for empty-name model (must not bucket with nil model), got %d", result[2].Duplicates)
+	}
+	if result[3].Duplicates != 0 {
+		t.Errorf("expected 0 duplicates for unique component, got %d", result[3].Duplicates)
+	}
+}
+
+func TestFindDuplicateComponents_Counts(t *testing.T) {
+	modelDef := &model.ModelDefinition{Name: "istio"}
+	comps := []component.ComponentDefinition{
+		{
+			Component: component.Component{Kind: "VirtualService", Version: "v1beta1"},
+			Model:     modelDef,
+		},
+		{
+			Component: component.Component{Kind: "VirtualService", Version: "v1beta1"},
+			Model:     modelDef,
+		},
+		{
+			Component: component.Component{Kind: "VirtualService", Version: "v1beta1"},
+			Model:     modelDef,
+		},
+		{
+			Component: component.Component{Kind: "DestinationRule", Version: "v1beta1"},
+			Model:     modelDef,
+		},
+	}
+
+	result := FindDuplicateComponents(comps)
+	if len(result) != 4 {
+		t.Fatalf("expected 4 results, got %d", len(result))
+	}
+
+	for i := 0; i < 3; i++ {
+		if result[i].Duplicates != 2 {
+			t.Errorf("expected 2 duplicates for component %d, got %d", i, result[i].Duplicates)
+		}
+	}
+	if result[3].Duplicates != 0 {
+		t.Errorf("expected 0 duplicates for unique component, got %d", result[3].Duplicates)
+	}
+}
+
+func TestFindDuplicateModels(t *testing.T) {
+	if got := FindDuplicateModels(nil); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for nil input, got %#v", got)
+	}
+	if got := FindDuplicateModels([]model.ModelDefinition{}); got == nil || len(got) != 0 {
+		t.Errorf("expected non-nil empty slice for empty input, got %#v", got)
+	}
+
+	models := []model.ModelDefinition{
+		{Name: "kubernetes", Version: "v1.30.0"},
+		{Name: "kubernetes", Version: "v1.30.0"},
+		{Name: "istio", Version: "1.22.0"},
+	}
+
+	result := FindDuplicateModels(models)
+	if len(result) != 3 {
+		t.Fatalf("expected 3 results, got %d", len(result))
+	}
+
+	if result[0].Duplicates != 1 {
+		t.Errorf("expected 1 duplicate for first model, got %d", result[0].Duplicates)
+	}
+	if result[1].Duplicates != 1 {
+		t.Errorf("expected 1 duplicate for second model, got %d", result[1].Duplicates)
+	}
+	if result[2].Duplicates != 0 {
+		t.Errorf("expected 0 duplicates for unique model, got %d", result[2].Duplicates)
+	}
+}
+
+func TestMeshmodelsDuplicateAPIResponse_MarshalEmptyModelsEmitsEmptyArray(t *testing.T) {
+	p := MeshmodelsDuplicateAPIResponse{
+		Page:       1,
+		PageSize:   25,
+		TotalCount: 0,
+		Models:     FindDuplicateModels(nil),
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if string(top["models"]) != "[]" {
+		t.Errorf("expected models to be [] on wire, got %s", string(top["models"]))
+	}
+}
+
+func BenchmarkFindDuplicateComponents(b *testing.B) {
+	modelDef := &model.ModelDefinition{Name: "benchmark-model"}
+	comps := make([]component.ComponentDefinition, 60)
+	for i := 0; i < 60; i++ {
+		comps[i] = component.ComponentDefinition{
+			Component: component.Component{
+				Kind:    fmt.Sprintf("Kind-%d", i%20), // 3 duplicates for each of the 20 kinds
+				Version: "v1",
+			},
+			Model: modelDef,
+		}
+	}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = FindDuplicateComponents(comps)
+	}
+}
+
+func BenchmarkFindDuplicateModels(b *testing.B) {
+	models := make([]model.ModelDefinition, 60)
+	for i := 0; i < 60; i++ {
+		models[i] = model.ModelDefinition{
+			Name:    fmt.Sprintf("Model-%d", i%20),
+			Version: "1.0.0",
+		}
+	}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = FindDuplicateModels(models)
+	}
 }
