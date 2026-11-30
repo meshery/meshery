@@ -784,8 +784,8 @@ design:
         all:
           name: --all, -a
           description: Show all design file content
-          usage: mesheryctl design view [design-name|design-id] --all
-          example: mesheryctl design view bookInfo --all
+          usage: mesheryctl design view --all
+          example: mesheryctl design view --all
         json:
           name: -o json
           description: Display the content of a design in JSON format
