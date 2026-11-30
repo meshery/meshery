@@ -208,6 +208,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 				return err
 			}
 			params.ApplyToGlobals()
+			isExistingProfile = true
 			profileName = profiles[index].Name
 		}
 
@@ -500,14 +501,20 @@ func (p *PerformanceTestParams) FallbackWith(fallback PerformanceTestParams) {
 }
 
 // Validate validates the parameters: URL must be non-empty and valid,
-// QPS and ConcurrentRequests must be valid integers, and Body if pointing
-// to an existing file on disk is loaded into memory.
+// Duration (when set) must be accepted by splitTestDuration, QPS and
+// ConcurrentRequests must be valid integers, and Body if pointing to an
+// existing file on disk is loaded into memory.
 func (p *PerformanceTestParams) Validate() error {
 	if p.URL == "" {
 		return ErrNoTestURL()
 	}
 	if !govalidator.IsURL(p.URL) {
 		return ErrNotValidURL()
+	}
+	if p.Duration != "" {
+		if _, _, err := splitTestDuration(p.Duration); err != nil {
+			return err
+		}
 	}
 	if p.QPS != "" {
 		if _, err := strconv.Atoi(p.QPS); err != nil {
@@ -626,16 +633,7 @@ func resolvePerformanceParams(flags PerformanceTestParams, smpFilePath string, p
 	}
 
 	if profile != nil {
-		profileParams := extractProfileParams(*profile)
-		// If an SMP file was provided, profile only fills URL if still unset;
-		// otherwise, profile fills all unset parameters.
-		if smpFilePath != "" {
-			if resolved.URL == "" {
-				resolved.URL = profileParams.URL
-			}
-		} else {
-			resolved.FallbackWith(profileParams)
-		}
+		resolved.FallbackWith(extractProfileParams(*profile))
 	}
 
 	if applyDefaults {
