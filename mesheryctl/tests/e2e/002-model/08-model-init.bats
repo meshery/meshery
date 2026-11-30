@@ -50,6 +50,8 @@ setup() {
   assert_file_exists "$MODEL_INIT_DIR/init-yaml-model/v0.1.0/components/component.yaml"
   assert_file_exists "$MODEL_INIT_DIR/init-yaml-model/v0.1.0/relationships/relationship.yaml"
   assert_file_not_exists "$MODEL_INIT_DIR/init-yaml-model/v0.1.0/model.json"
+  assert_file_not_exists "$MODEL_INIT_DIR/init-yaml-model/v0.1.0/components/component.json"
+  assert_file_not_exists "$MODEL_INIT_DIR/init-yaml-model/v0.1.0/relationships/relationship.json"
 }
 
 @test "[cut=Model][tg=Model Init] given no model name when running mesheryctl model init then an invalid argument error is displayed" {
@@ -79,12 +81,13 @@ setup() {
 @test "[cut=Model][tg=Model Init] given an existing model version folder when running mesheryctl model init then a folder exists error is displayed" {
   run $MESHERYCTL_BIN model init init-existing-model --path "$MODEL_INIT_DIR"
   assert_success
+  cp "$MODEL_INIT_DIR/init-existing-model/v0.1.0/model.json" "$MODEL_INIT_DIR/model.json.before"
 
   run $MESHERYCTL_BIN model init init-existing-model --path "$MODEL_INIT_DIR"
   assert_failure
 
   assert_output --partial "init-existing-model/v0.1.0 exists, please specify different model name or version"
-  assert_file_exists "$MODEL_INIT_DIR/init-existing-model/v0.1.0/model.json"
+  assert_files_equal "$MODEL_INIT_DIR/model.json.before" "$MODEL_INIT_DIR/init-existing-model/v0.1.0/model.json"
 }
 
 @test "[cut=Model][tg=Model Init] given an invalid --version when running mesheryctl model init then an invalid flag error is displayed" {
