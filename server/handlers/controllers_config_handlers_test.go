@@ -68,10 +68,12 @@ func TestRestartEmbeddedMeshSyncIfConnectedUsesContextSnapshot(t *testing.T) {
 // they reject and with which status code, what shape the layered GET returns,
 // and what an empty document does at each layer. The cluster-propagation half
 // of the same feature is covered by
-// server/models/controllers_config_apply_test.go; here the state-machine
-// tracker is deliberately nil so an apply is a no-op and every assertion is
-// about storage, layering and validation - which is exactly the part that must
-// hold with no cluster in reach.
+// server/models/controllers_config_apply_test.go; in the endpoint wire tests
+// below, the state-machine tracker is deliberately nil so an apply is a no-op
+// and every assertion is about storage, layering and validation - which is
+// exactly the part that must hold with no cluster in reach. The tracked
+// connection tests later in this file populate the tracker to verify
+// disconnect serialization and snapshot handling.
 
 // controllersConfigFakeProvider is a connection store standing in for a
 // provider. It hands out deep copies on read, so a handler that mutates the
