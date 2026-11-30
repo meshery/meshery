@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -262,6 +263,7 @@ func TestCreatePlanAcceptsAbsentDependencyDeclaration(t *testing.T) {
 }
 
 func TestExecuteWithholdsDependentsOfAFailedComponent(t *testing.T) {
+	// A component that declared no dependency on the failed one is unaffected.
 	a := newComponent("a")
 	b := newComponent("b", "a")
 	c := newComponent("c")
@@ -284,7 +286,6 @@ func TestExecuteWithholdsDependentsOfAFailedComponent(t *testing.T) {
 		t.Errorf("dispatched %v, want \"a\" dispatched", order)
 	}
 
-	// A component that declared no dependency on the failed one is unaffected.
 	if indexOf(order, "c") == -1 {
 		t.Errorf("dispatched %v, want \"c\" dispatched regardless of \"a\" failing", order)
 	}
@@ -412,6 +413,22 @@ func TestCreatePlanRejectsMissingComponentID(t *testing.T) {
 	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
 		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
 	}
+	if !strings.Contains(err.Error(), "missing-id") {
+		t.Errorf("error %q does not identify the component", err)
+	}
+}
+
+func TestCreatePlanRejectsMissingComponentIDWithUnnamedComponent(t *testing.T) {
+	comp := newComponent("   ")
+	comp.ID = uuid.Nil
+
+	_, err := CreatePlan(newDesign("missing-id-design", comp), nil, false)
+	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	}
+	if !strings.Contains(err.Error(), "component at index 0 (unnamed)") {
+		t.Errorf("error %q does not identify the unnamed component", err)
+	}
 }
 
 func TestCreatePlanRejectsDuplicateComponentID(t *testing.T) {
@@ -419,11 +436,31 @@ func TestCreatePlanRejectsDuplicateComponentID(t *testing.T) {
 	second := newComponent("backend")
 	second.ID = first.ID
 
-	plan, err := CreatePlan(newDesign("duplicate-id-design", first, second), nil, false)
-	if plan != nil {
-		t.Fatal("expected nil plan")
-	}
+	_, err := CreatePlan(newDesign("duplicate-id-design", first, second), nil, false)
 	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
 		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	}
+
+	for _, want := range []string{"frontend", "backend", first.ID.String()} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	}
+}
+
+func TestCreatePlanRejectsDuplicateIDWithUnnamedComponent(t *testing.T) {
+	first := newComponent("frontend")
+	second := newComponent("")
+	second.ID = first.ID
+
+	_, err := CreatePlan(newDesign("duplicate-id-design", first, second), nil, false)
+	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	}
+
+	for _, want := range []string{"frontend", "component at index 1 (unnamed)", first.ID.String()} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
 	}
 }

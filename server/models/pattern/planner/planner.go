@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/logger"
@@ -42,6 +43,14 @@ func (p *Plan) Execute(cb VisitFn, withheld WithheldFn, log logger.Handler) erro
 }
 
 // DeclaredDependencies reads the names a component declares a dependency on.
+//
+// A design travels between Meshery Server and its clients as JSON, so the
+// entries arrive as []string while the design is held in memory and as
+// []interface{} once the design has been round-tripped over the wire.
+//
+// Every reader of "dependsOn" resolves it through this one helper, so that a
+// declaration Meshery cannot read is reported the same way wherever it is met
+// rather than being read as one shape in one place and another elsewhere.
 func DeclaredDependencies(design string, c *component.ComponentDefinition) ([]string, error) {
 	raw, ok := c.Metadata.AdditionalProperties["dependsOn"]
 	if !ok || raw == nil {
@@ -69,6 +78,14 @@ func DeclaredDependencies(design string, c *component.ComponentDefinition) ([]st
 }
 
 // CreatePlan takes in the application components and creates a plan of execution for it.
+//
+// A component's "dependsOn" entries name other components of the same design by
+// their name, while the plan is keyed by component id, so each declared
+// dependency is resolved to the id of the component it names.
+//
+// annotations carries the non-semantic components that were set aside before
+// planning. They are never deployed, so a dependency naming one is always
+// satisfied and contributes no edge.
 func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDefinition, invert bool) (*Plan, error) {
 	g := NewGraph()
 
@@ -76,11 +93,16 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 	componentNamesByID := map[string]string{}
 
 	// Validate component IDs before adding nodes to the graph.
-	for _, comp := range design.Components {
+	for i, comp := range design.Components {
+		componentName := strings.TrimSpace(comp.DisplayName)
+		if componentName == "" {
+			componentName = fmt.Sprintf("component at index %d (unnamed)", i)
+		}
+
 		if comp.ID == uuid.Nil {
 			return nil, ErrInvalidComponentID(
 				design.Name,
-				comp.DisplayName,
+				componentName,
 				"the ID is missing",
 			)
 		}
@@ -90,12 +112,12 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 		if existingName, exists := componentNamesByID[id]; exists {
 			return nil, ErrInvalidComponentID(
 				design.Name,
-				comp.DisplayName,
+				componentName,
 				fmt.Sprintf("ID %q is also used by component %q", id, existingName),
 			)
 		}
 
-		componentNamesByID[id] = comp.DisplayName
+		componentNamesByID[id] = componentName
 		g.AddNode(id, *comp)
 		idsByName[comp.DisplayName] = append(idsByName[comp.DisplayName], id)
 	}
