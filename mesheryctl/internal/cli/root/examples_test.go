@@ -107,3 +107,39 @@ func TestExampleResolutionWithLeadingFlags(t *testing.T) {
 		}
 	}
 }
+
+// TestExamplesGiveValuesToValueFlags catches examples that pass a flag which
+// needs a value (a string, int, duration, ... flag) without one, e.g.
+// `--spreadsheet-cred --model "[model-name]"`. pflag would read the next word,
+// here `--model`, as the flag's value, so a user copying the example gets a
+// different command from the one it describes.
+func TestExamplesGiveValuesToValueFlags(t *testing.T) {
+	walkCommands(RootCmd, func(cmd *cobra.Command) {
+		for _, line := range strings.Split(cmd.Example, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "mesheryctl ") {
+				continue
+			}
+
+			words := strings.Fields(strings.TrimPrefix(line, "mesheryctl "))
+			target, _, err := RootCmd.Find(words)
+			if err != nil {
+				continue // reported by TestExamplesUseKnownFlags
+			}
+
+			for i, word := range words {
+				if !strings.HasPrefix(word, "--") || strings.Contains(word, "=") {
+					continue
+				}
+				flag := target.Flag(strings.TrimPrefix(word, "--"))
+				if flag == nil || flag.Value.Type() == "bool" || flag.NoOptDefVal != "" {
+					continue
+				}
+				if i+1 >= len(words) || strings.HasPrefix(words[i+1], "-") {
+					t.Errorf("example for %q passes %s without a value:\n    %s",
+						cmd.CommandPath(), word, line)
+				}
+			}
+		}
+	})
+}
