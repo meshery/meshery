@@ -2415,6 +2415,7 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 		}
 		comp.Metadata.Genealogy = wc.Metadata.Genealogy
 		comp.Metadata.IsAnnotation = wc.Metadata.IsAnnotation
+		comp.Metadata.IsNamespaced = wc.Metadata.IsNamespaced
 		comp.Metadata.Published = wc.Metadata.Published
 
 		var styles core.ComponentStyles

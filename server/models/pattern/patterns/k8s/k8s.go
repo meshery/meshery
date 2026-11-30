@@ -422,9 +422,17 @@ func formatDryRunResponse(resp []byte, err error) (status map[string]interface{}
 
 // getNamespaceForComponent extracts the effective namespace for a component definition, inspecting metadata and configuration.
 func getNamespaceForComponent(comp *component.ComponentDefinition) string {
+	if comp == nil {
+		return ""
+	}
 	namespace := ""
-	isNamespaced, ok := comp.Metadata.AdditionalProperties["isNamespaced"].(bool)
-	if ok && isNamespaced {
+	isNamespaced := comp.Metadata.IsNamespaced
+	if !isNamespaced {
+		if legacyNamespaced, ok := comp.Metadata.AdditionalProperties["isNamespaced"].(bool); ok {
+			isNamespaced = legacyNamespaced
+		}
+	}
+	if isNamespaced {
 		namespace = "default"
 	}
 

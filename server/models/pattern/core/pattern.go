@@ -542,20 +542,37 @@ func createPatternDeclarationFromK8s(manifest map[string]interface{}, regManager
 }
 
 func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefinition, metadata map[string]interface{}, compDef *component.ComponentDefinition) *component.ComponentDefinition {
+	if declaration == nil {
+		return nil
+	}
+	if declaration.Configuration == nil {
+		declaration.Configuration = map[string]interface{}{}
+	}
 	if isNamespacedComponent(compDef) {
+		if metadata == nil {
+			metadata = map[string]interface{}{}
+		}
 		namespace, _ := mutils.Cast[string](metadata["namespace"])
 		if namespace == "" {
 			metadata["namespace"] = "default"
 		}
 	}
 
-	declaration.Configuration["metadata"] = metadata
+	if metadata != nil {
+		declaration.Configuration["metadata"] = metadata
+	}
 	return declaration
 }
 
 // Checks whether the component is namespaced scope or not.
 // While determining if an error occurs, the conversion process skips assigning a namespace value. If comp is originally namespaced scope, then k8s automatically assign a "default" namespace.
 func isNamespacedComponent(comp *component.ComponentDefinition) bool {
+	if comp == nil {
+		return false
+	}
+	if comp.Metadata.IsNamespaced {
+		return true
+	}
 	isNamespaced, _ := mutils.Cast[bool](comp.Metadata.AdditionalProperties["isNamespaced"])
 	return isNamespaced
 }
