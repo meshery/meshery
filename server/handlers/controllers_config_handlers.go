@@ -347,10 +347,16 @@ func (h *Handler) applyControllersConfigToConnection(
 	case connections.MeshsyncDeploymentModeEmbedded:
 		// Restart the in-process run so libmeshsync options (output
 		// filters) and, when the target cluster carries a MeshSync CR, the
-		// watch-list are re-read.
-		contextID := machineCtx.K8sContext.ID
-		ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
-		ctrlHelper.AddMeshsyncDataHandlers(ctx, machineCtx.K8sContext, userID, *h.SystemID, provider)
+		// watch-list are re-read. Serialize the restart with disconnect so
+		// a config reapply cannot attach a new handler after teardown.
+		restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
+			ctrlHelper.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, *h.SystemID, provider)
+		})
+		if !restarted {
+			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
+			return
+		}
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
 	case connections.MeshsyncDeploymentModeOperator:
 		// operator.version fixes the Helm chart version the operator is
@@ -378,6 +384,24 @@ func (h *Handler) applyControllersConfigToConnection(
 		}
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
 	}
+}
+
+// restartEmbeddedMeshSyncIfConnected prevents a config reapply from
+// reattaching MeshSync after disconnect has started. The callback runs while
+// MachineCtx holds its lifecycle lock and receives a consistent context
+// snapshot.
+func restartEmbeddedMeshSyncIfConnected(
+	machineCtx *kubernetes.MachineCtx,
+	restart func(models.K8sContext),
+) bool {
+	if machineCtx == nil || restart == nil {
+		return false
+	}
+	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
+		restart(k8sCtx)
+		return nil
+	})
+	return connected && err == nil
 }
 
 // reapplyControllersConfigToTrackedConnections fans a server-wide defaults

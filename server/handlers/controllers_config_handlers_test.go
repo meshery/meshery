@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
@@ -21,6 +22,43 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestRestartEmbeddedMeshSyncIfConnectedSkipsDisconnectedMachine(t *testing.T) {
+	machineCtx := &kubernetes.MachineCtx{}
+	machineCtx.SetDisconnected(true)
+
+	called := false
+	restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(models.K8sContext) {
+		called = true
+	})
+
+	if restarted {
+		t.Fatal("expected restart to be skipped for a disconnected machine")
+	}
+	if called {
+		t.Fatal("restart callback ran for a disconnected machine")
+	}
+}
+
+func TestRestartEmbeddedMeshSyncIfConnectedUsesContextSnapshot(t *testing.T) {
+	machineCtx := &kubernetes.MachineCtx{}
+	machineCtx.K8sContext.Name = "test-context"
+
+	called := false
+	restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
+		called = true
+		if k8sCtx.Name != "test-context" {
+			t.Errorf("callback received context name %q, want %q", k8sCtx.Name, "test-context")
+		}
+	})
+
+	if !restarted {
+		t.Fatal("expected restart to run for a connected machine")
+	}
+	if !called {
+		t.Fatal("restart callback was not invoked")
+	}
+}
 
 // The four controllers-configuration endpoints are the only way the layered
 // document is written and read, so this file covers them at the wire: what
