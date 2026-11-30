@@ -18,8 +18,10 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"gorm.io/driver/sqlite"
@@ -803,8 +805,15 @@ func newTrackedControllersConfigTestSetup(t *testing.T, mode connections.Meshsyn
 		ID:           "ctx-" + connID.String(),
 		Name:         "test-cluster",
 		ConnectionID: connID.String(),
-		Cluster:      map[string]interface{}{"name": "test-cluster"},
-		Auth:         map[string]interface{}{"name": "test-user"},
+		Server:       "https://127.0.0.1:1",
+		Cluster: map[string]interface{}{
+			"name":    "test-cluster",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+		},
+		Auth: map[string]interface{}{
+			"name": "test-user",
+			"user": map[string]interface{}{"token": "test-token"},
+		},
 	}
 
 	ctrlHelper := models.NewMesheryControllersHelper(
@@ -1059,6 +1068,63 @@ func TestApplyControllersConfigToConnection_OperatorUsesSnapshotUnderConcurrentR
 	<-done
 }
 
+func TestApplyControllersConfigToConnection_OperatorSuppressesSuccessAfterDisconnect(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+
+	applyStarted := make(chan struct{})
+	resumeApply := make(chan struct{})
+	applyDone := make(chan struct{})
+
+	s.handler.applyControllersConfigToCluster = func(
+		ctx context.Context,
+		_ logger.Handler,
+		_ *mesherykube.Client,
+		_ *controllersconfig.MesheryControllersConfig,
+	) (*models.ControllersConfigApplyResult, error) {
+		close(applyStarted)
+		<-resumeApply
+		return &models.ControllersConfigApplyResult{}, nil
+	}
+
+	go func() {
+		defer close(applyDone)
+		s.handler.applyControllersConfigToConnection(
+			context.Background(),
+			s.connID,
+			s.provider.stored[s.connID].Metadata,
+			"test-token",
+			s.userID,
+			s.provider,
+			s.newEventBuilder(),
+		)
+	}()
+
+	select {
+	case <-applyStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for operator cluster apply to start")
+	}
+
+	if _, _, err := (&kubernetes.DisconnectAction{}).Execute(context.Background(), s.machineCtx, nil); err != nil {
+		close(resumeApply)
+		t.Fatalf("DisconnectAction failed: %v", err)
+	}
+
+	close(resumeApply)
+
+	select {
+	case <-applyDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for operator cluster apply to finish")
+	}
+
+	for _, ev := range s.provider.snapshot() {
+		if ev.Description == "Controllers configuration applied to the cluster." {
+			t.Fatalf("unexpected cluster-apply success event after disconnect: %+v", ev)
+		}
+	}
+}
+
 func TestApplyControllersConfigToConnection_OperatorSkipsDisconnectedAndSuppressesEvent(t *testing.T) {
 	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
 	s.machineCtx.SetDisconnected(true)
@@ -1081,20 +1147,53 @@ func TestApplyControllersConfigToConnection_OperatorSkipsDisconnectedAndSuppress
 	}
 }
 
+func TestReconcileConnectedMeshsyncDeploymentMode_RequiresMachineContextAndHelper(t *testing.T) {
+	_, err := reconcileConnectedMeshsyncDeploymentMode(
+		context.Background(),
+		nil,
+		connections.MeshsyncDeploymentModeEmbedded,
+		nil,
+		core.Uuid{},
+		core.Uuid{},
+		nil,
+	)
+	if err == nil || err.Error() != "machine context is nil" {
+		t.Fatalf("expected explicit nil machine context error, got %v", err)
+	}
+
+	machineCtx := &kubernetes.MachineCtx{}
+	_, err = reconcileConnectedMeshsyncDeploymentMode(
+		context.Background(),
+		machineCtx,
+		connections.MeshsyncDeploymentModeEmbedded,
+		nil,
+		core.Uuid{},
+		core.Uuid{},
+		nil,
+	)
+	if err == nil || err.Error() != "controllers helper is nil" {
+		t.Fatalf("expected explicit nil controllers helper error, got %v", err)
+	}
+}
+
 func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.T) {
 	t.Run("reconcileMeshsyncDeploymentMode", func(t *testing.T) {
 		s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
 		s.machineCtx.SetDisconnected(true)
 
-		if err := s.handler.reconcileMeshsyncDeploymentMode(
+		reconciled, err := s.handler.reconcileMeshsyncDeploymentMode(
 			context.Background(),
 			s.connID,
 			connections.MeshsyncDeploymentModeEmbedded,
 			&controllersconfig.MesheryControllersConfig{},
 			s.userID,
 			s.provider,
-		); err != nil {
+		)
+		if err != nil {
 			t.Fatalf("unexpected error for disconnected mode reconcile: %v", err)
+		}
+		if reconciled {
+			t.Fatal("expected disconnected mode reconciliation to be skipped")
 		}
 
 		if got := s.ctrlHelper.GetMeshSyncDataHandlersForEachContext(); got != nil {
@@ -1157,6 +1256,9 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 			if strings.Contains(ev.Description, "embedded MeshSync restarted") {
 				t.Fatalf("unexpected restart event for disconnected connection: %q", ev.Description)
 			}
+			if strings.Contains(ev.Description, "MeshSync deployment mode changed and reconciled") {
+				t.Fatalf("unexpected mode-change success event for disconnected connection: %q", ev.Description)
+			}
 		}
 	})
 
@@ -1171,7 +1273,7 @@ func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.
 			go func() {
 				defer wg.Done()
 				<-start
-				if err := s.handler.reconcileMeshsyncDeploymentMode(
+				if _, err := s.handler.reconcileMeshsyncDeploymentMode(
 					context.Background(),
 					s.connID,
 					connections.MeshsyncDeploymentModeEmbedded,

@@ -144,6 +144,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	if metadata == nil {
 		metadata = core.Map{}
 	}
+	previousMode := connections.MeshsyncDeploymentModeFromMetadata(metadata)
 	if err := connections.SetControllersConfigToMetadata(metadata, override); err != nil {
 		h.log.Error(err)
 		writeMeshkitError(w, err, http.StatusBadRequest)
@@ -179,28 +180,41 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 		CredentialID: connection.CredentialID,
 	}
 
-	// A deployment-mode change tears down and reattaches the controller
-	// machinery for the connection (deploy the operator if the cluster lacks
-	// it, or release this connection's claim on it - never uninstall - and
-	// restart the MeshSync data pipeline). Delegated to the existing mode-change path so
-	// both entry points behave identically.
-	if _, _, modeChanged, err := h.handleMeshSyncDeploymentModeChange(req.Context(), connectionID, payload, token, userID, provider); err != nil {
-		h.log.Error(err)
-		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to apply MeshSync deployment mode change.").WithMetadata(map[string]interface{}{"error": err}).Build()
-		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(w, err, http.StatusInternalServerError)
-		return
-	} else if modeChanged {
-		event := newEvent().WithSeverity(events.Informational).WithDescription("MeshSync deployment mode changed as part of the controllers configuration update.").Build()
-		h.persistAndPublish(provider, token, userID, event)
-	}
-
 	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
 		h.log.Error(err)
 		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist the connection's controllers configuration override.").WithMetadata(map[string]interface{}{"error": err}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
+	}
+
+	// Persist the requested mode before reconciling it. Reconciliation may
+	// take time and must never announce a mode change that was not saved.
+	if previousMode != desiredMode.Mode {
+		reconciled, reconcileErr := h.reconcileMeshsyncDeploymentMode(
+			req.Context(), connectionID, desiredMode.Mode, mergedForMode, userID, provider,
+		)
+		if reconcileErr != nil {
+			h.log.Error(reconcileErr)
+			event := newEvent().WithSeverity(events.Error).
+				WithDescription("MeshSync deployment mode was saved, but reconciliation failed.").
+				WithMetadata(map[string]interface{}{"error": reconcileErr, "connectionId": connectionID}).Build()
+			h.persistAndPublish(provider, token, userID, event)
+			writeMeshkitError(w, reconcileErr, http.StatusInternalServerError)
+			return
+		}
+		if reconciled {
+			event := newEvent().WithSeverity(events.Informational).
+				WithDescription("MeshSync deployment mode changed and reconciled as part of the controllers configuration update.").
+				WithMetadata(map[string]interface{}{
+					"meshsyncDeploymentModeOld": previousMode,
+					"meshsyncDeploymentModeNew": desiredMode.Mode,
+					"connectionId":              connectionID,
+				}).Build()
+			h.persistAndPublish(provider, token, userID, event)
+		} else {
+			h.log.Debugf("controllers config: persisted MeshSync deployment mode for disconnected connection %s; reconciliation deferred until next connect", connectionID)
+		}
 	}
 
 	// Apply the resolved configuration to this connection's cluster (or
@@ -401,12 +415,29 @@ func (h *Handler) applyControllersConfigToConnection(
 		}
 		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		result, err := models.ApplyControllersConfigToCluster(applyCtx, h.log, kubeClient, merged)
+		apply := h.applyControllersConfigToCluster
+		if apply == nil {
+			apply = models.ApplyControllersConfigToCluster
+		}
+		result, err := apply(applyCtx, h.log, kubeClient, merged)
 		if err != nil {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
 			return
 		}
-		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+		// Cluster apply intentionally runs outside the lifecycle lock. Guard
+		// success publication separately so a disconnect during the apply
+		// cannot produce a misleading completion event.
+		stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+			return nil
+		})
+		if guardErr != nil {
+			h.log.Errorf("controllers config: failed to publish cluster apply success event for connection %s: %v", connectionID, guardErr)
+			return
+		}
+		if !stillConnected {
+			h.log.Debugf("controllers config: cluster apply completed after disconnect for connection %s; configuration will be reconciled on next connect", connectionID)
+		}
 	}
 }
 
@@ -524,9 +555,14 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 		return
 	}
 
-	if err := h.reconcileMeshsyncDeploymentMode(context.Background(), connection.ID, desired.Mode, merged, userID, provider); err != nil {
+	reconciled, err := h.reconcileMeshsyncDeploymentMode(context.Background(), connection.ID, desired.Mode, merged, userID, provider)
+	if err != nil {
 		h.log.Error(err)
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to redeploy MeshSync for the deployment mode inherited from the server-wide default.", map[string]interface{}{"error": err, "connectionId": connection.ID})
+		return
+	}
+	if !reconciled {
+		h.log.Debugf("controllers config: persisted inherited MeshSync deployment mode for disconnected connection %s; reconciliation deferred until next connect", connection.ID)
 		return
 	}
 	h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' following the server-wide default.", previous, desired.Mode), map[string]interface{}{
