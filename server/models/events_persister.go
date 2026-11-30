@@ -294,7 +294,7 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 
 	var persisted PersistedEvent
 	err := e.DB.Transaction(func(tx *gorm.DB) error {
-		if tx.Dialector.Name() == "postgres" {
+		if tx.Name() == "postgres" {
 			if err := tx.Exec(
 				"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
 				event.Owner.String(),
@@ -409,7 +409,7 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 
 func openCorrelatedEventQuery(tx *gorm.DB, owner core.Uuid, correlationKey string) *gorm.DB {
 	query := tx.Where("owner = ? AND correlation_key = ? AND resolved_at IS NULL", owner, correlationKey)
-	if tx.Dialector.Name() == "postgres" {
+	if tx.Name() == "postgres" {
 		// Lock the open row so concurrent updates cannot read stale state.
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
