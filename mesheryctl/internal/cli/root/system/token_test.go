@@ -16,6 +16,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCheckTokenNameRejectsBlankName(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{name: "no argument", args: nil, wantErr: true},
+		{name: "too many arguments", args: []string{"one", "two"}, wantErr: true},
+		{name: "empty name", args: []string{""}, wantErr: true},
+		{name: "single space", args: []string{" "}, wantErr: true},
+		{name: "multiple spaces", args: []string{"   "}, wantErr: true},
+		{name: "whitespace characters", args: []string{" \t\n "}, wantErr: true},
+		{name: "valid name", args: []string{"my-token"}},
+		{name: "name with surrounding spaces", args: []string{" my token "}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkTokenName(1)(nil, tt.args)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "token name is required")
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
 func TestTokenCreateCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)

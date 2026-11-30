@@ -17,6 +17,7 @@ package system
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -53,7 +54,7 @@ var tokenCmd = &cobra.Command{
 
 func checkTokenName(n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
-		if len(args) != n || args[0] == "" {
+		if len(args) != n || strings.TrimSpace(args[0]) == "" {
 			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty string", n, len(args))
 		}
 		return nil
