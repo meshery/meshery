@@ -261,6 +261,34 @@ func TestIsNamespacedComponent(t *testing.T) {
 			t.Fatal("expected false for cluster-scoped component")
 		}
 	})
+
+	t.Run("uses OR migration semantics when typed IsNamespaced is false and legacy AdditionalProperties is true", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: false,
+				AdditionalProperties: map[string]interface{}{
+					"isNamespaced": true,
+				},
+			},
+		}
+		if !isNamespacedComponent(comp) {
+			t.Fatal("expected true under OR migration semantics when legacy AdditionalProperties[\"isNamespaced\"] is true")
+		}
+	})
+
+	t.Run("uses OR migration semantics when typed IsNamespaced is true and legacy AdditionalProperties is false", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: true,
+				AdditionalProperties: map[string]interface{}{
+					"isNamespaced": false,
+				},
+			},
+		}
+		if !isNamespacedComponent(comp) {
+			t.Fatal("expected true when typed Metadata.IsNamespaced is true even if legacy AdditionalProperties[\"isNamespaced\"] is false")
+		}
+	})
 }
 
 func TestAssignNamespaceForNamespacedScopedComp(t *testing.T) {
@@ -296,7 +324,10 @@ func TestAssignNamespaceForNamespacedScopedComp(t *testing.T) {
 		}
 		meta := map[string]interface{}{"name": "web", "namespace": "production"}
 		got := assignNamespaceForNamespacedScopedComp(decl, meta, decl)
-		metaMap := got.Configuration["metadata"].(map[string]interface{})
+		metaMap, ok := got.Configuration["metadata"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected metadata map in Configuration, got %T", got.Configuration["metadata"])
+		}
 		if metaMap["namespace"] != "production" {
 			t.Errorf("expected namespace %q, got %v", "production", metaMap["namespace"])
 		}
@@ -373,7 +404,13 @@ metadata:
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		meta := design.Components[0].Configuration["metadata"].(map[string]interface{})
+		if len(design.Components) != 1 {
+			t.Fatalf("expected 1 component, got %d", len(design.Components))
+		}
+		meta, ok := design.Components[0].Configuration["metadata"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected metadata map in configuration, got %T", design.Components[0].Configuration["metadata"])
+		}
 		if meta["namespace"] != "staging" {
 			t.Errorf("expected metadata.namespace %q, got %v", "staging", meta["namespace"])
 		}
@@ -389,11 +426,17 @@ metadata:
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
+		if len(design.Components) != 1 {
+			t.Fatalf("expected 1 component, got %d", len(design.Components))
+		}
 		comp := design.Components[0]
 		if comp.Metadata.IsNamespaced {
 			t.Errorf("expected Metadata.IsNamespaced to be false")
 		}
-		meta := comp.Configuration["metadata"].(map[string]interface{})
+		meta, ok := comp.Configuration["metadata"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected metadata map in configuration, got %T", comp.Configuration["metadata"])
+		}
 		if ns, exists := meta["namespace"]; exists {
 			t.Errorf("expected no namespace for cluster-scoped resource, got %v", ns)
 		}

@@ -564,8 +564,14 @@ func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefi
 	return declaration
 }
 
-// Checks whether the component is namespaced scope or not.
-// While determining if an error occurs, the conversion process skips assigning a namespace value. If comp is originally namespaced scope, then k8s automatically assign a "default" namespace.
+// isNamespacedComponent reports whether comp is namespace-scoped.
+// Because Metadata.IsNamespaced is a non-pointer bool, its zero value (false)
+// cannot distinguish an explicit cluster-scoped false from an unset field on a
+// legacy in-memory struct. For migration compatibility this check therefore uses
+// OR semantics: Metadata.IsNamespaced || legacy AdditionalProperties["isNamespaced"].
+// Components deserialized via JSON/registry never carry the legacy key because
+// ComponentDefinition_Metadata.UnmarshalJSON deletes "isNamespaced" from
+// AdditionalProperties.
 func isNamespacedComponent(comp *component.ComponentDefinition) bool {
 	if comp == nil {
 		return false

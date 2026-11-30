@@ -650,6 +650,34 @@ func TestGetNamespaceForComponent(t *testing.T) {
 			t.Errorf("got %q, want %q", ns, "")
 		}
 	})
+
+	t.Run("uses OR migration semantics when typed IsNamespaced is false and legacy AdditionalProperties is true", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: false,
+				AdditionalProperties: map[string]interface{}{
+					"isNamespaced": true,
+				},
+			},
+		}
+		if ns := getNamespaceForComponent(comp); ns != "default" {
+			t.Errorf("got %q, want %q", ns, "default")
+		}
+	})
+
+	t.Run("uses OR migration semantics when typed IsNamespaced is true and legacy AdditionalProperties is false", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: true,
+				AdditionalProperties: map[string]interface{}{
+					"isNamespaced": false,
+				},
+			},
+		}
+		if ns := getNamespaceForComponent(comp); ns != "default" {
+			t.Errorf("got %q, want %q", ns, "default")
+		}
+	})
 }
 
 // TestIsMissingNamespaceError_SingularKind tests detection of missing namespace errors when error details specify singular kind "namespace".
