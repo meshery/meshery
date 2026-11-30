@@ -1137,10 +1137,6 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 			return existingMeshSyncMode, newMeshSyncMode, false, fmt.Errorf("machine context is nil for connection %s", connectionID)
 		}
 
-		// One snapshot for the teardown and redeploy below: both steps must
-		// use the same context even if a credential refresh lands in between.
-		k8sCtx := machineCtx.K8sContextSnapshot()
-
 		ctrlHelper := machineCtx.MesheryCtrlsHelper
 		if ctrlHelper == nil {
 			return existingMeshSyncMode, newMeshSyncMode, false, fmt.Errorf("machine context does not contain reference to MesheryCtrlsHelper for connection %s", connectionID)
@@ -1158,24 +1154,14 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 			return existingMeshSyncMode, newMeshSyncMode, false, resolveErr
 		}
 
-		// disconnect. The cluster's Meshery Operator stays installed: it is
-		// cluster-scoped, and this connection's mode change does not speak for
-		// the others using it.
-		ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
-		// connect. The controllers configuration is refreshed and stashed
-		// before AddCtxControllerHandlers, which constructs the operator
-		// controller handler with the Helm chart version that document
-		// resolves to (operator.version) and captures it there. Resolving from
-		// the incoming payload's metadata rather than the helper's stale copy
-		// is what lets one save change the mode and the chart version at once.
-		{
-			ctrlHelper.SetControllersConfig(merged)
-			ctrlHelper.
-				SetMeshsyncDeploymentMode(newMeshSyncMode).
-				AddCtxControllerHandlers(k8sCtx).
-				UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
-				DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-				AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+		connected, reconcileErr := reconcileConnectedMeshsyncDeploymentMode(
+			ctx, machineCtx, newMeshSyncMode, merged, userID, mesheryInstanceID, provider,
+		)
+		if reconcileErr != nil {
+			return existingMeshSyncMode, newMeshSyncMode, false, reconcileErr
+		}
+		if !connected {
+			h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
 		}
 
 	}
