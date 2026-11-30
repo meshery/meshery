@@ -1044,3 +1044,29 @@ tokens:
 		assert.Len(t, cfg.Tokens, 2)
 	})
 }
+
+func TestCheckTokenNameRejectsBlankNames(t *testing.T) {
+	validate := checkTokenName(1)
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{name: "valid token name", args: []string{"my-token"}, wantErr: false},
+		{name: "missing token name", args: []string{}, wantErr: true},
+		{name: "empty token name", args: []string{""}, wantErr: true},
+		{name: "whitespace-only token name", args: []string{"   "}, wantErr: true},
+		{name: "tab and newline token name", args: []string{"\t\n"}, wantErr: true},
+		{name: "too many arguments", args: []string{"a", "b"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validate(createTokenCmd, tt.args)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("checkTokenName(1)(%q) error = %v, wantErr %v", tt.args, err, tt.wantErr)
+			}
+		})
+	}
+}
