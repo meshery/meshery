@@ -1125,7 +1125,7 @@ func MapGet(mp map[string]interface{}, key ...string) (interface{}, bool) {
 }
 
 // MapSet takes in the map that needs to be manipulated, the value that needs to
-// be assigned to be assigned and the key - each key goes one level deeper in the map
+// be assigned and the key - each key goes one level deeper in the map
 func MapSet(mp map[string]interface{}, value interface{}, key ...string) {
 	var _mapSet func(map[string]interface{}, interface{}, ...string) map[string]interface{}
 
