@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -257,4 +258,13 @@ func SafeOpenFile(providedPath string) (*os.File, error) {
 func isPaginationError(err error) bool {
 	code := meshkiterrors.GetCode(err)
 	return code == models.ErrPageNumberCode || code == models.ErrPageSizeCode
+}
+
+// getPageSizeParam extracts the pagination page-size query parameter,
+// preferring canonical camelCase "pageSize" and falling back to legacy "pagesize".
+func getPageSizeParam(q url.Values) string {
+	if pageSize := q.Get("pageSize"); pageSize != "" {
+		return pageSize
+	}
+	return q.Get("pagesize")
 }
