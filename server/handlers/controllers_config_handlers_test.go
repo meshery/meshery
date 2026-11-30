@@ -1018,22 +1018,53 @@ func TestApplyControllersConfigToConnection_EmbeddedConcurrentDisconnectSerializ
 
 func TestApplyControllersConfigToConnection_OperatorUsesSnapshotUnderConcurrentRefresh(t *testing.T) {
 	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+	s.machineCtx.OperatorTracker = models.NewOperatorTracker(true)
+
+	type appliedClusterTarget struct {
+		host        string
+		bearerToken string
+	}
+	wantA := appliedClusterTarget{host: "https://127.0.0.1:1", bearerToken: "token-a"}
+	wantB := appliedClusterTarget{host: "https://127.0.0.2:1", bearerToken: "token-b"}
+
+	var (
+		observedMu sync.Mutex
+		observed   []appliedClusterTarget
+	)
+	s.handler.applyControllersConfigToCluster = func(
+		_ context.Context,
+		_ logger.Handler,
+		kubeClient *mesherykube.Client,
+		_ *controllersconfig.MesheryControllersConfig,
+	) (*models.ControllersConfigApplyResult, error) {
+		if kubeClient == nil {
+			t.Error("applyControllersConfigToCluster received nil kubeClient")
+			return &models.ControllersConfigApplyResult{}, nil
+		}
+		observedMu.Lock()
+		observed = append(observed, appliedClusterTarget{
+			host:        kubeClient.RestConfig.Host,
+			bearerToken: kubeClient.RestConfig.BearerToken,
+		})
+		observedMu.Unlock()
+		return &models.ControllersConfigApplyResult{}, nil
+	}
 
 	ctxA := models.K8sContext{
 		ID:           s.k8sCtx.ID,
 		Name:         s.k8sCtx.Name,
 		ConnectionID: s.k8sCtx.ConnectionID,
-		Server:       "https://127.0.0.1:1",
-		Cluster:      map[string]interface{}{"name": "test-cluster", "cluster": map[string]interface{}{"server": "https://127.0.0.1:1"}},
-		Auth:         map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": "token-a"}},
+		Server:       wantA.host,
+		Cluster:      map[string]interface{}{"name": "test-cluster", "cluster": map[string]interface{}{"server": wantA.host}},
+		Auth:         map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": wantA.bearerToken}},
 	}
 	ctxB := models.K8sContext{
 		ID:           s.k8sCtx.ID,
 		Name:         s.k8sCtx.Name,
 		ConnectionID: s.k8sCtx.ConnectionID,
-		Server:       "https://127.0.0.2:1",
-		Cluster:      map[string]interface{}{"name": "test-cluster", "cluster": map[string]interface{}{"server": "https://127.0.0.2:1"}},
-		Auth:         map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": "token-b"}},
+		Server:       wantB.host,
+		Cluster:      map[string]interface{}{"name": "test-cluster", "cluster": map[string]interface{}{"server": wantB.host}},
+		Auth:         map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": wantB.bearerToken}},
 	}
 	if _, err := s.machineCtx.RefreshK8sContext(ctxA, events.NewEvent(), s.handler.log); err != nil {
 		t.Fatalf("initial RefreshK8sContext failed: %v", err)
@@ -1054,7 +1085,8 @@ func TestApplyControllersConfigToConnection_OperatorUsesSnapshotUnderConcurrentR
 		}
 	}()
 
-	for i := 0; i < 10; i++ {
+	const applyCount = 10
+	for i := 0; i < applyCount; i++ {
 		s.handler.applyControllersConfigToConnection(
 			context.Background(),
 			s.connID,
@@ -1066,6 +1098,29 @@ func TestApplyControllersConfigToConnection_OperatorUsesSnapshotUnderConcurrentR
 		)
 	}
 	<-done
+
+	observedMu.Lock()
+	gotTargets := append([]appliedClusterTarget(nil), observed...)
+	observedMu.Unlock()
+
+	if len(gotTargets) != applyCount {
+		t.Fatalf("applyControllersConfigToCluster invocations = %d, want %d", len(gotTargets), applyCount)
+	}
+	for i, got := range gotTargets {
+		if got != wantA && got != wantB {
+			t.Fatalf("invocation %d received inconsistent RestConfig snapshot %+v (want %+v or %+v)", i, got, wantA, wantB)
+		}
+	}
+
+	persisted := s.provider.snapshot()
+	if len(persisted) != applyCount {
+		t.Fatalf("persisted events = %d, want %d: %+v", len(persisted), applyCount, persisted)
+	}
+	for i, ev := range persisted {
+		if ev.Severity != events.Informational || ev.Description != "Controllers configuration applied to the cluster." {
+			t.Fatalf("event %d = (severity=%s, description=%q), want informational cluster-apply event", i, ev.Severity, ev.Description)
+		}
+	}
 }
 
 func TestApplyControllersConfigToConnection_OperatorSuppressesSuccessAfterDisconnect(t *testing.T) {
