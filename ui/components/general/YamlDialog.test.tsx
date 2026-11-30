@@ -226,14 +226,24 @@ describe('YamlDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to toggleFullScreen for dialog dismissal when onClose is omitted', async () => {
+  it('falls back to toggleFullScreen for dialog dismissal when onClose is omitted and fullScreen is true', async () => {
     const toggleFullScreen = vi.fn();
     const user = userEvent.setup();
 
-    render(<YAMLDialog {...baseProps} toggleFullScreen={toggleFullScreen} />);
+    render(<YAMLDialog {...baseProps} fullScreen={true} toggleFullScreen={toggleFullScreen} />);
     await user.click(screen.getByTestId('dialog-close-trigger'));
 
     expect(toggleFullScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not toggle into fullscreen on dismissal when onClose is omitted and fullScreen is false', async () => {
+    const toggleFullScreen = vi.fn();
+    const user = userEvent.setup();
+
+    render(<YAMLDialog {...baseProps} fullScreen={false} toggleFullScreen={toggleFullScreen} />);
+    await user.click(screen.getByTestId('dialog-close-trigger'));
+
+    expect(toggleFullScreen).not.toHaveBeenCalled();
   });
 
   it('omits action buttons when isReadOnly is true', () => {

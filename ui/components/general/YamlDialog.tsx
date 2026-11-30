@@ -24,7 +24,7 @@ interface YAMLDialogProps {
   deleteHandler: () => void;
   updateHandler: () => void;
   isReadOnly?: boolean;
-  type?: 'pattern' | 'filter' | string;
+  type?: 'pattern' | 'filter';
   updatePermissionKey?: string;
   deletePermissionKey?: string;
   onClose?: () => void;
@@ -70,11 +70,19 @@ const YAMLDialog = ({
       `YAMLDialog: could not resolve a permission key (type="${type}"). Pass a valid type ('pattern' | 'filter') or explicit updatePermissionKey/deletePermissionKey props.`,
     );
   }
+
+  // When onClose is omitted, fall back to toggleFullScreen only if the dialog is in
+  // fullscreen mode. Current callers (MesheryPatternCard, FiltersCard) mount YAMLDialog
+  // only when fullScreen is true, so toggling unmounts it. In windowed mode without an
+  // explicit onClose, do not call toggleFullScreen to prevent Escape/backdrop clicks
+  // from inadvertently entering fullscreen.
+  const handleClose = onClose || (fullScreen ? toggleFullScreen : undefined);
+
   return (
     <Dialog
       aria-labelledby={dialogTitleId}
       open
-      onClose={onClose || toggleFullScreen}
+      onClose={handleClose}
       maxWidth="md"
       fullScreen={fullScreen}
       fullWidth={!fullScreen}
