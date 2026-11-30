@@ -1,4 +1,4 @@
-// Command schema-survey reports which JSON Schema / OpenAPI features the
+// Command schemasurvey reports which JSON Schema / OpenAPI features the
 // component schemas under Meshery's models/ directory actually use.
 //
 // It reads every component definition (models/<model>/<version>/<defVersion>/components/*.json),
@@ -7,7 +7,7 @@
 // $defs and dependentSchemas are treated as names, not keywords, so a property
 // called "nullable" is not counted as the nullable keyword.
 //
-// Usage: go run . -models /path/to/meshery/models [-json out.json]
+// Usage, from the repository root: go run ./server/tools/schemasurvey -models models [-json out.json]
 package main
 
 import (

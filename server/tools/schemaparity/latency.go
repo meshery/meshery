@@ -112,7 +112,7 @@ func latencyRow(f string, runs int) (err error) {
 		qLoad.Round(time.Microsecond), kLoad.Round(time.Microsecond),
 		qValid.Round(time.Microsecond), kValid.Round(time.Microsecond),
 		qInv, kInv)
-return nil
+	return nil
 }
 
 // firstInvalid returns valid with the first applicable invalid mutation, and
