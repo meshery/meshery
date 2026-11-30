@@ -16,6 +16,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // newCorrelationTestPersister returns an EventsPersister over a database built
@@ -1406,6 +1407,36 @@ func TestPersistEventRetryByIDBindsItsIdempotencyKey(t *testing.T) {
 				t.Fatalf("got %+v, want the one original event, uncounted", rows)
 			}
 		})
+	}
+}
+
+func TestCorrelatedOpenEventPostgresLockClause(t *testing.T) {
+	db, err := gorm.Open(postgres.New(postgres.Config{
+		DSN:                  "host=localhost user=meshery password=meshery dbname=meshery port=5432 sslmode=disable",
+		PreferSimpleProtocol: true,
+	}), &gorm.Config{
+		DryRun:               true,
+		DisableAutomaticPing: true,
+	})
+	if err != nil {
+		t.Fatalf("open dry-run PostgreSQL dialector: %v", err)
+	}
+
+	owner := mustUUID(t)
+	correlationKey := "meshery-server/k8s-connection/test/unreachable"
+	var open events.Event
+	result := db.
+		Where("owner = ? AND correlation_key = ? AND resolved_at IS NULL", owner, correlationKey).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Limit(1).
+		Find(&open)
+	if result.Error != nil {
+		t.Fatalf("generate PostgreSQL open-event query: %v", result.Error)
+	}
+
+	generated := db.Dialector.Explain(result.Statement.SQL.String(), result.Statement.Vars...)
+	if !strings.Contains(strings.ToUpper(generated), "FOR UPDATE") {
+		t.Fatalf("PostgreSQL open-event query does not lock the selected row:\n%s", generated)
 	}
 }
 
