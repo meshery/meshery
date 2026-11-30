@@ -1043,7 +1043,9 @@ func TestEventStreamHandler_WriteErrorStopsAdapterProducer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request local event stream: %v", err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		_ = response.Body.Close()
+	}()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("event stream status = %d, want %d", response.StatusCode, http.StatusOK)
 	}
@@ -1079,7 +1081,9 @@ func TestEventStreamHandler_WriteErrorStopsCoreProducer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request local event stream: %v", err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		_ = response.Body.Close()
+	}()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("event stream status = %d, want %d", response.StatusCode, http.StatusOK)
 	}
