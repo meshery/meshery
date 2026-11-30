@@ -291,9 +291,10 @@ removing the operator from underneath every other connection to that cluster,
 and two connections connecting together raced into `helm install` for the same
 release. The cluster-scoped rules live in `server/models/operator_cluster_lifecycle.go`:
 
-- **Implicit transitions never uninstall.** Disconnect, delete and both
-  deployment-mode switch paths (`reconcileMeshsyncDeploymentMode` and the
-  connection update handler) run `DetachFromCluster`, which calls
+- **Implicit transitions never uninstall.** Disconnect, delete, and
+  deployment-mode reconciliation (`reconcileMeshsyncDeploymentMode`, shared by
+  `setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
+  `reconcileInheritedDeploymentMode`) run `DetachFromCluster`, which calls
   `ReleaseOperator` - it drops the connection's claim and touches nothing in the
   cluster - then removes the controller and MeshSync data handlers.
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
@@ -573,14 +574,20 @@ error event describing the failed reconciliation.
 Live application and deployment-mode reconciliation
 (`applyControllersConfigToConnection` and `reconcileMeshsyncDeploymentMode`)
 use `MachineCtx.WithConnectedK8sContext` for lifecycle-sensitive handler
-attachment, embedded MeshSync restart, and mode reconciliation. Operator-mode
-`ApplyControllersConfigToCluster` runs outside that lifecycle lock because it
-can take up to two minutes. The handler checks `IsDisconnected` before starting
-the apply, but a disconnect can race after that check, so an in-flight cluster
-apply may still complete after disconnect. Its success event is published only
-if a subsequent `WithConnectedK8sContext` guard confirms the connection is
-still connected. If disconnect wins that race, the success event is suppressed
-and the persisted configuration is reconciled on the next connect.
+attachment, embedded MeshSync restart, and mode reconciliation. When a
+connection is disconnected or disconnecting, `reconcileMeshsyncDeploymentMode`
+reports the reconciliation as skipped (`reconciled = false`, `err = nil`) rather
+than successful, and `applyControllersConfigToConnection` returns early; callers
+(`UpdateConnectionControllersConfig` and `reconcileInheritedDeploymentMode`)
+suppress their mode-changed and apply-completed events and defer reconciliation
+to the next connect. Operator-mode `ApplyControllersConfigToCluster` runs
+outside that lifecycle lock because it can take up to two minutes. The handler
+checks `IsDisconnected` before starting the apply, but a disconnect can race
+after that check, so an in-flight cluster apply may still complete after
+disconnect. Its success event is published only if a subsequent
+`WithConnectedK8sContext` guard confirms the connection is still connected. If
+disconnect wins that race, the success event is suppressed and the persisted
+configuration is reconciled on the next connect.
 
 ## Known gaps
 

@@ -336,7 +336,8 @@ func (h *Handler) flushMeshsyncAction(
 // never uninstalls the cluster-scoped Meshery Operator. It reads the live
 // machine context, so it requires the connection's FSM in the tracker, and
 // skips reconciliation via WithConnectedK8sContext when the connection is
-// disconnected. Safe to run in a detached goroutine.
+// disconnected, returning (false, nil) instead of reporting completion. Safe to
+// run in a detached goroutine.
 //
 // merged is the connection's resolved (layered) controllers configuration. It
 // is stashed on the helper before the handlers are re-attached because the
