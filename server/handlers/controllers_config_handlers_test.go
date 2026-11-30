@@ -12,9 +12,12 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/meshery/meshery/server/machines"
+	k8smachine "github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
@@ -704,5 +707,101 @@ func TestReconcileInheritedDeploymentMode_SkipsConnectionWithUnparseableOverride
 	}
 	if raw := connection.Metadata[connections.ControllersConfigMetadataKey]; raw != "{not json" {
 		t.Fatalf("the unreadable override must be left intact for deliberate correction, got %#v", raw)
+	}
+}
+
+// TestApplyControllersConfigToConnection_EmbeddedMeshSync_SkipsDisconnectedMachine
+// verifies that when a Kubernetes connection is disconnected (or disconnecting),
+// embedded MeshSync restart does not reattach data handlers and skips emitting
+// the informational restart event.
+func TestApplyControllersConfigToConnection_EmbeddedMeshSync_SkipsDisconnectedMachine(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	h.MeshsyncDefaultDeploymentMode = connections.MeshsyncDeploymentModeEmbedded
+
+	connectionID := uuid.Must(uuid.NewV4())
+	metadata := core.Map{
+		connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+	}
+
+	mesheryCtrlsHelper := models.NewMesheryControllersHelper(
+		h.log,
+		controllers.OperatorDeploymentConfig{},
+		h.dbHandler,
+		nil,
+		nil,
+		nil,
+	)
+	mctx := &k8smachine.MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-context",
+			ConnectionID: connectionID.String(),
+		},
+		MesheryCtrlsHelper: mesheryCtrlsHelper,
+	}
+	mctx.SetDisconnected(true)
+
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{
+			connectionID: {ID: connectionID, Context: mctx},
+		},
+	}
+
+	newEvent := func() *events.EventBuilder {
+		return events.NewEvent().ActedUpon(connectionID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+	}
+
+	h.applyControllersConfigToConnection(context.Background(), connectionID, metadata, "token", uuid.Must(uuid.NewV4()), provider, newEvent)
+
+	if len(provider.events) != 0 {
+		t.Fatalf("expected no events on disconnected machine, got %d", len(provider.events))
+	}
+}
+
+// TestApplyControllersConfigToConnection_EmbeddedMeshSync_ConnectedMachine
+// verifies that when a Kubernetes connection is connected, embedded MeshSync
+// restart runs under WithConnectedK8sContext and emits the informational restart event.
+func TestApplyControllersConfigToConnection_EmbeddedMeshSync_ConnectedMachine(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	h.MeshsyncDefaultDeploymentMode = connections.MeshsyncDeploymentModeEmbedded
+
+	connectionID := uuid.Must(uuid.NewV4())
+	metadata := core.Map{
+		connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+	}
+
+	mesheryCtrlsHelper := models.NewMesheryControllersHelper(
+		h.log,
+		controllers.OperatorDeploymentConfig{},
+		h.dbHandler,
+		nil,
+		nil,
+		nil,
+	)
+	mctx := &k8smachine.MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-context",
+			ConnectionID: connectionID.String(),
+		},
+		MesheryCtrlsHelper: mesheryCtrlsHelper,
+	}
+
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{
+			connectionID: {ID: connectionID, Context: mctx},
+		},
+	}
+
+	newEvent := func() *events.EventBuilder {
+		return events.NewEvent().ActedUpon(connectionID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+	}
+
+	h.applyControllersConfigToConnection(context.Background(), connectionID, metadata, "token", uuid.Must(uuid.NewV4()), provider, newEvent)
+
+	if len(provider.events) != 1 {
+		t.Fatalf("expected 1 informational event on connected machine, got %d", len(provider.events))
+	}
+	wantDesc := "Controllers configuration applied: embedded MeshSync restarted with the updated configuration."
+	if provider.events[0].Description != wantDesc {
+		t.Fatalf("event description = %q, want %q", provider.events[0].Description, wantDesc)
 	}
 }

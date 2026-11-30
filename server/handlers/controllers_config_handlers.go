@@ -359,11 +359,20 @@ func (h *Handler) applyControllersConfigToConnection(
 	case connections.MeshsyncDeploymentModeEmbedded:
 		// Restart the in-process run so libmeshsync options (output
 		// filters) and, when the target cluster carries a MeshSync CR, the
-		// watch-list are re-read.
-		contextID := machineCtx.K8sContext.ID
-		ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
-		ctrlHelper.AddMeshsyncDataHandlers(ctx, machineCtx.K8sContext, userID, *h.SystemID, provider)
-		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
+		// watch-list are re-read. Serialize with connection lifecycle
+		// so a disconnect in flight skips handler reattachment.
+		restarted, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
+			ctrlHelper.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, *h.SystemID, provider)
+			return nil
+		})
+		if err != nil {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to restart embedded MeshSync with updated controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
+			return
+		}
+		if restarted {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
+		}
 	case connections.MeshsyncDeploymentModeOperator:
 		// operator.version fixes the Helm chart version the operator is
 		// deployed at, and the controller handler captures it at construction,
