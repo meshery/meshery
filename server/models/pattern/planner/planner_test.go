@@ -412,8 +412,8 @@ func TestCreatePlanRejectsMissingComponentID(t *testing.T) {
 	if plan != nil {
 		t.Fatal("expected nil plan")
 	}
-	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
-		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	if got := errorCode(t, err); got != "meshery-server-1503" {
+		t.Fatalf("got error code %s, want %s", got, "meshery-server-1503")
 	}
 	if !strings.Contains(err.Error(), "missing-id") {
 		t.Errorf("error %q does not identify the component", err)
@@ -425,8 +425,8 @@ func TestCreatePlanRejectsMissingComponentIDWithUnnamedComponent(t *testing.T) {
 	comp.ID = uuid.Nil
 
 	_, err := CreatePlan(newDesign("missing-id-design", comp), nil, false)
-	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
-		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	if got := errorCode(t, err); got != "meshery-server-1503" {
+		t.Fatalf("got error code %s, want %s", got, "meshery-server-1503")
 	}
 	if !strings.Contains(err.Error(), "component at index 0 (unnamed)") {
 		t.Errorf("error %q does not identify the unnamed component", err)
@@ -439,8 +439,8 @@ func TestCreatePlanRejectsDuplicateComponentID(t *testing.T) {
 	second.ID = first.ID
 
 	_, err := CreatePlan(newDesign("duplicate-id-design", first, second), nil, false)
-	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
-		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	if got := errorCode(t, err); got != "meshery-server-1503" {
+		t.Fatalf("got error code %s, want %s", got, "meshery-server-1503")
 	}
 
 	for _, want := range []string{"frontend", "backend", first.ID.String()} {
@@ -456,8 +456,8 @@ func TestCreatePlanRejectsDuplicateIDWithUnnamedComponent(t *testing.T) {
 	second.ID = first.ID
 
 	_, err := CreatePlan(newDesign("duplicate-id-design", first, second), nil, false)
-	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
-		t.Fatalf("got error code %s, want %s", got, ErrInvalidComponentIDCode)
+	if got := errorCode(t, err); got != "meshery-server-1503" {
+		t.Fatalf("got error code %s, want %s", got, "meshery-server-1503")
 	}
 
 	for _, want := range []string{"frontend", "component at index 1 (unnamed)", first.ID.String()} {
