@@ -313,6 +313,7 @@ func TestPreRunEValidation(t *testing.T) {
 		name         string
 		args         []string
 		setup        func(t *testing.T, root string)
+		isWorktree   bool
 		expectError  bool
 		expectedCode string
 		errorMsg     string
@@ -324,6 +325,17 @@ func TestPreRunEValidation(t *testing.T) {
 				chdir(t, root)
 				resetGenerateFlags(generateCmd)
 			},
+			expectError: true,
+			errorMsg:    "isn't specified",
+		},
+		{
+			name: "No input source specified from valid worktree repo root",
+			args: []string{},
+			setup: func(t *testing.T, root string) {
+				chdir(t, root)
+				resetGenerateFlags(generateCmd)
+			},
+			isWorktree:  true,
 			expectError: true,
 			errorMsg:    "isn't specified",
 		},
@@ -342,7 +354,7 @@ func TestPreRunEValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := setupMockMesheryRepo(t, false)
+			root := setupMockMesheryRepo(t, tt.isWorktree)
 			if tt.setup != nil {
 				tt.setup(t, root)
 			}
