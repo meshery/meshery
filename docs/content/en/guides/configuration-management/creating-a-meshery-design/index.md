@@ -44,6 +44,8 @@ The configurator lists a form for each component of the model, such as _Deployme
 
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 
+If a red error icon appears next to a section such as Spec, a required property is still missing (for example, must have required property 'template'). This is expected while you fill in the form. Hover over the icon to see which property is missing; it clears once all required fields are filled in.
+
 Choose another category or model at any time to add components from it to the same design. Changing the category clears the selected model and collapses its component forms; choose a model in the new category to show its forms again.
 
 ### Step 5: Save the design
