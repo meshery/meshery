@@ -2,13 +2,19 @@ package models
 
 import (
 	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -28,6 +34,49 @@ func newCorrelationTestPersister(t *testing.T) *EventsPersister {
 	return &EventsPersister{DB: db}
 }
 
+func newPostgresCorrelationTestPersister(t *testing.T) (*EventsPersister, string) {
+	t.Helper()
+	dsn := os.Getenv("MESHERY_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set MESHERY_TEST_POSTGRES_DSN to run PostgreSQL integration tests")
+	}
+
+	id, err := uuid.NewV4()
+	if err != nil {
+		t.Fatalf("new application name: %v", err)
+	}
+	applicationName := "meshery_event_lock_test_" + strings.ReplaceAll(id.String(), "-", "")
+	if parsed, parseErr := url.Parse(dsn); parseErr == nil && parsed.Scheme != "" {
+		query := parsed.Query()
+		query.Set("application_name", applicationName)
+		parsed.RawQuery = query.Encode()
+		dsn = parsed.String()
+	} else {
+		dsn += " application_name=" + applicationName
+	}
+
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open PostgreSQL test database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get PostgreSQL sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(5)
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("close PostgreSQL test database: %v", err)
+		}
+	})
+
+	handler := &database.Handler{DB: db}
+	if err := AutoMigrateSystemTables(handler); err != nil {
+		t.Fatalf("migrate PostgreSQL test database: %v", err)
+	}
+	return &EventsPersister{DB: handler}, applicationName
+}
+
 func conditionEvent(owner core.Uuid, key, description string) *events.EventBuilder {
 	return events.NewEvent().
 		FromOwner(owner).
@@ -45,6 +94,15 @@ func storedEvents(t *testing.T, p *EventsPersister, owner core.Uuid) []events.Ev
 		t.Fatalf("read events: %v", err)
 	}
 	return rows
+}
+
+func cleanupPostgresEvents(t *testing.T, p *EventsPersister, owner core.Uuid) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := p.DB.Where("owner = ?", owner).Delete(&events.Event{}).Error; err != nil {
+			t.Errorf("clean up PostgreSQL events: %v", err)
+		}
+	})
 }
 
 // count and timeOf read optional fields without dereferencing nil, so a failing
@@ -70,6 +128,221 @@ func mustPersist(t *testing.T, p *EventsPersister, event *events.Event) Persiste
 		t.Fatalf("PersistEvent: %v", err)
 	}
 	return persisted
+}
+
+type postgresPersistResult struct {
+	persisted PersistedEvent
+	err       error
+}
+
+func TestOpenCorrelatedEventQueryUsesPostgresRowLock(t *testing.T) {
+	db, err := gorm.Open(postgres.New(postgres.Config{
+		DSN:                  "host=localhost dbname=meshery sslmode=disable",
+		PreferSimpleProtocol: true,
+	}), &gorm.Config{
+		DryRun:               true,
+		DisableAutomaticPing: true,
+	})
+	if err != nil {
+		t.Fatalf("open dry-run PostgreSQL dialector: %v", err)
+	}
+
+	var open events.Event
+	result := openCorrelatedEventQuery(db, mustUUID(t), "test/correlation").Find(&open)
+	if result.Error != nil {
+		t.Fatalf("generate PostgreSQL open-event query: %v", result.Error)
+	}
+	if !strings.Contains(strings.ToUpper(result.Statement.SQL.String()), "FOR UPDATE") {
+		t.Fatalf("production open-event query has no row lock:\n%s", result.Statement.SQL.String())
+	}
+}
+
+func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
+	p, _ := newPostgresCorrelationTestPersister(t)
+	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
+	key := "meshery-server/postgres/concurrent-open"
+	const writers = 8
+	start := make(chan struct{})
+	results := make(chan postgresPersistResult, writers)
+
+	for i := 0; i < writers; i++ {
+		go func() {
+			<-start
+			event := conditionEvent(owner, key, "concurrent occurrence").Build()
+			persisted, err := p.PersistEvent(*event, "")
+			results <- postgresPersistResult{persisted: persisted, err: err}
+		}()
+	}
+	close(start)
+
+	for i := 0; i < writers; i++ {
+		got := <-results
+		if got.err != nil {
+			t.Fatalf("persist concurrent event: %v", got.err)
+		}
+	}
+
+	rows := storedEvents(t, p, owner)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want exactly one open event", len(rows))
+	}
+	if count(rows[0].OccurrenceCount) != writers {
+		t.Fatalf("occurrence count = %d, want %d", count(rows[0].OccurrenceCount), writers)
+	}
+	if rows[0].ResolvedAt != nil {
+		t.Fatalf("concurrent open event unexpectedly resolved at %v", rows[0].ResolvedAt)
+	}
+}
+
+func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T) {
+	p, _ := newPostgresCorrelationTestPersister(t)
+	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
+	event := conditionEvent(owner, "meshery-server/postgres/concurrent-replay", "same event").Build()
+	const retries = 8
+	start := make(chan struct{})
+	results := make(chan postgresPersistResult, retries)
+	for i := 0; i < retries; i++ {
+		go func() {
+			<-start
+			persisted, err := p.PersistEvent(*event, "")
+			results <- postgresPersistResult{persisted: persisted, err: err}
+		}()
+	}
+	close(start)
+
+	created, replayed := 0, 0
+	for i := 0; i < retries; i++ {
+		got := <-results
+		if got.err != nil {
+			t.Fatalf("persist concurrent retry: %v", got.err)
+		}
+		switch got.persisted.Disposition {
+		case EventCreated:
+			created++
+		case EventReplayed:
+			replayed++
+		default:
+			t.Fatalf("got disposition %s, want created or replayed", got.persisted.Disposition)
+		}
+	}
+	if created != 1 || replayed != retries-1 {
+		t.Fatalf("got %d created and %d replayed, want 1 created and %d replayed", created, replayed, retries-1)
+	}
+
+	rows := storedEvents(t, p, owner)
+	if len(rows) != 1 || count(rows[0].OccurrenceCount) != 1 {
+		t.Fatalf("got %+v, want one uncounted stored event", rows)
+	}
+}
+
+func TestPersistCorrelatedEventPostgresDoesNotOverwriteResolvedRow(t *testing.T) {
+	p, applicationName := newPostgresCorrelationTestPersister(t)
+	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
+	key := "meshery-server/postgres/concurrent-resolution"
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	opened := mustPersist(t, p, conditionEvent(owner, key, "open").
+		WithLastSeenAt(base).Build())
+
+	tx := p.DB.Begin()
+	if tx.Error != nil {
+		t.Fatalf("begin row-lock transaction: %v", tx.Error)
+	}
+	var backendPID int
+	if err := tx.Raw("SELECT pg_backend_pid()").Scan(&backendPID).Error; err != nil {
+		_ = tx.Rollback().Error
+		t.Fatalf("get locking backend PID: %v", err)
+	}
+	var locked events.Event
+	if err := openCorrelatedEventQuery(tx, owner, key).Take(&locked).Error; err != nil {
+		_ = tx.Rollback().Error
+		t.Fatalf("lock open event: %v", err)
+	}
+
+	resolvedAt := base.Add(time.Hour)
+	if err := tx.Model(&locked).Updates(map[string]interface{}{
+		"resolved_at":  resolvedAt,
+		"last_seen_at": resolvedAt,
+		"updated_at":   resolvedAt,
+	}).Error; err != nil {
+		_ = tx.Rollback().Error
+		t.Fatalf("stage event resolution: %v", err)
+	}
+
+	done := make(chan postgresPersistResult, 1)
+	olderOccurrence := conditionEvent(owner, key, "late occurrence").
+		WithLastSeenAt(base.Add(-time.Hour)).Build()
+	go func() {
+		persisted, err := p.PersistEvent(*olderOccurrence, "")
+		done <- postgresPersistResult{persisted: persisted, err: err}
+	}()
+
+	if err := waitForPostgresBlockedWriter(p, applicationName, backendPID, 5*time.Second); err != nil {
+		_ = tx.Rollback().Error
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("event writer did not finish after rolling back the blocking transaction")
+		}
+		t.Fatal(err)
+	}
+	if err := tx.Commit().Error; err != nil {
+		t.Fatalf("commit resolution: %v", err)
+	}
+
+	var persisted postgresPersistResult
+	select {
+	case persisted = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("event writer did not finish after the resolution lock was released")
+	}
+	if persisted.err != nil {
+		t.Fatalf("persist concurrent occurrence: %v", persisted.err)
+	}
+	if persisted.persisted.Disposition != EventCreated || persisted.persisted.Event.ID == opened.Event.ID {
+		t.Fatalf("late occurrence disposition = %s for %s; want a new event after the resolved row",
+			persisted.persisted.Disposition, persisted.persisted.Event.ID)
+	}
+
+	var stored events.Event
+	if err := p.DB.Where("id = ?", opened.Event.ID).Take(&stored).Error; err != nil {
+		t.Fatalf("read resolved event: %v", err)
+	}
+	if stored.ResolvedAt == nil || !stored.ResolvedAt.Equal(resolvedAt) {
+		t.Fatalf("resolved_at = %v, want %v", stored.ResolvedAt, resolvedAt)
+	}
+	if stored.LastSeenAt == nil || !stored.LastSeenAt.Equal(resolvedAt) {
+		t.Fatalf("last_seen_at = %v, want %v", stored.LastSeenAt, resolvedAt)
+	}
+	if count(stored.OccurrenceCount) != 1 {
+		t.Fatalf("resolved event occurrence count = %d, want 1", count(stored.OccurrenceCount))
+	}
+}
+
+func waitForPostgresBlockedWriter(p *EventsPersister, applicationName string, blockingPID int, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		var blocked bool
+		err := p.DB.Raw(`
+			SELECT EXISTS (
+				SELECT 1
+				FROM pg_stat_activity
+				WHERE application_name = ?
+				  AND pid <> ?
+				  AND wait_event_type = 'Lock'
+				  AND ? = ANY(pg_blocking_pids(pid))
+			)`, applicationName, blockingPID, blockingPID).Scan(&blocked).Error
+		if err != nil {
+			return fmt.Errorf("check PostgreSQL lock wait: %w", err)
+		}
+		if blocked {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return fmt.Errorf("writer did not block on PostgreSQL backend %d within %s", blockingPID, timeout)
 }
 
 // An event that sets none of the new fields is recorded as a new row every
@@ -774,6 +1047,39 @@ func TestPersistEventConcurrentIdempotencyKeyRecordsOnce(t *testing.T) {
 	wg.Wait()
 	if rows := storedEvents(t, p, owner); len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+}
+
+func TestPersistEventConcurrentCorrelatedCreatesSQLite(t *testing.T) {
+	p := newCorrelationTestPersister(t)
+	owner := mustUUID(t)
+	const writers = 8
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	for i := 0; i < writers; i++ {
+		go func() {
+			<-start
+			_, err := p.PersistEvent(*conditionEvent(owner, "meshery-server/sqlite/concurrent-open", "concurrent occurrence").Build(), "")
+			results <- err
+		}()
+	}
+	close(start)
+
+	for i := 0; i < writers; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("persist concurrent SQLite event: %v", err)
+		}
+	}
+
+	rows := storedEvents(t, p, owner)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want exactly one open event", len(rows))
+	}
+	if count(rows[0].OccurrenceCount) != writers {
+		t.Fatalf("occurrence count = %d, want %d", count(rows[0].OccurrenceCount), writers)
+	}
+	if rows[0].ResolvedAt != nil {
+		t.Fatalf("concurrent open event unexpectedly resolved at %v", rows[0].ResolvedAt)
 	}
 }
 
