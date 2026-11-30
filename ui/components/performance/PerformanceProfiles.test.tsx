@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SistentThemeProvider } from '@sistent/sistent';
 
 // PerformanceProfiles is the table+grid view manager for performance
@@ -18,6 +18,7 @@ const {
   getProfilesQuery,
   canSpy,
   widthSpy,
+  dataTableToolbarSpy,
   PROFILES_QUERY_RESULT,
   EMPTY_PROFILES_QUERY_RESULT,
   queryState,
@@ -48,6 +49,7 @@ const {
     getProfilesQuery: vi.fn(),
     canSpy: vi.fn(() => true),
     widthSpy: vi.fn(() => 1024),
+    dataTableToolbarSpy: vi.fn(),
     PROFILES_QUERY_RESULT: populatedResult,
     EMPTY_PROFILES_QUERY_RESULT: emptyResult,
     queryState: { current: populatedResult },
@@ -105,6 +107,10 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@sistent/sistent')>();
   return {
     ...actual,
+    DataTableToolbar: (props: any) => {
+      dataTableToolbarSpy(props);
+      return <actual.DataTableToolbar {...props} />;
+    },
     ResponsiveDataTable: () => <div data-testid="profiles-table" />,
     CustomColumnVisibilityControl: () => <button data-testid="column-visibility-control" />,
     Modal: ({ open }: any) => (open ? <div data-testid="profile-modal" /> : null),
@@ -126,8 +132,6 @@ import PerformanceProfiles from './PerformanceProfiles';
 
 const lastQueryArgs = () => getProfilesQuery.mock.calls.at(-1)?.[0];
 
-const defaultInnerWidth = window.innerWidth;
-
 const renderProfiles = () =>
   render(
     <SistentThemeProvider initialMode="light">
@@ -141,14 +145,7 @@ describe('PerformanceProfiles', () => {
     widthSpy.mockReturnValue(1024);
     queryState.current = PROFILES_QUERY_RESULT;
     getProfilesQuery.mockClear();
-  });
-
-  afterEach(() => {
-    Object.defineProperty(window, 'innerWidth', {
-      writable: true,
-      configurable: true,
-      value: defaultInnerWidth,
-    });
+    dataTableToolbarSpy.mockClear();
   });
 
   it('goes back to the first page when the search changes', async () => {
@@ -196,22 +193,26 @@ describe('PerformanceProfiles', () => {
     expect(within(trailingControls).getByLabelText('Switch View')).toBeInTheDocument();
   });
 
-  it('keeps trailing view switch and column visibility visible on narrow mobile viewports', async () => {
-    Object.defineProperty(window, 'innerWidth', {
-      writable: true,
-      configurable: true,
-      value: 480,
-    });
+  it('passes compactTrailing={false} to DataTableToolbar on narrow mobile viewports', async () => {
+    widthSpy.mockReturnValue(480);
     const user = userEvent.setup();
     renderProfiles();
 
+    expect(dataTableToolbarSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ compactTrailing: false }),
+    );
+
     const trailingControls = screen.getByTestId('data-table-toolbar-trailing-controls');
     const switchViewButton = within(trailingControls).getByLabelText('Switch View');
-    expect(switchViewButton).toBeVisible();
+    expect(switchViewButton).toBeInTheDocument();
 
     await user.click(switchViewButton);
-    expect(within(trailingControls).getByTestId('column-visibility-control')).toBeVisible();
-    expect(within(trailingControls).getByLabelText('Switch View')).toBeVisible();
+
+    expect(dataTableToolbarSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ compactTrailing: false }),
+    );
+    expect(within(trailingControls).getByTestId('column-visibility-control')).toBeInTheDocument();
+    expect(within(trailingControls).getByLabelText('Switch View')).toBeInTheDocument();
   });
 
   it('hides toolbar Add button while search is expanded on narrow viewports', async () => {
