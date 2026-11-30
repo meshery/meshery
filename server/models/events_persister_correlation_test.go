@@ -43,44 +43,95 @@ func newPostgresCorrelationTestPersister(t *testing.T) (*EventsPersister, string
 
 	id, err := uuid.NewV4()
 	if err != nil {
-		t.Fatalf("new application name: %v", err)
+		t.Fatalf("generate PostgreSQL test identifier: %v", err)
 	}
-	applicationName := "meshery_event_lock_test_" + strings.ReplaceAll(id.String(), "-", "")
-	if parsed, parseErr := url.Parse(dsn); parseErr == nil && parsed.Scheme != "" {
-		query := parsed.Query()
-		query.Set("application_name", applicationName)
-		parsed.RawQuery = query.Encode()
-		dsn = parsed.String()
-	} else {
-		dsn += " application_name=" + applicationName
+	idSuffix := strings.ReplaceAll(id.String(), "-", "")
+	applicationName := "meshery_event_lock_test_" + idSuffix
+	schemaName := "meshery_event_test_" + idSuffix
+
+	controlDB, err := gorm.Open(postgres.Open(withPostgresDSNParams(dsn, map[string]string{
+		"application_name": "meshery_event_schema_control_" + idSuffix,
+	})), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open PostgreSQL control connection: %v", err)
+	}
+	controlSQLDB, err := controlDB.DB()
+	if err != nil {
+		t.Fatalf("get PostgreSQL control sql.DB: %v", err)
+	}
+	if err := controlDB.Exec("CREATE SCHEMA \"" + schemaName + "\"").Error; err != nil {
+		_ = controlSQLDB.Close()
+		t.Fatalf("create disposable PostgreSQL schema %q: %v", schemaName, err)
 	}
 
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	testDSN := withPostgresDSNParams(dsn, map[string]string{
+		"application_name": applicationName,
+		"search_path":      schemaName,
+	})
+	db, err := gorm.Open(postgres.Open(testDSN), &gorm.Config{})
 	if err != nil {
-		t.Fatalf("open PostgreSQL test database: %v", err)
+		_ = controlDB.Exec("DROP SCHEMA \"" + schemaName + "\" CASCADE").Error
+		_ = controlSQLDB.Close()
+		t.Fatalf("open PostgreSQL test database in disposable schema %q: %v", schemaName, err)
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
-		t.Fatalf("get PostgreSQL sql.DB: %v", err)
+		_ = controlDB.Exec("DROP SCHEMA \"" + schemaName + "\" CASCADE").Error
+		_ = controlSQLDB.Close()
+		t.Fatalf("get PostgreSQL test sql.DB: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(5)
+	var currentSchema string
+	if err := db.Raw("SELECT current_schema()").Scan(&currentSchema).Error; err != nil {
+		_ = sqlDB.Close()
+		_ = controlDB.Exec("DROP SCHEMA \"" + schemaName + "\" CASCADE").Error
+		_ = controlSQLDB.Close()
+		t.Fatalf("verify PostgreSQL search_path for disposable schema %q: %v", schemaName, err)
+	}
+	if currentSchema != schemaName {
+		_ = sqlDB.Close()
+		_ = controlDB.Exec("DROP SCHEMA \"" + schemaName + "\" CASCADE").Error
+		_ = controlSQLDB.Close()
+		t.Fatalf("PostgreSQL test search_path resolved schema %q, want %q", currentSchema, schemaName)
+	}
 	t.Cleanup(func() {
 		if err := sqlDB.Close(); err != nil {
 			t.Errorf("close PostgreSQL test database: %v", err)
+		}
+		if err := controlDB.Exec("DROP SCHEMA \"" + schemaName + "\" CASCADE").Error; err != nil {
+			t.Errorf("drop disposable PostgreSQL schema %q: %v", schemaName, err)
+		}
+		if err := controlSQLDB.Close(); err != nil {
+			t.Errorf("close PostgreSQL control connection: %v", err)
 		}
 	})
 
 	handler := &database.Handler{DB: db}
 	if err := db.AutoMigrate(&events.Event{}, &EventIdempotencyBinding{}); err != nil {
-		t.Fatalf("migrate PostgreSQL event tables: %v", err)
+		t.Fatalf("migrate PostgreSQL event tables in disposable schema %q: %v", schemaName, err)
 	}
 	if err := migrateEventCorrelationIndex(handler); err != nil {
-		t.Fatalf("migrate PostgreSQL event correlation index: %v", err)
+		t.Fatalf("migrate PostgreSQL event correlation index in disposable schema %q: %v", schemaName, err)
 	}
 	if err := migrateEventQueryIndexes(handler); err != nil {
-		t.Fatalf("migrate PostgreSQL event query indexes: %v", err)
+		t.Fatalf("migrate PostgreSQL event query indexes in disposable schema %q: %v", schemaName, err)
 	}
 	return &EventsPersister{DB: handler}, applicationName
+}
+
+func withPostgresDSNParams(dsn string, params map[string]string) string {
+	if parsed, parseErr := url.Parse(dsn); parseErr == nil && parsed.Scheme != "" {
+		query := parsed.Query()
+		for key, value := range params {
+			query.Set(key, value)
+		}
+		parsed.RawQuery = query.Encode()
+		return parsed.String()
+	}
+	for key, value := range params {
+		dsn += " " + key + "=" + value
+	}
+	return dsn
 }
 
 func conditionEvent(owner core.Uuid, key, description string) *events.EventBuilder {
@@ -100,15 +151,6 @@ func storedEvents(t *testing.T, p *EventsPersister, owner core.Uuid) []events.Ev
 		t.Fatalf("read events: %v", err)
 	}
 	return rows
-}
-
-func cleanupPostgresEvents(t *testing.T, p *EventsPersister, owner core.Uuid) {
-	t.Helper()
-	t.Cleanup(func() {
-		if err := p.DB.Where("owner = ?", owner).Delete(&events.Event{}).Error; err != nil {
-			t.Errorf("clean up PostgreSQL events: %v", err)
-		}
-	})
 }
 
 // count and timeOf read optional fields without dereferencing nil, so a failing
@@ -144,7 +186,6 @@ type postgresPersistResult struct {
 func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
-	cleanupPostgresEvents(t, p, owner)
 	key := "meshery-server/postgres/concurrent-open"
 	const writers = 8
 	start := make(chan struct{})
@@ -182,7 +223,6 @@ func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
 func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
-	cleanupPostgresEvents(t, p, owner)
 	event := conditionEvent(owner, "meshery-server/postgres/concurrent-replay", "same event").Build()
 	const retries = 8
 	start := make(chan struct{})
@@ -224,7 +264,6 @@ func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T
 func TestPersistCorrelatedEventPostgresDoesNotOverwriteResolvedRow(t *testing.T) {
 	p, applicationName := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
-	cleanupPostgresEvents(t, p, owner)
 	key := "meshery-server/postgres/concurrent-resolution"
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	opened := mustPersist(t, p, conditionEvent(owner, key, "open").
