@@ -28,8 +28,15 @@ describe('nextGridPos', () => {
     expect(nextGridPos([saved, slot(12, 0)])).toEqual(slot(0, 8).gridPos);
   });
 
-  it('leaves the default slots free when a saved panel starts in an implicit column', () => {
-    expect(nextGridPos([slot(24, 0)])).toEqual(slot(0, 0).gridPos);
-    expect(nextGridPos([slot(24, 0), slot(0, 0)])).toEqual(slot(12, 0).gridPos);
+  it('moves an out-of-range panel into the rightmost slot that fits its width', () => {
+    const saved = slot(24, 0);
+    expect(normalizeGridPos(saved.gridPos)).toEqual(slot(12, 0).gridPos);
+    expect(nextGridPos([saved, slot(0, 0)])).toEqual(slot(0, 8).gridPos);
+  });
+
+  it('caps an oversized panel at the grid width before placing the next panel', () => {
+    const saved = slot(8, 4, 30);
+    expect(normalizeGridPos(saved.gridPos)).toEqual(slot(0, 4, 24).gridPos);
+    expect(nextGridPos([saved])).toEqual(slot(0, 12).gridPos);
   });
 });
