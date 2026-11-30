@@ -315,7 +315,7 @@ func (sip *serviceInfoProvider) GetMesheryPatternResource(name, namespace, typ, 
 		return nil, err
 	}
 
-	if res != nil && len(res.Resources) > 0 && res.Resources[0] != nil {
+	if res != nil && len(res.Resources) > 0 && res.Resources[0] != nil && res.Resources[0].ID != nil {
 		return res.Resources[0].ID, nil
 	}
 

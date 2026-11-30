@@ -558,6 +558,7 @@ func TestServiceInfoProviderGetMesheryPatternResource(t *testing.T) {
 			{"nil page", nil},
 			{"empty resources", &models.PatternResourcePage{}},
 			{"nil first entry", &models.PatternResourcePage{Resources: []*models.PatternResource{nil}}},
+			{"nil ID", &models.PatternResourcePage{Resources: []*models.PatternResource{{}}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				sip := &serviceInfoProvider{provider: &patternResourceSpyProvider{result: tc.page}}
