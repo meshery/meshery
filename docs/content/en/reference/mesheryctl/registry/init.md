@@ -14,10 +14,10 @@ Scaffold a model-source.yaml for a new model
 
 ## Synopsis
 
-Scaffold models/<model-name>/model-source.yaml, the canonical generation inputs for a model,
-along with placeholder SVGs and an overrides/ directory, so a new model can be added by pull request.
+Scaffold `models/<model-name>/model-source.yaml`, the canonical generation inputs for a model,
+along with placeholder SVGs and an `overrides/` directory, so a new model can be added by pull request.
 
-Run it from the root of a meshery/meshery checkout so the model lands in models/.
+Run it from the root of a meshery/meshery checkout so the model lands in `models/`.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>

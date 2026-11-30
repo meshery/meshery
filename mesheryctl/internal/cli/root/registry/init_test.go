@@ -15,6 +15,7 @@
 package registry
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -449,4 +450,54 @@ func TestRegistryInitRequiredFlags(t *testing.T) {
 			assert.Contains(t, err.Error(), `required flag(s) "`+missing+`" not set`)
 		})
 	}
+}
+
+// failWritesAfter makes writeContent write half of the content and then fail,
+// like a write that returns an error after partial progress.
+func failWritesAfter(t *testing.T) {
+	t.Helper()
+	orig := writeContent
+	writeContent = func(f *os.File, content []byte) error {
+		_, _ = f.Write(content[:len(content)/2])
+		return errors.New("simulated write failure")
+	}
+	t.Cleanup(func() { writeContent = orig })
+}
+
+func TestFailedWritesLeaveNoPartialFiles(t *testing.T) {
+	t.Run("placeholder", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "color.svg")
+		failWritesAfter(t)
+
+		wrote, err := writeIfMissing(path, "<svg>placeholder</svg>")
+		require.Error(t, err)
+		assert.False(t, wrote)
+		assert.NoFileExists(t, path, "a partial placeholder would be accepted by the next run")
+	})
+
+	t.Run("new manifest", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, modelSourceFileName)
+		failWritesAfter(t)
+
+		require.Error(t, writeManifest(path, []byte("name: cert-manager\n"), false))
+		assert.NoFileExists(t, path, "a partial manifest would block a rerun without --force")
+	})
+
+	t.Run("forced manifest", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, modelSourceFileName)
+		require.NoError(t, os.WriteFile(path, []byte("existing: true\n"), 0o644))
+		failWritesAfter(t)
+
+		require.Error(t, writeManifest(path, []byte("name: cert-manager\n"), true))
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, "existing: true\n", string(data), "a failed --force write must leave the old manifest intact")
+
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		assert.Len(t, entries, 1, "no temporary file may be left behind")
+	})
 }

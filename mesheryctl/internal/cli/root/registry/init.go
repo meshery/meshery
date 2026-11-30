@@ -107,11 +107,10 @@ var registryInitFlags cmdRegistryInitFlags
 var initCmd = &cobra.Command{
 	Use:   "init <model-name>",
 	Short: "Scaffold a model-source.yaml for a new model",
-	Long: `Scaffold models/<model-name>/model-source.yaml, the canonical generation inputs for a model,
-along with placeholder SVGs and an overrides/ directory, so a new model can be added by pull request.
-
-Run it from the root of a meshery/meshery checkout so the model lands in models/.
-Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/init`,
+	Long: "Scaffold `models/<model-name>/model-source.yaml`, the canonical generation inputs for a model,\n" +
+		"along with placeholder SVGs and an `overrides/` directory, so a new model can be added by pull request.\n\n" +
+		"Run it from the root of a meshery/meshery checkout so the model lands in `models/`.\n" +
+		"Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/init",
 	Example: `
 // Scaffold a model whose source is an Artifact Hub package
 mesheryctl registry init cert-manager --source https://artifacthub.io/packages/helm/cert-manager/cert-manager --category "Security & Compliance" --sub-category "Key Management" --description "Cloud native certificate management for Kubernetes."
@@ -405,25 +404,77 @@ func scaffoldModelSource(modelDir string, ms modelSource, force bool) ([]string,
 
 // writeManifest creates the manifest. Without force it only creates a new
 // file (O_EXCL), so a manifest that appeared after the earlier existence check
-// is never truncated; with force it replaces the file.
+// is never truncated. With force it replaces the file atomically. A failed
+// write never leaves a partial manifest behind.
 func writeManifest(path string, content []byte, force bool) error {
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		if err := replaceFile(path, content); err != nil {
+			return ErrRegistryInit(err)
+		}
+		return nil
 	}
-	f, err := os.OpenFile(path, flags, registryInitFilePerm)
+	err := createNew(path, content)
 	if os.IsExist(err) {
 		return ErrRegistryInit(fmt.Errorf("%s already exists; pass --force to overwrite it", path))
 	}
 	if err != nil {
 		return ErrRegistryInit(err)
 	}
-	if _, err := f.Write(content); err != nil {
+	return nil
+}
+
+// writeContent writes content to f. It is a variable so tests can simulate a
+// write that fails after partial progress.
+var writeContent = func(f *os.File, content []byte) error {
+	_, err := f.Write(content)
+	return err
+}
+
+// createNew creates path with content and fails if path already exists
+// (O_EXCL). If the write or close fails, the file this call created is
+// removed, so a rerun does not find a partial file and accept it.
+func createNew(path string, content []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, registryInitFilePerm)
+	if err != nil {
+		return err
+	}
+	if err := writeContent(f, content); err != nil {
 		_ = f.Close()
-		return ErrRegistryInit(err)
+		_ = os.Remove(path)
+		return err
 	}
 	if err := f.Close(); err != nil {
-		return ErrRegistryInit(err)
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+// replaceFile replaces path with content atomically. The content is written to
+// a temporary file in the same directory, which is then renamed over path, so
+// a failed write leaves the existing file untouched.
+func replaceFile(path string, content []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if err := writeContent(tmp, content); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, registryInitFilePerm); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
 	}
 	return nil
 }
@@ -455,7 +506,7 @@ func writeIfMissing(path, content string) (bool, error) {
 	} else if !os.IsNotExist(err) {
 		return false, err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, registryInitFilePerm)
+	err := createNew(path, []byte(content))
 	if os.IsExist(err) {
 		// created by someone else since the Stat above; leave it alone
 		return false, nil
@@ -463,11 +514,7 @@ func writeIfMissing(path, content string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, err := f.WriteString(content); err != nil {
-		_ = f.Close()
-		return false, err
-	}
-	return true, f.Close()
+	return true, nil
 }
 
 func sortedKeys(m map[string]string) []string {
