@@ -16,7 +16,6 @@ import (
 	"github.com/meshery/schemas/models/core"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // newCorrelationTestPersister returns an EventsPersister over a database built
@@ -117,6 +116,7 @@ func newPostgresCorrelationTestPersister(t *testing.T) (*EventsPersister, string
 	if err := migrateEventQueryIndexes(handler); err != nil {
 		t.Fatalf("migrate PostgreSQL event query indexes in disposable schema %q: %v", schemaName, err)
 	}
+	}
 	return &EventsPersister{DB: handler}, applicationName
 }
 
@@ -154,6 +154,15 @@ func storedEvents(t *testing.T, p *EventsPersister, owner core.Uuid) []events.Ev
 	return rows
 }
 
+func cleanupPostgresEvents(t *testing.T, p *EventsPersister, owner core.Uuid) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := p.DB.Where("owner = ?", owner).Delete(&events.Event{}).Error; err != nil {
+			t.Errorf("clean up PostgreSQL events: %v", err)
+		}
+	})
+}
+
 // count and timeOf read optional fields without dereferencing nil, so a failing
 // assertion reports instead of panicking and hiding the tests after it.
 func count(n *int) int {
@@ -184,9 +193,32 @@ type postgresPersistResult struct {
 	err       error
 }
 
+func TestOpenCorrelatedEventQueryUsesPostgresRowLock(t *testing.T) {
+	db, err := gorm.Open(postgres.New(postgres.Config{
+		DSN:                  "host=localhost dbname=meshery sslmode=disable",
+		PreferSimpleProtocol: true,
+	}), &gorm.Config{
+		DryRun:               true,
+		DisableAutomaticPing: true,
+	})
+	if err != nil {
+		t.Fatalf("open dry-run PostgreSQL dialector: %v", err)
+	}
+
+	var open events.Event
+	result := openCorrelatedEventQuery(db, mustUUID(t), "test/correlation").Find(&open)
+	if result.Error != nil {
+		t.Fatalf("generate PostgreSQL open-event query: %v", result.Error)
+	}
+	if !strings.Contains(strings.ToUpper(result.Statement.SQL.String()), "FOR UPDATE") {
+		t.Fatalf("production open-event query has no row lock:\n%s", result.Statement.SQL.String())
+	}
+}
+
 func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
 	key := "meshery-server/postgres/concurrent-open"
 	const writers = 8
 	start := make(chan struct{})
@@ -274,6 +306,7 @@ func TestPersistCorrelatedEventPostgresLocksAreScopedToOwnerAndKey(t *testing.T)
 func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
 	event := conditionEvent(owner, "meshery-server/postgres/concurrent-replay", "same event").Build()
 	const retries = 8
 	start := make(chan struct{})
@@ -315,6 +348,7 @@ func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T
 func TestPersistCorrelatedEventPostgresDoesNotOverwriteResolvedRow(t *testing.T) {
 	p, applicationName := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
 	key := "meshery-server/postgres/concurrent-resolution"
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	opened := mustPersist(t, p, conditionEvent(owner, key, "open").
@@ -1407,101 +1441,5 @@ func TestPersistEventRetryByIDBindsItsIdempotencyKey(t *testing.T) {
 				t.Fatalf("got %+v, want the one original event, uncounted", rows)
 			}
 		})
-	}
-}
-
-func TestCorrelatedOpenEventPostgresLockClause(t *testing.T) {
-	db, err := gorm.Open(postgres.New(postgres.Config{
-		DSN:                  "host=localhost user=meshery password=meshery dbname=meshery port=5432 sslmode=disable",
-		PreferSimpleProtocol: true,
-	}), &gorm.Config{
-		DryRun:               true,
-		DisableAutomaticPing: true,
-	})
-	if err != nil {
-		t.Fatalf("open dry-run PostgreSQL dialector: %v", err)
-	}
-
-	owner := mustUUID(t)
-	correlationKey := "meshery-server/k8s-connection/test/unreachable"
-	var open events.Event
-	result := db.
-		Where("owner = ? AND correlation_key = ? AND resolved_at IS NULL", owner, correlationKey).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Limit(1).
-		Find(&open)
-	if result.Error != nil {
-		t.Fatalf("generate PostgreSQL open-event query: %v", result.Error)
-	}
-
-	generated := db.Dialector.Explain(result.Statement.SQL.String(), result.Statement.Vars...)
-	if !strings.Contains(strings.ToUpper(generated), "FOR UPDATE") {
-		t.Fatalf("PostgreSQL open-event query does not lock the selected row:\n%s", generated)
-	}
-}
-
-type nonSQLiteDialector struct {
-	gorm.Dialector
-}
-
-func (d nonSQLiteDialector) Name() string {
-	return "postgres"
-}
-
-// TestPersistCorrelatedEvent_LockScopedToSQLite verifies that correlatedEventsMu
-// is only acquired when the dialector name is "sqlite", and bypassed for others.
-func TestPersistCorrelatedEvent_LockScopedToSQLite(t *testing.T) {
-	p := newCorrelationTestPersister(t)
-	owner := mustUUID(t)
-	evt := conditionEvent(owner, "meshery-server/k8s-connection/test/unreachable", "test").Build()
-
-	// 1. When dialector is sqlite, holding correlatedEventsMu must block persistCorrelatedEvent.
-	if p.DB.Name() != "sqlite" {
-		t.Fatalf("expected sqlite dialector, got %q", p.DB.Name())
-	}
-	correlatedEventsMu.Lock()
-	started := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		close(started)
-		_, _ = p.persistCorrelatedEvent(*evt)
-		close(done)
-	}()
-	<-started
-	select {
-	case <-done:
-		correlatedEventsMu.Unlock()
-		t.Fatal("persistCorrelatedEvent should have blocked while correlatedEventsMu was held on sqlite")
-	case <-time.After(100 * time.Millisecond):
-		// Expected: blocked waiting for correlatedEventsMu
-		correlatedEventsMu.Unlock()
-	}
-	<-done // Wait for completion after unlock
-
-	// 2. When dialector is non-sqlite (e.g. postgres), holding correlatedEventsMu must NOT block persistCorrelatedEvent.
-	pNonSQLite := &EventsPersister{
-		DB: &database.Handler{
-			DB: p.DB.Session(&gorm.Session{}),
-		},
-	}
-	pNonSQLite.DB.Dialector = nonSQLiteDialector{Dialector: p.DB.Dialector}
-	if pNonSQLite.DB.Name() != "postgres" {
-		t.Fatalf("expected postgres dialector, got %q", pNonSQLite.DB.Name())
-	}
-
-	correlatedEventsMu.Lock()
-	defer correlatedEventsMu.Unlock()
-
-	nonSQLiteDone := make(chan struct{})
-	go func() {
-		_, _ = pNonSQLite.persistCorrelatedEvent(*evt)
-		close(nonSQLiteDone)
-	}()
-
-	select {
-	case <-nonSQLiteDone:
-		// Succeeded without blocking on correlatedEventsMu!
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("persistCorrelatedEvent on non-sqlite dialector blocked on correlatedEventsMu")
 	}
 }

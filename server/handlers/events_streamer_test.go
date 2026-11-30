@@ -19,6 +19,7 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
 	"github.com/meshery/schemas/models/core"
+	"google.golang.org/grpc"
 )
 
 const testTimeout = time.Second
@@ -74,6 +75,36 @@ func waitForSignal(t *testing.T, ch <-chan struct{}, name string) {
 	case <-time.After(testTimeout):
 		t.Fatalf("timed out waiting for %s", name)
 	}
+}
+
+type testAdapterEventStream struct {
+	grpc.ServerStreamingClient[meshes.EventsResponse]
+	ctx      context.Context
+	event    *meshes.EventsResponse
+	received chan struct{}
+}
+
+func (s *testAdapterEventStream) Recv() (*meshes.EventsResponse, error) {
+	if s.event != nil {
+		event := s.event
+		s.event = nil
+		select {
+		case s.received <- struct{}{}:
+		default:
+		}
+		return event, nil
+	}
+	<-s.ctx.Done()
+	return nil, s.ctx.Err()
+}
+
+type testAdapterMeshServiceClient struct {
+	meshes.MeshServiceClient
+	stream grpc.ServerStreamingClient[meshes.EventsResponse]
+}
+
+func (c *testAdapterMeshServiceClient) StreamEvents(context.Context, *meshes.EventsRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[meshes.EventsResponse], error) {
+	return c.stream, nil
 }
 
 func newTestLogger(t *testing.T) logger.Handler {
@@ -236,6 +267,42 @@ func TestListenForCoreEvents_StopsBlockedSendOnCancellation(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * testTimeout):
 		t.Fatal("listenForCoreEvents remained blocked after cancellation")
+	}
+}
+
+func TestListenForAdapterEvents_StopsBlockedSendOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	log := newTestLogger(t)
+	respChan := make(chan []byte, 1)
+	respChan <- []byte("pre-filled to force a blocked send")
+	stream := &testAdapterEventStream{
+		ctx:      ctx,
+		event:    &meshes.EventsResponse{Summary: "blocked adapter event"},
+		received: make(chan struct{}, 1),
+	}
+	client := &meshes.MeshClient{
+		MClient: &testAdapterMeshServiceClient{stream: stream},
+	}
+	done := make(chan struct{})
+	go func() {
+		listenForAdapterEvents(ctx, client, respChan, log, nil, nil, core.Uuid{}, "test-user", nil)
+		close(done)
+	}()
+
+	waitForSignal(t, stream.received, "adapter event receive")
+	select {
+	case <-done:
+		t.Fatal("adapter listener exited before cancellation despite the full response channel")
+	default:
+	}
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * testTimeout):
+		t.Fatal("listenForAdapterEvents remained blocked after cancellation")
 	}
 }
 
