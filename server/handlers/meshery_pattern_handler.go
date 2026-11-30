@@ -17,7 +17,6 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
-	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
@@ -2320,8 +2319,8 @@ func (h *Handler) convertV1alpha2ToV1beta3(mesheryPattern *models.MesheryPattern
 	}
 
 	for _, svc := range v1alpha1PatternFile.Services {
-		svc.Settings = helpers.RecursiveCastMapStringInterfaceToMapStringInterface(svc.Settings)
-		svc.Traits = helpers.RecursiveCastMapStringInterfaceToMapStringInterface(svc.Traits)
+		svc.Settings = utils.RecursiveCastMapStringInterfaceToMapStringInterface(svc.Settings)
+		svc.Traits = utils.RecursiveCastMapStringInterfaceToMapStringInterface(svc.Traits)
 	}
 
 	err = v1beta3PatternFile.ConvertFrom(&v1alpha1PatternFile)

@@ -31,6 +31,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/logger"
+	meshkitutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
 	"github.com/pkg/browser"
 	"github.com/pkg/errors"
@@ -1040,7 +1041,7 @@ func TransformYAML(yamlByt []byte, transform func(interface{}) (interface{}, err
 		return nil, err
 	}
 
-	data = RecursiveCastMapStringInterfaceToMapStringInterface(data)
+	data = meshkitutils.RecursiveCastMapStringInterfaceToMapStringInterface(data)
 
 	val, ok := MapGet(data, keys...)
 	if !ok {
@@ -1205,49 +1206,6 @@ func MapSet(mp map[string]interface{}, value interface{}, key ...string) {
 	}
 
 	_mapSet(mp, value, key...)
-}
-
-// RecursiveCastMapStringInterfaceToMapStringInterface will convert a
-// map[string]interface{} recursively => map[string]interface{}
-func RecursiveCastMapStringInterfaceToMapStringInterface(in map[string]interface{}) map[string]interface{} {
-	res := ConvertMapInterfaceMapString(in)
-	out, ok := res.(map[string]interface{})
-	if !ok {
-		fmt.Println("failed to cast")
-	}
-
-	return out
-}
-
-// ConvertMapInterfaceMapString converts map[interface{}]interface{} => map[string]interface{}
-//
-// It will also convert []interface{} => []string
-func ConvertMapInterfaceMapString(v interface{}) interface{} {
-	switch x := v.(type) {
-	case map[interface{}]interface{}:
-		m := map[string]interface{}{}
-		for k, v2 := range x {
-			switch k2 := k.(type) {
-			case string:
-				m[k2] = ConvertMapInterfaceMapString(v2)
-			default:
-				m[fmt.Sprint(k)] = ConvertMapInterfaceMapString(v2)
-			}
-		}
-		v = m
-
-	case []interface{}:
-		for i, v2 := range x {
-			x[i] = ConvertMapInterfaceMapString(v2)
-		}
-
-	case map[string]interface{}:
-		for k, v2 := range x {
-			x[k] = ConvertMapInterfaceMapString(v2)
-		}
-	}
-
-	return v
 }
 
 // SetOverrideValues returns the value overrides based on current context to install/upgrade helm chart

@@ -17,12 +17,12 @@ import (
 	"github.com/meshery/schemas/models/core"
 
 	"github.com/gofrs/uuid"
-	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	meshkitutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/meshkit/utils/kubernetes"
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 	"gopkg.in/yaml.v2"
@@ -172,7 +172,7 @@ func (kcfg InternalKubeConfig) K8sContext(name string, instanceID *core.Uuid, lo
 
 	// Find context data
 	for _, ctx := range kcfg.Contexts {
-		ctx = utils.RecursiveCastMapStringInterfaceToMapStringInterface(ctx)
+		ctx = meshkitutils.RecursiveCastMapStringInterfaceToMapStringInterface(ctx)
 		if ctx["name"] == name {
 			context = ctx
 			break
@@ -184,7 +184,7 @@ func (kcfg InternalKubeConfig) K8sContext(name string, instanceID *core.Uuid, lo
 	// Find cluster data associated with the context
 	clusterName := ctxInfo["cluster"]
 	for _, cl := range kcfg.Clusters {
-		cl = utils.RecursiveCastMapStringInterfaceToMapStringInterface(cl)
+		cl = meshkitutils.RecursiveCastMapStringInterfaceToMapStringInterface(cl)
 		if cl["name"] == clusterName {
 			cluster = cl
 			break
@@ -197,7 +197,7 @@ func (kcfg InternalKubeConfig) K8sContext(name string, instanceID *core.Uuid, lo
 	// Find Auth data associated with the context
 	userName := ctxInfo["user"]
 	for _, u := range kcfg.Users {
-		u = utils.RecursiveCastMapStringInterfaceToMapStringInterface(u)
+		u = meshkitutils.RecursiveCastMapStringInterfaceToMapStringInterface(u)
 		if u["name"] == userName {
 			user = u
 			break
@@ -335,7 +335,7 @@ func DiscoverKubeconfigContexts(ctx context.Context, _ Provider, _ string, _ *Br
 			break
 		}
 
-		ctxEntry = utils.RecursiveCastMapStringInterfaceToMapStringInterface(ctxEntry)
+		ctxEntry = meshkitutils.RecursiveCastMapStringInterfaceToMapStringInterface(ctxEntry)
 		name, _ := ctxEntry["name"].(string)
 		if name == "" {
 			continue
