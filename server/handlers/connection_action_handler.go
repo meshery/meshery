@@ -365,40 +365,8 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		return false, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
 
-	connected, err := reconcileConnectedMeshsyncDeploymentMode(
-		ctx, machineCtx, newMode, merged, userID, mesheryInstanceID, provider,
-	)
-	if err != nil {
-		return false, ErrMeshsyncReconcile(err.Error())
-	}
-	if !connected {
-		h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
-		return false, nil
-	}
-
-	return true, nil
-}
-
-// reconcileConnectedMeshsyncDeploymentMode tears down and re-attaches MeshSync
-// controller machinery for newMode while holding the connection's lifecycle
-// lock, skipping the operation if the connection is already disconnected.
-func reconcileConnectedMeshsyncDeploymentMode(
-	ctx context.Context,
-	machineCtx *kubernetes.MachineCtx,
-	newMode connections.MeshsyncDeploymentMode,
-	merged *controllersconfig.MesheryControllersConfig,
-	userID core.Uuid,
-	mesheryInstanceID core.Uuid,
-	provider models.Provider,
-) (bool, error) {
-	if machineCtx == nil {
-		return false, fmt.Errorf("machine context is nil")
-	}
-	if machineCtx.MesheryCtrlsHelper == nil {
-		return false, fmt.Errorf("controllers helper is nil")
-	}
-	return machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
-		ctrlHelper := machineCtx.MesheryCtrlsHelper
+	ctrlHelper := machineCtx.MesheryCtrlsHelper
+	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
 		// Tear down the previous MeshSync setup for this context. The cluster's
 		// Meshery Operator stays installed: it is cluster-scoped, and switching this
 		// connection to embedded mode does not speak for the others using it.
@@ -418,4 +386,13 @@ func reconcileConnectedMeshsyncDeploymentMode(
 			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
 		return nil
 	})
+	if err != nil {
+		return false, ErrMeshsyncReconcile(err.Error())
+	}
+	if !connected {
+		h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
+		return false, nil
+	}
+
+	return true, nil
 }

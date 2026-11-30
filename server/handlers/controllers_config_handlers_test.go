@@ -1202,35 +1202,6 @@ func TestApplyControllersConfigToConnection_OperatorSkipsDisconnectedAndSuppress
 	}
 }
 
-func TestReconcileConnectedMeshsyncDeploymentMode_RequiresMachineContextAndHelper(t *testing.T) {
-	_, err := reconcileConnectedMeshsyncDeploymentMode(
-		context.Background(),
-		nil,
-		connections.MeshsyncDeploymentModeEmbedded,
-		nil,
-		core.Uuid{},
-		core.Uuid{},
-		nil,
-	)
-	if err == nil || err.Error() != "machine context is nil" {
-		t.Fatalf("expected explicit nil machine context error, got %v", err)
-	}
-
-	machineCtx := &kubernetes.MachineCtx{}
-	_, err = reconcileConnectedMeshsyncDeploymentMode(
-		context.Background(),
-		machineCtx,
-		connections.MeshsyncDeploymentModeEmbedded,
-		nil,
-		core.Uuid{},
-		core.Uuid{},
-		nil,
-	)
-	if err == nil || err.Error() != "controllers helper is nil" {
-		t.Fatalf("expected explicit nil controllers helper error, got %v", err)
-	}
-}
-
 func TestModeReconciliation_DisconnectedDoesNotAttachMeshsyncHandler(t *testing.T) {
 	t.Run("reconcileMeshsyncDeploymentMode", func(t *testing.T) {
 		s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
