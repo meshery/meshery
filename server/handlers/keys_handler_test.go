@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/stretchr/testify/assert"
 
 	"github.com/meshery/meshery/server/models"
 )
@@ -242,3 +243,42 @@ func TestGetUsersKeys_NilLogger_DoesNotPanic(t *testing.T) {
 		})
 	}
 }
+
+// TestGetUsersKeys_NilReceiver verifies that a nil *Handler receiver does not panic.
+func TestGetUsersKeys_NilReceiver(t *testing.T) {
+	var h *Handler
+
+	t.Run("nil receiver with nil provider error", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/11111111-1111-1111-1111-111111111111/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": "11111111-1111-1111-1111-111111111111"})
+		rec := httptest.NewRecorder()
+
+		assert.NotPanics(t, func() {
+			h.GetUsersKeys(rec, req, nil, nil, nil)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	})
+
+	t.Run("nil receiver with invalid orgID", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/invalid-uuid/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": "invalid-uuid"})
+		rec := httptest.NewRecorder()
+
+		assert.NotPanics(t, func() {
+			h.GetUsersKeys(rec, req, nil, nil, newRecordingKeysProvider([]byte(`{"keys":[]}`), nil))
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+
+	t.Run("nil receiver with nil orgID UUID", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+uuid.Nil.String()+"/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": uuid.Nil.String()})
+		rec := httptest.NewRecorder()
+
+		assert.NotPanics(t, func() {
+			h.GetUsersKeys(rec, req, nil, nil, newRecordingKeysProvider([]byte(`{"keys":[]}`), nil))
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+}
+
