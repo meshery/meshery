@@ -1,0 +1,362 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+)
+
+// genCtx holds the options for generating one instance.
+type genCtx struct {
+	full     bool // also fill optional properties (up to maxDepth)
+	maxDepth int
+	targets  *[]target // mutation targets collected while generating
+}
+
+// target is a location in a generated instance that the mutator can change,
+// together with the (allOf-merged) schema that governs it.
+type target struct {
+	path     []interface{} // string keys / int indexes from the root
+	schema   map[string]interface{}
+	required bool // the last key is listed in the parent's required
+	parent   map[string]interface{}
+}
+
+// merge flattens allOf (Kubernetes wraps every $ref'd type as allOf:[{...}])
+// so that properties, required and type from all branches are visible.
+func merge(s map[string]interface{}) map[string]interface{} {
+	all, ok := s["allOf"].([]interface{})
+	if !ok {
+		return s
+	}
+	out := map[string]interface{}{}
+	for k, v := range s {
+		if k != "allOf" {
+			out[k] = v
+		}
+	}
+	props := map[string]interface{}{}
+	if p, ok := out["properties"].(map[string]interface{}); ok {
+		for k, v := range p {
+			props[k] = v
+		}
+	}
+	var req []interface{}
+	if r, ok := out["required"].([]interface{}); ok {
+		req = append(req, r...)
+	}
+	for _, b := range all {
+		bm, ok := b.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		bm = merge(bm)
+		for k, v := range bm {
+			switch k {
+			case "properties":
+				if p, ok := v.(map[string]interface{}); ok {
+					for pk, pv := range p {
+						props[pk] = pv
+					}
+				}
+			case "required":
+				if r, ok := v.([]interface{}); ok {
+					req = append(req, r...)
+				}
+			default:
+				if _, exists := out[k]; !exists {
+					out[k] = v
+				}
+			}
+		}
+	}
+	if len(props) > 0 {
+		out["properties"] = props
+	}
+	if len(req) > 0 {
+		out["required"] = req
+	}
+	return out
+}
+
+func asMap(v interface{}) map[string]interface{} {
+	m, _ := v.(map[string]interface{})
+	return m
+}
+
+func num(v interface{}) (float64, bool) {
+	f, ok := v.(float64)
+	return f, ok
+}
+
+func schemaType(s map[string]interface{}) string {
+	if t, ok := s["type"].(string); ok {
+		return t
+	}
+	if _, ok := s["properties"]; ok {
+		return "object"
+	}
+	if _, ok := s["items"]; ok {
+		return "array"
+	}
+	return ""
+}
+
+var formatSamples = map[string]string{
+	"date-time": "2024-01-02T03:04:05Z", "date": "2024-01-02", "time": "03:04:05",
+	"byte": "aGVsbG8=", "uuid": "123e4567-e89b-12d3-a456-426614174000",
+	"ipv4": "10.0.0.1", "ipv6": "fd00::1", "hostname": "example.com", "idn-hostname": "example.com",
+	"uri": "https://example.com", "url": "https://example.com", "email": "a@example.com",
+	"duration": "1s", "cidr": "10.0.0.0/8", "int-or-string": "1", "quantity": "1",
+}
+
+// gen builds a value that should satisfy s. It returns ok=false when it can't
+// be confident (for example an unsatisfiable-looking pattern), so callers can
+// count those separately.
+func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} {
+	s := asMap(raw)
+	if s == nil {
+		return map[string]interface{}{}
+	}
+	s = merge(s)
+	if e, ok := s["enum"].([]interface{}); ok && len(e) > 0 {
+		for _, v := range e {
+			if v != nil {
+				return v
+			}
+		}
+	}
+	// Kubernetes puts "default": {} on many struct fields; an empty object
+	// default doesn't satisfy the struct's required fields, so only scalar
+	// defaults are used.
+	if d, ok := s["default"]; ok && d != nil && !isContainer(d) {
+		if b, err := json.Marshal(d); err == nil {
+			var cp interface{}
+			_ = json.Unmarshal(b, &cp)
+			return cp
+		}
+	}
+	for _, k := range []string{"oneOf", "anyOf"} {
+		if alts, ok := s[k].([]interface{}); ok && len(alts) > 0 && s["type"] == nil && s["properties"] == nil {
+			return gen(alts[0], path, depth, c)
+		}
+	}
+	if b, ok := s["x-kubernetes-int-or-string"].(bool); ok && b {
+		return "1"
+	}
+
+	switch schemaType(s) {
+	case "object":
+		obj := map[string]interface{}{}
+		props := asMap(s["properties"])
+		req := map[string]bool{}
+		if r, ok := s["required"].([]interface{}); ok {
+			for _, x := range r {
+				if n, ok := x.(string); ok {
+					req[n] = true
+				}
+			}
+		}
+		names := make([]string, 0, len(props))
+		for n := range props {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			if !req[n] && !(c.full && depth < c.maxDepth) {
+				continue
+			}
+			p := append(append([]interface{}{}, path...), n)
+			obj[n] = gen(props[n], p, depth+1, c)
+			if c.targets != nil {
+				*c.targets = append(*c.targets, target{path: p, schema: merge(asMap(props[n])), required: req[n], parent: s})
+			}
+		}
+		// required properties that have no schema of their own
+		for n := range req {
+			if _, ok := obj[n]; !ok {
+				obj[n] = "x"
+			}
+		}
+		if mp, ok := num(s["minProperties"]); ok {
+			for i := len(obj); float64(i) < mp; i++ {
+				obj[fmt.Sprintf("k%d", i)] = "x"
+			}
+		}
+		return obj
+	case "array":
+		n := 1
+		if mi, ok := num(s["minItems"]); ok && int(mi) > n {
+			n = int(mi)
+		}
+		if mx, ok := num(s["maxItems"]); ok && int(mx) < n {
+			n = int(mx)
+		}
+		arr := make([]interface{}, 0, n)
+		for i := 0; i < n; i++ {
+			p := append(append([]interface{}{}, path...), i)
+			v := gen(s["items"], p, depth+1, c)
+			if i > 0 {
+				// keep items distinct for uniqueItems
+				if str, ok := v.(string); ok {
+					v = fmt.Sprintf("%s%d", str, i)
+				}
+			}
+			arr = append(arr, v)
+		}
+		return arr
+	case "integer", "number":
+		lo, hasLo := num(s["minimum"])
+		hi, hasHi := num(s["maximum"])
+		if !hasLo {
+			lo = 1
+			if hasHi && hi < 1 {
+				lo = hi
+			}
+		}
+		if ex, ok := s["exclusiveMinimum"].(bool); ok && ex && hasLo {
+			lo++
+		}
+		if exn, ok := num(s["exclusiveMinimum"]); ok && lo <= exn {
+			lo = exn + 1
+		}
+		v := math.Ceil(lo)
+		if m, ok := num(s["multipleOf"]); ok && m > 0 {
+			v = math.Ceil(v/m) * m
+		}
+		return v
+	case "boolean":
+		return true
+	case "string":
+		str := "x"
+		if f, ok := s["format"].(string); ok {
+			if sample, ok := formatSamples[f]; ok {
+				str = sample
+			}
+		}
+		if ml, ok := num(s["minLength"]); ok && float64(len(str)) < ml {
+			str += strings.Repeat("x", int(ml)-len(str))
+		}
+		if ml, ok := num(s["maxLength"]); ok && float64(len(str)) > ml {
+			str = str[:int(ml)]
+		}
+		return str
+	}
+	// no type: anything goes
+	return "x"
+}
+
+// mutation is one invalid (or, for nullable, valid) change to an instance.
+type mutation struct {
+	kind        string
+	path        []interface{}
+	value       interface{} // new value (ignored for remove)
+	remove      bool
+	expectValid bool // nullable null is valid by the schema's intent
+}
+
+func mutationsFor(t target) []mutation {
+	s := t.schema
+	var ms []mutation
+	typ := schemaType(s)
+	if b, ok := s["x-kubernetes-int-or-string"].(bool); ok && b {
+		typ = "int-or-string"
+	}
+	wrong := map[string]interface{}{
+		"string": 12345.0, "integer": "not-a-number", "number": "not-a-number",
+		"boolean": "not-a-bool", "object": "not-an-object", "array": "not-an-array",
+		"int-or-string": map[string]interface{}{"x": 1.0},
+	}
+	if w, ok := wrong[typ]; ok {
+		ms = append(ms, mutation{kind: "wrong type (" + typ + ")", path: t.path, value: w})
+	}
+	if typ == "integer" {
+		ms = append(ms, mutation{kind: "fractional integer", path: t.path, value: 1.5})
+	}
+	if e, ok := s["enum"].([]interface{}); ok && len(e) > 0 {
+		ms = append(ms, mutation{kind: "not in enum", path: t.path, value: "__not_in_enum__"})
+	}
+	if lo, ok := num(s["minimum"]); ok {
+		ms = append(ms, mutation{kind: "below minimum", path: t.path, value: lo - 1})
+		if ex, ok := s["exclusiveMinimum"].(bool); ok && ex {
+			ms = append(ms, mutation{kind: "equals exclusiveMinimum (boolean form)", path: t.path, value: lo})
+		}
+	}
+	if hi, ok := num(s["maximum"]); ok {
+		ms = append(ms, mutation{kind: "above maximum", path: t.path, value: hi + 1})
+	}
+	if ml, ok := num(s["minLength"]); ok && ml > 0 {
+		ms = append(ms, mutation{kind: "shorter than minLength", path: t.path, value: strings.Repeat("x", int(ml)-1)})
+	}
+	if ml, ok := num(s["maxLength"]); ok {
+		ms = append(ms, mutation{kind: "longer than maxLength", path: t.path, value: strings.Repeat("x", int(ml)+1)})
+	}
+	if typ == "array" {
+		if mi, ok := num(s["minItems"]); ok && mi > 0 {
+			ms = append(ms, mutation{kind: "fewer than minItems", path: t.path, value: []interface{}{}})
+		}
+	}
+	if f, ok := s["format"].(string); ok && typ == "string" {
+		if _, known := formatSamples[f]; known && f != "int-or-string" && f != "quantity" {
+			ms = append(ms, mutation{kind: "invalid format (" + f + ")", path: t.path, value: "%%not-a-" + f + "%%"})
+		}
+	}
+	if t.required {
+		ms = append(ms, mutation{kind: "missing required", path: t.path, remove: true})
+	}
+	if n, ok := s["nullable"].(bool); ok && n {
+		ms = append(ms, mutation{kind: "null on nullable (valid)", path: t.path, value: nil, expectValid: true})
+	} else if typ != "" && typ != "int-or-string" {
+		ms = append(ms, mutation{kind: "null on non-nullable", path: t.path, value: nil})
+	}
+	return ms
+}
+
+// apply returns a deep copy of doc with m applied, or ok=false if the path no
+// longer exists.
+func apply(doc interface{}, m mutation) (interface{}, bool) {
+	b, _ := json.Marshal(doc)
+	var cp interface{}
+	_ = json.Unmarshal(b, &cp)
+	cur := cp
+	for i, step := range m.path {
+		last := i == len(m.path)-1
+		switch k := step.(type) {
+		case string:
+			obj, ok := cur.(map[string]interface{})
+			if !ok {
+				return nil, false
+			}
+			if last {
+				if m.remove {
+					delete(obj, k)
+				} else {
+					obj[k] = m.value
+				}
+				return cp, true
+			}
+			cur = obj[k]
+		case int:
+			arr, ok := cur.([]interface{})
+			if !ok || k >= len(arr) {
+				return nil, false
+			}
+			if last {
+				arr[k] = m.value
+				return cp, true
+			}
+			cur = arr[k]
+		}
+	}
+	return nil, false
+}
+
+func isContainer(v interface{}) bool {
+	switch v.(type) {
+	case map[string]interface{}, []interface{}:
+		return true
+	}
+	return false
+}
