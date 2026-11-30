@@ -107,8 +107,23 @@ const StyledResponsiveImage = styled('img')({
   flexShrink: 0,
 });
 
+// Shown when an extension supplies no icon, or its icon fails to load.
+export const DEFAULT_EXTENSION_ICON = '/static/img/meshery-logo/meshery-logo.svg';
+
 const ResponsiveImage = ({ src, alt, testId }: { src: string; alt?: string; testId?: string }) => (
-  <StyledResponsiveImage data-testid={testId} src={src} alt={alt || ''} />
+  <StyledResponsiveImage
+    data-testid={testId}
+    src={src}
+    alt={alt || ''}
+    onError={(e) => {
+      // Swap to the default icon once; if the default itself fails, stop here
+      // rather than re-triggering onError in a loop.
+      const img = e.currentTarget;
+      if (img.getAttribute('src') !== DEFAULT_EXTENSION_ICON) {
+        img.src = DEFAULT_EXTENSION_ICON;
+      }
+    }}
+  />
 );
 
 const resolveExtensionHref = (href?: ExtensionMetadata['href']) => {
@@ -147,7 +162,7 @@ const resolveExtensionHref = (href?: ExtensionMetadata['href']) => {
   return '/extension' + ensureLeadingSlash(href.uri);
 };
 
-const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }) => {
+export const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }) => {
   const { notify } = useNotification();
   const { data: providerCaps } = useGetProviderCapabilitiesQuery();
   const [installProviderExtension, { isLoading: isInstalling }] =
@@ -183,8 +198,7 @@ const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }
   const isMutating = isInstalling || isRemoving || isRemovingFromProvider;
   const installReady = Boolean(extension.packagePath);
 
-  const iconSrc =
-    extension.icon || extension.metadata?.icon || '/static/img/extensions/default-extension.svg';
+  const iconSrc = extension.icon || extension.metadata?.icon || DEFAULT_EXTENSION_ICON;
   const description =
     extension.description || extension.metadata?.description || 'No description available.';
 
