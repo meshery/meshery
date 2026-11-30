@@ -17,6 +17,7 @@ package system
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/meshery/meshkit/errors"
 )
@@ -77,6 +78,15 @@ const (
 	ErrAssignTokenCode                    = "mesheryctl-1257"
 	ErrTokenRollbackCode                  = "mesheryctl-1258"
 	ErrUninstallMesheryCode               = "mesheryctl-1264"
+	ErrSignupLocalProviderCode            = "mesheryctl-1268"
+	ErrSignupInvalidInputCode             = "mesheryctl-1269"
+	ErrSignupRequestCode                  = "mesheryctl-1270"
+	ErrSignupRefusedCode                  = "mesheryctl-1271"
+	ErrSignupRateLimitedCode              = "mesheryctl-1272"
+	ErrSignupProofOfWorkCode              = "mesheryctl-1273"
+	ErrSignupTimeoutCode                  = "mesheryctl-1274"
+	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
+	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
 )
 
 var (
@@ -608,4 +618,111 @@ func ErrTokenRollback(tokenName, targetContext string, assignErr, cleanupErr err
 		assignErr,
 		cleanupErr,
 	)
+}
+
+// ErrSignupLocalProvider is returned when `system signup` is pointed at a
+// provider that has no Cloud URL, such as the Local provider.
+func ErrSignupLocalProvider(providerName string) error {
+	return errors.New(
+		ErrSignupLocalProviderCode,
+		errors.Alert,
+		[]string{"Provider does not support account sign-up"},
+		[]string{fmt.Sprintf("Provider %q has no remote URL, so there is no Cloud service to create an account on.", providerName)},
+		[]string{"The Local provider does not have accounts", "The Meshery Server is pinned to the Local provider"},
+		[]string{"Choose a remote provider with --provider (run `mesheryctl system provider list` to see options)", "Omit --provider to choose one interactively"})
+}
+
+// ErrSignupInvalidInput is returned when a value the user supplied cannot be
+// used to sign up.
+func ErrSignupInvalidInput(detail string) error {
+	return errors.New(
+		ErrSignupInvalidInputCode,
+		errors.Alert,
+		[]string{"Invalid sign-up input"},
+		[]string{detail},
+		[]string{"A required value is missing or does not meet the sign-up requirements"},
+		[]string{"Correct the value and run `mesheryctl system signup` again"})
+}
+
+// ErrSignupRequest is returned when a sign-up request could not be sent or its
+// answer could not be read.
+func ErrSignupRequest(operation string, err error) error {
+	return wrapMeshkitError(errors.New(
+		ErrSignupRequestCode,
+		errors.Alert,
+		[]string{"Unable to complete sign-up request"},
+		[]string{fmt.Sprintf("The sign-up request %q to the provider failed: %v", operation, err)},
+		[]string{"The provider is unreachable or the network connection was interrupted", "The provider answered with a body that is not valid JSON"},
+		[]string{"Check your network connection and the provider URL, then try again"}), err)
+}
+
+// ErrSignupRefused is returned when the provider refuses a sign-up operation.
+// message is the user-facing explanation and remediation the suggested next step.
+func ErrSignupRefused(code, message, remediation string) error {
+	return errors.New(
+		ErrSignupRefusedCode,
+		errors.Alert,
+		[]string{"Sign-up was refused"},
+		[]string{message},
+		[]string{fmt.Sprintf("The provider answered with the sign-up error code %q", code)},
+		[]string{remediation})
+}
+
+// ErrSignupRateLimited is returned when the provider answers 429.
+func ErrSignupRateLimited(retryAfter string) error {
+	wait := "a little while"
+	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
+		wait = fmt.Sprintf("%d seconds", secs)
+	}
+	return errors.New(
+		ErrSignupRateLimitedCode,
+		errors.Alert,
+		[]string{"Too many sign-up requests"},
+		[]string{"The provider is rate limiting sign-up requests from this network."},
+		[]string{"Sign-up requests are limited per client network and globally"},
+		[]string{fmt.Sprintf("Wait %s and try again.", wait)})
+}
+
+// ErrSignupProofOfWork is returned when the proof-of-work challenge cannot be solved.
+func ErrSignupProofOfWork(detail string) error {
+	return errors.New(
+		ErrSignupProofOfWorkCode,
+		errors.Alert,
+		[]string{"Unable to solve the sign-up proof-of-work challenge"},
+		[]string{detail},
+		[]string{"The challenge uses an algorithm this mesheryctl does not support, expired, or was cancelled"},
+		[]string{"Run `mesheryctl system signup` again; if the algorithm is unsupported, upgrade mesheryctl"})
+}
+
+// ErrSignupTimeout is returned when account provisioning does not finish in time.
+func ErrSignupTimeout(waited string) error {
+	return errors.New(
+		ErrSignupTimeoutCode,
+		errors.Alert,
+		[]string{"Account provisioning is taking too long"},
+		[]string{fmt.Sprintf("The account was still being provisioned after %s.", waited)},
+		[]string{"The provider is under load"},
+		[]string{"Verify your email address through the link in the verification email, then run `mesheryctl system login`"})
+}
+
+// ErrSignupTerminalRequired is returned when sign-up needs input but there is no terminal.
+func ErrSignupTerminalRequired() error {
+	return errors.New(
+		ErrSignupTerminalRequiredCode,
+		errors.Alert,
+		[]string{"Sign-up needs an interactive terminal"},
+		[]string{"The password and the emailed verification code are read from the terminal, and none is attached."},
+		[]string{"mesheryctl is running in a script, a pipeline or with redirected input"},
+		[]string{"Run `mesheryctl system signup` from an interactive terminal"})
+}
+
+// ErrSignupUnexpectedResponse is returned when the provider answers outside the sign-up contract.
+func ErrSignupUnexpectedResponse(operation string, status int, body string) error {
+	return errors.New(
+		ErrSignupUnexpectedResponseCode,
+		errors.Alert,
+		[]string{"Unexpected answer to sign-up request"},
+		[]string{fmt.Sprintf("The provider answered sign-up request %q with HTTP %d: %s", operation, status, body)},
+		[]string{"The provider does not implement the account sign-up API", "The provider is misconfigured or temporarily unavailable"},
+		[]string{"Verify the provider supports sign-up and try again later"})
 }
