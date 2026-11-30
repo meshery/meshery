@@ -189,7 +189,7 @@ func runParity(modelsDir, outPath string) error {
 }
 
 func printParity(rep *parityReport) {
-	fmt.Printf("## Parity: %d schemas both validators load (%d skipped: a validator could not load them)\n\n", rep.Schemas, rep.SkippedLoad)
+	fmt.Printf("## Parity: %d schemas both validators load (%d skipped: a validator could not load them; %d skipped: a validator panicked)\n\n", rep.Schemas, rep.SkippedLoad, rep.Panicked)
 	fmt.Println("| Case | Instances | Both accept | Both reject | Only qri rejects | Only kin rejects |")
 	fmt.Println("|---|---:|---:|---:|---:|---:|")
 	kinds := make([]string, 0, len(rep.Kinds))
