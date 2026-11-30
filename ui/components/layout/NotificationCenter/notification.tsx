@@ -58,6 +58,7 @@ import { getDesignEventErrorSummary, isMeshkitErrorCode } from './formatters/des
 import { eventErrorCode, eventErrorReferenceUrl } from './formatters/event_error';
 import { ConditionBadges, ConditionSummary, getEventCondition } from './formatters/condition';
 import { useDispatch } from 'react-redux';
+import { useIsDeletingAllNotifications } from './deleteAllNotifications';
 
 export const eventPreventDefault = (e) => {
   e.preventDefault();
@@ -216,14 +217,16 @@ const BasicMenu = ({ event }) => {
 export const DeleteEvent = ({ event }) => {
   const theme = useTheme();
   const [deleteEventMutation] = useDeleteEventMutation();
+  const isDeletingAll = useIsDeletingAllNotifications();
 
   const handleDelete = (e) => {
     e.stopPropagation();
+    if (isDeletingAll) return;
     deleteEventMutation({ id: event.id });
   };
   return (
     <OptionList>
-      <ListButton onClick={handleDelete}>
+      <ListButton onClick={handleDelete} disabled={isDeletingAll}>
         <DeleteIcon {...iconMedium} fill={theme.palette.icon.secondary} />
         <Typography variant="body1" sx={{ marginLeft: '0.5rem' }}>
           {' '}
