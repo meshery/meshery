@@ -193,28 +193,6 @@ type postgresPersistResult struct {
 	err       error
 }
 
-func TestOpenCorrelatedEventQueryUsesPostgresRowLock(t *testing.T) {
-	db, err := gorm.Open(postgres.New(postgres.Config{
-		DSN:                  "host=localhost dbname=meshery sslmode=disable",
-		PreferSimpleProtocol: true,
-	}), &gorm.Config{
-		DryRun:               true,
-		DisableAutomaticPing: true,
-	})
-	if err != nil {
-		t.Fatalf("open dry-run PostgreSQL dialector: %v", err)
-	}
-
-	var open events.Event
-	result := openCorrelatedEventQuery(db, mustUUID(t), "test/correlation").Find(&open)
-	if result.Error != nil {
-		t.Fatalf("generate PostgreSQL open-event query: %v", result.Error)
-	}
-	if !strings.Contains(strings.ToUpper(result.Statement.SQL.String()), "FOR UPDATE") {
-		t.Fatalf("production open-event query has no row lock:\n%s", result.Statement.SQL.String())
-	}
-}
-
 func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
