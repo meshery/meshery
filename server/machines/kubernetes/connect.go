@@ -77,10 +77,20 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.NoOp, eventBuilder.Build(), errConnection
 
 	}
+	if connection == nil {
+		errConnection := ErrConnectAction(machines.ErrConnectionNotFound(connectionID.String()))
+		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
+		return machines.NoOp, eventBuilder.Build(), errConnection
+	}
 	if connection.Kind != "kubernetes" {
 		errConnection := ErrConnectAction(fmt.Errorf("connection is not of kind kubernetes"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
 		return machines.NoOp, eventBuilder.Build(), errConnection
+	}
+	if machinectx.MesheryCtrlsHelper == nil {
+		errHelper := ErrConnectAction(fmt.Errorf("meshery controllers helper is nil"))
+		eventBuilder.WithMetadata(map[string]interface{}{"error": errHelper})
+		return machines.NoOp, eventBuilder.Build(), errHelper
 	}
 
 	// Resolve the layered controllers configuration for this connection:
@@ -95,7 +105,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		// inside the resolver and still yields the Settings defaults):
 		// connect with layer-free defaults and skip the cluster apply
 		// below, since the intended configuration is unknown.
-		machinectx.log.Error(errResolve)
+		if machinectx.log != nil {
+			machinectx.log.Error(errResolve)
+		}
 		mergedControllersConfig = nil
 	}
 
@@ -184,14 +196,18 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 				if errClient != nil {
-					machinectx.log.Error(ErrConnectAction(errClient))
+					if machinectx.log != nil {
+						machinectx.log.Error(ErrConnectAction(errClient))
+					}
 				} else {
 					// Detached context: the connect request's context ends with the
 					// HTTP request, while this apply runs alongside the async
 					// operator deployment.
 					applyCtx, cancelApply := context.WithTimeout(context.Background(), 2*time.Minute)
 					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
-						machinectx.log.Error(errApply)
+						if machinectx.log != nil {
+							machinectx.log.Error(errApply)
+						}
 					}
 					cancelApply()
 				}

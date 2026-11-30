@@ -485,4 +485,175 @@ func TestConnectAction_DisconnectPreventsSecondSetupPass(t *testing.T) {
 	}
 }
 
+func TestConnectAction_NilConnectionReturnsError(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
 
+	provider := &mockConnectProvider{
+		connection: nil,
+	}
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-nil-conn",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	nextEvent, event, err := ca.Execute(ctx, machinectx, nil)
+	if err == nil {
+		t.Fatal("expected error when provider returns nil connection, got nil")
+	}
+	if nextEvent != machines.NoOp {
+		t.Fatalf("expected nextEvent NoOp, got %v", nextEvent)
+	}
+	if event == nil {
+		t.Fatal("expected non-nil error event when provider returns nil connection")
+	}
+}
+
+func TestConnectAction_NonKubernetesConnectionReturnsError(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	provider := &mockConnectProvider{
+		connection: &connections.Connection{
+			ID:   connID,
+			Kind: "prometheus",
+		},
+	}
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-wrong-kind",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	nextEvent, event, err := ca.Execute(ctx, machinectx, nil)
+	if err == nil {
+		t.Fatal("expected error for non-kubernetes connection, got nil")
+	}
+	if nextEvent != machines.NoOp {
+		t.Fatalf("expected nextEvent NoOp, got %v", nextEvent)
+	}
+	if event == nil {
+		t.Fatal("expected non-nil error event for non-kubernetes connection")
+	}
+}
+
+func TestConnectAction_NilControllersHelperReturnsError(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	provider := &mockConnectProvider{
+		connection: &connections.Connection{
+			ID:   connID,
+			Kind: "kubernetes",
+		},
+	}
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-nil-helper",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: nil,
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	nextEvent, event, err := ca.Execute(ctx, machinectx, nil)
+	if err == nil {
+		t.Fatal("expected error when MesheryCtrlsHelper is nil, got nil")
+	}
+	if nextEvent != machines.NoOp {
+		t.Fatalf("expected nextEvent NoOp, got %v", nextEvent)
+	}
+	if event == nil {
+		t.Fatal("expected non-nil error event when MesheryCtrlsHelper is nil")
+	}
+}
+
+func TestConnectAction_NilLoggerDoesNotPanic(t *testing.T) {
+	mchLog, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	provider := &mockConnectProvider{
+		connection: &connections.Connection{
+			ID:   connID,
+			Kind: "kubernetes",
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		mchLog,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		provider,
+		nil,
+	)
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-nil-log",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                nil,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	nextEvent, event, err := ca.Execute(ctx, machinectx, nil)
+	if err != nil {
+		t.Fatalf("expected nil error with nil logger, got: %v", err)
+	}
+	if nextEvent != machines.NoOp {
+		t.Fatalf("expected nextEvent NoOp, got %v", nextEvent)
+	}
+	if event != nil {
+		t.Fatalf("expected nil event on connect start, got: %v", event)
+	}
+
+	for i := 0; i < 50; i++ {
+		if !machinectx.IsSetupInProgress() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if machinectx.IsSetupInProgress() {
+		t.Fatal("expected setupInProgress=false")
+	}
+}
