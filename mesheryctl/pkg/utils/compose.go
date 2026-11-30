@@ -320,7 +320,7 @@ func ContainsMesheryContainer(containers []api.ContainerSummary) bool {
 	return false
 }
 
-// convertToComposeSummaries takes []container.Sumamry type and returns
+// convertToComposeSummaries takes []container.Summary type and returns
 // a []api.ContainerSummary.
 func convertToComposeSummaries(containersSummary []container.Summary) []api.ContainerSummary {
 	containerSummaries := make([]api.ContainerSummary, 0, len(containersSummary))

@@ -397,7 +397,7 @@ func CreateTempAuthServer(fn func(http.ResponseWriter, *http.Request)) (*http.Se
 	return srv, listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-// InitiateLogin initates the login process
+// InitiateLogin initiates the login process
 func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, error) {
 	provider, providerKey, err := SelectProvider(mctlCfg, option)
 	if err != nil {
