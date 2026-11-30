@@ -377,6 +377,8 @@ func TestGenerateCmdArgs(t *testing.T) {
 }
 
 func TestGenerateCmd_InvalidCredentials(t *testing.T) {
+	prevLog := utils.Log
+	t.Cleanup(func() { utils.Log = prevLog })
 	utils.SetupMeshkitLoggerTesting(t, false)
 
 	origCred := spreadsheeetCred
