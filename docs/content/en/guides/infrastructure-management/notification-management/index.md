@@ -64,6 +64,7 @@ Type in **Filter Notifications** to search, or filter by **severity**, **status*
 
 - **Mark as read or unread:** select notifications and click **Mark selected notifications as read** or **Mark selected notifications as unread**.
 - **Delete:** select notifications and click **Delete selected notifications**, or delete a single one from its own menu.
+- **Clear all notifications:** delete every notification, including read notifications and those hidden by filters or not loaded yet. If deletion fails, use **Retry** to continue.
 - **Share:** open a notification's share menu to send it to teammates or post it.
 
 <a href="./images/notification-share.png">
