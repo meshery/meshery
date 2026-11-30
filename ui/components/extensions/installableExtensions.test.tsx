@@ -1,4 +1,7 @@
 import React from 'react';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -31,10 +34,12 @@ const renderIcon = (extension: React.ComponentProps<typeof InstallableExtension>
 };
 
 describe('InstallableExtension icon', () => {
-  it('points the default icon at an asset that exists', async () => {
-    const { existsSync } = await import('fs');
-    const path = await import('path');
-    expect(existsSync(path.join(process.cwd(), 'public', DEFAULT_EXTENSION_ICON))).toBe(true);
+  it('points the default icon at an asset that exists', () => {
+    // Resolve from this file, not the working directory: ui/components/extensions -> ui/public.
+    // Not `new URL('...', import.meta.url)`: Vite rewrites that form into an asset import, so
+    // under Vitest it yields an inline data: URL instead of a file path.
+    const testDir = dirname(fileURLToPath(import.meta.url));
+    expect(existsSync(resolve(testDir, '../../public', `.${DEFAULT_EXTENSION_ICON}`))).toBe(true);
   });
 
   it('renders the extension icon when one is provided', () => {
@@ -60,16 +65,36 @@ describe('InstallableExtension icon', () => {
     expect(icon.getAttribute('src')).toBe(DEFAULT_EXTENSION_ICON);
   });
 
-  it('leaves src alone when the default icon itself fails, so onError cannot loop', () => {
+  it('stops changing src when the default icon itself fails, so onError cannot loop', () => {
     const icon = renderIcon({ title: 'Broken', icon: '/static/img/missing.svg' });
-    const srcSetter = vi.spyOn(icon, 'src', 'set');
+    const observer = new MutationObserver(() => {});
+    observer.observe(icon, { attributeFilter: ['src'] });
 
     fireEvent.error(icon);
-    expect(srcSetter).toHaveBeenCalledTimes(1);
+    expect(observer.takeRecords()).toHaveLength(1);
 
     fireEvent.error(icon);
     fireEvent.error(icon);
-    expect(srcSetter).toHaveBeenCalledTimes(1);
+    expect(observer.takeRecords()).toHaveLength(0);
+    expect(icon.getAttribute('src')).toBe(DEFAULT_EXTENSION_ICON);
+    observer.disconnect();
+  });
+
+  it('gives a new icon source a fresh attempt after an earlier one failed', () => {
+    const { rerender } = render(
+      <InstallableExtension extension={{ title: 'Swap', icon: '/static/img/first.svg' }} />,
+    );
+    const icon = screen.getByTestId('installable-extension-icon');
+
+    fireEvent.error(icon);
+    expect(icon.getAttribute('src')).toBe(DEFAULT_EXTENSION_ICON);
+
+    rerender(
+      <InstallableExtension extension={{ title: 'Swap', icon: '/static/img/second.svg' }} />,
+    );
+    expect(icon.getAttribute('src')).toBe('/static/img/second.svg');
+
+    fireEvent.error(icon);
     expect(icon.getAttribute('src')).toBe(DEFAULT_EXTENSION_ICON);
   });
 
