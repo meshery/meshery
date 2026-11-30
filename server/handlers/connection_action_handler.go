@@ -213,7 +213,7 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	// keeps the operation's OperationID.
 	failureBuilder := *eventBuilder
 	go func() {
-		if rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider); rerr != nil {
+		if _, rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider); rerr != nil {
 			h.log.Error(rerr)
 			event := failureBuilder.WithSeverity(events.Error).
 				WithDescription(fmt.Sprintf("MeshSync mode saved as '%s' but redeploy failed for connection %s", newMode, updated.Name)).
@@ -343,40 +343,40 @@ func (h *Handler) flushMeshsyncAction(
 // operator controller handler is constructed with the Helm chart version that
 // document resolves to (`operator.version`). Pass nil only when the intended
 // configuration is genuinely unknown.
-func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, merged *controllersconfig.MesheryControllersConfig, userID core.Uuid, provider models.Provider) error {
+func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, merged *controllersconfig.MesheryControllersConfig, userID core.Uuid, provider models.Provider) (bool, error) {
 	if h.SystemID == nil {
-		return ErrMeshsyncReconcile("system id is not configured")
+		return false, ErrMeshsyncReconcile("system id is not configured")
 	}
 	mesheryInstanceID := *h.SystemID
 
 	tracker := h.ConnectionToStateMachineInstanceTracker
 	if tracker == nil {
-		return ErrMeshsyncReconcile("state machine instance tracker is nil")
+		return false, ErrMeshsyncReconcile("state machine instance tracker is nil")
 	}
 	machine, ok := tracker.Get(connectionID)
 	if !ok || machine == nil {
-		return ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
+		return false, ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
 	}
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil {
-		return ErrMeshsyncReconcile(err.Error())
+		return false, ErrMeshsyncReconcile(err.Error())
 	}
 	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
-		return ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
+		return false, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
 
 	connected, err := reconcileConnectedMeshsyncDeploymentMode(
 		ctx, machineCtx, newMode, merged, userID, mesheryInstanceID, provider,
 	)
 	if err != nil {
-		return ErrMeshsyncReconcile(err.Error())
+		return false, ErrMeshsyncReconcile(err.Error())
 	}
 	if !connected {
 		h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
-		return nil
+		return false, nil
 	}
 
-	return nil
+	return true, nil
 }
 
 // reconcileConnectedMeshsyncDeploymentMode tears down and re-attaches MeshSync
@@ -391,8 +391,11 @@ func reconcileConnectedMeshsyncDeploymentMode(
 	mesheryInstanceID core.Uuid,
 	provider models.Provider,
 ) (bool, error) {
-	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
-		return false, nil
+	if machineCtx == nil {
+		return false, fmt.Errorf("machine context is nil")
+	}
+	if machineCtx.MesheryCtrlsHelper == nil {
+		return false, fmt.Errorf("controllers helper is nil")
 	}
 	return machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
 		ctrlHelper := machineCtx.MesheryCtrlsHelper
