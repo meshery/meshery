@@ -364,28 +364,54 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		return ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
 
-	ctrlHelper := machineCtx.MesheryCtrlsHelper
-	// One snapshot for the whole reconcile: teardown and redeploy must agree
-	// on the same context even if a credential refresh lands mid-reconcile.
-	k8sCtx := machineCtx.K8sContextSnapshot()
-
-	// Tear down the previous MeshSync setup for this context. The cluster's
-	// Meshery Operator stays installed: it is cluster-scoped, and switching this
-	// connection to embedded mode does not speak for the others using it.
-	ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
-
-	// Deploy MeshSync for the new mode. The resolved configuration is stashed
-	// first: AddCtxControllerHandlers constructs the operator controller handler
-	// with the Helm chart version it resolves to (operator.version).
-	if merged != nil {
-		ctrlHelper.SetControllersConfig(merged)
+	connected, err := reconcileConnectedMeshsyncDeploymentMode(
+		ctx, machineCtx, newMode, merged, userID, mesheryInstanceID, provider,
+	)
+	if err != nil {
+		return ErrMeshsyncReconcile(err.Error())
 	}
-	ctrlHelper.
-		SetMeshsyncDeploymentMode(newMode).
-		AddCtxControllerHandlers(k8sCtx).
-		UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
-		DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+	if !connected {
+		h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
+		return nil
+	}
 
 	return nil
+}
+
+// reconcileConnectedMeshsyncDeploymentMode tears down and re-attaches MeshSync
+// controller machinery for newMode while holding the connection's lifecycle
+// lock, skipping the operation if the connection is already disconnected.
+func reconcileConnectedMeshsyncDeploymentMode(
+	ctx context.Context,
+	machineCtx *kubernetes.MachineCtx,
+	newMode connections.MeshsyncDeploymentMode,
+	merged *controllersconfig.MesheryControllersConfig,
+	userID core.Uuid,
+	mesheryInstanceID core.Uuid,
+	provider models.Provider,
+) (bool, error) {
+	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
+		return false, nil
+	}
+	return machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
+		ctrlHelper := machineCtx.MesheryCtrlsHelper
+		// Tear down the previous MeshSync setup for this context. The cluster's
+		// Meshery Operator stays installed: it is cluster-scoped, and switching this
+		// connection to embedded mode does not speak for the others using it.
+		ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
+
+		// Deploy MeshSync for the new mode. The resolved configuration is stashed
+		// first: AddCtxControllerHandlers constructs the operator controller handler
+		// with the Helm chart version it resolves to (operator.version).
+		if merged != nil {
+			ctrlHelper.SetControllersConfig(merged)
+		}
+		ctrlHelper.
+			SetMeshsyncDeploymentMode(newMode).
+			AddCtxControllerHandlers(k8sCtx).
+			UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
+			DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+		return nil
+	})
 }
