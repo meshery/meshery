@@ -74,7 +74,7 @@ func (kp *KeyPersister) SaveUsersKey(key *Key) (*Key, error) {
 	return key, nil
 }
 
-// SaveUsersKeys saves multiple keys to the database
+// SaveUsersKeys saves multiple keys to the database atomically in a transaction
 func (kp *KeyPersister) SaveUsersKeys(keys []Key) ([]Key, error) {
 	if kp == nil || kp.DB == nil {
 		return nil, ErrDBConnection
@@ -83,10 +83,16 @@ func (kp *KeyPersister) SaveUsersKeys(keys []Key) ([]Key, error) {
 		return keys, nil
 	}
 
-	for i := range keys {
-		if err := kp.DB.Save(&keys[i]).Error; err != nil {
-			return nil, ErrDBCreate(err)
+	err := kp.DB.Transaction(func(tx *gorm.DB) error {
+		for i := range keys {
+			if err := tx.Save(&keys[i]).Error; err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, ErrDBCreate(err)
 	}
 
 	return keys, nil

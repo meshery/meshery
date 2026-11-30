@@ -99,7 +99,7 @@ func TestKeyPersister_CRUD_And_NotFound(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, ErrResultNotFoundCode, mkerrors.GetCode(err))
 
-	// 4. Save multiple keys
+	// 4. Save multiple keys atomically in transaction (exercise multi-key path)
 	id2 := core.Uuid(uuid.Must(uuid.NewV4()))
 	key2 := Key{
 		ID:          id2,
@@ -109,9 +109,26 @@ func TestKeyPersister_CRUD_And_NotFound(t *testing.T) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	savedMultiple, err := kp.SaveUsersKeys([]Key{key2})
+	id3 := core.Uuid(uuid.Must(uuid.NewV4()))
+	key3 := Key{
+		ID:          id3,
+		Function:    "telemetry-function",
+		Category:    "observability",
+		Subcategory: "metrics",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	savedMultiple, err := kp.SaveUsersKeys([]Key{key2, key3})
 	require.NoError(t, err)
-	assert.Len(t, savedMultiple, 1)
+	assert.Len(t, savedMultiple, 2)
+
+	// Assert both saved keys are readable
+	data2, err := kp.GetUsersKey(id2)
+	require.NoError(t, err)
+	require.NotNil(t, data2)
+	data3, err := kp.GetUsersKey(id3)
+	require.NoError(t, err)
+	require.NotNil(t, data3)
 
 	// 5. List keys with search and order
 	listData, err := kp.GetUsersKeys("audit", "function asc", "")
@@ -134,8 +151,8 @@ func TestKeyPersister_CRUD_And_NotFound(t *testing.T) {
 	var ksPageAfter KeysPage
 	err = json.Unmarshal(listDataAfter, &ksPageAfter)
 	require.NoError(t, err)
-	assert.Equal(t, 2, ksPageAfter.TotalCount)
-	assert.Len(t, ksPageAfter.Keys, 2)
+	assert.Equal(t, 3, ksPageAfter.TotalCount)
+	assert.Len(t, ksPageAfter.Keys, 3)
 }
 
 func TestKeyPersister_SaveUsersKeys_EmptySlice(t *testing.T) {
@@ -145,4 +162,26 @@ func TestKeyPersister_SaveUsersKeys_EmptySlice(t *testing.T) {
 	saved, err := kp.SaveUsersKeys([]Key{})
 	require.NoError(t, err)
 	assert.Empty(t, saved)
+}
+
+func TestKeyPersister_DBReadErrors(t *testing.T) {
+	db := newMigratedDB(t)
+	kp := &KeyPersister{DB: db}
+
+	// Drop keys table to force database read failures
+	err := db.Migrator().DropTable(&Key{})
+	require.NoError(t, err)
+
+	// GetUsersKeys should propagate ErrDBReadCode
+	res, err := kp.GetUsersKeys("", "", "")
+	assert.Nil(t, res)
+	require.Error(t, err)
+	assert.Equal(t, ErrDBReadCode, mkerrors.GetCode(err))
+
+	// GetUsersKey should propagate ErrDBReadCode on DB failure (not ErrResultNotFound)
+	fakeID := core.Uuid(uuid.Must(uuid.NewV4()))
+	res, err = kp.GetUsersKey(fakeID)
+	assert.Nil(t, res)
+	require.Error(t, err)
+	assert.Equal(t, ErrDBReadCode, mkerrors.GetCode(err))
 }
