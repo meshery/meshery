@@ -51,16 +51,23 @@ export const hasMeshkitError = (
  * minimally-populated MeshKit response (just `message`) renders as a single
  * bold line and degrades gracefully.
  */
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
 export const formatMeshkitErrorMarkdown = (
   meshkit: MeshkitError,
   fallbackMessage?: string,
 ): string => {
   const lines: string[] = [];
-  const title = meshkit.message?.trim() || fallbackMessage?.trim() || 'Request failed';
+  const title =
+    nonEmptyString(meshkit?.message) ?? nonEmptyString(fallbackMessage) ?? 'Request failed';
   lines.push(`**${title}**`);
 
-  const remediations = (meshkit.suggestedRemediation ?? []).filter(
-    (line) => typeof line === 'string' && line.trim().length > 0,
+  const rawRemediations = Array.isArray(meshkit?.suggestedRemediation)
+    ? meshkit.suggestedRemediation
+    : [];
+  const remediations = rawRemediations.filter(
+    (line): line is string => typeof line === 'string' && line.trim().length > 0,
   );
   if (remediations.length > 0) {
     lines.push('');
@@ -70,9 +77,10 @@ export const formatMeshkitErrorMarkdown = (
     }
   }
 
-  if (meshkit.code) {
+  const code = nonEmptyString(meshkit?.code);
+  if (code) {
     lines.push('');
-    lines.push(`\`${meshkit.code}\``);
+    lines.push(`\`${code}\``);
   }
 
   return lines.join('\n');
@@ -85,24 +93,23 @@ export const formatMeshkitErrorMarkdown = (
  * landed, so callers that fall through this branch keep their previous UX.
  */
 const extractFallbackMessage = (error: unknown): string | undefined => {
-  if (typeof error === 'string') return error;
+  const direct = nonEmptyString(error);
+  if (direct) return direct;
   if (!error || typeof error !== 'object') return undefined;
 
   const obj = error as Record<string, unknown>;
 
   // RTK FetchBaseQueryError shape: { status, data }
-  if (typeof obj.data === 'string' && obj.data.length > 0) return obj.data;
+  const dataMessage = nonEmptyString(obj.data);
+  if (dataMessage) return dataMessage;
   if (obj.data && typeof obj.data === 'object') {
     const nested = obj.data as Record<string, unknown>;
-    if (typeof nested.error === 'string') return nested.error;
-    if (typeof nested.message === 'string') return nested.message;
+    const nestedMessage = nonEmptyString(nested.error) ?? nonEmptyString(nested.message);
+    if (nestedMessage) return nestedMessage;
   }
 
   // SerializedError / generic Error shape: { message }
-  if (typeof obj.message === 'string') return obj.message;
-  if (typeof obj.error === 'string') return obj.error;
-
-  return undefined;
+  return nonEmptyString(obj.message) ?? nonEmptyString(obj.error);
 };
 
 /**
@@ -116,17 +123,21 @@ const extractFallbackMessage = (error: unknown): string | undefined => {
  *                       call sites disagree on the wire type.
  * @param fallbackTitle  Human-friendly description of the failed operation
  *                       (e.g. "Failed to create workspace") used when the
- *                       wire payload doesn't carry a `message`.
+ *                       wire payload doesn't carry a usable message.
  */
 export const formatApiError = (error: unknown, fallbackTitle?: string): FormattedApiError => {
   if (hasMeshkitError(error)) {
     const { meshkit } = error;
+    const messageFallback = extractFallbackMessage(error) ?? fallbackTitle;
     return {
-      message: formatMeshkitErrorMarkdown(meshkit, fallbackTitle),
+      message: formatMeshkitErrorMarkdown(meshkit, messageFallback),
       meshkit,
     };
   }
 
-  const fallback = extractFallbackMessage(error) ?? fallbackTitle ?? 'An unexpected error occurred';
+  const fallback =
+    extractFallbackMessage(error) ??
+    nonEmptyString(fallbackTitle) ??
+    'An unexpected error occurred';
   return { message: fallback };
 };

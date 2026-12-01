@@ -613,15 +613,14 @@ describe('createErrorHandler', () => {
 
   it('falls back to the action message when error formatting throws', () => {
     const notify = vi.fn();
-    // Malformed MeshKit envelope: a message with a non-array
-    // suggestedRemediation makes formatApiError throw.
-    const malformed = {
-      meshkit: { message: 'MeshKit says no', suggestedRemediation: 'try again' },
-    };
+    // Hostile object whose getter throws exercises createErrorHandler's try/catch guard.
+    const throwingError = Object.defineProperty({}, 'meshkit', {
+      get() {
+        throw new Error('unexpected getter failure');
+      },
+    });
     expect(() =>
-      createErrorHandler({ notify })({ error_msg: 'Failed to delete filter file' })(
-        malformed as any,
-      ),
+      createErrorHandler({ notify })({ error_msg: 'Failed to delete filter file' })(throwingError),
     ).not.toThrow();
     expect(notify).toHaveBeenCalledWith({
       message: 'Failed to delete filter file',
