@@ -129,3 +129,13 @@ func TestComponentViewSaveFlattensSeparatorsInName(t *testing.T) {
 
 	utils.AssertFileExists(t, filepath.Join(mesheryDir, "component_apps_v1_Deployment_test.yaml"))
 }
+
+func TestExtractComponentDataNil(t *testing.T) {
+	rows, total := extractComponentData(nil)
+	if rows != nil {
+		t.Errorf("expected nil rows, got %v", rows)
+	}
+	if total != 0 {
+		t.Errorf("expected total 0, got %d", total)
+	}
+}

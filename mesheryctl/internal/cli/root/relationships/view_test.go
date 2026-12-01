@@ -200,3 +200,13 @@ func TestFormatSaveFileName(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractRelationshipDataNil(t *testing.T) {
+	rows, total := extractRelationshipData(nil)
+	if rows != nil {
+		t.Errorf("expected nil rows, got %v", rows)
+	}
+	if total != 0 {
+		t.Errorf("expected total 0, got %d", total)
+	}
+}
