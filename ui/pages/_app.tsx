@@ -166,8 +166,8 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     const lastName = loggedInUser?.lastName || loggedInUser?.last_name || '';
     const userName = `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
 
-    // Show the provider/registration org (e.g. "Meshery Cloud", "Exoscale")
-    // identity regardless of which org they've switched to.
+    // Prefer the provider/registration org (e.g. "Meshery Cloud", "Exoscale").
+    // Fall back to the selected organization when no provider identity exists.
     const orgName = providerCapabilities?.providerName || selectedOrganization?.name || '';
 
     return {
