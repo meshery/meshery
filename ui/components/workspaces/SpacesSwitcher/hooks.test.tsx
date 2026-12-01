@@ -209,6 +209,29 @@ describe('visibility update helpers', () => {
     expect(out.error).toBe('Failed to fetch');
   });
 
+  it('propagates serialized RTK Query error message for handleUpdateViewVisibility', async () => {
+    const updateView = vi.fn().mockResolvedValue({
+      error: { name: 'Error', message: 'Serialized view mutation failure' },
+    });
+    const out = await handleUpdateViewVisibility({
+      value: 'private',
+      updateView,
+      selectedResource: { id: 'v-1' },
+    });
+    expect(out.error).toBe('Serialized view mutation failure');
+  });
+
+  it('falls back to error object on empty-body HTTP error for handleUpdateViewVisibility', async () => {
+    const rawError = { status: 502, data: '' };
+    const updateView = vi.fn().mockResolvedValue({ error: rawError });
+    const out = await handleUpdateViewVisibility({
+      value: 'private',
+      updateView,
+      selectedResource: { id: 'v-1' },
+    });
+    expect(out.error).toEqual(rawError);
+  });
+
   it('returns undefined error on successful view visibility update', async () => {
     const updateView = vi.fn().mockResolvedValue({ data: { success: true } });
     const out = await handleUpdateViewVisibility({
@@ -268,6 +291,39 @@ describe('visibility update helpers', () => {
       },
     });
     expect(out.error).toBe('Failed to fetch');
+  });
+
+  it('propagates serialized RTK Query error message for handleUpdatePatternVisibility', async () => {
+    const updatePatterns = vi.fn().mockResolvedValue({
+      error: { name: 'Error', message: 'Serialized pattern mutation failure' },
+    });
+    const out = await handleUpdatePatternVisibility({
+      value: 'public',
+      updatePatterns,
+      selectedResource: {
+        id: 'p-1',
+        name: 'design',
+        catalogData: {},
+        patternFile: JSON.stringify({}),
+      },
+    });
+    expect(out.error).toBe('Serialized pattern mutation failure');
+  });
+
+  it('falls back to error object on empty-body HTTP error for handleUpdatePatternVisibility', async () => {
+    const rawError = { status: 502, data: '' };
+    const updatePatterns = vi.fn().mockResolvedValue({ error: rawError });
+    const out = await handleUpdatePatternVisibility({
+      value: 'public',
+      updatePatterns,
+      selectedResource: {
+        id: 'p-1',
+        name: 'design',
+        catalogData: {},
+        patternFile: JSON.stringify({}),
+      },
+    });
+    expect(out.error).toEqual(rawError);
   });
 
   it('returns undefined error on successful pattern visibility update', async () => {
