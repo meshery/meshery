@@ -101,14 +101,14 @@ func migrateEventCorrelationIndex(db *database.Handler) error {
 	return nil
 }
 
-// eventQueryIndexes back the Notification Center queries. GetEvents filters by
-// owner and sorts by created_at; getCountBySeverity filters by owner and status
-// and groups by severity. events.Event is a meshkit type, so the indexes are
-// created here rather than through gorm tags. Each statement is idempotent and
-// runs on every boot and reset.
+// eventQueryIndexes back event queries. events.Event is a meshkit type, so the
+// indexes are created here rather than through gorm tags. Each statement is
+// idempotent and runs on every boot and reset.
 var eventQueryIndexes = []string{
 	"CREATE INDEX IF NOT EXISTS idx_events_owner_created_at ON events (owner, created_at)",
 	"CREATE INDEX IF NOT EXISTS idx_events_owner_status_severity ON events (owner, status, severity)",
+	`CREATE INDEX IF NOT EXISTS idx_events_open_correlation_key ON events (correlation_key, owner)
+		WHERE resolved_at IS NULL AND owner IS NOT NULL`,
 }
 
 // migrateEventQueryIndexes creates every index in eventQueryIndexes.
