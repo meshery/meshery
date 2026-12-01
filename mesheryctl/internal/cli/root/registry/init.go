@@ -269,7 +269,8 @@ func parseSourceURL(source string) (*url.URL, string, error) {
 		return nil, "", ErrRegistryInit(fmt.Errorf("--source must not be empty"))
 	}
 	u, err := url.Parse(source)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	// Host can be just a port (https://:443/…); Hostname() is the name itself.
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
 		return nil, "", ErrRegistryInit(fmt.Errorf("--source %q is not a valid URL", source))
 	}
 	return u, strings.TrimPrefix(strings.ToLower(u.Hostname()), "www."), nil
@@ -438,13 +439,25 @@ func createNew(path string, content []byte) error {
 	if err != nil {
 		return err
 	}
+	// Remember which file this call created. On failure only that file is
+	// removed, never one that another invocation has since moved to path
+	// (a --force run renames its finished manifest over the same name).
+	created, statErr := f.Stat()
+	removeCreated := func() {
+		if statErr != nil {
+			return
+		}
+		if current, err := os.Stat(path); err == nil && os.SameFile(created, current) {
+			_ = os.Remove(path)
+		}
+	}
 	if err := writeContent(f, content); err != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
+		removeCreated()
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
+		removeCreated()
 		return err
 	}
 	return nil
@@ -508,7 +521,12 @@ func writeIfMissing(path, content string) (bool, error) {
 	}
 	err := createNew(path, []byte(content))
 	if os.IsExist(err) {
-		// created by someone else since the Stat above; leave it alone
+		// Something appeared after the Stat above, or the path is a dangling
+		// symlink (Stat follows it and reports that nothing exists, but the
+		// exclusive create still fails). Keep it only if it is a usable file.
+		if info, statErr := os.Stat(path); statErr != nil || !info.Mode().IsRegular() {
+			return false, fmt.Errorf("%s exists and is not a regular file", path)
+		}
 		return false, nil
 	}
 	if err != nil {

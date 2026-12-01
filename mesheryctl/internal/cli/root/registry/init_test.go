@@ -501,3 +501,64 @@ func TestFailedWritesLeaveNoPartialFiles(t *testing.T) {
 		assert.Len(t, entries, 1, "no temporary file may be left behind")
 	})
 }
+
+func TestParseSourceURLRequiresHostname(t *testing.T) {
+	for _, source := range []string{"https://:443/crds.yaml", "http://:80/", "git://:9418/org/repo"} {
+		_, _, err := parseSourceURL(source)
+		assert.Error(t, err, "%q has no hostname and must be rejected", source)
+	}
+	u, host, err := parseSourceURL("https://example.com:443/crds.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, "example.com", host)
+	assert.Equal(t, "443", u.Port())
+
+	_, err = buildModelSource("cert-manager", cmdRegistryInitFlags{
+		Source:      "https://:443/crds.yaml",
+		SourceKind:  "http",
+		Category:    "Security",
+		SubCategory: "Security & Compliance",
+		Description: "Certificate management",
+	})
+	assert.Error(t, err, "an explicit --source-kind must not let a hostless URL through")
+}
+
+// A dangling symlink where a placeholder belongs: os.Stat reports that nothing
+// exists, but the exclusive create fails with EEXIST.
+func TestWriteIfMissingRejectsDanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "color.svg")
+	if err := os.Symlink(filepath.Join(dir, "missing.svg"), path); err != nil {
+		t.Skipf("symlinks are not available here: %v", err)
+	}
+
+	wrote, err := writeIfMissing(path, "<svg/>")
+	require.Error(t, err)
+	assert.False(t, wrote)
+	assert.Contains(t, err.Error(), "not a regular file")
+}
+
+// If another invocation moves its finished file to the same path while this
+// call's write is failing, cleanup must leave that file alone.
+func TestCreateNewFailureKeepsAFileMovedIntoPlace(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, modelSourceFileName)
+	other := filepath.Join(dir, "other.yaml")
+	require.NoError(t, os.WriteFile(other, []byte("name: from-another-run\n"), 0o644))
+
+	orig := writeContent
+	t.Cleanup(func() { writeContent = orig })
+	var renameErr error
+	writeContent = func(f *os.File, content []byte) error {
+		_, _ = f.Write(content[:len(content)/2])
+		renameErr = os.Rename(other, path) // the other run's --force rename
+		return errors.New("simulated write failure")
+	}
+
+	require.Error(t, createNew(path, []byte("name: cert-manager\n")))
+	if renameErr != nil {
+		t.Skipf("this platform can't rename over an open file: %v", renameErr)
+	}
+	data, err := os.ReadFile(path)
+	require.NoError(t, err, "the file moved into place must not be deleted")
+	assert.Equal(t, "name: from-another-run\n", string(data))
+}
