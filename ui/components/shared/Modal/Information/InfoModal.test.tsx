@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,15 +7,21 @@ const canSpy = vi.fn((_key?: unknown) => true);
 import { Keys } from '@meshery/schemas/permissions';
 import InfoModal from './InfoModal';
 
+const createRtkMutationResult = (outcome: { data?: unknown; error?: unknown } = { data: {} }) => {
+  const promise = Promise.resolve(outcome) as Promise<{ data?: unknown; error?: unknown }> & {
+    unwrap: () => Promise<unknown>;
+  };
+  promise.unwrap = () =>
+    'error' in outcome && outcome.error !== undefined
+      ? Promise.reject(outcome.error)
+      : Promise.resolve(outcome.data);
+  return promise;
+};
+
 const notify = vi.fn();
 const enqueueSnackbar = vi.fn();
 const closeSnackbar = vi.fn();
-const updatePatternMock = vi.fn().mockReturnValue({
-  then: (cb: any) => {
-    cb();
-    return { catch: vi.fn() };
-  },
-});
+const updatePatternMock = vi.fn(() => createRtkMutationResult({ data: {} }));
 const publishMock = vi.fn().mockReturnValue({
   unwrap: () =>
     Promise.resolve({
@@ -130,6 +136,7 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', () =>
 }));
 
 vi.mock('js-yaml', () => ({
+  load: (s: string) => ({ loaded: s }),
   default: { load: (s: string) => ({ loaded: s }) },
 }));
 
@@ -236,6 +243,8 @@ describe('InfoModal', () => {
     notify.mockReset();
     enqueueSnackbar.mockReset();
     closeSnackbar.mockReset();
+    updatePatternMock.mockReset();
+    updatePatternMock.mockImplementation(() => createRtkMutationResult({ data: {} }));
     mockGetUserById.mockReset();
     mockGetUserById.mockReturnValue({
       data: { id: 'user-1', firstName: 'Bob', lastName: 'Jones', avatarUrl: '/b.png' },
@@ -538,5 +547,104 @@ describe('InfoModal', () => {
     expect(tooltips).toContain('Owner');
     expect(tooltips.some((t) => t?.includes('undefined'))).toBe(false);
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
+  });
+
+  it('notifies success, calls patternFetcher, and closes modal when saving succeeds', async () => {
+    const user = userEvent.setup();
+    const handleInfoModalClose = vi.fn();
+    const patternFetcher = vi.fn();
+
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={handleInfoModalClose}
+        resourceOwnerID="u1"
+        selectedResource={baseSelectedResource}
+        patternFetcher={patternFetcher}
+      />,
+    );
+
+    await user.click(screen.getByTestId('save-btn'));
+
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith({
+        message: 'My Design data saved',
+        event_type: 'success',
+      });
+    });
+    expect(patternFetcher).toHaveBeenCalledTimes(1);
+    expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies error, skips patternFetcher, keeps modal open, and re-enables Save on HTTP 500 RTK Query error', async () => {
+    const user = userEvent.setup();
+    const handleInfoModalClose = vi.fn();
+    const patternFetcher = vi.fn();
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    updatePatternMock.mockImplementation(() =>
+      createRtkMutationResult({
+        error: { status: 500, data: { message: 'Internal server error' } },
+      }),
+    );
+
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={handleInfoModalClose}
+        resourceOwnerID="u1"
+        selectedResource={baseSelectedResource}
+        patternFetcher={patternFetcher}
+      />,
+    );
+
+    await user.click(screen.getByTestId('save-btn'));
+
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Error while saving My Design data: Internal server error',
+        event_type: 'error',
+      });
+    });
+    expect(patternFetcher).not.toHaveBeenCalled();
+    expect(handleInfoModalClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('save-btn')).toBeEnabled();
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('formats RTK Query FETCH_ERROR cleanly without undefined', async () => {
+    const user = userEvent.setup();
+    const handleInfoModalClose = vi.fn();
+    const patternFetcher = vi.fn();
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    updatePatternMock.mockImplementation(() =>
+      createRtkMutationResult({
+        error: { status: 'FETCH_ERROR', error: 'TypeError: Failed to fetch' },
+      }),
+    );
+
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={handleInfoModalClose}
+        resourceOwnerID="u1"
+        selectedResource={baseSelectedResource}
+        patternFetcher={patternFetcher}
+      />,
+    );
+
+    await user.click(screen.getByTestId('save-btn'));
+
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Error while saving My Design data: TypeError: Failed to fetch',
+        event_type: 'error',
+      });
+    });
+    const notifiedMessage = notify.mock.calls[0][0].message;
+    expect(notifiedMessage).not.toContain('undefined');
+    expect(patternFetcher).not.toHaveBeenCalled();
+    expect(handleInfoModalClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('save-btn')).toBeEnabled();
+    consoleErrorSpy.mockRestore();
   });
 });
