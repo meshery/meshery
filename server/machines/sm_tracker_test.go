@@ -103,3 +103,35 @@ func TestConnectionToStateMachineInstanceTracker_CompareAndDelete(t *testing.T) 
 		assert.False(t, ok)
 	})
 }
+
+func TestConnectionToStateMachineInstanceTracker_NilSafety(t *testing.T) {
+	connID := core.Uuid(uuid.Must(uuid.NewV4()))
+	inst := &StateMachine{ID: connID}
+
+	var nilTracker *ConnectionToStateMachineInstanceTracker
+	assert.NotPanics(t, func() {
+		got, ok := nilTracker.Get(connID)
+		assert.Nil(t, got)
+		assert.False(t, ok)
+
+		nilTracker.Add(connID, inst)
+		assert.False(t, nilTracker.CompareAndDelete(connID, inst))
+		nilTracker.Remove(connID)
+		nilTracker.Range(func(core.Uuid, *StateMachine) bool { return true })
+	})
+
+	zeroTracker := &ConnectionToStateMachineInstanceTracker{}
+	assert.NotPanics(t, func() {
+		got, ok := zeroTracker.Get(connID)
+		assert.Nil(t, got)
+		assert.False(t, ok)
+		assert.False(t, zeroTracker.CompareAndDelete(connID, inst))
+		zeroTracker.Remove(connID)
+		zeroTracker.Range(func(core.Uuid, *StateMachine) bool { return true })
+
+		zeroTracker.Add(connID, inst)
+		got, ok = zeroTracker.Get(connID)
+		assert.True(t, ok)
+		assert.Same(t, inst, got)
+	})
+}
