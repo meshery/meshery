@@ -14,7 +14,7 @@ Delete a token from your meshconfig
 
 ## Synopsis
 
-Delete the token with provided token name from your meshconfig tokens. A token that a context still uses cannot be deleted; set another token on that context first.
+Delete the token with provided token name from your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is matched exactly as stored, including surrounding spaces. A token that a context still uses cannot be deleted; set another token on that context first.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
