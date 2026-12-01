@@ -1,3 +1,0 @@
-./commandconn.go
-./pdeathsig_nolinux.go
-./session_unix.go
