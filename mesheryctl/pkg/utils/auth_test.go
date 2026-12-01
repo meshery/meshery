@@ -1040,6 +1040,12 @@ func TestEmptyTokenProviderValidation(t *testing.T) {
 			wantProvider: "Local",
 		},
 		{
+			name:         "empty legacy None token with unset context provider",
+			tokenFile:    `{"meshery-provider":"None","token":""}`,
+			setup:        setDefaultContext(""),
+			wantProvider: "None",
+		},
+		{
 			name:         "non-empty token is accepted regardless of context provider",
 			tokenFile:    `{"meshery-provider":"Meshery","token":"abc123"}`,
 			setup:        setDefaultContext(""),

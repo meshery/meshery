@@ -370,6 +370,11 @@ func validateTokenObject(tokenObj map[string]string) error {
 	// `system login` does not persist one, so an unset context provider defers
 	// to the explicit Local provider in the token object. Any provider that is
 	// set must still be Local.
+	//
+	// A blank token file is handled separately in emptyLocalTokenObject
+	// and still requires an explicitly Local context provider, so logout
+	// (which empties the token file) stays logged out when no Local
+	// intent is recorded anywhere.
 	if provider := ctx.GetProvider(); provider != "" && !IsLocalProvider(provider) {
 		return ErrUnauthenticated()
 	}
