@@ -182,7 +182,11 @@ func isGithubURL(fileURL string) bool {
 	if err != nil {
 		return false
 	}
-	return u.Hostname() == "github.com" || u.Hostname() == "raw.githubusercontent.com"
+	if port := u.Port(); port != "" && port != "443" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "github.com" || host == "raw.githubusercontent.com"
 }
 
 // designFileName derives a clean file name from a file path or URL, stripping query parameters.
