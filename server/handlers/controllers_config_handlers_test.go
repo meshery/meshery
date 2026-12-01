@@ -12,6 +12,8 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/meshery/meshery/server/machines"
+	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
@@ -39,6 +41,7 @@ import (
 // makes the inherit round-trip assertions meaningful.
 type controllersConfigFakeProvider struct {
 	*models.DefaultLocalProvider
+	mu     sync.Mutex
 	stored map[core.Uuid]*connections.Connection
 	events []events.Event
 }
@@ -79,7 +82,16 @@ func (p *controllersConfigFakeProvider) UpdateConnectionById(_ string, payload *
 // every write path and a DefaultLocalProvider with no events persister would
 // panic.
 func (p *controllersConfigFakeProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
+	p.mu.Lock()
 	p.events = append(p.events, event)
+	p.mu.Unlock()
+	return models.PersistedEvent{Event: &event, Disposition: models.EventCreated}, nil
+}
+
+func (p *controllersConfigFakeProvider) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
+	p.mu.Lock()
+	p.events = append(p.events, event)
+	p.mu.Unlock()
 	return models.PersistedEvent{Event: &event, Disposition: models.EventCreated}, nil
 }
 
@@ -704,5 +716,84 @@ func TestReconcileInheritedDeploymentMode_SkipsConnectionWithUnparseableOverride
 	}
 	if raw := connection.Metadata[connections.ControllersConfigMetadataKey]; raw != "{not json" {
 		t.Fatalf("the unreadable override must be left intact for deliberate correction, got %#v", raw)
+	}
+}
+
+func TestApplyControllersConfigToConnection_EmbeddedRestartSurvivesRequestCancel(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	h.MeshsyncDefaultDeploymentMode = connections.MeshsyncDeploymentModeEmbedded
+
+	connectionID := uuid.Must(uuid.NewV4())
+	userID := uuid.Must(uuid.NewV4())
+
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: map[uuid.UUID]*machines.StateMachine{},
+	}
+	h.ConnectionToStateMachineInstanceTracker = tracker
+
+	mch := models.NewMesheryControllersHelper(
+		h.log,
+		models.NewOperatorDeploymentConfig(nil),
+		h.dbHandler,
+		h.config.EventBroadcaster,
+		provider,
+		h.SystemID,
+	)
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+
+	k8sCtx := models.K8sContext{
+		ID:           "ctx-embedded-restart",
+		Name:         "embedded-cluster",
+		ConnectionID: connectionID.String(),
+		// Omit Cluster/Auth so GenerateKubeConfig returns cleanly in unit tests
+		// without spinning up a real Kubernetes informer while exercising the
+		// handler restart path; see models/meshery_controllers_test.go for the
+		// full libmeshsync runner context check.
+	}
+	machineCtx := &kubernetes.MachineCtx{
+		K8sContext:         k8sCtx,
+		MesheryCtrlsHelper: mch,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+	sm := &machines.StateMachine{
+		ID:      core.Uuid(connectionID),
+		Name:    "kubernetes",
+		Context: machineCtx,
+	}
+	tracker.Add(connectionID, sm)
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	reqCtx = context.WithValue(reqCtx, models.TokenCtxKey, "put-token")
+	newEvent := func() *events.EventBuilder {
+		return events.NewEvent().FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+	}
+
+	t.Cleanup(func() {
+		mch.RemoveMeshSyncDataHandler(context.Background(), k8sCtx.ID)
+	})
+
+	metadata := core.Map{
+		connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+	}
+	h.applyControllersConfigToConnection(reqCtx, connectionID, metadata, "put-token", core.Uuid(userID), provider, newEvent)
+	cancelReq()
+
+	if err := mch.ResyncMeshsync(context.Background()); err != nil {
+		t.Fatalf("expected restarted embedded MeshSync handler to stay active after request cancel, got ResyncMeshsync err: %v", err)
+	}
+
+	provider.mu.Lock()
+	numEvents := len(provider.events)
+	var lastDesc string
+	if numEvents > 0 {
+		lastDesc = provider.events[numEvents-1].Description
+	}
+	provider.mu.Unlock()
+
+	if numEvents == 0 {
+		t.Fatal("expected applyControllersConfigToConnection to emit an event")
+	}
+	if !strings.Contains(lastDesc, "embedded MeshSync restarted") {
+		t.Fatalf("expected embedded restart event, got %q", lastDesc)
 	}
 }

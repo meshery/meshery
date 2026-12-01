@@ -172,6 +172,11 @@ type MesheryControllersHelper struct {
 	// how this gap survived once already. Never nil once constructed.
 	reattachControllerHandlers func(K8sContext)
 
+	// runLibMeshsync runs the embedded MeshSync library with cancelCtx.
+	// Defaults to libmeshsync.Run when nil; injected in tests to observe the
+	// runtime context lifecycle without starting a real Kubernetes informer.
+	runLibMeshsync func(context.Context, logger.Handler, ...libmeshsync.OptionsSetter) error
+
 	// event broadcasting dependencies
 	eventBroadcaster *Broadcast
 	provider         Provider
@@ -384,6 +389,13 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 // already holds meshsyncMutex - the broker supervisor, when it rebuilds a
 // connection in place.
 func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Detach from caller cancellation and deadlines: MeshSync data handlers and
+	// the broker supervisor outlive the initiating HTTP request or FSM send
+	// while still preserving context values (e.g. TokenCtxKey).
+	ctx = context.WithoutCancel(ctx)
 	ctxID := k8scontext.ID
 	if mch.ctxMeshsyncDataHandler == nil {
 		var brokerHandler broker.Handler
@@ -395,10 +407,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			brokerHandler, target = mch.meshsyncDataHandlersNatsBroker(k8scontext, userID)
 		case connections.MeshsyncDeploymentModeEmbedded:
 			brokerHandler = channelBroker.NewChannelBrokerHandler()
-			// use a standalone context here context.Background(), as
-			// meshsync run must be stopped only when meshsync data handler is deregistered
-			// and ctx which is passed from above, could be closed earlier
-			stop, err := mch.meshsyncDataHandlersStartLibMeshsyncRun(context.Background(), brokerHandler, k8scontext, userID)
+			stop, err := mch.meshsyncDataHandlersStartLibMeshsyncRun(ctx, brokerHandler, k8scontext, userID)
 			if err != nil {
 				mch.log.Error(err)
 				mch.emitErrorEvent("Failed to start MeshSync library run", err, map[string]any{
@@ -810,7 +819,12 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 		return nil, fmt.Errorf("MesheryControllersHelper::meshsyncDataHandlersStartLibMeshsyncRun error generating kubeconfig from context: %v", err)
 	}
 
-	cancelCtx, stopFunc := context.WithCancel(ctx)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// libmeshsync.Run must stop only when the returned stopFunc is invoked (on
+	// handler removal/restart), never when an initiating HTTP or FSM context cancels.
+	cancelCtx, stopFunc := context.WithCancel(context.WithoutCancel(ctx))
 
 	runOptions := []libmeshsync.OptionsSetter{
 		libmeshsync.WithOutputMode("broker"),
@@ -834,8 +848,15 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 	}
 
 	mode := mch.meshsyncDeploymentMode
+	runFn := mch.runLibMeshsync
+	if runFn == nil {
+		runFn = func(_ context.Context, log logger.Handler, opts ...libmeshsync.OptionsSetter) error {
+			return libmeshsync.Run(log, opts...)
+		}
+	}
 	go func() {
-		if err := libmeshsync.Run(
+		if err := runFn(
+			cancelCtx,
 			mch.log,
 			runOptions...,
 		); err != nil {

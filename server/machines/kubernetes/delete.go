@@ -2,7 +2,6 @@ package kubernetes
 
 import (
 	"context"
-	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -63,24 +62,14 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
+	detachFromClusterAsync(ctx, machinectx)
+
+	flushCtx, cancelFlush := detachedActionContext(ctx, defaultAsyncActionTimeout)
+	flushFn := flushMeshSyncDataFn
 	go func() {
-		machinectx.setupLock.Lock()
-		defer machinectx.setupLock.Unlock()
-		if machinectx.MesheryCtrlsHelper != nil {
-			// Releases this connection's claim on the cluster's Meshery Operator
-			// without uninstalling it: the operator is cluster-scoped and other
-			// connections may still depend on it.
-			machinectx.MesheryCtrlsHelper.DetachFromCluster(ctx, machinectx.OperatorTracker, machinectx.K8sContext)
-		}
+		defer cancelFlush()
+		flushFn(flushCtx, machinectx.K8sContext, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 	}()
-
-	_ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	context.AfterFunc(_ctx, func() {
-		// machinectx.MesheryCtrlsHelper.UpdateOperatorsStatusMap(machinectx.OperatorTracker)
-	})
-
-	go models.FlushMeshSyncData(ctx, machinectx.K8sContext, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 
 	return machines.NoOp, nil, nil
 }

@@ -1150,10 +1150,14 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 			return existingMeshSyncMode, newMeshSyncMode, false, resolveErr
 		}
 
+		// Detach from the HTTP request context so long-lived MeshSync handlers
+		// and teardown survive request completion while preserving context values.
+		detachedCtx := context.WithoutCancel(ctx)
+
 		// disconnect. The cluster's Meshery Operator stays installed: it is
 		// cluster-scoped, and this connection's mode change does not speak for
 		// the others using it.
-		ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
+		ctrlHelper.DetachFromCluster(detachedCtx, machineCtx.OperatorTracker, k8sCtx)
 		// connect. The controllers configuration is refreshed and stashed
 		// before AddCtxControllerHandlers, which constructs the operator
 		// controller handler with the Helm chart version that document
@@ -1167,7 +1171,7 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 				AddCtxControllerHandlers(k8sCtx).
 				UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
 				DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-				AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+				AddMeshsyncDataHandlers(detachedCtx, k8sCtx, userID, mesheryInstanceID, provider)
 		}
 
 	}
