@@ -1270,6 +1270,7 @@ func TestEventStreamHandler_HTTPDisconnectWithQueuedEvents(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 }
+
 type bufferedFlushErrWriter struct {
 	header      http.Header
 	body        safeBuffer
