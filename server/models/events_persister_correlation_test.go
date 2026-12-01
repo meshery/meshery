@@ -1420,3 +1420,142 @@ func TestPersistEventRetryByIDBindsItsIdempotencyKey(t *testing.T) {
 		})
 	}
 }
+
+type nonSQLiteDialector struct {
+	gorm.Dialector
+}
+
+func (d nonSQLiteDialector) Name() string {
+	return "postgres"
+}
+
+// TestPersistCorrelatedEvent_LockScopedToSQLite verifies that correlatedEventsMu
+// is only acquired when the dialector name is "sqlite", and bypassed for others.
+func TestPersistCorrelatedEvent_LockScopedToSQLite(t *testing.T) {
+	p := newCorrelationTestPersister(t)
+	owner := mustUUID(t)
+	evt := conditionEvent(owner, "meshery-server/k8s-connection/test/unreachable", "test").Build()
+
+	// 1. When dialector is sqlite, holding correlatedEventsMu must block persistCorrelatedEvent.
+	if p.DB.Name() != "sqlite" {
+		t.Fatalf("expected sqlite dialector, got %q", p.DB.Name())
+	}
+	correlatedEventsMu.Lock()
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		close(started)
+		_, _ = p.persistCorrelatedEvent(*evt)
+		close(done)
+	}()
+	<-started
+	select {
+	case <-done:
+		correlatedEventsMu.Unlock()
+		t.Fatal("persistCorrelatedEvent should have blocked while correlatedEventsMu was held on sqlite")
+	case <-time.After(100 * time.Millisecond):
+		// Expected: blocked waiting for correlatedEventsMu
+		correlatedEventsMu.Unlock()
+	}
+	<-done // Wait for completion after unlock
+
+	// 2. When dialector is non-sqlite (e.g. postgres), holding correlatedEventsMu must NOT block persistCorrelatedEvent.
+	pNonSQLite := &EventsPersister{
+		DB: &database.Handler{
+			DB: p.DB.Session(&gorm.Session{}),
+		},
+	}
+	pNonSQLite.DB.Dialector = nonSQLiteDialector{Dialector: p.DB.Dialector}
+	if pNonSQLite.DB.Name() != "postgres" {
+		t.Fatalf("expected postgres dialector, got %q", pNonSQLite.DB.Name())
+	}
+
+	correlatedEventsMu.Lock()
+	defer correlatedEventsMu.Unlock()
+
+	nonSQLiteDone := make(chan struct{})
+	go func() {
+		_, _ = pNonSQLite.persistCorrelatedEvent(*evt)
+		close(nonSQLiteDone)
+	}()
+
+	select {
+	case <-nonSQLiteDone:
+		// Succeeded without blocking on correlatedEventsMu!
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("persistCorrelatedEvent on non-sqlite dialector blocked on correlatedEventsMu")
+	}
+}
+
+type namedDialector struct {
+	gorm.Dialector
+	name string
+}
+
+func (d namedDialector) Name() string {
+	return d.name
+}
+
+// TestOpenCorrelatedEventQuery_RowLockingByDialector verifies that
+// openCorrelatedEventQuery emits a FOR UPDATE row lock for non-SQLite
+// dialectors and omits it for SQLite (which does not support FOR UPDATE).
+func TestOpenCorrelatedEventQuery_RowLockingByDialector(t *testing.T) {
+	p := newCorrelationTestPersister(t)
+	sqlDB, err := p.DB.DB.DB()
+	if err != nil {
+		t.Fatalf("get sql.DB: %v", err)
+	}
+
+	pgDB, err := gorm.Open(
+		postgres.New(postgres.Config{Conn: sqlDB, WithoutQuotingCheck: true}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true},
+	)
+	if err != nil {
+		t.Fatalf("open dry-run postgres db: %v", err)
+	}
+
+	owner := mustUUID(t)
+	key := "meshery-server/k8s-connection/test/unreachable"
+
+	cases := []struct {
+		name          string
+		db            *gorm.DB
+		dialector     gorm.Dialector
+		wantForUpdate bool
+	}{
+		{
+			name:          "sqlite omits FOR UPDATE",
+			db:            p.DB.Session(&gorm.Session{DryRun: true}),
+			dialector:     p.DB.Dialector,
+			wantForUpdate: false,
+		},
+		{
+			name:          "postgres adds FOR UPDATE",
+			db:            pgDB.Session(&gorm.Session{DryRun: true}),
+			dialector:     pgDB.Dialector,
+			wantForUpdate: true,
+		},
+		{
+			name:          "mysql adds FOR UPDATE",
+			db:            pgDB.Session(&gorm.Session{DryRun: true}),
+			dialector:     namedDialector{Dialector: pgDB.Dialector, name: "mysql"},
+			wantForUpdate: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := tc.db
+			tx.Dialector = tc.dialector
+
+			sql := tx.ToSQL(func(db *gorm.DB) *gorm.DB {
+				var open events.Event
+				return openCorrelatedEventQuery(db, owner, key).Find(&open)
+			})
+			hasForUpdate := strings.Contains(strings.ToUpper(sql), "FOR UPDATE")
+			if hasForUpdate != tc.wantForUpdate {
+				t.Fatalf("SQL = %q; has FOR UPDATE = %v, want %v", sql, hasForUpdate, tc.wantForUpdate)
+			}
+		})
+	}
+}
