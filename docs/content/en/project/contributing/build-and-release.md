@@ -84,9 +84,12 @@ A pull request whose every changed path is documentation, the docs website, or C
 | --- | --- |
 | Documentation and the docs website (`docs.meshery.io`) | `docs/**` |
 | Docs website hostname | root `CNAME` |
-| CI | `.github/workflows/**` |
+| Markdown documentation outside product code trees | `*.md` / `*.markdown` not under `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, or `models/` (for example root `README.md`, `CONTRIBUTING.md`, `AGENTS.md`) |
+| CI | `.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/` (for example `dependabot.yml`, `.golangci.yml`, `.goreleaser.yml`, `labeler.yml`) |
 
-`docs/**` is both the documentation tree and the Hugo site this repository publishes. The product website, `meshery.io`, lives in `meshery/meshery.io`, not here. A rename counts both the old path and the new path, so moving a code file into `docs/` still requires the gate. The product UI, server, CLI, install manifests, and the rest of `.github/` are outside this list. GitHub's files API returns at most 3000 files; a pull request at or above that limit fails closed, because a truncated list could hide a code change.
+`docs/**` is both the documentation tree and the Hugo site this repository publishes. The product website, `meshery.io`, lives in `meshery/meshery.io`, not here. A pull request is exempt only when every changed path matches the table. A rename counts both the old path and the new path, so moving a code file into `docs/` still requires the gate. Markdown under the product code trees, install manifests, `.github/samples/**`, `.github/assets/**`, and other paths outside the table still require the gate. Markdown outside the product code trees includes contributor and agent markdown such as root `AGENTS.md`, `.github/agents/`, `.agents/**/*.md`, and `.claude/**/*.md`. GitHub's files API returns at most 3000 files; a pull request at or above that limit fails closed, because a truncated list could hide a code change.
+
+The workflow and the classifier script are loaded from the pull request revision, so a pull request can also change the gate. Those files are CI and therefore exempt. Reviewers must treat changes to `.github/workflows/no-mistakes-required.yml` and `.github/scripts/no_mistakes_exemption.py` as security-sensitive. The `require-no-mistakes` action's README records that the attestation is the pipeline's published declaration, not a cryptographic signature.
 
 Any other pull request must show a green no-mistakes run for the current head. The check calls the pinned [`require-no-mistakes`](https://github.com/kunchenguid/no-mistakes/tree/v1.106.1/.github/actions/require-no-mistakes) action, which passes only when the pull request body has the no-mistakes signature and a v1 pipeline attestation whose `head_sha` is the current head and whose `review`, `test`, and `document` steps are each `completed`. A skipped step, a failed step, or an attestation for an older commit fails the check. A test step approved over a failing configured test passes only when that attestation also carries `allow_test_command_override`. The action's README records that this is a contributor guardrail: the attestation is the pipeline's published declaration, not a cryptographic signature.
 
@@ -515,9 +518,28 @@ Once a 1.0 release has been made, Around once a month or so, the project maintai
 
 The different types (Daily, Stable, LTS) represent different product quality levels and different levels of support from the Meshery team. In this context, support means that we will produce patch releases for critical issues and offer technical assistance.
 
+## Publishing Meshery Docs
+
+[docs.meshery.io](https://docs.meshery.io) and the pull request previews of it are published by three workflows, onto two separate GitHub Pages sites.
+
+| What | Workflow | Published to |
+|---|---|---|
+| Production docs, on every push to `master` except one confined to `.github/` (other than `hugo.yml` itself) or `archive/` | `.github/workflows/hugo.yml` | A GitHub Actions Pages artifact for `meshery/meshery` (Pages source: **GitHub Actions**), served at docs.meshery.io |
+| A preview build for each pull request that touches `docs/` or `mesheryctl/doc/` (or either preview workflow) | `.github/workflows/build-docs-preview.yml` | A workflow artifact, with base URL `/docs-preview/pr-preview/pr-<number>/` |
+| Publishing, pruning and removing previews | `.github/workflows/deploy-docs-preview.yml` | `pr-preview/pr-<number>/` on the `gh-pages` branch of [`meshery/docs-preview`](https://github.com/meshery/docs-preview), served at `https://meshery.github.io/docs-preview/pr-preview/pr-<number>/` |
+
+Constraints to keep in mind when changing any of these:
+
+- **Every GitHub Pages site is capped at 1 GB.** One copy of the docs is about 250 MB, and the archived `v0.8` and `v0.9` snapshots add about 650 MB. `hugo.yml` drops the archives, oldest first, if the site passes 900 MB, and flags that in the run summary. A drop means those URLs 404, so treat the warning as a bug to fix, not a steady state.
+- **The custom domain is set in the repository Pages settings, not by a file in the artifact.** Production deploys no longer copy `docs/CNAME` into the Pages artifact. After switching the Pages source to GitHub Actions, confirm that docs.meshery.io is still the custom domain on the repository's Pages settings so the first Actions deploy does not drop the domain.
+- **Previews never share the production site.** They used to live on `meshery/meshery`'s own `gh-pages` branch. A few full copies of the site there exceeded the cap, and every preview push started a Pages build that failed and cancelled the production one, so docs.meshery.io went unpublished for a week ([#23221](https://github.com/meshery/meshery/issues/23221)).
+- **Previews are capped by count.** `PREVIEW_RETENTION_LIMIT` in `deploy-docs-preview.yml` keeps the most recently updated previews (3, so that 3 x 250 MB fits under 1 GB), and the prune job comments on every pull request whose preview it removes. Closing a pull request removes its preview.
+- **Writes to `meshery/docs-preview` use the `GH_ACCESS_TOKEN` secret.** `GITHUB_TOKEN` cannot push to another repository. The workflow fails up front if the secret is empty.
+- **Per-page size is what multiplies.** The site has about 4,600 HTML pages, so anything rendered into every page is paid for 4,600 times. The docs sidebar tree (about 250 KB) is therefore published once, as a fingerprinted `sidebar/nav-*.html` file that `layouts/partials/sidebar.html` fetches and mounts. Before that change it made up 85% of every page, and one copy of the site was 570 MB. Don't inline large, page-independent markup into `baseof.html` or a partial on every page.
+
 ## Versioning Documentation
 
-The Meshery documentation site is built with [Hugo](https://gohugo.io/) using the [Docsy](https://www.docsy.dev/) theme. Hugo content lives under `docs/content/en/`, and the rendered site is published from the `master` branch via the docs site workflow. There is no longer a Jekyll/Bundler step or per-version `_site` checkout — Hugo serves the live docs directly from the content tree on `master`, and historical versions are accessible via the GitHub repository's release tags (no static-HTML snapshots are produced as part of the release process).
+The Meshery documentation site is built with [Hugo](https://gohugo.io/) using the [Docsy](https://www.docsy.dev/) theme. Hugo content lives under `docs/content/en/`, and the rendered site is published from the `master` branch via the docs site workflow. There is no longer a Jekyll/Bundler step or per-version `_site` checkout - Hugo serves the live docs directly from the content tree on `master`, and historical versions are accessible via the GitHub repository's release tags. The release process produces no new static-HTML snapshots; the only ones published are the archived `v0.8` and `v0.9` sites under `docs/static/`. See [Publishing Meshery Docs](#publishing-meshery-docs) for how the site is deployed.
 
 ### For a new major release
 
