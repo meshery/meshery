@@ -155,7 +155,6 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     (key) => ability.can(key.id, _.lowerCase(key.function)),
     // `ability` is a module-level singleton; the reference never changes.
     // Re-creating this callback is intentionally avoided.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
@@ -165,8 +164,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   const permissionUserContext = useMemo(() => {
     const firstName = loggedInUser?.firstName || loggedInUser?.first_name || '';
     const lastName = loggedInUser?.lastName || loggedInUser?.last_name || '';
-    const userName =
-      `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
+    const userName = `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
 
     // Show the provider/registration org (e.g. "Meshery Cloud", "Exoscale")
     // identity regardless of which org they've switched to.
