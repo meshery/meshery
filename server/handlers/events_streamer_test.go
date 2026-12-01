@@ -1270,3 +1270,97 @@ func TestEventStreamHandler_HTTPDisconnectWithQueuedEvents(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 }
+type bufferedFlushErrWriter struct {
+	header      http.Header
+	body        safeBuffer
+	flushErr    error
+	flushCalled atomic.Int32
+}
+
+func (w *bufferedFlushErrWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *bufferedFlushErrWriter) Write(p []byte) (int, error) {
+	return w.body.Write(p)
+}
+
+func (w *bufferedFlushErrWriter) WriteHeader(int) {}
+
+func (w *bufferedFlushErrWriter) Flush() {
+	w.flushCalled.Add(1)
+}
+
+func (w *bufferedFlushErrWriter) FlushError() error {
+	w.flushCalled.Add(1)
+	return w.flushErr
+}
+
+// TestWriteEventStream_FlushErrorCancelsStream verifies that when a small SSE
+// frame succeeds against a buffered writer and the subsequent FlushError fails,
+// writeEventStream tears down the stream and cancels streamCtx immediately.
+func TestWriteEventStream_FlushErrorCancelsStream(t *testing.T) {
+	log := newTestLogger(t)
+	reqCtx, reqCancel := context.WithCancel(context.Background())
+	defer reqCancel()
+
+	streamCtx, cancelStream := context.WithCancel(reqCtx)
+	defer cancelStream()
+
+	eb := _events.NewEventStreamer()
+	respChan := make(chan []byte, 4)
+
+	listenerDone := make(chan struct{})
+	subscribed := make(chan struct{})
+	go func() {
+		defer close(listenerDone)
+		listenForCoreEvents(streamCtx, eb, respChan, log, nil, func(streamer *_events.EventStreamer, ch chan interface{}) {
+			streamer.Subscribe(ch)
+			close(subscribed)
+		})
+	}()
+
+	waitForSignal(t, subscribed, "core event subscription")
+
+	w := &bufferedFlushErrWriter{flushErr: fmt.Errorf("write tcp: broken pipe")}
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		writeEventStream(streamCtx, w, respChan, log, w, cancelStream)
+	}()
+
+	eb.Publish(&meshes.EventsResponse{Summary: "buffered-frame"})
+
+	waitForSignal(t, writerDone, "writeEventStream exit on flush error")
+	waitForSignal(t, listenerDone, "listenForCoreEvents exit after flush error cancellation")
+
+	if w.flushCalled.Load() != 1 {
+		t.Fatalf("expected FlushError to be called once, got %d", w.flushCalled.Load())
+	}
+}
+
+// TestEventStreamHandler_HeaderFlushErrorReturns verifies that EventStreamHandler
+// returns immediately when flushing the initial SSE response headers fails.
+func TestEventStreamHandler_HeaderFlushErrorReturns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	h := &Handler{log: newTestLogger(t), EventsBuffer: _events.NewEventStreamer()}
+	req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil).WithContext(ctx)
+	w := &bufferedFlushErrWriter{flushErr: fmt.Errorf("write tcp: broken pipe")}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.EventStreamHandler(w, req, &models.Preference{}, nil, nil)
+	}()
+
+	waitForSignal(t, done, "EventStreamHandler exit on header flush error")
+
+	if w.flushCalled.Load() != 1 {
+		t.Fatalf("expected header FlushError to be called once, got %d", w.flushCalled.Load())
+	}
+}
