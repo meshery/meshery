@@ -272,6 +272,18 @@ func fetchAllPerformanceProfiles(baseURL, searchString string) ([]perfprofile.Pe
 	}
 }
 
+// filterExactProfiles returns the subset of profiles whose Name matches targetName case-insensitively.
+// This prevents substring or unfiltered Local-provider search responses from selecting an unrelated profile.
+func filterExactProfiles(profiles []perfprofile.PerformanceProfile, targetName string) []perfprofile.PerformanceProfile {
+	var matches []perfprofile.PerformanceProfile
+	for _, p := range profiles {
+		if strings.EqualFold(p.Name, targetName) {
+			matches = append(matches, p)
+		}
+	}
+	return matches
+}
+
 // add profiles as string arrays to print in a tabular format
 func profilesToStringArrays(profiles []perfprofile.PerformanceProfile) [][]string {
 	var data [][]string

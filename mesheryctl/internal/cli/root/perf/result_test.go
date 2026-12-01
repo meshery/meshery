@@ -452,3 +452,37 @@ func TestProfilesToStringArraysHandlesMissingLoadGenerators(t *testing.T) {
 		t.Fatalf("expected empty load generator cell, got %q", data[0][3])
 	}
 }
+
+// TestResultRejectsNonExactProfileMatch verifies that perf result returns ErrNoProfileFound
+// when the server returns only non-exact profile matches (e.g. Local provider ignoring search).
+func TestResultRejectsNonExactProfileMatch(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() { utils.StopMockery(t) })
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	origToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = origToken })
+
+	const otherProfileID = "2ecc56ec-eb8e-434a-bec9-5fb876116309"
+	existingList := `{"page":0,"pageSize":25,"totalCount":1,"profiles":[{"id":"` + otherProfileID + `","name":"flexurl-test1"}]}`
+
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/performance/profiles",
+		httpmock.NewStringResponder(http.StatusOK, existingList))
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+otherProfileID+"/results",
+		func(req *http.Request) (*http.Response, error) {
+			t.Fatalf("unexpected results fetch for non-exact profile %s", otherProfileID)
+			return nil, nil
+		})
+
+	resetVariables()
+	t.Cleanup(resetVariables)
+
+	err := resultCmd.RunE(resultCmd, []string{"flexurl-test2"})
+	if err == nil {
+		t.Fatal("expected ErrNoProfileFound, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != ErrNoProfileFoundCode {
+		t.Fatalf("expected error code %s, got %s (%v)", ErrNoProfileFoundCode, got, err)
+	}
+}
