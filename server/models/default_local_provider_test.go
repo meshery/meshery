@@ -1,7 +1,12 @@
 package models
 
 import (
+	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -420,5 +425,190 @@ func TestDefaultLocalProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
 	}
 	if got, _ := conn.Metadata["kubernetesServerId"].(string); got != "" {
 		t.Fatalf("expected empty kubernetesServerId metadata for nil KubernetesServerID, got %q", got)
+	}
+}
+
+func newTestLocalProviderWithCapabilitiesDB(t *testing.T) (*DefaultLocalProvider, *database.Handler) {
+	t.Helper()
+
+	db, err := database.New(database.Options{
+		Engine:   database.SQLITE,
+		Filename: filepath.Join(t.TempDir(), "capabilities.db"),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;").Error; err != nil {
+		t.Fatalf("configure sqlite pragmas: %v", err)
+	}
+	if err := db.AutoMigrate(&UserCapabilities{}); err != nil {
+		t.Fatalf("migrate UserCapabilities: %v", err)
+	}
+
+	provider := &DefaultLocalProvider{
+		UserCapabilitiesPersister: &UserCapabilitiesPersister{DB: &db},
+	}
+	provider.Initialize()
+	return provider, &db
+}
+
+func accountTitles(exts AccountExtensions) []string {
+	titles := make([]string, len(exts))
+	for i, ext := range exts {
+		titles[i] = ext.Title
+	}
+	sort.Strings(titles)
+	return titles
+}
+
+func TestDefaultLocalProvider_ConcurrentInstallRemoveAndPersist_NoRaceAndSynced(t *testing.T) {
+	provider, _ := newTestLocalProviderWithCapabilitiesDB(t)
+	userID := uuid.Must(uuid.NewV4()).String()
+
+	const count = 8
+	for i := 0; i < count; i++ {
+		if err := provider.InstallExtension("account", "", map[string]interface{}{
+			"title": fmt.Sprintf("old-%d", i),
+		}); err != nil {
+			t.Fatalf("seed old-%d: %v", i, err)
+		}
+	}
+	if err := provider.PersistCapabilitiesForUser(userID); err != nil {
+		t.Fatalf("seed PersistCapabilitiesForUser: %v", err)
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, count*2)
+
+	for i := 0; i < count; i++ {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			if err := provider.InstallExtension("account", "", map[string]interface{}{
+				"title": fmt.Sprintf("new-%d", idx),
+			}); err != nil {
+				errs <- fmt.Errorf("install new-%d: %w", idx, err)
+				return
+			}
+			if err := provider.PersistCapabilitiesForUser(userID); err != nil {
+				errs <- fmt.Errorf("persist after install new-%d: %w", idx, err)
+			}
+		}(i)
+
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			if err := provider.RemoveExtension("account", fmt.Sprintf("old-%d", idx)); err != nil {
+				errs <- fmt.Errorf("remove old-%d: %w", idx, err)
+				return
+			}
+			if err := provider.PersistCapabilitiesForUser(userID); err != nil {
+				errs <- fmt.Errorf("persist after remove old-%d: %w", idx, err)
+			}
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("concurrent operation failed: %v", err)
+	}
+
+	want := []string{"new-0", "new-1", "new-2", "new-3", "new-4", "new-5", "new-6", "new-7"}
+	inMem := accountTitles(provider.GetProviderProperties().Extensions.Account)
+	if strings.Join(inMem, ",") != strings.Join(want, ",") {
+		t.Fatalf("in-memory account extensions = %v, want %v", inMem, want)
+	}
+
+	persisted, err := provider.ReadCapabilitiesForUser(userID)
+	if err != nil {
+		t.Fatalf("ReadCapabilitiesForUser: %v", err)
+	}
+	got := accountTitles(persisted.Extensions.Account)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("persisted account extensions = %v, want %v", got, want)
+	}
+}
+
+func TestDefaultLocalProvider_PersistCapabilitiesForUser_ReconcilesOverlappingWrite(t *testing.T) {
+	provider, db := newTestLocalProviderWithCapabilitiesDB(t)
+	userID := uuid.Must(uuid.NewV4()).String()
+
+	firstWriteStarted := make(chan struct{})
+	releaseFirstWrite := make(chan struct{})
+	var writes atomic.Int32
+
+	if err := db.Callback().Create().Before("gorm:create").Register("test:hold_first_cap_write", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "user_capabilities" {
+			if writes.Add(1) == 1 {
+				close(firstWriteStarted)
+				<-releaseFirstWrite
+			}
+		}
+	}); err != nil {
+		t.Fatalf("register gorm callback: %v", err)
+	}
+
+	if err := provider.InstallExtension("account", "", map[string]interface{}{"title": "first"}); err != nil {
+		t.Fatalf("install first: %v", err)
+	}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- provider.PersistCapabilitiesForUser(userID)
+	}()
+
+	<-firstWriteStarted
+
+	// Second install must complete without deadlocking even while the first DB write is held.
+	if err := provider.InstallExtension("account", "", map[string]interface{}{"title": "second"}); err != nil {
+		close(releaseFirstWrite)
+		t.Fatalf("install second: %v", err)
+	}
+	if err := provider.PersistCapabilitiesForUser(userID); err != nil {
+		close(releaseFirstWrite)
+		t.Fatalf("persist second: %v", err)
+	}
+
+	close(releaseFirstWrite)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("persist first failed: %v", err)
+	}
+
+	persisted, err := provider.ReadCapabilitiesForUser(userID)
+	if err != nil {
+		t.Fatalf("ReadCapabilitiesForUser: %v", err)
+	}
+	got := accountTitles(persisted.Extensions.Account)
+	want := []string{"first", "second"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("persisted account extensions = %v, want %v (provider has %d)", got, want, len(provider.GetProviderProperties().Extensions.Account))
+	}
+}
+
+func TestDefaultLocalProvider_PersistAndWriteCapabilities_NilSafety(t *testing.T) {
+	var nilLP *DefaultLocalProvider
+	if err := nilLP.PersistCapabilitiesForUser("user-1"); err != ErrDBConnection {
+		t.Fatalf("nil receiver PersistCapabilitiesForUser got %v, want ErrDBConnection", err)
+	}
+	if err := nilLP.WriteCapabilitiesForUser("user-1", &ProviderProperties{}); err != ErrDBConnection {
+		t.Fatalf("nil receiver WriteCapabilitiesForUser got %v, want ErrDBConnection", err)
+	}
+
+	lp := &DefaultLocalProvider{}
+	if err := lp.WriteCapabilitiesForUser("user-1", nil); err != ErrNilConfigData {
+		t.Fatalf("nil data WriteCapabilitiesForUser got %v, want ErrNilConfigData", err)
+	}
+	if err := lp.PersistCapabilitiesForUser("user-1"); err != ErrDBConnection {
+		t.Fatalf("nil persister PersistCapabilitiesForUser got %v, want ErrDBConnection", err)
 	}
 }
