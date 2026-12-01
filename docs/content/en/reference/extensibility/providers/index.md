@@ -323,10 +323,10 @@ Interwoven into Meshery’s web-based user interface are a variety of extension 
 
 |**Name**   |**Type**   | **Description**  |
 |---|---|---|
-|navigator |Menu Items   |This is a full page extension that gets a dedicated endpoint in the Meshery UI and is listed in the Meshery UI’s navigator/sidebar. Menu items may refer to full page extensions.   |
-|userPrefs   |Single Component   |This is supposed to be remote react components which will get placed in a pre-existing page and will not have a dedicated endpoint. As of now, the only place where this extension can be loaded is the “User Preference” section under meshery settings.   |
-|account   |Full Page   |Remote Reactjs components (or other) are placed in a pre-existing page and will have dedicated endpoint: `/extension/account`.   |
-|collaborator |Single Component|This is supposed to be remote react components which will get placed in a pre-existing page and will not have a dedicated endpoint. Currently, placed at the Header component of Meshery UI. Its work is to show active Meshery users under the same remote provider.|
+|navigator |Menu Items   |Lists menu items in the Meshery UI’s navigator/sidebar. Full-page extensions receive a dedicated endpoint in the Meshery UI, while other menu items can link to an existing page or an external URL via `href`.   |
+|userPrefs   |Single Component   |A remote React component placed in a pre-existing page without a dedicated endpoint. Currently, this extension can only be loaded in the “User Preference” section under Meshery Settings.   |
+|account   |Full Page   |Remote ReactJS (or other) components placed in a pre-existing page with a dedicated endpoint: `/extension/account`.   |
+|collaborator |Single Component|A remote React component placed in a pre-existing page without a dedicated endpoint. Currently loaded in the Header component of the Meshery UI to display active Meshery users under the same Remote Provider.|
 |/extension/\<your name here>|Full Page|The Provider package is unzipped into Meshery server filesystem under `~/.meshery/provider/<provider-name>/<package-version>`.|
 
 Remote Providers must fulfill the following endpoints:
