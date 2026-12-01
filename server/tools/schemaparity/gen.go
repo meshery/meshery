@@ -369,7 +369,7 @@ func mutationsFor(t target) []mutation {
 	if w, ok := wrong[typ]; ok && !typeAllows(types, w) {
 		ms = append(ms, mutation{kind: "wrong type (" + typ + ")", path: t.path, value: w})
 	}
-	if typ == "integer" {
+	if typ == "integer" && !typeAllows(types, 1.5) {
 		ms = append(ms, mutation{kind: "fractional integer", path: t.path, value: 1.5})
 	}
 	if e, ok := s["enum"].([]interface{}); ok && len(e) > 0 {
@@ -588,11 +588,13 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 			// For a number, try the multiples k*m nearest the bounds:
 			// with minimum 0.15, maximum 0.31 and multipleOf 0.1 that is
 			// 2*0.1 = 0.2.
+			base := start
 			if hasLo {
-				k := math.Ceil(lo / m)
-				if n, ok := findMultiple(k*m, 1, m, func(i float64) float64 { return (k + i) * m }, inRange); ok {
-					return n
-				}
+				base = lo
+			}
+			k := math.Ceil(base / m)
+			if n, ok := findMultiple(k*m, 1, m, func(i float64) float64 { return (k + i) * m }, inRange); ok {
+				return n
 			}
 			if hasHi {
 				k := math.Floor(hi / m)

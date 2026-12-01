@@ -154,6 +154,8 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 		{"large fractional multipleOf below an upper bound", `{"type": "integer", "maximum": -1, "multipleOf": 1000.5}`, -2001, false},
 		// reviewed on #24688: a number schema searches multiples too
 		{"number multipleOf inside a fractional range", `{"type": "number", "minimum": 0.15, "maximum": 0.31, "multipleOf": 0.1}`, 0.2, false},
+		{"number multipleOf and no bounds", `{"type": "number", "multipleOf": 0.15}`, 1.2, false},
+		{"number multipleOf 0.35 and no bounds", `{"type": "number", "multipleOf": 0.35}`, 1.4, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,6 +330,13 @@ func TestGenHandlesTypeLists(t *testing.T) {
 	ms = mutationsFor(target{path: []interface{}{"a"}, schema: decode(t, `{"type": ["integer", "string"]}`)})
 	for _, m := range ms {
 		assert.NotEqual(t, "wrong type (integer)", m.kind)
+	}
+
+	// A fractional value the list allows is not a fractional-integer mutation.
+	listed := `{"type": ["integer", "number"]}`
+	requireBothAccept(t, listed, 1.5)
+	for _, m := range mutationsFor(target{path: []interface{}{"a"}, schema: decode(t, listed)}) {
+		assert.NotEqual(t, "fractional integer", m.kind)
 	}
 }
 
