@@ -383,7 +383,7 @@ label. Emit it from both lanes: CLI via the `[tg=<Test Group>]` `@test` title
 token (parser + full token→label mapping in `mesheryctl/bats-to-allure.js`), UI
 via `allure.label('testGroup', …)` (see `ui/tests/e2e/connections.spec.ts` and
 the sheet↔code map `ui/tests/e2e/connections.testmap.ts`). Contract docs:
-`docs/content/en/project/contributing/{cli/tests.md,build-and-release.md}`.
+`docs/content/en/project/contributing/{cli/tests/index.md,build-and-release.md}`.
 "Connection Lifecycle" is the first such report.
 
 ## Security & Compliance
