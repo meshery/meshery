@@ -55,12 +55,12 @@
 <table class="table table-striped" >
   <th>Kubernetes Version</th>
 
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/istio.svg" | relURL }}" alt="Istio" /><a href="{{ .Site.Params.repo }}-istio">meshery-istio</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/linkerd.svg" | relURL }}" alt="Linkerd" /><a href="{{ .Site.Params.repo }}-linkerd">meshery-linkerd</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kuma.svg" | relURL }}" alt="Kuma" /><a href="{{ .Site.Params.repo }}-kuma">meshery-kuma</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/traefik-mesh.svg" | relURL }}" alt="Traefik Mesh" /><a href="{{ .Site.Params.repo }}-traefik-mesh">meshery-traefik-mesh</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/cilium.svg" | relURL }}" alt="Cilium" /><a href="{{ .Site.Params.repo }}-cilium">meshery-cilium</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/consul.svg" | relURL }}" alt="Consul" /><a href="{{ .Site.Params.repo }}-consul">meshery-consul</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/istio.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-istio">meshery-istio</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/linkerd.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-linkerd">meshery-linkerd</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kuma.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-kuma">meshery-kuma</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/traefik-mesh.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-traefik-mesh">meshery-traefik-mesh</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/cilium.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-cilium">meshery-cilium</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/consul.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-consul">meshery-consul</a></th>
 </table>
 
 <script>
