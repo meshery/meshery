@@ -277,7 +277,7 @@ func PersistAndPublishSystemEvent(persister SystemEventPersister, broadcaster *B
 	return nil
 }
 
-// correlatedEventsMu serializes correlated writes for dialectors without
+// correlatedEventsMu serializes correlated writes for dialects without
 // PostgreSQL advisory locks. SQLite fails one of two transactions that both
 // read and then write ("database is locked") instead of waiting.
 var correlatedEventsMu sync.Mutex
