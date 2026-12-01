@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -67,7 +68,12 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		evaluateFlags.File = strings.TrimSpace(evaluateFlags.File)
 
-		if err := mesheryctlflags.ValidateCmdFlags(cmd, evaluateFlags); err != nil {
+		flagsToValidate := *evaluateFlags
+		if utils.IsValidUrl(flagsToValidate.File) || hasExplicitURLScheme(flagsToValidate.File) {
+			flagsToValidate.File = ""
+		}
+
+		if err := mesheryctlflags.ValidateCmdFlags(cmd, &flagsToValidate); err != nil {
 			return err
 		}
 
@@ -118,10 +124,18 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 	},
 }
 
+func hasExplicitURLScheme(raw string) bool {
+	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme != ""
+}
+
 func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 	var content []byte
 	var err error
-	if utils.IsValidUrl(filePath) {
+	if utils.IsValidUrl(filePath) || hasExplicitURLScheme(filePath) {
 		content, err = fetchDesignFile(filePath)
 		if err != nil {
 			return pattern.PatternFile{}, err

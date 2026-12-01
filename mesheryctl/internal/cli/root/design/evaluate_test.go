@@ -69,6 +69,18 @@ func TestReadDesignFromFileRemoteURLs(t *testing.T) {
 		assert.Contains(t, err.Error(), "unsupported URL scheme")
 	})
 
+	t.Run("rejects hostless unsupported URL scheme such as file://", func(t *testing.T) {
+		_, err := readDesignFromFile("file:///tmp/design.yaml")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unsupported URL scheme")
+	})
+
+	t.Run("does not treat Windows drive path as URL scheme", func(t *testing.T) {
+		assert.False(t, hasExplicitURLScheme(`C:\nonexistent\design.yaml`))
+		assert.False(t, hasExplicitURLScheme(`C:/nonexistent/design.yaml`))
+		assert.True(t, hasExplicitURLScheme("file:///tmp/design.yaml"))
+	})
+
 	t.Run("returns ErrFileRead for missing local file", func(t *testing.T) {
 		missingPath := filepath.Join(t.TempDir(), "does-not-exist.yaml")
 		_, expectedErr := os.ReadFile(missingPath)
@@ -124,6 +136,17 @@ func TestEvaluateCmdPreRunEValidation(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("remote URL ending in slash passes PreRunE validation", func(t *testing.T) {
+		defer resetEvaluateFlags()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+		evaluateFlags.File = "https://example.com/designs/latest/"
+		evaluateFlags.OutputFile = "out.yaml"
+		evaluateFlags.OutputFormat = "yaml"
+
+		err := evaluateCmd.PreRunE(evaluateCmd, nil)
+		require.NoError(t, err)
+	})
 }
 
 func TestEvaluateCmdWithGenericURL(t *testing.T) {
