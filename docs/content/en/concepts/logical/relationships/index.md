@@ -197,7 +197,7 @@ A wallet relationship copies part of a child component's configuration into its 
 <details>
 <summary>Example: Meshery WASMFilter → Istio EnvoyFilter</summary>
 
-The child is a Meshery `WASMFilter`, and the parent is an Istio `EnvoyFilter`. The relationship reads the child's `configuration.config` and uses it as the value of a patch in the parent's `configuration.spec.configPatches` array.
+The child is a Meshery `WASMFilter`, and the parent is an Istio `EnvoyFilter`. The relationship reads the child's `configuration.config` and writes it to `configuration.spec.configPatches[].patch.value` in the parent.
 
 See the [relationship selector example]({{< ref "project/contributing/models/relationships.md#actions-mutatorref-and-mutatedref" >}}) for the source and destination paths.
 
