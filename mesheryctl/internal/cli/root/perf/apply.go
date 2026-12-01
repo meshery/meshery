@@ -251,7 +251,6 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			if _, err := parseSMPConfigFile(filePath); err != nil {
 				return err
 			}
-			consolidateSMPConfig(testConfig)
 		}
 
 		// Throw error if a profile name is not provided
@@ -316,6 +315,9 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			params.ApplyToGlobals()
 			isExistingProfile = true
 			profileName = profiles[index].Name
+			requestHeaders = profiles[index].RequestHeaders
+			requestCookies = profiles[index].RequestCookies
+			contentType = profiles[index].ContentType
 		}
 
 		utils.Log.Debugf("performance profile is: %s", profileName)
@@ -579,6 +581,7 @@ type PerformanceTestParams struct {
 	Duration           string
 	LoadGenerator      string
 	Body               string
+	bodyLiteral        bool
 }
 
 // FallbackWith populates unset fields in p with non-empty values from fallback.
@@ -604,15 +607,16 @@ func (p *PerformanceTestParams) FallbackWith(fallback PerformanceTestParams) {
 	if p.LoadGenerator == "" {
 		p.LoadGenerator = fallback.LoadGenerator
 	}
-	if p.Body == "" {
+	if p.Body == "" && fallback.Body != "" {
 		p.Body = fallback.Body
+		p.bodyLiteral = fallback.bodyLiteral
 	}
 }
 
 // Validate validates the parameters: URL must be non-empty and valid,
 // Duration (when set) must be accepted by splitTestDuration, QPS and
 // ConcurrentRequests must be valid integers, and Body if pointing to an
-// existing file on disk is loaded into memory.
+// existing file on disk is loaded into memory unless already a literal payload.
 func (p *PerformanceTestParams) Validate() error {
 	if p.URL == "" {
 		return ErrNoTestURL()
@@ -635,7 +639,7 @@ func (p *PerformanceTestParams) Validate() error {
 			return ErrConvertConcurrentRequest()
 		}
 	}
-	if p.Body != "" {
+	if p.Body != "" && !p.bodyLiteral {
 		if _, err := os.Stat(p.Body); err == nil {
 			utils.Log.Info("Reading test body from file")
 			bodyFile, err := os.ReadFile(p.Body)
@@ -643,6 +647,7 @@ func (p *PerformanceTestParams) Validate() error {
 				return ErrReadFilepath(err)
 			}
 			p.Body = string(bodyFile)
+			p.bodyLiteral = true
 		}
 	}
 	return nil
@@ -701,17 +706,39 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 		return PerformanceTestParams{}, ErrInvalidTestConfigFile()
 	}
 
+	// Decode rps and connections into pointer fields so omitted keys stay empty
+	// for profile/default fallback while explicit zero values remain "0".
+	var presence struct {
+		Test *struct {
+			Clients []struct {
+				Rps         *int `json:"rps"`
+				Connections *int `json:"connections"`
+			} `json:"clients"`
+		} `json:"test"`
+	}
+	if err = yaml.Unmarshal(smpConfig, &presence); err != nil {
+		return PerformanceTestParams{}, ErrFailUnmarshalFile(err)
+	}
+
 	client := testConfig.Config.Clients[0]
-	return PerformanceTestParams{
-		Name:               testConfig.Config.Name,
-		URL:                firstString(client.EndpointUrls),
-		Mesh:               testConfig.ServiceMesh,
-		QPS:                strconv.Itoa(client.Rps),
-		ConcurrentRequests: strconv.Itoa(client.Connections),
-		Duration:           testConfig.Config.Duration,
-		LoadGenerator:      client.LoadGenerator,
-		Body:               client.Body,
-	}, nil
+	params := PerformanceTestParams{
+		Name:          testConfig.Config.Name,
+		URL:           firstString(client.EndpointUrls),
+		Mesh:          testConfig.ServiceMesh,
+		Duration:      testConfig.Config.Duration,
+		LoadGenerator: client.LoadGenerator,
+		Body:          client.Body,
+	}
+	if presence.Test != nil && len(presence.Test.Clients) > 0 {
+		if presence.Test.Clients[0].Rps != nil {
+			params.QPS = strconv.Itoa(*presence.Test.Clients[0].Rps)
+		}
+		if presence.Test.Clients[0].Connections != nil {
+			params.ConcurrentRequests = strconv.Itoa(*presence.Test.Clients[0].Connections)
+		}
+	}
+
+	return params, nil
 }
 
 // extractProfileParams converts a PerformanceProfile into PerformanceTestParams.
@@ -724,6 +751,7 @@ func extractProfileParams(p perfprofile.PerformanceProfile) PerformanceTestParam
 		Duration:           p.Duration,
 		LoadGenerator:      firstString(p.LoadGenerators),
 		Body:               p.RequestBody,
+		bodyLiteral:        true,
 	}
 }
 

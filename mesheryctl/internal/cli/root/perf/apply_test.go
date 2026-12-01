@@ -273,6 +273,54 @@ test:
 	if params.Body != "sample-body" {
 		t.Errorf("expected Body 'sample-body', got %q", params.Body)
 	}
+
+	// Omitted rps and connections stay empty so profile/default fallback applies
+	omittedPath := filepath.Join(tempDir, "omitted-rps-connections.yaml")
+	omittedYAML := `
+test:
+  name: omitted-test
+  clients:
+    - endpointUrls:
+        - https://smp.example.com
+`
+	if err := os.WriteFile(omittedPath, []byte(omittedYAML), 0o600); err != nil {
+		t.Fatalf("failed to write omitted SMP file: %v", err)
+	}
+	omittedParams, err := parseSMPConfigFile(omittedPath)
+	if err != nil {
+		t.Fatalf("unexpected error parsing omitted SMP file: %v", err)
+	}
+	if omittedParams.QPS != "" {
+		t.Errorf("expected omitted rps to leave QPS empty, got %q", omittedParams.QPS)
+	}
+	if omittedParams.ConcurrentRequests != "" {
+		t.Errorf("expected omitted connections to leave ConcurrentRequests empty, got %q", omittedParams.ConcurrentRequests)
+	}
+
+	// Explicit zero values are preserved as "0"
+	zeroPath := filepath.Join(tempDir, "zero-rps-connections.yaml")
+	zeroYAML := `
+test:
+  name: zero-test
+  clients:
+    - endpointUrls:
+        - https://smp.example.com
+      rps: 0
+      connections: 0
+`
+	if err := os.WriteFile(zeroPath, []byte(zeroYAML), 0o600); err != nil {
+		t.Fatalf("failed to write zero SMP file: %v", err)
+	}
+	zeroParams, err := parseSMPConfigFile(zeroPath)
+	if err != nil {
+		t.Fatalf("unexpected error parsing zero SMP file: %v", err)
+	}
+	if zeroParams.QPS != "0" {
+		t.Errorf("expected explicit rps: 0 to yield QPS '0', got %q", zeroParams.QPS)
+	}
+	if zeroParams.ConcurrentRequests != "0" {
+		t.Errorf("expected explicit connections: 0 to yield ConcurrentRequests '0', got %q", zeroParams.ConcurrentRequests)
+	}
 }
 
 // TestExtractProfileParams verifies mapping from PerformanceProfile into PerformanceTestParams.
@@ -495,6 +543,108 @@ test:
 	}
 }
 
+// TestResolvePerformanceParams_SMPOmittedVsExplicitZero verifies that omitted rps and
+// connections in an SMP file fall back to the profile while explicit zeros override it.
+func TestResolvePerformanceParams_SMPOmittedVsExplicitZero(t *testing.T) {
+	clearPerfFlags(t)
+
+	tempDir := t.TempDir()
+	profile := perfprofile.PerformanceProfile{
+		Name:              "existing-profile",
+		Endpoints:         []string{"https://profile.example.com"},
+		LoadGenerators:    []string{"fortio"},
+		ConcurrentRequest: 2,
+		QPS:               50,
+		Duration:          "30s",
+	}
+
+	omittedFile := filepath.Join(tempDir, "omitted.yaml")
+	omittedYAML := `
+test:
+  name: omitted-fallback
+  clients:
+    - endpointUrls:
+        - https://file.example.com
+`
+	if err := os.WriteFile(omittedFile, []byte(omittedYAML), 0o600); err != nil {
+		t.Fatalf("failed to write omitted smp file: %v", err)
+	}
+
+	resolved, err := resolvePerformanceParams(PerformanceTestParams{}, omittedFile, &profile, false)
+	if err != nil {
+		t.Fatalf("unexpected error resolving omitted SMP file: %v", err)
+	}
+	if resolved.QPS != "50" {
+		t.Errorf("expected QPS to fall back to profile '50', got %q", resolved.QPS)
+	}
+	if resolved.ConcurrentRequests != "2" {
+		t.Errorf("expected ConcurrentRequests to fall back to profile '2', got %q", resolved.ConcurrentRequests)
+	}
+
+	zeroFile := filepath.Join(tempDir, "explicit-zero.yaml")
+	zeroYAML := `
+test:
+  name: explicit-zero-override
+  clients:
+    - endpointUrls:
+        - https://file.example.com
+      rps: 0
+      connections: 0
+`
+	if err := os.WriteFile(zeroFile, []byte(zeroYAML), 0o600); err != nil {
+		t.Fatalf("failed to write explicit-zero smp file: %v", err)
+	}
+
+	resolvedZero, err := resolvePerformanceParams(PerformanceTestParams{}, zeroFile, &profile, false)
+	if err != nil {
+		t.Fatalf("unexpected error resolving explicit-zero SMP file: %v", err)
+	}
+	if resolvedZero.QPS != "0" {
+		t.Errorf("expected explicit rps: 0 to override profile QPS, got %q", resolvedZero.QPS)
+	}
+	if resolvedZero.ConcurrentRequests != "0" {
+		t.Errorf("expected explicit connections: 0 to override profile concurrency, got %q", resolvedZero.ConcurrentRequests)
+	}
+}
+
+// TestResolvePerformanceParams_ProfileBodyNotExpandedAsFile verifies that a saved
+// profile's RequestBody is preserved as a literal payload even when it matches a local
+// file path, while an explicit --body flag still reads from disk.
+func TestResolvePerformanceParams_ProfileBodyNotExpandedAsFile(t *testing.T) {
+	clearPerfFlags(t)
+
+	secretFile := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(secretFile, []byte("secret-file-contents"), 0o600); err != nil {
+		t.Fatalf("failed to write test file: %v", err)
+	}
+
+	profile := perfprofile.PerformanceProfile{
+		Name:              "saved-body-profile",
+		Endpoints:         []string{"https://profile.example.com"},
+		LoadGenerators:    []string{"fortio"},
+		ConcurrentRequest: 1,
+		QPS:               10,
+		Duration:          "30s",
+		RequestBody:       secretFile,
+	}
+
+	resolvedFromProfile, err := resolvePerformanceParams(PerformanceTestParams{}, "", &profile, false)
+	if err != nil {
+		t.Fatalf("unexpected error resolving profile body: %v", err)
+	}
+	if resolvedFromProfile.Body != secretFile {
+		t.Errorf("expected saved profile body to stay literal %q, got %q", secretFile, resolvedFromProfile.Body)
+	}
+
+	resolvedFromFlag, err := resolvePerformanceParams(PerformanceTestParams{Body: secretFile}, "", &profile, false)
+	if err != nil {
+		t.Fatalf("unexpected error resolving flag body file: %v", err)
+	}
+	if resolvedFromFlag.Body != "secret-file-contents" {
+		t.Errorf("expected flag body file to be read from disk, got %q", resolvedFromFlag.Body)
+	}
+}
+
 // TestResolvePerformanceParams_ApplyDefaults verifies standard defaults are applied when unset across all sources.
 func TestResolvePerformanceParams_ApplyDefaults(t *testing.T) {
 	clearPerfFlags(t)
@@ -621,6 +771,7 @@ func resetVariables() {
 	concurrentRequests = "1"
 	testDuration = "30s"
 	loadGenerator = "fortio"
+	loadTestBody = ""
 	filePath = ""
 	outputFormatFlag = ""
 	viewSingleProfile = false
