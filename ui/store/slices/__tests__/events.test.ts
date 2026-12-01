@@ -366,6 +366,29 @@ describe('events thunks – failed page handling', () => {
     // The late failure from the superseded request must be ignored.
     expect(dispatched.some((a) => a.type === 'events/setLoadError')).toBe(false);
   });
+
+  it('records load error and preserves existing events when response or events list is malformed', async () => {
+    for (const badData of [
+      null,
+      'not-an-object',
+      { events: { broken: null } },
+      { events: [null] },
+      { events: [{ severity: 'info' }] },
+    ]) {
+      const dispatched: any[] = [];
+      const dispatch = (action: any) =>
+        typeof action === 'function'
+          ? action(dispatch, getState)
+          : (dispatched.push(action), action);
+      const getState = () => makeState();
+      const fetch = vi.fn().mockResolvedValue({ data: badData });
+
+      await loadEvents(fetch, 0, { status: 'unread' })(dispatch, getState);
+
+      expect(dispatched.map((a) => a.type)).toEqual(['events/setLoadError']);
+      expect(dispatched[0].payload).toEqual({ page: 0, filters: { status: 'unread' } });
+    }
+  });
 });
 
 describe('isSerializable', () => {

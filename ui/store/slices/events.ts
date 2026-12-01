@@ -364,6 +364,18 @@ export const loadEvents = (fetch, page, filters) => async (dispatch, getState) =
       console.error('Error while fetching events in store --loadEvents', error);
       return;
     }
+    const rawEvents = data?.events;
+    const isValidResponse =
+      isPlainObject(data) &&
+      (rawEvents === undefined ||
+        rawEvents === null ||
+        (Array.isArray(rawEvents) && rawEvents.every(isPushEventPayload)));
+    if (!isValidResponse) {
+      dispatch(setLoadError({ page, filters }));
+      console.error('Error while fetching events in store --loadEvents: malformed response', data);
+      return;
+    }
+    const events = Array.isArray(rawEvents) ? rawEvents : [];
     dispatch(
       setCurrentView({
         ...currentView,
@@ -374,10 +386,10 @@ export const loadEvents = (fetch, page, filters) => async (dispatch, getState) =
       }),
     );
     if (page <= 0) {
-      dispatch(setEvents(data?.events || []));
+      dispatch(setEvents(events));
       return;
     }
-    dispatch(pushEvents(data?.events || []));
+    dispatch(pushEvents(events));
   } catch (e) {
     if (isSuperseded()) {
       return;
