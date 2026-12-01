@@ -129,12 +129,152 @@ configuration safe to store and share.
 - **User-facing traffic.** Terminate TLS at the ingress so browsers use
   `https://` and `wss://`. See
   [Networking & Connectivity]({{< ref "installation/production/networking-and-connectivity.md" >}}).
+  To issue and renew the ingress certificate automatically, see
+  [Managing certificates with cert-manager](#managing-certificates-with-cert-manager).
 - **Provider egress.** Communication with the Remote Provider is over HTTPS
   (`443`). Do not disable certificate verification or route it through an
   intercepting proxy that breaks trust.
+- **Bring your own certificate management.** Meshery does not operate a
+  certificate authority and does not rotate certificates for you. In
+  production, supply certificates from the certificate management
+  infrastructure your organization already runs (cert-manager, a cloud
+  provider's certificate service, or an enterprise PKI) and reference the
+  resulting Kubernetes Secret from Meshery's ingress.
 - **Avoid the playground/insecure shortcuts in production.** Development helpers
   that relax security (for example insecure tracing endpoints) belong in
   non-production only.
+
+### Managing certificates with cert-manager
+
+[cert-manager](https://cert-manager.io/) issues certificates as Kubernetes
+resources and renews them before they expire, writing the result to a Secret
+that your ingress consumes. This is the recommended way to keep the Meshery
+ingress certificate current.
+
+The example below is also available as a Meshery Design in the
+[Meshery Catalog](https://cloud.meshery.io/catalog/content/catalog/b304db7a-0d0d-4a4b-8e1d-cf6d578229d7). Replace the placeholder host,
+issuer, and ingress class with values for your environment.
+
+**1. Install cert-manager.** Skip this if your cluster already runs it.
+
+```bash
+helm repo add jetstack https://charts.jetstack.io
+helm repo update
+helm install cert-manager jetstack/cert-manager \
+  --namespace cert-manager --create-namespace \
+  --set crds.enabled=true
+kubectl -n cert-manager rollout status deployment/cert-manager-webhook
+```
+
+**2. Create an issuer.** Use the issuer that matches your environment.
+
+| Environment | Issuer | Notes |
+| ----------- | ------ | ----- |
+| Production | ACME (for example Let's Encrypt) or your enterprise CA | Trusted by your clients without extra configuration |
+| Development and test | Self-signed CA, as in the example below | Clients must be configured to trust the CA |
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: meshery-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: meshery-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: meshery-ca
+  secretName: meshery-ca
+  duration: 87600h    # 10 years; a short-lived CA breaks trust when it rotates
+  renewBefore: 8760h  # renew 1 year before expiry
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never  # keep the CA key stable across renewals
+  issuerRef:
+    name: meshery-selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: meshery-ca-issuer
+spec:
+  ca:
+    secretName: meshery-ca
+```
+
+**3. Request the ingress certificate.** cert-manager writes the signed
+certificate and key to the Secret named in `secretName`.
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: meshery-tls
+  namespace: meshery
+spec:
+  secretName: meshery-tls
+  dnsNames:
+    - meshery.example.com
+  duration: 2160h    # 90 days
+  renewBefore: 720h  # renew 30 days before expiry
+  issuerRef:
+    name: meshery-ca-issuer
+    kind: ClusterIssuer
+```
+
+**4. Reference the Secret from the ingress.**
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: meshery
+  namespace: meshery
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - meshery.example.com
+      secretName: meshery-tls
+  rules:
+    - host: meshery.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: meshery
+                port:
+                  number: 9081
+```
+
+**5. Verify.**
+
+```bash
+kubectl -n meshery get certificate meshery-tls
+kubectl -n meshery describe certificate meshery-tls
+```
+
+The certificate is ready when `READY` is `True`. cert-manager renews it
+automatically once it is inside the `renewBefore` window, and ingress
+controllers reload the updated Secret without a restart.
+
+### Securing the Broker connection
+
+The Meshery Broker authenticates clients with a token that the Meshery Operator
+generates and stores in the `meshery-nats-auth` Secret. The Operator does not
+currently expose a way to enable TLS on the Broker, so the connection to port
+`4222` is authenticated but not encrypted. Until it does, keep that traffic on
+a private network path and apply the controls in
+[Broker exposure risk](#broker-exposure-risk).
 
 ## Remote URL imports
 
@@ -373,8 +513,14 @@ extension before enabling it, and enable only what your deployment actually need
 - [ ] kubeconfig and provider secrets sourced from Kubernetes Secrets / external
       manager, never committed.
 - [ ] TLS terminated at ingress; provider egress over verified HTTPS.
+- [ ] Ingress certificate issued and renewed by your certificate management
+      infrastructure (for example cert-manager), not managed by hand.
+- [ ] Certificate lifetimes and renewal windows reviewed; expiry alerts in
+      place.
 - [ ] Broker exposure restricted to the Server's origin; private connectivity
       preferred.
+- [ ] Broker traffic confined to a private network path, since the Broker
+      connection is not encrypted.
 - [ ] Dedicated namespace with network policies, quotas, and restricted Pod
       Security.
 - [ ] Images pinned to immutable version tags from a trusted/mirrored registry
