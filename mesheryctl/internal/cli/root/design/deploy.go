@@ -86,7 +86,12 @@ mesheryctl design deploy -f [filepath] -s [source type]
 
 		flagValidator.CustomErrors["design-source-type"] = fmt.Sprintf("Invalid value for --source-type '%v': valid values are %s", designDeployFlags.SourceType, strings.Join(designDeployValidSourceTypes, ", "))
 
-		return flagValidator.Validate(&designDeployFlags)
+		flagsToValidate := designDeployFlags
+		if utils.IsValidUrl(strings.TrimSpace(flagsToValidate.File)) {
+			flagsToValidate.File = ""
+		}
+
+		return flagValidator.Validate(&flagsToValidate)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
 		designDeployFlags.File = strings.TrimSpace(designDeployFlags.File)

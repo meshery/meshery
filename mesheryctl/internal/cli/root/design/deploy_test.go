@@ -339,3 +339,29 @@ func TestDeploySkipSaveWithRemoteURL(t *testing.T) {
 	assert.True(t, deployCalled, "expected POST request to /api/pattern/deploy")
 	assert.Contains(t, deployedPatternFile, "sample-design")
 }
+
+func TestDeployCmdTrailingSlashRemoteURL(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer func() {
+		designDeployFlags = cmdDesignDeployFlags{}
+	}()
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	const trailingSlashURL = "https://example.com/designs/latest/"
+	const samplePatternYAML = "name: sample-design\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.1\ncomponents: []\nrelationships: []\n"
+
+	httpmock.Reset()
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/types",
+		httpmock.NewStringResponder(http.StatusOK, `[{"design_type":"Kubernetes Manifest"}]`))
+	httpmock.RegisterResponder("GET", trailingSlashURL,
+		httpmock.NewStringResponder(http.StatusOK, samplePatternYAML))
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/deploy",
+		httpmock.NewStringResponder(http.StatusOK, `{"message":"deployed"}`))
+
+	DesignCmd.SetArgs([]string{"deploy", "--skip-save", "-f", trailingSlashURL})
+	err := DesignCmd.Execute()
+	require.NoError(t, err)
+}
