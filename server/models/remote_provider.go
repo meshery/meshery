@@ -1170,6 +1170,13 @@ func (l *RemoteProvider) SaveK8sContext(token string, k8sContext K8sContext, add
 			if tokenUserID == nil || conn.Owner == nil || *conn.Owner == *tokenUserID {
 				if conn.Status == "" {
 					conn.Status = connections.DISCOVERED
+					if corrected, _, uerr := l.UpdateConnectionStatusByID(token, conn.ID, connections.DISCOVERED); uerr != nil {
+						if l.Log != nil {
+							l.Log.Warn(uerr)
+						}
+					} else if corrected != nil {
+						conn = corrected
+					}
 				}
 				return *conn, ErrContextAlreadyPersisted
 			}

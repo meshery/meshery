@@ -340,9 +340,14 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				saveK8sContextResponse.IgnoredContexts = append(saveK8sContextResponse.IgnoredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Kubernetes context \"%s\" is set to ignored state.", ctx.Name)
 
-			case connections.DISCOVERED:
+			case connections.DISCOVERED, connections.REGISTERED:
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection registered with kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
+
+			case connections.NOTFOUND:
+				ctx.ImportError = fmt.Sprintf("Unable to reach Kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
+				saveK8sContextResponse.ErroredContexts = append(saveK8sContextResponse.ErroredContexts, *ctx)
+				metadata["description"] = fmt.Sprintf("Unable to reach Kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
 			}
 
 			// A context flagged unreachable during discovery still registers as a
@@ -416,10 +421,12 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			if refreshErr != nil {
 				ctx.ImportError = fmt.Sprintf("Failed to refresh Kubernetes context \"%s\": %v", ctx.Name, refreshErr)
 				metadata["error"] = refreshErr
-				if status == connections.DISCOVERED && len(saveK8sContextResponse.RegisteredContexts) > 0 {
+				if (status == connections.DISCOVERED || status == connections.REGISTERED) && len(saveK8sContextResponse.RegisteredContexts) > 0 {
 					saveK8sContextResponse.RegisteredContexts[len(saveK8sContextResponse.RegisteredContexts)-1].ImportError = ctx.ImportError
 				} else if status == connections.CONNECTED && len(saveK8sContextResponse.ConnectedContexts) > 0 {
 					saveK8sContextResponse.ConnectedContexts[len(saveK8sContextResponse.ConnectedContexts)-1].ImportError = ctx.ImportError
+				} else if status == connections.NOTFOUND && len(saveK8sContextResponse.ErroredContexts) > 0 {
+					saveK8sContextResponse.ErroredContexts[len(saveK8sContextResponse.ErroredContexts)-1].ImportError = ctx.ImportError
 				}
 			} else if mhelpers.HasMachineContext(inst) {
 				// Import returns before the transition finishes, so keep its values
