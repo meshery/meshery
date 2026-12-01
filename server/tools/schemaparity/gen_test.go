@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -145,6 +146,9 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 		{"multipleOf just above one", `{"type": "integer", "minimum": 1, "maximum": 10000000001, "multipleOf": 1.0000000001}`, 10000000001},
 		{"fractional multipleOf with only an upper bound", `{"type": "integer", "maximum": -1.5, "multipleOf": 1.5}`, -3},
 		{"small fractional multipleOf beyond the multiples walk", `{"type": "integer", "minimum": 1, "maximum": 5, "multipleOf": 0.0015}`, 3},
+		{"large fractional multipleOf beyond the whole-number walk", `{"type": "integer", "minimum": 1, "multipleOf": 1000.5}`, 2001},
+		{"large fractional multipleOf and no bounds", `{"type": "integer", "multipleOf": 1000.5}`, 2001},
+		{"large fractional multipleOf below an upper bound", `{"type": "integer", "maximum": -1, "multipleOf": 1000.5}`, -2001},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,6 +179,22 @@ func TestGenNumberNeverReturnsANonMultiple(t *testing.T) {
 	assert.False(t, isMultiple(1, 1.0000000001))
 	assert.True(t, isMultiple(10000000001, 1.0000000001))
 	assert.True(t, isMultiple(3, 1.5))
+}
+
+// isMultiple must never accept a value qri-io/jsonschema rejects, including
+// quotients too large for qri's int conversion.
+func TestIsMultipleNoLooserThanQri(t *testing.T) {
+	for _, tc := range []struct{ v, m float64 }{{3, 1.5}, {1, 1.0000000001}, {1e19, 1}, {-1e19, 1}, {1e15, 1}} {
+		qs := &qri.Schema{}
+		require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(`{"multipleOf": %v}`, tc.m)), qs))
+		b, _ := json.Marshal(tc.v)
+		errs, err := qs.ValidateBytes(context.Background(), b)
+		require.NoError(t, err)
+		if isMultiple(tc.v, tc.m) {
+			assert.Empty(t, errs, "isMultiple(%v, %v) accepts a value qri rejects", tc.v, tc.m)
+		}
+	}
+	assert.False(t, isMultiple(1e19, 1))
 }
 
 // When the bounds can't be met there is no valid value; gen returns the lower

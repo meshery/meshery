@@ -360,18 +360,20 @@ const maxMultipleSteps = 1000
 
 // isMultiple reports whether v is a multiple of m by the stricter of the two
 // validators' rules: qri-io/jsonschema requires v/m to be a whole number in
-// floating point, while kin-openapi also allows a tiny relative error. The
-// generator tests check each case against both validators.
+// floating point that converts to an int without overflow, while kin-openapi
+// also allows a tiny relative error. The generator tests check each case
+// against both validators.
 func isMultiple(v, m float64) bool {
 	d := v / m
-	return d == math.Trunc(d)
+	return d == math.Trunc(d) && math.Abs(d) < 1<<63
 }
 
-// findWholeMultiple walks whole numbers from start in steps of dir (1 or -1)
-// and returns the first one in range that is a multiple of m. It stops after
-// maxMultipleSteps numbers or when it leaves the range.
-func findWholeMultiple(start, dir, m float64, inRange func(float64) bool) (float64, bool) {
-	for n, i := start, 0; i < maxMultipleSteps; n, i = n+dir, i+1 {
+// findMultiple walks the candidates at(0), at(1), … (moving in direction dir
+// from start) and returns the first one in range that is a multiple of m. It
+// stops after maxMultipleSteps candidates or when it leaves the range.
+func findMultiple(start, dir, m float64, at func(i float64) float64, inRange func(float64) bool) (float64, bool) {
+	for i := 0.0; i < maxMultipleSteps; i++ {
+		n := at(i)
 		if !inRange(n) {
 			if (dir > 0 && n > start) || (dir < 0 && n < start) {
 				return 0, false // walked out of range
@@ -383,6 +385,20 @@ func findWholeMultiple(start, dir, m float64, inRange func(float64) bool) (float
 		}
 	}
 	return 0, false
+}
+
+// findWholeMultiple walks whole numbers from start in direction dir (1 or -1)
+// and then the rounded multiples k*m from start, returning the first whole
+// number in range that is a multiple of m.
+func findWholeMultiple(start, dir, m float64, inRange func(float64) bool) (float64, bool) {
+	if n, ok := findMultiple(start, dir, m, func(i float64) float64 { return start + dir*i }, inRange); ok {
+		return n, true
+	}
+	k := math.Ceil(start / m)
+	if dir < 0 {
+		k = math.Floor(start / m)
+	}
+	return findMultiple(start, dir, m, func(i float64) float64 { return math.Round((k + dir*i) * m) }, inRange)
 }
 
 // maxGeneratedLength caps the strings built for minLength / maxLength, so a
@@ -458,8 +474,8 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 		}
 		if integer {
 			// A fractional multipleOf (1.5, say) has only some whole-number
-			// multiples (3, 6, …). Walk whole numbers up from the start and,
-			// with an upper bound, down from it, for the first multiple.
+			// multiples (3, 6, …). Search up from the start and, with an
+			// upper bound, down from it, for the first one.
 			if n, ok := findWholeMultiple(start, 1, m, inRange); ok {
 				return n
 			}
