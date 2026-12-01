@@ -18,7 +18,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
-	"github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -365,7 +364,7 @@ func TestPreRunEValidation(t *testing.T) {
 			if tt.expectError {
 				assert.Error(t, err)
 				if tt.expectedCode != "" {
-					assert.Equal(t, tt.expectedCode, errors.GetCode(err))
+					assert.Equal(t, tt.expectedCode, meshkiterrors.GetCode(err))
 				}
 				if tt.errorMsg != "" {
 					assert.Contains(t, err.Error(), tt.errorMsg)
