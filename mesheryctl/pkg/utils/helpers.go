@@ -957,7 +957,10 @@ func ParseURLGithub(URL string) (string, string, error) {
 	if err != nil {
 		return "", "", ErrParsingUrl(fmt.Errorf("failed to retrieve file from URL: %s", URL))
 	}
-	host := parsedURL.Host
+	host := strings.ToLower(parsedURL.Hostname())
+	if port := parsedURL.Port(); port != "" && port != "443" {
+		return URL, "", ErrParsingUrl(errors.New("only github urls are supported"))
+	}
 	path := parsedURL.Path
 	path = strings.ReplaceAll(path, "/blob/", "/")
 	paths := strings.Split(path, "/")
