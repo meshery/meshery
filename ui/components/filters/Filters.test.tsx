@@ -2,49 +2,53 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Regression tests for issue #24810: Filters page must preserve URL-backed search
-// state (fil_q) on initial Grid mount/refresh and when switching Table -> Grid.
+// Regression tests for issue #24810: Filters page must hydrate URL-backed
+// search state (fil_q) through useTableUrlState on initial Grid mount/refresh
+// and preserve it when switching Table -> Grid.
 
 const {
   getFiltersQuery,
   getMeshModels,
-  updateTableState,
+  routerReplace,
+  ROUTER_STATE,
   FILTERS_QUERY_RESULT,
   CAPABILITIES_RESULT,
-  TABLE_STATE,
   REDUX_STATE,
 } = vi.hoisted(() => {
-  const updateTableStateMock = vi.fn();
+  const state = {
+    query: {} as Record<string, string>,
+    pathname: '/configuration/filters',
+    push: vi.fn(),
+    replace: vi.fn(),
+  };
+  state.replace = vi.fn((url: { query?: Record<string, string> }) => {
+    if (url?.query) {
+      state.query = { ...url.query };
+    }
+  });
   return {
     getFiltersQuery: vi.fn(),
     getMeshModels: vi.fn(),
-    updateTableState: updateTableStateMock,
+    routerReplace: state.replace,
+    ROUTER_STATE: state,
     FILTERS_QUERY_RESULT: {
       data: { filters: [], totalCount: 0 },
       isLoading: false,
       refetch: () => {},
     },
     CAPABILITIES_RESULT: { data: {} },
-    TABLE_STATE: {
-      tableState: {
-        page: 0,
-        pageSize: 10,
-        sortOrder: 'updated_at desc',
-        search: 'wasm',
-        filters: { vis: '' },
-      },
-      updateTableState: updateTableStateMock,
-    },
     REDUX_STATE: { ui: { catalogVisibility: true, user: {} } },
   };
 });
 
+vi.mock('next/router', () => ({
+  useRouter: () => ROUTER_STATE,
+}));
 vi.mock('../../api/meshmodel', () => ({ getMeshModels }));
 vi.mock('../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: vi.fn() }),
 }));
 vi.mock('../../utils/dimension', () => ({ useWindowDimensions: () => ({ width: 1280 }) }));
-vi.mock('@/utils/hooks/useTableUrlState', () => ({ useTableUrlState: () => TABLE_STATE }));
 vi.mock('@/utils/hooks/useColumnVisibilityPreference', () => {
   const visibility = {
     columnVisibility: {},
@@ -137,20 +141,24 @@ describe('Filters Grid search preservation', () => {
   beforeEach(() => {
     getFiltersQuery.mockReset();
     getMeshModels.mockReset().mockResolvedValue({ models: [] });
-    updateTableState.mockReset();
-    TABLE_STATE.tableState.search = 'wasm';
+    routerReplace.mockClear();
   });
 
-  it('preserves fil_q search query on initial Grid view mount', async () => {
+  it('hydrates fil_q from the URL on initial Grid view mount', async () => {
+    ROUTER_STATE.query = { fil_q: 'wasm' };
+
     render(<MesheryFilters />);
 
     await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument();
-    expect(updateTableState).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(ROUTER_STATE.query.fil_q).toBe('wasm');
     expect(getFiltersQuery).toHaveBeenCalledWith(expect.objectContaining({ search: 'wasm' }));
   });
 
-  it('preserves active search query when switching from Table view back to Grid view', async () => {
+  it('preserves URL-hydrated fil_q when switching from Table view back to Grid view', async () => {
+    ROUTER_STATE.query = { fil_q: 'wasm' };
+
     render(<MesheryFilters />);
 
     await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
@@ -163,7 +171,8 @@ describe('Filters Grid search preservation', () => {
     fireEvent.click(screen.getByTestId('filters-view-switch'));
     expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument();
 
-    expect(updateTableState).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(ROUTER_STATE.query.fil_q).toBe('wasm');
     expect(getFiltersQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'wasm' }));
   });
 });

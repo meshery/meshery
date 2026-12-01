@@ -2,49 +2,41 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Regression tests for issue #24810: Designs page must preserve URL-backed search
-// state (des_q) on initial Grid mount/refresh and when switching Table -> Grid.
+// Regression tests for issue #24810: Designs page must hydrate URL-backed
+// search state (des_q) through useTableUrlState on initial Grid mount/refresh
+// and preserve it when switching Table -> Grid.
 
 const {
   getPatternsQuery,
   getMeshModels,
-  updateTableState,
   routerPush,
   routerReplace,
   ROUTER_STATE,
   PATTERNS_QUERY_RESULT,
-  TABLE_STATE,
   REDUX_STATE,
 } = vi.hoisted(() => {
-  const updateTableStateMock = vi.fn();
   const routerPushMock = vi.fn();
-  const routerReplaceMock = vi.fn();
+  const state = {
+    query: {} as Record<string, string>,
+    pathname: '/configuration/designs',
+    push: routerPushMock,
+    replace: vi.fn(),
+  };
+  state.replace = vi.fn((url: { query?: Record<string, string> }) => {
+    if (url?.query) {
+      state.query = { ...url.query };
+    }
+  });
   return {
     getPatternsQuery: vi.fn(),
     getMeshModels: vi.fn(),
-    updateTableState: updateTableStateMock,
     routerPush: routerPushMock,
-    routerReplace: routerReplaceMock,
-    ROUTER_STATE: {
-      query: { des_q: 'istio' } as Record<string, string>,
-      pathname: '/configuration/designs',
-      push: routerPushMock,
-      replace: routerReplaceMock,
-    },
+    routerReplace: state.replace,
+    ROUTER_STATE: state,
     PATTERNS_QUERY_RESULT: {
       data: { patterns: [], totalCount: 0 },
       isLoading: false,
       refetch: () => {},
-    },
-    TABLE_STATE: {
-      tableState: {
-        page: 0,
-        pageSize: 10,
-        sortOrder: 'updated_at desc',
-        search: 'istio',
-        filters: { vis: '' },
-      },
-      updateTableState: updateTableStateMock,
     },
     REDUX_STATE: { ui: { selectedK8sContexts: [], catalogVisibility: true, user: {} } },
   };
@@ -75,7 +67,6 @@ vi.mock('@/rtk-query/design', () => {
   };
 });
 vi.mock('@/rtk-query/user', () => ({ useGetProviderCapabilitiesQuery: () => ({ data: {} }) }));
-vi.mock('@/utils/hooks/useTableUrlState', () => ({ useTableUrlState: () => TABLE_STATE }));
 vi.mock('@/utils/hooks/useColumnVisibilityPreference', () => {
   const visibility = {
     columnVisibility: {},
@@ -144,26 +135,24 @@ describe('MesheryPatterns Grid search preservation', () => {
   beforeEach(() => {
     getPatternsQuery.mockReset();
     getMeshModels.mockReset().mockResolvedValue({ models: [] });
-    updateTableState.mockReset();
     routerPush.mockReset();
-    routerReplace.mockReset();
-    TABLE_STATE.tableState.search = 'istio';
+    routerReplace.mockClear();
   });
 
-  it('preserves des_q search query on initial Grid view mount without pushing history', async () => {
+  it('hydrates des_q from the URL on initial Grid view mount without pushing history', async () => {
     ROUTER_STATE.query = { des_q: 'istio' };
 
     render(<MesheryPatterns />);
 
     await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('patterns-grid-view')).toBeInTheDocument();
-    expect(updateTableState).not.toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
     expect(routerReplace).not.toHaveBeenCalled();
+    expect(ROUTER_STATE.query.des_q).toBe('istio');
     expect(getPatternsQuery).toHaveBeenCalledWith(expect.objectContaining({ search: 'istio' }));
   });
 
-  it('preserves active search query when switching from Table view back to Grid view', async () => {
+  it('preserves URL-hydrated des_q when switching from Table view back to Grid view', async () => {
     ROUTER_STATE.query = { view: 'table', des_q: 'istio' };
 
     render(<MesheryPatterns />);
@@ -174,7 +163,7 @@ describe('MesheryPatterns Grid search preservation', () => {
     fireEvent.click(screen.getByTestId('patterns-view-switch'));
 
     expect(screen.getByTestId('patterns-grid-view')).toBeInTheDocument();
-    expect(updateTableState).not.toHaveBeenCalled();
+    expect(routerReplace).toHaveBeenCalledTimes(1);
     expect(routerReplace).toHaveBeenCalledWith(
       {
         pathname: '/configuration/designs',
@@ -183,6 +172,7 @@ describe('MesheryPatterns Grid search preservation', () => {
       undefined,
       { shallow: true },
     );
+    expect(ROUTER_STATE.query.des_q).toBe('istio');
     expect(getPatternsQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'istio' }));
   });
 });
