@@ -67,6 +67,22 @@ describe('formatMeshkitErrorMarkdown', () => {
     const md = formatMeshkitErrorMarkdown({ message: '' }, 'Failed to create workspace');
     expect(md).toBe('**Failed to create workspace**');
   });
+
+  it('does not throw when suggestedRemediation is not an array', () => {
+    const md = formatMeshkitErrorMarkdown({
+      message: 'Malformed remediation',
+      suggestedRemediation: 'try again' as unknown as string[],
+    });
+    expect(md).toBe('**Malformed remediation**');
+  });
+
+  it('omits whitespace-only or non-string meshkit.code values', () => {
+    const md = formatMeshkitErrorMarkdown({
+      message: 'Blank code',
+      code: '   ',
+    });
+    expect(md).toBe('**Blank code**');
+  });
 });
 
 describe('formatApiError', () => {
@@ -149,5 +165,25 @@ describe('formatApiError', () => {
   it('uses a generic fallback when nothing is supplied', () => {
     const result = formatApiError(undefined);
     expect(result.message).toBe('An unexpected error occurred');
+  });
+
+  it('does not throw on a malformed MeshKit envelope with non-array suggestedRemediation', () => {
+    const result = formatApiError(
+      { status: 500, meshkit: { message: 'Server failed', suggestedRemediation: 'retry' } },
+      'Fallback title',
+    );
+    expect(result.message).toBe('**Server failed**');
+  });
+
+  it('ignores empty or whitespace-only error strings and falls back cleanly', () => {
+    expect(formatApiError({ status: 500, data: { message: '' } }, 'Failed to load').message).toBe(
+      'Failed to load',
+    );
+    expect(
+      formatApiError({ status: 500, data: { error: '   ', message: 'Real error' } }, 'Fallback')
+        .message,
+    ).toBe('Real error');
+    expect(formatApiError(new Error('   '), 'Operation failed').message).toBe('Operation failed');
+    expect(formatApiError('   ', '   ').message).toBe('An unexpected error occurred');
   });
 });
