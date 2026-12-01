@@ -100,6 +100,7 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 		if evaluateFlags.File != "" {
 			designPayload, err = readDesignFromFile(evaluateFlags.File)
 			if err != nil {
+				utils.Log.Error(err)
 				return err
 			}
 		} else {
