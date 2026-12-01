@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid"
-	"github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/logger"
 	registry "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -160,7 +159,7 @@ func NewPatternFile(yml []byte) (patternFile pattern.PatternFile, err error) {
 			component.DisplayName = component.ID.String()
 		}
 
-		component.Configuration = utils.RecursiveCastMapStringInterfaceToMapStringInterface(component.Configuration)
+		component.Configuration = mutils.RecursiveCastMapStringInterfaceToMapStringInterface(component.Configuration)
 
 		if component.Configuration == nil {
 			component.Configuration = map[string]interface{}{}
@@ -391,7 +390,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 			continue
 		}
 
-		manifest = utils.RecursiveCastMapStringInterfaceToMapStringInterface(manifest)
+		manifest = mutils.RecursiveCastMapStringInterfaceToMapStringInterface(manifest)
 		if manifest == nil {
 			if ignoreErrors {
 				continue
