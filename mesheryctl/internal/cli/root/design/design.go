@@ -182,9 +182,6 @@ func isGithubURL(fileURL string) bool {
 	if err != nil {
 		return false
 	}
-	if port := u.Port(); port != "" && port != "443" {
-		return false
-	}
 	host := strings.ToLower(u.Hostname())
 	return host == "github.com" || host == "raw.githubusercontent.com"
 }

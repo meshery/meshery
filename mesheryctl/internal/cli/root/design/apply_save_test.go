@@ -265,6 +265,10 @@ func TestFetchDesignFile_GithubURL(t *testing.T) {
 	authedContent, err := fetchDesignFile(authedRawURL)
 	require.NoError(t, err)
 	assert.Equal(t, "authed raw content", string(authedContent))
+
+	_, err = fetchDesignFile("https://github.com:8443/meshery/meshery/blob/master/sample.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only github urls are supported")
 }
 
 func TestIsGithubURL(t *testing.T) {
@@ -272,7 +276,7 @@ func TestIsGithubURL(t *testing.T) {
 	assert.True(t, isGithubURL(githubRawURL))
 	assert.True(t, isGithubURL("https://github.com:443/meshery/meshery/blob/master/sample.yaml"))
 	assert.True(t, isGithubURL("https://raw.githubusercontent.com:443/meshery/meshery/master/sample.yaml"))
-	assert.False(t, isGithubURL("https://github.com:8443/meshery/meshery/blob/master/sample.yaml"))
+	assert.True(t, isGithubURL("https://github.com:8443/meshery/meshery/blob/master/sample.yaml"))
 	assert.False(t, isGithubURL("https://github.com.evil.com/meshery/design.yaml"))
 	assert.False(t, isGithubURL("https://gitlab.com/meshery/design.yaml"))
 	assert.False(t, isGithubURL("https://example.com/design.yaml"))
