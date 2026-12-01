@@ -39,6 +39,8 @@ The Meshery chart disables the `meshery-operator` subchart by default. To make t
 
 With the subchart disabled, Helm installs Meshery without the Operator deployment or its Broker and MeshSync custom resource definitions (CRDs). Any CRDs already installed in the cluster remain in place.
 
+If you use the upgrade command below with `values-upgrade.yaml`, pass both settings above again or add `--reuse-values` to keep the installed release's settings. Passing a values file without either option can drop `env.DISABLE_OPERATOR` and let Meshery Server deploy the Operator again.
+
 #### Configuring Kubernetes Configuration Location
 
 By default, Meshery Server looks for Kubernetes configuration in the `/home/appuser/.kube` directory inside the container. To change this location, set the `KUBECONFIG_FOLDER` environment variable:
