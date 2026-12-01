@@ -51,6 +51,31 @@ func TestDeleteCmd(t *testing.T) {
 			ExpectedResponse: "delete.kuma.output.golden",
 			ExpectError:      false,
 		}, {
+			Name: "Delete Kuma-Test with whitespace padding",
+			Args: []string{"delete", "  c0c6035a-b1b9-412d-aab2-4ed1f1d51f84  "},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/filter/c0c6035a-b1b9-412d-aab2-4ed1f1d51f84",
+					Response:     "delete.kuma.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000&page=1",
+					Response:     "filter.list.empty.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.kuma.output.golden",
+			ExpectError:      false,
+		}, {
 			Name: "Delete RolloutAndIstio",
 			Args: []string{"delete", "RolloutAndIstio"},
 			URLs: []utils.MockURL{
@@ -112,6 +137,21 @@ func TestDeleteCmdArgs(t *testing.T) {
 			name:          "Multiple arguments fails",
 			args:          []string{"filterA", "filterB"},
 			expectedError: utils.ErrInvalidArgument(errors.New("expected exactly one positional argument, got 2\n\n" + usage)),
+		},
+		{
+			name:          "Empty string argument fails",
+			args:          []string{""},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
+		},
+		{
+			name:          "Single space argument fails",
+			args:          []string{" "},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
+		},
+		{
+			name:          "Mixed whitespace-only argument fails",
+			args:          []string{" \t "},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
 		},
 	}
 
