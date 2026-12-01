@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1199,12 +1200,15 @@ func (a *noopMachineAction) ExecuteOnExit(context.Context, interface{}, interfac
 type blockingReimportProvider struct {
 	models.Provider
 	onDeleteStarted chan struct{}
+	startedOnce     sync.Once
 	releaseDelete   chan struct{}
 }
 
 func (p *blockingReimportProvider) DeleteConnection(req *http.Request, connectionID uuid.UUID) (*connections.Connection, error) {
 	if p.onDeleteStarted != nil {
-		close(p.onDeleteStarted)
+		p.startedOnce.Do(func() {
+			close(p.onDeleteStarted)
+		})
 	}
 	if p.releaseDelete != nil {
 		<-p.releaseDelete
@@ -1462,17 +1466,44 @@ func TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransitionAndNilTr
 		h.ConnectionToStateMachineInstanceTracker = nil
 		user := &models.User{ID: uuid.Must(uuid.NewV4())}
 
-		connID := uuid.Must(uuid.NewV4())
+		saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+			Name:           "nil-tracker-conn",
+			Kind:           "kubernetes",
+			ConnectionType: "platform",
+			Status:         connections.DELETED,
+		})
+		if err != nil {
+			t.Fatalf("save connection: %v", err)
+		}
 		if err := provider.MesheryK8sContextPersister.DB.Create(&models.K8sContext{
-			ID:                connID.String(),
+			ID:                saved.ID.String(),
 			Name:              "nil-tracker-ctx",
-			ConnectionID:      connID.String(),
+			ConnectionID:      saved.ID.String(),
 			MesheryInstanceID: h.SystemID,
+			Cluster:           isql.Map{"name": "test-cluster", "cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"}},
+			Auth:              isql.Map{"name": "test-user", "user": map[string]interface{}{"token": "fake-token"}},
 		}).Error; err != nil {
 			t.Fatalf("save k8s context: %v", err)
 		}
 
-		payload := &connections.ConnectionPayload{ID: connID, Status: connections.DELETED}
-		_, _ = h.NotifySmOfConnectionStatusChange(context.Background(), user.ID, provider, "", payload, "kubernetes")
+		payload := &connections.ConnectionPayload{ID: saved.ID, Status: connections.DELETED}
+		_, notifyErr := h.NotifySmOfConnectionStatusChange(context.Background(), user.ID, provider, "", payload, "kubernetes")
+		if notifyErr != nil {
+			t.Fatalf("NotifySmOfConnectionStatusChange: %v", notifyErr)
+		}
+
+		// Wait for the async DELETED transition outcome event so we prove the
+		// goroutine ran SendEvent and reportMachineOutcome without panicking on nil tracker.
+		deadline := time.Now().Add(2 * time.Second)
+		var eventCount int64
+		for time.Now().Before(deadline) {
+			if err := provider.EventsPersister.DB.Model(&events.Event{}).Where("acted_upon = ?", saved.ID).Count(&eventCount).Error; err == nil && eventCount > 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if eventCount == 0 {
+			t.Fatal("expected async DELETED transition to emit an outcome event with nil tracker")
+		}
 	})
 }
