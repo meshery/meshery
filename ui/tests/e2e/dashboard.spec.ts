@@ -1,0 +1,121 @@
+import { expect, test, type Page } from '@playwright/test';
+import { DashboardPage } from './pages/DashboardPage';
+
+const CATEGORY_TABS = [
+  'Overview',
+  'Node',
+  'Namespace',
+  'Workload',
+  'Configuration',
+  'Network',
+  'Security',
+  'Storage',
+  'CRDS',
+] as const;
+
+function dashboardTab(page: Page, label: string) {
+  const labelText = `:text-is(${JSON.stringify(label)})`;
+  return page.getByRole('tab').and(page.locator(`${labelText}, :has(${labelText})`));
+}
+
+function hasSingleQueryValue(name: string, value: string) {
+  return (url: URL) => {
+    const values = url.searchParams.getAll(name);
+    return values.length === 1 && values[0] === value;
+  };
+}
+
+// The search field is collapsed until its button is clicked. The button has no
+// accessible name; the existing Sistent test id is the stable handle.
+async function showSearch(page: Page, placeholder: string) {
+  const search = page.locator('[data-testid="search-bar-wrapper"]').filter({
+    has: page.locator(`input[placeholder="${placeholder}"]`),
+  });
+  await expect(search).toBeVisible();
+  const box = search.getByRole('textbox', { name: placeholder, exact: true });
+  if (!(await box.isVisible())) {
+    await search.getByRole('button').click();
+  }
+  await expect(box).toBeVisible();
+}
+
+test.describe('Dashboard', () => {
+  // Dashboard navigation can consume the 60s default, matching connections.spec.ts.
+  test.describe.configure({ timeout: 180_000 });
+
+  test.skip(
+    () => test.info().project.name !== 'chromium-local-provider',
+    'Dashboard tests target the Local provider.',
+  );
+
+  test('shows the dashboard title, category tabs, selected Overview tab, and Edit control', async ({
+    page,
+  }) => {
+    await new DashboardPage(page).navigateToDashboard();
+    // MesheryPage appends " | Meshery" to the page title.
+    await expect(page).toHaveTitle('Dashboard | Meshery');
+
+    for (const label of CATEGORY_TABS) {
+      await expect(dashboardTab(page, label)).toBeVisible();
+    }
+
+    await expect(dashboardTab(page, 'Overview')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+  });
+
+  test('Node and Namespace tabs show search and a Name column', async ({ page }) => {
+    await new DashboardPage(page).navigateToDashboard();
+
+    for (const category of ['Node', 'Namespace']) {
+      const tab = dashboardTab(page, category);
+      await tab.click();
+      await expect(page).toHaveURL(hasSingleQueryValue('resourceCategory', category));
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+      await showSearch(page, `Search ${category}...`);
+      await expect(page.getByRole('columnheader', { name: 'Name', exact: true })).toBeVisible();
+    }
+  });
+
+  test('Workload deep link selects Deployment, and Pod can be selected', async ({ page }) => {
+    await page.goto('/?resourceCategory=Workload&resource=Deployment');
+    await expect(dashboardTab(page, 'Workload')).toHaveAttribute('aria-selected', 'true');
+    await expect(dashboardTab(page, 'Deployment')).toHaveAttribute('aria-selected', 'true');
+    await showSearch(page, 'Search Deployment...');
+
+    const podTab = dashboardTab(page, 'Pod');
+    await podTab.click();
+    await expect(page).toHaveURL(hasSingleQueryValue('resource', 'Pod'));
+    await expect(podTab).toHaveAttribute('aria-selected', 'true');
+    await showSearch(page, 'Search Pod...');
+  });
+
+  test('an unknown resource category falls back to Overview', async ({ page }) => {
+    await page.goto('/?resourceCategory=NotACategory');
+    await expect(page).toHaveURL(hasSingleQueryValue('resourceCategory', 'Overview'));
+    await expect(dashboardTab(page, 'Overview')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('Edit then Cancel does not write dashboard preferences', async ({ page }) => {
+    await new DashboardPage(page).navigateToDashboard();
+
+    const preferenceWrites: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/user/prefs') {
+        preferenceWrites.push(request.url());
+      }
+    });
+
+    const widgetsHeading = page.getByRole('heading', { name: 'Widgets', exact: true });
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save and Close', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+    await expect(widgetsHeading).toBeVisible();
+
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(widgetsHeading).toBeHidden();
+    expect(preferenceWrites).toEqual([]);
+  });
+});
