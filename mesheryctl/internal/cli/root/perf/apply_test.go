@@ -643,6 +643,20 @@ func TestResolvePerformanceParams_ProfileBodyNotExpandedAsFile(t *testing.T) {
 	if resolvedFromFlag.Body != "secret-file-contents" {
 		t.Errorf("expected flag body file to be read from disk, got %q", resolvedFromFlag.Body)
 	}
+
+	smpFile := filepath.Join(t.TempDir(), "smp-literal-body.yaml")
+	smpYAML := "test:\n  name: smp-literal-body\n  clients:\n    - endpointUrls:\n        - https://file.example.com\n      body: '" + strings.ReplaceAll(secretFile, "'", "''") + "'\n"
+	if err := os.WriteFile(smpFile, []byte(smpYAML), 0o600); err != nil {
+		t.Fatalf("failed to write smp file: %v", err)
+	}
+
+	resolvedFromSMP, err := resolvePerformanceParams(PerformanceTestParams{}, smpFile, &profile, false)
+	if err != nil {
+		t.Fatalf("unexpected error resolving smp body: %v", err)
+	}
+	if resolvedFromSMP.Body != secretFile {
+		t.Errorf("expected SMP file body to stay literal %q, got %q", secretFile, resolvedFromSMP.Body)
+	}
 }
 
 // TestResolvePerformanceParams_ApplyDefaults verifies standard defaults are applied when unset across all sources.

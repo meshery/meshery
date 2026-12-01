@@ -728,6 +728,7 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 		Duration:      testConfig.Config.Duration,
 		LoadGenerator: client.LoadGenerator,
 		Body:          client.Body,
+		bodyLiteral:   true,
 	}
 	if presence.Test != nil && len(presence.Test.Clients) > 0 {
 		if presence.Test.Clients[0].Rps != nil {
