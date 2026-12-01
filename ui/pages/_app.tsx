@@ -149,8 +149,8 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   });
 
   // ── PermissionProvider: CASL adapter ──────────────────────
-  // This is the ONLY place CASL is referenced for UI component permissions.
-  // To drop CASL later, change this one function — zero Sistent changes needed.
+  // Sistent permission checks delegate to the existing CASL ability here.
+  // Replacing this adapter does not require changes in Sistent.
   const userHasPermission = useCallback(
     (key) => ability.can(key.id, _.lowerCase(key.function)),
     // `ability` is a module-level singleton; the reference never changes.
