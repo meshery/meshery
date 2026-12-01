@@ -218,6 +218,29 @@ system:
           description: Login Meshery with specified provider
           usage: mesheryctl system login -p Meshery
 
+    signup:
+      name: signup
+      description: Create a Layer5 Cloud account without a browser and sign in with it.
+      usage: mesheryctl system signup [flags]
+      example: mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane --last-name Doe
+      flags:
+        provider:
+          name: --provider, -p
+          description: Create the account on the specified provider
+          usage: mesheryctl system signup -p Meshery
+        email:
+          name: --email
+          description: Email address of the account (asked for when omitted)
+          usage: mesheryctl system signup --email jane@example.com
+        first-name:
+          name: --first-name
+          description: First name (asked for when omitted)
+          usage: mesheryctl system signup --first-name Jane
+        last-name:
+          name: --last-name
+          description: Last name (asked for when omitted)
+          usage: mesheryctl system signup --last-name Doe
+
     logout:
       name: logout
       description: Invalidate current session with your Meshery Provider.
@@ -761,8 +784,8 @@ design:
         all:
           name: --all, -a
           description: Show all design file content
-          usage: mesheryctl design view [design-name|design-id] --all
-          example: mesheryctl design view bookInfo --all
+          usage: mesheryctl design view --all
+          example: mesheryctl design view --all
         json:
           name: -o json
           description: Display the content of a design in JSON format
@@ -1136,6 +1159,9 @@ environment:
           name: --orgId
           description: organization id
           usage: mesheryctl environment list --orgID [orgId]
+        output-format:
+          name: -o, --output-format
+          description: (optional) format to display in [table|json|yaml] (default "table")
     view:
       name: view
       description: view a environments registered in Meshery Server
