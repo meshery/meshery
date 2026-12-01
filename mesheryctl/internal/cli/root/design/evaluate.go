@@ -128,6 +128,9 @@ func hasExplicitURLScheme(raw string) bool {
 	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
 		return false
 	}
+	if _, err := os.Stat(raw); err == nil {
+		return false
+	}
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme != ""
 }

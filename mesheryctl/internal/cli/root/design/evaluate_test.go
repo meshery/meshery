@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -81,6 +82,24 @@ func TestReadDesignFromFileRemoteURLs(t *testing.T) {
 		assert.True(t, hasExplicitURLScheme("file:///tmp/design.yaml"))
 	})
 
+	t.Run("reads existing local file whose name contains a colon", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows filenames cannot contain colons")
+		}
+		tmpDir := t.TempDir()
+		origDir, err := os.Getwd()
+		require.NoError(t, err)
+		require.NoError(t, os.Chdir(tmpDir))
+		t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+		const colonFilename = "design:v1.yaml"
+		require.NoError(t, os.WriteFile(colonFilename, []byte(sampleEvaluateDesignYAML), 0o600))
+
+		pf, err := readDesignFromFile(colonFilename)
+		require.NoError(t, err)
+		assert.Equal(t, "sample-design", pf.Name)
+	})
+
 	t.Run("returns ErrFileRead for missing local file", func(t *testing.T) {
 		missingPath := filepath.Join(t.TempDir(), "does-not-exist.yaml")
 		_, expectedErr := os.ReadFile(missingPath)
@@ -140,6 +159,7 @@ func TestEvaluateCmdPreRunEValidation(t *testing.T) {
 	t.Run("remote URL ending in slash passes PreRunE validation", func(t *testing.T) {
 		defer resetEvaluateFlags()
 		defer utils.ResetCommandFlags(DesignCmd, t)
+		mesheryctlflags.InitValidators(evaluateCmd)
 		evaluateFlags.File = "https://example.com/designs/latest/"
 		evaluateFlags.OutputFile = "out.yaml"
 		evaluateFlags.OutputFormat = "yaml"
