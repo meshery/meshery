@@ -281,10 +281,13 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 		}
 		if mp, ok := num(s["minProperties"]); ok && mp <= maxGeneratedLength {
 			// Add fresh keys until there are enough; never overwrite a
-			// property generated above.
+			// property generated above, and never reuse a declared property
+			// name, whose schema "x" may not satisfy.
 			for i := len(obj); float64(len(obj)) < mp; i++ {
 				k := fmt.Sprintf("k%d", i)
-				if _, taken := obj[k]; !taken {
+				_, taken := obj[k]
+				_, declared := props[k]
+				if !taken && !declared {
 					obj[k] = "x"
 				}
 			}

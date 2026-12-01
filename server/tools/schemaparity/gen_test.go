@@ -362,6 +362,13 @@ func TestGenMinPropertiesKeepsGeneratedProperties(t *testing.T) {
 
 	got = gen(decode(t, `{"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}, "minProperties": 2}`), nil, 0, &genCtx{})
 	assert.Contains(t, got, "k1")
+
+	// A declared but not generated property name is not reused as padding:
+	// "x" would break k2's integer schema.
+	declared := `{"type": "object", "required": ["k1"], "properties": {"k1": {"type": "boolean"}, "k2": {"type": "integer"}}, "minProperties": 3}`
+	got = gen(decode(t, declared), nil, 0, &genCtx{})
+	assert.Len(t, got, 3)
+	requireBothAccept(t, declared, got)
 }
 
 // Reviewed on #24688: a format sample is chosen to fit maxLength instead of
