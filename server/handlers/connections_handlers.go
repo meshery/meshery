@@ -816,9 +816,14 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
 			if status == connections.DELETED && smInstanceTracker != nil {
+				// Backstop in case SendEvent panics; explicit CompareAndDelete below
+				// still evicts before reportMachineOutcome on normal return paths.
 				defer smInstanceTracker.CompareAndDelete(connectionID, inst)
 			}
 			event, err := inst.SendEvent(detachedCtx, machines.EventType(helpers.StatusToEvent(status)), nil)
+			if status == connections.DELETED && smInstanceTracker != nil {
+				smInstanceTracker.CompareAndDelete(connectionID, inst)
+			}
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
