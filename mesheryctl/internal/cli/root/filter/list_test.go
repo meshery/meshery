@@ -2,6 +2,8 @@ package filter
 
 import (
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -237,6 +240,46 @@ func TestProcessFilterData(t *testing.T) {
 			}
 			if !reflect.DeepEqual(gotFooter, tt.wantFooter) {
 				t.Errorf("gotFooter = %#v, want %#v", gotFooter, tt.wantFooter)
+			}
+		})
+	}
+}
+
+// TestListCmdEncodesSearchTerm pins that the search argument reaches the server
+// as exactly one query value: reserved characters must not inject parameters
+// (&), truncate the query (#) or make the URL unparseable (%).
+func TestListCmdEncodesSearchTerm(t *testing.T) {
+	for _, search := range []string{"a&b#c%", "a&page=99", "my filter"} {
+		t.Run(search, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+			var queries []url.Values
+			httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/filter",
+				func(req *http.Request) (*http.Response, error) {
+					queries = append(queries, req.URL.Query())
+					return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+				})
+
+			mesheryctlflags.InitValidators(FilterCmd)
+			FilterCmd.SetArgs([]string{"list", search, "--page", "1", "--pagesize", "25", "--token", utils.GetToken(t)})
+			if err := FilterCmd.Execute(); err != nil {
+				t.Fatalf("filter list %q: %v", search, err)
+			}
+
+			if len(queries) != 1 {
+				t.Fatalf("expected 1 request, got %d", len(queries))
+			}
+			q := queries[0]
+			if got := q["search"]; len(got) != 1 || got[0] != search {
+				t.Errorf("search = %q, want [%q]", got, search)
+			}
+			if got := q["page"]; len(got) != 1 || got[0] != "0" {
+				t.Errorf("page = %q, want [\"0\"]", got)
+			}
+			if got := q["pagesize"]; len(got) != 1 || got[0] != "25" {
+				t.Errorf("pagesize = %q, want [\"25\"]", got)
 			}
 		})
 	}

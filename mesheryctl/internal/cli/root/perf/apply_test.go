@@ -3,6 +3,7 @@ package perf
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -606,6 +607,7 @@ func TestApplyCreatesProfileWhenOnlyNonExactMatchReturned(t *testing.T) {
 	if !ok {
 		t.Fatal("Not able to get current working directory")
 	}
+
 	origToken := utils.TokenFlag
 	utils.TokenFlag = filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
 	defer func() { utils.TokenFlag = origToken }()
@@ -664,5 +666,62 @@ func TestApplyCreatesProfileWhenOnlyNonExactMatchReturned(t *testing.T) {
 	}
 	if !ranNewProfile {
 		t.Error("expected load test to run against the newly created profile ID")
+	}
+}
+
+// TestApplyNewProfileKeepsRawName pins that `perf apply <name>` searches for the
+// profile with the name encoded as one intact query value, and that a profile it
+// creates is saved under the name as typed rather than a pre-escaped form such
+// as "my%20profile".
+func TestApplyNewProfileKeepsRawName(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	testToken := filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
+
+	for _, name := range []string{"my profile", "a&b#c%"} {
+		t.Run(name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			resetVariables()
+			t.Cleanup(resetVariables)
+
+			previousSilent := utils.SilentFlag
+			t.Cleanup(func() { utils.SilentFlag = previousSilent })
+
+			profileURL := testContext.BaseURL + "/api/performance/profiles"
+			var searches []url.Values
+			httpmock.RegisterResponder(http.MethodGet, profileURL,
+				func(req *http.Request) (*http.Response, error) {
+					searches = append(searches, req.URL.Query())
+					return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+				})
+			var createdName string
+			httpmock.RegisterResponder(http.MethodPost, profileURL,
+				func(req *http.Request) (*http.Response, error) {
+					var body map[string]interface{}
+					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+						t.Errorf("decode profile payload: %v", err)
+					}
+					createdName, _ = body["name"].(string)
+					// Stop here: running the test is not under test.
+					return httpmock.NewStringResponse(http.StatusInternalServerError, `{}`), nil
+				})
+
+			PerfCmd.SetArgs([]string{"apply", name, "--url", "https://meshery.io", "-y", "--token", testToken})
+			_ = PerfCmd.Execute()
+
+			if len(searches) != 1 {
+				t.Fatalf("expected 1 profile search, got %d", len(searches))
+			}
+			if got := searches[0]["search"]; len(got) != 1 || got[0] != name {
+				t.Errorf("search = %q, want [%q]", got, name)
+			}
+			if createdName != name {
+				t.Errorf("created profile name = %q, want %q", createdName, name)
+			}
+		})
 	}
 }

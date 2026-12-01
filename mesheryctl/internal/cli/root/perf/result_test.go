@@ -281,7 +281,7 @@ func TestFetchAllPerformanceProfiles(t *testing.T) {
 				})
 			})
 
-			got, err := fetchAllPerformanceProfiles(testContext.BaseURL, "matching%20profile")
+			got, err := fetchAllPerformanceProfiles(testContext.BaseURL, "matching profile")
 			if tt.failPage >= 0 {
 				if err == nil || len(got) != 0 {
 					t.Fatalf("expected an error without partial profiles, got %d profiles and %v", len(got), err)
@@ -350,7 +350,7 @@ func TestFetchAllPerformanceProfilesRejectsUnstableTraversal(t *testing.T) {
 				return httpmock.NewJsonResponse(200, response)
 			})
 
-			got, err := fetchAllPerformanceProfiles(testContext.BaseURL, "matching%20profile")
+			got, err := fetchAllPerformanceProfiles(testContext.BaseURL, "matching profile")
 			if err == nil || len(got) != 0 {
 				t.Fatalf("expected traversal error without partial profiles, got %d profiles and %v", len(got), err)
 			}
