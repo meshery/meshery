@@ -143,7 +143,7 @@ The following section outlines the fields and their descriptions
       Alternatively, one can supply the url to an already running instance of the broker.
       - **url**: The URL to the external broker instance.
   - **watch-list**:
-    The watchlist is a configMap that is used to set the resources e.g. pods,deployments and event types e.g. ADDED, MODIFIED... that MeshSync tracks or ignores in the Kubernetes cluster.
+    The watchlist is a ConfigMap that is used to set the resources e.g. pods, deployments and event types e.g. ADDED, MODIFIED... that MeshSync tracks or ignores in the Kubernetes cluster.
     - **whitelist**: Whitelisted resources are resources that MeshSync should track and is an array of the format
       ```yaml
       [
@@ -159,7 +159,7 @@ The following section outlines the fields and their descriptions
       ```
     - **blacklist**:
       Alternatively one can use the blacklist field to define resources that should be ignored by MeshSync. The resources and their respective events will not be tracked.
-      The blacklist is an array of resources of the format **_resource.version.group_**
+      The blacklist is an array of resources of the format **_resource.version.group_**.
       ```yaml
       '["namespaces.v1.","configmaps.v1."]'
       ```
