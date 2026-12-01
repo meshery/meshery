@@ -323,10 +323,6 @@ function MesheryFilters() {
   }, [capabilitiesData]);
 
   useEffect(() => {
-    if (viewType === 'grid') setSearch('');
-  }, [viewType]);
-
-  useEffect(() => {
     catalogVisibilityRef.current = catalogVisibility;
     const fetchCatalogFilters = fetchCatalogFilter({
       selector: {
