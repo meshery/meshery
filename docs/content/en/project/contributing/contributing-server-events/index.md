@@ -117,9 +117,10 @@ Events in Meshery are persisted through two distinct mechanisms to ensure reliab
 
 In the local database, correlated writes for PostgreSQL are serialized with a
 transaction-scoped advisory lock for the owner and `correlation_key`, and the
-open row is locked while it is read and updated. Other dialectors use a
-process-wide mutex because SQLite cannot wait for a competing read-then-write
-transaction. A partial unique index (`idx_events_open_correlation`, created by
+open row is locked while it is read and updated. PostgreSQL transactions use
+`READ COMMITTED` isolation. Other dialects use a process-wide mutex because
+SQLite cannot wait for a competing read-then-write transaction. A partial
+unique index (`idx_events_open_correlation`, created by
 `AutoMigrateSystemTables`) remains the invariant guard that keeps at most one
 open event per owner and `correlation_key`, including against writers outside
 that process. It covers exactly the events that are correlated: an event with
