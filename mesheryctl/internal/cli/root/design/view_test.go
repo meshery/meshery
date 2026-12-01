@@ -128,12 +128,38 @@ func TestDesignView(t *testing.T) {
 		},
 		{
 			Name:             "given whitespace design name and no --all when design view then name is required",
-			Args:             []string{"view", "   "},
+			Args:             []string{"view", " \t "},
 			ExpectedResponse: "",
 			URLs:             []utils.MockURL{},
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError:    ErrDesignNameOrIDNotSpecified(),
+		},
+		{
+			Name:             "given name with surrounding whitespace when design view then whitespace is trimmed and design is displayed",
+			Args:             []string{"view", "  desgin  "},
+			ExpectedResponse: "view.design.output.golden",
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000",
+					Response:     "view.design.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000&page=1",
+					Response:     "pattern.empty.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=desgin",
+					Response:     "view.design.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: false,
 		},
 		{
 			Name:             "given nonexistent design provided when design view then error is thrown",
