@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	qri "github.com/qri-io/jsonschema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -139,6 +141,10 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 		{"numeric exclusiveMinimum for a number", `{"type": "number", "exclusiveMinimum": 2.5}`, 3},
 		{"integer with a fractional multipleOf", `{"type": "integer", "minimum": 1, "maximum": 8, "multipleOf": 1.5}`, 3},
 		{"integer with a fractional multipleOf and no bounds", `{"type": "integer", "multipleOf": 2.5}`, 5},
+		// reviewed on #24688: a rounded candidate must itself be a multiple
+		{"multipleOf just above one", `{"type": "integer", "minimum": 1, "maximum": 10000000001, "multipleOf": 1.0000000001}`, 10000000001},
+		{"fractional multipleOf with only an upper bound", `{"type": "integer", "maximum": -1.5, "multipleOf": 1.5}`, -3},
+		{"small fractional multipleOf beyond the multiples walk", `{"type": "integer", "minimum": 1, "maximum": 5, "multipleOf": 0.0015}`, 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -146,11 +152,29 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 			got := gen(s, nil, 0, &genCtx{})
 			assert.Equal(t, tc.want, got)
 
+			// Both validators must accept the generated value.
 			ks := &openapi3.Schema{}
 			require.NoError(t, json.Unmarshal([]byte(tc.schema), ks))
 			assert.NoError(t, ks.VisitJSON(got, kinOptions...))
+			qs := &qri.Schema{}
+			if err := json.Unmarshal([]byte(tc.schema), qs); err != nil {
+				// qri-io/jsonschema can't load the boolean (OpenAPI 3.0)
+				// exclusiveMinimum/exclusiveMaximum form at all.
+				return
+			}
+			b, _ := json.Marshal(got)
+			errs, err := qs.ValidateBytes(context.Background(), b)
+			require.NoError(t, err)
+			assert.Empty(t, errs, "qri-io/jsonschema rejects %v", got)
 		})
 	}
+}
+
+// A rounded candidate that is not itself a multiple must not be returned.
+func TestGenNumberNeverReturnsANonMultiple(t *testing.T) {
+	assert.False(t, isMultiple(1, 1.0000000001))
+	assert.True(t, isMultiple(10000000001, 1.0000000001))
+	assert.True(t, isMultiple(3, 1.5))
 }
 
 // When the bounds can't be met there is no valid value; gen returns the lower

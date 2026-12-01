@@ -354,9 +354,36 @@ func isContainer(v interface{}) bool {
 	return false
 }
 
-// maxMultipleSteps bounds the search for a whole-number multiple of a
+// maxMultipleSteps bounds each walk for a whole-number multiple of a
 // fractional multipleOf in an integer range.
 const maxMultipleSteps = 1000
+
+// isMultiple reports whether v is a multiple of m by the stricter of the two
+// validators' rules: qri-io/jsonschema requires v/m to be a whole number in
+// floating point, while kin-openapi also allows a tiny relative error. The
+// generator tests check each case against both validators.
+func isMultiple(v, m float64) bool {
+	d := v / m
+	return d == math.Trunc(d)
+}
+
+// findWholeMultiple walks whole numbers from start in steps of dir (1 or -1)
+// and returns the first one in range that is a multiple of m. It stops after
+// maxMultipleSteps numbers or when it leaves the range.
+func findWholeMultiple(start, dir, m float64, inRange func(float64) bool) (float64, bool) {
+	for n, i := start, 0; i < maxMultipleSteps; n, i = n+dir, i+1 {
+		if !inRange(n) {
+			if (dir > 0 && n > start) || (dir < 0 && n < start) {
+				return 0, false // walked out of range
+			}
+			continue
+		}
+		if isMultiple(n, m) {
+			return n, true
+		}
+	}
+	return 0, false
+}
 
 // maxGeneratedLength caps the strings built for minLength / maxLength, so a
 // schema with a huge limit cannot make the harness allocate that much memory.
@@ -415,30 +442,35 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 	m, hasMul := num(s["multipleOf"])
 	hasMul = hasMul && m > 0
 	if hasMul {
+		whole := func(v float64) bool { return !integer || v == math.Trunc(v) }
 		up := math.Ceil(start/m) * m
-		if inRange(up) && (!integer || up == math.Trunc(up)) {
+		if inRange(up) && isMultiple(up, m) && whole(up) {
 			return up
-		}
-		if integer {
-			// A fractional multipleOf (1.5, say) has only some whole-number
-			// multiples (3, 6, …), so walk the multiples in range for one.
-			for k, i := math.Ceil(start/m), 0; i < maxMultipleSteps; k, i = k+1, i+1 {
-				v := k * m
-				if hasHi && v > hi {
-					break
-				}
-				if r := math.Round(v); math.Abs(v-r) < 1e-9 && inRange(r) {
-					return r
-				}
-			}
 		}
 		if hasHi {
 			down := math.Floor(hi/m) * m
 			if hiEx && down == hi {
 				down -= m
 			}
-			if inRange(down) && (!integer || down == math.Trunc(down)) {
+			if inRange(down) && isMultiple(down, m) && whole(down) {
 				return down
+			}
+		}
+		if integer {
+			// A fractional multipleOf (1.5, say) has only some whole-number
+			// multiples (3, 6, …). Walk whole numbers up from the start and,
+			// with an upper bound, down from it, for the first multiple.
+			if n, ok := findWholeMultiple(start, 1, m, inRange); ok {
+				return n
+			}
+			if hasHi {
+				top := math.Floor(hi)
+				if hiEx && top == hi {
+					top--
+				}
+				if n, ok := findWholeMultiple(top, -1, m, inRange); ok {
+					return n
+				}
 			}
 		}
 		if hasLo {
