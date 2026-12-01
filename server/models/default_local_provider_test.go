@@ -612,3 +612,61 @@ func TestDefaultLocalProvider_PersistAndWriteCapabilities_NilSafety(t *testing.T
 		t.Fatalf("nil persister PersistCapabilitiesForUser got %v, want ErrDBConnection", err)
 	}
 }
+
+func TestDefaultLocalProvider_GetProviderProperties_DeepCopiesNestedExtensions(t *testing.T) {
+	linkTrue := true
+	showTrue := true
+	betaFalse := false
+	extTrue := true
+
+	lp := &DefaultLocalProvider{}
+	lp.SetProviderProperties(ProviderProperties{
+		Extensions: Extensions{
+			Navigator: NavigatorExtensions{
+				{
+					Title:  "ParentNav",
+					Link:   &linkTrue,
+					Show:   &showTrue,
+					IsBeta: &betaFalse,
+					Href:   Href{URI: "/parent", External: &extTrue},
+					Children: NavigatorExtensions{
+						{Title: "ChildNav", Show: &showTrue},
+					},
+				},
+			},
+			Account: AccountExtensions{
+				{
+					Title: "ParentAcc",
+					Link:  &linkTrue,
+					Show:  &showTrue,
+					Href:  Href{URI: "/acc", External: &extTrue},
+					Children: AccountExtensions{
+						{Title: "ChildAcc", Link: &linkTrue},
+					},
+				},
+			},
+		},
+	})
+
+	cloned := lp.GetProviderProperties()
+	*cloned.Extensions.Navigator[0].Link = false
+	*cloned.Extensions.Navigator[0].IsBeta = true
+	*cloned.Extensions.Navigator[0].Href.External = false
+	cloned.Extensions.Navigator[0].Children[0].Title = "MutatedChildNav"
+	*cloned.Extensions.Navigator[0].Children[0].Show = false
+
+	*cloned.Extensions.Account[0].Show = false
+	cloned.Extensions.Account[0].Children[0].Title = "MutatedChildAcc"
+	*cloned.Extensions.Account[0].Children[0].Link = false
+
+	original := lp.GetProviderProperties()
+	if !*original.Extensions.Navigator[0].Link || *original.Extensions.Navigator[0].IsBeta || !*original.Extensions.Navigator[0].Href.External {
+		t.Fatal("mutating cloned navigator pointers affected provider state")
+	}
+	if original.Extensions.Navigator[0].Children[0].Title != "ChildNav" || !*original.Extensions.Navigator[0].Children[0].Show {
+		t.Fatal("mutating cloned navigator Children affected provider state")
+	}
+	if !*original.Extensions.Account[0].Show || original.Extensions.Account[0].Children[0].Title != "ChildAcc" || !*original.Extensions.Account[0].Children[0].Link {
+		t.Fatal("mutating cloned account Children/pointers affected provider state")
+	}
+}

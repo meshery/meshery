@@ -330,12 +330,51 @@ func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUr
 	return nil
 }
 
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	copied := *v
+	return &copied
+}
+
+func cloneNavigatorExtensions(exts NavigatorExtensions) NavigatorExtensions {
+	if exts == nil {
+		return nil
+	}
+	cloned := make(NavigatorExtensions, len(exts))
+	for i, ext := range exts {
+		ext.Link = cloneBoolPtr(ext.Link)
+		ext.Show = cloneBoolPtr(ext.Show)
+		ext.IsBeta = cloneBoolPtr(ext.IsBeta)
+		ext.Href.External = cloneBoolPtr(ext.Href.External)
+		ext.Children = cloneNavigatorExtensions(ext.Children)
+		cloned[i] = ext
+	}
+	return cloned
+}
+
+func cloneAccountExtensions(exts AccountExtensions) AccountExtensions {
+	if exts == nil {
+		return nil
+	}
+	cloned := make(AccountExtensions, len(exts))
+	for i, ext := range exts {
+		ext.Link = cloneBoolPtr(ext.Link)
+		ext.Show = cloneBoolPtr(ext.Show)
+		ext.Href.External = cloneBoolPtr(ext.Href.External)
+		ext.Children = cloneAccountExtensions(ext.Children)
+		cloned[i] = ext
+	}
+	return cloned
+}
+
 func cloneProviderProperties(p ProviderProperties) ProviderProperties {
 	p.ProviderDescription = slices.Clone(p.ProviderDescription)
-	p.Extensions.Navigator = slices.Clone(p.Extensions.Navigator)
+	p.Extensions.Navigator = cloneNavigatorExtensions(p.Extensions.Navigator)
 	p.Extensions.UserPrefs = slices.Clone(p.Extensions.UserPrefs)
 	p.Extensions.GraphQL = slices.Clone(p.Extensions.GraphQL)
-	p.Extensions.Account = slices.Clone(p.Extensions.Account)
+	p.Extensions.Account = cloneAccountExtensions(p.Extensions.Account)
 	p.Extensions.Collaborator = slices.Clone(p.Extensions.Collaborator)
 	p.Capabilities = slices.Clone(p.Capabilities)
 	p.Redirects = maps.Clone(p.Redirects)
@@ -377,6 +416,12 @@ func (l *DefaultLocalProvider) WriteCapabilitiesForUser(userID string, data *Pro
 // advance ProviderProperties while the database write is in flight, it
 // re-snapshots and persists the latest state so an older overlapping request
 // cannot leave stale capabilities in storage.
+//
+// We intentionally reconcile via propsVersion instead of holding a persist mutex
+// across the database write so slow or blocked DB writes cannot stall or deadlock
+// subsequent extension operations; since extension mutations only occur on explicit
+// admin install/remove calls (never tight background loops), bursts settle and the
+// loop converges once propsVersion stabilizes.
 func (l *DefaultLocalProvider) PersistCapabilitiesForUser(userID string) error {
 	if l == nil {
 		return ErrDBConnection

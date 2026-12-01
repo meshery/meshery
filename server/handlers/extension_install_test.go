@@ -525,6 +525,10 @@ func TestExtensionHandlers_ConcurrentInstallAndRemoveKeepStoredCapabilitiesInSyn
 	want := []string{"new-0", "new-1", "new-2", "new-3", "new-4", "new-5", "new-6", "new-7"}
 	assert.Equal(t, want, sortedAccountTitles(props.Extensions.Account))
 	assert.Equal(t, want, sortedAccountTitles(lp.GetProviderProperties().Extensions.Account))
+
+	stored, err := lp.ReadCapabilitiesForUser(user.ID.String())
+	require.NoError(t, err)
+	assert.Equal(t, want, sortedAccountTitles(stored.Extensions.Account))
 }
 
 // TestExtensionHandlers_HeldFirstDBWriteDoesNotLoseSecondInstall deterministically
@@ -575,5 +579,10 @@ func TestExtensionHandlers_HeldFirstDBWriteDoesNotLoseSecondInstall(t *testing.T
 	var props models.ProviderProperties
 	require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &props))
 
-	assert.Equal(t, []string{"first", "second"}, sortedAccountTitles(props.Extensions.Account))
+	want := []string{"first", "second"}
+	assert.Equal(t, want, sortedAccountTitles(props.Extensions.Account))
+
+	stored, err := lp.ReadCapabilitiesForUser(user.ID.String())
+	require.NoError(t, err)
+	assert.Equal(t, want, sortedAccountTitles(stored.Extensions.Account))
 }
