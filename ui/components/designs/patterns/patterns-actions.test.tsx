@@ -45,7 +45,6 @@ vi.mock('../import-design-request', () => ({
   buildImportDesignRequestBody: (data: any) => buildImportDesignRequestBody(data),
 }));
 
-import { updateProgress } from '@/store/slices/mesheryUi';
 import { createPatternsActions } from './patterns-actions';
 
 const baseDeps = () => {
@@ -90,7 +89,6 @@ describe('createPatternsActions', () => {
     downloadContent.mockReset();
     updateProgress.mockReset();
     buildImportDesignRequestBody.mockReset();
-    vi.mocked(updateProgress).mockClear();
   });
 
   it('returns the canonical set of action methods', () => {
