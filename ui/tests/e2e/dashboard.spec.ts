@@ -25,6 +25,13 @@ function hasSingleQueryValue(name: string, value: string) {
   };
 }
 
+// Layout action buttons (Edit, Cancel, Save, Save and Close, Reset) wrap their
+// label in a tooltip. While the tooltip is open, the button's accessible name
+// becomes the tooltip text, so match the visible label instead of the name.
+function layoutActionButton(page: Page, label: string) {
+  return page.getByRole('button').filter({ has: page.getByText(label, { exact: true }) });
+}
+
 // The search field is collapsed until its button is clicked. The button has no
 // accessible name; the existing Sistent test id is the stable handle.
 async function showSearch(page: Page, placeholder: string) {
@@ -60,7 +67,7 @@ test.describe('Dashboard', () => {
     }
 
     await expect(dashboardTab(page, 'Overview')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(layoutActionButton(page, 'Edit')).toBeVisible();
   });
 
   test('Node and Namespace tabs show search and a Name column', async ({ page }) => {
@@ -106,15 +113,19 @@ test.describe('Dashboard', () => {
     });
 
     const widgetsHeading = page.getByRole('heading', { name: 'Widgets', exact: true });
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save and Close', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+    await layoutActionButton(page, 'Edit').click();
+    await expect(layoutActionButton(page, 'Cancel')).toBeVisible();
+    await expect(layoutActionButton(page, 'Save')).toBeVisible();
+    await expect(layoutActionButton(page, 'Save and Close')).toBeVisible();
+    await expect(layoutActionButton(page, 'Reset')).toBeVisible();
     await expect(widgetsHeading).toBeVisible();
 
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    // Cancel appears under the pointer after Edit is clicked, so its tooltip can
+    // open before the click. Open it on purpose so the lookup is tested that way.
+    await page.getByText('Cancel', { exact: true }).hover();
+    await expect(page.getByRole('tooltip')).toBeVisible();
+    await layoutActionButton(page, 'Cancel').click();
+    await expect(layoutActionButton(page, 'Edit')).toBeVisible();
     await expect(widgetsHeading).toBeHidden();
     expect(preferenceWrites).toEqual([]);
   });
