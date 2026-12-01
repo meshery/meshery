@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -592,5 +593,64 @@ func TestRemoteProviderInitiateLogin_RefCookieCarriesOnlyThisAttemptsDestination
 				})
 			}
 		})
+	}
+}
+
+// TestRefreshTokenStoreEviction pins that the delayed eviction of a refreshed
+// token takes TokenStoreMut like every other TokenStore access. Without the
+// lock, an eviction racing a concurrent refresh is an unsynchronized map write,
+// which the race detector reports and the runtime can abort the server on.
+func TestRefreshTokenStoreEviction(t *testing.T) {
+	previousTTL := tokenStoreTTL
+	tokenStoreTTL = time.Millisecond
+	t.Cleanup(func() { tokenStoreTTL = previousTTL })
+
+	var issued atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/refresh" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			TokenCookieName: "refreshed-" + strconv.FormatInt(issued.Add(1), 10),
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	const workers = 8
+	const refreshesPerWorker = 25
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < refreshesPerWorker; i++ {
+				stale := "stale-" + strconv.Itoa(w) + "-" + strconv.Itoa(i)
+				if _, err := provider.refreshToken(stale); err != nil {
+					t.Errorf("refreshToken(%q): %v", stale, err)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	// Every entry must be evicted once its TTL elapses.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		provider.TokenStoreMut.Lock()
+		remaining := len(provider.TokenStore)
+		provider.TokenStoreMut.Unlock()
+		if remaining == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("TokenStore still holds %d entries after their TTL elapsed", remaining)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
