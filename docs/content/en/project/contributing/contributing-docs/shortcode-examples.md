@@ -375,7 +375,7 @@ Takes a body. Use the `{{%/* */%}}` form, or the body's Markdown will render as 
 #### Syntax
 
 ```markdown
-{{%/* alert color="warning" title="Note" %}}
+{{%/* alert color="warning" title="Note" */%}}
 Run `make site` locally before opening your PR.
 {{%/* /alert */%}}
 ```
@@ -401,7 +401,7 @@ Takes a body. Use the `{{%/* */%}}` form.
 #### Syntax
 
 ```markdown
-{{%/* pageinfo color="info" %}}
+{{%/* pageinfo color="info" */%}}
 This page describes a **beta** feature.
 {{%/* /pageinfo */%}}
 ```
