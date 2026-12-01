@@ -188,7 +188,7 @@ describe('FormatId', () => {
     expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
   });
 
-  it('ignores an older clipboard promise after an empty id supersedes it', async () => {
+  it('ignores an older clipboard promise after the id changes', async () => {
     let resolveFirst!: () => void;
     writeTextSpy.mockImplementationOnce(
       () =>
@@ -199,8 +199,7 @@ describe('FormatId', () => {
     const { rerender } = render(<FormatId id="abc-xyz" />);
 
     fireEvent.click(screen.getByTestId('icon-button'));
-    rerender(<FormatId id="" />);
-    fireEvent.click(screen.getByTestId('icon-button'));
+    rerender(<FormatId id="new-id" />);
 
     await act(async () => {
       resolveFirst();
