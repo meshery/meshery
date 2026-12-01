@@ -81,6 +81,7 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 									break
 								}
 							}
+							// Started is nil until the kubelet reports startup-probe status; treat unknown as not started.
 							started := status.Started != nil && *status.Started
 							proxyStatus := &ContainerStatus{
 								ContainerStatusName: status.Name,
