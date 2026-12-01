@@ -71,14 +71,14 @@
         if (percentage >= 90.00){
           percentContainer[i].innerHTML = `
             <div class = "tooltipss" style="text-align:center">
-              <img src = "/assets/img/passing.svg" class = "yellowCheckbox" alt="Passing" >
+              <img src = "/assets/img/passing.svg" class = "yellowCheckbox" alt="Passing (${percentage}%)" >
               <span class = "tooltiptext">${percentage}%</span>
             </div>
           `
         }
         else if(percentage >=1 && percentage<=89.99){
           percentContainer[i].innerHTML = `<div class = "tooltipss" style="text-align:center">
-              <img src = "/assets/img/YellowCheck.svg" class = "yellowCheckbox" alt="Partial" >
+              <img src = "/assets/img/YellowCheck.svg" class = "yellowCheckbox" alt="Partial (${percentage}%)" >
               <span class = "tooltiptext">${percentage}%</span>
             </div>`
         }
@@ -90,7 +90,7 @@
         }
         else{
            percentContainer[i].innerHTML = `<div class = "tooltipss" style="text-align:center">
-              <img src = "{{ "assets/img/failing.svg" | relURL }}" class = "yellowCheckbox" alt="Failing" >
+              <img src = "{{ "assets/img/failing.svg" | relURL }}" class = "yellowCheckbox" alt="Failing (${percentage}%)" >
               <span class = "tooltiptext">${percentage}%</span>
             </div>`
         }
