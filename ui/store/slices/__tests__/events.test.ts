@@ -517,14 +517,16 @@ describe('openNotificationCenter', () => {
   });
 
   describe('defensive guards for nullish and malformed payloads', () => {
-    it('openNotificationCenter safely handles undefined payload', () => {
+    it('openNotificationCenter safely handles undefined, null, and primitive payloads', () => {
       const initial = eventsReducer(undefined, { type: 'unknown' });
-      expect(() =>
-        eventsReducer(initial, openNotificationCenter(undefined as never)),
-      ).not.toThrow();
-      const state = eventsReducer(initial, openNotificationCenter(undefined as never));
-      expect(state.isNotificationCenterOpen).toBe(true);
-      expect(state.view_to_fetch_on_open).toEqual(initial.view_to_fetch_on_open);
+      for (const badPayload of [undefined, null, 'bad', 123, []]) {
+        expect(() =>
+          eventsReducer(initial, openNotificationCenter(badPayload as never)),
+        ).not.toThrow();
+        const state = eventsReducer(initial, openNotificationCenter(badPayload as never));
+        expect(state.isNotificationCenterOpen).toBe(true);
+        expect(state.view_to_fetch_on_open).toEqual(initial.view_to_fetch_on_open);
+      }
     });
 
     it('setEvents and pushEvents safely handle nullish or non-array payloads', () => {
@@ -537,13 +539,12 @@ describe('openNotificationCenter', () => {
       expect(state.current_view.has_more).toBe(false);
     });
 
-    it('pushEvent and updateIsEventChecked ignore nullish or missing id payloads', () => {
+    it('pushEvent and updateIsEventChecked ignore nullish, primitive, or missing id payloads', () => {
       const initial = eventsReducer(undefined, { type: 'unknown' });
-      expect(eventsReducer(initial, pushEvent(undefined as never))).toBe(initial);
-      expect(eventsReducer(initial, pushEvent(null as never))).toBe(initial);
-      expect(eventsReducer(initial, pushEvent({} as never))).toBe(initial);
-      expect(eventsReducer(initial, updateIsEventChecked(undefined as never))).toBe(initial);
-      expect(eventsReducer(initial, updateIsEventChecked({} as never))).toBe(initial);
+      for (const badPayload of [undefined, null, 'bad', 123, true, [], {}]) {
+        expect(eventsReducer(initial, pushEvent(badPayload as never))).toBe(initial);
+        expect(eventsReducer(initial, updateIsEventChecked(badPayload as never))).toBe(initial);
+      }
     });
 
     it('pushEvent and updateIsEventChecked accept numeric 0 ID and reject non-primitive/empty IDs', () => {
