@@ -371,6 +371,8 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	// Send the headers now: a client doesn't see the response until they
 	// arrive, and no event may come for a long time.
+	responseController := http.NewResponseController(w)
+	_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
