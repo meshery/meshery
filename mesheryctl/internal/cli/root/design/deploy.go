@@ -139,6 +139,7 @@ mesheryctl design deploy -f [filepath] -s [source type]
 			} else if len(response.Patterns) == 1 {
 				patternFile, err = patterns.GetPatternFormat(response.Patterns[0].PatternFile)
 				if err != nil {
+					utils.Log.Error(err)
 					return err
 				}
 			} else {
@@ -146,12 +147,14 @@ mesheryctl design deploy -f [filepath] -s [source type]
 				index = multiplepatternsConfirmation(response.Patterns)
 				patternFile, err = patterns.GetPatternFormat(response.Patterns[index].PatternFile)
 				if err != nil {
+					utils.Log.Error(err)
 					return err
 				}
 			}
 		} else if designDeployFlags.SkipSave {
 			patternFile, err = readPatternFromFile(designDeployFlags.File)
 			if err != nil {
+				utils.Log.Error(err)
 				return err
 			}
 		} else {
@@ -167,13 +170,16 @@ mesheryctl design deploy -f [filepath] -s [source type]
 
 			patternFile, err = patterns.GetPatternFormat(pattern.PatternFile)
 			if err != nil {
+				utils.Log.Error(err)
 				return err
 			}
 		}
 
 		patternFileByt, err := yaml.Marshal(patternFile)
 		if err != nil {
-			return models.ErrMarshallingDesignIntoYAML(err)
+			marshalErr := models.ErrMarshallingDesignIntoYAML(err)
+			utils.Log.Error(marshalErr)
+			return marshalErr
 		}
 		payload := models.MesheryPatternFileDeployPayload{
 			PatternFile: string(patternFileByt),
