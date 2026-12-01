@@ -419,7 +419,7 @@ pattern:
         all:
           name: --all, -a
           description: mostrar todo el contenido del archivo de patrón
-          usage: mesheryctl design view [pattern-name|pattern-id] --all
+          usage: mesheryctl design view --all
         json:
           name: -o json
           description: mostrar el contenido de un patrón en formato json
