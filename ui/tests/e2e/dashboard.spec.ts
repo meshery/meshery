@@ -120,10 +120,17 @@ test.describe('Dashboard', () => {
     await expect(layoutActionButton(page, 'Reset')).toBeVisible();
     await expect(widgetsHeading).toBeVisible();
 
-    // Cancel appears under the pointer after Edit is clicked, so its tooltip can
-    // open before the click. Open it on purpose so the lookup is tested that way.
-    await page.getByText('Cancel', { exact: true }).hover();
-    await expect(page.getByRole('tooltip')).toBeVisible();
+    // With its tooltip closed, Cancel's accessible name is its label. Move the
+    // pointer off the button first: Cancel appears under it after Edit is clicked.
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+
+    // Open Cancel's tooltip on purpose. While it is open the accessible name is
+    // the tooltip text, so the click must still find the button by its label.
+    await layoutActionButton(page, 'Cancel').hover();
+    await expect(
+      page.getByRole('tooltip').filter({ hasText: 'Stop editing and discard any unsaved changes' }),
+    ).toBeVisible();
     await layoutActionButton(page, 'Cancel').click();
     await expect(layoutActionButton(page, 'Edit')).toBeVisible();
     await expect(widgetsHeading).toBeHidden();
