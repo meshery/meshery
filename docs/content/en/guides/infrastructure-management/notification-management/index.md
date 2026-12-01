@@ -93,7 +93,7 @@ Meshery shows the user's avatar when the event carries a user ID and Meshery can
   <figure>
     <figcaption>
       1. 🟢 Meshery-only (System-triggered) Notification
-      <a target="_blank" href="https://playground.meshery.io/extension/meshmap?mode=design&design=a7310bb4-e642-4e4e-807a-dbb602228f07">
+      <a target="_blank" rel="noopener noreferrer" href="https://playground.meshery.io/extension/meshmap?mode=design&design=a7310bb4-e642-4e4e-807a-dbb602228f07">
         (open in playground)
       </a>
     </figcaption>
@@ -104,7 +104,7 @@ Meshery shows the user's avatar when the event carries a user ID and Meshery can
   <figure>
     <figcaption>
       2. 👤+🌐 User + Meshery (User-triggered) Notification
-      <a target="_blank" href="https://playground.meshery.io/extension/meshmap?mode=design&design=a96a3008-9c36-4862-b1e3-20cc2c35ca89">
+      <a target="_blank" rel="noopener noreferrer" href="https://playground.meshery.io/extension/meshmap?mode=design&design=a96a3008-9c36-4862-b1e3-20cc2c35ca89">
         (open in playground)
       </a>
     </figcaption>
