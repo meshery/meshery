@@ -148,7 +148,7 @@ if (typeof Clipboard === 'function' && typeof Clipboard.isSupported === 'functio
             }, 2000);
         });
     } catch (e) {
-        // Isolate clipboard initialization failures so navigation handlers still register
+        console.warn('Clipboard initialization failed', e);
     }
 }
 const toggleBtnSidebarNav = document.querySelector(".nav-toggle-btn--document");
