@@ -58,6 +58,112 @@ var (
 	disableCert        bool
 )
 
+func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, error) {
+	// Read the test configuration file
+	smpConfig, err := os.ReadFile(path)
+	if err != nil {
+		return nil, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
+	}
+
+	testConfig := servermodels.PerformanceTestConfigFile{}
+
+	err = yaml.Unmarshal(smpConfig, &testConfig)
+	if err != nil {
+		return nil, ErrFailUnmarshalFile(err)
+	}
+
+	if testConfig.Config == nil || len(testConfig.Config.Clients) == 0 {
+		return nil, ErrInvalidTestConfigFile()
+	}
+
+	return &testConfig, nil
+}
+
+func consolidateSMPConfig(testConfig *servermodels.PerformanceTestConfigFile) {
+	testClient := testConfig.Config.Clients[0]
+
+	// Override values from configuration if passed on as flags
+	if testName == "" {
+		testName = testConfig.Config.Name
+	}
+
+	if testURL == "" {
+		testURL = firstString(testClient.EndpointUrls)
+	}
+
+	if testMesh == "" {
+		testMesh = testConfig.ServiceMesh
+	}
+
+	if qps == "" {
+		qps = strconv.Itoa(testClient.Rps)
+	}
+
+	if concurrentRequests == "" {
+		concurrentRequests = strconv.Itoa(testClient.Connections)
+	}
+
+	if testDuration == "" {
+		testDuration = testConfig.Config.Duration
+	}
+
+	if loadGenerator == "" {
+		loadGenerator = testClient.LoadGenerator
+	}
+
+	if loadTestBody == "" {
+		loadTestBody = testClient.Body
+	}
+}
+
+func consolidateExistingProfileConfig(profile *perfprofile.PerformanceProfile, hasSMPFile bool) (string, string, string) {
+	if testURL == "" {
+		testURL = firstString(profile.Endpoints)
+	}
+
+	// reset profile name without %20
+	// pull test configuration from the profile only if a test configuration is not provided and flag is not set
+	if !hasSMPFile {
+		profileName = profile.Name
+
+		if loadGenerator == "" {
+			loadGenerator = firstString(profile.LoadGenerators)
+		}
+
+		if concurrentRequests == "" {
+			concurrentRequests = strconv.Itoa(profile.ConcurrentRequest)
+		}
+
+		if qps == "" {
+			qps = strconv.Itoa(profile.QPS)
+		}
+
+		if testDuration == "" {
+			testDuration = profile.Duration
+		}
+
+		if testMesh == "" {
+			testMesh = profile.ServiceMesh
+		}
+
+		if loadTestBody == "" {
+			loadTestBody = profile.RequestBody
+		}
+
+	}
+	return profile.RequestHeaders, profile.RequestCookies, profile.ContentType
+}
+
+func validateTestURL(rawURL string) error {
+	if rawURL == "" {
+		return ErrNoTestURL()
+	}
+	if !govalidator.IsURL(rawURL) {
+		return ErrNotValidURL()
+	}
+	return nil
+}
+
 var linkDocPerfApply = map[string]string{
 	"link":    "![perf-apply-usage](../../../images/perf-apply.png)",
 	"caption": "Usage of mesheryctl perf apply",
@@ -129,6 +235,8 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 	RunE: func(cmd *cobra.Command, args []string) error {
 		userResponse := false
 		isExistingProfile := false
+		// The server reads these only from the run request, not from the saved profile.
+		var requestHeaders, requestCookies, contentType string
 
 		// setting up for error formatting
 		cmdUsed = cmd.Name()
@@ -143,6 +251,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			if _, err := parseSMPConfigFile(filePath); err != nil {
 				return err
 			}
+			consolidateSMPConfig(testConfig)
 		}
 
 		// Throw error if a profile name is not provided
@@ -155,19 +264,16 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			return ErrorArgumentOverflow()
 		}
 
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
-		// join all args to form profile name
-		profileName = strings.Join(args, "%20")
+		profileName = strings.Join(args, " ")
+		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
 		utils.Log.Debug("Fetching performance profile")
-		profiles, _, err := fetchPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), profileName, pageSize, pageNumber-1)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
 		if err != nil {
 			return err
 		}
+		profiles = filterExactProfiles(profiles, profileName)
 		index := 0
 		if len(profiles) == 0 {
 			// if the provided performance profile does not exist, prompt the user to create a new one
@@ -231,6 +337,9 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 		q.Add("url", testURL)
 		q.Add("qps", qps)
 		q.Add("reqBody", loadTestBody)
+		q.Add("headers", requestHeaders)
+		q.Add("cookies", requestCookies)
+		q.Add("contentType", contentType)
 
 		testDurationValue, testDurationUnit, err := splitTestDuration(testDuration)
 		if err != nil {

@@ -1,156 +1,3 @@
-// package perf
-
-// import (
-// 	"path/filepath"
-// 	"runtime"
-// 	"testing"
-
-// 	"github.com/jarcoal/httpmock"
-// 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-// )
-
-// var existingProfileID = "8f3daf25-e58e-4c59-8bf8-f474b76463ec"
-// var newProfileID = "906f8876-33b5-4a97-906e-7a409d3b8ae9"
-
-// // golden file responses
-// var (
-// 	// server returning existing profile "new"
-// 	apply1001 = "1001.golden"
-// 	// server response for no protocol added to url
-// 	apply1003 = "1003.golden"
-// 	// server response for creating new profile "test"
-// 	apply1004 = "1004.golden"
-// 	// server response for no profiles found
-// 	apply1006 = "1006.golden"
-// )
-
-// var (
-// 	// mesheryctl response for url not having protocol added
-// 	apply1002output = "1002.golden"
-// 	// mesheryctl response for invalid url
-// 	apply1004output = "1004.golden"
-// 	// mesheryctl response for no existing profile provided neither new profile-name
-// 	apply1005output = "1005.golden"
-// 	// mesheryctl response for no profiles found
-// 	apply1006output = "1006.golden"
-// )
-
-// func TestApplyCmd(t *testing.T) {
-// 	utils.SetupContextEnv(t)
-// 	utils.StartMockery(t)
-// 	testContext := utils.NewTestHelper(t)
-// 	// get current directory
-// 	_, filename, _, ok := runtime.Caller(0)
-// 	if !ok {
-// 		t.Fatal("Not able to get current working directory")
-// 	}
-// 	currDir := filepath.Dir(filename)
-// 	fixturesDir := filepath.Join(currDir, "fixtures", "apply")
-// 	testToken := filepath.Join(currDir, "fixtures", "auth.json")
-// 	profileURL := testContext.BaseURL + "/api/performance/profiles"
-// 	existingProfileRunTest := testContext.BaseURL + "/api/user/performance/profiles/" + existingProfileID + "/run"
-// 	newProfileRunTest := testContext.BaseURL + "/api/user/performance/profiles/" + newProfileID + "/run"
-// 	testdataDir := filepath.Join(currDir, "testdata", "apply")
-
-// 	// test scenrios for fetching data
-// 	tests := []tempTestStruct{
-// 		{"Run Test with Existing profile", []string{"apply", "new"},
-// 			[]utils.MockURL{
-// 				{Method: "GET", URL: profileURL, Response: apply1001, ResponseCode: 200},
-// 				{Method: "GET", URL: existingProfileRunTest, Response: apply1001, ResponseCode: 400},
-// 			},
-// 			apply1002output,
-// 			testToken, false,
-// 		},
-// 		{"Run Test with Existing profile with --url", []string{"apply", "new", "--url", "https://www.google.com"},
-// 			[]utils.MockURL{
-// 				{Method: "GET", URL: profileURL, Response: apply1001, ResponseCode: 200},
-// 				{Method: "GET", URL: existingProfileRunTest, Response: apply1001, ResponseCode: 400},
-// 			},
-// 			apply1002output,
-// 			testToken, false,
-// 		},
-// 		{"Run Test with Existing profile with --url without protocol", []string{"apply", "new", "--url", "www.google.com"},
-// 			[]utils.MockURL{
-// 				{Method: "GET", URL: profileURL, Response: apply1001, ResponseCode: 200},
-// 				{Method: "GET", URL: existingProfileRunTest, Response: apply1003, ResponseCode: 400},
-// 			},
-// 			apply1002output,
-// 			testToken, true,
-// 		},
-// 		{"Run Test with new profile with --url without protocol", []string{"apply", "test", "--url", "www.google.com"},
-// 			[]utils.MockURL{
-// 				{Method: "POST", URL: profileURL, Response: apply1004, ResponseCode: 200},
-// 				{Method: "GET", URL: newProfileRunTest, Response: apply1003, ResponseCode: 400},
-// 			},
-// 			apply1002output,
-// 			testToken, true,
-// 		},
-// 		{"Run Test without profile-name and id", []string{"apply"},
-// 			[]utils.MockURL{},
-// 			apply1005output,
-// 			testToken, true,
-// 		},
-// 		{"No profiles found with given name", []string{"apply", "new", "--yes"},
-// 			[]utils.MockURL{
-// 				{Method: "GET", URL: profileURL, Response: apply1006, ResponseCode: 200},
-// 			},
-// 			apply1006output,
-// 			testToken, true,
-// 		},
-// 		{"Run Test with new profile with Invalid URL", []string{"apply", "test", "--url", "invalid-url"},
-// 			[]utils.MockURL{},
-// 			apply1004output,
-// 			testToken, true,
-// 		},
-// 		{"Run Test with Existing profile with Invalid URL", []string{"apply", "new", "--url", "invalid-url"},
-// 			[]utils.MockURL{{Method: "GET", URL: profileURL, Response: apply1001, ResponseCode: 200}},
-// 			apply1004output,
-// 			testToken, true,
-// 		},
-// 	}
-
-// 	// Run tests
-// 	for _, tt := range tests {
-// 		t.Run(tt.Name, func(t *testing.T) {
-// 			for _, url := range tt.URLs {
-// 				apiResponse := utils.NewGoldenFile(t, url.Response, fixturesDir).Load()
-// 				httpmock.RegisterResponder(url.Method, url.URL,
-// 					httpmock.NewStringResponder(url.ResponseCode, apiResponse))
-// 			}
-
-// 			utils.TokenFlag = tt.Token
-// 			golden := utils.NewGoldenFile(t, tt.ExpectedResponse, testdataDir)
-// 			b := utils.SetupMeshkitLoggerTesting(t, false)
-
-// 			PerfCmd.SetArgs(tt.Args)
-// 			PerfCmd.SetOut(b)
-// 			err := PerfCmd.Execute()
-// 			if err != nil {
-// 				if tt.ExpectError {
-// 					if *update {
-// 						golden.Write(err.Error())
-// 					}
-// 					expectedResponse := golden.Load()
-// 					utils.Equals(t, expectedResponse, err.Error())
-// 					resetVariables()
-// 					return
-// 				}
-// 				t.Error(err)
-// 			}
-
-//				actualResponse := b.String()
-//				if *update {
-//					golden.Write(actualResponse)
-//				}
-//				expectedResponse := golden.Load()
-//				utils.Equals(t, expectedResponse, actualResponse)
-//				resetVariables()
-//			})
-//			t.Log("Apply Perf test Passed")
-//		}
-//		utils.StopMockery(t)
-//	}
 package perf
 
 import (
@@ -780,6 +627,8 @@ func resetVariables() {
 	viewSingleResult = false
 	additionalOptions = ""
 	certPath = ""
+	pageSize = 25
+	pageNumber = 1
 }
 
 func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
@@ -1191,5 +1040,78 @@ func TestCreatePerformanceProfile_Success(t *testing.T) {
 				t.Errorf("expected profile name 'test-success-profile', got %q", name)
 			}
 		})
+	}
+}
+
+// TestApplyCreatesProfileWhenOnlyNonExactMatchReturned verifies that perf apply
+// does not hijack an unrelated or substring-matched profile returned by the server
+// (for example on Local provider where search is ignored) and instead creates the requested profile.
+func TestApplyCreatesProfileWhenOnlyNonExactMatchReturned(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	origToken := utils.TokenFlag
+	utils.TokenFlag = filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
+	defer func() { utils.TokenFlag = origToken }()
+
+	const (
+		otherProfileID = "2ecc56ec-eb8e-434a-bec9-5fb876116309"
+		newCreatedID   = "906f8876-33b5-4a97-906e-7a409d3b8ae9"
+	)
+
+	existingList := `{"page":0,"pageSize":25,"totalCount":1,"profiles":[{"id":"` + otherProfileID + `","name":"flexurl-test1"}]}`
+	createdBody := `{"id":"` + newCreatedID + `","name":"flexurl-test2"}`
+
+	createdRequestedName := ""
+	ranNewProfile := false
+
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/performance/profiles",
+		httpmock.NewStringResponder(http.StatusOK, existingList))
+	httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/performance/profiles",
+		func(req *http.Request) (*http.Response, error) {
+			var payload map[string]interface{}
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+				return nil, err
+			}
+			if name, ok := payload["name"].(string); ok {
+				createdRequestedName = name
+			}
+			return httpmock.NewStringResponse(http.StatusOK, createdBody), nil
+		})
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+otherProfileID+"/run",
+		func(req *http.Request) (*http.Response, error) {
+			t.Fatalf("unexpected run against non-exact profile %s", otherProfileID)
+			return nil, nil
+		})
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+newCreatedID+"/run",
+		func(req *http.Request) (*http.Response, error) {
+			ranNewProfile = true
+			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		})
+
+	resetVariables()
+	defer resetVariables()
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	defer func() { utils.SilentFlag = origSilent }()
+
+	testURL = "https://flexurl.app"
+	qps = "10"
+	concurrentRequests = "2"
+	testDuration = "30s"
+
+	if err := applyCmd.RunE(applyCmd, []string{"flexurl-test2"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if createdRequestedName != "flexurl-test2" {
+		t.Errorf("expected created profile name 'flexurl-test2', got %q", createdRequestedName)
+	}
+	if !ranNewProfile {
+		t.Error("expected load test to run against the newly created profile ID")
 	}
 }
