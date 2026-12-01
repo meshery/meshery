@@ -325,7 +325,7 @@ Interwoven into Meshery’s web-based user interface are a variety of extension 
 |---|---|---|
 |navigator |Menu Items   |Lists menu items in the Meshery UI’s navigator/sidebar. Full-page extensions receive a dedicated endpoint in the Meshery UI, while other menu items can link to an existing page or an external URL via `href`.   |
 |userPrefs   |Single Component   |A remote React component placed in a pre-existing page without a dedicated endpoint. Currently, this extension can only be loaded in the “User Preference” section under Meshery Settings.   |
-|account   |Full Page   |Remote ReactJS (or other) full-page components routed by the path declared in each item’s provider-defined `href.uri`.   |
+|account   |Full Page   |Remote ReactJS (or other) full-page components routed by each item’s provider-defined `href.uri`; Meshery prefixes internal `href.uri` paths with `/extension` (for example, `/account/overview` resolves to `/extension/account/overview`).   |
 |collaborator |Single Component|A remote React component placed in a pre-existing page without a dedicated endpoint. Currently loaded in the Header component of the Meshery UI to display active Meshery users under the same Remote Provider.|
 |/extension/\<your name here>|Full Page|The Provider package is unzipped into Meshery server filesystem under `~/.meshery/provider/<provider-name>/<package-version>`.|
 
