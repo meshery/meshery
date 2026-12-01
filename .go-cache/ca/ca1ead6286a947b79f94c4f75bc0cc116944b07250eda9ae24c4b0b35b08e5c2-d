@@ -1,5 +1,0 @@
-./credentials.go
-./default_store.go
-./default_store_darwin.go
-./file_store.go
-./native_store.go
