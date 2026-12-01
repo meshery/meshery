@@ -111,7 +111,7 @@ export const FormatId = ({ id }) => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     operationRef.current += 1;
     if (timerRef.current) {
       clearTimeout(timerRef.current);

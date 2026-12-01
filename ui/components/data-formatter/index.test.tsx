@@ -117,12 +117,14 @@ describe('FormatId', () => {
     expect(screen.getByText(/abcdefghij/)).toBeInTheDocument();
   });
 
-  it('writes id to clipboard when the copy button is clicked', () => {
+  it('writes id to clipboard when the copy button is clicked', async () => {
     render(<FormatId id="abc-xyz" />);
 
     const button = screen.getByTestId('icon-button');
     // fireEvent avoids userEvent which may re-pierce navigator
-    fireEvent.click(button);
+    await act(async () => {
+      fireEvent.click(button);
+    });
 
     expect(writeTextSpy).toHaveBeenCalledWith('abc-xyz');
   });
