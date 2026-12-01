@@ -442,7 +442,7 @@ describe('globalEnvironmentContext slice', () => {
       expect(selectAllSelectedConnections(stateWithNullEnvs)).toEqual([]);
     });
 
-    it('selectAllSelectedConnections handles environments without selectedConnections array', () => {
+    it('selectAllSelectedConnections handles environments with missing, null, or non-array selectedConnections', () => {
       const state = {
         globalEnvironmentContext: {
           selectedEnvs: {
@@ -452,11 +452,21 @@ describe('globalEnvironmentContext slice', () => {
               name: 'Env Bad Conns',
               selectedConnections: 'not-array' as any,
             },
+            'env-null': {
+              id: 'env-null',
+              name: 'Env Null Conns',
+              selectedConnections: null as any,
+            },
+            'env-valid': {
+              id: 'env-valid',
+              name: 'Env Valid Conns',
+              selectedConnections: [k8sConn],
+            },
           },
         },
       } as any;
       expect(() => selectAllSelectedConnections(state)).not.toThrow();
-      expect(selectAllSelectedConnections(state)).toEqual([]);
+      expect(selectAllSelectedConnections(state)).toEqual([k8sConn]);
     });
 
     it('toggleConnection thunk safely no-ops on nullish env or connection', () => {
