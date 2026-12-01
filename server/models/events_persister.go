@@ -281,9 +281,9 @@ func PersistAndPublishSystemEvent(persister SystemEventPersister, broadcaster *B
 // backed by SQLite. The local provider's persister and the system event sink
 // are separate EventsPersister values over one SQLite database, and SQLite
 // fails one of two transactions that both read and then write ("database is
-// locked") instead of waiting. Other dialectors (e.g. PostgreSQL) handle
-// concurrent row/index conflicts in the database, and the partial unique index
-// still guards the invariant against any writer.
+// locked") instead of waiting. PostgreSQL handles concurrent row/index
+// conflicts in the database, and the partial unique index still guards the
+// invariant against any writer.
 var correlatedEventsMu sync.Mutex
 
 // persistCorrelatedEvent applies the createEvent correlation steps to an event
