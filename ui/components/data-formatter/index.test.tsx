@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
@@ -163,6 +163,64 @@ describe('FormatId', () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy'),
     );
+  });
+
+  it('ignores an older clipboard promise after a newer click', async () => {
+    let resolveFirst!: () => void;
+    const firstWrite = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    writeTextSpy
+      .mockImplementationOnce(() => firstWrite)
+      .mockRejectedValueOnce(new Error('denied'));
+    render(<FormatId id="abc-xyz" />);
+    const button = screen.getByTestId('icon-button');
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy'),
+    );
+    await act(async () => {
+      resolveFirst();
+    });
+    expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
+  });
+
+  it('ignores an older clipboard promise after an empty id supersedes it', async () => {
+    let resolveFirst!: () => void;
+    writeTextSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    const { rerender } = render(<FormatId id="abc-xyz" />);
+
+    fireEvent.click(screen.getByTestId('icon-button'));
+    rerender(<FormatId id="" />);
+    fireEvent.click(screen.getByTestId('icon-button'));
+
+    await act(async () => {
+      resolveFirst();
+    });
+    expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
+  });
+
+  it('does not write when the id is empty or clipboard is unavailable', () => {
+    const { rerender } = render(<FormatId id="" />);
+    fireEvent.click(screen.getByTestId('icon-button'));
+    expect(writeTextSpy).not.toHaveBeenCalled();
+
+    rerender(<FormatId id="abc-xyz" />);
+    Object.defineProperty(window.navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    fireEvent.click(screen.getByTestId('icon-button'));
+    expect(writeTextSpy).not.toHaveBeenCalled();
   });
 });
 

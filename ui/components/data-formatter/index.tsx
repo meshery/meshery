@@ -103,6 +103,7 @@ export const FormatId = ({ id }) => {
   // truncates the id to 15 characters and adds an ellipsis and adds a clipboard copy button
   const timerRef = React.useRef(null);
   const unmountedRef = React.useRef(false);
+  const operationRef = React.useRef(0);
   React.useEffect(() => {
     unmountedRef.current = false;
     return () => {
@@ -116,11 +117,19 @@ export const FormatId = ({ id }) => {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    if (!id || !navigator.clipboard) return;
-    navigator.clipboard
-      .writeText(id)
+    setCopied(false);
+    const operation = ++operationRef.current;
+    const writeText = navigator.clipboard?.writeText;
+    if (!id || typeof writeText !== 'function') return;
+    let writePromise: Promise<void>;
+    try {
+      writePromise = Promise.resolve(writeText.call(navigator.clipboard, id));
+    } catch {
+      writePromise = Promise.reject();
+    }
+    writePromise
       .then(() => {
-        if (unmountedRef.current) return;
+        if (unmountedRef.current || operationRef.current !== operation) return;
         if (timerRef.current) clearTimeout(timerRef.current);
         setCopied(true);
         timerRef.current = setTimeout(() => {
@@ -129,7 +138,7 @@ export const FormatId = ({ id }) => {
         }, 2000);
       })
       .catch(() => {
-        if (unmountedRef.current) return;
+        if (unmountedRef.current || operationRef.current !== operation) return;
         if (timerRef.current) {
           clearTimeout(timerRef.current);
           timerRef.current = null;
