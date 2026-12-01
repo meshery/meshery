@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CustomTooltip, NoSsr } from '@sistent/sistent';
 import {
   alpha,
@@ -15,6 +15,7 @@ import {
 } from '@sistent/sistent';
 import Filter from './filter';
 import BellIcon from '../../../assets/icons/BellIcon';
+import { resolveNotificationIcon } from './notificationIcons';
 import { iconMedium } from '../../../css/icons.styles';
 import {
   NOTIFICATION_CENTER_TOGGLE_CLASS,
@@ -24,6 +25,8 @@ import {
   getStatusStyle,
 } from './constants';
 import Notification from './notification';
+import { fetchAfterPendingRead, useDeleteAllNotifications } from './deleteAllNotifications';
+import ConfirmModal from '../../shared/Modal/ConfirmModal';
 import {
   Container,
   DarkBackdrop,
@@ -41,9 +44,11 @@ import {
   closeNotificationCenter,
   loadEvents,
   loadNextPage,
+  retryCurrentPage,
   selectAreAllEventsChecked,
   selectCheckedEvents,
   selectEvents,
+  selectLoadError,
   selectSeverity,
   toggleNotificationCenter,
   updateCheckAllEvents,
@@ -61,7 +66,7 @@ import UnreadIcon from '../../../assets/icons/UnreadIcon';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { useActorRef } from '@xstate/react';
 import { operationsCenterActor } from 'machines/operationsCenter';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { DeleteIcon, ErrorBoundary } from '@sistent/sistent';
 import CustomErrorFallback from '../../shared/ErrorBoundary/ErrorBoundary';
 
@@ -216,7 +221,7 @@ const Header = ({ handleFilter, handleClose }) => {
     });
   };
 
-  const Icon = uiConfig.icon || BellIcon;
+  const Icon = resolveNotificationIcon(uiConfig.icon);
   return (
     <NotificationContainer>
       <Title>
@@ -256,7 +261,27 @@ const Loading = () => {
   );
 };
 
-const BulkActions = () => {
+const RetryAlert = ({ message, onRetry, disabled = false }) => (
+  <Box
+    role="alert"
+    sx={{
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: '0.5rem',
+      padding: '1rem',
+    }}
+  >
+    <Typography variant="body2">{message}</Typography>
+    {onRetry && (
+      <Button variant="outlined" size="small" disabled={disabled} onClick={onRetry}>
+        Retry
+      </Button>
+    )}
+  </Box>
+);
+
+const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll, error } }) => {
   const checkedEvents = useSelector(selectCheckedEvents);
   const noEventsPresent = useSelector((state) => selectEvents(state).length === 0);
   const [deleteEvents, { isLoading: isDeleting }] = useDeleteEventsMutation();
@@ -265,7 +290,16 @@ const BulkActions = () => {
   // stores which update is currently going on , usefull to know which action is going
   // if multiple updates can be triggered from same mutator , only single bulk action is allowed at a time
   const [curentOngoingUpdate, setCurrentOngoingUpdate] = useState(null);
-  const isActionInProgress = isDeleting || isUpdatingStatus;
+  const isActionInProgress = isDeleting || isUpdatingStatus || isDeletingAll;
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+  const requestDeleteAll = () => {
+    if (!isActionInProgress) setIsConfirmOpen(true);
+  };
+  const confirmDeleteAll = () => {
+    if (isActionInProgress) return;
+    setIsConfirmOpen(false);
+    deleteAll();
+  };
 
   const dispatch = useDispatch();
   const areAllEventsChecked = useSelector(selectAreAllEventsChecked);
@@ -318,59 +352,102 @@ const BulkActions = () => {
     );
   };
 
-  if (noEventsPresent) {
-    return null;
-  }
-
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '0.15rem',
-      }}
-    >
-      <Box sx={{ display: 'flex', alignItems: 'center' }}>
-        <Checkbox checked={areAllEventsChecked} color="primary" onChange={handleCheckboxChange} />
-        <Typography variant="body2">
-          {areAllEventsChecked ? `Selected ${checkedEvents.length} notifications` : 'Select All'}
-        </Typography>
+    <>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '0.15rem',
+        }}
+      >
+        {!noEventsPresent && (
+          <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <Checkbox
+              checked={areAllEventsChecked}
+              color="primary"
+              disabled={isDeletingAll}
+              onChange={handleCheckboxChange}
+            />
+            <Typography variant="body2">
+              {areAllEventsChecked
+                ? `Selected ${checkedEvents.length} notifications`
+                : 'Select All'}
+            </Typography>
+          </Box>
+        )}
+        <Collapse in={checkedEvents.length > 0} sx={{ marginLeft: 'auto', marginRight: '1rem' }}>
+          <Box sx={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+            <BulkActionButton
+              tooltip="Delete selected notifications"
+              Icon={DeleteIcon}
+              isLoading={isDeleting}
+              onClick={handleDelete}
+            />
+            <BulkActionButton
+              tooltip="Mark selected notifications as read"
+              Icon={ReadIcon}
+              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.READ}
+              onClick={() => handleChangeStatus(STATUS.READ)}
+            />
+            <BulkActionButton
+              tooltip="Mark selected notifications as unread"
+              Icon={UnreadIcon}
+              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.UNREAD}
+              onClick={() => handleChangeStatus(STATUS.UNREAD)}
+            />
+          </Box>
+        </Collapse>
+        <Button
+          variant="text"
+          size="small"
+          color="error"
+          aria-busy={isDeletingAll}
+          disabled={isActionInProgress}
+          onClick={requestDeleteAll}
+        >
+          Clear all notifications
+          {isDeletingAll && <CircularProgress size={14} sx={{ marginLeft: '0.5rem' }} />}
+        </Button>
       </Box>
-      <Collapse in={checkedEvents.length > 0}>
-        <Box sx={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <BulkActionButton
-            tooltip="Delete selected notifications"
-            Icon={DeleteIcon}
-            isLoading={isDeleting}
-            onClick={handleDelete}
-          />
-          <BulkActionButton
-            tooltip="Mark selected notifications as read"
-            Icon={ReadIcon}
-            isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.READ}
-            onClick={() => handleChangeStatus(STATUS.READ)}
-          />
-          <BulkActionButton
-            tooltip="Mark selected notifications as unread"
-            Icon={UnreadIcon}
-            isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.UNREAD}
-            onClick={() => handleChangeStatus(STATUS.UNREAD)}
-          />
-        </Box>
-      </Collapse>
-    </Box>
+      {error && !isDeletingAll && (
+        <RetryAlert
+          message={error.message}
+          disabled={isActionInProgress}
+          onRetry={error.stage !== 'incomplete' && requestDeleteAll}
+        />
+      )}
+      <ConfirmModal
+        isOpen={isConfirmOpen}
+        onClose={() => setIsConfirmOpen(false)}
+        onConfirm={confirmDeleteAll}
+        title="Clear all notifications"
+        message="Are you sure you want to delete all notifications, including read, unread, hidden and unloaded notifications? This action cannot be undone."
+        confirmText="Delete"
+        variant="danger"
+        isConfirmDisabled={isActionInProgress}
+      />
+    </>
   );
 };
 
-const EventsView = ({ handleLoadNextPage, isFetching, hasMore }) => {
+const EventsView = ({ handleLoadNextPage, handleRetry, isFetching, hasMore, loadError }) => {
   const events = useSelector(selectEvents);
   // const page = useSelector((state) => state.events.current_view.page);
   const lastEventRef = useRef(null);
-  const intersectionObserver = useRef(
-    new IntersectionObserver(
+
+  useEffect(() => {
+    const node = lastEventRef.current;
+    if (!node) {
+      return;
+    }
+    const observer = new IntersectionObserver(
       (entries) => {
-        if (isFetching && !hasMore) {
+        // Stop auto-loading while fetching, when there is nothing more to load,
+        // or when the last page failed. In the error case the user retries
+        // explicitly, so auto-firing here would create a request loop.
+        if (isFetching || !hasMore || loadError) {
           return;
         }
         const firstEntry = entries[0];
@@ -379,20 +456,12 @@ const EventsView = ({ handleLoadNextPage, isFetching, hasMore }) => {
         }
       },
       { threshold: 1 },
-    ),
-  );
-
-  useEffect(() => {
-    const currentObserver = intersectionObserver.current;
-    if (lastEventRef.current) {
-      currentObserver.observe(lastEventRef.current);
-    }
+    );
+    observer.observe(node);
     return () => {
-      if (lastEventRef.current) {
-        currentObserver.unobserve(lastEventRef.current);
-      }
+      observer.unobserve(node);
     };
-  }, [lastEventRef.current]);
+  }, [isFetching, hasMore, loadError, handleLoadNextPage]);
 
   return (
     <>
@@ -404,10 +473,13 @@ const EventsView = ({ handleLoadNextPage, isFetching, hasMore }) => {
         );
       })}
 
-      {events.length === 0 && <EmptyState />}
+      {events.length === 0 && !loadError && <EmptyState />}
 
       <div ref={lastEventRef}></div>
       {isFetching && hasMore && <Loading />}
+      {loadError && !isFetching && (
+        <RetryAlert message="Couldn't load more notifications." onRetry={handleRetry} />
+      )}
     </>
   );
 };
@@ -420,11 +492,18 @@ const NotificationCenterDrawer = () => {
     setDrawerAnchor: setAnchorEl,
   } = useContext(NotificationCenterContext);
   const isNotificationCenterOpen = useSelector((state) => state.events.isNotificationCenterOpen);
-  const [fetchEvents, { isFetching }] = useLazyGetEventsQuery();
+  const store = useStore();
+  const [triggerFetchEvents, { isFetching }] = useLazyGetEventsQuery();
+  const fetchEvents = useMemo(
+    () => fetchAfterPendingRead(store, triggerFetchEvents),
+    [store, triggerFetchEvents],
+  );
   const hasMore = useSelector((state) => state.events.current_view.has_more);
+  const loadError = useSelector(selectLoadError);
   const initialViewToLoad = useSelector((state) => state.events.view_to_fetch_on_open);
 
   const [isLoadingFilters, setIsLoadingFilters] = useState(false); // whether we are loading filters and basically should show loading spinner as we are loading the whole page
+  const requestedFilters = useRef(initialViewToLoad?.filters || {});
 
   useEffect(() => {
     dispatch(
@@ -432,9 +511,13 @@ const NotificationCenterDrawer = () => {
     );
   }, []);
 
-  const loadMore = () => {
+  const loadMore = useCallback(() => {
     dispatch(loadNextPage(fetchEvents));
-  };
+  }, [dispatch, fetchEvents]);
+
+  const retry = useCallback(() => {
+    dispatch(retryCurrentPage(fetchEvents));
+  }, [dispatch, fetchEvents]);
 
   const handleClose = () => {
     if (!isNotificationCenterOpen) {
@@ -446,10 +529,12 @@ const NotificationCenterDrawer = () => {
   // const { showFullNotificationCenter } = props;
   const open = Boolean(anchorEl) || isNotificationCenterOpen;
   const handleFilter = async (filters) => {
+    requestedFilters.current = filters;
     setIsLoadingFilters(true);
     await dispatch(loadEvents(fetchEvents, 0, filters));
     setIsLoadingFilters(false);
   };
+  const deleteAllRun = useDeleteAllNotifications(() => handleFilter(requestedFilters.current));
   const drawerRef = useRef();
   const clickwayHandler = (e) => {
     // checks if event has occured/bubbled up from clicking inside notificationcenter or on the bell icon
@@ -486,15 +571,17 @@ const NotificationCenterDrawer = () => {
                 <Divider light />
                 <Container>
                   <Filter handleFilter={handleFilter}></Filter>
-                  <BulkActions />
+                  <BulkActions deleteAllRun={deleteAllRun} />
 
                   {isLoadingFilters ? (
                     <Loading />
                   ) : (
                     <EventsView
                       handleLoadNextPage={loadMore}
+                      handleRetry={retry}
                       isFetching={isFetching}
                       hasMore={hasMore}
+                      loadError={loadError}
                     />
                   )}
                 </Container>
