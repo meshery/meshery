@@ -137,7 +137,6 @@ func incrementSummary(host string, update func(*_models.EntitySummary)) {
 
 func HandleError(c connection.Connection, en entity.Entity, err error, isModelError bool, isRegistrantError bool) {
 	host := meshmodel.HostnameToPascalCase(c.Kind)
-	attemptsFor(host)
 
 	switch entity := en.(type) {
 	case *component.ComponentDefinition:

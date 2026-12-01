@@ -2,7 +2,10 @@ package helpers
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -53,6 +56,12 @@ func testRelationship(name string) *relationship.RelationshipDefinition {
 func TestHandleErrorCountsFirstFailureOnce(t *testing.T) {
 	resetLogHandler(t)
 
+	logFile := filepath.Join(t.TempDir(), "registry.log")
+	viper.Set("REGISTRY_LOG_FILE", logFile)
+	t.Cleanup(func() {
+		viper.Set("REGISTRY_LOG_FILE", "")
+	})
+
 	conn := connection.Connection{Kind: "kubernetes"}
 	regErr := errors.New("register failed")
 	comp := testComponent("Pod")
@@ -99,6 +108,21 @@ func TestHandleErrorCountsFirstFailureOnce(t *testing.T) {
 	if msg != want {
 		t.Fatalf("FailedMsgCompute() = %q, want %q", msg, want)
 	}
+
+	if err := WriteLogsToFiles(); err != nil {
+		t.Fatalf("WriteLogsToFiles: %v", err)
+	}
+	logContent, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	log := string(logContent)
+	if !strings.Contains(log, host+" failed to register") {
+		t.Fatalf("log missing host header, got:\n%s", log)
+	}
+	if !strings.Contains(log, componentName+" (Attempt 2): register failed") {
+		t.Fatalf("log missing component attempt count, got:\n%s", log)
+	}
 }
 
 func TestHandleErrorConcurrentRegistration(t *testing.T) {
@@ -134,6 +158,11 @@ func TestHandleErrorConcurrentRegistration(t *testing.T) {
 	}
 	wg.Wait()
 
+	if err := WriteLogsToFiles(); err != nil {
+		t.Fatalf("WriteLogsToFiles: %v", err)
+	}
+
+	componentName := "[ kubernetes v1.32.0 ]( Pod )"
 	for _, kind := range hosts {
 		host := registry.HostnameToPascalCase(kind)
 		summary := LogHandler.NonImportModel[host]
@@ -144,11 +173,36 @@ func TestHandleErrorConcurrentRegistration(t *testing.T) {
 			t.Fatalf("host %s model summary = %d, want 1", host, summary.Models)
 		}
 		attempts := LogHandler.RegisterAttempts[host]
-		if attempts.Component["[ kubernetes v1.32.0 ]( Pod )"].Attempt != workers {
-			t.Fatalf("host %s component attempts = %d, want %d", host, attempts.Component["[ kubernetes v1.32.0 ]( Pod )"].Attempt, workers)
+		if attempts.Component[componentName].Attempt != workers {
+			t.Fatalf("host %s component attempts = %d, want %d", host, attempts.Component[componentName].Attempt, workers)
 		}
 		if attempts.Model["kubernetes"].Attempt != workers {
 			t.Fatalf("host %s model attempts = %d, want %d", host, attempts.Model["kubernetes"].Attempt, workers)
+		}
+
+		msg, err := FailedMsgCompute("", host)
+		if err != nil {
+			t.Fatalf("FailedMsgCompute for %s: %v", host, err)
+		}
+		want := "Failed to import 1 models 1 components"
+		if msg != want {
+			t.Fatalf("FailedMsgCompute(%s) = %q, want %q", host, msg, want)
+		}
+	}
+
+	logContent, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	log := string(logContent)
+	for _, kind := range hosts {
+		host := registry.HostnameToPascalCase(kind)
+		if !strings.Contains(log, host+" failed to register") {
+			t.Fatalf("log missing host %s header, got:\n%s", host, log)
+		}
+		wantLine := componentName + " (Attempt " + strconv.Itoa(workers) + "): register failed"
+		if !strings.Contains(log, wantLine) {
+			t.Fatalf("log missing attempt count for %s, want %q in:\n%s", host, wantLine, log)
 		}
 	}
 }

@@ -1,0 +1,4 @@
+./defaults.go
+./defaults_darwin.go
+./defaults_unix.go
+./doc.go
