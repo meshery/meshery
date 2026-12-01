@@ -172,7 +172,7 @@ type MesheryControllersHelper struct {
 	// how this gap survived once already. Never nil once constructed.
 	reattachControllerHandlers func(K8sContext)
 
-	// runLibMeshsync runs the embedded MeshSync library with cancelCtx.
+	// runLibMeshsync runs the embedded MeshSync library; opts must carry the run context via WithContext.
 	// Defaults to libmeshsync.Run when nil; injected in tests to observe the
 	// runtime context lifecycle without starting a real Kubernetes informer.
 	runLibMeshsync func(context.Context, logger.Handler, ...libmeshsync.OptionsSetter) error
