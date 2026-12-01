@@ -127,28 +127,33 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 		name   string
 		schema string
 		want   float64
+		// qriCantLoad marks the boolean (OpenAPI 3.0) exclusiveMinimum /
+		// exclusiveMaximum form, which qri-io/jsonschema can't load at all.
+		qriCantLoad bool
 	}{
-		{"min and max", `{"type": "integer", "minimum": 5, "maximum": 9}`, 5},
-		{"multipleOf rounds up inside max", `{"type": "integer", "minimum": 3, "maximum": 12, "multipleOf": 5}`, 5},
-		{"multipleOf steps down when rounding up overshoots", `{"type": "integer", "minimum": 5, "maximum": 9, "multipleOf": 4}`, 8},
-		{"boolean exclusiveMinimum", `{"type": "integer", "minimum": 0, "exclusiveMinimum": true}`, 1},
-		{"boolean exclusiveMaximum", `{"type": "integer", "minimum": 0, "maximum": 1, "exclusiveMaximum": true}`, 0},
-		{"numeric exclusiveMaximum", `{"type": "integer", "exclusiveMaximum": 0}`, -1},
-		{"maximum below the default start", `{"type": "integer", "maximum": -3}`, -3},
-		{"numeric exclusiveMaximum of one", `{"type": "integer", "exclusiveMaximum": 1}`, 0},
-		{"boolean exclusiveMaximum of one without minimum", `{"type": "integer", "maximum": 1, "exclusiveMaximum": true}`, 0},
-		{"numeric exclusiveMaximum of one for a number", `{"type": "number", "exclusiveMaximum": 1}`, 0},
-		{"fractional range for a number", `{"type": "number", "minimum": 0.25, "maximum": 0.5}`, 0.375},
-		{"numeric exclusiveMinimum for a number", `{"type": "number", "exclusiveMinimum": 2.5}`, 3},
-		{"integer with a fractional multipleOf", `{"type": "integer", "minimum": 1, "maximum": 8, "multipleOf": 1.5}`, 3},
-		{"integer with a fractional multipleOf and no bounds", `{"type": "integer", "multipleOf": 2.5}`, 5},
+		{"min and max", `{"type": "integer", "minimum": 5, "maximum": 9}`, 5, false},
+		{"multipleOf rounds up inside max", `{"type": "integer", "minimum": 3, "maximum": 12, "multipleOf": 5}`, 5, false},
+		{"multipleOf steps down when rounding up overshoots", `{"type": "integer", "minimum": 5, "maximum": 9, "multipleOf": 4}`, 8, false},
+		{"boolean exclusiveMinimum", `{"type": "integer", "minimum": 0, "exclusiveMinimum": true}`, 1, true},
+		{"boolean exclusiveMaximum", `{"type": "integer", "minimum": 0, "maximum": 1, "exclusiveMaximum": true}`, 0, true},
+		{"numeric exclusiveMaximum", `{"type": "integer", "exclusiveMaximum": 0}`, -1, false},
+		{"maximum below the default start", `{"type": "integer", "maximum": -3}`, -3, false},
+		{"numeric exclusiveMaximum of one", `{"type": "integer", "exclusiveMaximum": 1}`, 0, false},
+		{"boolean exclusiveMaximum of one without minimum", `{"type": "integer", "maximum": 1, "exclusiveMaximum": true}`, 0, true},
+		{"numeric exclusiveMaximum of one for a number", `{"type": "number", "exclusiveMaximum": 1}`, 0, false},
+		{"fractional range for a number", `{"type": "number", "minimum": 0.25, "maximum": 0.5}`, 0.375, false},
+		{"numeric exclusiveMinimum for a number", `{"type": "number", "exclusiveMinimum": 2.5}`, 3, false},
+		{"integer with a fractional multipleOf", `{"type": "integer", "minimum": 1, "maximum": 8, "multipleOf": 1.5}`, 3, false},
+		{"integer with a fractional multipleOf and no bounds", `{"type": "integer", "multipleOf": 2.5}`, 5, false},
 		// reviewed on #24688: a rounded candidate must itself be a multiple
-		{"multipleOf just above one", `{"type": "integer", "minimum": 1, "maximum": 10000000001, "multipleOf": 1.0000000001}`, 10000000001},
-		{"fractional multipleOf with only an upper bound", `{"type": "integer", "maximum": -1.5, "multipleOf": 1.5}`, -3},
-		{"small fractional multipleOf beyond the multiples walk", `{"type": "integer", "minimum": 1, "maximum": 5, "multipleOf": 0.0015}`, 3},
-		{"large fractional multipleOf beyond the whole-number walk", `{"type": "integer", "minimum": 1, "multipleOf": 1000.5}`, 2001},
-		{"large fractional multipleOf and no bounds", `{"type": "integer", "multipleOf": 1000.5}`, 2001},
-		{"large fractional multipleOf below an upper bound", `{"type": "integer", "maximum": -1, "multipleOf": 1000.5}`, -2001},
+		{"multipleOf just above one", `{"type": "integer", "minimum": 1, "maximum": 10000000001, "multipleOf": 1.0000000001}`, 10000000001, false},
+		{"fractional multipleOf with only an upper bound", `{"type": "integer", "maximum": -1.5, "multipleOf": 1.5}`, -3, false},
+		{"small fractional multipleOf beyond the multiples walk", `{"type": "integer", "minimum": 1, "maximum": 5, "multipleOf": 0.0015}`, 3, false},
+		{"large fractional multipleOf beyond the whole-number walk", `{"type": "integer", "minimum": 1, "multipleOf": 1000.5}`, 2001, false},
+		{"large fractional multipleOf and no bounds", `{"type": "integer", "multipleOf": 1000.5}`, 2001, false},
+		{"large fractional multipleOf below an upper bound", `{"type": "integer", "maximum": -1, "multipleOf": 1000.5}`, -2001, false},
+		// reviewed on #24688: a number schema searches multiples too
+		{"number multipleOf inside a fractional range", `{"type": "number", "minimum": 0.15, "maximum": 0.31, "multipleOf": 0.1}`, 0.2, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -161,11 +166,11 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(tc.schema), ks))
 			assert.NoError(t, ks.VisitJSON(got, kinOptions...))
 			qs := &qri.Schema{}
-			if err := json.Unmarshal([]byte(tc.schema), qs); err != nil {
-				// qri-io/jsonschema can't load the boolean (OpenAPI 3.0)
-				// exclusiveMinimum/exclusiveMaximum form at all.
+			if tc.qriCantLoad {
+				require.Error(t, json.Unmarshal([]byte(tc.schema), qs), "qri-io/jsonschema now loads this fixture; check it against qri too")
 				return
 			}
+			require.NoError(t, json.Unmarshal([]byte(tc.schema), qs))
 			b, _ := json.Marshal(got)
 			errs, err := qs.ValidateBytes(context.Background(), b)
 			require.NoError(t, err)
@@ -286,4 +291,90 @@ func TestWalkComponentsCountsUnparseableFiles(t *testing.T) {
 	assert.Equal(t, 1, ws.EmptySchema)
 	assert.Equal(t, 2, ws.Unparseable)
 	assert.ElementsMatch(t, []string{"m/v1/v1.0.0/components/Broken.json", "m/v1/v1.0.0/components/WrongShape.json"}, ws.UnparseableFiles)
+}
+
+// requireBothAccept checks that kin-openapi and qri-io/jsonschema both accept
+// v for schema.
+func requireBothAccept(t *testing.T, schema string, v interface{}) {
+	t.Helper()
+	ks := &openapi3.Schema{}
+	require.NoError(t, json.Unmarshal([]byte(schema), ks))
+	assert.NoError(t, ks.VisitJSON(v, kinOptions...), "kin-openapi rejects %#v", v)
+	qs := &qri.Schema{}
+	require.NoError(t, json.Unmarshal([]byte(schema), qs))
+	b, _ := json.Marshal(v)
+	errs, err := qs.ValidateBytes(context.Background(), b)
+	require.NoError(t, err)
+	assert.Empty(t, errs, "qri-io/jsonschema rejects %#v", v)
+}
+
+// Reviewed on #24688: a type list is used for generation and mutations.
+func TestGenHandlesTypeLists(t *testing.T) {
+	schema := `{"type": ["integer", "null"], "minimum": 0}`
+	got := gen(decode(t, schema), nil, 0, &genCtx{})
+	assert.Equal(t, 0.0, got)
+	requireBothAccept(t, schema, got)
+
+	ms := mutationsFor(target{path: []interface{}{"a"}, schema: decode(t, schema)})
+	kinds := map[string]mutation{}
+	for _, m := range ms {
+		kinds[m.kind] = m
+	}
+	assert.Contains(t, kinds, "wrong type (integer)")
+	assert.True(t, kinds["null on nullable (valid)"].expectValid, "null is in the type list, so null is valid")
+	assert.NotContains(t, kinds, "null on non-nullable")
+
+	// A wrong-type value the list allows is not a mutation.
+	ms = mutationsFor(target{path: []interface{}{"a"}, schema: decode(t, `{"type": ["integer", "string"]}`)})
+	for _, m := range ms {
+		assert.NotEqual(t, "wrong type (integer)", m.kind)
+	}
+}
+
+// Reviewed on #24688: a scalar default is used only when it is valid.
+func TestGenSkipsInvalidScalarDefault(t *testing.T) {
+	schema := `{"type": "integer", "minimum": 5, "default": 0}`
+	got := gen(decode(t, schema), nil, 0, &genCtx{})
+	assert.Equal(t, 5.0, got)
+	requireBothAccept(t, schema, got)
+
+	assert.Equal(t, 7.0, gen(decode(t, `{"type": "integer", "minimum": 5, "default": 7}`), nil, 0, &genCtx{}))
+}
+
+// Reviewed on #24688: padding for minProperties never overwrites a property.
+func TestGenMinPropertiesKeepsGeneratedProperties(t *testing.T) {
+	schema := `{"type": "object", "required": ["k1"], "properties": {"k1": {"type": "boolean"}}, "minProperties": 2}`
+	got := gen(decode(t, schema), nil, 0, &genCtx{})
+	obj, ok := got.(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, true, obj["k1"])
+	assert.Len(t, obj, 2)
+	requireBothAccept(t, schema, got)
+
+	got = gen(decode(t, `{"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}, "minProperties": 2}`), nil, 0, &genCtx{})
+	assert.Contains(t, got, "k1")
+}
+
+// Reviewed on #24688: a format sample is chosen to fit maxLength instead of
+// being truncated into an invalid value.
+func TestGenFormatSampleFitsMaxLength(t *testing.T) {
+	for format, maxLen := range map[string]int{"ipv4": 7, "ipv6": 3, "hostname": 1, "uri": 3, "byte": 4} {
+		t.Run(format, func(t *testing.T) {
+			schema := fmt.Sprintf(`{"type": "string", "format": %q, "maxLength": %d}`, format, maxLen)
+			got := gen(decode(t, schema), nil, 0, &genCtx{})
+			str, ok := got.(string)
+			require.True(t, ok)
+			assert.LessOrEqual(t, len(str), maxLen)
+			requireBothAccept(t, schema, got)
+		})
+	}
+}
+
+// Every format sample is accepted by both validators.
+func TestFormatSamplesAreValid(t *testing.T) {
+	for format, sample := range formatSamples {
+		t.Run(format, func(t *testing.T) {
+			requireBothAccept(t, fmt.Sprintf(`{"type": "string", "format": %q}`, format), sample)
+		})
+	}
 }

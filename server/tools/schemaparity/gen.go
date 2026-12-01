@@ -6,6 +6,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 // genCtx holds the options for generating one instance.
@@ -94,6 +96,16 @@ func schemaType(s map[string]interface{}) string {
 	if t, ok := s["type"].(string); ok {
 		return t
 	}
+	// A type list (JSON Schema, or OpenAPI 3.1) such as ["integer", "null"]:
+	// generate for its first non-null type.
+	if ts := typeList(s); len(ts) > 0 {
+		for _, t := range ts {
+			if t != "null" {
+				return t
+			}
+		}
+		return "null"
+	}
 	if _, ok := s["properties"]; ok {
 		return "object"
 	}
@@ -103,12 +115,100 @@ func schemaType(s map[string]interface{}) string {
 	return ""
 }
 
+// typeList returns the entries of a "type" given as a list, or nil.
+func typeList(s map[string]interface{}) []string {
+	l, ok := s["type"].([]interface{})
+	if !ok {
+		return nil
+	}
+	var ts []string
+	for _, x := range l {
+		if t, ok := x.(string); ok {
+			ts = append(ts, t)
+		}
+	}
+	return ts
+}
+
+// typeAllows reports whether a "type" list permits v.
+func typeAllows(ts []string, v interface{}) bool {
+	for _, t := range ts {
+		switch x := v.(type) {
+		case nil:
+			if t == "null" {
+				return true
+			}
+		case bool:
+			if t == "boolean" {
+				return true
+			}
+		case string:
+			if t == "string" {
+				return true
+			}
+		case float64:
+			if t == "number" || (t == "integer" && x == math.Trunc(x)) {
+				return true
+			}
+		case map[string]interface{}:
+			if t == "object" {
+				return true
+			}
+		case []interface{}:
+			if t == "array" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var formatSamples = map[string]string{
-	"date-time": "2024-01-02T03:04:05Z", "date": "2024-01-02", "time": "03:04:05",
+	"date-time": "2024-01-02T03:04:05Z", "date": "2024-01-02", "time": "03:04:05Z",
 	"byte": "aGVsbG8=", "uuid": "123e4567-e89b-12d3-a456-426614174000",
 	"ipv4": "10.0.0.1", "ipv6": "fd00::1", "hostname": "example.com", "idn-hostname": "example.com",
 	"uri": "https://example.com", "url": "https://example.com", "email": "a@example.com",
 	"duration": "1s", "cidr": "10.0.0.0/8", "int-or-string": "1", "quantity": "1",
+}
+
+// shortFormatSamples are shorter valid values, used when the usual sample
+// doesn't fit a maxLength.
+var shortFormatSamples = map[string][]string{
+	"ipv4": {"1.1.1.1"}, "ipv6": {"::1"}, "hostname": {"a"}, "idn-hostname": {"a"},
+	"uri": {"a:b"}, "url": {"a:b"}, "byte": {"aGk="},
+}
+
+// formatSample returns a valid sample for format f that is at most maxLen
+// long (maxLen < 0: no limit), or the usual sample if none fits.
+func formatSample(f string, maxLen float64) (string, bool) {
+	sample, ok := formatSamples[f]
+	if !ok {
+		return "", false
+	}
+	if maxLen < 0 || float64(len(sample)) <= maxLen {
+		return sample, true
+	}
+	for _, alt := range shortFormatSamples[f] {
+		if float64(len(alt)) <= maxLen {
+			return alt, true
+		}
+	}
+	return sample, true
+}
+
+// defaultFits reports whether the scalar default d satisfies s. A schema
+// kin-openapi can't check on its own (it fails to load, or has a $ref left
+// unresolved) keeps the earlier behavior and uses the default.
+func defaultFits(s map[string]interface{}, d interface{}) bool {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return true
+	}
+	ks := &openapi3.Schema{}
+	if err := json.Unmarshal(b, ks); err != nil || len(unresolvedRefs(ks)) > 0 {
+		return true
+	}
+	return ks.VisitJSON(d, kinOptions...) == nil
 }
 
 // gen builds a value that should satisfy s.
@@ -128,7 +228,9 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 	// Kubernetes puts "default": {} on many struct fields; an empty object
 	// default doesn't satisfy the struct's required fields, so only scalar
 	// defaults are used.
-	if d, ok := s["default"]; ok && d != nil && !isContainer(d) {
+	// A scalar default is used only if it satisfies the schema; otherwise
+	// the value is generated as usual.
+	if d, ok := s["default"]; ok && d != nil && !isContainer(d) && defaultFits(s, d) {
 		if b, err := json.Marshal(d); err == nil {
 			var cp interface{}
 			_ = json.Unmarshal(b, &cp)
@@ -177,9 +279,14 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 				obj[n] = "x"
 			}
 		}
-		if mp, ok := num(s["minProperties"]); ok {
-			for i := len(obj); float64(i) < mp; i++ {
-				obj[fmt.Sprintf("k%d", i)] = "x"
+		if mp, ok := num(s["minProperties"]); ok && mp <= maxGeneratedLength {
+			// Add fresh keys until there are enough; never overwrite a
+			// property generated above.
+			for i := len(obj); float64(len(obj)) < mp; i++ {
+				k := fmt.Sprintf("k%d", i)
+				if _, taken := obj[k]; !taken {
+					obj[k] = "x"
+				}
 			}
 		}
 		return obj
@@ -211,7 +318,11 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 	case "string":
 		str := "x"
 		if f, ok := s["format"].(string); ok {
-			if sample, ok := formatSamples[f]; ok {
+			maxLen := -1.0
+			if ml, ok := num(s["maxLength"]); ok {
+				maxLen = ml
+			}
+			if sample, ok := formatSample(f, maxLen); ok {
 				str = sample
 			}
 		}
@@ -254,7 +365,8 @@ func mutationsFor(t target) []mutation {
 		"boolean": "not-a-bool", "object": "not-an-object", "array": "not-an-array",
 		"int-or-string": map[string]interface{}{"x": 1.0},
 	}
-	if w, ok := wrong[typ]; ok {
+	types := typeList(s)
+	if w, ok := wrong[typ]; ok && !typeAllows(types, w) {
 		ms = append(ms, mutation{kind: "wrong type (" + typ + ")", path: t.path, value: w})
 	}
 	if typ == "integer" {
@@ -299,7 +411,7 @@ func mutationsFor(t target) []mutation {
 	if t.required {
 		ms = append(ms, mutation{kind: "missing required", path: t.path, remove: true})
 	}
-	if n, ok := s["nullable"].(bool); ok && n {
+	if n, ok := s["nullable"].(bool); (ok && n) || typeAllows(types, nil) {
 		ms = append(ms, mutation{kind: "null on nullable (valid)", path: t.path, value: nil, expectValid: true})
 	} else if typ != "" && typ != "int-or-string" {
 		ms = append(ms, mutation{kind: "null on non-nullable", path: t.path, value: nil})
@@ -470,6 +582,23 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 			}
 			if inRange(down) && isMultiple(down, m) && whole(down) {
 				return down
+			}
+		}
+		if !integer {
+			// For a number, try the multiples k*m nearest the bounds:
+			// with minimum 0.15, maximum 0.31 and multipleOf 0.1 that is
+			// 2*0.1 = 0.2.
+			if hasLo {
+				k := math.Ceil(lo / m)
+				if n, ok := findMultiple(k*m, 1, m, func(i float64) float64 { return (k + i) * m }, inRange); ok {
+					return n
+				}
+			}
+			if hasHi {
+				k := math.Floor(hi / m)
+				if n, ok := findMultiple(k*m, -1, m, func(i float64) float64 { return (k - i) * m }, inRange); ok {
+					return n
+				}
 			}
 		}
 		if integer {
