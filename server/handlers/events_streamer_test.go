@@ -1110,3 +1110,163 @@ func TestEventStreamHandler_WriteErrorStopsCoreProducer(t *testing.T) {
 		t.Fatalf("read completed event stream response: %v", err)
 	}
 }
+
+// TestWriteEventStream_SkipsQueuedEventsAfterCancellation verifies that once
+// the stream context is cancelled, writeEventStream does not drain buffered
+// respChan frames into w even when both respChan and ctx.Done() are ready.
+func TestWriteEventStream_SkipsQueuedEventsAfterCancellation(t *testing.T) {
+	log := newTestLogger(t)
+
+	for i := 0; i < 32; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		respChan := make(chan []byte, 4)
+		for j := 0; j < 4; j++ {
+			respChan <- []byte(`{"status":"queued"}`)
+		}
+
+		flusher := &testFlusher{}
+		body := &safeBuffer{}
+		w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
+
+		if body.String() != "" {
+			t.Fatalf("trial %d: wrote %q after context cancellation", i, body.String())
+		}
+		if flusher.flushes.Load() != 0 {
+			t.Fatalf("trial %d: flushed %d times after context cancellation", i, flusher.flushes.Load())
+		}
+	}
+}
+
+type lifecycleGuardWriter struct {
+	header          http.Header
+	flushCount      atomic.Int32
+	inEventFlush    chan struct{}
+	releaseFlush    chan struct{}
+	handlerReturned atomic.Bool
+	usedAfterReturn atomic.Bool
+}
+
+func (w *lifecycleGuardWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *lifecycleGuardWriter) Write(p []byte) (int, error) {
+	if w.handlerReturned.Load() {
+		w.usedAfterReturn.Store(true)
+	}
+	return len(p), nil
+}
+
+func (w *lifecycleGuardWriter) WriteHeader(int) {}
+
+func (w *lifecycleGuardWriter) Flush() {
+	if w.handlerReturned.Load() {
+		w.usedAfterReturn.Store(true)
+	}
+	// Flush #1 is the header flush inside EventStreamHandler; Flush #2 is the
+	// first event frame inside writeEventStream.
+	if w.flushCount.Add(1) == 2 {
+		close(w.inEventFlush)
+		<-w.releaseFlush
+		if w.handlerReturned.Load() {
+			w.usedAfterReturn.Store(true)
+		}
+	}
+}
+
+// TestEventStreamHandler_WaitsForWriteGoroutineOnTeardown verifies that
+// EventStreamHandler does not return while writeEventStream is mid-write/flush
+// or processing queued events, preventing use-after-return on net/http's
+// ResponseWriter.
+func TestEventStreamHandler_WaitsForWriteGoroutineOnTeardown(t *testing.T) {
+	eb := _events.NewEventStreamer()
+	h := &Handler{log: newTestLogger(t), EventsBuffer: eb}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil).WithContext(ctx)
+	w := &lifecycleGuardWriter{
+		header:       make(http.Header),
+		inEventFlush: make(chan struct{}),
+		releaseFlush: make(chan struct{}),
+	}
+
+	handlerDone := make(chan struct{})
+	go func() {
+		defer close(handlerDone)
+		h.EventStreamHandler(w, req, &models.Preference{}, nil, nil)
+		w.handlerReturned.Store(true)
+	}()
+
+	stopPublishing := make(chan struct{})
+	pubDone := make(chan struct{})
+	go func() {
+		defer close(pubDone)
+		ticker := time.NewTicker(2 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			eb.Publish(&meshes.EventsResponse{Summary: "burst"})
+			select {
+			case <-stopPublishing:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
+	waitForSignal(t, w.inEventFlush, "writeEventStream entering Flush")
+
+	// Cancel the request context while writeEventStream is inside Flush() and
+	// additional events are being queued. EventStreamHandler must not return
+	// until writeEventStream exits.
+	cancel()
+
+	select {
+	case <-handlerDone:
+		close(w.releaseFlush)
+		close(stopPublishing)
+		<-pubDone
+		t.Fatal("EventStreamHandler returned while writeEventStream was still flushing")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(w.releaseFlush)
+	close(stopPublishing)
+	<-pubDone
+
+	waitForSignal(t, handlerDone, "EventStreamHandler teardown")
+
+	if w.usedAfterReturn.Load() {
+		t.Fatal("ResponseWriter/Flusher was accessed after EventStreamHandler returned")
+	}
+}
+
+// TestEventStreamHandler_HTTPDisconnectWithQueuedEvents exercises live net/http
+// response recycling while disconnecting clients mid-burst on EventStreamHandler.
+func TestEventStreamHandler_HTTPDisconnectWithQueuedEvents(t *testing.T) {
+	eb := _events.NewEventStreamer()
+	h := &Handler{log: newTestLogger(t), EventsBuffer: eb}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.EventStreamHandler(w, r, &models.Preference{}, nil, nil)
+	}))
+	defer ts.Close()
+
+	for i := 0; i < 15; i++ {
+		resp, err := ts.Client().Get(ts.URL)
+		if err != nil {
+			t.Fatalf("iteration %d: GET failed: %v", i, err)
+		}
+
+		// Queue a burst of events while closing the client socket.
+		for j := 0; j < 20; j++ {
+			eb.Publish(&meshes.EventsResponse{Summary: fmt.Sprintf("evt-%d-%d", i, j)})
+		}
+		_ = resp.Body.Close()
+	}
+}
