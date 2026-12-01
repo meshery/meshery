@@ -204,9 +204,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 
 			resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()
 			if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
-				err = handleSpreadsheetResponseError(resp, err, outputLocation)
-				utils.Log.Error(err)
-				return err
+				return handleSpreadsheetResponseError(resp, err, outputLocation)
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
