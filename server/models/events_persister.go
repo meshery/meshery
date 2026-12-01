@@ -295,6 +295,9 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 	var persisted PersistedEvent
 	err := e.DB.Transaction(func(tx *gorm.DB) error {
 		if tx.Name() == "postgres" {
+			if err := tx.Exec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").Error; err != nil {
+				return err
+			}
 			if err := tx.Exec(
 				"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
 				event.Owner.String(),
