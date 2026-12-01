@@ -14,7 +14,8 @@ const CATEGORY_TABS = [
 ] as const;
 
 function dashboardTab(page: Page, label: string) {
-  return page.getByRole('tab').filter({ has: page.getByText(label, { exact: true }) });
+  const labelText = `:text-is(${JSON.stringify(label)})`;
+  return page.getByRole('tab').and(page.locator(`${labelText}, :has(${labelText})`));
 }
 
 function hasSingleQueryValue(name: string, value: string) {
