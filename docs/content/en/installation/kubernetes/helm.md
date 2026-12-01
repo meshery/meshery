@@ -29,6 +29,16 @@ Optionally, customize the callback URL that your Remote Provider redirects to af
 
 Meshery's Helm chart supports many configuration options. See the [Meshery Helm chart](https://github.com/meshery/meshery/tree/master/install/kubernetes/helm/meshery#readme) and [Meshery Operator Helm Chart](https://github.com/meshery/meshery/tree/master/install/kubernetes/helm/meshery-operator#readme) for more information.
 
+#### Installing Meshery without Meshery Operator
+
+The Meshery chart disables the `meshery-operator` subchart by default. To make that choice explicit and prevent Meshery Server from automatically deploying the Operator into connected clusters, use:
+
+{{< code code=`helm install meshery meshery/meshery --namespace meshery --create-namespace \
+  --set meshery-operator.enabled=false \
+  --set-string 'env.DISABLE_OPERATOR="true"'` >}}
+
+With the subchart disabled, Helm installs Meshery without the Operator deployment or its Broker and MeshSync custom resource definitions (CRDs). Any CRDs already installed in the cluster remain in place.
+
 #### Configuring Kubernetes Configuration Location
 
 By default, Meshery Server looks for Kubernetes configuration in the `/home/appuser/.kube` directory inside the container. To change this location, set the `KUBECONFIG_FOLDER` environment variable:
