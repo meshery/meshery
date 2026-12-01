@@ -255,9 +255,18 @@ func init() {
 }
 
 func readPatternFromFile(filePath string) (*pattern.PatternFile, error) {
-	fileContent, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, utils.ErrFileRead(err)
+	var fileContent []byte
+	var err error
+	if utils.IsValidUrl(filePath) {
+		fileContent, err = fetchDesignFile(filePath)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		fileContent, err = os.ReadFile(filePath)
+		if err != nil {
+			return nil, utils.ErrFileRead(err)
+		}
 	}
 
 	patternFile, err := patterns.GetPatternFormat(string(fileContent))
