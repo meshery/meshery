@@ -363,7 +363,19 @@ func validateTokenObject(tokenObj map[string]string) error {
 		return ErrUnauthenticated()
 	}
 	ctx, ok := mctlCfg.Contexts[mctlCfg.CurrentContext]
-	if !ok || !IsLocalProvider(ctx.GetProvider()) {
+	if !ok {
+		return ErrUnauthenticated()
+	}
+	// Contexts created by `mesheryctl system start` carry no provider, and
+	// `system login` does not persist one, so an unset context provider defers
+	// to the explicit Local provider in the token object. Any provider that is
+	// set must still be Local.
+	//
+	// A blank token file is handled separately in emptyLocalTokenObject
+	// and still requires an explicitly Local context provider, so logout
+	// (which empties the token file) stays logged out when no Local
+	// intent is recorded anywhere.
+	if provider := ctx.GetProvider(); provider != "" && !IsLocalProvider(provider) {
 		return ErrUnauthenticated()
 	}
 	return nil
@@ -399,25 +411,16 @@ func CreateTempAuthServer(fn func(http.ResponseWriter, *http.Request)) (*http.Se
 
 // InitiateLogin initates the login process
 func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, error) {
-	// Get the providers info
-	providers, err := GetProviderInfo(mctlCfg)
+	provider, providerKey, err := SelectProvider(mctlCfg, option)
 	if err != nil {
 		return nil, err
 	}
-
-	// Let the user select a provider
-	var provider Provider
-	providerKey := ""
-	if option != "" {
-		// If option is given by user
-		provider, providerKey, err = chooseDirectProvider(providers, option)
-	} else {
-		// Trigger prompt
-		provider, err = selectProviderPrompt(providers)
-	}
-
-	if err != nil {
-		return nil, err
+	if option == "" {
+		// Login keeps its previous interactive behaviour of persisting the
+		// display name; only a provider named with --provider persists its
+		// registration key. The sign-up command, which has no legacy
+		// behaviour to preserve, persists the key on both paths.
+		providerKey = ""
 	}
 
 	var token string
@@ -490,11 +493,62 @@ func rewriteTokenProvider(data []byte, providerKey string) []byte {
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
+// SelectProvider asks the Meshery Server for its providers and returns the one
+// the user picked: the one named by option (a display name or registration key,
+// as for `--provider`) or, when option is empty, the one chosen at an
+// interactive prompt. The second return value is the registration key the
+// provider is keyed by in /api/providers, on both paths.
+func SelectProvider(mctlCfg *config.MesheryCtlConfig, option string) (Provider, string, error) {
+	return SelectProviderContext(context.Background(), mctlCfg, option)
+}
+
+// SelectProviderContext is SelectProvider with a caller-supplied context
+// bounding the provider-list request.
+func SelectProviderContext(ctx context.Context, mctlCfg *config.MesheryCtlConfig, option string) (Provider, string, error) {
+	providers, err := GetProviderInfoContext(ctx, mctlCfg)
+	if err != nil {
+		return Provider{}, "", err
+	}
+	if option != "" {
+		return chooseDirectProvider(providers, option)
+	}
+	return selectProviderPrompt(providers)
+}
+
+// MarshalTokenFile returns the token file contents for a provider and an
+// access token, in the shape the Meshery Server's /api/token answers with and
+// AddAuthDetails reads back: {"meshery-provider": ..., "token": ...}.
+func MarshalTokenFile(provider, accessToken string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]string{providerName: provider, tokenName: accessToken}); err != nil {
+		return nil, ErrMarshal(err)
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
 // GetProviderInfo queries meshery API for the provider info
 func GetProviderInfo(mctCfg *config.MesheryCtlConfig) (map[string]Provider, error) {
+	return GetProviderInfoContext(context.Background(), mctCfg)
+}
+
+// providerInfoTimeout bounds the provider-list request so an endpoint that
+// accepts a connection but never answers cannot hang the caller.
+const providerInfoTimeout = 30 * time.Second
+
+// GetProviderInfoContext is GetProviderInfo with a caller-supplied context;
+// the request also carries its own timeout.
+func GetProviderInfoContext(ctx context.Context, mctCfg *config.MesheryCtlConfig) (map[string]Provider, error) {
 	res := map[string]Provider{}
 
-	resp, err := http.Get(mctCfg.GetBaseMesheryURL() + "/api/providers")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mctCfg.GetBaseMesheryURL()+"/api/providers", nil)
+	if err != nil {
+		return nil, err
+	}
+	client := *http.DefaultClient
+	client.Timeout = providerInfoTimeout
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -557,24 +611,40 @@ func initiateRemoteProviderAuth(provider Provider) (string, error) {
 	return token, nil
 }
 
-func selectProviderPrompt(provs map[string]Provider) (Provider, error) {
-	provArray := []Provider{}
-	provNames := []string{}
-
-	for _, prov := range provs {
-		provArray = append(provArray, prov)
+// providerPromptEntries returns the prompt entries for the provider map:
+// registration keys, providers, and display names aligned by index, ordered
+// by display name and then key so the prompt order is stable. Keeping the
+// key beside the provider lets the interactive path return the registration
+// key the user actually picked, even when a display name equals another
+// registration's key.
+func providerPromptEntries(provs map[string]Provider) (keys []string, providers []Provider, names []string) {
+	for key := range provs {
+		keys = append(keys, key)
 	}
-
-	for _, prov := range provArray {
-		provNames = append(provNames, prov.ProviderName)
+	sort.Slice(keys, func(i, j int) bool {
+		if provs[keys[i]].ProviderName != provs[keys[j]].ProviderName {
+			return provs[keys[i]].ProviderName < provs[keys[j]].ProviderName
+		}
+		return keys[i] < keys[j]
+	})
+	providers = make([]Provider, len(keys))
+	names = make([]string, len(keys))
+	for i, key := range keys {
+		providers[i] = provs[key]
+		names[i] = provs[key].ProviderName
 	}
+	return keys, providers, names
+}
 
-	i, err := RunSelectPrompt("Select a Provider", provNames)
+func selectProviderPrompt(provs map[string]Provider) (Provider, string, error) {
+	keys, providers, names := providerPromptEntries(provs)
+
+	i, err := RunSelectPrompt("Select a Provider", names)
 	if err != nil {
-		return Provider{}, err
+		return Provider{}, "", err
 	}
 
-	return provArray[i], nil
+	return providers[i], keys[i], nil
 }
 
 // chooseDirectProvider returns the provider the user named with --provider,

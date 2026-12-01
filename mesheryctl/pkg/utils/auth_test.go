@@ -15,6 +15,7 @@
 package utils
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshkit/errors"
@@ -990,5 +992,219 @@ func TestReadTokenAllowsEmptyTokenFileForLocalProvider(t *testing.T) {
 	}
 	if tokenObj[providerName] != "Local" {
 		t.Fatalf("expected provider Local, got %q", tokenObj[providerName])
+	}
+}
+
+// TestEmptyTokenProviderValidation pins which token objects pass validation
+// against the active context. The "default context" cases reproduce #24740:
+// `mesheryctl system start` writes a context without a provider, and
+// `mesheryctl system login` with Local writes an empty token.
+func TestEmptyTokenProviderValidation(t *testing.T) {
+	// setDefaultContext mirrors the meshconfig written by `system start`.
+	setDefaultContext := func(provider string) func() {
+		return func() {
+			viper.Set("current-context", "local")
+			viper.Set("contexts.local.endpoint", "http://localhost:9081")
+			viper.Set("contexts.local.token", "default")
+			viper.Set("contexts.local.platform", "docker")
+			if provider != "" {
+				viper.Set("contexts.local.provider", provider)
+			}
+		}
+	}
+
+	for _, test := range []struct {
+		name         string
+		tokenFile    string
+		setup        func()
+		wantErr      bool
+		wantToken    string
+		wantProvider string
+	}{
+		{
+			name:         "issue 24740: empty Local token with default context lacking provider",
+			tokenFile:    `{"meshery-provider":"Local","token":""}`,
+			setup:        setDefaultContext(""),
+			wantProvider: "Local",
+		},
+		{
+			name:         "empty Local token with explicit Local context",
+			tokenFile:    `{"meshery-provider":"Local","token":""}`,
+			setup:        setDefaultContext("Local"),
+			wantProvider: "Local",
+		},
+		{
+			name:         "empty Local token with legacy None context",
+			tokenFile:    `{"meshery-provider":"Local","token":""}`,
+			setup:        setDefaultContext("None"),
+			wantProvider: "Local",
+		},
+		{
+			name:         "empty legacy None token with unset context provider",
+			tokenFile:    `{"meshery-provider":"None","token":""}`,
+			setup:        setDefaultContext(""),
+			wantProvider: "None",
+		},
+		{
+			name:         "non-empty token is accepted regardless of context provider",
+			tokenFile:    `{"meshery-provider":"Meshery","token":"abc123"}`,
+			setup:        setDefaultContext(""),
+			wantToken:    "abc123",
+			wantProvider: "Meshery",
+		},
+		{
+			name:      "empty token for remote auth provider with unset context provider",
+			tokenFile: `{"meshery-provider":"Meshery","token":""}`,
+			setup:     setDefaultContext(""),
+			wantErr:   true,
+		},
+		{
+			name:      "empty Local token with explicit remote context provider",
+			tokenFile: `{"meshery-provider":"Local","token":""}`,
+			setup:     setDefaultContext("Meshery"),
+			wantErr:   true,
+		},
+		{
+			name:      "empty token for unknown auth provider",
+			tokenFile: `{"meshery-provider":"Bogus","token":""}`,
+			setup:     setDefaultContext(""),
+			wantErr:   true,
+		},
+		{
+			name:      "empty token without auth provider",
+			tokenFile: `{"token":""}`,
+			setup:     setDefaultContext(""),
+			wantErr:   true,
+		},
+		{
+			name:      "empty Local token with unknown context provider",
+			tokenFile: `{"meshery-provider":"Local","token":""}`,
+			setup:     setDefaultContext("Bogus"),
+			wantErr:   true,
+		},
+		{
+			name:      "blank token file with unset context provider",
+			tokenFile: "",
+			setup:     setDefaultContext(""),
+			wantErr:   true,
+		},
+		{
+			name:      "empty Local token when current context is missing",
+			tokenFile: `{"meshery-provider":"Local","token":""}`,
+			setup: func() {
+				setDefaultContext("")()
+				viper.Set("current-context", "missing")
+			},
+			wantErr: true,
+		},
+		{
+			name:      "empty Local token without any meshconfig",
+			tokenFile: `{"meshery-provider":"Local","token":""}`,
+			setup:     func() {},
+			wantErr:   true,
+		},
+		{
+			name:      "empty Local token with malformed meshconfig",
+			tokenFile: `{"meshery-provider":"Local","token":""}`,
+			setup: func() {
+				viper.Set("current-context", "local")
+				viper.Set("contexts", "not-a-map")
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tokenPath := filepath.Join(t.TempDir(), "auth.json")
+			if err := os.WriteFile(tokenPath, []byte(test.tokenFile), 0600); err != nil {
+				t.Fatalf("failed to create token file: %v", err)
+			}
+
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			test.setup()
+
+			req, err := http.NewRequest(http.MethodGet, "http://localhost", nil)
+			if err != nil {
+				t.Fatalf("failed to create request: %v", err)
+			}
+			addErr := AddAuthDetails(req, tokenPath)
+			tokenObj, readErr := ReadToken(tokenPath)
+
+			if test.wantErr {
+				for fn, err := range map[string]error{"AddAuthDetails": addErr, "ReadToken": readErr} {
+					if err == nil {
+						t.Fatalf("%s: expected unauthenticated error", fn)
+					}
+					if got := errors.GetCode(err); got != ErrUnauthenticatedCode {
+						t.Fatalf("%s: expected error code %s, got %s (%v)", fn, ErrUnauthenticatedCode, got, err)
+					}
+				}
+				return
+			}
+
+			if addErr != nil {
+				t.Fatalf("AddAuthDetails: expected success, got: %v", addErr)
+			}
+			if readErr != nil {
+				t.Fatalf("ReadToken: expected success, got: %v", readErr)
+			}
+			for name, want := range map[string]string{tokenName: test.wantToken, providerName: test.wantProvider} {
+				cookie, err := req.Cookie(name)
+				if err != nil || cookie.Value != want {
+					t.Fatalf("expected %s cookie %q, got cookie=%v err=%v", name, want, cookie, err)
+				}
+				if tokenObj[name] != want {
+					t.Fatalf("ReadToken: expected %s %q, got %q", name, want, tokenObj[name])
+				}
+			}
+		})
+	}
+}
+
+func TestProviderPromptEntriesKeepRegistrationKeys(t *testing.T) {
+	// A display name that equals another registration's key must still map
+	// to the key of the entry the user picked.
+	provs := map[string]Provider{
+		"cloud-a": {ProviderName: "Meshery", ProviderURL: "https://cloud-a.example"},
+		"cloud-b": {ProviderName: "cloud-a", ProviderURL: "https://cloud-b.example"},
+	}
+	keys, providers, names := providerPromptEntries(provs)
+	if len(keys) != 2 || len(providers) != 2 || len(names) != 2 {
+		t.Fatalf("entries = %v %v %v", keys, providers, names)
+	}
+	for i := range keys {
+		if providers[i] != provs[keys[i]] || names[i] != provs[keys[i]].ProviderName {
+			t.Fatalf("entry %d misaligned: key %q provider %+v name %q", i, keys[i], providers[i], names[i])
+		}
+	}
+	// The entry displayed as "cloud-a" is registered under "cloud-b".
+	found := false
+	for i, name := range names {
+		if name == "cloud-a" {
+			found = true
+			if keys[i] != "cloud-b" {
+				t.Fatalf("display name cloud-a maps to key %q, want cloud-b", keys[i])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("display name cloud-a missing from prompt entries")
+	}
+}
+
+func TestGetProviderInfoContextBoundsHangingEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := GetProviderInfoContext(ctx, newTestMctCfg(server.URL)); err == nil {
+		t.Fatal("expected an error from a hanging provider endpoint")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("provider info request took %v, want it bounded by the context", elapsed)
 	}
 }
