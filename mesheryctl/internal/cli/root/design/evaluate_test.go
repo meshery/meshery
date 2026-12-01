@@ -74,6 +74,22 @@ func TestReadDesignFromFileRemoteURLs(t *testing.T) {
 		assert.NotContains(t, err.Error(), "token=")
 	})
 
+	t.Run("redacts query-string tokens from malformed redirect Location errors", func(t *testing.T) {
+		const redirectURL = "https://example.com/designs/redirect.yaml"
+		httpmock.Reset()
+		httpmock.RegisterResponder("GET", redirectURL, func(_ *http.Request) (*http.Response, error) {
+			resp := httpmock.NewStringResponse(http.StatusFound, "")
+			resp.Header.Set("Location", "/bad%zz?token=super-secret-token")
+			return resp, nil
+		})
+
+		_, err := readDesignFromFile(redirectURL)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "super-secret-token")
+		assert.NotContains(t, err.Error(), "token=")
+		assert.Contains(t, err.Error(), redirectURL)
+	})
+
 	t.Run("rejects unsupported URL scheme", func(t *testing.T) {
 		_, err := readDesignFromFile("ftp://example.com/design.yaml")
 		require.Error(t, err)

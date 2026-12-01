@@ -236,13 +236,22 @@ func fetchDesignFile(fileURL string) ([]byte, error) {
 
 func sanitizeRequestError(err error) error {
 	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
-			parsed.RawQuery = ""
-			parsed.Fragment = ""
-			parsed.User = nil
-			return &url.Error{Op: urlErr.Op, URL: parsed.String(), Err: urlErr.Err}
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	sanitizedURL := "<redacted-url>"
+	if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		parsed.User = nil
+		sanitizedURL = parsed.String()
+	}
+	cause := urlErr.Err
+	if cause != nil {
+		msg := cause.Error()
+		if strings.ContainsAny(msg, "?#@") || strings.Contains(msg, "://") || strings.Contains(strings.ToLower(msg), "location") {
+			cause = errors.New("request failed due to invalid redirect or URL")
 		}
 	}
-	return err
+	return &url.Error{Op: urlErr.Op, URL: sanitizedURL, Err: cause}
 }
