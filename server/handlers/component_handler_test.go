@@ -640,11 +640,14 @@ func TestComponentHandlers_NilReceiver(t *testing.T) {
 
 type mockComponentEventProvider struct {
 	*models.DefaultLocalProvider
-	lastEvent events.Event
+	persistCount int
+	lastEvent    *events.Event
 }
 
 func (m *mockComponentEventProvider) PersistEvent(event events.Event, token string) (models.PersistedEvent, error) {
-	m.lastEvent = event
+	m.persistCount++
+	copied := event
+	m.lastEvent = &copied
 	return models.PersistedEvent{}, nil
 }
 
@@ -672,5 +675,7 @@ func TestUpdateEntityStatus_NilSystemID(t *testing.T) {
 	assert.NotPanics(t, func() {
 		h.UpdateEntityStatus(rw, req, nil, user, mockProv)
 	})
+	require.Equal(t, 1, mockProv.persistCount, "expected PersistEvent to be called once")
+	require.NotNil(t, mockProv.lastEvent, "expected an event to be captured")
 	assert.Equal(t, uuid.Nil, mockProv.lastEvent.SystemID)
 }
