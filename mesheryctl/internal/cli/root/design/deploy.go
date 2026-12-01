@@ -40,7 +40,7 @@ import (
 )
 
 type cmdDesignDeployFlags struct {
-	File       string `json:"file" validate:"omitempty,filepath"`
+	File       string `json:"file" validate:"omitempty,file"`
 	SourceType string `json:"source-type" validate:"omitempty,design-source-type"`
 	SkipSave   bool   `json:"skip-save" validate:"boolean"`
 }

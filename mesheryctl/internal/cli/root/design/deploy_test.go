@@ -365,3 +365,35 @@ func TestDeployCmdTrailingSlashRemoteURL(t *testing.T) {
 	err := DesignCmd.Execute()
 	require.NoError(t, err)
 }
+
+func TestDeployCmdPreRunEValidation(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer func() {
+		designDeployFlags = cmdDesignDeployFlags{}
+	}()
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	httpmock.Reset()
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/types",
+		httpmock.NewStringResponder(http.StatusOK, `[{"design_type":"Kubernetes Manifest"}]`))
+
+	t.Run("accepts remote URL ending in slash", func(t *testing.T) {
+		designDeployFlags = cmdDesignDeployFlags{
+			File: "https://example.com/designs/latest/",
+		}
+		err := deployDesignCmd.PreRunE(deployDesignCmd, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("rejects missing local file path", func(t *testing.T) {
+		designDeployFlags = cmdDesignDeployFlags{
+			File: filepath.Join(t.TempDir(), "does-not-exist.yaml"),
+		}
+		err := deployDesignCmd.PreRunE(deployDesignCmd, nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "does-not-exist.yaml")
+	})
+}
