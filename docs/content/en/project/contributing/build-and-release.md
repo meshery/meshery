@@ -502,7 +502,7 @@ Users are shown their Meshery deployment’s release channel subscription settin
 
 ## Release Cadence
 
-Minor releases of the Meshery project are released frequently (on a monthly basis on average) with patch releases made on-demand in-between those times. The project does not have long term releases that are sustained with bug fixes, yet. Bug fixes and patches will be released as needed on the latest release version.
+Minor releases of the Meshery project are released frequently (on a monthly basis on average) with patch releases made on demand in between those times. The project does not have long-term releases that are sustained with bug fixes, yet. Bug fixes and patches will be released as needed on the latest release version.
 
 ### Release Support
 
