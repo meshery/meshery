@@ -115,6 +115,10 @@ func (mh *MeshsyncDataHandler) Run() error {
 		// }
 		err := mh.requestMeshsyncStore()
 		if err != nil {
+			// Run releases the listeners and subscriptions it started, whatever the
+			// caller does. addMeshsyncDataHandlersLocked also calls Stop on a failed
+			// Run; Stop is sync.Once-guarded, so that second call is a no-op.
+			mh.Stop()
 			return err
 		}
 	}
