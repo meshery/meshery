@@ -601,6 +601,10 @@ func TestRemoteProviderInitiateLogin_RefCookieCarriesOnlyThisAttemptsDestination
 // lock, an eviction racing a concurrent refresh is an unsynchronized map write,
 // which the race detector reports and the runtime can abort the server on.
 func TestRefreshTokenStoreEviction(t *testing.T) {
+	// tokenStoreTTL is read without synchronization on the refreshToken path,
+	// so mutating it here is race-free only while this test does not call
+	// t.Parallel(): parallel tests in this package resume only after every
+	// serial test, including this one and its cleanup, has finished.
 	previousTTL := tokenStoreTTL
 	tokenStoreTTL = time.Millisecond
 	t.Cleanup(func() { tokenStoreTTL = previousTTL })

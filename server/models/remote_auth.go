@@ -130,11 +130,16 @@ func (l *RemoteProvider) refreshToken(tokenString string) (string, error) {
 		return "", fmt.Errorf("failed to refresh token. response missing %q", TokenCookieName)
 	}
 	l.TokenStore[tokenString] = newTokenString
+	// Capture the value this timer is responsible for, so the eviction only
+	// removes the entry it scheduled and never one written after it.
+	scheduledToken := newTokenString
 	time.AfterFunc(tokenStoreTTL, func() {
 		l.TokenStoreMut.Lock()
 		defer l.TokenStoreMut.Unlock()
-		l.Log.Info("deleting old token string")
-		delete(l.TokenStore, tokenString)
+		if l.TokenStore[tokenString] == scheduledToken {
+			l.Log.Info("deleting old token string")
+			delete(l.TokenStore, tokenString)
+		}
 	})
 	return newTokenString, nil
 }
