@@ -64,6 +64,16 @@ func TestReadDesignFromFileRemoteURLs(t *testing.T) {
 		utils.AssertMeshkitErrorsEqual(t, err, utils.ErrResponseStatus(http.StatusNotFound))
 	})
 
+	t.Run("redacts query-string tokens when remote request fails", func(t *testing.T) {
+		const secretURL = "https://example.com/designs/sample.yaml?token=super-secret-token"
+		httpmock.Reset()
+		// No responder registered so client.Get returns a *url.Error containing the URL.
+		_, err := readDesignFromFile(secretURL)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "super-secret-token")
+		assert.NotContains(t, err.Error(), "token=")
+	})
+
 	t.Run("rejects unsupported URL scheme", func(t *testing.T) {
 		_, err := readDesignFromFile("ftp://example.com/design.yaml")
 		require.Error(t, err)
