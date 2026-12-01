@@ -14,7 +14,7 @@ Manage WebAssembly filters
 
 ## Synopsis
 
-Cloud Native Filter Management
+View, list, delete, and import WebAssembly filters
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -27,11 +27,51 @@ mesheryctl filter [flags]
 
 ## Examples
 
-Base command for WASM filters:
+Display total count of all available filters
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl filter [subcommands]
+mesheryctl filter --count
+
+</div>
+</div>
+</pre> 
+
+List filters (first 25 by default; use --page or --pagesize for more)
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl filter list
+
+</div>
+</div>
+</pre> 
+
+View a specific filter by name or ID
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl filter view [filter-name | ID]
+
+</div>
+</div>
+</pre> 
+
+Delete a filter by name or ID
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl filter delete [filter-name | ID]
+
+</div>
+</div>
+</pre> 
+
+Import a WASM filter from a local file or remote URI
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl filter import [filepath | URI]
 
 </div>
 </div>
