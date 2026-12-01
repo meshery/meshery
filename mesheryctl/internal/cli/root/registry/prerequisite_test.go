@@ -143,6 +143,17 @@ func TestVerifyRepoRoot_ModulePrefixMismatch(t *testing.T) {
 	assert.Equal(t, ErrPrerequisiteFailedCode, errors.GetCode(err))
 }
 
+func TestVerifyRepoRoot_QuotedAndCommentedModuleDirective(t *testing.T) {
+	root := setupMockMesheryRepo(t, false)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module \"github.com/meshery/meshery\" // primary module\n\ngo 1.23\n"), 0o644))
+	assert.NoError(t, verifyRepoRootDir(root))
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("// module github.com/meshery/meshery\nmodule github.com/other/repo\n"), 0o644))
+	err := verifyRepoRootDir(root)
+	require.Error(t, err)
+	assert.Equal(t, ErrPrerequisiteFailedCode, errors.GetCode(err))
+}
+
 func TestVerifyRepoRoot_MissingRemote(t *testing.T) {
 	root := setupMockMesheryRepo(t, false)
 	// Overwrite config without meshery remote
@@ -250,6 +261,16 @@ func TestVerifyRepoRoot_CaseInsensitiveGitConfigAndFormats(t *testing.T) {
 			name:        "Escaped backslash does not continue line",
 			configText:  "[core]\n  example = value\\\\\n[remote \"origin\"]\n  url = https://github.com/meshery/meshery.git\n",
 			expectMatch: true,
+		},
+		{
+			name:        "Remote URL defined on section header line",
+			configText:  "[remote \"origin\"] url = https://github.com/meshery/meshery.git\n",
+			expectMatch: true,
+		},
+		{
+			name:        "Non-remote section with URL on header line rejected",
+			configText:  "[core] url = https://github.com/meshery/meshery.git\n",
+			expectMatch: false,
 		},
 		{
 			name: "Unrelated repo with meshery prefix rejected",

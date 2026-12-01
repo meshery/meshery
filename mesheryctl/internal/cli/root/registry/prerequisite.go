@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -153,14 +154,20 @@ func isMesheryRepo(dir string) bool {
 		return false
 	}
 
-	// Compare parsed module directive exactly
+	// Compare parsed module directive exactly (supporting unquoted and quoted module paths)
 	hasExactModule := false
-	for _, line := range strings.Split(string(content), "\n") {
-		trimmed := strings.TrimSpace(line)
-		fields := strings.Fields(trimmed)
-		if len(fields) >= 2 && fields[0] == "module" && fields[1] == "github.com/meshery/meshery" {
-			hasExactModule = true
-			break
+	for _, rawLine := range strings.Split(string(content), "\n") {
+		line, _, _ := strings.Cut(rawLine, "//")
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" {
+			modPath := fields[1]
+			if unquoted, unquoteErr := strconv.Unquote(modPath); unquoteErr == nil {
+				modPath = unquoted
+			}
+			if modPath == "github.com/meshery/meshery" {
+				hasExactModule = true
+				break
+			}
 		}
 	}
 	if !hasExactModule {
@@ -350,6 +357,32 @@ func joinGitConfigLines(configText string) []string {
 	return lines
 }
 
+// findSectionHeaderEnd returns the index of the closing ']' for a Git config
+// section header starting with '[', ignoring ']' inside quoted subsection names.
+func findSectionHeaderEnd(s string) int {
+	inQuotes := false
+	escaped := false
+	for i := 1; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inQuotes {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if !inQuotes && ch == ']' {
+			return i
+		}
+	}
+	return -1
+}
+
 // containsMesheryRemoteURL checks if git config text defines a remote URL for meshery.
 // Section and key names are recognized case-insensitively per Git configuration spec,
 // while preserving subsection names and URL values.
@@ -361,16 +394,21 @@ func containsMesheryRemoteURL(configText string) bool {
 		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			sectionContent := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
-			fields := strings.Fields(sectionContent)
-			if (len(fields) >= 2 && strings.EqualFold(fields[0], "remote")) ||
-				strings.HasPrefix(strings.ToLower(sectionContent), "remote.") {
-				inRemoteSection = true
-			} else {
-				inRemoteSection = false
+		if strings.HasPrefix(trimmed, "[") {
+			if closeIdx := findSectionHeaderEnd(trimmed); closeIdx != -1 {
+				sectionContent := strings.TrimSpace(trimmed[1:closeIdx])
+				fields := strings.Fields(sectionContent)
+				if (len(fields) >= 2 && strings.EqualFold(fields[0], "remote")) ||
+					strings.HasPrefix(strings.ToLower(sectionContent), "remote.") {
+					inRemoteSection = true
+				} else {
+					inRemoteSection = false
+				}
+				trimmed = strings.TrimSpace(trimmed[closeIdx+1:])
+				if trimmed == "" {
+					continue
+				}
 			}
-			continue
 		}
 		if inRemoteSection {
 			parts := strings.SplitN(trimmed, "=", 2)
