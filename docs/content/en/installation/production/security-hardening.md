@@ -170,7 +170,8 @@ kubectl -n cert-manager rollout status deployment/cert-manager-webhook
 
 | Environment | Issuer | Notes |
 | ----------- | ------ | ----- |
-| Production | ACME (for example Let's Encrypt) or your enterprise CA | Trusted by your clients without extra configuration |
+| Production | ACME (for example Let's Encrypt) | Publicly trusted, so clients need no extra configuration |
+| Production | Your enterprise CA | Clients do not trust it automatically. Distribute the CA root certificate to the trust store of every client that connects to Meshery, or they will reject the ingress certificate |
 | Development and test | Self-signed CA, as in the example below | Clients must be configured to trust the CA |
 
 ```yaml
@@ -212,6 +213,10 @@ spec:
 **3. Request the ingress certificate.** cert-manager writes the signed
 certificate and key to the Secret named in `secretName`.
 
+The `issuerRef` below points at `meshery-ca-issuer`, the self-signed CA from
+the development and test example. In production, point `issuerRef` at the ACME
+or enterprise issuer you created in step 2 instead.
+
 ```yaml
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -229,7 +234,12 @@ spec:
     kind: ClusterIssuer
 ```
 
-**4. Reference the Secret from the ingress.**
+**4. Reference the Secret from the ingress.** If you already have a Meshery
+ingress (for example one created by the Helm chart), do not apply the manifest
+below. Add its `tls` block to your existing ingress instead, so you do not end
+up with two ingresses for the same host. The manifest is for deployments that
+have no ingress yet. Set the backend service name and port to match your
+deployment.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -263,9 +273,23 @@ kubectl -n meshery get certificate meshery-tls
 kubectl -n meshery describe certificate meshery-tls
 ```
 
-The certificate is ready when `READY` is `True`. cert-manager renews it
-automatically once it is inside the `renewBefore` window, and ingress
-controllers reload the updated Secret without a restart.
+The certificate is ready when `READY` is `True`. That confirms cert-manager
+issued it, not that the ingress is serving it. Check the certificate that
+clients actually receive, and confirm the expected issuer and expiry date:
+
+```bash
+curl -vI https://meshery.example.com 2>&1 | grep -E "issuer:|expire date:"
+# or
+openssl s_client -connect meshery.example.com:443 -servername meshery.example.com </dev/null 2>/dev/null \
+  | openssl x509 -noout -issuer -enddate
+```
+
+With the self-signed example, `curl` rejects the certificate unless it trusts
+the CA. Add `--cacert` with the CA certificate, or `-k` for this check only.
+
+cert-manager renews the certificate automatically once it is inside the
+`renewBefore` window. Most ingress controllers reload the updated Secret
+without a restart; verify that yours does, or reload it after renewal.
 
 ### Securing the Broker connection
 
