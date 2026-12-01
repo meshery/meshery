@@ -95,7 +95,9 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		// Prerequisite check: verify execution is from the root of a meshery/meshery repo fork
 		if err := verifyRepoRoot(); err != nil {
-			utils.Log.Error(err)
+			if utils.Log != nil {
+				utils.Log.Error(err)
+			}
 			return err
 		}
 
