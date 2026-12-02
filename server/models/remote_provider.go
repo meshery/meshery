@@ -90,9 +90,10 @@ type RemoteProvider struct {
 	SessionName   string
 	RefCookieName string
 
-	TokenStore    map[string]string
-	TokenStoreMut sync.Mutex
-	Keys          []map[string]string
+	TokenStore     map[string]string
+	TokenStoreMut  sync.Mutex
+	tokenRefreshes map[string]*tokenRefreshCall
+	Keys           []map[string]string
 
 	// mostRecentToken caches the last valid user token observed during the
 	// session so it can be reused at server shutdown to authenticate the
@@ -2132,7 +2133,11 @@ func (l *RemoteProvider) MarkAllEventsRead(ctx context.Context, token string, _ 
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return ErrUnreachableRemoteProvider(err)
+		wrappedErr := ErrUnreachableRemoteProvider(err)
+		if status, ok := httputil.ProviderStatusCode(err); ok {
+			return httputil.WithProviderStatus(wrappedErr, status)
+		}
+		return wrappedErr
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
