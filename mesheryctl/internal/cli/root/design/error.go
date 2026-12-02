@@ -42,7 +42,7 @@ const (
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
 	ErrConfirmClusterRemovalCode      = "mesheryctl-1278"
 	ErrNoConnectedClustersCode        = "mesheryctl-1279"
-	ErrClusterContextIDCode           = "mesheryctl-1280"
+	ErrClusterContextIDCode           = "mesheryctl-1281"
 )
 
 const (
@@ -219,10 +219,10 @@ func ErrNoConnectedClusters() error {
 		[]string{"Connect a Kubernetes cluster using mesheryctl connection create --type <aks|eks|gke|minikube> or the Meshery UI and retry"})
 }
 
-func ErrClusterContextIDNotFound(cluster string) error {
+func ErrClusterContextIDNotFound() error {
 	return errors.New(ErrClusterContextIDCode, errors.Alert,
-		[]string{fmt.Sprintf("Connected Kubernetes cluster `%s` has no context ID", cluster)},
-		[]string{fmt.Sprintf("The connection for cluster `%s` carries no Kubernetes context ID in its metadata, so removal cannot target it", cluster)},
+		[]string{"A connected Kubernetes cluster carries no context ID in its connection metadata"},
+		[]string{"Removal can target only the connected Kubernetes clusters it can name, and the connection for one of them carries no Kubernetes context ID in its metadata"},
 		[]string{"The connection was registered without the context ID Meshery Server targets", "The cluster was connected by an older Meshery version"},
-		[]string{fmt.Sprintf("Reconnect cluster `%s` using 'mesheryctl connection create' or the Meshery UI so its connection metadata carries the context ID", cluster)})
+		[]string{"Reconnect the cluster using 'mesheryctl connection create' or the Meshery UI so its connection metadata carries the context ID"})
 }

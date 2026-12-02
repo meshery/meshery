@@ -225,7 +225,7 @@ func ConfirmClusterRemoval(action string) ([]string, error) {
 			// which it records in the connection metadata.
 			id := contextIDFromConnection(conn)
 			if id == "" {
-				return nil, ErrClusterContextIDNotFound(conn.Name)
+				return nil, fmt.Errorf("cluster %q: %w", conn.Name, ErrClusterContextIDNotFound())
 			}
 			names = append(names, conn.Name)
 			ids = append(ids, id)

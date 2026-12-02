@@ -12,6 +12,7 @@ import (
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/stretchr/testify/assert"
@@ -251,7 +252,9 @@ func TestFileRemovalRequiresEveryClusterContextID(t *testing.T) {
 				[]string{command, "-f", filepath.Join("fixtures", "sampleDesign.golden"), "--yes"}, "", nil,
 				"removal.connections.missing-context-id.response.golden")
 
-			utils.AssertMeshkitErrorsEqual(t, err, ErrClusterContextIDNotFound("north"))
+			require.Error(t, err)
+			assert.Equal(t, ErrClusterContextIDCode, errors.GetCode(err))
+			assert.ErrorContains(t, err, `cluster "north"`)
 			assert.Equal(t, 1, gets)
 			assert.Zero(t, posts)
 			assert.Zero(t, deletes)
