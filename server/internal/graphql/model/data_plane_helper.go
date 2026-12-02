@@ -101,7 +101,6 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 }
 
 func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*DataPlane, error) {
-	object := []meshsyncmodel.KubernetesResource{}
 	dataPlaneList := make([]*DataPlane, 0)
 	cidMap := make(map[string]bool)
 
@@ -114,6 +113,7 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 	}
 
 	for _, selector := range selectors {
+		object := []meshsyncmodel.KubernetesResource{}
 		result := provider.GetGenericPersister().Model(&meshsyncmodel.KubernetesResource{}).
 			Preload("KubernetesResourceMeta", "namespace IN ?", controlPlaneNamespace[MeshType(selector)]).
 			Preload("Status").
@@ -127,17 +127,21 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 			return nil, ErrQuery(result.Error)
 		}
 		proxies := make([]*Container, 0)
+		hasMatchingPod := false
 		for _, obj := range object {
 			if !cidMap[obj.ClusterID] {
 				continue
 			}
 			if meshsyncmodel.IsObject(obj) {
+				hasMatchingPod = true
 				podProxies, err := extractProxyContainers(obj)
 				if err != nil {
 					return nil, err
 				}
 				proxies = append(proxies, podProxies...)
 			}
+		}
+		if hasMatchingPod {
 			dataPlaneList = append(dataPlaneList, &DataPlane{
 				Name:    strings.ToLower(selector.String()),
 				Proxies: proxies,
