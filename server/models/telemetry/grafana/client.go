@@ -348,6 +348,10 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 				"step":  {step},
 			}
 			body, err := c.queryRangeWith(ctx, q.DS, params, sources, listErr)
+			if err == nil && !telemetry.IsJSONObject(body) {
+				body = nil
+				err = fmt.Errorf("grafana: invalid JSON object response from datasource query")
+			}
 			results[i] = BatchResult{ID: q.ID, Body: body, Err: err}
 		}(i, q)
 	}

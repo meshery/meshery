@@ -209,6 +209,10 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 			}
 			defer func() { <-sem }()
 			body, err := c.QueryRange(ctx, q.Query, start, end, step)
+			if err == nil && !telemetry.IsJSONObject(body) {
+				body = nil
+				err = fmt.Errorf("prometheus: invalid JSON object response from query_range")
+			}
 			results[i] = BatchResult{ID: q.ID, Body: body, Err: err}
 		}(i, q)
 	}
