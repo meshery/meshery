@@ -2315,6 +2315,15 @@
         "short_description": "Unable to scaffold the model source",
         "probable_cause": "An invalid model name, flag value or source URL was provided\nA model-source.yaml already exists for this model\nThe target directory cannot be written",
         "suggested_remediation": "Check the model name and flag values against `mesheryctl registry init --help`\nPass --force to overwrite an existing model-source.yaml\nEnsure the target directory is writable"
+      },
+      "1278": {
+        "name": "ErrAmbiguousProfileCode",
+        "code": "1278",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Multiple performance profiles found",
+        "probable_cause": "Multiple saved performance profiles share the same name",
+        "suggested_remediation": "Re-run with --profile-id <id> using one of the matching profile IDs\nRun interactively without --yes to select a profile"
       }
     }
   }

@@ -165,6 +165,8 @@ func TestSplitTestDurationRejectsInvalidDuration(t *testing.T) {
 func resetVariables() {
 	// reset the variables after each test
 	profileName = ""
+	profileID = ""
+	profileIDFlag = ""
 	testURL = ""
 	testName = ""
 	testMesh = "none"
@@ -178,6 +180,7 @@ func resetVariables() {
 	viewSingleResult = false
 	additionalOptions = ""
 	certPath = ""
+	disableCert = false
 	pageSize = 25
 	pageNumber = 1
 }

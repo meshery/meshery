@@ -37,6 +37,16 @@ mesheryctl perf apply meshery-profile [flags]
 </div>
 </pre> 
 
+Execute a Performance test with a specific performance profile ID
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl perf apply --profile-id 906f8876-33b5-4a97-906e-7a409d3b8ae9
+
+</div>
+</div>
+</pre> 
+
 Execute a Performance test with creating a new performance profile
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -153,6 +163,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
       --mesh string                  (optional) Name of the infrastructure
       --name string                  (optional) Name of the Test
       --options string               (optional) Additional options to be passed to the load generator. Can be a json string or a filepath containing json
+      --profile-id string            (optional) ID (UUID) of an existing performance profile to run
       --qps string                   (optional) Queries per second
       --url string                   (optional) Endpoint URL to test (required with --profile)
 
