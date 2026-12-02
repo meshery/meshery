@@ -109,7 +109,7 @@ func (w *recoveryWriter) WriteHeader(code int) {
 	// returns: net/http panics on a status it rejects (outside 100-999) before
 	// committing anything, and then a 500 can still be sent.
 	w.ResponseWriter.WriteHeader(code)
-	if code >= http.StatusOK || code == http.StatusSwitchingProtocols {
+	if isFinalStatus(code) {
 		w.wroteHeader = true
 	}
 }
@@ -123,18 +123,25 @@ func (w *recoveryWriter) Write(b []byte) (int, error) {
 // has started.
 func (w *recoveryWriter) Flush() {
 	w.wroteHeader = true
+	flushIfSupported(w.ResponseWriter)
+}
+
+// FlushError implements the FlushError interface checked by http.ResponseController.
+func (w *recoveryWriter) FlushError() error {
+	w.wroteHeader = true
+	if f, ok := w.ResponseWriter.(interface{ FlushError() error }); ok {
+		return f.FlushError()
+	}
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
+		return nil
 	}
+	return http.ErrNotSupported
 }
 
 // Hijack implements http.Hijacker for WebSocket upgrades.
 func (w *recoveryWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, fmt.Errorf("the underlying ResponseWriter does not support hijacking")
-	}
-	conn, rw, err := h.Hijack()
+	conn, rw, err := hijackResponseWriter(w.ResponseWriter)
 	if err == nil {
 		w.hijacked = true
 	}
@@ -143,3 +150,82 @@ func (w *recoveryWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 // Unwrap lets http.NewResponseController reach the underlying writer.
 func (w *recoveryWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+type flushErrorWriter struct {
+	http.ResponseWriter
+	target      interface{ FlushError() error }
+	wroteHeader bool
+}
+
+func preserveFlushError(w http.ResponseWriter) http.ResponseWriter {
+	if _, ok := w.(interface{ FlushError() error }); ok {
+		return w
+	}
+	target, ok := findFlushError(w)
+	if !ok {
+		return w
+	}
+	return &flushErrorWriter{ResponseWriter: w, target: target}
+}
+
+func findFlushError(w http.ResponseWriter) (interface{ FlushError() error }, bool) {
+	for w != nil {
+		if f, ok := w.(interface{ FlushError() error }); ok {
+			return f, true
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil, false
+		}
+		w = u.Unwrap()
+	}
+	return nil, false
+}
+
+func (w *flushErrorWriter) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code)
+	if isFinalStatus(code) {
+		w.wroteHeader = true
+	}
+}
+
+func (w *flushErrorWriter) Write(b []byte) (int, error) {
+	w.wroteHeader = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *flushErrorWriter) Flush() {
+	w.wroteHeader = true
+	flushIfSupported(w.ResponseWriter)
+}
+
+func (w *flushErrorWriter) FlushError() error {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.target.FlushError()
+}
+
+func (w *flushErrorWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return hijackResponseWriter(w.ResponseWriter)
+}
+
+func (w *flushErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func isFinalStatus(code int) bool {
+	return code >= http.StatusOK || code == http.StatusSwitchingProtocols
+}
+
+func flushIfSupported(w http.ResponseWriter) {
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func hijackResponseWriter(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("the underlying ResponseWriter does not support hijacking")
+	}
+	return h.Hijack()
+}
