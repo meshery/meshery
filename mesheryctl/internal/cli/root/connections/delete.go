@@ -1,3 +1,17 @@
+// Copyright Meshery Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 package connections
 
 import (
@@ -10,18 +24,22 @@ import (
 )
 
 var deleteConnectionCmd = &cobra.Command{
-	Use:   "delete",
+	Use:   "delete [connection-id]",
 	Short: "Delete a connection",
-	Long:  `Delete a connection`,
+	Long: `Delete a connection.
+	Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/delete`,
 
 	Example: `
 // Delete a connection
-mesheryctl connection delete [connection_id]
+mesheryctl connection delete [connection-id]
 `,
 
 	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
+		if len(args) == 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, deleteUsageMsg))
+		}
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errMultiArgMsg, deleteUsageMsg))
 		}
 
 		if !utils.IsUUID(args[0]) {
@@ -32,7 +50,7 @@ mesheryctl connection delete [connection_id]
 	},
 
 	RunE: func(cmd *cobra.Command, args []string) error {
-		_, err := api.Delete(fmt.Sprintf("%s/%s", connectionApiPath, args[0]))
+		resp, err := api.Delete(fmt.Sprintf("%s/%s", connectionApiPath, args[0]))
 		if err != nil {
 			if errors.GetCode(err) == utils.ErrNotFoundCode {
 				utils.Log.Warnf("No connection with ID \"%s\" found", args[0])
@@ -41,6 +59,7 @@ mesheryctl connection delete [connection_id]
 
 			return err
 		}
+		defer utils.SafeClose(resp.Body)
 
 		utils.Log.Infof("Connection with ID: %q is deleted", args[0])
 		return nil

@@ -10,7 +10,8 @@ import (
 )
 
 // MeshmodelsAPIResponse is the Meshery-local response envelope for
-// `GET /api/meshmodels/models`. Canonical wire form is camelCase per the
+// `GET /api/registry/models` (and its deprecated `/api/meshmodels/models`
+// alias). Canonical wire form is camelCase per the
 // identifier-naming migration; legacy snake_case keys (`page_size`,
 // `total_count`) are emitted alongside for the deprecation window so
 // external consumers still reading the old spellings keep working.
@@ -20,7 +21,10 @@ import (
 // Once every known consumer has migrated off the snake_case keys, drop
 // MarshalJSON/UnmarshalJSON and keep only the camelCase struct tags.
 //
-// TODO: Move to schemas
+// TODO: Replace these local envelopes with Go models generated from the
+// schemas registry construct (schemas/constructs/v1beta1/registry/api.yml)
+// once the legacy keys drop; the construct is excluded from Go generation
+// until then.
 type MeshmodelsAPIResponse struct {
 	Page       int                     `json:"page"`
 	PageSize   int                     `json:"pageSize"`
@@ -483,45 +487,80 @@ func (p *MeshmodelRegistrantsAPIResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func FindDuplicateComponents(components []component.ComponentDefinition) []DuplicateResponseComponent {
-	set := make(map[string]int)
+type componentKey struct {
+	kind      string
+	version   string
+	modelName string
+	hasModel  bool
+}
 
-	for _, comp := range components {
-		key := comp.Component.Kind + "@" + comp.Component.Version + "@" + comp.Model.Name
+func FindDuplicateComponents(components []component.ComponentDefinition) []DuplicateResponseComponent {
+	n := len(components)
+	if n == 0 {
+		return []DuplicateResponseComponent{}
+	}
+
+	set := make(map[componentKey]int, n)
+	keys := make([]componentKey, n)
+
+	for i := range components {
+		var modelName string
+		hasModel := components[i].Model != nil
+		if hasModel {
+			modelName = components[i].Model.Name
+		}
+		key := componentKey{
+			kind:      components[i].Component.Kind,
+			version:   components[i].Component.Version,
+			modelName: modelName,
+			hasModel:  hasModel,
+		}
+		keys[i] = key
 		set[key]++
 	}
 
-	var comps []DuplicateResponseComponent
+	comps := make([]DuplicateResponseComponent, n)
 
-	for _, comp := range components {
-		key := comp.Component.Kind + "@" + comp.Component.Version + "@" + comp.Model.Name
-
-		comps = append(comps, DuplicateResponseComponent{
-			ComponentDefinition: comp,
-			Duplicates:          set[key] - 1,
-		})
+	for i := range components {
+		comps[i] = DuplicateResponseComponent{
+			ComponentDefinition: components[i],
+			Duplicates:          set[keys[i]] - 1,
+		}
 	}
 
 	return comps
 }
 
-func FindDuplicateModels(models []model.ModelDefinition) []DuplicateResponseModels {
-	set := make(map[string]int)
+type modelKey struct {
+	name    string
+	version string
+}
 
-	for _, model := range models {
-		key := model.Name + "@" + model.Version
+func FindDuplicateModels(models []model.ModelDefinition) []DuplicateResponseModels {
+	n := len(models)
+	if n == 0 {
+		return []DuplicateResponseModels{}
+	}
+
+	set := make(map[modelKey]int, n)
+	keys := make([]modelKey, n)
+
+	for i := range models {
+		key := modelKey{
+			name:    models[i].Name,
+			version: models[i].Version,
+		}
+		keys[i] = key
 		set[key]++
 	}
 
-	var mods []DuplicateResponseModels
+	mods := make([]DuplicateResponseModels, n)
 
-	for _, model := range models {
-		key := model.Name + "@" + model.Version
-
-		mods = append(mods, DuplicateResponseModels{
-			ModelDefinition: model,
-			Duplicates:      set[key] - 1,
-		})
+	for i := range models {
+		mods[i] = DuplicateResponseModels{
+			ModelDefinition: models[i],
+			Duplicates:      set[keys[i]] - 1,
+		}
 	}
 
 	return mods

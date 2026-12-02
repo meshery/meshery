@@ -35,7 +35,7 @@ import FacebookIcon from '../../../assets/icons/FacebookIcon';
 import LinkedInIcon from '../../../assets/icons/LinkedInIcon';
 import TwitterIcon from '../../../assets/icons/TwitterIcon';
 import ShareIcon from '../../../assets/icons/ShareIcon';
-import DeleteIcon from '../../../assets/icons/DeleteIcon';
+import { DeleteIcon } from '@sistent/sistent';
 import ErrorIcon from '@/assets/icons/ErrorIcon';
 import {
   useUpdateStatusMutation,
@@ -54,7 +54,11 @@ import UnreadIcon from '../../../assets/icons/UnreadIcon';
 import { FormattedLinkMetadata, FormattedMetadata, PropertyLinkFormatters } from './metadata';
 import { truncate } from 'lodash';
 import { MESHERY_DOCS_URL } from '@/constants/endpoints';
+import { getDesignEventErrorSummary, isMeshkitErrorCode } from './formatters/design_event_metadata';
+import { eventErrorCode, eventErrorReferenceUrl } from './formatters/event_error';
+import { ConditionBadges, ConditionSummary, getEventCondition } from './formatters/condition';
 import { useDispatch } from 'react-redux';
+import { useIsDeletingAllNotifications } from './deleteAllNotifications';
 
 export const eventPreventDefault = (e) => {
   e.preventDefault();
@@ -78,7 +82,7 @@ const AvatarStack = ({ avatars, direction }) => {
       }}
     >
       {avatars.map((avatar, index) => (
-        <CustomTooltip title={avatar.name} placement="top" key={index}>
+        <CustomTooltip title={avatar.tooltip || avatar.name} placement="top" key={index}>
           <Box
             sx={{
               zIndex: avatars.length - index,
@@ -164,7 +168,10 @@ const BasicMenu = ({ event }) => {
             <OptionList>
               <ListButton
                 component="a"
-                href={`${MESHERY_DOCS_URL}/reference/error-codes#${errorCodes[0]}`}
+                href={
+                  eventErrorReferenceUrl(event.metadata?.error) ||
+                  `${MESHERY_DOCS_URL}/reference/error-codes#${errorCodes[0]}`
+                }
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
@@ -210,14 +217,16 @@ const BasicMenu = ({ event }) => {
 export const DeleteEvent = ({ event }) => {
   const theme = useTheme();
   const [deleteEventMutation] = useDeleteEventMutation();
+  const isDeletingAll = useIsDeletingAllNotifications();
 
   const handleDelete = (e) => {
     e.stopPropagation();
+    if (isDeletingAll) return;
     deleteEventMutation({ id: event.id });
   };
   return (
     <OptionList>
-      <ListButton onClick={handleDelete}>
+      <ListButton onClick={handleDelete} disabled={isDeletingAll}>
         <DeleteIcon {...iconMedium} fill={theme.palette.icon.secondary} />
         <Typography variant="body1" sx={{ marginLeft: '0.5rem' }}>
           {' '}
@@ -256,15 +265,23 @@ export const getErrorCodesFromEvent = (event) => {
   if (!event || !event.metadata) return null;
 
   let errorCodes = new Set();
+  // metadata.error is the schemas EventError (`code`) or, on rows recorded
+  // before it, MeshKit's error with Go field names (`Code`).
   if (event.metadata.error) {
-    if (Array.isArray(event.metadata.error)) {
-      event.metadata.error.forEach((err) => {
-        if (err.Code) errorCodes.add(err.Code);
-      });
-    } else if (event.metadata.error.Code) {
-      errorCodes.add(event.metadata.error.Code);
-    }
+    const errors = Array.isArray(event.metadata.error)
+      ? event.metadata.error
+      : [event.metadata.error];
+    errors.forEach((err) => {
+      const code = eventErrorCode(err);
+      if (code) errorCodes.add(code);
+    });
   }
+
+  // Pattern events list {code, componentId} errors (#22764); only a MeshKit
+  // code has an error code reference entry.
+  getDesignEventErrorSummary(event.metadata)?.errors.forEach(({ code }) => {
+    if (isMeshkitErrorCode(code)) errorCodes.add(code);
+  });
 
   if (event.metadata.ModelDetails) {
     Object.values(event.metadata.ModelDetails).forEach((detail) => {
@@ -296,7 +313,10 @@ export const Notification = ({ event_id }) => {
 
   const uiConfig = useSelector((state) => state.events.ui);
 
-  const { data: user } = useGetUserByIdQuery(event.userID);
+  // MeshKit's events.Event names the acting user `owner` and the Meshery
+  // instance `systemId` (schemas v1beta3 Event); `userID` / `systemID` were
+  // the spellings of an older MeshKit and are never sent.
+  const { data: user } = useGetUserByIdQuery(event.owner);
 
   const userName = `${user?.firstName || ''} ${user?.lastName || ''}`;
   const userAvatarUrl = user?.avatarUrl || '';
@@ -312,15 +332,15 @@ export const Notification = ({ event_id }) => {
   };
 
   const eventActors = [
-    ...(event.userID && user
+    ...(event.owner && user
       ? [{ name: userName, avatarUrl: userAvatarUrl, tooltip: userName }]
       : []),
-    ...(event.systemID
+    ...(event.systemId
       ? [
           {
             name: 'Meshery',
             avatarUrl: '/static/img/meshery-logo/meshery-logo.png',
-            tooltip: `System ID: ${event.systemID}`,
+            tooltip: `System ID: ${event.systemId}`,
           },
         ]
       : []),
@@ -330,6 +350,14 @@ export const Notification = ({ event_id }) => {
     uiConfig?.history_mode && event.metadata?.history_title
       ? event.metadata.history_title
       : event.description;
+
+  // A repeated condition is about its latest occurrence, so the summary row
+  // shows when it was last seen.
+  const condition = getEventCondition(event);
+  const summaryTime =
+    condition && condition.occurrenceCount > 1 && condition.lastSeenAt
+      ? condition.lastSeenAt
+      : event.createdAt;
 
   const Detail = () => (
     <Expanded
@@ -365,6 +393,7 @@ export const Notification = ({ event_id }) => {
           </ActorAvatar>
           <FormattedLinkMetadata event={event} />
         </Box>
+        <ConditionSummary condition={condition} />
         <FormattedMetadata event={event} />
       </Box>
     </Expanded>
@@ -414,8 +443,9 @@ export const Notification = ({ event_id }) => {
             </Message>
           </GridItem>
           <GridItem item xs="auto" style={{ gap: '0.5rem', marginLeft: 'auto', flexShrink: 0 }}>
+            <ConditionBadges condition={condition} />
             <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
-              <FormattedTime date={event.createdAt} />
+              <FormattedTime date={summaryTime} />
             </Box>
             <BasicMenu event={event} />
           </GridItem>

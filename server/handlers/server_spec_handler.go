@@ -5,42 +5,40 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/utils"
+	system "github.com/meshery/schemas/models/v1beta1/system"
 	"github.com/spf13/viper"
 )
 
-// Version defines the Json payload structure for version api\
-type Version struct {
-	Build          string `json:"build,omitempty"`
-	Latest         string `json:"latest,omitempty"`
-	Outdated       *bool  `json:"outdated,omitempty"`
-	CommitSHA      string `json:"commitsha,omitempty"`
-	ReleaseChannel string `json:"releaseChannel,omitempty"`
-}
-
 // ServerVersionHandler handles the version api request for the server
 func (h *Handler) ServerVersionHandler(w http.ResponseWriter, _ *http.Request) {
-	// Default values incase any errors
-	version := &Version{
-		Build:          viper.GetString("BUILD"),
-		CommitSHA:      viper.GetString("COMMITSHA"),
-		ReleaseChannel: viper.GetString("RELEASE_CHANNEL"),
+	build := viper.GetString("BUILD")
+	commitSHA := viper.GetString("COMMITSHA")
+	releaseChannel := viper.GetString("RELEASE_CHANNEL")
+
+	version := &system.SystemVersion{}
+	if build != "" {
+		version.Build = &build
+	}
+	if commitSHA != "" {
+		version.Commitsha = &commitSHA
+	}
+	if releaseChannel != "" {
+		version.ReleaseChannel = &releaseChannel
 	}
 
-	// if r.Method != http.MethodGet {
-	//      w.WriteHeader(http.StatusNotFound)
-	//      return
-	// }
-
 	// compare the server build with the target build
-	isOutdated, latestVersion, err := CheckLatestVersion(version.Build)
+	isOutdated, latestVersion, err := CheckLatestVersion(build)
 	if err != nil {
 		h.log.Error(err)
 	} else {
 		// Add "Latest" and "Outdated" fields to the response
-		version.Latest = latestVersion
+		if latestVersion != "" {
+			version.Latest = &latestVersion
+		}
 		version.Outdated = isOutdated
 	}
 
@@ -67,10 +65,27 @@ func CheckLatestVersion(serverVersion string) (*bool, string, error) {
 	}
 	latestVersion := latestVersions[len(latestVersions)-1]
 	// Compare current running Meshery server version to the latest available Meshery release on GitHub.
-	if latestVersion != serverVersion {
-		isOutdated = true
-		return &isOutdated, latestVersion, nil
-	}
-
+	isOutdated = isCoreVersionOutdated(serverVersion, latestVersion)
 	return &isOutdated, latestVersion, nil
+}
+
+// isCoreVersionOutdated reports whether serverVersion's core vX.Y.Z is
+// strictly older than latestVersion's. Prerelease or revision suffixes
+// (for example the "-1" on a kanvas-channel build "v1.0.82-1") and build
+// metadata are ignored, so a server at v1.0.82-1 is not outdated relative
+// to GitHub release v1.0.82. A newer or equal core is not outdated. If
+// either string is not a semver version, the result falls back to exact
+// string inequality, which is the previous comparison.
+func isCoreVersionOutdated(serverVersion, latestVersion string) bool {
+	server, err := semver.NewVersion(serverVersion)
+	if err != nil {
+		return latestVersion != serverVersion
+	}
+	latest, err := semver.NewVersion(latestVersion)
+	if err != nil {
+		return latestVersion != serverVersion
+	}
+	serverCore := semver.New(server.Major(), server.Minor(), server.Patch(), "", "")
+	latestCore := semver.New(latest.Major(), latest.Minor(), latest.Patch(), "", "")
+	return serverCore.LessThan(latestCore)
 }

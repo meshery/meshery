@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"os/signal"
 	"path"
 	"strings"
+	"syscall"
 	"time"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -17,7 +19,6 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/helpers"
@@ -28,20 +29,14 @@ import (
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
-	mesherymeshmodel "github.com/meshery/meshery/server/models/meshmodel"
 	"github.com/meshery/meshery/server/router"
 	"github.com/meshery/meshkit/broker/nats"
 	"github.com/meshery/meshkit/logger"
-	_events "github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/tracing"
 	"github.com/meshery/meshkit/utils/broadcast"
 	"github.com/meshery/meshkit/utils/events"
-	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
-	"github.com/meshery/schemas/models/v1beta1/environment"
-	"github.com/meshery/schemas/models/v1beta1/workspace"
-	schemasOrganization "github.com/meshery/schemas/models/v1beta2/organization"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 )
@@ -54,9 +49,13 @@ var (
 )
 
 const (
-	// DefaultProviderURL is the provider url for the "none" provider
-	DefaultProviderURL = "https://cloud.meshery.io"
-	RelationshipsPath  = "../meshmodel/kubernetes/"
+	// DefaultProviderURL is the ProviderBaseURL stamped on the built-in local
+	// provider. It is used for capability/package paths only; the local
+	// provider does not authenticate against this URL. Sourced from the canonical
+	// primary provider host (install/providers.env) so it cannot drift from the
+	// PROVIDER_BASE_URLS default seeded into viper below.
+	DefaultProviderURL = models.PrimaryProviderURL
+	RelationshipsPath  = "../../models/kubernetes/"
 )
 
 func main() {
@@ -97,7 +96,9 @@ func main() {
 		log.SetLevel(logrus.Level(viper.GetInt("LOG_LEVEL")))
 	})
 
-	instanceID, err := uuid.NewV4()
+	// Use INSTANCE_ID from the environment or config when it is a valid UUID,
+	// else generate one, and store it for every reader (see configureInstanceID).
+	instanceID, err := configureInstanceID(viper.GetViper(), log)
 	if err != nil {
 		log.Error(ErrCreatingUUIDInstance(err))
 		os.Exit(1)
@@ -118,8 +119,10 @@ func main() {
 	viper.SetDefault("OS", "meshery")
 	viper.SetDefault("COMMITSHA", commitsha)
 	viper.SetDefault("RELEASE_CHANNEL", releasechannel)
-	viper.SetDefault("INSTANCE_ID", &instanceID)
 	viper.SetDefault(constants.ProviderENV, "")
+	// Seed the canonical active remote-provider list (install/providers.env) so a
+	// server started without PROVIDER_BASE_URLS still registers the default providers.
+	viper.SetDefault(constants.ProviderURLsENV, models.DefaultRemoteProviderURLs)
 	viper.SetDefault("REGISTER_STATIC_K8S", true)
 	viper.SetDefault("SKIP_DOWNLOAD_CONTENT", false)
 	viper.SetDefault("SKIP_DOWNLOAD_EXTENSIONS", false)
@@ -208,7 +211,6 @@ func main() {
 	adapterURLs := utils.SplitAndTrim(viper.GetString("ADAPTER_URLS"), ", \t\n\r")
 
 	adapterTracker := helpers.NewAdaptersTracker(adapterURLs)
-	queryTracker := helpers.NewUUIDQueryTracker()
 
 	// Uncomment line below to generate a new UUID and force the user to login every time Meshery is started.
 	// fileSessionStore := sessions.NewFilesystemStore("", []byte(uuid.NewV4().Bytes()))
@@ -224,7 +226,11 @@ func main() {
 	}
 	defer preferencePersister.ClosePersister()
 
-	dbHandler := models.GetNewDBInstance()
+	dbHandler, err := models.GetNewDBInstance()
+	if err != nil {
+		log.Error(err)
+		os.Exit(1)
+	}
 	regManager, err := meshmodel.NewRegistryManager(dbHandler)
 	if err != nil {
 		log.Error(ErrInitializingRegistryManager(err))
@@ -233,35 +239,11 @@ func main() {
 	meshsyncCh := make(chan struct{}, 10)
 	brokerConn := nats.NewEmptyConnection
 
-	err = dbHandler.AutoMigrate(
-		&meshsyncmodel.KubernetesKeyValue{},
-		&meshsyncmodel.KubernetesResource{},
-		&meshsyncmodel.KubernetesResourceSpec{},
-		&meshsyncmodel.KubernetesResourceStatus{},
-		&meshsyncmodel.KubernetesResourceObjectMeta{},
-		&models.PerformanceProfile{},
-		&models.MesheryResult{},
-		&models.MesheryPattern{},
-		&models.MesheryFilter{},
-		&models.PatternResource{},
-		&models.MesheryApplication{},
-		&models.UserPreference{},
-		&models.UserCapabilities{},
-		&models.PerformanceTestConfig{},
-		&models.SmiResultWithID{},
-		models.K8sContext{},
-		schemasOrganization.Organization{},
-		models.Key{},
-		connections.Connection{},
-		environment.Environment{},
-		environment.EnvironmentConnectionMapping{},
-		workspace.Workspace{},
-		workspace.WorkspacesEnvironmentsMapping{},
-		workspace.WorkspacesDesignsMapping{},
-		workspace.WorkspacesTeamsMapping{},
-		workspace.WorkspacesViewsMapping{},
-		_events.Event{},
-	)
+	// All three system-database migration sites (server boot here, the database
+	// reset handler, and the GraphQL hard reset) share one authoritative model
+	// list so no path can drop every table and re-migrate only a subset. See
+	// models.SystemDatabaseModels.
+	err = models.AutoMigrateSystemTables(dbHandler)
 	if err != nil {
 		log.Error(ErrDatabaseAutoMigration(err))
 		os.Exit(1)
@@ -293,7 +275,7 @@ func main() {
 		EnvironmentPersister:            &models.EnvironmentPersister{DB: dbHandler},
 		WorkspacePersister:              &models.WorkspacePersister{DB: dbHandler},
 		KeyPersister:                    &models.KeyPersister{DB: dbHandler},
-		EventsPersister:                 &models.EventsPersister{DB: dbHandler},
+		EventsPersister:                 &models.EventsPersister{DB: dbHandler, Log: log},
 		GenericPersister:                dbHandler,
 		Log:                             log,
 		MeshsyncDefaultDeploymentMode:   meshsyncDefaultDeploymentMode,
@@ -306,23 +288,25 @@ func main() {
 		Providers:              provs,
 		ProviderCookieName:     "meshery-provider",
 		ProviderCookieDuration: 30 * 24 * time.Hour,
-		PlaygroundBuild:        viper.GetBool("PLAYGROUND"),
-		AdapterTracker:         adapterTracker,
-		QueryTracker:           queryTracker,
+		// ProviderTracker is set below, once provider registration is
+		// complete and the tracker has been built around the final
+		// `provs` map. The handlers must not access it before that
+		// assignment, but every route is registered after.
+		PlaygroundBuild: viper.GetBool("PLAYGROUND"),
+		AdapterTracker:  adapterTracker,
 
 		KubeConfigFolder: viper.GetString("KUBECONFIG_FOLDER"),
 
-		GrafanaClient:         models.NewGrafanaClient(&log),
-		GrafanaClientForQuery: models.NewGrafanaClientWithHTTPClient(&http.Client{Timeout: time.Second}, &log),
+		EventBroadcaster: models.NewBroadcaster("Events"),
 
-		PrometheusClient:         models.NewPrometheusClient(&log),
-		PrometheusClientForQuery: models.NewPrometheusClientWithHTTPClient(&http.Client{Timeout: time.Second}, &log),
-
-		PatternChannel:            models.NewBroadcaster("Patterns"),
-		FilterChannel:             models.NewBroadcaster("Filters"),
-		EventBroadcaster:          models.NewBroadcaster("Events"),
-		DashboardK8sResourcesChan: models.NewDashboardK8sResourcesHelper(),
-		MeshModelSummaryChannel:   mesherymeshmodel.NewSummaryHelper(),
+		// System events (registry seeding summaries, registration failures)
+		// are raised outside any user request, so they are persisted through
+		// their own sink rather than through Providers - which PROVIDER
+		// enforcement may reduce to a single remote with no Local entry.
+		// This is the same database handler every provider's own
+		// EventsPersister wraps, so the events land in the same table either
+		// way.
+		SystemEventPersister: &models.EventsPersister{DB: dbHandler, Log: log},
 
 		K8scontextChannel: models.NewContextHelper(),
 		OperatorTracker:   models.NewOperatorTracker(viper.GetBool("DISABLE_OPERATOR")),
@@ -335,24 +319,43 @@ func main() {
 	//seed the local meshmodel components
 	rego := policies.Rego{}
 
+	// Seeding runs off the request path, in its own goroutine, so a fault in
+	// any stage must degrade the server rather than terminate it: an
+	// unrecovered panic here would take the HTTP listener down with it. Each
+	// stage is wrapped separately so one faulting stage still leaves the
+	// others to run.
 	go func() {
+		models.RunSeedStage(log, "user keys", func() {
+			krh.SeedKeys(viper.GetString("KEYS_PATH"))
+		})
+
 		// This is where models are seeded from meshmodel directory to registry
-		models.SeedComponents(log, hc, regManager)
+		models.RunSeedStage(log, "models", func() {
+			models.SeedComponents(log, hc, regManager, dbHandler)
+		})
 		// Rego is intialized for passing of policy if the policies are made to be per model base this needs to be removed.
-		r, err := policies.NewRegoInstance(models.PoliciesPath, regManager)
-		if err != nil {
-			log.Warn(handlers.ErrCreatingOPAInstance(err))
-		} else {
-			rego = *r
-		}
-		krh.SeedKeys(viper.GetString("KEYS_PATH"))
-		hc.MeshModelSummaryChannel.Publish()
+		models.RunSeedStage(log, "policies", func() {
+			r, err := policies.NewRegoInstance(models.PoliciesPath, regManager)
+			if err != nil {
+				log.Warn(handlers.ErrCreatingOPAInstance(err))
+			} else {
+				rego = *r
+			}
+		})
 	}()
 
-	lProv.SeedContent(log)
+	models.RunSeedStage(log, "content", func() {
+		lProv.SeedContent(log)
+	})
 	provs[lProv.Name()] = lProv
 
-	providerEnvVar := viper.GetString(constants.ProviderENV)
+	// Trim once here so a whitespace-only PROVIDER behaves exactly like unset
+	// everywhere downstream. NormalizeProviderName does not trim, so an
+	// untrimmed "  " would satisfy the enforced-provider short-circuits in
+	// resolveProviderName and ProviderHandler while resolving to no registered
+	// provider - an enforced deployment pinned to nothing, which redirects in a
+	// loop rather than failing closed.
+	providerEnvVar := strings.TrimSpace(viper.GetString(constants.ProviderENV))
 	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString("PROVIDER_BASE_URLS"), ", \t\n\r")
 	for _, providerurl := range RemoteProviderURLs {
 		parsedURL, err := url.Parse(providerurl)
@@ -371,25 +374,110 @@ func main() {
 			ProviderVersion:               version,
 			SmiResultPersister:            &models.SMIResultsPersister{DB: dbHandler},
 			GenericPersister:              dbHandler,
-			EventsPersister:               &models.EventsPersister{DB: dbHandler},
+			EventsPersister:               &models.EventsPersister{DB: dbHandler, Log: log},
 			Log:                           log,
 			CookieDuration:                24 * time.Hour,
 			MeshsyncDefaultDeploymentMode: meshsyncDefaultDeploymentMode,
 		}
 
+		// Initialize stamps the minimum addressable metadata
+		// (ProviderType, ProviderURL, fallback ProviderName=host) so the
+		// provider is renderable in /api/providers immediately. The
+		// capabilities HTTP probe runs later, concurrently, via
+		// ProviderTracker.VerifyAll - a single unreachable remote can no
+		// longer block server startup or the provider chooser.
 		cp.Initialize()
 
-		cp.SyncPreferences()
-		defer cp.StopSyncPreferences()
-		provs[cp.Name()] = cp
+		// Pick a registration key that survives two failure modes:
+		//   1. /capabilities has not been probed yet (or will fail at
+		//      probe time), so cp.Name() is the URL host fallback that
+		//      Initialize stamps. Two remotes sharing the same host
+		//      would collide - the parsed URL keeps each addressable.
+		//   2. Two configured URLs report the SAME canonical name from
+		//      /capabilities once the probe lands (for example, both
+		//      cloud.meshery.io and cloud.acme.io currently return
+		//      "Meshery"). Since we now key by the host-fallback name
+		//      before the probe, the name collision shows up later, in
+		//      VerifyAll; but at registration time we already disambiguate
+		//      by URL host so both entries reach the tracker.
+		// On collision (same host or same fallback name) we re-key the
+		// earlier entry by its URL host and let the new entry claim the
+		// canonical name. This preserves the historical "last URL wins
+		// the canonical name" routing that integrations rely on (e.g.
+		// tokens minted against cloud.acme.io expect the cookie value
+		// "Meshery" to resolve to cloud.acme.io regardless of the
+		// iteration order of PROVIDER_BASE_URLS), while still giving the
+		// re-keyed provider an addressable home in /api/providers.
+		key := cp.Name()
+		if key == "" {
+			key = parsedURL.Host
+			log.Warnf("remote provider at %q produced an empty Name() after Initialize; registering it under host %q so it remains addressable.", providerurl, key)
+		}
+		if existing, ok := provs[key]; ok {
+			existingHost := existing.GetProviderURL()
+			if u, err := url.Parse(existingHost); err == nil && u.Host != "" {
+				existingHost = u.Host
+			}
+			log.Warnf("provider name collision: %q is already registered for %q; re-keying the earlier entry as %q so both remain addressable, and giving the canonical name %q to %q. Ensure each remote provider's /capabilities returns a unique providerName.", key, existing.GetProviderURL(), existingHost, key, providerurl)
+			provs[existingHost] = existing
+			delete(provs, key)
+		}
+		provs[key] = cp
 	}
 
-	// verifies if the provider specified in the "PROVIDER" environment variable is from one of the supported providers.
-	// If it is one of the supported providers, the server gets configured to auto select the specified provider,
-	// else the provider specified in the environment variable is ignored and  each time user logs in they need to select a provider.
-	isProviderEnvVarValid := models.VerifyMesheryProvider(providerEnvVar, provs)
-	if !isProviderEnvVarValid {
-		providerEnvVar = ""
+	// Resolve PROVIDER before the tracker is built so an enforced remote
+	// can drop Local (and any other remotes) from the registration map.
+	// The tracker holds a reference to this map and snapshots statuses at
+	// construction; callers must finish populating it first.
+	resolveStart := time.Now()
+	resolvedProviderKey, providerResolved := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
+	if probeElapsed := time.Since(resolveStart); providerEnvVar != "" && probeElapsed > time.Second {
+		log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
+	}
+	if providerResolved {
+		providerEnvVar = resolvedProviderKey
+		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
+		models.RestrictToEnforcedProvider(provs, providerEnvVar)
+	} else if providerEnvVar != "" {
+		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). Set PROVIDER to a registered name, or unset it to keep the chooser", providerEnvVar))
+		os.Exit(1)
+	}
+
+	// Remaining providers are registered. Build the tracker now and kick off
+	// the boot-time availability probe + post-probe SyncPreferences
+	// activation in a background goroutine, so a slow remote cannot
+	// delay server startup. The probe publishes status events as each
+	// remote settles, so the chooser shows the local provider (and any
+	// already-reachable remotes) immediately and updates each remote
+	// entry independently as its probe completes.
+	providerTracker := models.NewProviderTracker(provs, log)
+	hc.ProviderTracker = providerTracker
+	go func() {
+		providerTracker.VerifyAll(ctx)
+		// SyncPreferences requires capabilities to have been loaded
+		// (the SyncPrefs entry is what tells the goroutine the remote
+		// accepts preference sync). Activate it AFTER the boot probe
+		// so the in-loop call doesn't no-op on still-empty caps.
+		for _, p := range provs {
+			rp, ok := p.(*models.RemoteProvider)
+			if !ok {
+				continue
+			}
+			rp.SyncPreferences()
+		}
+	}()
+
+	// Defer StopSyncPreferences for every remote, regardless of whether
+	// SyncPreferences ever started. The Stop call is internally guarded
+	// so it is a safe no-op when sync was never activated (probe failed,
+	// shutdown ran before activation, or the remote does not advertise
+	// SyncPrefs).
+	for _, p := range provs {
+		rp, ok := p.(*models.RemoteProvider)
+		if !ok {
+			continue
+		}
+		defer rp.StopSyncPreferences()
 	}
 
 	operatorDeploymentConfig := models.NewOperatorDeploymentConfig(adapterTracker)
@@ -400,7 +488,7 @@ func main() {
 		dbHandler,
 		hc.EventBroadcaster,
 		nil,
-		&instanceID,
+		instanceID,
 	)
 	connToInstanceTracker := machines.ConnectionToStateMachineInstanceTracker{
 		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine, 0),
@@ -433,25 +521,44 @@ func main() {
 	})
 
 	port := viper.GetInt("PORT")
-	r := router.NewRouter(ctx, h, port, g, gp)
-	c := make(chan os.Signal, 1)
-	signal.Notify(c, os.Interrupt)
+	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
+	shutdown, stopShutdownNotify := notifyShutdown()
 
 	go func() {
 		log.Info("Meshery Server listening on: ", port)
 		if err := r.Run(); err != nil {
+			// ErrServerClosed is the expected return once Shutdown drains
+			// the listener after the signal, not a crash.
+			if errors.Is(err, http.ErrServerClosed) {
+				log.Info("Meshery Server HTTP listener closed")
+				return
+			}
 			log.Error(ErrListenAndServe(err))
 			os.Exit(1)
 		}
 	}()
-	<-c
+	sig := <-shutdown
+	// Restore default handling, so a second signal during cleanup terminates
+	// the process instead of being swallowed.
+	stopShutdownNotify()
+	log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	// Drain the HTTP listener before cleanup closes the resources in-flight
+	// requests use, so no request runs against a closed provider session or
+	// database. Shutdown ends open SSE streams at once, waits up to
+	// httpShutdownTimeout for other active requests to finish, then closes
+	// the connections still open.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), httpShutdownTimeout)
+	defer cancelShutdown()
+	if err := r.Shutdown(shutdownCtx); err != nil {
+		log.Error(fmt.Errorf("failed to shut down HTTP server gracefully: %w", err))
+	}
 	regManager.Cleanup()
 	log.Info("Doing seeded content cleanup...")
 
 	for _, p := range hc.Providers {
-		// skipping none provider for now
-		// so it doesn't throw error each server is stopped. Reason: support for none provider is not yet implemented
-		if p.Name() != "None" {
+		// Skip the local provider: it does not register a remote session, so
+		// there is nothing to de-register or log out on shutdown.
+		if p.Name() != models.LocalProviderName {
 			log.Info("De-registering Meshery server.")
 			if err = p.DeleteMesheryConnection(); err != nil {
 				log.Error(err)
@@ -478,4 +585,22 @@ func main() {
 	}
 
 	log.Info("Shutting down Meshery Server...")
+}
+
+// httpShutdownTimeout bounds how long the HTTP listener drains in-flight
+// requests after the shutdown signal before it is forced closed.
+const httpShutdownTimeout = 30 * time.Second
+
+// shutdownSignals start a graceful shutdown: Ctrl-C (SIGINT) interactively,
+// and SIGTERM, which is how Kubernetes, Docker and systemd stop a process.
+// Trapping only SIGINT meant every Pod restart killed the server outright, so
+// provider de-registration, session logout and the database close never ran.
+var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
+
+// notifyShutdown returns a channel that receives the first shutdown signal,
+// and the function that stops the trap again.
+func notifyShutdown() (<-chan os.Signal, func()) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, shutdownSignals...)
+	return c, func() { signal.Stop(c) }
 }

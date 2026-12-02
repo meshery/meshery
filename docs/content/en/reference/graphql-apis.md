@@ -1,6 +1,8 @@
 ---
 title: GraphQL API Reference
 description: Meshery GraphQL API Documentation and Reference
+aliases:
+- /reference/references/graphql-apis/
 ---
 
 <!---
@@ -26,7 +28,7 @@ The `Query` type contains the API's top-level entry points for all executable qu
 
 ### `Query.connectToNats`
 
-Check is Meshey Server is connected to NATS, if not connect to the NATS Server.
+Check if Meshery Server is connected to NATS; if not, connect to the NATS Server.
 
 ###### **Returns** [`Status!`](#status).
 
@@ -38,7 +40,7 @@ Check is Meshey Server is connected to NATS, if not connect to the NATS Server.
 
 ### `Query.deployMeshsync`
 
-Check the Meshsync Status and deploy if not enabled.
+Check the MeshSync status and deploy if not enabled.
 
 ###### **Returns** [`Status!`](#status).
 
@@ -46,7 +48,7 @@ Check the Meshsync Status and deploy if not enabled.
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| <a id="querydeploymeshsynck8scontextid"></a>`k8scontextID` | [`String!`](#string) | what to do in-order to deploy meshsync on multiple clusters/contexts. |
+| <a id="querydeploymeshsynck8scontextid"></a>`k8scontextID` | [`String!`](#string) | what to do in-order to deploy MeshSync on multiple clusters/contexts. |
 
 ### `Query.fetchAllResults`
 
@@ -135,7 +137,7 @@ Query details about Addons available (Eg. Prometheus and Grafana).
 
 ### `Query.getAvailableNamespaces`
 
-Query available Namesapces in your cluster.
+Query available Namespaces in your cluster.
 
 ###### **Returns** [`[NameSpace!]!`](#namespace).
 
@@ -198,7 +200,7 @@ Query for getting kubectl describe details with meshkit.
 
 ### `Query.getMeshModelSummary`
 
-Query for meshmodel summary.
+Query for MeshModel summary.
 
 ###### **Returns** [`MeshModelSummary!`](#meshmodelsummary).
 
@@ -210,7 +212,7 @@ Query for meshmodel summary.
 
 ### `Query.getMeshsyncStatus`
 
-Check the Meshsync Status.
+Check the MeshSync status.
 
 ###### **Returns** [`OperatorControllerStatus!`](#operatorcontrollerstatus).
 
@@ -222,7 +224,7 @@ Check the Meshsync Status.
 
 ### `Query.getNatsStatus`
 
-Check is Meshey Server is connected to NATS.
+Check if Meshery Server is connected to NATS.
 
 ###### **Returns** [`OperatorControllerStatus!`](#operatorcontrollerstatus).
 
@@ -307,6 +309,14 @@ Change the Adapter Status.
 
 Change the Operator Status.
 
+Meshery Operator is installed once per cluster and shared by every connection to
+that cluster. `targetStatus: DISABLED` uninstalls it for all of them - it is the
+only way Meshery Server uninstalls the Operator; disconnecting, deleting, or
+switching a connection to embedded mode never does. When other connections on
+the same Meshery Server were using it, Meshery raises a warning event naming
+them in `affectedConnectionIDs`. See
+[One Operator per cluster]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#one-operator-per-cluster-shared-by-every-connection" >}}).
+
 ###### **Input type:** `OperatorStatusInput`
 
 #### **Arguments**
@@ -322,45 +332,9 @@ Change the Operator Status.
 
 The `Subscription` type contains all the Subscriptions you can listen to.
 
-### `Subscription.listenToAddonState`
-
-Listen to changes in status of Addons available (Eg. Prometheus and Grafana).
-
-###### **Returns** [`[AddonList!]!`](#addonlist).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionlistentoaddonstatefilter"></a>`filter` | [`ServiceMeshFilter`](#servicemeshfilter) | Select Mesh Type. |
-
-### `Subscription.listenToControlPlaneState`
-
-Listen to changes in Control Plane data for a Service Mesh (or all) in your cluster.
-
-###### **Returns** [`[ControlPlane!]!`](#controlplane).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionlistentocontrolplanestatefilter"></a>`filter` | [`ServiceMeshFilter`](#servicemeshfilter) | Filter Control Plane Query. |
-
-### `Subscription.listenToDataPlaneState`
-
-Listen to changes in Data Plane data for a Service Mesh (or all) in your cluster.
-
-###### **Returns** [`[DataPlane!]!`](#dataplane).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionlistentodataplanestatefilter"></a>`filter` | [`ServiceMeshFilter`](#servicemeshfilter) | Filter Control Plane Query. |
-
 ### `Subscription.listenToMeshSyncEvents`
 
-Listen to changes in the list of available Namesapces in your cluster.
+Listen to changes in the list of available Namespaces in your cluster.
 
 ###### **Returns** [`OperatorControllerStatusPerK8sContext`](#operatorcontrollerstatusperk8scontext).
 
@@ -434,7 +408,7 @@ Listen to changes in Broker (NATS) Connection.
 ### `Subscription.subscribeMeshSyncEvents`
 
 Listen to the events that MeshSync is sending through Meshery Broker.
-Note: It does not listen to the changes in meshery database, but to meshsync events.
+Note: It does not listen to the changes in the Meshery database, but to MeshSync events.
 
 ###### **Returns** [`MeshSyncEvent!`](#meshsyncevent).
 
@@ -879,7 +853,7 @@ Status of Meshery Operator and its controllers.
 | <a id="operatorstatuscontrollers"></a>`controllers` | [`[OperatorControllerStatus!]!`](#operatorcontrollerstatus) | Details about various Controllers of Meshery Operator. |
 | <a id="operatorstatuserror"></a>`error` | [`Error`](#error) | Error Logs encountered by Meshery Operator. |
 | <a id="operatorstatusstatus"></a>`status` | [`Status!`](#status) | Status of Meshery Operator. |
-| <a id="operatorstatusversion"></a>`version` | [`String!`](#string) | Verion of Meshery Operator. |
+| <a id="operatorstatusversion"></a>`version` | [`String!`](#string) | Version of Meshery Operator. |
 
 ### `OperatorStatusPerK8sContext`
 
@@ -956,6 +930,7 @@ Status of Meshery Operator and its controllers.
 | <a id="perfprofilelast_run"></a>`last_run` | [`String`](#string) |  |
 | <a id="perfprofileload_generators"></a>`load_generators` | [`[String]`](#string) |  |
 | <a id="perfprofilename"></a>`name` | [`String`](#string) |  |
+| <a id="perfprofileowner"></a>`owner` | [`String!`](#string) |  |
 | <a id="perfprofileqps"></a>`qps` | [`Int`](#int) |  |
 | <a id="perfprofilerequest_body"></a>`request_body` | [`String`](#string) |  |
 | <a id="perfprofilerequest_cookies"></a>`request_cookies` | [`String`](#string) |  |
@@ -963,7 +938,6 @@ Status of Meshery Operator and its controllers.
 | <a id="perfprofileservice_mesh"></a>`service_mesh` | [`String`](#string) |  |
 | <a id="perfprofiletotal_results"></a>`total_results` | [`Int`](#int) |  |
 | <a id="perfprofileupdated_at"></a>`updated_at` | [`String`](#string) |  |
-| <a id="perfprofileuser_id"></a>`user_id` | [`String!`](#string) |  |
 
 ### `Resource`
 
@@ -971,7 +945,7 @@ Status of Meshery Operator and its controllers.
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| <a id="resourcecount"></a>`count` | [`Int!`](#int) | Number of resouce. |
+| <a id="resourcecount"></a>`count` | [`Int!`](#int) | Number of resource. |
 | <a id="resourcekind"></a>`kind` | [`String!`](#string) | Name of resource. |
 
 ### `TelemetryComp`
@@ -1094,7 +1068,7 @@ Input for changing Addon Status.
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | <a id="addonstatusinputk8scontextid"></a>`k8scontextID` | [`String!`](#string) | kubernetes context ID. |
-| <a id="addonstatusinputselector"></a>`selector` | [`MeshType`](#meshtype) | Filter by Serice Mesh. |
+| <a id="addonstatusinputselector"></a>`selector` | [`MeshType`](#meshtype) | Filter by Service Mesh. |
 | <a id="addonstatusinputtargetstatus"></a>`targetStatus` | [`Status!`](#status) | Desired Status. |
 
 ### `CatalogSelector`

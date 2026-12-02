@@ -33,6 +33,13 @@ import (
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 )
 
+// NOTE: `system config` is deprecated in favor of `connection create` (see
+// configCmd.Deprecated below). getContexts/setContext/setToken here duplicate the
+// canonical implementation in internal/cli/root/connections/create.go. Do not
+// extend this copy; when the deprecation window closes, delete this path and let
+// `connection create` be the single Kubernetes-connect implementation. Any fix
+// to the connect flow must be made in the connections package (and mirrored here
+// only if the deprecated command must keep working).
 func getContexts(configFile string) ([]string, error) {
 
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
@@ -118,6 +125,13 @@ func setContext(configFile, cname string) error {
 	return nil
 }
 
+var (
+	aksConfigUsageMsg      = "Usage: mesheryctl system config aks [flags]\nRun 'mesheryctl system config aks --help' to see detailed help message"
+	eksConfigUsageMsg      = "Usage: mesheryctl system config eks [flags]\nRun 'mesheryctl system config eks --help' to see detailed help message"
+	gkeConfigUsageMsg      = "Usage: mesheryctl system config gke [flags]\nRun 'mesheryctl system config gke --help' to see detailed help message"
+	minikubeConfigUsageMsg = "Usage: mesheryctl system config minikube [flags]\nRun 'mesheryctl system config minikube --help' to see detailed help message"
+)
+
 var aksConfigCmd = &cobra.Command{
 	Use:   "aks",
 	Short: "Configure Meshery to use AKS cluster",
@@ -129,9 +143,9 @@ mesheryctl system config aks --token auth.json
 // Configure Meshery to connect to AKS cluster (if session is logged in using login subcommand)
 mesheryctl system config aks
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", aksConfigUsageMsg))
 		}
 		return nil
 	},
@@ -197,9 +211,9 @@ mesheryctl system config eks --token auth.json
 // Configure Meshery to connect to EKS cluster (if session is logged in using login subcommand)
 mesheryctl system config eks
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", eksConfigUsageMsg))
 		}
 		return nil
 	},
@@ -265,9 +279,9 @@ mesheryctl system config gke --token auth.json
 // Configure Meshery to connect to GKE cluster (if session is logged in using login subcommand)
 mesheryctl system config gke
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", gkeConfigUsageMsg))
 		}
 		return nil
 	},
@@ -296,9 +310,9 @@ mesheryctl system config minikube --token auth.json
 // Configure Meshery to connect to minikube cluster (if session is logged in using login subcommand)
 mesheryctl system config minikube
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", minikubeConfigUsageMsg))
 		}
 		return nil
 	},
@@ -345,7 +359,7 @@ NOTE: This command is deprecated. Please use 'mesheryctl connection create --typ
 mesheryctl system config [aks|eks|gke|minikube]
 
 // Path to token for authenticating to Meshery API (optional, can be done alternatively using "login")
-mesheryctl system config --token "~/Downloads/auth.json"
+mesheryctl system config gke --token "~/Downloads/auth.json"
 
 // NEW: Use the connection create command instead
 mesheryctl connection create --type [aks|eks|gke|minikube]

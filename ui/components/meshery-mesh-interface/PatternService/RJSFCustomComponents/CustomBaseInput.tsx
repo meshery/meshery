@@ -29,6 +29,10 @@ const BaseInput = (props) => {
   const focused = props.options?.focused; // true for datetime-local
   const isRequired = props?.required;
   const prettifiedName = name || 'Enter a value';
+  // `ui:placeholder` reaches widgets as `props.placeholder`; some templates
+  // surface it under `options.placeholder`. Honor either so a schema can hint
+  // the expected input (e.g. an example URL) inside the empty field.
+  const placeholder = props.placeholder || props.options?.placeholder || undefined;
   const [, setIsFocused] = React.useState(false);
   const style = {
     display: 'flex',
@@ -51,6 +55,9 @@ const BaseInput = (props) => {
   };
 
   const overrideFlag = props?.formContext?.overrideFlag;
+  // RJSF passes hideError to widgets alongside rawErrors (see StringField),
+  // so the error state and icon must honour it directly.
+  const hideError = Boolean(props.hideError);
   const errorTitle = safeDisplayValue(
     Array.isArray(props.rawErrors) ? props.rawErrors.join('  ') : props.rawErrors,
   );
@@ -69,7 +76,7 @@ const BaseInput = (props) => {
           size="small"
           focused={focused}
           overrideFlag={overrideFlag}
-          type={props.options?.inputType}
+          type={props.options?.inputType || props.type}
           key={props.id}
           disabled={props?.disabled || props?.readonly}
           value={
@@ -83,10 +90,11 @@ const BaseInput = (props) => {
           } // remove the default value i.e. New Value for additionalFields
           id={props.id}
           margin="dense"
+          placeholder={placeholder}
           label={xRjsfGridArea ? '' : `${prettifiedName}`}
           rows={props.options?.rows}
           multiline={props?.multiline}
-          error={props.rawErrors?.length > 0}
+          error={!hideError && props.rawErrors?.length > 0}
           onChange={(e) =>
             props.options?.inputType === 'file'
               ? props?.onChange(e)
@@ -107,7 +115,7 @@ const BaseInput = (props) => {
             style: { padding: props.multiline ? '10.5px 0px 10.5px 14px' : '0px' },
             endAdornment: (
               <InputAdornment position="start">
-                {props.rawErrors?.length > 0 && (
+                {!hideError && props.rawErrors?.length > 0 && (
                   <CustomTextTooltip
                     bgColor={theme.palette.error.main}
                     flag={overrideFlag}

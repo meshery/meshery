@@ -1,13 +1,21 @@
 import React from 'react';
 import { FlipCard } from '../lifecycle/general';
 import { useGetEnvironmentConnectionsQuery } from '../../rtk-query/environments';
-import CAN from '@/utils/can';
-import { keys } from '@/utils/permission_constants';
-import { DeleteIcon, EditIcon, Grid2, SyncAltIcon, useTheme } from '@sistent/sistent';
+
+import { Keys } from '@meshery/schemas/permissions';
+import {
+  DeleteIcon,
+  EditIcon,
+  Grid2,
+  SyncAltIcon,
+  useTheme,
+  IconButton,
+  CustomTooltip,
+} from '@sistent/sistent';
+import { iconMedium } from '../../css/icons.styles';
 
 import {
   Name,
-  IconButton,
   CardWrapper,
   DateLabel,
   DescriptionLabel,
@@ -21,17 +29,22 @@ import {
 } from './styles';
 
 export const formattoLongDate = (date) => {
-  return new Date(date).toLocaleDateString('en-US', {
+  if (!date) return '-';
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() <= 1) {
+    return '-';
+  }
+  return parsed.toLocaleDateString('en-US', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
 };
 
-export const TransferButton = ({ title, count, onAssign, disabled }) => {
+export const TransferButton = ({ title, count, onAssign, permissionKey }) => {
   const theme = useTheme();
   return (
-    <PopupButton disabled={disabled} onClick={onAssign} s>
+    <PopupButton permissionKey={permissionKey} onClick={onAssign}>
       <Grid2>
         <TabCount>{count}</TabCount>
         <TabTitle>{title}</TabTitle>
@@ -72,29 +85,30 @@ const EnvironmentCard = ({
   onSelect,
   onAssignConnection,
 }) => {
-  const { data: environmentConnections } = useGetEnvironmentConnectionsQuery(
-    {
-      environmentId: environmentDetails.id,
-    },
-    { skip: !environmentDetails.id },
-  );
-  const environmentConnectionsCount = environmentConnections?.totalCount || 0;
+  const theme = useTheme();
+  const { data: environmentConnections, isError: isEnvironmentConnectionsError } =
+    useGetEnvironmentConnectionsQuery(
+      {
+        environmentId: environmentDetails.id,
+      },
+      { skip: !environmentDetails.id },
+    );
+  const hasEnvironmentConnectionsCount =
+    !isEnvironmentConnectionsError && typeof environmentConnections?.totalCount === 'number';
+  const environmentConnectionsCount = hasEnvironmentConnectionsCount
+    ? environmentConnections.totalCount
+    : '—';
 
-  // this allows to handle both cases when deleted at is:
-  // - timestamp or null
-  // - object in format {Time: timestamp, Valid: boolean}
-  // --
-  // TODO:
-  // - switch remote provider to have format of deletedAt as timestamp or null
-  // - or update serialisation for deletedAt field of Environment to return object in format {Time: timestamp, Valid: boolean}
+  // this allows to handle cases when deletedAt is:
+  // - null or undefined (not deleted)
+  // - timestamp string (e.g. ISO date)
+  // - object in format {Time: timestamp, Valid: boolean} (e.g. gorm.DeletedAt / sql.NullTime)
   const deleted =
-    environmentDetails.deletedAt === null
+    environmentDetails.deletedAt == null
       ? false
-      : typeof environmentDetails.deletedAt === 'object' &&
-          environmentDetails.deletedAt !== null &&
-          'Valid' in environmentDetails.deletedAt
-        ? !!environmentDetails.deletedAt.Valid
-        : true;
+      : typeof environmentDetails.deletedAt === 'object' && 'Valid' in environmentDetails.deletedAt
+        ? Boolean(environmentDetails.deletedAt.Valid)
+        : Boolean(environmentDetails.deletedAt);
 
   return (
     <>
@@ -166,10 +180,16 @@ const EnvironmentCard = ({
               >
                 <AllocationButton onClick={(e) => e.stopPropagation()}>
                   <TransferButton
-                    title="Assigned Connections"
+                    title={
+                      isEnvironmentConnectionsError
+                        ? 'Connections unavailable'
+                        : hasEnvironmentConnectionsCount
+                          ? 'Assigned Connections'
+                          : 'Connections loading'
+                    }
                     count={environmentConnectionsCount}
                     onAssign={onAssignConnection}
-                    disabled={!CAN(keys.VIEW_CONNECTIONS.action, keys.VIEW_CONNECTIONS.subject)}
+                    permissionKey={Keys.WorkspaceManagementViewConnections}
                   />
                 </AllocationButton>
                 {/* temporary disable workspace allocation button  */}
@@ -181,7 +201,7 @@ const EnvironmentCard = ({
                         environmentDetails.workspaces ? environmentDetails.workspaces?.length : 0
                       }
                       onAssign={onAssignConnection}
-                      disabled={!CAN(keys.VIEW_WORKSPACE.action, keys.VIEW_WORKSPACE.subject)}
+                      disabled={false} // TODO: re-enable with permissionKey={Keys.WorkspaceManagementViewWorkspace}
                     />
                   </AllocationButton>
                 )} */}
@@ -220,26 +240,42 @@ const EnvironmentCard = ({
                   justifyContent: 'flex-end',
                 }}
               >
-                <IconButton
-                  onClick={onEdit}
-                  disabled={
-                    selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
-                      ? true
-                      : !CAN(keys.EDIT_ENVIRONMENT.action, keys.EDIT_ENVIRONMENT.subject)
-                  }
-                >
-                  <EditIcon fill="white" style={{ margin: '0 2px' }} />
-                </IconButton>
-                <IconButton
-                  onClick={onDelete}
-                  disabled={
-                    selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
-                      ? true
-                      : !CAN(keys.DELETE_ENVIRONMENT.action, keys.DELETE_ENVIRONMENT.subject)
-                  }
-                >
-                  <DeleteIcon fill="white" style={{ margin: '0 2px' }} />
-                </IconButton>
+                <CustomTooltip title="Edit">
+                  <IconButton
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onEdit(ev);
+                    }}
+                    sx={{ color: 'white' }}
+                    disabled={
+                      selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
+                    }
+                    permissionKey={Keys.WorkspaceManagementEditEnvironment}
+                  >
+                    <EditIcon
+                      style={{ ...iconMedium, margin: '0 2px' }}
+                      fill={theme?.palette?.icon?.default}
+                    />
+                  </IconButton>
+                </CustomTooltip>
+                <CustomTooltip title="Delete">
+                  <IconButton
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onDelete(ev);
+                    }}
+                    sx={{ color: 'white' }}
+                    disabled={
+                      selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
+                    }
+                    permissionKey={Keys.WorkspaceManagementDeleteEnvironment}
+                  >
+                    <DeleteIcon
+                      style={{ ...iconMedium, margin: '0 2px' }}
+                      fill={theme?.palette?.icon?.default}
+                    />
+                  </IconButton>
+                </CustomTooltip>
               </Grid2>
             </Grid2>
             <Grid2 sx={{ display: 'flex', flexDirection: 'row', color: 'white' }}>

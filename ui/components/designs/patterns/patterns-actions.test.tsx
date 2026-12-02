@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const encodeDesignFile = vi.fn((d: any) => `encoded:${JSON.stringify(d)}`);
 const getUnit8ArrayDecodedFile = vi.fn((f: any) => `decoded:${f}`);
 const downloadContent = vi.fn();
+const updateProgress = vi.fn();
+const buildImportDesignRequestBody = vi.fn();
 
 vi.mock('@sistent/sistent', () => ({
   PROMPT_VARIANTS: { DANGER: 'danger' },
@@ -36,7 +38,11 @@ vi.mock('../../../utils/fileDownloader', () => ({
 }));
 
 vi.mock('@/store/slices/mesheryUi', () => ({
-  updateProgress: vi.fn(),
+  updateProgress: (...args: any[]) => updateProgress(...args),
+}));
+
+vi.mock('../import-design-request', () => ({
+  buildImportDesignRequestBody: (data: any) => buildImportDesignRequestBody(data),
 }));
 
 import { createPatternsActions } from './patterns-actions';
@@ -58,7 +64,7 @@ const baseDeps = () => {
     unpublishCatalog: vi.fn(),
     deletePattern: vi.fn(),
     deletePatternFile: vi.fn(),
-    importPattern: vi.fn(),
+    importDesign: vi.fn(),
     updatePattern: vi.fn(),
     uploadPatternFile: vi.fn(),
     deployPatternMutation: vi.fn().mockResolvedValue({}),
@@ -79,6 +85,12 @@ const baseDeps = () => {
 };
 
 describe('createPatternsActions', () => {
+  beforeEach(() => {
+    downloadContent.mockReset();
+    updateProgress.mockReset();
+    buildImportDesignRequestBody.mockReset();
+  });
+
   it('returns the canonical set of action methods', () => {
     const actions = createPatternsActions(baseDeps());
     const keys = [
@@ -179,7 +191,7 @@ describe('createPatternsActions', () => {
     expect(deps.setSelectedRowData).toHaveBeenCalledWith(null);
   });
 
-  it('handleDownload triggers download and notifies', () => {
+  it('handleDownload triggers download, notifies, and resets progress', () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
     const stop = vi.fn();
@@ -198,7 +210,86 @@ describe('createPatternsActions', () => {
       source_type: 'manifest',
       params: { param: 'v' },
     });
-    expect(deps.notify).toHaveBeenCalled();
+    expect(updateProgress.mock.calls).toEqual([
+      [{ showProgress: true }],
+      [{ showProgress: false }],
+    ]);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: '"Design 1" design downloaded',
+      event_type: 'info',
+    });
+  });
+
+  it('handleDownload clears progress and notifies error when downloadContent throws', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    const stop = vi.fn();
+    downloadContent.mockImplementationOnce(() => {
+      throw new Error('Download blocked');
+    });
+
+    actions.handleDownload(
+      { stopPropagation: stop } as any,
+      { id: 'd1', name: 'Broken Design' },
+      undefined,
+      undefined,
+    );
+
+    expect(stop).toHaveBeenCalled();
+    expect(updateProgress.mock.calls).toEqual([
+      [{ showProgress: true }],
+      [{ showProgress: false }],
+    ]);
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to download "Broken Design": Download blocked',
+      event_type: 'error',
+    });
+  });
+
+  it('handleDownload falls back to generic design label and clears progress when design is null', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    const stop = vi.fn();
+
+    actions.handleDownload({ stopPropagation: stop } as any, null, undefined, undefined);
+
+    expect(stop).toHaveBeenCalled();
+    expect(downloadContent).not.toHaveBeenCalled();
+    expect(updateProgress.mock.calls).toEqual([
+      [{ showProgress: true }],
+      [{ showProgress: false }],
+    ]);
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to download "design": Missing design ID',
+      event_type: 'error',
+    });
+  });
+
+  it('handleDownload does not call downloadContent and clears progress when design.id is missing', () => {
+    const deps = baseDeps();
+    const actions = createPatternsActions(deps);
+    const stop = vi.fn();
+
+    actions.handleDownload(
+      { stopPropagation: stop } as any,
+      { name: 'No ID Design' },
+      undefined,
+      undefined,
+    );
+
+    expect(stop).toHaveBeenCalled();
+    expect(downloadContent).not.toHaveBeenCalled();
+    expect(updateProgress.mock.calls).toEqual([
+      [{ showProgress: true }],
+      [{ showProgress: false }],
+    ]);
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to download "No ID Design": Missing design ID',
+      event_type: 'error',
+    });
   });
 
   it('handleError surfaces the failure as a notification', () => {
@@ -207,6 +298,58 @@ describe('createPatternsActions', () => {
     actions.handleError({ name: 'FAIL', error_msg: 'Something went wrong' })('boom');
     expect(deps.notify).toHaveBeenCalledWith({
       message: 'Something went wrong: boom',
+      event_type: 'error',
+    });
+  });
+
+  it('handleImportDesign uploads file imports using the resolved file metadata', async () => {
+    const deps = baseDeps();
+    deps.importDesign.mockReturnValue({ unwrap: () => Promise.resolve({}) });
+    buildImportDesignRequestBody.mockResolvedValue({
+      requestBody: {
+        name: 'Imported design',
+        fileName: 'imported-design.yaml',
+        file: [1, 2, 3],
+      },
+    });
+
+    const actions = createPatternsActions(deps);
+    await actions.handleImportDesign({
+      uploadType: 'File Upload',
+      name: 'Imported design',
+      file: 'data:text/plain;base64,QQ==',
+    });
+
+    expect(buildImportDesignRequestBody).toHaveBeenCalledWith({
+      uploadType: 'File Upload',
+      name: 'Imported design',
+      file: 'data:text/plain;base64,QQ==',
+    });
+    expect(deps.importDesign).toHaveBeenCalledWith({
+      body: {
+        name: 'Imported design',
+        fileName: 'imported-design.yaml',
+        file: [1, 2, 3],
+      },
+    });
+  });
+
+  it('handleImportDesign surfaces a missing file instead of dereferencing a null input', async () => {
+    const deps = baseDeps();
+    buildImportDesignRequestBody.mockResolvedValue({
+      errorMessage: 'Please choose a design file before continuing.',
+    });
+
+    const actions = createPatternsActions(deps);
+    await actions.handleImportDesign({
+      uploadType: 'File Upload',
+      name: 'Imported design',
+      file: undefined,
+    });
+
+    expect(deps.importDesign).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Please choose a design file before continuing.',
       event_type: 'error',
     });
   });

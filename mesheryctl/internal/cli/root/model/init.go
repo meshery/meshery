@@ -1,12 +1,15 @@
 package model
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -24,7 +27,7 @@ type cmdModelInitFlags struct {
 var modelInitFlags cmdModelInitFlags
 
 var initModelCmd = &cobra.Command{
-	Use:   "init",
+	Use:   "init <model-name>",
 	Short: "Generates scaffolding for convenient model creation",
 	Long: `Generates a folder structure and guides user on model creation
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/init`,
@@ -39,7 +42,7 @@ mesheryctl model init [model-name] --version [version] (default is v0.1.0)
 mesheryctl model init [model-name] --path [path-to-location] (default is current folder)
 
 // generate a folder structure in json format
-mesheryctl model init [model-name] --output-format [json|yaml|csv] (default is json)
+mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
     `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelInitFlags)
@@ -81,7 +84,13 @@ mesheryctl model init [model-name] --output-format [json|yaml|csv] (default is j
 		{
 			// if model/version folder already exists return with error
 			info, err := os.Stat(modelVersionFolder)
-			if !os.IsNotExist(err) && info.IsDir() {
+			// os.IsNotExist only covers ENOENT. A --path that is a regular file,
+			// or that points below one, makes Stat fail with ENOTDIR and return a
+			// nil FileInfo. Report the invalid target instead of dereferencing it.
+			if err != nil && !os.IsNotExist(err) {
+				return ErrModelInit(fmt.Errorf("cannot use %s as a model version folder: %w", modelVersionFolder, err))
+			}
+			if err == nil && info.IsDir() {
 				return ErrModelInitFromString(
 					fmt.Sprintf(
 						errInitFolderExists,
@@ -92,9 +101,12 @@ mesheryctl model init [model-name] --output-format [json|yaml|csv] (default is j
 		}
 
 		infoOnModelFolder, err := os.Stat(modelFolder)
+		if err != nil && !os.IsNotExist(err) {
+			return ErrModelInit(fmt.Errorf("cannot use %s as a model folder: %w", modelFolder, err))
+		}
 		// this indicates if model folder already exists (before we created it)
 		// this information will be used for clean up
-		isModelFolderAlreadyExists := !os.IsNotExist(err) && infoOnModelFolder.IsDir()
+		isModelFolderAlreadyExists := err == nil && infoOnModelFolder.IsDir()
 
 		utils.Log.Infof("Creating directory structure...")
 		err = os.MkdirAll(modelVersionFolder, initModelDirPerm)
@@ -121,6 +133,20 @@ mesheryctl model init [model-name] --output-format [json|yaml|csv] (default is j
 					if err != nil {
 						return ErrModelInit(err)
 					}
+					// The scaffold templates ship with placeholder identifiers
+					// ("untitled-model"/"Untitled Model", version "v0.0.1").
+					// Write the user-supplied model name and --version into
+					// every generated definition so the model is usable
+					// without a manual find-and-replace.
+					content, err = initModelInjectIdentity(
+						content,
+						modelInitFlags.OutputFormat,
+						templatePath == initModelTemplatePathModel,
+						initModelIdentity{Name: modelName, Version: modelInitFlags.Version},
+					)
+					if err != nil {
+						return ErrModelInit(err)
+					}
 					filePath := filepath.Join(
 
 						itemFolderPath,
@@ -129,13 +155,7 @@ mesheryctl model init [model-name] --output-format [json|yaml|csv] (default is j
 							".",
 						),
 					)
-					file, err := os.Create(filePath)
-					if err != nil {
-						return ErrModelInit(err)
-					}
-					defer func() { _ = file.Close() }() // Ensure the file is closed when the function exits
-
-					_, err = file.Write(content)
+					err = os.WriteFile(filePath, content, initModelFilePerm)
 					if err != nil {
 						return ErrModelInit(err)
 					}
@@ -161,7 +181,7 @@ mesheryctl model init [model-name] --output-format [json|yaml|csv] (default is j
 		if err != nil {
 			utils.Log.Info("Failure, cleaning up...")
 			if !isModelFolderAlreadyExists {
-				// if model folder didn'tv exist before -> delete it
+				// if model folder didn't exist before -> delete it
 				utils.Log.Infof("Removing %s", modelFolder)
 				_ = os.RemoveAll(modelFolder)
 			} else {
@@ -172,9 +192,95 @@ mesheryctl model init [model-name] --output-format [json|yaml|csv] (default is j
 			return err
 		}
 
-		// TODO put a model name into generated model file
 		return nil
 	},
+}
+
+// initModelIdentity is the user-supplied identity of the model being scaffolded.
+type initModelIdentity struct {
+	Name    string
+	Version string
+}
+
+// initModelInjectIdentity writes the model identity into a scaffolded
+// definition. The schemas templates ship with placeholder values
+// ("untitled-model", "Untitled Model", "v0.0.1"), so without this the generated
+// model would register under the placeholder name and version regardless of
+// what the user passed to `model init`.
+//
+// For the model definition itself (isModel), the top-level name, displayName
+// and version, and the nested model.version, are set. For a component or
+// relationship, the same fields are set on its nested `model` reference, which
+// is what ties the entity to its model at registration time.
+//
+// Content is decoded into a generic map so every other template field survives
+// the round-trip untouched.
+func initModelInjectIdentity(content []byte, outputFormat string, isModel bool, id initModelIdentity) ([]byte, error) {
+	var def map[string]interface{}
+	switch outputFormat {
+	case "json":
+		if err := json.Unmarshal(content, &def); err != nil {
+			return nil, err
+		}
+	case "yaml":
+		if err := yaml.Unmarshal(content, &def); err != nil {
+			return nil, err
+		}
+	default:
+		// Output format is validated in PreRunE; any other value is unreachable.
+		return nil, ErrModelUnsupportedOutputFormat(outputFormat)
+	}
+
+	target := def
+	if !isModel {
+		ref, ok := def["model"].(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("scaffold template has no model reference to set the model identity on")
+		}
+		target = ref
+	}
+	initModelSetIdentity(target, id)
+
+	if outputFormat == "yaml" {
+		return yaml.Marshal(def)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(def); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// initModelSetIdentity sets name, displayName and version on a model
+// definition (or a model reference), plus the nested model.version that
+// records the version of the packaged model.
+func initModelSetIdentity(model map[string]interface{}, id initModelIdentity) {
+	model["name"] = id.Name
+	model["displayName"] = initModelDeriveDisplayName(id.Name)
+	model["version"] = id.Version
+	nested, ok := model["model"].(map[string]interface{})
+	if !ok {
+		nested = map[string]interface{}{}
+		model["model"] = nested
+	}
+	nested["version"] = id.Version
+}
+
+// initModelDeriveDisplayName turns a system model name (e.g. "digitalocean-icons")
+// into a human-readable display name (e.g. "Digitalocean Icons"). It is only a
+// sensible default; users are expected to refine it during editing.
+func initModelDeriveDisplayName(modelName string) string {
+	replacer := strings.NewReplacer("-", " ", "_", " ")
+	words := strings.Fields(replacer.Replace(modelName))
+	for i, word := range words {
+		runes := []rune(word)
+		runes[0] = unicode.ToUpper(runes[0])
+		words[i] = string(runes)
+	}
+	return strings.Join(words, " ")
 }
 
 func init() {
@@ -185,6 +291,7 @@ func init() {
 
 const (
 	initModelDirPerm                  = 0o755
+	initModelFilePerm                 = 0o644
 	initModelModelSchema              = "schemas/constructs/v1beta2/model/model.yaml"
 	initModelTemplatePathModel        = "schemas/constructs/v1beta2/model/templates/model_template"
 	initModelTemplatePathComponent    = "schemas/constructs/v1beta3/component/templates/component_template"
@@ -213,7 +320,7 @@ $ mesheryctl model import {modelFolder}
 To export this model as OCI image:
 $ mesheryctl model build {modelName}/{modelVersion} --path {path}
 
-Detailed guide: https://docs.meshery.io/guides/creating-new-model-with-mesheryctl`
+Detailed guide: https://docs.meshery.io/reference/mesheryctl/model/init/`
 
 // TODO
 // initModelData fits well for json and yaml format

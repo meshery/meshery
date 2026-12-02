@@ -1,19 +1,17 @@
 import _ from 'lodash';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import { PROMPT_VARIANTS } from '@sistent/sistent';
 import { encodeDesignFile, getUnit8ArrayDecodedFile } from '../../../utils/utils';
 import { FILE_OPS } from '../../../utils/Enum';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import downloadContent from '../../../utils/fileDownloader';
 import { updateProgress } from '@/store/slices/mesheryUi';
+import { buildImportDesignRequestBody } from '../import-design-request';
 import { ACTION_TYPES } from './MesheryPatterns.constants';
 
 /**
  * Factory that returns the full set of CRUD / publish / clone / download
- * handlers used by the Designs page. Behavior is identical to the
- * original inline definitions in MesheryPatterns.tsx — the same RTK
- * mutations are called with the same payloads, the same notifications
- * are emitted, and the same modal/notification side-effects fire.
+ * handlers used by the Designs page.
  */
 export function createPatternsActions(deps) {
   const {
@@ -23,11 +21,12 @@ export function createPatternsActions(deps) {
     unpublishCatalog,
     deletePattern,
     deletePatternFile,
-    importPattern,
+    importDesign,
     updatePattern,
     uploadPatternFile,
     deployPatternMutation,
     undeployPatternMutation,
+    evaluateRelationships,
     // refs / state
     modalRef,
     meshModels,
@@ -226,13 +225,13 @@ export function createPatternsActions(deps) {
   }
 
   async function handleSubmit({ data, id, name, type, metadata, catalogData }) {
-    updateProgress({ showProgress: true });
     if (type === FILE_OPS.DELETE) {
       const response = await showModal(1, name);
-      if (response == 'CANCEL') {
+      if (!response || response === 'CANCEL') {
         updateProgress({ showProgress: false });
         return;
       }
+      updateProgress({ showProgress: true });
       deletePatternFile({
         id: id,
       })
@@ -250,6 +249,7 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.UPDATE) {
+      updateProgress({ showProgress: true });
       const design = yaml.load(data);
 
       updatePattern({
@@ -272,6 +272,7 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.FILE_UPLOAD || type === FILE_OPS.URL_UPLOAD) {
+      updateProgress({ showProgress: true });
       let body;
       if (type === FILE_OPS.FILE_UPLOAD) {
         body = JSON.stringify({
@@ -305,32 +306,22 @@ export function createPatternsActions(deps) {
     }
   }
 
-  function handleImportDesign(data) {
+  async function handleImportDesign(data) {
     updateProgress({ showProgress: true });
-    const { uploadType, name, url, file } = data;
+    const { name } = data;
 
-    let requestBody = null;
-    switch (uploadType) {
-      case 'File Upload': {
-        const fileElement = document.getElementById('root_file');
-        const fileName = fileElement.files[0].name;
-        requestBody = JSON.stringify({
-          name,
-          file_name: fileName,
-          file: getUnit8ArrayDecodedFile(file),
-        });
-        break;
-      }
-      case 'URL Import':
-        requestBody = JSON.stringify({
-          url,
-          name,
-        });
-        break;
+    const importRequest = await buildImportDesignRequestBody(data);
+    if ('errorMessage' in importRequest) {
+      updateProgress({ showProgress: false });
+      notify({
+        message: importRequest.errorMessage,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      return;
     }
 
-    importPattern({
-      importBody: requestBody,
+    return importDesign({
+      body: importRequest.requestBody,
     })
       .unwrap()
       .then(() => {
@@ -377,15 +368,55 @@ export function createPatternsActions(deps) {
     e.stopPropagation();
     updateProgress({ showProgress: true });
     try {
+      if (!design?.id) {
+        throw new Error('Missing design ID');
+      }
       let id = design.id;
       let name = design.name;
       downloadContent({ id, name, type: 'pattern', source_type, params });
-      updateProgress({ showProgress: false });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
-    } catch (e) {
-      console.error(e);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      notify({
+        message: `Failed to download "${design?.name ?? 'design'}": ${errorMessage}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    } finally {
+      updateProgress({ showProgress: false });
     }
   };
+
+  function handleEvaluateRelationship(pattern) {
+    updateProgress({ showProgress: true });
+    try {
+      const design =
+        typeof pattern.patternFile === 'string'
+          ? yaml.load(pattern.patternFile)
+          : pattern.patternFile;
+
+      evaluateRelationships({
+        body: {
+          design: { ...design, relationships: [] },
+          options: { returnDiffOnly: false, enableTrace: false },
+        },
+      })
+        .unwrap()
+        .then(() => {
+          updateProgress({ showProgress: false });
+          notify({
+            message: `"${pattern.name}" design evaluated`,
+            event_type: EVENT_TYPES.SUCCESS,
+          });
+        })
+        .catch((error) => {
+          updateProgress({ showProgress: false });
+          handleError(ACTION_TYPES.EVALUATE_RELATIONSHIP)(error);
+        });
+    } catch (error) {
+      updateProgress({ showProgress: false });
+      handleError(ACTION_TYPES.EVALUATE_RELATIONSHIP)(error);
+    }
+  }
 
   return {
     handleError,
@@ -404,6 +435,7 @@ export function createPatternsActions(deps) {
     handleImportDesign,
     deletePatterns,
     handleDownload,
+    handleEvaluateRelationship,
     showModal,
   };
 }

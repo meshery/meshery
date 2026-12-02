@@ -230,7 +230,7 @@ system-context:
 perf:
   name: perf
   description: Gestión del rendimiento y evaluación comparativa mediante la CLI de Meshery
-  usage: mesheryctl perf --name "a quick stress test" --url http://192.168.1.15/productpage --qps 300 --concurrent-requests 2 --duration 30s --token "provider=Layer5"
+  usage: mesheryctl perf --name "a quick stress test" --url http://192.168.1.15/productpage --qps 300 --concurrent-requests 2 --duration 30s --token "provider=Meshery"
 
   flags:
     output-format:
@@ -334,7 +334,7 @@ mesh:
       flags:
         adapter:
           name: --adapter, -a
-          description: (obligatorio) adaptador que se utilizará para la validación. El valor predeterminado es "meshery-osm:10010"
+          description: (obligatorio) adaptador que se utilizará para la validación. El valor predeterminado es "meshery-nsm"
           usage: mesheryctl mesh validate --adapter [name of the adapter]
         namespace:
           name: --namespace, -n
@@ -356,7 +356,7 @@ mesh:
       flags:
         adapter:
           name: --adapter, -a
-          description: (obligatorio) adaptador que se utilizará para la validación. El valor predeterminado es "meshery-osm:10010".
+          description: (obligatorio) adaptador que se utilizará para la validación.
           usage: mesheryctl mesh deploy --adapter [name of the adapter]
         namespace:
           name: --namespace, -n
@@ -419,7 +419,7 @@ pattern:
         all:
           name: --all, -a
           description: mostrar todo el contenido del archivo de patrón
-          usage: mesheryctl design view [pattern-name|pattern-id] --all
+          usage: mesheryctl design view --all
         json:
           name: -o json
           description: mostrar el contenido de un patrón en formato json

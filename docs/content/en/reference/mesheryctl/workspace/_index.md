@@ -3,6 +3,9 @@ title: mesheryctl-workspace
 display_title: false
 command: workspace
 subcommand: nil
+categories: [mesheryctl-workspace]
+aliases:
+- /reference/references/mesheryctl/workspace/
 ---
 
 # mesheryctl workspace
@@ -11,30 +14,56 @@ Manage workspaces under an organization
 
 ## Synopsis
 
-Create, list of workspaces under an organization
+Create, list, and view workspaces under an organization
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl workspace [flags]
 
+</div>
 </div>
 </pre> 
 
 ## Examples
 
-To view a list workspaces
+List workspaces under a specific organization
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl workspace list --orgId [orgId]
 
 </div>
+</div>
 </pre> 
 
-To create a workspace
+Create a workspace
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl workspace create --orgId [orgId] --name [name] --description [description]
 
+</div>
+</div>
+</pre> 
+
+View details of a specific workspace by ID
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl workspace view [workspace-id] --orgId [orgId]
+
+</div>
+</div>
+</pre> 
+
+View details of a specific workspace by name
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl workspace view [workspace-name] --orgId [orgId]
+
+</div>
 </div>
 </pre> 
 
@@ -42,8 +71,7 @@ mesheryctl workspace create --orgId [orgId] --name [name] --description [descrip
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --count   total number of registered workspaces
-  -h, --help    help for workspace
+  -h, --help   help for workspace
 
 </div>
 </pre>
@@ -52,7 +80,7 @@ mesheryctl workspace create --orgId [orgId] --name [name] --description [descrip
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -60,4 +88,4 @@ mesheryctl workspace create --orgId [orgId] --name [name] --description [descrip
 
 ## See Also
 
-Go back to [command reference index](/reference/mesheryctl/), if you want to add content manually to the CLI documentation, please refer to the [instruction](/project/contributing/contributing-cli#preserving-manually-added-documentation) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

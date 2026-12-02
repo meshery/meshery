@@ -1,37 +1,47 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { MODELS, COMPONENTS, RELATIONSHIPS, REGISTRANTS } from '../../constants/navigator';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  MeshModelToolbar,
+  MODELS,
+  COMPONENTS,
+  RELATIONSHIPS,
+  REGISTRANTS,
+  CONNECTIONS,
+} from '../../constants/navigator';
+import {
   MainContainer,
   TreeWrapper,
   DetailsContainer,
   InnerContainer,
-  CardStyle,
+  WorkloadsContainer,
 } from '@/assets/styles/general/tool.styles';
+import TabCard from './TabCard';
 import MesheryTreeView from './MesheryTreeView';
 import MeshModelDetails from './MeshModelDetails';
-import { toLower } from 'lodash';
 import { useRouter } from 'next/router';
 import {
   useLazyGetMeshModelsQuery,
   useLazyGetComponentsQuery,
   useLazyGetRelationshipsQuery,
   useLazyGetRegistrantsQuery,
+  useLazyGetConnectionDefinitionsQuery,
+  useGetMeshModelsQuery,
+  useGetComponentsQuery,
+  useGetRelationshipsQuery,
+  useGetRegistrantsQuery,
+  useGetConnectionDefinitionsQuery,
 } from '@/rtk-query/meshModel';
 import { groupRelationshipsByKind, removeDuplicateVersions } from './helper';
+import { MeshModelTabBar } from './MeshModelTabBar';
+import { fetchRegistryViewData } from './registryFetch';
 import _ from 'lodash';
-import {
-  Button,
-  NoSsr,
-  AddCircleIcon as AddIcon,
-  ExternalLinkIcon as LinkIcon,
-  FileUploadIcon as UploadIcon,
-} from '@sistent/sistent';
-import { iconSmall } from 'css/icons.styles';
+import { NoSsr, useHasPermission, useMediaQuery } from '@sistent/sistent';
+import { Keys } from '@meshery/schemas/permissions';
+import DefaultError from '../general/error-404/index';
+import { useTheme } from '@/theme';
 import { useInfiniteScrollRef, useMeshModelComponentRouter } from './hooks';
 import ImportModelModal from './ImportModelModal';
 import CreateModelModal from './CreateModelModal';
 import CreateRelationshipModal from './CreateRelationshipModal';
+import MeshModelMobileDetails from './MeshModelMobileDetails';
 
 type MeshModelComponentProps = {
   settingsRouter?: (_router: any) => { handleChangeSelectedTab?: (_tab: string) => void };
@@ -46,6 +56,20 @@ const MeshModelComponent_ = ({
   externalSearchText = null, // External search text from modal
   externalSelectedItemUUID = null, // External selected item UUID from modal
 }: MeshModelComponentProps) => {
+  const canViewRegistry = useHasPermission(Keys.MesherySystemViewRegistry);
+  const canViewRegistryRef = useRef(canViewRegistry);
+  const fetchRequestIdRef = useRef(0);
+  const trackedQueryHandlesRef = useRef<Set<{ unsubscribe?: () => void; abort?: () => void }>>(
+    new Set(),
+  );
+
+  // Sync synchronously in commit phase (before paint or promise continuations) so
+  // neither aborted renders nor pre-passive-effect microtasks read a stale ref.
+  useLayoutEffect(() => {
+    canViewRegistryRef.current = canViewRegistry;
+  }, [canViewRegistry]);
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const router = useRouter();
   // -> use settingsRouter when not in modal mode (Settings page)
   const { handleChangeSelectedTab } =
@@ -59,6 +83,7 @@ const MeshModelComponent_ = ({
     Components: 0,
     Relationships: 0,
     Registrants: 0,
+    Connections: 0,
   });
 
   // Use external search text if provided, otherwise use query from router
@@ -78,6 +103,7 @@ const MeshModelComponent_ = ({
   const [registrantFilters, setRegistrantsFilters] = useState<{ page: number }>({ page: 0 });
   const [componentsFilters, setComponentsFilters] = useState<{ page: number }>({ page: 0 });
   const [relationshipsFilters, setRelationshipsFilters] = useState<{ page: number }>({ page: 0 });
+  const [connectionsFilters, setConnectionsFilters] = useState<{ page: number }>({ page: 0 });
 
   /**
    * RTK Lazy Queries
@@ -86,47 +112,114 @@ const MeshModelComponent_ = ({
   const [getComponentsData, componentsRes] = useLazyGetComponentsQuery();
   const [getRelationshipsData, relationshipsRes] = useLazyGetRelationshipsQuery();
   const [getRegistrantsData, registrantsRes] = useLazyGetRegistrantsQuery();
+  const [getConnectionDefinitionsData, connectionsRes] = useLazyGetConnectionDefinitionsQuery();
 
-  const modelsData = modelsRes.data;
-  const registrantsData = registrantsRes.data;
-  const componentsData = componentsRes.data;
-  const relationshipsData = relationshipsRes.data;
+  /**
+   * RTK Queries for counts
+   */
+  const { data: modelsCountData } = useGetMeshModelsQuery(
+    {
+      params: { page: 0, pagesize: 1, components: false, relationships: false },
+    },
+    { skip: !canViewRegistry },
+  );
+  const { data: componentsCountData } = useGetComponentsQuery(
+    {
+      params: { page: 0, pagesize: 1, trim: true },
+    },
+    { skip: !canViewRegistry },
+  );
+  const { data: relationshipsCountData } = useGetRelationshipsQuery(
+    {
+      params: { page: 0, pagesize: 1 },
+    },
+    { skip: !canViewRegistry },
+  );
+  const { data: registrantsCountData } = useGetRegistrantsQuery(
+    {
+      params: { page: 0, pagesize: 1 },
+    },
+    { skip: !canViewRegistry },
+  );
+  const { data: connectionsCountData } = useGetConnectionDefinitionsQuery(
+    {
+      params: { page: 0, pagesize: 1 },
+    },
+    { skip: !canViewRegistry },
+  );
 
-  const hasMoreModels = modelsData?.totalCount > modelsData?.pageSize * modelsData?.page;
+  const modelsData = canViewRegistry ? modelsRes.data : undefined;
+  const registrantsData = canViewRegistry ? registrantsRes.data : undefined;
+  const componentsData = canViewRegistry ? componentsRes.data : undefined;
+  const relationshipsData = canViewRegistry ? relationshipsRes.data : undefined;
+  const connectionsData = canViewRegistry ? connectionsRes.data : undefined;
+
+  const hasMoreModels =
+    modelsData?.totalCount > modelsData?.pageSize * ((modelsData?.page || 0) + 1);
   const hasMoreRegistrants =
-    registrantsData?.totalCount > registrantsData?.pageSize * registrantsData?.page;
+    registrantsData?.totalCount > registrantsData?.pageSize * ((registrantsData?.page || 0) + 1);
   const hasMoreComponents =
-    componentsData?.totalCount > componentsData?.pageSize * componentsData?.page;
+    componentsData?.totalCount > componentsData?.pageSize * ((componentsData?.page || 0) + 1);
   const hasMoreRelationships =
-    componentsData?.totalCount > relationshipsData?.pageSize * relationshipsData?.page;
+    relationshipsData?.totalCount >
+    relationshipsData?.pageSize * ((relationshipsData?.page || 0) + 1);
+  const hasMoreConnections =
+    connectionsData?.totalCount > connectionsData?.pageSize * ((connectionsData?.page || 0) + 1);
 
   const loadNextModelsPage = useCallback(() => {
-    if (modelsRes.isLoading || modelsRes.isFetching || !hasMoreModels) {
+    if (!canViewRegistry || modelsRes.isLoading || modelsRes.isFetching || !hasMoreModels) {
       return;
     }
     setModelsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
-  }, [modelsRes, hasMoreModels]);
+  }, [canViewRegistry, modelsRes, hasMoreModels]);
 
   const loadNextRegistrantsPage = useCallback(() => {
-    if (registrantsRes.isLoading || registrantsRes.isFetching || !hasMoreRegistrants) {
+    if (
+      !canViewRegistry ||
+      registrantsRes.isLoading ||
+      registrantsRes.isFetching ||
+      !hasMoreRegistrants
+    ) {
       return;
     }
     setRegistrantsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
-  }, [registrantsRes, hasMoreRegistrants]);
+  }, [canViewRegistry, registrantsRes, hasMoreRegistrants]);
 
   const loadNextComponentsPage = useCallback(() => {
-    if (componentsRes.isLoading || componentsRes.isFetching || !hasMoreComponents) {
+    if (
+      !canViewRegistry ||
+      componentsRes.isLoading ||
+      componentsRes.isFetching ||
+      !hasMoreComponents
+    ) {
       return;
     }
     setComponentsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
-  }, [componentsRes, hasMoreComponents]);
+  }, [canViewRegistry, componentsRes, hasMoreComponents]);
 
   const loadNextRelationshipsPage = useCallback(() => {
-    if (relationshipsRes.isLoading || relationshipsRes.isFetching || !hasMoreRelationships) {
+    if (
+      !canViewRegistry ||
+      relationshipsRes.isLoading ||
+      relationshipsRes.isFetching ||
+      !hasMoreRelationships
+    ) {
       return;
     }
     setRelationshipsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
-  }, [relationshipsRes, hasMoreRelationships]);
+  }, [canViewRegistry, relationshipsRes, hasMoreRelationships]);
+
+  const loadNextConnectionsPage = useCallback(() => {
+    if (
+      !canViewRegistry ||
+      connectionsRes.isLoading ||
+      connectionsRes.isFetching ||
+      !hasMoreConnections
+    ) {
+      return;
+    }
+    setConnectionsFilters((prev) => ({ ...prev, page: prev.page + 1 }));
+  }, [canViewRegistry, connectionsRes, hasMoreConnections]);
   /**
    * IntersectionObservers
    */
@@ -134,72 +227,73 @@ const MeshModelComponent_ = ({
   const lastComponentRef = useInfiniteScrollRef(loadNextComponentsPage);
   const lastRelationshipRef = useInfiniteScrollRef(loadNextRelationshipsPage);
   const lastRegistrantRef = useInfiniteScrollRef(loadNextRegistrantsPage);
+  const lastConnectionRef = useInfiniteScrollRef(loadNextConnectionsPage);
+
+  const cancelActiveFetch = useCallback(() => {
+    fetchRequestIdRef.current += 1;
+    for (const handle of trackedQueryHandlesRef.current) {
+      handle.unsubscribe?.();
+      handle.abort?.();
+    }
+    trackedQueryHandlesRef.current.clear();
+  }, []);
+
+  const runTrackedQuery = useCallback((queryPromise) => {
+    trackedQueryHandlesRef.current.add(queryPromise);
+    return queryPromise;
+  }, []);
 
   const fetchData = useCallback(async () => {
-    try {
-      let response;
-      switch (view) {
-        case MODELS:
-          response = await getMeshModelsData(
-            {
-              params: {
-                page: searchText ? 0 : modelFilters.page,
-                pagesize: searchText ? 'all' : 25,
-                components: false,
-                relationships: false,
-                search: searchText || '',
-              },
-            },
-            true, // arg to use cache as default
-          );
-          break;
-        case COMPONENTS:
-          response = await getComponentsData(
-            {
-              params: {
-                page: searchText ? 0 : componentsFilters.page,
-                pagesize: searchText ? 'all' : rowsPerPage,
-                search: searchText || '',
-                trim: true,
-              },
-            },
-            true,
-          );
-          break;
-        case RELATIONSHIPS:
-          response = await getRelationshipsData(
-            {
-              params: {
-                page: searchText ? 0 : relationshipsFilters.page,
-                pagesize: 'all',
-                search: searchText || '',
-              },
-            },
-            true,
-          );
-          break;
-        case REGISTRANTS:
-          response = await getRegistrants();
+    if (!canViewRegistryRef.current) {
+      return;
+    }
+    const requestId = ++fetchRequestIdRef.current;
+    const isStale = () => !canViewRegistryRef.current || requestId !== fetchRequestIdRef.current;
 
-          break;
-        default:
-          break;
+    try {
+      const response = await fetchRegistryViewData({
+        view,
+        searchText,
+        checked,
+        rowsPerPage,
+        page,
+        modelFilters,
+        componentsFilters,
+        relationshipsFilters,
+        registrantFilters,
+        connectionsFilters,
+        getMeshModelsData,
+        getComponentsData,
+        getRelationshipsData,
+        getRegistrantsData,
+        getConnectionDefinitionsData,
+        runTrackedQuery,
+        isStale,
+      });
+      if (isStale()) {
+        return;
+      }
+      if (view === REGISTRANTS) {
+        setRowsPerPage(25);
       }
       if (response?.data && response.data[view.toLowerCase()]) {
         // When search or "show duplicates" functionality is active:
         // Avoid appending data to the previous dataset.
         // preventing duplicate entries and ensuring the UI reflects the API's response accurately.
         // For instance, during a search, display the data returned by the API instead of appending it to the previous results.
-        let newData = [];
-        if (response.data[view.toLowerCase()]) {
-          newData =
-            searchText || view === RELATIONSHIPS
-              ? [...response.data[view.toLowerCase()]]
-              : [...resourcesDetail, ...response.data[view.toLowerCase()]];
-        }
-
-        // Set unique data
-        setResourcesDetail(_.uniqWith(newData, _.isEqual));
+        // Use functional setState so we don't need resourcesDetail in the
+        // useCallback dependency array (which caused a stale-closure re-fetch
+        // loop and the 2304ms Redux middleware warning).
+        setResourcesDetail((prev) => {
+          const incoming = response.data[view.toLowerCase()];
+          const combined =
+            searchText || (checked && view === MODELS) || view === RELATIONSHIPS
+              ? [...incoming]
+              : [...prev, ...incoming];
+          // Use _.uniqWith for safe deep equality deduplication, as
+          // not all objects (e.g. static seed files) carry unique UUIDs.
+          return _.uniqWith(combined, _.isEqual);
+        });
 
         // Deeplink may contain higher rowsPerPage val for first time fetch
         // In such case set it to default as 14 after UI renders
@@ -209,72 +303,32 @@ const MeshModelComponent_ = ({
         }
       }
     } catch (error) {
+      if (isStale()) {
+        return;
+      }
       console.error(`Failed to fetch ${view.toLowerCase()}:`, error);
       setResourcesDetail([]); // Set empty array on error
     }
   }, [
+    runTrackedQuery,
     getMeshModelsData,
     getComponentsData,
     getRelationshipsData,
     getRegistrantsData,
+    getConnectionDefinitionsData,
     modelFilters,
+    componentsFilters,
+    relationshipsFilters,
     registrantFilters,
+    connectionsFilters,
     view,
     page,
     rowsPerPage,
     searchText,
-    resourcesDetail,
+    // resourcesDetail intentionally omitted — read via functional setState above
+    // to avoid stale-closure re-fetch loop and O(n²) _.isEqual dedup.
     checked,
   ]);
-
-  const getRegistrants = async () => {
-    let registrantResponse;
-    let response;
-    registrantResponse = await getRegistrantsData(
-      {
-        params: {
-          page: searchText ? 0 : registrantFilters.page,
-          pagesize: searchText ? 'all' : 25,
-          search: searchText || '',
-        },
-      },
-      true,
-    );
-    if (registrantResponse.data && registrantResponse.data.registrants) {
-      const registrants = registrantResponse.data.registrants;
-      const tempResourcesDetail = [];
-
-      for (let registrant of registrants) {
-        let hostname = toLower(registrant?.hostname);
-        const { data: modelRes } = await getMeshModelsData(
-          {
-            params: {
-              page: page?.Models,
-              pagesize: 'all',
-              registrant: hostname,
-              components: false,
-              relationships: false,
-            },
-          },
-          true,
-        );
-        if (modelRes.models && modelRes.models.length > 0) {
-          const updatedRegistrant = {
-            ...registrant,
-            models: removeDuplicateVersions(modelRes.models) || [],
-          };
-          tempResourcesDetail.push(updatedRegistrant);
-        }
-      }
-      response = {
-        data: {
-          registrants: tempResourcesDetail,
-        },
-      };
-    }
-    setRowsPerPage(25);
-    return response;
-  };
   const handleTabClick = (selectedView) => {
     // -> use settingsRouter when not in modal mode (Settings page)
     if (handleChangeSelectedTab && externalView === null) {
@@ -289,6 +343,7 @@ const MeshModelComponent_ = ({
     setRegistrantsFilters({ page: 0 });
     setComponentsFilters({ page: 0 });
     setRelationshipsFilters({ page: 0 });
+    setConnectionsFilters({ page: 0 });
     setPage({
       Models: 0,
       Components: 0,
@@ -316,6 +371,11 @@ const MeshModelComponent_ = ({
     }
   };
 
+  // Memoize so MesheryTreeView receives the same array reference when nothing
+  // has changed. This is what makes the O(1) referential guard in
+  // MesheryTreeView.tsx safe (prevState.data === data).
+  const treeData = useMemo(modifyData, [resourcesDetail, view, checked]);
+
   useEffect(() => {
     if (searchText !== null && page[view] > 0) {
       setPage({
@@ -328,13 +388,38 @@ const MeshModelComponent_ = ({
   }, [searchText]);
 
   useEffect(() => {
+    if (!canViewRegistry) {
+      cancelActiveFetch();
+      setResourcesDetail([]);
+      setShowDetailsData({ type: '', data: {} });
+      setIsImportModalOpen(false);
+      setIsCreateModalOpen(false);
+      setIsRelationshipModalOpen(false);
+      return undefined;
+    }
     fetchData();
-  }, [view, page, rowsPerPage, checked, searchText, modelFilters, registrantFilters]);
+    return () => {
+      cancelActiveFetch();
+    };
+  }, [
+    canViewRegistry,
+    cancelActiveFetch,
+    view,
+    page,
+    rowsPerPage,
+    checked,
+    searchText,
+    modelFilters,
+    registrantFilters,
+    connectionsFilters,
+  ]);
 
-  // Update view when external view changes (for modal usage)
+  // Sync view state with externalView or selectedTab (for modal or route usage)
   useEffect(() => {
-    if (externalView && externalView !== view) {
-      setView(externalView);
+    const newView =
+      externalView ?? (typeof selectedTab === 'string' ? selectedTab : selectedTab?.[0]);
+    if (newView && newView !== view) {
+      setView(newView);
       setResourcesDetail([]);
       setSearchText(externalSearchText || null);
       setModelsFilters({ page: 0 });
@@ -352,7 +437,7 @@ const MeshModelComponent_ = ({
         data: {},
       });
     }
-  }, [externalView, externalSearchText]);
+  }, [externalView, selectedTab, externalSearchText]);
 
   useEffect(() => {
     if (externalSearchText !== null && externalSearchText !== searchText) {
@@ -360,8 +445,12 @@ const MeshModelComponent_ = ({
     }
   }, [externalSearchText]);
 
+  if (!canViewRegistry) {
+    return <DefaultError permissionKey={Keys.MesherySystemViewRegistry} />;
+  }
+
   return (
-    <div data-test="workloads">
+    <WorkloadsContainer data-test="workloads">
       <ImportModelModal
         isImportModalOpen={isImportModalOpen}
         setIsImportModalOpen={setIsImportModalOpen}
@@ -377,7 +466,7 @@ const MeshModelComponent_ = ({
 
       <MainContainer>
         {(view === MODELS || view === RELATIONSHIPS) && (
-          <TabBar
+          <MeshModelTabBar
             openImportModal={() => setIsImportModalOpen(true)}
             openCreateModal={() => setIsCreateModalOpen(true)}
             openRelationshipModal={() => setIsRelationshipModalOpen(true)}
@@ -388,27 +477,33 @@ const MeshModelComponent_ = ({
           <InnerContainer>
             <TabCard
               label="Models"
-              count={modelsData?.totalCount || 0}
+              count={modelsData?.totalCount ?? modelsCountData?.totalCount ?? 0}
               active={view === MODELS}
               onClick={() => handleTabClick(MODELS)}
             />
             <TabCard
               label="Components"
-              count={componentsData?.totalCount || 0}
+              count={componentsData?.totalCount ?? componentsCountData?.totalCount ?? 0}
               active={view === COMPONENTS}
               onClick={() => handleTabClick(COMPONENTS)}
             />
             <TabCard
               label="Relationships"
-              count={relationshipsData?.totalCount || 0}
+              count={relationshipsData?.totalCount ?? relationshipsCountData?.totalCount ?? 0}
               active={view === RELATIONSHIPS}
               onClick={() => handleTabClick(RELATIONSHIPS)}
             />
             <TabCard
               label="Registrants"
-              count={registrantsData?.totalCount || 0}
+              count={registrantsData?.totalCount ?? registrantsCountData?.totalCount ?? 0}
               active={view === REGISTRANTS}
               onClick={() => handleTabClick(REGISTRANTS)}
+            />
+            <TabCard
+              label="Connections"
+              count={connectionsData?.totalCount ?? connectionsCountData?.totalCount ?? 0}
+              active={view === CONNECTIONS}
+              onClick={() => handleTabClick(CONNECTIONS)}
             />
           </InnerContainer>
         )}
@@ -426,7 +521,7 @@ const MeshModelComponent_ = ({
             }}
           >
             <MesheryTreeView
-              data={modifyData()}
+              data={treeData}
               view={view}
               setSearchText={setSearchText}
               setPage={setPage}
@@ -444,111 +539,43 @@ const MeshModelComponent_ = ({
                 [REGISTRANTS]: lastRegistrantRef,
                 [COMPONENTS]: lastComponentRef,
                 [RELATIONSHIPS]: lastRelationshipRef,
+                [CONNECTIONS]: lastConnectionRef,
               }}
               isFetching={{
                 [MODELS]: modelsRes.isFetching,
                 [REGISTRANTS]: registrantsRes.isFetching,
                 [COMPONENTS]: componentsRes.isFetching,
                 [RELATIONSHIPS]: relationshipsRes.isFetching,
+                [CONNECTIONS]: connectionsRes.isFetching,
               }}
               isLoading={{
                 [MODELS]: modelsRes.isLoading,
                 [REGISTRANTS]: registrantsRes.isLoading,
                 [COMPONENTS]: componentsRes.isLoading,
                 [RELATIONSHIPS]: relationshipsRes.isLoading,
+                [CONNECTIONS]: connectionsRes.isLoading,
               }}
             />
           </DetailsContainer>
-          <MeshModelDetails
-            view={view}
-            setShowDetailsData={setShowDetailsData}
-            showDetailsData={showDetailsData}
-          />
+          {isMobile ? (
+            <MeshModelMobileDetails
+              view={view}
+              showDetailsData={showDetailsData}
+              setShowDetailsData={setShowDetailsData}
+            />
+          ) : (
+            <MeshModelDetails view={view} showDetailsData={showDetailsData} />
+          )}
         </TreeWrapper>
       </MainContainer>
-    </div>
+    </WorkloadsContainer>
   );
 };
 
-const TabBar = ({ openImportModal, openCreateModal, view, openRelationshipModal }) => {
-  return (
-    <MeshModelToolbar>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '1rem', // Add some space between buttons
-        }}
-      >
-        {view === MODELS && (
-          <>
-            <Button
-              aria-label="Create Model"
-              variant="contained"
-              color="primary"
-              onClick={openCreateModal}
-              style={{ display: 'flex' }}
-              disabled={false} //TODO: Need to make key for this component
-              startIcon={<AddIcon style={iconSmall} />}
-              data-testid="TabBar-Button-CreateModel"
-            >
-              Create Model
-            </Button>
-            <Button
-              aria-label="Import Model"
-              variant="contained"
-              color="primary"
-              onClick={openImportModal}
-              style={{ display: 'flex' }}
-              disabled={false} //TODO: Need to make key for this component
-              startIcon={<UploadIcon />}
-              data-testid="TabBar-Button-ImportModel"
-            >
-              Import Model
-            </Button>
-          </>
-        )}
-
-        {view === RELATIONSHIPS && (
-          <Button
-            aria-label="Create Relationship"
-            variant="contained"
-            color="primary"
-            onClick={openRelationshipModal}
-            style={{ display: 'flex' }}
-            disabled={false}
-            startIcon={<LinkIcon />}
-            data-testid="TabBar-Button-CreateRelationship"
-          >
-            Create Relationship
-          </Button>
-        )}
-      </div>
-      {/*
-      This builk operation is not yet supported
-      <DisableButton disabled variant="contained" startIcon={<DoNotDisturbOnIcon />}>
-        Ignore
-      </DisableButton> */}
-    </MeshModelToolbar>
-  );
-};
-
-const TabCard = ({ label, count, active, onClick }) => {
-  return (
-    <CardStyle isSelected={active} elevation={3} onClick={onClick}>
-      <span
-        style={{
-          fontSize: '1rem',
-          marginLeft: '4px',
-        }}
-      >
-        {`(${count})`}
-      </span>
-      {label}
-    </CardStyle>
-  );
-};
+/**
+ * Renders the registry browser for models, components, relationships,
+ * registrants, and connection definitions when permitted.
+ */
 const MeshModelComponent = (props) => {
   return (
     <NoSsr>

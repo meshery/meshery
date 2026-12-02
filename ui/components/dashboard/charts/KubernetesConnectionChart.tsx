@@ -1,30 +1,52 @@
 import React, { useMemo } from 'react';
 import { donut } from 'billboard.js';
-import BBChart from '../../BBChart';
+import BBChart from '../../general/BBChart';
 import { dataToColors, isValidColumnName } from '../../../utils/charts';
 import Link from 'next/link';
-import { iconSmall } from '../../../css/icons.styles';
-import { CustomTextTooltip } from '@/components/meshery-mesh-interface/PatternService/CustomTextTooltip';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
-import CAN from '@/utils/can';
-import { keys } from '@/utils/permission_constants';
+import { Keys } from '@meshery/schemas/permissions';
 import { useRouter } from 'next/router';
-import { DashboardSection } from '../style';
+import { CoreConnectionKinds } from '@/utils/Enum';
+import { DashboardSection, LoadingContainer } from '../style';
 import ConnectCluster from './ConnectCluster';
-import { Box, InfoOutlined, KubernetesIcon, Typography, useTheme } from '@sistent/sistent';
+import {
+  Box,
+  CircularProgress,
+  InfoTooltip,
+  KubernetesIcon,
+  Typography,
+  useHasPermission,
+  useTheme,
+} from '@sistent/sistent';
+import WidgetErrorFallback from '../widgets/WidgetErrorFallback';
 
+/**
+ * Displays Kubernetes cluster connection counts by status on the Dashboard.
+ * Skips the connections query unless `Keys.WorkspaceManagementViewConnections` is granted.
+ */
 export default function KubernetesConnectionStatsChart() {
-  const { data: connectionData } = useGetConnectionsQuery({
-    page: 0,
-    pagesize: 'all',
-    kind: JSON.stringify(['kubernetes']),
-  });
+  const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
+  const {
+    data: connectionData,
+    isLoading,
+    isError,
+  } = useGetConnectionsQuery(
+    {
+      page: 0,
+      // Plain ?kind=kubernetes (not JSON-encoded).
+      pageSize: 'all',
+      kind: CoreConnectionKinds.kubernetes,
+    },
+    {
+      skip: !canViewConnections,
+    },
+  );
   const router = useRouter();
   const theme = useTheme();
 
   const chartData = useMemo(
     () =>
-      connectionData?.connections
+      canViewConnections && connectionData?.connections
         ? Object.entries(
             connectionData.connections.reduce(
               (acc: Record<string, number>, connection: { status: string }) => {
@@ -37,7 +59,7 @@ export default function KubernetesConnectionStatsChart() {
             ),
           )
         : [],
-    [connectionData?.connections],
+    [canViewConnections, connectionData?.connections],
   );
 
   const chartOptions = useMemo(
@@ -50,6 +72,7 @@ export default function KubernetesConnectionStatsChart() {
         type: donut(),
         colors: dataToColors(chartData, theme),
         onclick: function () {
+          if (!canViewConnections) return;
           router.push('/management/connections');
         },
       },
@@ -75,10 +98,9 @@ export default function KubernetesConnectionStatsChart() {
         },
       },
     }),
-    [chartData, router, theme],
+    [chartData, canViewConnections, router, theme],
   );
 
-  const canViewConnections = CAN(keys.VIEW_CONNECTIONS.action, keys.VIEW_CONNECTIONS.subject);
   const header = (
     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -94,18 +116,37 @@ export default function KubernetesConnectionStatsChart() {
           KUBERNETES CLUSTER STATUS
         </Typography>
       </div>
-      <div onClick={(e) => e.stopPropagation()}>
-        <CustomTextTooltip title="This chart shows the status of connections to your Kubernetes clusters.">
-          <div>
-            <InfoOutlined
-              color={theme.palette.icon.default}
-              style={{ ...iconSmall, marginLeft: '0.5rem', cursor: 'pointer' }}
-            />
-          </div>
-        </CustomTextTooltip>
+      <div onClick={(e) => e.stopPropagation()} style={{ color: theme.palette.icon.default }}>
+        <InfoTooltip
+          helpText="This chart shows the status of connections to your Kubernetes clusters."
+          style={{ marginLeft: '5px' }}
+        />
       </div>
     </div>
   );
+
+  if (canViewConnections && isLoading) {
+    return (
+      <DashboardSection>
+        {header}
+        <LoadingContainer>
+          <CircularProgress />
+        </LoadingContainer>
+      </DashboardSection>
+    );
+  }
+
+  if (canViewConnections && isError) {
+    return (
+      <DashboardSection>
+        {header}
+        <WidgetErrorFallback
+          widgetTitle="Kubernetes Cluster Status"
+          message="Unable to load your cluster connections. Please try again later."
+        />
+      </DashboardSection>
+    );
+  }
 
   if (chartData.length === 0) {
     return (
@@ -126,28 +167,28 @@ export default function KubernetesConnectionStatsChart() {
     );
   }
 
-  return (
-    <Link
-      href="/management/connections"
-      style={{
-        textDecoration: 'none',
-        pointerEvents: !canViewConnections ? 'none' : 'auto',
-      }}
-    >
-      <DashboardSection>
-        {header}
-        <Box
-          sx={{
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            alignContent: 'center',
-            height: '100%',
-          }}
-        >
-          <BBChart options={chartOptions} />
-        </Box>
-      </DashboardSection>
+  const chartSection = (
+    <DashboardSection>
+      {header}
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          alignContent: 'center',
+          height: '100%',
+        }}
+      >
+        <BBChart options={chartOptions} />
+      </Box>
+    </DashboardSection>
+  );
+
+  return canViewConnections ? (
+    <Link href="/management/connections" style={{ textDecoration: 'none' }}>
+      {chartSection}
     </Link>
+  ) : (
+    chartSection
   );
 }

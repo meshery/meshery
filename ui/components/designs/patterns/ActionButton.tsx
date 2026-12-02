@@ -10,7 +10,14 @@ import {
   Popper,
 } from '@sistent/sistent';
 
-export default function ActionButton({ defaultActionClick, options }) {
+export default function ActionButton({
+  defaultActionClick,
+  options,
+  permissionKey,
+  permissionAction,
+  'data-testid': dataTestId,
+  ...rest
+}) {
   const [open, setOpen] = React.useState(false);
   const anchorRef = React.useRef(null);
 
@@ -38,6 +45,8 @@ export default function ActionButton({ defaultActionClick, options }) {
         style={{ boxShadow: 'none' }}
         ref={anchorRef}
         aria-label="Button group with a nested menu"
+        data-testid={dataTestId}
+        {...rest}
       >
         <Button
           sx={{
@@ -46,6 +55,8 @@ export default function ActionButton({ defaultActionClick, options }) {
           }}
           onClick={defaultActionClick}
           variant="outlined"
+          permissionKey={permissionKey}
+          permissionAction={permissionAction}
         >
           Action
         </Button>
@@ -64,7 +75,7 @@ export default function ActionButton({ defaultActionClick, options }) {
       </ButtonGroup>
       <Popper
         sx={{
-          zIndex: 1,
+          zIndex: (theme) => theme.zIndex.modal,
         }}
         open={open}
         anchorEl={anchorRef.current}
@@ -82,9 +93,11 @@ export default function ActionButton({ defaultActionClick, options }) {
             <MenuList id="split-button-menu" autoFocusItem>
               {options.map((option, index) => (
                 <MenuItem
-                  data-testid={`action-btn-option-${option.label}`}
+                  data-testid={option['data-testid'] || `action-btn-option-${option.label}`}
                   disabled={option.disabled}
-                  key={option}
+                  permissionKey={option.permissionKey}
+                  permissionAction={option.permissionAction}
+                  key={option.label}
                   onClick={(event) => {
                     handleMenuItemClick(event);
                     option.onClick(event, index);

@@ -72,14 +72,30 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 
+		// When the user did not pass --input explicitly, auto-detect the
+		// repo-root models directory so the command works whether it is run
+		// from the repository root (the documented prerequisite) or from a
+		// subdirectory such as mesheryctl/.
+		if !cmd.Flags().Changed("input") {
+			modelLocation = defaultModelsLocation()
+		}
+
 		srv, err := mutils.NewSheetSRV(spreadsheeetCred)
 		if err != nil {
 			utils.Log.Error(ErrUpdateRegistry(err, modelLocation))
 			return err
 		}
 		resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()
-		if err != nil || resp.HTTPStatusCode != 200 {
-			utils.Log.Error(ErrUpdateRegistry(err, outputLocation))
+		if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
+			if err == nil {
+				if resp != nil {
+					err = fmt.Errorf("request to Google Spreadsheet returned HTTP status %d", resp.HTTPStatusCode)
+				} else {
+					err = fmt.Errorf("request to Google Spreadsheet returned empty response")
+				}
+			}
+			err = ErrUpdateRegistry(err, modelLocation)
+			utils.Log.Error(err)
 			return err
 		}
 
@@ -88,7 +104,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		err = InvokeCompUpdate()
 		if err != nil {
 			utils.Log.Error(err)
-			return nil
+			return err
 		}
 
 		return nil
@@ -104,16 +120,24 @@ type compUpdateTracker struct {
 	version           string
 }
 
-func InvokeCompUpdate() error {
-	utils.Log.UpdateLogOutput(logFile)
+func InvokeCompUpdate() (err error) {
+	if logFile != nil && utils.Log != nil {
+		utils.Log.UpdateLogOutput(logFile)
+	}
 
 	defer func() {
-		_ = logFile.Close()
-		utils.Log.UpdateLogOutput(os.Stdout)
+		if logFile != nil {
+			_ = logFile.Close()
+			if utils.Log != nil {
+				utils.Log.UpdateLogOutput(os.Stdout)
+			}
+		}
 
-		// Additionally log the summary to the terminal
-		utils.Log.Info(fmt.Sprintf("Updated %d models and %d components", totalAggregateModel, totalAggregateComponents))
-		utils.Log.Info("refer ", logDirPath, " for detailed registry update logs")
+		if err == nil && utils.Log != nil {
+			// Additionally log the summary to the terminal
+			utils.Log.Info(fmt.Sprintf("Updated %d models and %d components", totalAggregateModel, totalAggregateComponents))
+			utils.Log.Info("refer ", logDirPath, " for detailed registry update logs")
+		}
 
 		totalAggregateModel = 0
 		totalAggregateComponents = 0
@@ -130,11 +154,12 @@ func InvokeCompUpdate() error {
 	err = componentCSVHelper.ParseComponentsSheet(modelName)
 	if err != nil {
 		err = ErrUpdateRegistry(err, modelLocation)
-		utils.Log.Error(err)
-		return nil
+		return err
 	}
 
-	utils.Log.Info("Total Registrants: ", len(componentCSVHelper.Components))
+	if utils.Log != nil {
+		utils.Log.Info("Total Registrants: ", len(componentCSVHelper.Components))
+	}
 
 	// Since component update doesn't take long skip doing it concurrently
 	// weightedSem := semaphore.NewWeighted(20)
@@ -244,10 +269,13 @@ func logModelUpdateSummary(modelToCompUpdateTracker *store.GenerticThreadSafeSto
 }
 
 func init() {
-	updateCmd.PersistentFlags().StringVarP(&modelLocation, "input", "i", "../server/meshmodel", "relative or absolute input path to the models directory")
-	_ = updateCmd.MarkPersistentFlagRequired("path")
+	updateCmd.PersistentFlags().StringVarP(&modelLocation, "input", "i", "./models", "relative or absolute input path to the models directory; when unset, the repo-root models directory is auto-detected (models from the repo root, ../models from a subdirectory)")
+	// NOTE: `input` is intentionally not marked required - it has a default and is
+	// auto-detected in RunE. A prior version called MarkPersistentFlagRequired("path")
+	// here, which silently no-op'd (the flag is named `input`, not `path`, and the
+	// returned error was discarded), so the requirement never took effect. See #18633.
 
-	updateCmd.PersistentFlags().StringVar(&spreadsheeetID, "spreadsheet-id", "", "spreadsheet it for the integration spreadsheet")
+	updateCmd.PersistentFlags().StringVar(&spreadsheeetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	updateCmd.PersistentFlags().StringVar(&spreadsheeetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
 	updateCmd.PersistentFlags().StringVarP(&modelName, "model", "m", "", "specific model name to be generated")
 

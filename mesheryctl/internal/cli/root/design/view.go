@@ -17,6 +17,7 @@ package design
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
@@ -35,31 +36,35 @@ type designViewFlags struct {
 var designViewFlagsProvided designViewFlags
 
 var linkDocPatternView = map[string]string{
-	"link":    "![pattern-view-usage](/reference/images/patternView.png)",
+	"link":    "![pattern-view-usage](../../../images/patternView.png)",
 	"caption": "Usage of mesheryctl design view",
 }
 
+var designViewUsageMsg = `Usage: mesheryctl design view [design-name | ID] [flags]
+Run 'mesheryctl design view --help' to see detailed help message`
+
 var viewCmd = &cobra.Command{
-	Use:   "view design name",
-	Short: "Display a design content",
-	Long:  `Display the content of a specific design based on name or id`,
-	Args:  cobra.MaximumNArgs(1),
+	Use:   "view [design-name | ID]",
+	Short: "Display design content",
+	Long: `Display the content of a specific design based on name or id.
+	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/view`,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args[1:], designViewUsageMsg))
+		}
+		if len(args) > 0 && designViewFlagsProvided.All {
+			return utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified"))
+		}
+		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !designViewFlagsProvided.All {
+			return ErrDesignNameOrIDNotSpecified()
+		}
+		return nil
+	},
 	Example: `
 // view a design
 mesheryctl design view [design-name | ID]
 	`,
 	Annotations: linkDocPatternView,
-	PreRunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) > 0 && designViewFlagsProvided.All {
-			return utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified"))
-		}
-
-		if len(args) == 0 && !designViewFlagsProvided.All {
-			return ErrDesignNameOrIDNotSpecified()
-		}
-
-		return nil
-	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -110,10 +115,10 @@ mesheryctl design view [design-name | ID]
 
 		outputFormatFactory := display.OutputFormatterFactory[interface{}]{}
 		outputFormatter, err := outputFormatFactory.New(designViewFlagsProvided.OutputFormat, designData)
-		outputFormatter.WithOutput(cmd.OutOrStdout())
 		if err != nil {
 			return err
 		}
+		outputFormatter = outputFormatter.WithOutput(cmd.OutOrStdout())
 
 		return outputFormatter.Display()
 	},

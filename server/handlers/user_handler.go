@@ -27,10 +27,16 @@ func (h *Handler) UserHandler(w http.ResponseWriter, _ *http.Request, _ *models.
 }
 
 func (h *Handler) GetUserByIDHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if provider == nil {
+		h.log.Error(ErrNilProvider())
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	userID := mux.Vars(r)["id"]
 	_, err := uuid.FromString(userID)
 	if err != nil {
-		writeMeshkitError(w, ErrInvalidUUID(err), http.StatusBadRequest)
+		writeMeshkitError(w, models.ErrInvalidUUID(err), http.StatusBadRequest)
 		return
 	}
 	resp, err := provider.GetUserByID(r, userID)
@@ -42,8 +48,9 @@ func (h *Handler) GetUserByIDHandler(w http.ResponseWriter, r *http.Request, _ *
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrGetUser(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -59,6 +66,12 @@ func (h *Handler) GetUserByIDHandler(w http.ResponseWriter, r *http.Request, _ *
 }
 
 func (h *Handler) GetUsers(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if provider == nil {
+		h.log.Error(ErrNilProvider())
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	token, ok := req.Context().Value(models.TokenCtxKey).(string)
 	if !ok {
 		writeMeshkitError(w, ErrFetchToken(fmt.Errorf("token not found in request context")), http.StatusInternalServerError)
@@ -69,8 +82,9 @@ func (h *Handler) GetUsers(w http.ResponseWriter, req *http.Request, _ *models.P
 
 	resp, err := provider.GetUsers(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrGetUsers(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -92,6 +106,12 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		return
 	}
 
+	if provider == nil {
+		h.log.Error(ErrNilProvider())
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	defer func() {
 		_ = req.Body.Close()
 	}()
@@ -99,7 +119,14 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 	// read user preferences from JSON request body
 	if err := json.NewDecoder(req.Body).Decode(&prefObj); err != nil {
 		h.log.Error(ErrDecoding(err, "user preferences"))
-		writeMeshkitError(w, ErrDecoding(err, "user preferences"), http.StatusInternalServerError)
+		writeMeshkitError(w, ErrDecoding(err, "user preferences"), http.StatusBadRequest)
+		return
+	}
+
+	if prefObj == nil {
+		err := fmt.Errorf("request body cannot be empty")
+		h.log.Error(ErrRequestBody(err))
+		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
 
@@ -143,7 +170,14 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		}
 	}
 
-	if err := provider.RecordPreferences(req, user.UserId, prefObj); err != nil {
+	if user == nil {
+		err := fmt.Errorf("user not found in request context")
+		h.log.Error(ErrSavingUserPreference(err))
+		writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
+		return
+	}
+
+	if err := provider.RecordPreferences(req, user.ID.String(), prefObj); err != nil {
 		err := fmt.Errorf("unable to save user preferences: %v", err)
 		h.log.Error(ErrSavingUserPreference(err))
 		writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusInternalServerError)
@@ -160,6 +194,12 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 }
 
 func (h *Handler) ShareDesignHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if provider == nil {
+		h.log.Error(ErrNilProvider())
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	statusCode, err := provider.ShareDesign(r)
 	if err != nil {
 		writeMeshkitError(w, ErrShareDesign(err), statusCode)
@@ -170,6 +210,12 @@ func (h *Handler) ShareDesignHandler(w http.ResponseWriter, r *http.Request, _ *
 }
 
 func (h *Handler) ShareFilterHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if provider == nil {
+		h.log.Error(ErrNilProvider())
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	statusCode, err := provider.ShareFilter(r)
 	if err != nil {
 		writeMeshkitError(w, ErrShareFilter(err), statusCode)

@@ -21,9 +21,13 @@ vi.mock('@/utils/utils', () => ({
   },
 }));
 
-// Mock the rtk-query helper `initiateQuery` so we don't transitively pull
-// `../store` into the test environment.
+// Mock the rtk-query helpers so we don't transitively pull `../store` into the
+// test environment. `appendInvalidatesTags` arrives via `./workspace`, which
+// user.ts imports for useGetWorkspacesQuery; it must behave like the real one
+// (return an enhanceEndpoints callback) rather than be a bare stub, because
+// enhanceEndpoints invokes it against the live endpoint definition.
 vi.mock('../utils', () => ({
+  appendInvalidatesTags: () => () => {},
   initiateQuery: vi.fn(
     async (
       query: { initiate: (variables: unknown, options?: unknown) => unknown },
@@ -120,6 +124,8 @@ describe('user endpoints', () => {
     expect(mod.useGetAllUsersQuery).toBeTypeOf('function');
     expect(mod.useRemoveUserFromTeamMutation).toBeTypeOf('function');
     expect(mod.useGetSystemVersionQuery).toBeTypeOf('function');
+    expect(mod.useInstallProviderExtensionMutation).toBeTypeOf('function');
+    expect(mod.useRemoveProviderExtensionMutation).toBeTypeOf('function');
     expect(mod.useGetUserProfileSummaryByIdQuery).toBeTypeOf('function');
     expect(mod.useGetUserByIdQuery).toBeTypeOf('function');
     expect(mod.useGetUsersForOrgQuery).toBeTypeOf('function');
@@ -195,12 +201,12 @@ describe('user endpoints', () => {
     fetchMock.mockResolvedValue(okResponse({}));
     const { api, store } = await setupStore();
     await store.dispatch(
-      api.endpoints.updateUserPref.initiate({ selectedOrganizationID: 'org-9' }),
+      api.endpoints.updateUserPref.initiate({ selectedOrganizationId: 'org-9' }),
     );
     const req = fetchMock.mock.calls[0][0] as Request;
     expect(req.method).toBe('POST');
     expect(req.url).toContain('/api/user/prefs');
-    expect(JSON.parse(await req.text())).toEqual({ selectedOrganizationID: 'org-9' });
+    expect(JSON.parse(await req.text())).toEqual({ selectedOrganizationId: 'org-9' });
   });
 
   it('getUserPrefWithContext uses same-origin credentials with contexts in URL', async () => {
@@ -367,6 +373,35 @@ describe('user endpoints', () => {
     expect(req.url).toContain('/api/system/version');
   });
 
+  it('installProviderExtension POSTs /api/provider/extension/install with the extension payload', async () => {
+    fetchMock.mockResolvedValue(okResponse({}));
+    const { api, store } = await setupStore();
+    const body = {
+      extType: 'navigator',
+      packageUrl: 'https://example.com/provider-meshery.tar.gz',
+      extensionMetadata: { title: 'Kanvas' },
+    };
+    await store.dispatch(api.endpoints.installProviderExtension.initiate(body));
+    const req = fetchMock.mock.calls[0][0] as Request;
+    expect(req.method).toBe('POST');
+    expect(req.url).toContain('/api/provider/extension/install');
+    expect(JSON.parse(await req.text())).toEqual(body);
+  });
+
+  it('removeProviderExtension POSTs /api/provider/extension/remove with the extension identity', async () => {
+    fetchMock.mockResolvedValue(okResponse({}));
+    const { api, store } = await setupStore();
+    const body = {
+      extType: 'navigator',
+      title: 'Kanvas',
+    };
+    await store.dispatch(api.endpoints.removeProviderExtension.initiate(body));
+    const req = fetchMock.mock.calls[0][0] as Request;
+    expect(req.method).toBe('POST');
+    expect(req.url).toContain('/api/provider/extension/remove');
+    expect(JSON.parse(await req.text())).toEqual(body);
+  });
+
   it('handleFeedbackFormSubmission POSTs the extensions feedback URL', async () => {
     fetchMock.mockResolvedValue(okResponse({}));
     const { api, store } = await setupStore();
@@ -500,7 +535,6 @@ describe('user endpoints', () => {
     expect(utilsMod.initiateQuery).toHaveBeenCalledWith(
       userMod.userApi.endpoints.getAccessToken,
       {},
-      {},
     );
   });
 
@@ -520,22 +554,32 @@ describe('user endpoints', () => {
     expect(utilsMod.initiateQuery).toHaveBeenCalledWith(userMod.userApi.endpoints.getSystemVersion);
   });
 
-  it('getAllUsers helper delegates to initiateQuery with skip when search is empty', async () => {
+  it('getAllUsers returns an empty result without dispatching when search is empty', async () => {
     const utilsMod = await import('../utils');
     const userMod = await import('../user');
     (utilsMod.initiateQuery as ReturnType<typeof vi.fn>).mockClear();
-    await userMod.getAllUsers({ page: 0, pagesize: 10, search: '' });
-    expect(utilsMod.initiateQuery).toHaveBeenCalledWith(
-      userMod.userApi.endpoints.getAllUsers,
-      { page: 0, pagesize: 10, search: '' },
-      { skip: true },
-    );
+    const result = await userMod.getAllUsers({ page: 0, pagesize: 10, search: '' });
+    // `skip` is a hook option, not honored by the imperative initiate call,
+    // so the helper returns early instead of dispatching a users request.
+    expect(utilsMod.initiateQuery).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      data: { data: [] },
+      isSuccess: true,
+      isError: false,
+      isLoading: false,
+      isFetching: false,
+    });
+  });
+
+  it('getAllUsers delegates to initiateQuery without a skip option when search is provided', async () => {
+    const utilsMod = await import('../utils');
+    const userMod = await import('../user');
     (utilsMod.initiateQuery as ReturnType<typeof vi.fn>).mockClear();
     await userMod.getAllUsers({ page: 0, pagesize: 10, search: 'a' });
-    expect(utilsMod.initiateQuery).toHaveBeenCalledWith(
-      userMod.userApi.endpoints.getAllUsers,
-      { page: 0, pagesize: 10, search: 'a' },
-      { skip: false },
-    );
+    expect(utilsMod.initiateQuery).toHaveBeenCalledWith(userMod.userApi.endpoints.getAllUsers, {
+      page: 0,
+      pagesize: 10,
+      search: 'a',
+    });
   });
 });

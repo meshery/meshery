@@ -1,16 +1,12 @@
 import React from 'react';
-import {
-  Edit as EditIcon,
-  GetApp as GetAppIcon,
-  Public as PublicIcon,
-  InfoOutlined as InfoOutlinedIcon,
-} from '@/assets/icons';
+import { GetApp as GetAppIcon, Public as PublicIcon } from '@/assets/icons';
+import { InfoOutlinedIcon, EditIcon } from '@sistent/sistent';
 import Moment from 'react-moment';
 import CloneIcon from '../../public/static/img/CloneIcon';
 import { iconMedium } from '../../css/icons.styles';
 import { VISIBILITY } from '../../utils/Enum';
-import CAN from '@/utils/can';
-import { keys } from '@/utils/permission_constants';
+
+import { Keys } from '@meshery/schemas/permissions';
 import { DefaultTableCell, SortableTableCell } from '../connections/common/index';
 import TooltipIcon from './TooltipIcon';
 import { ActionsBox } from './Filters.styled';
@@ -75,8 +71,10 @@ export function buildFiltersColumns({
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
+        customBodyRender: function CustomBody(value, tableMeta) {
+          const rowData = filters?.[tableMeta?.rowIndex];
+          const date = rowData?.createdAt || value;
+          return <Moment format="LLLL">{date}</Moment>;
         },
       },
     },
@@ -97,8 +95,10 @@ export function buildFiltersColumns({
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
+        customBodyRender: function CustomBody(value, tableMeta) {
+          const rowData = filters?.[tableMeta?.rowIndex];
+          const date = rowData?.updatedAt || value;
+          return <Moment format="LLLL">{date}</Moment>;
         },
       },
     },
@@ -141,7 +141,7 @@ export function buildFiltersColumns({
                     e.stopPropagation();
                     handleClone(rowData.id, rowData.name);
                   }}
-                  disabled={!CAN(keys.CLONE_WASM_FILTER.action, keys.CLONE_WASM_FILTER.subject)}
+                  permissionKey={Keys.CatalogManagementCloneWasmFilter}
                 >
                   <CloneIcon fill="currentColor" />
                 </TooltipIcon>
@@ -152,7 +152,7 @@ export function buildFiltersColumns({
                     e.stopPropagation();
                     setSelectedRowData(filters[tableMeta.rowIndex]);
                   }}
-                  disabled={!CAN(keys.EDIT_WASM_FILTER.action, keys.EDIT_WASM_FILTER.subject)}
+                  permissionKey={Keys.CatalogManagementEditWasmFilter}
                 >
                   <EditIcon aria-label="config" color="inherit" style={iconMedium} />
                 </TooltipIcon>
@@ -160,40 +160,35 @@ export function buildFiltersColumns({
               <TooltipIcon
                 title="Download"
                 onClick={(e) => handleDownload(e, rowData.id, rowData.name)}
-                disabled={
-                  !CAN(keys.DOWNLOAD_A_WASM_FILTER.action, keys.DOWNLOAD_A_WASM_FILTER.subject)
-                }
+                permissionKey={Keys.CatalogManagementDownloadAWasmFilter}
               >
                 <GetAppIcon data-cy="download-button" />
               </TooltipIcon>
               <TooltipIcon
                 title="Filter Information"
                 onClick={() => handleInfoModal(rowData)}
-                disabled={
-                  !CAN(keys.DETAILS_OF_WASM_FILTER.action, keys.DETAILS_OF_WASM_FILTER.subject)
-                }
+                permissionKey={Keys.CatalogManagementDetailsOfWasmFilter}
               >
                 <InfoOutlinedIcon data-cy="information-button" />
               </TooltipIcon>
-              {canPublishFilter && visibility !== VISIBILITY.PUBLISHED ? (
-                <TooltipIcon
-                  title="Publish"
-                  onClick={(ev) => handlePublishModal(ev, rowData)}
-                  disabled={!CAN(keys.PUBLISH_WASM_FILTER.action, keys.PUBLISH_WASM_FILTER.subject)}
-                >
-                  <PublicIcon fill="#F91313" data-cy="publish-button" />
-                </TooltipIcon>
-              ) : (
-                <TooltipIcon
-                  title="Unpublish"
-                  onClick={(ev) => handleUnpublishModal(ev, rowData)?.()}
-                  disabled={
-                    !CAN(keys.UNPUBLISH_WASM_FILTER.action, keys.UNPUBLISH_WASM_FILTER.subject)
-                  }
-                >
-                  <PublicIcon fill="#F91313" data-cy="unpublish-button" />
-                </TooltipIcon>
-              )}
+              {canPublishFilter &&
+                (visibility !== VISIBILITY.PUBLISHED ? (
+                  <TooltipIcon
+                    title="Publish"
+                    onClick={(ev) => handlePublishModal(ev, rowData)}
+                    permissionKey={Keys.CatalogManagementPublishWasmFilter}
+                  >
+                    <PublicIcon fill="#F91313" data-cy="publish-button" />
+                  </TooltipIcon>
+                ) : (
+                  <TooltipIcon
+                    title="Unpublish"
+                    onClick={(ev) => handleUnpublishModal(ev, rowData)?.()}
+                    permissionKey={Keys.CatalogManagementUnpublishWasmFilter}
+                  >
+                    <PublicIcon fill="#F91313" data-cy="unpublish-button" />
+                  </TooltipIcon>
+                ))}
             </ActionsBox>
           );
         },

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Tab,
   Tabs,
@@ -17,6 +17,7 @@ import {
   SettingsRemoteIcon,
   useTheme,
   ErrorBoundary,
+  useHasPermission,
 } from '@sistent/sistent';
 import CopyIcon from '../../assets/icons/CopyIcon';
 import _ from 'lodash';
@@ -38,23 +39,27 @@ import {
   FormGroupWrapper,
 } from './style';
 import ExtensionSandbox from '../ExtensionSandbox';
-import RemoteComponent from '../RemoteComponent';
+import RemoteComponent from '../general/RemoteComponent';
 import ExtensionPointSchemaValidator from '../../utils/ExtensionPointSchemaValidator';
 import MesherySettingsPerformanceComponent from '../settings/MesherySettingsPerformanceComponent';
 import { iconMedium } from '../../css/icons.styles';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { useWindowDimensions } from '@/utils/dimension';
+import { isLocalProvider } from '@/utils/provider';
 import {
   useGetProviderCapabilitiesQuery,
   useGetUserPrefQuery,
   useUpdateUserPrefMutation,
   useUpdateUserPrefWithContextMutation,
 } from '@/rtk-query/user';
-import { ThemeTogglerCore } from '@/themes/hooks';
+import { ThemeTogglerCore } from '@/theme/hooks';
 import { SecondaryTab, SecondaryTabs } from '../dashboard/style';
 import { useDispatch, useSelector } from 'react-redux';
 import { toggleCatalogContent, updateProgress } from '@/store/slices/mesheryUi';
+import { Keys } from '@meshery/schemas/permissions';
+import DefaultError from '../general/error-404/index';
+import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
 
 interface ThemeTogglerProps {
   handleUpdateUserPref: (_theme: string) => void;
@@ -126,10 +131,20 @@ const ThemeToggler: React.FC<ThemeTogglerProps> = ({ handleUpdateUserPref }) => 
 const UserPreference: React.FC<UserPreferenceProps> = (props) => {
   const [anonymousStats, setAnonymousStats] = useState(props.anonymousStats);
   const [perfResultStats, setPerfResultStats] = useState(props.perfResultStats);
+  // Both analytics switches are saved in one request that carries both
+  // values, so only one save runs at a time and a failed save restores the
+  // last values the server confirmed.
+  const [isAnalyticsSaving, setIsAnalyticsSaving] = useState(false);
+  const analyticsSaveInFlightRef = useRef(false);
+  const lastSavedAnalyticsRef = useRef({
+    anonymousUsageStats: props.anonymousStats,
+    anonymousPerfResults: props.perfResultStats,
+  });
   const [tabVal, setTabVal] = useState(0);
   const [userPrefs, setUserPrefs] = useState(ExtensionPointSchemaValidator('userPrefs')());
-  const [providerType, setProviderType] = useState('');
   const [catalogContent, setCatalogContent] = useState(true);
+  const lastSavedCatalogContentRef = useRef(true);
+  const catalogSaveInFlightRef = useRef(false);
   const [extensionPreferences, setExtensionPreferences] = useState({});
   const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
   const { width } = useWindowDimensions();
@@ -138,17 +153,22 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
   const theme = useTheme();
   const dispatch = useDispatch();
   const { providerCapabilities } = useSelector((state) => state.ui);
+  const canViewUserPreferences = useHasPermission(Keys.ExtensibilityViewMesheryUserPreferences);
   const {
     data: userData,
     isSuccess: isUserDataFetched,
+    isFetching: isUserDataFetching,
     isError: isUserDataError,
     error: userDataError,
-  } = useGetUserPrefQuery();
+  } = useGetUserPrefQuery(undefined, { skip: !canViewUserPreferences });
 
   const { data: capabilitiesData, isSuccess: isCapabilitiesDataFetched } =
-    useGetProviderCapabilitiesQuery();
+    useGetProviderCapabilitiesQuery(undefined, { skip: !canViewUserPreferences });
 
   const [updateUserPref] = useUpdateUserPrefMutation();
+  const [updateCatalogPreference, { isLoading: isCatalogSaving }] = useUpdateUserPrefMutation({
+    fixedCacheKey: CATALOG_CONTENT_PREFERENCE_KEY,
+  });
   const [updateUserPrefWithContext] = useUpdateUserPrefWithContextMutation();
 
   const { notify } = useNotification();
@@ -158,6 +178,15 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
   };
 
   const handleCatalogContentToggle = () => {
+    if (
+      catalogSaveInFlightRef.current ||
+      isCatalogSaving ||
+      isUserDataFetching ||
+      !isUserDataFetched
+    ) {
+      return;
+    }
+    catalogSaveInFlightRef.current = true;
     dispatch(toggleCatalogContent({ catalogVisibility: !catalogContent }));
     setCatalogContent(!catalogContent);
     handleCatalogPreference(!catalogContent);
@@ -166,20 +195,30 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
   const handleCatalogPreference = (catalogContent) => {
     let body = Object.assign({}, extensionPreferences);
     body['catalogContent'] = catalogContent;
-    updateUserPref({ usersExtensionPreferences: body })
+    updateCatalogPreference({ usersExtensionPreferences: body })
       .unwrap()
       .then(() => {
+        lastSavedCatalogContentRef.current = catalogContent;
         notify({
           message: `Catalog Content was ${catalogContent ? 'enab' : 'disab'}led`,
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
       .catch(() => {
-        handleError('There was an error sending your preference');
+        const saved = lastSavedCatalogContentRef.current;
+        setCatalogContent(saved);
+        dispatch(toggleCatalogContent({ catalogVisibility: saved }));
+        handleError('There was an error sending your preference')();
+      })
+      .finally(() => {
+        catalogSaveInFlightRef.current = false;
       });
   };
 
   const handleToggle = (name) => () => {
+    if (analyticsSaveInFlightRef.current) {
+      return;
+    }
     if (name === 'anonymousUsageStats') {
       setAnonymousStats(!anonymousStats);
       handleChange(name, !anonymousStats);
@@ -212,17 +251,32 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
       anonymousPerfResults: name === 'anonymousPerfResults' ? val : perfResultStats,
     });
 
+    analyticsSaveInFlightRef.current = true;
+    setIsAnalyticsSaving(true);
     updateProgress({ showProgress: true });
     updateUserPrefWithContext({ body: requestBody })
       .unwrap()
       .then((result) => {
+        lastSavedAnalyticsRef.current = JSON.parse(requestBody);
         updateProgress({ showProgress: false });
         if (typeof result !== 'undefined') {
           notify({ message: msg, event_type: val ? EVENT_TYPES.SUCCESS : EVENT_TYPES.INFO });
         }
       })
       .catch(() => {
-        handleError('There was an error sending your preference');
+        // The switch was flipped before the request; put it back so it
+        // matches the preference that is still saved.
+        const saved = lastSavedAnalyticsRef.current;
+        if (name === 'anonymousUsageStats') {
+          setAnonymousStats(saved.anonymousUsageStats);
+        } else {
+          setPerfResultStats(saved.anonymousPerfResults);
+        }
+        handleError('There was an error sending your preference')();
+      })
+      .finally(() => {
+        analyticsSaveInFlightRef.current = false;
+        setIsAnalyticsSaving(false);
       });
   };
 
@@ -236,18 +290,28 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
       setUserPrefs(
         ExtensionPointSchemaValidator('userPrefs')(providerCapabilities?.extensions?.userPrefs),
       );
-      setProviderType(providerCapabilities?.providerType);
     }
   }, [providerCapabilities]);
 
   useEffect(() => {
     if (isUserDataFetched && userData) {
       setExtensionPreferences(userData?.usersExtensionPreferences);
-      setCatalogContent(userData?.usersExtensionPreferences?.catalogContent);
     } else if (isUserDataError) {
       console.error(userDataError);
     }
   }, [isUserDataFetched, userData]);
+
+  const savedCatalogContent = userData?.usersExtensionPreferences?.catalogContent;
+  useEffect(() => {
+    if (
+      isUserDataFetched &&
+      typeof savedCatalogContent === 'boolean' &&
+      !catalogSaveInFlightRef.current
+    ) {
+      lastSavedCatalogContentRef.current = savedCatalogContent;
+      setCatalogContent(savedCatalogContent);
+    }
+  }, [isUserDataFetched, savedCatalogContent]);
 
   useEffect(() => {
     if (isCapabilitiesDataFetched && capabilitiesData) {
@@ -264,21 +328,40 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
   }
 
   const RemoteProviderInfoTab = () => {
-    const [copied, setCopied] = useState(false);
-    const copyToClipboard = (text) => {
+    const [copied, setCopied] = useState<string | null>(null);
+    const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const requestIdRef = useRef<number>(0);
+    const copyToClipboard = (text: string, key: string): void => {
+      const requestId = ++requestIdRef.current;
       navigator.clipboard
         .writeText(text)
         .then(() => {
-          setCopied(true);
+          if (requestId !== requestIdRef.current) {
+            return;
+          }
 
-          setTimeout(() => {
-            setCopied(false);
+          if (timeoutRef.current !== null) {
+            clearTimeout(timeoutRef.current);
+          }
+          setCopied(key);
+          timeoutRef.current = setTimeout(() => {
+            setCopied((prev) => (prev === key ? null : prev));
+            timeoutRef.current = null;
           }, 2000);
         })
         .catch((error) => {
           console.error('error copying to clipboard:', error);
         });
     };
+
+    useEffect(() => {
+      return () => {
+        if (timeoutRef.current !== null) {
+          clearTimeout(timeoutRef.current);
+        }
+        requestIdRef.current++;
+      };
+    }, []);
 
     return (
       <NoSsr>
@@ -354,9 +437,12 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                               {provider}
                             </Typography>
 
-                            <CustomTooltip title={copied ? 'Copied!' : 'Copy'} placement="top">
+                            <CustomTooltip
+                              title={copied === providerName ? 'Copied!' : 'Copy'}
+                              placement="top"
+                            >
                               <IconButton
-                                onClick={() => copyToClipboard(provider)}
+                                onClick={() => copyToClipboard(provider, providerName)}
                                 style={{ padding: '0.25rem', float: 'right' }}
                               >
                                 <CopyIcon />
@@ -384,16 +470,14 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                 }
               />
               <CardContent>
-                <Typography>
-                  <ul>
-                    {providerInfo.providerDescription &&
-                      providerInfo.providerDescription.map((desc, index) => (
-                        <li key={index}>
-                          <Typography>{desc}</Typography>
-                        </li>
-                      ))}
-                  </ul>
-                </Typography>
+                <ul>
+                  {providerInfo.providerDescription &&
+                    providerInfo.providerDescription.map((desc, index) => (
+                      <li key={index}>
+                        <Typography>{desc}</Typography>
+                      </li>
+                    ))}
+                </ul>
               </CardContent>
             </ProviderCard>
 
@@ -425,9 +509,8 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
               </GridCapabilityHeader>
               {providerInfo.capabilities &&
                 providerInfo.capabilities.map((capability, index) => (
-                  <>
+                  <React.Fragment key={`${index}-${capability.feature}`}>
                     <GridCapabilityHeader
-                      key={`${index}-${capability.feature}`}
                       size={{ xs: 6 }}
                       style={{
                         padding: '20px 20px',
@@ -441,10 +524,11 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                               : '#C9DBE3',
                       }}
                     >
-                      <Typography variant="body1">{capability.feature}</Typography>
+                      <Typography variant="body1" style={{ overflowWrap: 'anywhere' }}>
+                        {capability.feature}
+                      </Typography>
                     </GridCapabilityHeader>
                     <GridCapabilityHeader
-                      key={`${index}-${capability.endpoint}`}
                       size={{ xs: 6 }}
                       style={{
                         padding: '20px 20px',
@@ -458,9 +542,11 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                               : '#C9DBE3',
                       }}
                     >
-                      <Typography variant="body1">{capability.endpoint}</Typography>
+                      <Typography variant="body1" style={{ overflowWrap: 'anywhere' }}>
+                        {capability.endpoint}
+                      </Typography>
                     </GridCapabilityHeader>
-                  </>
+                  </React.Fragment>
                 ))}
             </Grid2>
             <Divider />
@@ -502,7 +588,9 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                         padding: '20px 20px',
                       }}
                     >
-                      <Typography variant="body1">{extension[0].component}</Typography>
+                      <Typography variant="body1" style={{ overflowWrap: 'anywhere' }}>
+                        {extension[0]?.component || ''}
+                      </Typography>
                     </GridExtensionItem>
                     <GridExtensionItem
                       size={{ xs: 6 }}
@@ -511,8 +599,8 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                         padding: '20px 20px',
                       }}
                     >
-                      <Typography variant="body1">
-                        {convertToTitleCase(extension[0].type)}
+                      <Typography variant="body1" style={{ overflowWrap: 'anywhere' }}>
+                        {extension[0]?.type ? convertToTitleCase(extension[0].type) : ''}
                       </Typography>
                     </GridExtensionItem>
                   </Grid2>
@@ -528,6 +616,11 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
     const updates = _.set(_.cloneDeep(userData), key, value);
     updateUserPrefWithContext(updates);
   };
+
+  if (!canViewUserPreferences) {
+    return <DefaultError permissionKey={Keys.ExtensibilityViewMesheryUserPreferences} />;
+  }
+
   return (
     <>
       <NoSsr>
@@ -540,7 +633,6 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
             allowScrollButtonsMobile={true}
             indicatorColor="primary"
             textColor="primary"
-            centered
           >
             <CustomTooltip title="General preferences" placement="top">
               <Tab
@@ -555,7 +647,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
               />
             </CustomTooltip>
             {/* NOTE: This tab's appearance is logical hence it must be put at last here! Otherwise added logic will need to be added for tab numbers!*/}
-            {userPrefs && providerType != 'local' && (
+            {userPrefs && !isLocalProvider(providerCapabilities) && (
               <CustomTooltip title="Remote Provider preferences" placement="top">
                 <Tab
                   icon={<SettingsRemoteIcon style={iconMedium} />}
@@ -578,6 +670,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                         <Switch
                           checked={catalogContent}
                           onChange={handleCatalogContentToggle}
+                          disabled={isCatalogSaving || isUserDataFetching || !isUserDataFetched}
                           color="primary"
                           data-cy="CatalogContentPreference"
                         />
@@ -598,6 +691,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                         <Switch
                           checked={anonymousStats}
                           onChange={handleToggle('anonymousUsageStats')}
+                          disabled={isAnalyticsSaving}
                           color="primary"
                           data-cy="UsageStatsPreference"
                         />
@@ -611,6 +705,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                         <Switch
                           checked={perfResultStats}
                           onChange={handleToggle('anonymousPerfResults')}
+                          disabled={isAnalyticsSaving}
                           color="primary"
                           data-cy="PerfResultPreference"
                         />
@@ -636,7 +731,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
             </>
           )}
           {tabVal === 1 && <MesherySettingsPerformanceComponent />}
-          {tabVal === 2 && userPrefs && providerType !== 'local' && (
+          {tabVal === 2 && userPrefs && !isLocalProvider(providerCapabilities) && (
             <>
               <SecondaryTabs
                 value={value}
@@ -646,7 +741,6 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                 allowScrollButtonsMobile={true}
                 indicatorColor="primary"
                 textColor="primary"
-                centered
               >
                 <CustomTooltip title="Details" placement="top">
                   <SecondaryTab label={<TabLabel>Details</TabLabel>} />

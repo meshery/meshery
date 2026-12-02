@@ -3,6 +3,7 @@ package stages
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/meshery/meshery/server/models/pattern/core"
@@ -55,8 +56,13 @@ func hydrateComponentWithOriginalType(compType string, spec interface{}) error {
 
 func formatValue(path string, val map[string]interface{}) error {
 	updatedValue := make(map[string]interface{})
-	byt, _ := val[path].(string)
-	_ = yaml.Unmarshal([]byte(byt), &updatedValue)
+	byt, ok := val[path].(string)
+	if !ok {
+		return nil
+	}
+	if err := yaml.Unmarshal([]byte(byt), &updatedValue); err != nil {
+		return ErrYAMLUnmarshal(err)
+	}
 	val[path] = updatedValue
 	return nil
 }
@@ -113,11 +119,6 @@ func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinit
 		return nil
 	}
 	schemaByt := []byte(wc.Component.Schema)
-	// Create schema validator from the schema
-	rs := jsonschema.GlobalJSONSchema()
-	if err := json.Unmarshal(schemaByt, rs); err != nil {
-		return fmt.Errorf("failed to create schema: %s", err)
-	}
 
 	// Create json settings
 	jsonSettings, err := json.Marshal(comp)
@@ -126,8 +127,11 @@ func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinit
 	}
 
 	// Validate the json against the schema
-	errs, err := rs.ValidateBytes(context.TODO(), jsonSettings)
+	errs, err := jsonschema.ValidateBytes(context.TODO(), schemaByt, jsonSettings)
 	if err != nil {
+		if errors.Is(err, jsonschema.ErrSchemaCreate) {
+			return err
+		}
 		return fmt.Errorf("error occurred during schema validation: %s", err)
 	}
 	if len(errs) > 0 {
