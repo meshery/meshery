@@ -214,8 +214,10 @@ spec:
 certificate and key to the Secret named in `secretName`.
 
 The `issuerRef` below points at `meshery-ca-issuer`, the self-signed CA from
-the development and test example. In production, point `issuerRef` at the ACME
-or enterprise issuer you created in step 2 instead.
+the development and test example. In production, set both the `name` and
+`kind` in `issuerRef` to match the ACME or enterprise issuer you created in
+step 2 instead. If that issuer is a namespaced `Issuer`, the `Certificate`
+must be in the same namespace as the issuer.
 
 ```yaml
 apiVersion: cert-manager.io/v1
@@ -236,9 +238,10 @@ spec:
 
 **4. Reference the Secret from the ingress.** If you already have a Meshery
 ingress (for example one created by the Helm chart), do not apply the manifest
-below. Add its `tls` block to your existing ingress instead, so you do not end
-up with two ingresses for the same host. The manifest is for deployments that
-have no ingress yet. Set the backend service name and port to match your
+below. Instead, add the host and Secret to the `tls` list of your existing
+ingress (update the matching entry if one already exists for this host), so
+you do not end up with two ingresses for the same host. The manifest is for
+deployments that have no ingress yet. Set the backend service name and port to match your
 deployment.
 
 ```yaml
