@@ -840,7 +840,8 @@ func TestSaveMesheryPattern_OverlappingSavesOnSeparateConnections(t *testing.T) 
 
 	var secondErr error
 	fired := false
-	// Run the second save after the old Count, or before the new INSERT.
+	// Run the second save from the first save's first statement inside its
+	// transaction: a read if one runs, otherwise the INSERT.
 	commitSecond := func(tx *gorm.DB) {
 		if fired {
 			return
