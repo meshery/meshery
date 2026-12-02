@@ -261,6 +261,7 @@ GraphQL subscriptions (`type Subscription`) and the associated WebSocket transpo
 
 | Retired / Removed GraphQL Operation | Replacement Endpoint |
 | ------------------------------------- | -------------------- |
+| `Subscription.subscribeEvents` | `GET /api/system/events/subscribe` (SSE) |
 | `Subscription.listenToMeshSyncEvents`, `Subscription.subscribeMeshSyncEvents` | No direct stream replacement exists (`GET /api/system/events/subscribe` streams user `events.Event` records only); use `GET /api/system/meshsync/resources` for a one-time resource snapshot |
 | `Subscription.listenToOperatorState`, `Subscription.subscribeBrokerConnection`, `Subscription.subscribeMesheryControllersStatus` | `GET /api/system/controllers/status/subscribe` (SSE) |
 | `Subscription.subscribeClusterResources`, `Query.getClusterResources` | `GET /api/system/meshsync/resources` and `GET /api/system/meshsync/resources/summary` (snapshot responses; clients must poll for changes) |
@@ -269,7 +270,7 @@ GraphQL subscriptions (`type Subscription`) and the associated WebSocket transpo
 | `Subscription.subscribeMeshModelSummary` | `GET /api/registry/components`, `GET /api/registry/relationships` (or deprecated `/api/meshmodels/{components,relationships}`) |
 | `Subscription.subscribePerfProfiles`, `Subscription.subscribePerfResults` | `GET /api/user/performance/profiles`, `GET /api/user/performance/profiles/{id}/results` (REST snapshots; clients must poll for updates — no live stream replacement exists) |
 | `Query.getOperatorStatus` | `GET /api/system/controllers/operator/status` |
-| `Query.getMeshsyncStatus`, `Query.deployMeshsync` | `GET /api/system/controllers/meshsync/status` for status; `Query.deployMeshsync` has no direct REST replacement (`PUT /api/integrations/connections/{connectionId}/controllers/config` and `PUT /api/system/controllers/config` persist and apply controller config with post-save apply failures emitted as events, `POST /api/integrations/connections/{connectionId}/actions` with `setMeshsyncMode` redeploys only on a mode change and can return HTTP 200 before background reconciliation fails—retrying the same mode does not redeploy, so check the deployment outcome and reconnect if needed—or use `Mutation.changeOperatorStatus`) |
+| `Query.getMeshsyncStatus`, `Query.deployMeshsync` | `GET /api/system/controllers/meshsync/status` (status); no direct REST replacement for `deployMeshsync` (see `PUT /api/integrations/connections/{connectionId}/controllers/config` or `POST /api/integrations/connections/{connectionId}/actions` with `setMeshsyncMode`) |
 | `Query.getNatsStatus`, `Query.connectToNats` | `GET /api/system/controllers/broker/status` for status; `Query.connectToNats` has no direct REST replacement (`POST /api/integrations/connections/{connectionId}/actions` only accepts `setMeshsyncMode` and `flushMeshsync`) |
 
 ## Object types
