@@ -18,6 +18,8 @@ You need [`mesheryctl` installed]({{< ref "installation/mesheryctl/_index.md" >}
 
 Run `mesheryctl model import -f` with any of these sources:
 
+Provide exactly one source, either with `-f` or as a positional argument. The CLI trims surrounding whitespace and rejects empty values or multiple arguments.
+
 | Source | Example |
 | --- | --- |
 | OCI image from `model export` or `model build` | `mesheryctl model import -f istio-base.tar` |
