@@ -55,3 +55,18 @@ export const filterEmptyFields = (data) => {
     return acc;
   }, {});
 };
+
+/**
+ * Checks whether a backend `deletedAt` field represents a soft-deleted record.
+ * Handles `null`/`undefined`, SQL/GORM nullable time objects (`{ Time, Valid }`),
+ * and ISO timestamp strings.
+ */
+export const isSoftDeleted = (deletedAt) => {
+  if (deletedAt == null) {
+    return false;
+  }
+  if (typeof deletedAt === 'object' && 'Valid' in deletedAt) {
+    return Boolean(deletedAt.Valid);
+  }
+  return Boolean(deletedAt);
+};
