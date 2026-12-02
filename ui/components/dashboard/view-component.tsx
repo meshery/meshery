@@ -172,42 +172,43 @@ const NodeResourceUsage = ({
   capacity?: UsageQuantities;
   allocatable?: UsageQuantities;
 }) => {
-  if (_.isEmpty(capacity) && _.isEmpty(allocatable)) return null;
+  const metrics = nodeResources.flatMap(([resource, name]) => {
+    const total = parseQuantity(capacity?.[resource]);
+    const available = parseQuantity(allocatable?.[resource]);
+    if (
+      !Number.isFinite(total) ||
+      !Number.isFinite(available) ||
+      total <= 0 ||
+      available < 0 ||
+      available > total
+    ) {
+      return [];
+    }
+
+    const percentage = Number((((total - available) / total) * 100).toFixed(2));
+    return [{ resource, name, percentage }];
+  });
+  if (metrics.length === 0) return null;
 
   return (
     <KeyValueInRow
       Key="Resource Usage"
       Value={
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
-          {nodeResources.map(([resource, name]) => {
-            const total = parseQuantity(capacity?.[resource]);
-            const available = parseQuantity(allocatable?.[resource]);
-            const canCalculate =
-              Number.isFinite(total) &&
-              Number.isFinite(available) &&
-              total > 0 &&
-              available >= 0 &&
-              available <= total;
+          {metrics.map(({ resource, name, percentage }) => {
             const label = `${name} unavailable to pods`;
 
             return (
               <Box key={resource} role="group" aria-label={label} sx={{ textAlign: 'center' }}>
                 <Typography variant="body1">{label}</Typography>
-                {canCalculate ? (
-                  <BBChart
-                    options={{
-                      data: {
-                        columns: [[name, Number((((total - available) / total) * 100).toFixed(2))]],
-                        type: 'gauge',
-                      },
-                      gauge: { min: 0, max: 100, label: { format: (value) => `${value}%` } },
-                      size: { height: 150, width: 200 },
-                      legend: { show: false },
-                    }}
-                  />
-                ) : (
-                  <Typography variant="body2">Unavailable</Typography>
-                )}
+                <BBChart
+                  options={{
+                    data: { columns: [[name, percentage]], type: 'gauge' },
+                    gauge: { min: 0, max: 100, label: { format: (value) => `${value}%` } },
+                    size: { height: 150, width: 200 },
+                    legend: { show: false },
+                  }}
+                />
               </Box>
             );
           })}
@@ -216,6 +217,24 @@ const NodeResourceUsage = ({
     />
   );
 };
+
+const isResourceRowArray = (value: unknown): boolean =>
+  Array.isArray(value) && value.every(_.isPlainObject);
+
+const renderNonTableValue = (title: string, value: unknown) => (
+  <KeyValueInRow
+    Key={title}
+    Value={
+      typeof value === 'string' ? (
+        <Box component="pre" sx={{ m: 0, whiteSpace: 'pre-wrap' }}>
+          {value}
+        </Box>
+      ) : (
+        <JSONViewFormatter data={value} />
+      )
+    }
+  />
+);
 
 const ResourceRows = ({ rows }: { rows: Record<string, unknown>[] }) => {
   const columns = _.uniq(rows.flatMap((row) => Object.keys(row))).map((name) => ({
@@ -227,7 +246,12 @@ const ResourceRows = ({ rows }: { rows: Record<string, unknown>[] }) => {
   return (
     <TableDataFormatter
       mainTableCols={columns}
-      mainTableData={rows.map((row) => columns.map(({ name }) => row[name]))}
+      mainTableData={rows.map((row) =>
+        columns.map(({ name }) => {
+          const cell = row[name];
+          return _.isObject(cell) ? JSON.stringify(cell) : cell;
+        }),
+      )}
     />
   );
 };
@@ -250,6 +274,7 @@ const copyFormattedText = async (event: React.MouseEvent) => {
 
 type ContainerSpec = React.ComponentProps<typeof ContainerFormatter>['containerSpec'] & {
   name: string;
+  envFrom?: unknown[];
 };
 
 const renderContainers = (
@@ -262,9 +287,16 @@ const renderContainers = (
       <>
         {spec.map((containerSpec) => {
           const containerStatus = status.find(({ name }) => name === containerSpec.name);
+          const volumeMountSubpaths = containerSpec.volumeMounts
+            ?.filter((mount) => _.has(mount, 'subPath') || _.has(mount, 'subPathExpr'))
+            .map((mount) => _.pick(mount, ['name', 'mountPath', 'subPath', 'subPathExpr']));
+          const specDetails = _.omitBy(
+            { envFrom: containerSpec.envFrom, volumeMountSubpaths },
+            _.isEmpty,
+          );
           const stateDetails = {
             ..._.omit(_.values(containerStatus?.state)[0], 'startedAt'),
-            ..._.pick(containerStatus, ['ready', 'started']),
+            ..._.pick(containerStatus, ['ready', 'started', 'imageID']),
           };
           const previousState = containerStatus?.lastState;
 
@@ -291,6 +323,12 @@ const renderContainers = (
                   }}
                   containerStatus={containerStatus}
                 />
+                {!_.isEmpty(specDetails) && (
+                  <KeyValueInRow
+                    Key="Container Details"
+                    Value={<OperatorDynamicFormatter data={specDetails} />}
+                  />
+                )}
                 {!_.isEmpty(stateDetails) && (
                   <KeyValueInRow
                     Key="State Details"
@@ -406,16 +444,19 @@ const propertyFormatter: FormatterMap = {
       />
     );
   },
-  tolerations: (value) => (
-    <KeyValueInRow
-      Key={'Tolerations'}
-      Value={
-        <ColourContainer>
-          <ResourceRows rows={value} />
-        </ColourContainer>
-      }
-    />
-  ),
+  tolerations: (value) =>
+    isResourceRowArray(value) ? (
+      <KeyValueInRow
+        Key={'Tolerations'}
+        Value={
+          <ColourContainer>
+            <ResourceRows rows={value} />
+          </ColourContainer>
+        }
+      />
+    ) : (
+      renderNonTableValue('Tolerations', value)
+    ),
   nodeSelector: (value) => (
     <KeyValueInRow Key={'Node Selector'} Value={<ListFormatter data={value} />} />
   ),
@@ -437,6 +478,8 @@ const propertyFormatter: FormatterMap = {
   initContainers: (value) => renderContainers('Init Containers', value),
   containers: (value) => renderContainers('Containers', value),
   podVolumes: (value) => {
+    if (!isResourceRowArray(value)) return renderNonTableValue('Pod Volumes', value);
+
     const volumes = value.map(({ name, ...sources }: { name: string; [key: string]: unknown }) => ({
       name,
       ..._.mapValues(sources, (source, type) =>

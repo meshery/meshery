@@ -166,13 +166,56 @@ describe('ResourceDetailFormatData', () => {
       );
 
       expect(screen.getByText('Resource Usage')).toBeInTheDocument();
-      const unavailable = screen.getByRole('group', { name: `${resource} unavailable to pods` });
-      expect(within(unavailable).getByText('Unavailable')).toBeVisible();
-      expect(screen.getAllByText('Unavailable')).toHaveLength(1);
+      expect(
+        screen.queryByRole('group', { name: `${resource} unavailable to pods` }),
+      ).not.toBeInTheDocument();
       expect(await screen.findAllByText('50%')).toHaveLength(2);
       expect(screen.getByText('Ready')).toBeInTheDocument();
       expect(screen.getByText('node.alpha.kubernetes.io/ttl=0')).toBeInTheDocument();
       expect(screen.getAllByRole('grid')).toHaveLength(2);
+    },
+  );
+
+  it('shows PVC storage capacity without Node resource usage gauges', () => {
+    const capacity = { storage: '10Gi' };
+    renderWithTheme(
+      <ResourceDetailFormatData
+        data={{ usage: { capacity }, totalCapacity: capacity, status: 'Bound' }}
+      />,
+    );
+
+    expect(screen.getByText('Bound')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '10Gi' })).toBeInTheDocument();
+    expect(screen.queryByText('Resource Usage')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /unavailable to pods/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      textField: 'tolerations',
+      yaml: '- key: dedicated\n  operator: Equal\n  value: AWX',
+      otherField: 'podVolumes',
+      otherValue: { shared: { claimName: 'awx-projects' } },
+    },
+    {
+      textField: 'podVolumes',
+      yaml: '- name: scratch\n  emptyDir: {}',
+      otherField: 'tolerations',
+      otherValue: [{ key: 'dedicated' }, null],
+    },
+  ])(
+    'preserves CRD $textField text without assuming Pod table shapes',
+    ({ textField, yaml, otherField, otherValue }) => {
+      renderWithTheme(
+        <ResourceDetailFormatData
+          data={{ [textField]: yaml, [otherField]: otherValue, status: 'Running' }}
+        />,
+      );
+
+      expect(screen.getByText('Running')).toBeInTheDocument();
+      expect(screen.getByText(yaml, { normalizer: (text) => text })).toBeVisible();
+      expect(screen.queryByRole('grid')).not.toBeInTheDocument();
+      expect(JSON.parse(screen.getByTestId('react-json-view').textContent!)).toEqual(otherValue);
     },
   );
 
@@ -265,6 +308,14 @@ describe('ResourceDetailFormatData', () => {
                 { name: 'pending' },
                 {
                   name: 'web',
+                  envFrom: [
+                    { prefix: 'APP_', configMapRef: { name: 'app-settings' } },
+                    { prefix: 'DB_', secretRef: { name: 'db-secrets', optional: true } },
+                  ],
+                  volumeMounts: [
+                    { name: 'cache', mountPath: '/var/cache/app', subPath: 'cache-data' },
+                    { name: 'logs', mountPath: '/var/log/app', subPathExpr: 'logs/$(POD_NAME)' },
+                  ],
                   env: [
                     { name: 'MODE', value: 'release' },
                     {
@@ -322,6 +373,7 @@ describe('ResourceDetailFormatData', () => {
                   lastState: { terminated: { reason: 'OOMKilled', exitCode: 137 } },
                   restartCount: 7,
                   containerID: 'containerd://web',
+                  imageID: 'registry.example/web@sha256:01234',
                 },
               ],
             },
@@ -341,6 +393,13 @@ describe('ResourceDetailFormatData', () => {
       expect(screen.getByText('Started:').parentElement).toHaveTextContent(/Started:\s*FALSE/);
       expect(screen.getByText('7')).toBeInTheDocument();
       expect(screen.getByText('containerd://web')).toBeInTheDocument();
+      expect(screen.getByText('registry.example/web@sha256:01234')).toBeVisible();
+      expect(screen.getByText('app-settings')).toBeVisible();
+      expect(screen.getByText('APP_')).toBeVisible();
+      expect(screen.getByText('db-secrets')).toBeVisible();
+      expect(screen.getByText('DB_')).toBeVisible();
+      expect(screen.getByText('cache-data')).toBeVisible();
+      expect(screen.getByText('logs/$(POD_NAME)')).toBeVisible();
       expect(screen.queryByText('containerd://agent')).not.toBeInTheDocument();
       expect(screen.getByText('Previous State')).toBeInTheDocument();
       expect(screen.getByText('OOMKilled')).toBeInTheDocument();
