@@ -4419,9 +4419,9 @@
         "suggested_remediation": "Ensure a valid, non-nil performance profile is provided"
       }
 ,
-      "1503": {
+      "1504": {
         "name": "ErrInvalidComponentIDCode",
-        "code": "1503",
+        "code": "1504",
         "severity": "Alert",
         "long_description": "",
         "short_description": "A component has an invalid identifier",
