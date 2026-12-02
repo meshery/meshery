@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/stretchr/testify/assert"
 
 	"github.com/meshery/meshery/server/models"
 )
@@ -61,7 +62,7 @@ func TestGetUsersKeys_NilProviderIsServerError(t *testing.T) {
 // organization identifier is rejected at the boundary instead of being handed
 // to the provider, where it surfaced as an unclassified downstream error.
 func TestGetUsersKeys_InvalidOrganizationIDIsBadRequest(t *testing.T) {
-	for _, orgID := range []string{"not-a-uuid", "12345", "abc/def"} {
+	for _, orgID := range []string{"not-a-uuid", "12345", "abc/def", uuid.Nil.String()} {
 		t.Run(orgID, func(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
 			provider := newRecordingKeysProvider([]byte(`{"keys":[]}`), nil)
@@ -163,3 +164,121 @@ func TestGetUsersKeys_NotFoundIs404(t *testing.T) {
 		})
 	}
 }
+
+// TestGetUsersKeys_NilLogger_DoesNotPanic ensures that error paths and success paths
+// do not panic when the handler logger is nil.
+func TestGetUsersKeys_NilLogger_DoesNotPanic(t *testing.T) {
+	tests := []struct {
+		name       string
+		token      bool
+		provider   models.Provider
+		orgID      string
+		wantStatus int
+	}{
+		{
+			name:       "missing token",
+			token:      false,
+			provider:   newRecordingKeysProvider([]byte(`{"keys":[]}`), nil),
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name:       "nil provider",
+			token:      true,
+			provider:   nil,
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name:       "invalid orgID",
+			token:      true,
+			provider:   newRecordingKeysProvider([]byte(`{"keys":[]}`), nil),
+			orgID:      "invalid-uuid",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "nil orgID UUID",
+			token:      true,
+			provider:   newRecordingKeysProvider([]byte(`{"keys":[]}`), nil),
+			orgID:      uuid.Nil.String(),
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "provider error",
+			token:      true,
+			provider:   newRecordingKeysProvider(nil, errors.New("upstream failure")),
+			wantStatus: http.StatusBadGateway,
+		},
+		{
+			name:       "success",
+			token:      true,
+			provider:   newRecordingKeysProvider([]byte(`{"keys":[]}`), nil),
+			wantStatus: http.StatusOK,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{
+				config: &models.HandlerConfig{
+					Providers:          map[string]models.Provider{},
+					ProviderCookieName: "meshery-provider",
+				},
+				log: nil,
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+tc.orgID+"/users/keys", nil)
+			if tc.token {
+				req = withTokenContext(req)
+			}
+			if tc.orgID != "" {
+				req = mux.SetURLVars(req, map[string]string{"orgID": tc.orgID})
+			}
+			rec := httptest.NewRecorder()
+
+			// Must not panic with nil logger
+			h.GetUsersKeys(rec, req, nil, nil, tc.provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestGetUsersKeys_NilReceiver verifies that a nil *Handler receiver does not panic.
+func TestGetUsersKeys_NilReceiver(t *testing.T) {
+	var h *Handler
+
+	t.Run("nil receiver with nil provider error", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/11111111-1111-1111-1111-111111111111/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": "11111111-1111-1111-1111-111111111111"})
+		rec := httptest.NewRecorder()
+
+		assert.NotPanics(t, func() {
+			h.GetUsersKeys(rec, req, nil, nil, nil)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	})
+
+	t.Run("nil receiver with invalid orgID", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/invalid-uuid/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": "invalid-uuid"})
+		rec := httptest.NewRecorder()
+
+		assert.NotPanics(t, func() {
+			h.GetUsersKeys(rec, req, nil, nil, newRecordingKeysProvider([]byte(`{"keys":[]}`), nil))
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+
+	t.Run("nil receiver with nil orgID UUID", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs/"+uuid.Nil.String()+"/users/keys", nil))
+		req = mux.SetURLVars(req, map[string]string{"orgID": uuid.Nil.String()})
+		rec := httptest.NewRecorder()
+
+		assert.NotPanics(t, func() {
+			h.GetUsersKeys(rec, req, nil, nil, newRecordingKeysProvider([]byte(`{"keys":[]}`), nil))
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+}
+
