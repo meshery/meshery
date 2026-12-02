@@ -2,6 +2,7 @@ package router
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -122,17 +123,23 @@ func (w *recoveryWriter) Write(b []byte) (int, error) {
 // Flush implements http.Flusher. Flushing sends the headers, so the response
 // has started.
 func (w *recoveryWriter) Flush() {
-	w.wroteHeader = true
-	flushIfSupported(w.ResponseWriter)
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.wroteHeader = true
+		f.Flush()
+	}
 }
 
 // FlushError implements the FlushError interface checked by http.ResponseController.
 func (w *recoveryWriter) FlushError() error {
-	w.wroteHeader = true
 	if f, ok := w.ResponseWriter.(interface{ FlushError() error }); ok {
-		return f.FlushError()
+		err := f.FlushError()
+		if !errors.Is(err, http.ErrNotSupported) {
+			w.wroteHeader = true
+		}
+		return err
 	}
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.wroteHeader = true
 		f.Flush()
 		return nil
 	}
@@ -195,8 +202,10 @@ func (w *flushErrorWriter) Write(b []byte) (int, error) {
 }
 
 func (w *flushErrorWriter) Flush() {
-	w.wroteHeader = true
-	flushIfSupported(w.ResponseWriter)
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.wroteHeader = true
+		f.Flush()
+	}
 }
 
 func (w *flushErrorWriter) FlushError() error {
@@ -214,12 +223,6 @@ func (w *flushErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWrite
 
 func isFinalStatus(code int) bool {
 	return code >= http.StatusOK || code == http.StatusSwitchingProtocols
-}
-
-func flushIfSupported(w http.ResponseWriter) {
-	if f, ok := w.(http.Flusher); ok {
-		f.Flush()
-	}
 }
 
 func hijackResponseWriter(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
