@@ -262,7 +262,10 @@ const renderContainers = (
       <>
         {spec.map((containerSpec) => {
           const containerStatus = status.find(({ name }) => name === containerSpec.name);
-          const stateDetails = _.omit(_.values(containerStatus?.state)[0], 'startedAt');
+          const stateDetails = {
+            ..._.omit(_.values(containerStatus?.state)[0], 'startedAt'),
+            ..._.pick(containerStatus, ['ready', 'started']),
+          };
           const previousState = containerStatus?.lastState;
 
           return (
@@ -436,11 +439,14 @@ const propertyFormatter: FormatterMap = {
   podVolumes: (value) => {
     const volumes = value.map(({ name, ...sources }: { name: string; [key: string]: unknown }) => ({
       name,
-      ..._.mapValues(sources, (source) => {
-        if (!_.isObject(source) || !('name' in source)) return source;
-        const { name: sourceName, ...fields } = source;
-        return { sourceName, ...fields };
-      }),
+      ..._.mapValues(sources, (source, type) =>
+        _.isObject(source)
+          ? _.mapKeys(source, (_, field) => {
+              if (type === 'projected' && field === 'sources') return 'projections';
+              return field === 'name' ? 'sourceName' : field;
+            })
+          : source,
+      ),
     }));
     const tables = extractPodVolumnTables(volumes);
     return (

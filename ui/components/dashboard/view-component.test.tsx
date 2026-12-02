@@ -193,12 +193,23 @@ describe('ResourceDetailFormatData', () => {
             { name: 'scratch', emptyDir: {} },
             { name: 'cache', emptyDir: { medium: 'Memory', sizeLimit: '16Mi' } },
             { name: 'app-config', configMap: { name: 'settings' } },
+            {
+              name: 'all-in-one',
+              projected: {
+                sources: [
+                  { secret: { name: 'db-creds', items: [{ key: 'username', path: 'db/user' }] } },
+                  {
+                    configMap: { name: 'settings', items: [{ key: 'config', path: 'app/config' }] },
+                  },
+                ],
+              },
+            },
           ],
         }}
       />,
     );
 
-    const [tolerations, volumes, configMapVolumes] = screen.getAllByRole('grid');
+    const [tolerations, volumes, configMapVolumes, projectedVolumes] = screen.getAllByRole('grid');
     expect(
       within(tolerations).getByRole('columnheader', { name: 'Toleration Seconds' }),
     ).toBeInTheDocument();
@@ -230,6 +241,16 @@ describe('ResourceDetailFormatData', () => {
         .getAllByRole('cell')
         .map((cell) => cell.textContent),
     ).toEqual(['app-config', '"settings"']);
+
+    const projected = within(projectedVolumes).getByRole('row', { name: /all-in-one/ });
+    expect(
+      within(projectedVolumes).getByRole('columnheader', { name: 'Projections' }),
+    ).toBeVisible();
+    const [, projections] = within(projected).getAllByRole('cell');
+    expect(JSON.parse(projections.textContent!)).toEqual([
+      { secret: { name: 'db-creds', items: [{ key: 'username', path: 'db/user' }] } },
+      { configMap: { name: 'settings', items: [{ key: 'config', path: 'app/config' }] } },
+    ]);
   });
 
   it.each(['containers', 'initContainers'])(
@@ -296,6 +317,8 @@ describe('ResourceDetailFormatData', () => {
                 {
                   name: 'web',
                   state: { running: {} },
+                  ready: false,
+                  started: false,
                   lastState: { terminated: { reason: 'OOMKilled', exitCode: 137 } },
                   restartCount: 7,
                   containerID: 'containerd://web',
@@ -309,9 +332,13 @@ describe('ResourceDetailFormatData', () => {
       await user.click(screen.getByText('pending'));
       expect(screen.getByText('Unknown')).toBeInTheDocument();
       expect(screen.queryByText('containerd://agent')).not.toBeInTheDocument();
+      expect(screen.queryByText('Ready:')).not.toBeInTheDocument();
+      expect(screen.queryByText('Started:')).not.toBeInTheDocument();
 
       await user.click(screen.getByText('web'));
       expect(screen.getByText('Running')).toBeInTheDocument();
+      expect(screen.getByText('Ready:').parentElement).toHaveTextContent(/Ready:\s*FALSE/);
+      expect(screen.getByText('Started:').parentElement).toHaveTextContent(/Started:\s*FALSE/);
       expect(screen.getByText('7')).toBeInTheDocument();
       expect(screen.getByText('containerd://web')).toBeInTheDocument();
       expect(screen.queryByText('containerd://agent')).not.toBeInTheDocument();

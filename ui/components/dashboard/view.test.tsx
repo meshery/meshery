@@ -19,7 +19,8 @@ vi.mock('next/router', () => ({
   useRouter: () => ({ back, pathname: '/foo', push: vi.fn() }),
 }));
 
-vi.mock('@sistent/sistent', () => {
+vi.mock('@sistent/sistent', async (importOriginal) => {
+  const { useResourceCleanData } = await importOriginal<typeof import('@sistent/sistent')>();
   return {
     ArrowBackIcon: () => <svg data-testid="arrow-back" />,
     Box: ({ children }: any) => <div>{children}</div>,
@@ -31,7 +32,7 @@ vi.mock('@sistent/sistent', () => {
     styled: (Component: any) => () => Component,
     Typography: ({ children }: any) => <span>{children}</span>,
     useHasPermission: (key: unknown) => canSpy(key),
-    useResourceCleanData: () => ({ getResourceCleanData: ({ resource }: any) => resource }),
+    useResourceCleanData,
   };
 });
 
@@ -174,6 +175,37 @@ describe('View', () => {
     await user.click(screen.getByTestId('tooltip-button'));
     expect(back).toHaveBeenCalled();
     expect(setView).toHaveBeenCalledWith('all');
+  });
+
+  it.each([
+    ['True', 'Ready'],
+    ['False', 'NotReady'],
+    ['Unknown', 'Unknown'],
+  ])('shows Node readiness %s as %s and preserves condition values', (ready, status) => {
+    render(
+      <View
+        setView={setView}
+        resource={{
+          kind: 'Node',
+          metadata: { name: 'worker-1' },
+          status: {
+            attribute: JSON.stringify({
+              conditions: [
+                { type: 'MemoryPressure', status: 'False' },
+                { type: 'Ready', status: ready },
+              ],
+            }),
+          },
+        }}
+        k8sConfig={{}}
+      />,
+    );
+
+    const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
+    expect(details).toMatchObject({
+      status,
+      conditions: ['MemoryPressure: False', `Ready: ${ready}`],
+    });
   });
 
   it('renders cleanly without crashing when connection data is loading (undefined)', () => {

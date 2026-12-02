@@ -77,10 +77,21 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
   const ping = useKubernetesHook();
   const { getResourceCleanData } = useResourceCleanData();
   const router = useRouter();
-  const cleanData = useMemo(
-    () => getResourceCleanData({ resource, router }),
-    [getResourceCleanData, resource, router],
-  );
+  const cleanData = useMemo(() => {
+    const data = getResourceCleanData({ resource, router });
+    if (data.kind !== 'Node') return data;
+
+    const conditions: { type: string; status: string }[] =
+      JSON.parse(resource?.status?.attribute || '{}')?.conditions ?? [];
+    const readiness = conditions.find(({ type }) => type === 'Ready')?.status;
+    const status = readiness === 'True' ? 'Ready' : readiness === 'False' ? 'NotReady' : 'Unknown';
+
+    return {
+      ...data,
+      status,
+      conditions: conditions.map(({ type, status }) => `${type}: ${status}`),
+    };
+  }, [getResourceCleanData, resource, router]);
 
   const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
 
