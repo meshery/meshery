@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { SistentThemeProvider } from '@sistent/sistent';
@@ -77,7 +77,7 @@ it.each([
     const percent = percents[index];
     const group = screen.queryByRole('group', { name });
     if (percent === null) expect(group).not.toBeInTheDocument();
-    else expect(await within(group!).findByText(`${percent}%`)).toBeVisible();
+    else await waitFor(() => expect(within(group!).getByText(`${percent}%`)).toBeVisible());
   }
 });
 
