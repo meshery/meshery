@@ -81,10 +81,11 @@ mesheryctl model import --file [path-to-csv-directory]
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := modelImportFlags.File
-		// If file flag is not provided, use the argument as the path
+		// If file flag is not provided, use the argument as the path. Trim
+		// here too so the run path does not depend on Args normalizing the
+		// argument slice in place.
 		if path == "" {
-			path = args[0]
-
+			path = strings.TrimSpace(args[0])
 		}
 
 		if utils.IsValidUrl(path) {
