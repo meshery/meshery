@@ -68,6 +68,8 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 	// X-Accel-Buffering disables buffering at any nginx hop in front of
 	// Meshery so events reach the browser immediately.
 	w.Header().Set("X-Accel-Buffering", "no")
+	responseController := http.NewResponseController(w)
+	_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
@@ -82,8 +84,6 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 	// SetWriteDeadline reports ErrNotSupported for writers that don't implement
 	// it (e.g. the test recorder); there we fall back to unbounded writes, which
 	// matches the prior behavior.
-	responseController := http.NewResponseController(w)
-
 	ctx := req.Context()
 	for _, item := range replay {
 		if ctx.Err() != nil {
