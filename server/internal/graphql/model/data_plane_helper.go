@@ -117,6 +117,10 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 				}
 			}
 		}
+		// Emit one DataPlane entry per selector whenever at least one pod matched
+		// the mesh namespace and cluster filter, even if no proxy containers were
+		// extracted (e.g. mismatched container/status slices), matching the
+		// existing contract pinned by TestGetDataPlaneState_ContainerStartedStates.
 		if hasMatchingPod {
 			dataPlaneList = append(dataPlaneList, &DataPlane{
 				Name:    strings.ToLower(selector.String()),

@@ -287,3 +287,77 @@ func TestGetDataPlaneState_MultipleMeshesIsolated(t *testing.T) {
 		res[1].Proxies[1].ControlPlaneMemberName,
 	})
 }
+
+func TestGetDataPlaneState_MatchedPodsWithNoExtractedProxiesEmitSingleEmptyEntry(t *testing.T) {
+	t.Run("multiple matched pods with mismatched container and status lengths", func(t *testing.T) {
+		db := setupTestDB(t)
+		t.Cleanup(func() {
+			_ = db.DBClose()
+		})
+
+		spec := corev1.PodSpec{
+			Containers: []corev1.Container{
+				{Name: "app", Image: "nginx:1.25"},
+				{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+			},
+		}
+		status := corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true)},
+			},
+		}
+
+		seedDataPlanePod(t, db, "mismatch-1", "cluster-1", "app-1", "istio-system", spec, status)
+		seedDataPlanePod(t, db, "mismatch-2", "cluster-1", "app-2", "istio-system", spec, status)
+
+		provider := &mockPersister{dbHandler: db}
+		res, err := model.GetDataPlaneState(
+			context.Background(),
+			[]model.MeshType{model.MeshTypeIstio},
+			provider,
+			[]string{"cluster-1"},
+		)
+
+		require.NoError(t, err)
+		require.Len(t, res, 1)
+		assert.Equal(t, "istio", res[0].Name)
+		assert.Empty(t, res[0].Proxies)
+	})
+
+	t.Run("matched pod whose container statuses do not match proxy filter", func(t *testing.T) {
+		db := setupTestDB(t)
+		t.Cleanup(func() {
+			_ = db.DBClose()
+		})
+
+		// "proxy" appears in spec/status attributes (matching the SQL EXISTS filter),
+		// while no container status Name or Image contains "proxy".
+		spec := corev1.PodSpec{
+			ServiceAccountName: "proxy-sa",
+			Containers: []corev1.Container{
+				{Name: "app", Image: "nginx:1.25"},
+			},
+		}
+		status := corev1.PodStatus{
+			Message: "proxy init complete",
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "app", Image: "nginx:1.25", Started: boolPtr(true), Ready: true},
+			},
+		}
+
+		seedDataPlanePod(t, db, "non-proxy-1", "cluster-1", "app-1", "istio-system", spec, status)
+
+		provider := &mockPersister{dbHandler: db}
+		res, err := model.GetDataPlaneState(
+			context.Background(),
+			[]model.MeshType{model.MeshTypeIstio},
+			provider,
+			[]string{"cluster-1"},
+		)
+
+		require.NoError(t, err)
+		require.Len(t, res, 1)
+		assert.Equal(t, "istio", res[0].Name)
+		assert.Empty(t, res[0].Proxies)
+	})
+}
