@@ -594,3 +594,66 @@ func TestRemoteProviderInitiateLogin_RefCookieCarriesOnlyThisAttemptsDestination
 		})
 	}
 }
+func TestRemoteProviderIntrospectToken_RequiresActiveTrueOnHTTP200(t *testing.T) {
+	tests := []struct {
+		name         string
+		statusCode   int
+		responseBody string
+		wantErr      bool
+	}{
+		{
+			name:         "rejects inactive token with HTTP 200",
+			statusCode:   http.StatusOK,
+			responseBody: `{"active":false}`,
+			wantErr:      true,
+		},
+		{
+			name:         "rejects response missing active field with HTTP 200",
+			statusCode:   http.StatusOK,
+			responseBody: `{}`,
+			wantErr:      true,
+		},
+		{
+			name:         "rejects invalid JSON body with HTTP 200",
+			statusCode:   http.StatusOK,
+			responseBody: `not-json`,
+			wantErr:      true,
+		},
+		{
+			name:         "accepts active token with HTTP 200",
+			statusCode:   http.StatusOK,
+			responseBody: `{"active":true}`,
+			wantErr:      false,
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/introspect" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.statusCode)
+				_, _ = w.Write([]byte(tc.responseBody))
+			}))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			token := encodeTestToken(t, oauth2.Token{
+				AccessToken: "test-access-token",
+				TokenType:   "Bearer",
+			})
+
+			err := provider.introspectToken(token)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected introspectToken to return an error for body %q, got nil", tc.responseBody)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("expected introspectToken to succeed for body %q, got error: %v", tc.responseBody, err)
+			}
+		})
+	}
+}

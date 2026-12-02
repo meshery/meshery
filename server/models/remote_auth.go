@@ -427,6 +427,17 @@ func (l *RemoteProvider) introspectToken(tokenString string) error {
 		return ErrTokenIntrospect(fmt.Errorf("failed to introspect token: status %d", r.StatusCode))
 	}
 
+	var introspectionResp struct {
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&introspectionResp); err != nil {
+		return ErrTokenIntrospect(fmt.Errorf("failed to decode introspection response: %w", err))
+	}
+
+	if !introspectionResp.Active {
+		return ErrTokenIntrospect(fmt.Errorf("token is inactive"))
+	}
+
 	return nil
 }
 
