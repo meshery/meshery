@@ -311,3 +311,43 @@ func TestImportPatternURLWithoutPathNameRequiresNameFlag(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "--name")
 }
+
+func TestImportCmdFlagValidationAndSchemes(t *testing.T) {
+	t.Run("rejects whitespace-only --name flag", func(t *testing.T) {
+		_ = utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+
+		DesignCmd.SetArgs([]string{"import", "-f", "https://example.com/design.yaml", "-n", "   "})
+		err := DesignCmd.Execute()
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "design name cannot be empty")
+	})
+
+	t.Run("rejects whitespace-only --source-type flag", func(t *testing.T) {
+		_ = utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+
+		DesignCmd.SetArgs([]string{"import", "-f", "https://example.com/design.yaml", "-s", "  \t "})
+		err := DesignCmd.Execute()
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "source type cannot be empty")
+	})
+
+	t.Run("rejects unsupported URL schemes", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer utils.StopMockery(t)
+		defer resetVariables()
+		utils.TokenFlag = utils.GetToken(t)
+
+		for _, rawURL := range []string{"ftp://example.com/design.yaml", "file:///tmp/design.yaml"} {
+			_, err := importPattern("", rawURL, testContext.BaseURL+"/api/pattern/import")
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "unsupported URL scheme")
+		}
+	})
+}
