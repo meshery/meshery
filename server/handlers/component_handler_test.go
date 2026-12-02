@@ -617,6 +617,15 @@ func TestComponentHandlers_NilReceiver(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, rw.Code)
 	})
 
+	t.Run("UpdateEntityStatus_NilReceiver_ValidUserAndProvider", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/models/status", strings.NewReader(`{"id":"any-id","status":"enabled"}`))
+		rw := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UpdateEntityStatus(rw, req, nil, user, prov)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rw.Code)
+	})
+
 	t.Run("RegisterMeshmodels_NilReceiver", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(`{}`))
 		rw := httptest.NewRecorder()
@@ -624,6 +633,16 @@ func TestComponentHandlers_NilReceiver(t *testing.T) {
 			h.RegisterMeshmodels(rw, req, nil, nil, prov)
 		})
 		assert.Equal(t, http.StatusUnauthorized, rw.Code)
+	})
+
+	t.Run("RegisterMeshmodels_NilReceiver_ValidUserAndProvider", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(`{}`))
+		rw := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.RegisterMeshmodels(rw, req, nil, user, prov)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rw.Code)
+		assert.Contains(t, rw.Body.String(), "registry manager is uninitialized")
 	})
 
 	t.Run("DeleteModel_NilReceiver", func(t *testing.T) {

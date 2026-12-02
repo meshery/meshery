@@ -968,6 +968,10 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 	if !h.requireProvider(rw, provider) {
 		return
 	}
+	if h == nil || h.registryManager == nil {
+		writeJSONError(rw, "registry manager is uninitialized", http.StatusInternalServerError)
+		return
+	}
 	var response models.RegistryAPIResponse
 	regErrorStore := models.NewRegistrationFailureLogHandler()
 	var tempFilePath string
