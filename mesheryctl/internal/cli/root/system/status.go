@@ -53,7 +53,7 @@ var statusCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/status`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s)\n\n%s", statusUsageMsg))
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", statusUsageMsg))
 		}
 		return nil
 	},
@@ -88,11 +88,6 @@ mesheryctl system status --verbose
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) != 0 {
-			return utils.ErrInvalidArgument(
-				fmt.Errorf("this command takes no arguments. See '%s --help' for more information", cmd.CommandPath()),
-			)
-		}
 		// Get viper instance used for context
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
