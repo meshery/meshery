@@ -178,6 +178,8 @@ func resetVariables() {
 	viewSingleResult = false
 	additionalOptions = ""
 	certPath = ""
+	pageSize = 25
+	pageNumber = 1
 }
 
 func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
@@ -589,5 +591,78 @@ func TestCreatePerformanceProfile_Success(t *testing.T) {
 				t.Errorf("expected profile name 'test-success-profile', got %q", name)
 			}
 		})
+	}
+}
+
+// TestApplyCreatesProfileWhenOnlyNonExactMatchReturned verifies that perf apply
+// does not hijack an unrelated or substring-matched profile returned by the server
+// (for example on Local provider where search is ignored) and instead creates the requested profile.
+func TestApplyCreatesProfileWhenOnlyNonExactMatchReturned(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	origToken := utils.TokenFlag
+	utils.TokenFlag = filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
+	defer func() { utils.TokenFlag = origToken }()
+
+	const (
+		otherProfileID = "2ecc56ec-eb8e-434a-bec9-5fb876116309"
+		newCreatedID   = "906f8876-33b5-4a97-906e-7a409d3b8ae9"
+	)
+
+	existingList := `{"page":0,"pageSize":25,"totalCount":1,"profiles":[{"id":"` + otherProfileID + `","name":"flexurl-test1"}]}`
+	createdBody := `{"id":"` + newCreatedID + `","name":"flexurl-test2"}`
+
+	createdRequestedName := ""
+	ranNewProfile := false
+
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/performance/profiles",
+		httpmock.NewStringResponder(http.StatusOK, existingList))
+	httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/performance/profiles",
+		func(req *http.Request) (*http.Response, error) {
+			var payload map[string]interface{}
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+				return nil, err
+			}
+			if name, ok := payload["name"].(string); ok {
+				createdRequestedName = name
+			}
+			return httpmock.NewStringResponse(http.StatusOK, createdBody), nil
+		})
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+otherProfileID+"/run",
+		func(req *http.Request) (*http.Response, error) {
+			t.Fatalf("unexpected run against non-exact profile %s", otherProfileID)
+			return nil, nil
+		})
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+newCreatedID+"/run",
+		func(req *http.Request) (*http.Response, error) {
+			ranNewProfile = true
+			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		})
+
+	resetVariables()
+	defer resetVariables()
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	defer func() { utils.SilentFlag = origSilent }()
+
+	testURL = "https://flexurl.app"
+	qps = "10"
+	concurrentRequests = "2"
+	testDuration = "30s"
+
+	if err := applyCmd.RunE(applyCmd, []string{"flexurl-test2"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if createdRequestedName != "flexurl-test2" {
+		t.Errorf("expected created profile name 'flexurl-test2', got %q", createdRequestedName)
+	}
+	if !ranNewProfile {
+		t.Error("expected load test to run against the newly created profile ID")
 	}
 }

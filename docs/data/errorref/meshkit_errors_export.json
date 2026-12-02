@@ -2036,6 +2036,42 @@
         "short_description": "In-process GKE token minting is active for an IP endpoint",
         "probable_cause": "The kubeconfig names a GKE control plane by IP address, and the GKE API confirmed that IP and CA certificate belong to a cluster in the ADC project, GOOGLE_CLOUD_PROJECT or GOOGLE_PROJECT",
         "suggested_remediation": "No action is needed if this cluster should use in-process token minting\nTo use the exec plugin for this context instead, disable in-process cloud auth for that context's kubeconfig user (every context sharing that user switches with it), or set MESHKIT_DISABLE_INPROCESS_CLOUD_AUTH=true for the whole process"
+      },
+      "11353": {
+        "name": "ErrGetClusterIDCode",
+        "code": "11353",
+        "severity": "Alert",
+        "long_description": "Failed to retrieve the kube-system namespace UID.",
+        "short_description": "Failed to resolve Kubernetes cluster ID",
+        "probable_cause": "The Kubernetes API server may be unreachable, or the credentials may lack permission to read the kube-system namespace.",
+        "suggested_remediation": "Verify that the cluster is reachable and that the configured credentials have permission to get the kube-system namespace."
+      },
+      "11354": {
+        "name": "ErrEnsureStreamCode",
+        "code": "11354",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Ensure stream failed",
+        "probable_cause": "NATS is unhealthy\nThe stream configuration conflicts with an existing stream",
+        "suggested_remediation": "Make sure NATS is up and running\nCheck the existing stream configuration"
+      },
+      "11355": {
+        "name": "ErrPublishDurableCode",
+        "code": "11355",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Durable publish failed",
+        "probable_cause": "NATS is unhealthy\nThe publish timed out before the stream stored the message",
+        "suggested_remediation": "Make sure NATS is up and running\nRetry the publish with the same idempotency key. Without a key, a retry can store the message twice"
+      },
+      "11356": {
+        "name": "ErrJetStreamUnavailableCode",
+        "code": "11356",
+        "severity": "None",
+        "long_description": "",
+        "short_description": "JetStream is unavailable",
+        "probable_cause": "JetStream is not enabled on the NATS server\nThe stream has not been created yet",
+        "suggested_remediation": "Enable JetStream on the broker\nCreate the stream with EnsureStream before publishing"
       }
     }
   }

@@ -115,7 +115,17 @@ Events in Meshery are persisted through two distinct mechanisms to ensure reliab
 
 `provider.PersistEvent(*event, token)` records an event and returns it as stored (see [Conditions](#conditions)). The Local provider writes it to Meshery's local database (`EventsPersister.PersistEvent`). A Remote provider sends it to the remote provider's `createEvent` endpoint and accepts any `2xx` answer as the remote provider having it: `201` (recorded) or `200` (a replay, or an occurrence counted on or a resolution of an open condition). The stored event is the one in the answer's body; an answer with no event means the event was stored as sent, unless its disposition says the create recorded nothing new (`incremented`, `resolved` or `replayed`): then the stored event is unknown, `PersistedEvent.Event` is nil, and the caller broadcasts and returns nothing for it. The disposition is the `Event-Disposition` header, else `created` for a `201`, else empty. Only when there is no token, or the remote call fails, does it fall back to the local database. Every persisted event passes through `models.PrepareEventForPersistence`, which gives an event with no ID (one constructed without `events.NewEvent()`, which mints one) a fresh one, so no event is stored, sent or broadcast with the zero ID, and applies the 16 KB metadata guard. The local database inserts a new event with its ID as built; persisting the same event again (a retry) records nothing and answers `replayed` with the stored event. `PersistClientEvent` follows the same paths without the server's default `source`.
 
-In the local database, a partial unique index (`idx_events_open_correlation`, created by `AutoMigrateSystemTables`) keeps at most one open event per owner and `correlation_key`, so two concurrent first occurrences cannot both open a condition. It covers exactly the events that are correlated: an event with no `correlation_key`, or one that identifies no user (no owner, or the zero UUID owner), is recorded as a plain row and is outside the index.
+In the local database, correlated writes for PostgreSQL are serialized with a
+transaction-scoped advisory lock for the owner and `correlation_key`, and the
+open row is locked while it is read and updated. PostgreSQL transactions use
+`READ COMMITTED` isolation. SQLite uses a process-wide mutex because it cannot
+wait for a competing read-then-write transaction. A partial
+unique index (`idx_events_open_correlation`, created by
+`AutoMigrateSystemTables`) remains the invariant guard that keeps at most one
+open event per owner and `correlation_key`, including against writers outside
+that process. It covers exactly the events that are correlated: an event with
+no `correlation_key`, or one that identifies no user (no owner, or the zero
+UUID owner), is recorded as a plain row and is outside the index.
 
 An event raised outside any user request - the registrant summaries and registration failures emitted while models are seeded at boot - has no provider to route through, and on a deployment that pins `PROVIDER` the provider registration map may not even hold the one you would name. Persist those through `HandlerConfig.SystemEventPersister`, which writes to the same local database. See [Enforced Provider Flow]({{< ref "reference/extensibility/providers/index.md" >}}) for why a name lookup is not an option there.
 
