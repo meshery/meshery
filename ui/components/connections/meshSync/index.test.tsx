@@ -218,6 +218,52 @@ describe('MeshSyncTable', () => {
     );
   });
 
+  it('returns to the default order on the third click instead of keeping it descending', () => {
+    render(<MeshSyncTable />);
+    const index = dataTableProps.columns.findIndex(({ name }) => name === 'kind');
+    const sortBy = (direction) =>
+      act(() => {
+        dataTableProps.options.onTableChange('sort', {
+          activeColumn: index,
+          announceText: `Table now sorted by Kind : ${direction}`,
+        });
+      });
+
+    sortBy('ascending');
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: 'kind asc' }),
+    );
+    sortBy('descending');
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: 'kind desc' }),
+    );
+    sortBy('none');
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: 'creation_timestamp desc' }),
+    );
+    // The header arrow follows: back on the default column.
+    expect(dataTableProps.options.sortOrder).toEqual({
+      name: 'creation_timestamp',
+      direction: 'desc',
+    });
+  });
+
+  it('reads the direction from the end of the announcement when the label holds the separator', () => {
+    render(<MeshSyncTable />);
+    const index = dataTableProps.columns.findIndex(({ name }) => name === 'kind');
+
+    act(() => {
+      dataTableProps.options.onTableChange('sort', {
+        activeColumn: index,
+        announceText: 'Table now sorted by Kind : of resource : ascending',
+      });
+    });
+
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: 'kind asc' }),
+    );
+  });
+
   it('offers the pattern resources column in the column visibility menu', () => {
     render(<MeshSyncTable />);
 
