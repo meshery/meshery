@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { SectionBody, ArrayFormatter, SectionHeading } from '../data-formatter';
 import _ from 'lodash';
 import {
+  BBChart,
   Box,
   CodeFormatter,
   CollapsibleSectionFormatter,
@@ -128,7 +129,13 @@ const ResourceDynamicFormatter = ({ data }: ResourceFormatterProps) => {
   return null;
 };
 
-type UsageQuantities = NonNullable<React.ComponentProps<typeof MemoryUsage>['capacity']>;
+type UsageQuantities = Partial<NonNullable<React.ComponentProps<typeof MemoryUsage>['capacity']>>;
+
+const nodeResources = [
+  ['cpu', 'CPU'],
+  ['memory', 'Memory'],
+  ['ephemeral-storage', 'Ephemeral storage'],
+] as const;
 
 const quantityMultipliers: Record<string, number> = {
   '': 1,
@@ -158,25 +165,56 @@ const parseQuantity = (quantity?: string) => {
   return exponent ? Number(quantity) : Number(number) * quantityMultipliers[suffix];
 };
 
-const normalizeUsage = (resources: Partial<UsageQuantities> | undefined, allowZero: boolean) => {
-  const cpu = parseQuantity(resources?.cpu);
-  const memory = Math.round(parseQuantity(resources?.memory) * 1e9);
-  const storage = Math.round(parseQuantity(resources?.['ephemeral-storage']) * 1e9);
+const NodeResourceUsage = ({
+  capacity,
+  allocatable,
+}: {
+  capacity?: UsageQuantities;
+  allocatable?: UsageQuantities;
+}) => {
+  if (_.isEmpty(capacity) && _.isEmpty(allocatable)) return null;
 
-  if (
-    [cpu, memory, storage].some(
-      (quantity) => !Number.isFinite(quantity) || quantity < 0 || (!allowZero && quantity === 0),
-    )
-  ) {
-    return undefined;
-  }
+  return (
+    <KeyValueInRow
+      Key="Resource Usage"
+      Value={
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+          {nodeResources.map(([resource, name]) => {
+            const total = parseQuantity(capacity?.[resource]);
+            const available = parseQuantity(allocatable?.[resource]);
+            const canCalculate =
+              Number.isFinite(total) &&
+              Number.isFinite(available) &&
+              total > 0 &&
+              available >= 0 &&
+              available <= total;
+            const label = `${name} unavailable to pods`;
 
-  const integerFormat = { useGrouping: false, maximumFractionDigits: 0 };
-  return {
-    cpu: String(cpu),
-    memory: memory.toLocaleString('en-US', integerFormat),
-    'ephemeral-storage': storage.toLocaleString('en-US', integerFormat),
-  };
+            return (
+              <Box key={resource} role="group" aria-label={label} sx={{ textAlign: 'center' }}>
+                <Typography variant="body1">{label}</Typography>
+                {canCalculate ? (
+                  <BBChart
+                    options={{
+                      data: {
+                        columns: [[name, Number((((total - available) / total) * 100).toFixed(2))]],
+                        type: 'gauge',
+                      },
+                      gauge: { min: 0, max: 100, label: { format: (value) => `${value}%` } },
+                      size: { height: 150, width: 200 },
+                      legend: { show: false },
+                    }}
+                  />
+                ) : (
+                  <Typography variant="body2">Unavailable</Typography>
+                )}
+              </Box>
+            );
+          })}
+        </Box>
+      }
+    />
+  );
 };
 
 const ResourceRows = ({ rows }: { rows: Record<string, unknown>[] }) => {
@@ -222,32 +260,50 @@ const renderContainers = (
     Key={title}
     Value={
       <>
-        {spec.map((containerSpec) => (
-          <Box
-            key={containerSpec.name}
-            onClickCapture={copyFormattedText}
-            sx={{ px: 1, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}
-          >
-            <CollapsibleSectionFormatter title={containerSpec.name}>
-              <ContainerFormatter
-                containerSpec={{
-                  ...containerSpec,
-                  env: containerSpec.env?.map(({ name, value, valueFrom }) => {
-                    if (!valueFrom) return { name, value };
-                    const references = Object.entries(valueFrom).map(([source, fields]) => {
-                      const details = Object.entries(fields as Record<string, unknown>)
-                        .map(([field, fieldValue]) => `${field}: ${fieldValue}`)
-                        .join(', ');
-                      return `${source}(${details})`;
-                    });
-                    return { name, value: references.join(', ') };
-                  }),
-                }}
-                containerStatus={status.find(({ name }) => name === containerSpec.name)}
-              />
-            </CollapsibleSectionFormatter>
-          </Box>
-        ))}
+        {spec.map((containerSpec) => {
+          const containerStatus = status.find(({ name }) => name === containerSpec.name);
+          const stateDetails = _.omit(_.values(containerStatus?.state)[0], 'startedAt');
+          const previousState = containerStatus?.lastState;
+
+          return (
+            <Box
+              key={containerSpec.name}
+              onClickCapture={copyFormattedText}
+              sx={{ px: 1, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}
+            >
+              <CollapsibleSectionFormatter title={containerSpec.name}>
+                <ContainerFormatter
+                  containerSpec={{
+                    ...containerSpec,
+                    env: containerSpec.env?.map(({ name, value, valueFrom }) => {
+                      if (!valueFrom) return { name, value };
+                      const references = Object.entries(valueFrom).map(([source, fields]) => {
+                        const details = Object.entries(fields as Record<string, unknown>)
+                          .map(([field, fieldValue]) => `${field}: ${fieldValue}`)
+                          .join(', ');
+                        return `${source}(${details})`;
+                      });
+                      return { name, value: references.join(', ') };
+                    }),
+                  }}
+                  containerStatus={containerStatus}
+                />
+                {!_.isEmpty(stateDetails) && (
+                  <KeyValueInRow
+                    Key="State Details"
+                    Value={<OperatorDynamicFormatter data={stateDetails} />}
+                  />
+                )}
+                {!_.isEmpty(previousState) && (
+                  <KeyValueInRow
+                    Key="Previous State"
+                    Value={<OperatorDynamicFormatter data={previousState} />}
+                  />
+                )}
+              </CollapsibleSectionFormatter>
+            </Box>
+          );
+        })}
       </>
     }
   />
@@ -255,18 +311,7 @@ const renderContainers = (
 
 const propertyFormatter: FormatterMap = {
   status: (status) => <KeyValueInRow Key={'Status'} Value={<StatusFormatter status={status} />} />,
-  usage: (value) => {
-    const capacity = normalizeUsage(value.capacity, false);
-    const allocatable = normalizeUsage(value.allocatable, true);
-    if (!capacity || !allocatable) return null;
-
-    return (
-      <KeyValueInRow
-        Key={'Resource Usage'}
-        Value={<MemoryUsage allocatable={allocatable} capacity={capacity} />}
-      />
-    );
-  },
+  usage: (value) => <NodeResourceUsage capacity={value.capacity} allocatable={value.allocatable} />,
   deeplinks: (value) => {
     return (
       <>
@@ -303,14 +348,7 @@ const propertyFormatter: FormatterMap = {
     <KeyValueInRow Key={'Conditions'} Value={<StatusFormatter status={value} />} />
   ),
   configData: (value) => (
-    <KeyValueInRow
-      Key={'Config Data'}
-      Value={
-        <Box onClickCapture={copyFormattedText}>
-          <CodeFormatter data={value} />
-        </Box>
-      }
-    />
+    <KeyValueInRow Key={'Config Data'} Value={<CodeFormatter data={value} />} />
   ),
   labels: (value) => (
     <KeyValueInRow
@@ -396,7 +434,15 @@ const propertyFormatter: FormatterMap = {
   initContainers: (value) => renderContainers('Init Containers', value),
   containers: (value) => renderContainers('Containers', value),
   podVolumes: (value) => {
-    const tables = extractPodVolumnTables(value);
+    const volumes = value.map(({ name, ...sources }: { name: string; [key: string]: unknown }) => ({
+      name,
+      ..._.mapValues(sources, (source) => {
+        if (!_.isObject(source) || !('name' in source)) return source;
+        const { name: sourceName, ...fields } = source;
+        return { sourceName, ...fields };
+      }),
+    }));
+    const tables = extractPodVolumnTables(volumes);
     return (
       <KeyValueInRow
         Key={'Pod Volumes'}
@@ -418,11 +464,7 @@ const propertyFormatter: FormatterMap = {
   connections: (value) => {
     return <KeyValueInRow Key={'Connections'} Value={<JSONViewFormatter data={value} />} />;
   },
-  commands: (value) => (
-    <Box onClickCapture={copyFormattedText}>
-      <OperatorDynamicFormatter data={value} />
-    </Box>
-  ),
+  commands: (value) => <OperatorDynamicFormatter data={value} />,
   ingressRules: (value) => {
     return <KeyValueInRow Key={'Ingress Rules'} Value={<JSONViewFormatter data={value} />} />;
   },

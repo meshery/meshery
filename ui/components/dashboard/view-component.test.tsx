@@ -48,15 +48,16 @@ describe('ResourceDetailFormatData', () => {
     );
 
     expect(screen.getByText('Conditions')).toBeInTheDocument();
-    expect(screen.getByText('MemoryPressure')).toBeInTheDocument();
-    expect(screen.getByText('DiskPressure')).toBeInTheDocument();
-    expect(screen.getByText('Ready')).toBeInTheDocument();
-
     expect(screen.getByText('Annotations')).toBeInTheDocument();
-    expect(screen.getByText('node.alpha.kubernetes.io/ttl=0')).toBeInTheDocument();
-    expect(
-      screen.getByText('volumes.kubernetes.io/controller-managed-attach-detach=true'),
-    ).toBeInTheDocument();
+    for (const text of [
+      'MemoryPressure',
+      'DiskPressure',
+      'Ready',
+      'node.alpha.kubernetes.io/ttl=0',
+      'volumes.kubernetes.io/controller-managed-attach-detach=true',
+    ]) {
+      expect(screen.getByText(text).closest('.MuiChip-root')).toBeInTheDocument();
+    }
 
     expect(screen.queryByText(/^\s*\{\s*"0":/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^\s*\[\s*"node\.alpha/)).not.toBeInTheDocument();
@@ -77,9 +78,11 @@ describe('ResourceDetailFormatData', () => {
     );
 
     expect(screen.getByText('Labels')).toBeInTheDocument();
-    const osLabel = screen.getByText('kubernetes.io/os=linux');
-    expect(osLabel).toBeInTheDocument();
-    expect(screen.getByText('kubernetes.io/arch=amd64')).toBeInTheDocument();
+    const osLabel = screen.getByRole('button', { name: 'kubernetes.io/os=linux' });
+    expect(osLabel).toHaveClass('MuiChip-root');
+    expect(screen.getByRole('button', { name: 'kubernetes.io/arch=amd64' })).toHaveClass(
+      'MuiChip-root',
+    );
     expect(screen.queryByTestId('react-json-view')).not.toBeInTheDocument();
 
     await user.click(osLabel);
@@ -106,50 +109,72 @@ describe('ResourceDetailFormatData', () => {
     expect(screen.queryByTestId('react-json-view')).not.toBeInTheDocument();
   });
 
-  it('calculates resource usage across Kubernetes quantity units', async () => {
+  it('labels the share unavailable to pods and calculates it across Kubernetes quantity units', async () => {
     renderWithTheme(
       <ResourceDetailFormatData
         data={{
           usage: {
             capacity: { cpu: '2', memory: '2Gi', 'ephemeral-storage': '4G' },
-            allocatable: { cpu: '1500000u', memory: '1536Mi', 'ephemeral-storage': '3e9' },
+            allocatable: { cpu: '1500000u', memory: '1024Mi', 'ephemeral-storage': '1e9' },
           },
         }}
       />,
     );
 
     expect(screen.getByText('Resource Usage')).toBeInTheDocument();
-    expect(await screen.findAllByText('25%')).toHaveLength(3);
+    for (const [resource, percentage] of [
+      ['CPU', '25%'],
+      ['Memory', '50%'],
+      ['Ephemeral storage', '75%'],
+    ]) {
+      const label = `${resource} unavailable to pods`;
+      const metric = within(screen.getByRole('group', { name: label }));
+      expect(metric.getByText(label)).toBeVisible();
+      expect(await metric.findByText(percentage)).toBeVisible();
+    }
   });
 
   it.each([
-    { capacity: { cpu: '2', memory: '2Gi' }, allocatable: { cpu: '1', memory: '1Gi' } },
     {
+      resource: 'Ephemeral storage',
+      capacity: { cpu: '2', memory: '2Gi' },
+      allocatable: { cpu: '1', memory: '1Gi' },
+    },
+    {
+      resource: 'CPU',
       capacity: { cpu: '0', memory: '2Gi', 'ephemeral-storage': '2Gi' },
       allocatable: { cpu: '0', memory: '1Gi', 'ephemeral-storage': '1Gi' },
     },
     {
+      resource: 'Memory',
       capacity: { cpu: '2', memory: '2Gi', 'ephemeral-storage': '2Gi' },
-      allocatable: { cpu: '1', memory: '1Gi', 'ephemeral-storage': 'unavailable' },
+      allocatable: { cpu: '1', memory: 'unavailable', 'ephemeral-storage': '1Gi' },
     },
-  ])('keeps other Node sections visible when usage cannot be calculated', (usage) => {
-    renderWithTheme(
-      <ResourceDetailFormatData
-        data={{
-          usage,
-          conditions: ['Ready'],
-          annotations: ['node.alpha.kubernetes.io/ttl=0'],
-          totalCapacity: usage.capacity,
-          totalAllocatable: usage.allocatable,
-        }}
-      />,
-    );
+  ])(
+    'renders the remaining gauges and Node details when $resource is unavailable',
+    async ({ resource, capacity, allocatable }) => {
+      renderWithTheme(
+        <ResourceDetailFormatData
+          data={{
+            usage: { capacity, allocatable },
+            conditions: ['Ready'],
+            annotations: ['node.alpha.kubernetes.io/ttl=0'],
+            totalCapacity: capacity,
+            totalAllocatable: allocatable,
+          }}
+        />,
+      );
 
-    expect(screen.queryByText('Resource Usage')).not.toBeInTheDocument();
-    expect(screen.getByText('Ready')).toBeInTheDocument();
-    expect(screen.getByText('node.alpha.kubernetes.io/ttl=0')).toBeInTheDocument();
-    expect(screen.getAllByRole('grid')).toHaveLength(2);
-  });
+      expect(screen.getByText('Resource Usage')).toBeInTheDocument();
+      const unavailable = screen.getByRole('group', { name: `${resource} unavailable to pods` });
+      expect(within(unavailable).getByText('Unavailable')).toBeVisible();
+      expect(screen.getAllByText('Unavailable')).toHaveLength(1);
+      expect(await screen.findAllByText('50%')).toHaveLength(2);
+      expect(screen.getByText('Ready')).toBeInTheDocument();
+      expect(screen.getByText('node.alpha.kubernetes.io/ttl=0')).toBeInTheDocument();
+      expect(screen.getAllByRole('grid')).toHaveLength(2);
+    },
+  );
 
   it('aligns optional toleration and volume fields under their own column headers', () => {
     renderWithTheme(
@@ -167,12 +192,13 @@ describe('ResourceDetailFormatData', () => {
           podVolumes: [
             { name: 'scratch', emptyDir: {} },
             { name: 'cache', emptyDir: { medium: 'Memory', sizeLimit: '16Mi' } },
+            { name: 'app-config', configMap: { name: 'settings' } },
           ],
         }}
       />,
     );
 
-    const [tolerations, volumes] = screen.getAllByRole('grid');
+    const [tolerations, volumes, configMapVolumes] = screen.getAllByRole('grid');
     expect(
       within(tolerations).getByRole('columnheader', { name: 'Toleration Seconds' }),
     ).toBeInTheDocument();
@@ -191,10 +217,23 @@ describe('ResourceDetailFormatData', () => {
         .getAllByRole('cell')
         .map((cell) => cell.textContent),
     ).toEqual(['cache', '"Memory"', '"16Mi"']);
+
+    expect(
+      within(configMapVolumes).getByRole('columnheader', { name: 'Name' }),
+    ).toBeInTheDocument();
+    expect(
+      within(configMapVolumes).getByRole('columnheader', { name: 'Source Name' }),
+    ).toBeInTheDocument();
+    const configVolume = within(configMapVolumes).getByRole('row', { name: /app-config/ });
+    expect(
+      within(configVolume)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual(['app-config', '"settings"']);
   });
 
   it.each(['containers', 'initContainers'])(
-    'matches %s by name and preserves environment sources',
+    'matches %s by name and preserves environment sources and diagnostics',
     async (section) => {
       const user = userEvent.setup();
       renderWithTheme(
@@ -240,12 +279,24 @@ describe('ResourceDetailFormatData', () => {
                   ],
                 },
                 { name: 'agent' },
+                { name: 'finished' },
               ],
               status: [
-                { name: 'agent', state: { waiting: {} }, containerID: 'containerd://agent' },
+                {
+                  name: 'agent',
+                  state: { waiting: { reason: 'ImagePullBackOff', message: 'Image pull failed' } },
+                  containerID: 'containerd://agent',
+                },
+                {
+                  name: 'finished',
+                  state: {
+                    terminated: { reason: 'Completed', message: 'Job finished', exitCode: 0 },
+                  },
+                },
                 {
                   name: 'web',
                   state: { running: {} },
+                  lastState: { terminated: { reason: 'OOMKilled', exitCode: 137 } },
                   restartCount: 7,
                   containerID: 'containerd://web',
                 },
@@ -264,6 +315,9 @@ describe('ResourceDetailFormatData', () => {
       expect(screen.getByText('7')).toBeInTheDocument();
       expect(screen.getByText('containerd://web')).toBeInTheDocument();
       expect(screen.queryByText('containerd://agent')).not.toBeInTheDocument();
+      expect(screen.getByText('Previous State')).toBeInTheDocument();
+      expect(screen.getByText('OOMKilled')).toBeInTheDocument();
+      expect(screen.getByText('137')).toBeInTheDocument();
       expect(screen.getByText(/MODE:release/)).toBeInTheDocument();
       expect(
         screen.getByText(/fieldRef\(apiVersion: v1, fieldPath: spec\.nodeName\)/),
@@ -286,6 +340,14 @@ describe('ResourceDetailFormatData', () => {
       await user.click(screen.getByText('agent'));
       expect(screen.getByText('Waiting')).toBeInTheDocument();
       expect(screen.getByText('containerd://agent')).toBeInTheDocument();
+      expect(screen.getByText('ImagePullBackOff')).toBeInTheDocument();
+      expect(screen.getByText('Image pull failed')).toBeInTheDocument();
+
+      await user.click(screen.getByText('finished'));
+      expect(screen.getByText('Terminated')).toBeInTheDocument();
+      expect(screen.getByText('Completed')).toBeInTheDocument();
+      expect(screen.getByText('Job finished')).toBeInTheDocument();
+      expect(screen.getByText('0')).toBeInTheDocument();
     },
   );
 
@@ -301,8 +363,6 @@ describe('ResourceDetailFormatData', () => {
         data={{
           containers: { spec: [{ name: 'web', command: ['/bin/sh'] }], status: [] },
           initContainers: { spec: [{ name: 'setup', args: ['--configure'] }], status: [] },
-          configData: { script: '/bin/configure' },
-          commands: { command: '/bin/start' },
         }}
       />,
     );
@@ -318,14 +378,7 @@ describe('ResourceDetailFormatData', () => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
       copy('/bin/sh');
       copy('--configure');
-      copy('/bin/configure');
-      copy('/bin/start');
-      expect(writeText.mock.calls).toEqual([
-        ['/bin/sh'],
-        ['--configure'],
-        ['/bin/configure'],
-        ['/bin/start'],
-      ]);
+      expect(writeText.mock.calls).toEqual([['/bin/sh'], ['--configure']]);
 
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
       copy('/bin/sh');
