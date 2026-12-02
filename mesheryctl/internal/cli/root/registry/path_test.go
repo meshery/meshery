@@ -70,3 +70,39 @@ func TestDefaultModelsLocation(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveOutputLocation(t *testing.T) {
+	volumeRoot := string(filepath.Separator)
+	cwd := filepath.Join(volumeRoot, "work", "run")
+	absolute := filepath.Join(volumeRoot, "work", "wanted")
+
+	tests := []struct {
+		name     string
+		location string
+		want     string
+	}{
+		{
+			name:     "absolute location is used as given",
+			location: absolute,
+			want:     absolute,
+		},
+		{
+			name:     "relative location resolves against the working directory",
+			location: "models",
+			want:     filepath.Join(cwd, "models"),
+		},
+		{
+			name:     "relative parent location resolves against the working directory",
+			location: filepath.Join("..", "models"),
+			want:     filepath.Join(cwd, "..", "models"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveOutputLocation(cwd, tt.location); got != tt.want {
+				t.Errorf("resolveOutputLocation(%q, %q) = %q, want %q", cwd, tt.location, got, tt.want)
+			}
+		})
+	}
+}
