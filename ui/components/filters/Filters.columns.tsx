@@ -185,7 +185,7 @@ export function buildFiltersColumns({
               {catalogAction === 'unpublish' && (
                 <TooltipIcon
                   title="Unpublish"
-                  onClick={(ev) => handleUnpublishModal(ev, rowData)?.()}
+                  onClick={(ev) => handleUnpublishModal(ev, rowData)()}
                   permissionKey={Keys.CatalogManagementUnpublishWasmFilter}
                 >
                   <PublicIcon fill="#F91313" data-cy="unpublish-button" />
