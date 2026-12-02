@@ -276,6 +276,7 @@ func TestIsGithubURL(t *testing.T) {
 	assert.True(t, isGithubURL(githubRawURL))
 	assert.True(t, isGithubURL("https://github.com:443/meshery/meshery/blob/master/sample.yaml"))
 	assert.True(t, isGithubURL("https://raw.githubusercontent.com:443/meshery/meshery/master/sample.yaml"))
+	assert.False(t, isGithubURL("http://github.com:443/meshery/meshery/blob/master/sample.yaml"))
 	assert.False(t, isGithubURL("https://github.com:8443/meshery/meshery/blob/master/sample.yaml"))
 	assert.False(t, isGithubURL("https://github.com.evil.com/meshery/design.yaml"))
 	assert.False(t, isGithubURL("https://gitlab.com/meshery/design.yaml"))
