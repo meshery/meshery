@@ -230,6 +230,18 @@ func mergeBrokerServiceConfig(override, base *controllersconfig.MesheryBrokerSer
 		if override.ExternalEndpointOverride != nil {
 			merged.ExternalEndpointOverride = override.ExternalEndpointOverride
 		}
+		// LoadBalancer-only fields inherited from the server default must not
+		// survive an override that switches the Service to another type: the
+		// result would fail ValidateControllersConfig and the Broker CRD would
+		// reject the whole apply.
+		if override.Type != nil && *override.Type != controllersconfig.LoadBalancer {
+			if override.LoadBalancerClass == nil {
+				merged.LoadBalancerClass = nil
+			}
+			if override.LoadBalancerSourceRanges == nil {
+				merged.LoadBalancerSourceRanges = nil
+			}
+		}
 	}
 	return merged
 }
