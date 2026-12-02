@@ -28,16 +28,34 @@ jobs:
         if: inputs.spreadsheet_uri != ''
         env:
           INPUT_SPREADSHEET_URI: ${{ inputs.spreadsheet_uri }}
-        run: echo "spreadsheet_uri=$INPUT_SPREADSHEET_URI" >> $GITHUB_ENV
+        run: |
+          if [[ ! "$INPUT_SPREADSHEET_URI" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::Invalid spreadsheet_uri: must be an https:// URL without whitespace" >&2
+            exit 1
+          fi
+          echo "spreadsheet_uri=$INPUT_SPREADSHEET_URI" >> "$GITHUB_ENV"
 
       - name: Download Google Sheets CSV
         uses: actions/github-script@v8
+        env:
+          SPREADSHEET_URI: ${{ env.spreadsheet_uri }}
         with:
           script: |
             const fs = require('fs');
             const path = require('path');
 
-            const url = `${{ env.spreadsheet_uri }}`;
+            const url = process.env.SPREADSHEET_URI;
+            let parsedUrl;
+            try {
+              parsedUrl = new URL(url);
+            } catch {
+              console.error('Error: Invalid spreadsheet_uri');
+              process.exit(1);
+            }
+            if (parsedUrl.protocol !== 'https:') {
+              console.error('Error: spreadsheet_uri must use https://');
+              process.exit(1);
+            }
             const filePath = path.resolve(process.cwd(), './keys.csv');
 
             fetch(url)
