@@ -4426,6 +4426,15 @@
         "short_description": "Error discover action",
         "probable_cause": "Failed to perform discover action for the kubernetes machine",
         "suggested_remediation": "Check if provider is passed to machine from golang context correctly\nCheck if connection data is available for this kubernetes machine"
+      },
+      "1504": {
+        "name": "ErrMarkAllReadCode",
+        "code": "1504",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Could not mark all notifications as read.",
+        "probable_cause": "The database is unavailable.\nThe remote provider is unreachable or rejected the request.\nThe current provider does not support event persistence.",
+        "suggested_remediation": "Retry the request.\nVerify the configured provider is reachable and supports event persistence."
       }
     }
   }
