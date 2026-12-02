@@ -128,18 +128,144 @@ const ResourceDynamicFormatter = ({ data }: ResourceFormatterProps) => {
   return null;
 };
 
+type UsageQuantities = NonNullable<React.ComponentProps<typeof MemoryUsage>['capacity']>;
+
+const quantityMultipliers: Record<string, number> = {
+  '': 1,
+  n: 1e-9,
+  u: 1e-6,
+  m: 1e-3,
+  k: 1e3,
+  M: 1e6,
+  G: 1e9,
+  T: 1e12,
+  P: 1e15,
+  E: 1e18,
+  Ki: 1024,
+  Mi: 1024 ** 2,
+  Gi: 1024 ** 3,
+  Ti: 1024 ** 4,
+  Pi: 1024 ** 5,
+  Ei: 1024 ** 6,
+};
+
+const parseQuantity = (quantity?: string) => {
+  if (typeof quantity !== 'string') return NaN;
+  const parts = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(e[+-]?\d+)|([a-z]*))$/i.exec(quantity);
+  if (!parts) return NaN;
+
+  const [, number, exponent, suffix] = parts;
+  return exponent ? Number(quantity) : Number(number) * quantityMultipliers[suffix];
+};
+
+const normalizeUsage = (resources: Partial<UsageQuantities> | undefined, allowZero: boolean) => {
+  const cpu = parseQuantity(resources?.cpu);
+  const memory = Math.round(parseQuantity(resources?.memory) * 1e9);
+  const storage = Math.round(parseQuantity(resources?.['ephemeral-storage']) * 1e9);
+
+  if (
+    [cpu, memory, storage].some(
+      (quantity) => !Number.isFinite(quantity) || quantity < 0 || (!allowZero && quantity === 0),
+    )
+  ) {
+    return undefined;
+  }
+
+  const integerFormat = { useGrouping: false, maximumFractionDigits: 0 };
+  return {
+    cpu: String(cpu),
+    memory: memory.toLocaleString('en-US', integerFormat),
+    'ephemeral-storage': storage.toLocaleString('en-US', integerFormat),
+  };
+};
+
+const ResourceRows = ({ rows }: { rows: Record<string, unknown>[] }) => {
+  const columns = _.uniq(rows.flatMap((row) => Object.keys(row))).map((name) => ({
+    name,
+    label: splitCamelCaseString(name),
+    options: { sort: false },
+  }));
+
+  return (
+    <TableDataFormatter
+      mainTableCols={columns}
+      mainTableData={rows.map((row) => columns.map(({ name }) => row[name]))}
+    />
+  );
+};
+
+const copyFormattedText = async (event: React.MouseEvent) => {
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest('div + span > button.MuiIconButton-root');
+  if (!button) return;
+
+  event.stopPropagation();
+  const text = button.parentElement?.previousElementSibling?.textContent;
+  if (!text) return;
+
+  try {
+    await navigator.clipboard?.writeText(text);
+  } catch {
+    return;
+  }
+};
+
+type ContainerSpec = React.ComponentProps<typeof ContainerFormatter>['containerSpec'] & {
+  name: string;
+};
+
+const renderContainers = (
+  title: string,
+  { spec, status }: { spec: ContainerSpec[]; status: any[] },
+) => (
+  <KeyValueInRow
+    Key={title}
+    Value={
+      <>
+        {spec.map((containerSpec) => (
+          <Box
+            key={containerSpec.name}
+            onClickCapture={copyFormattedText}
+            sx={{ px: 1, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}
+          >
+            <CollapsibleSectionFormatter title={containerSpec.name}>
+              <ContainerFormatter
+                containerSpec={{
+                  ...containerSpec,
+                  env: containerSpec.env?.map(({ name, value, valueFrom }) => {
+                    if (!valueFrom) return { name, value };
+                    const references = Object.entries(valueFrom).map(([source, fields]) => {
+                      const details = Object.entries(fields as Record<string, unknown>)
+                        .map(([field, fieldValue]) => `${field}: ${fieldValue}`)
+                        .join(', ');
+                      return `${source}(${details})`;
+                    });
+                    return { name, value: references.join(', ') };
+                  }),
+                }}
+                containerStatus={status.find(({ name }) => name === containerSpec.name)}
+              />
+            </CollapsibleSectionFormatter>
+          </Box>
+        ))}
+      </>
+    }
+  />
+);
+
 const propertyFormatter: FormatterMap = {
   status: (status) => <KeyValueInRow Key={'Status'} Value={<StatusFormatter status={status} />} />,
   usage: (value) => {
-    if (value.allocatable && value.capacity) {
-      return (
-        <KeyValueInRow
-          Key={'Resource Usage'}
-          Value={<MemoryUsage allocatable={value.allocatable} capacity={value.capacity} />}
-        />
-      );
-    }
-    return null;
+    const capacity = normalizeUsage(value.capacity, false);
+    const allocatable = normalizeUsage(value.allocatable, true);
+    if (!capacity || !allocatable) return null;
+
+    return (
+      <KeyValueInRow
+        Key={'Resource Usage'}
+        Value={<MemoryUsage allocatable={allocatable} capacity={capacity} />}
+      />
+    );
   },
   deeplinks: (value) => {
     return (
@@ -177,7 +303,14 @@ const propertyFormatter: FormatterMap = {
     <KeyValueInRow Key={'Conditions'} Value={<StatusFormatter status={value} />} />
   ),
   configData: (value) => (
-    <KeyValueInRow Key={'Config Data'} Value={<CodeFormatter data={value} />} />
+    <KeyValueInRow
+      Key={'Config Data'}
+      Value={
+        <Box onClickCapture={copyFormattedText}>
+          <CodeFormatter data={value} />
+        </Box>
+      }
+    />
   ),
   labels: (value) => (
     <KeyValueInRow
@@ -237,7 +370,7 @@ const propertyFormatter: FormatterMap = {
       Key={'Tolerations'}
       Value={
         <ColourContainer>
-          <TableDataFormatter data={value} />
+          <ResourceRows rows={value} />
         </ColourContainer>
       }
     />
@@ -260,52 +393,8 @@ const propertyFormatter: FormatterMap = {
   numberStates: (value) => {
     return <KeyValueInRow Key={'Number States'} Value={<NumberStateFormatter data={value} />} />;
   },
-  initContainers: (value) => {
-    const spec = value.spec;
-    const status = value.status;
-    return (
-      <KeyValueInRow
-        Key={'Init Containers'}
-        Value={
-          <>
-            {spec.map((containerSpec: any, index: number) => (
-              <Box
-                key={index}
-                sx={{ px: 1, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}
-              >
-                <CollapsibleSectionFormatter title={containerSpec.name}>
-                  <ContainerFormatter containerSpec={spec[index]} containerStatus={status[index]} />
-                </CollapsibleSectionFormatter>
-              </Box>
-            ))}
-          </>
-        }
-      />
-    );
-  },
-  containers: (value) => {
-    const spec = value.spec;
-    const status = value.status;
-    return (
-      <KeyValueInRow
-        Key={'Containers'}
-        Value={
-          <>
-            {spec.map((containerSpec: any, index: number) => (
-              <Box
-                key={index}
-                sx={{ px: 1, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}
-              >
-                <CollapsibleSectionFormatter title={containerSpec.name}>
-                  <ContainerFormatter containerSpec={spec[index]} containerStatus={status[index]} />
-                </CollapsibleSectionFormatter>
-              </Box>
-            ))}
-          </>
-        }
-      />
-    );
-  },
+  initContainers: (value) => renderContainers('Init Containers', value),
+  containers: (value) => renderContainers('Containers', value),
   podVolumes: (value) => {
     const tables = extractPodVolumnTables(value);
     return (
@@ -313,11 +402,11 @@ const propertyFormatter: FormatterMap = {
         Key={'Pod Volumes'}
         Value={
           <>
-            {tables.map((table: any, index: number) => {
+            {tables.map((table) => {
               return (
-                <ColourContainer style={{ paddingInline: '1rem' }} key={index}>
+                <ColourContainer style={{ paddingInline: '1rem' }} key={table.key}>
                   <Typography variant="body1">{splitCamelCaseString(table.key)}</Typography>
-                  <TableDataFormatter mainTableData={table.rows} mainTableCols={table.columns} />
+                  <ResourceRows rows={table.rows} />
                 </ColourContainer>
               );
             })}
@@ -329,9 +418,11 @@ const propertyFormatter: FormatterMap = {
   connections: (value) => {
     return <KeyValueInRow Key={'Connections'} Value={<JSONViewFormatter data={value} />} />;
   },
-  commands: (value) => {
-    return <OperatorDynamicFormatter data={value} />;
-  },
+  commands: (value) => (
+    <Box onClickCapture={copyFormattedText}>
+      <OperatorDynamicFormatter data={value} />
+    </Box>
+  ),
   ingressRules: (value) => {
     return <KeyValueInRow Key={'Ingress Rules'} Value={<JSONViewFormatter data={value} />} />;
   },
