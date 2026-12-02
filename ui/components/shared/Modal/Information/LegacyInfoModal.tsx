@@ -1,6 +1,7 @@
 import ServiceMesheryIcon from '@/assets/icons/ServiceMesheryIcon';
 import { usePublishPatternMutation, useUpdatePatternFileMutation } from '@/rtk-query/design';
 import TooltipButton from '@/utils/TooltipButton';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { filterEmptyFields } from '@/utils/objects';
 import { Keys } from '@meshery/schemas/permissions';
 import {
@@ -218,16 +219,10 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       })
       .catch((error) => {
         setSaveFormLoading(false);
-        const errorMessage =
-          error?.data?.message ||
-          (typeof error?.data === 'string' ? error.data : null) ||
-          error?.response?.data?.message ||
-          error?.error ||
-          error?.message ||
-          'Unknown error';
+        const { message } = formatApiError(error, 'Unknown error');
 
         notify({
-          message: `Error while saving ${selectedResource.name} data: ${errorMessage}`,
+          message: `Error while saving ${selectedResource.name} data: ${message}`,
           event_type: EVENT_TYPES.ERROR,
         });
 
