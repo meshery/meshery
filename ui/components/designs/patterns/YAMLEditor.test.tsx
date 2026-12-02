@@ -1,19 +1,22 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const codeMirrorMounts = vi.fn();
 
 vi.mock('@sistent/sistent', () => {
   const styled = (_tag: any) => () => {
-    const Styled = ({ children, ...rest }: any) => <div {...rest}>{children}</div>;
+    const Styled = ({ children, fullScreen: _fullScreen, ...rest }: any) => (
+      <div {...rest}>{children}</div>
+    );
     Styled.displayName = 'StyledMock';
     return Styled;
   };
   return {
     styled,
-    CustomTooltip: ({ children, title, onClick }: any) => (
-      <div data-testid={`tooltip-${title}`} onClick={onClick}>
-        {children}
-      </div>
+    CustomTooltip: ({ children, title }: any) => (
+      <div data-testid={`tooltip-${title}`}>{children}</div>
     ),
     Dialog: ({ children, open, onClose }: any) =>
       open ? (
@@ -44,13 +47,18 @@ vi.mock('@/assets/icons', () => ({
 }));
 
 vi.mock('../../general/CodeMirror', () => ({
-  UnControlled: ({ value, onChange }: any) => (
-    <textarea
-      data-testid="codemirror"
-      defaultValue={value}
-      onChange={(e) => onChange?.('editor', { data: 1 }, e.target.value)}
-    />
-  ),
+  UnControlled: ({ value, onChange }: any) => {
+    React.useEffect(() => {
+      codeMirrorMounts();
+    }, []);
+    return (
+      <textarea
+        data-testid="codemirror"
+        value={value || ''}
+        onChange={(e) => onChange?.('editor', { data: 1 }, e.target.value)}
+      />
+    );
+  },
 }));
 
 vi.mock('../../../utils/Enum', () => ({
@@ -69,6 +77,10 @@ vi.mock('./MesheryPatterns.styled', () => ({
 import YAMLEditor from './YAMLEditor';
 
 describe('YAMLEditor', () => {
+  beforeEach(() => {
+    codeMirrorMounts.mockReset();
+  });
+
   const pattern = {
     id: 'p1',
     name: 'pattern-1',
@@ -114,5 +126,56 @@ describe('YAMLEditor', () => {
     render(<YAMLEditor pattern={pattern} onClose={vi.fn()} onSubmit={vi.fn()} isReadOnly />);
     expect(screen.queryByRole('button', { name: 'Update' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+  });
+
+  it('exposes keyboard-accessible IconButton controls for fullscreen and exit', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<YAMLEditor pattern={pattern} onClose={onClose} onSubmit={vi.fn()} />);
+
+    const enterBtn = screen.getByRole('button', { name: 'Enter Fullscreen' });
+    await user.click(enterBtn);
+    expect(screen.getByRole('button', { name: 'Exit Fullscreen' })).toBeInTheDocument();
+
+    const exitBtn = screen.getByRole('button', { name: 'Exit' });
+    await user.click(exitBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves multi-character edits and keeps CodeMirror mounted across typing and fullscreen toggles', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(<YAMLEditor pattern={pattern} onClose={vi.fn()} onSubmit={onSubmit} />);
+
+    const editor = screen.getByTestId('codemirror') as HTMLTextAreaElement;
+    await user.type(editor, '\nbaz: qux');
+
+    expect(editor).toHaveValue('foo: bar\nbaz: qux');
+    expect(codeMirrorMounts).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Enter Fullscreen' }));
+    expect(screen.getByTestId('codemirror')).toHaveValue('foo: bar\nbaz: qux');
+    expect(codeMirrorMounts).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ data: 'foo: bar\nbaz: qux', type: 'UPDATE' }),
+    );
+  });
+
+  it('syncs editor YAML when the pattern prop changes', () => {
+    const { rerender } = render(
+      <YAMLEditor pattern={pattern} onClose={vi.fn()} onSubmit={vi.fn()} />,
+    );
+    expect(screen.getByTestId('codemirror')).toHaveValue('foo: bar');
+
+    rerender(
+      <YAMLEditor
+        pattern={{ ...pattern, id: 'p2', patternFile: 'updated: true' }}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('codemirror')).toHaveValue('updated: true');
   });
 });

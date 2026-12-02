@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/pkg/errors"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
@@ -80,15 +81,39 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 	// add token to request
 	err = AddAuthDetails(req, tokenPath)
 	if err != nil {
+		if meshkiterrors.GetCode(err) == ErrUnauthenticatedCode {
+			return nil, err
+		}
 		return nil, ErrAttachAuthToken(err)
 	}
 
 	return req, nil
 }
 
+// maxRedirects is the limit net/http's default redirect policy applies, kept
+// because MakeRequest replaces that policy.
+const maxRedirects = 10
+
 // MakeRequest sends an HTTP request, validates the response, and returns the response or an error.
 func MakeRequest(req *http.Request) (*http.Response, error) {
-	client := &http.Client{}
+	// net/http follows a 301, 302 or 303 answer to a request other than GET or
+	// HEAD by re-sending it as a GET without its body. When the new path also has
+	// a GET route, that GET runs and the command reports success for work that
+	// never happened. Such a redirect is not followed; the redirect response
+	// itself is handled below. Redirects that keep the method are followed.
+	var refused *http.Request
+	client := &http.Client{
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			}
+			if next.Method != via[0].Method {
+				refused = next
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
 
 	// check status code from request, checks for issues with auth token
 	resp, err := client.Do(req)
@@ -105,6 +130,11 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	if resp.StatusCode == 302 {
 		SafeClose(resp.Body)
 		return nil, ErrInvalidToken()
+	}
+
+	if refused != nil {
+		SafeClose(resp.Body)
+		return nil, ErrRedirectChangesMethod(req.Method, resp.Request.URL.String(), resp.StatusCode, refused.URL.String())
 	}
 
 	if resp.StatusCode == http.StatusInternalServerError {
@@ -149,23 +179,40 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// GetTokenLocation checks the location of token and returns appropriate location of the token
+// GetTokenLocation returns the path of the file a meshconfig token entry names.
+// Absolute and "~/" locations resolve through config.Token.GetLocation, so
+// requests read the same file system login and logout write. A bare file name
+// is joined to MesheryFolder, which is ~/.meshery at runtime, as GetLocation
+// does, and which tests point at their fixtures.
 func GetTokenLocation(token config.Token) (string, error) {
-	// Find home directory.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", errors.Wrap(err, "failed to get users home directory")
+	if filepath.IsAbs(token.Location) || strings.HasPrefix(token.Location, "~/") {
+		return token.GetLocation(), nil
+	}
+	return filepath.Join(MesheryFolder, token.Location), nil
+}
+
+// EnsureContextToken returns the token entry the named context refers to. When
+// the meshconfig does not define that token yet, an entry pointing at
+// AuthConfigFile is added to the meshconfig this command is using (the --config
+// file when one is given). Writing it to any other file would also leave viper
+// reading that file, so later requests would go to its server.
+func EnsureContextToken(mctlCfg *config.MesheryCtlConfig, contextName string) (config.Token, error) {
+	token, err := mctlCfg.GetTokenForContext(contextName)
+	if err == nil {
+		return token, nil
+	}
+	// GetTokenForContext also errors when the context itself does not exist,
+	// and then token is empty. Only auto-create the entry when the context
+	// names a token; otherwise surface the original error.
+	if token.Name == "" {
+		return config.Token{}, err
 	}
 
-	location := token.Location
-	// if location contains /home/nectar in path we return exact location
-	ok := strings.Contains(location, home)
-	if ok {
-		return location, nil
+	token.Location = AuthConfigFile
+	if err := config.AddTokenToConfig(token, GetActiveConfigPath()); err != nil {
+		return config.Token{}, err
 	}
-
-	// else we add the home directory with the path
-	return filepath.Join(MesheryFolder, location), nil
+	return token, nil
 }
 
 // GetCurrentAuthToken returns location of current context token
@@ -176,15 +223,9 @@ func GetCurrentAuthToken() (string, error) {
 		log.Fatal(err)
 	}
 	// Get token of current-context
-	token, err := mctlCfg.GetTokenForContext(mctlCfg.CurrentContext)
+	token, err := EnsureContextToken(mctlCfg, mctlCfg.CurrentContext)
 	if err != nil {
-		// Attempt to create token if it doesn't already exists
-		token.Location = AuthConfigFile
-
-		// Write new entry in the config
-		if err := config.AddTokenToConfig(token, DefaultConfigPath); err != nil {
-			return "", err
-		}
+		return "", err
 	}
 	// grab actual token location with home directory
 	TokenLocation, err := GetTokenLocation(token)
@@ -202,11 +243,24 @@ func AddAuthDetails(req *http.Request, filepath string) error {
 		err = errors.Wrap(err, "could not read token: ")
 		return err
 	}
+
 	var tokenObj map[string]string
-	if err := json.Unmarshal(file, &tokenObj); err != nil {
-		err = errors.Wrap(err, "token file invalid: ")
+	if len(bytes.TrimSpace(file)) == 0 {
+		var ok bool
+		tokenObj, ok = emptyLocalTokenObject()
+		if !ok {
+			return ErrUnauthenticated()
+		}
+	} else {
+		if err := json.Unmarshal(file, &tokenObj); err != nil {
+			err = errors.Wrap(err, "token file invalid: ")
+			return err
+		}
+	}
+	if err := validateTokenObject(tokenObj); err != nil {
 		return err
 	}
+
 	req.AddCookie(&http.Cookie{
 		Name:     tokenName,
 		Value:    tokenObj[tokenName],
@@ -264,12 +318,67 @@ func ReadToken(filepath string) (map[string]string, error) {
 		err = errors.Wrap(err, "could not read token: ")
 		return nil, ErrFileRead(err)
 	}
+	if len(bytes.TrimSpace(file)) == 0 {
+		tokenObj, ok := emptyLocalTokenObject()
+		if !ok {
+			return nil, ErrUnauthenticated()
+		}
+		return tokenObj, nil
+	}
 	var tokenObj map[string]string
 	if err := json.Unmarshal(file, &tokenObj); err != nil {
 		err = errors.Wrap(err, "token file invalid: ")
 		return nil, ErrUnmarshal(err)
 	}
+	if err := validateTokenObject(tokenObj); err != nil {
+		return nil, err
+	}
 	return tokenObj, nil
+}
+
+func emptyLocalTokenObject() (map[string]string, bool) {
+	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return nil, false
+	}
+	ctx, ok := mctlCfg.Contexts[mctlCfg.CurrentContext]
+	if !ok || !IsLocalProvider(ctx.GetProvider()) {
+		return nil, false
+	}
+	return map[string]string{
+		tokenName:    "",
+		providerName: "Local",
+	}, true
+}
+
+func validateTokenObject(tokenObj map[string]string) error {
+	if len(strings.TrimSpace(tokenObj[tokenName])) != 0 {
+		return nil
+	}
+	if !IsLocalProvider(tokenObj[providerName]) {
+		return ErrUnauthenticated()
+	}
+	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return ErrUnauthenticated()
+	}
+	ctx, ok := mctlCfg.Contexts[mctlCfg.CurrentContext]
+	if !ok {
+		return ErrUnauthenticated()
+	}
+	// Contexts created by `mesheryctl system start` carry no provider, and
+	// `system login` does not persist one, so an unset context provider defers
+	// to the explicit Local provider in the token object. Any provider that is
+	// set must still be Local.
+	//
+	// A blank token file is handled separately in emptyLocalTokenObject
+	// and still requires an explicitly Local context provider, so logout
+	// (which empties the token file) stays logged out when no Local
+	// intent is recorded anywhere.
+	if provider := ctx.GetProvider(); provider != "" && !IsLocalProvider(provider) {
+		return ErrUnauthenticated()
+	}
+	return nil
 }
 
 // CreateTempAuthServer creates a temporary http server
@@ -302,25 +411,16 @@ func CreateTempAuthServer(fn func(http.ResponseWriter, *http.Request)) (*http.Se
 
 // InitiateLogin initates the login process
 func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, error) {
-	// Get the providers info
-	providers, err := GetProviderInfo(mctlCfg)
+	provider, providerKey, err := SelectProvider(mctlCfg, option)
 	if err != nil {
 		return nil, err
 	}
-
-	// Let the user select a provider
-	var provider Provider
-	providerKey := ""
-	if option != "" {
-		// If option is given by user
-		provider, providerKey, err = chooseDirectProvider(providers, option)
-	} else {
-		// Trigger prompt
-		provider, err = selectProviderPrompt(providers)
-	}
-
-	if err != nil {
-		return nil, err
+	if option == "" {
+		// Login keeps its previous interactive behaviour of persisting the
+		// display name; only a provider named with --provider persists its
+		// registration key. The sign-up command, which has no legacy
+		// behaviour to preserve, persists the key on both paths.
+		providerKey = ""
 	}
 
 	var token string
@@ -393,11 +493,62 @@ func rewriteTokenProvider(data []byte, providerKey string) []byte {
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
+// SelectProvider asks the Meshery Server for its providers and returns the one
+// the user picked: the one named by option (a display name or registration key,
+// as for `--provider`) or, when option is empty, the one chosen at an
+// interactive prompt. The second return value is the registration key the
+// provider is keyed by in /api/providers, on both paths.
+func SelectProvider(mctlCfg *config.MesheryCtlConfig, option string) (Provider, string, error) {
+	return SelectProviderContext(context.Background(), mctlCfg, option)
+}
+
+// SelectProviderContext is SelectProvider with a caller-supplied context
+// bounding the provider-list request.
+func SelectProviderContext(ctx context.Context, mctlCfg *config.MesheryCtlConfig, option string) (Provider, string, error) {
+	providers, err := GetProviderInfoContext(ctx, mctlCfg)
+	if err != nil {
+		return Provider{}, "", err
+	}
+	if option != "" {
+		return chooseDirectProvider(providers, option)
+	}
+	return selectProviderPrompt(providers)
+}
+
+// MarshalTokenFile returns the token file contents for a provider and an
+// access token, in the shape the Meshery Server's /api/token answers with and
+// AddAuthDetails reads back: {"meshery-provider": ..., "token": ...}.
+func MarshalTokenFile(provider, accessToken string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]string{providerName: provider, tokenName: accessToken}); err != nil {
+		return nil, ErrMarshal(err)
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
 // GetProviderInfo queries meshery API for the provider info
 func GetProviderInfo(mctCfg *config.MesheryCtlConfig) (map[string]Provider, error) {
+	return GetProviderInfoContext(context.Background(), mctCfg)
+}
+
+// providerInfoTimeout bounds the provider-list request so an endpoint that
+// accepts a connection but never answers cannot hang the caller.
+const providerInfoTimeout = 30 * time.Second
+
+// GetProviderInfoContext is GetProviderInfo with a caller-supplied context;
+// the request also carries its own timeout.
+func GetProviderInfoContext(ctx context.Context, mctCfg *config.MesheryCtlConfig) (map[string]Provider, error) {
 	res := map[string]Provider{}
 
-	resp, err := http.Get(mctCfg.GetBaseMesheryURL() + "/api/providers")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mctCfg.GetBaseMesheryURL()+"/api/providers", nil)
+	if err != nil {
+		return nil, err
+	}
+	client := *http.DefaultClient
+	client.Timeout = providerInfoTimeout
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -460,24 +611,40 @@ func initiateRemoteProviderAuth(provider Provider) (string, error) {
 	return token, nil
 }
 
-func selectProviderPrompt(provs map[string]Provider) (Provider, error) {
-	provArray := []Provider{}
-	provNames := []string{}
-
-	for _, prov := range provs {
-		provArray = append(provArray, prov)
+// providerPromptEntries returns the prompt entries for the provider map:
+// registration keys, providers, and display names aligned by index, ordered
+// by display name and then key so the prompt order is stable. Keeping the
+// key beside the provider lets the interactive path return the registration
+// key the user actually picked, even when a display name equals another
+// registration's key.
+func providerPromptEntries(provs map[string]Provider) (keys []string, providers []Provider, names []string) {
+	for key := range provs {
+		keys = append(keys, key)
 	}
-
-	for _, prov := range provArray {
-		provNames = append(provNames, prov.ProviderName)
+	sort.Slice(keys, func(i, j int) bool {
+		if provs[keys[i]].ProviderName != provs[keys[j]].ProviderName {
+			return provs[keys[i]].ProviderName < provs[keys[j]].ProviderName
+		}
+		return keys[i] < keys[j]
+	})
+	providers = make([]Provider, len(keys))
+	names = make([]string, len(keys))
+	for i, key := range keys {
+		providers[i] = provs[key]
+		names[i] = provs[key].ProviderName
 	}
+	return keys, providers, names
+}
 
-	i, err := RunSelectPrompt("Select a Provider", provNames)
+func selectProviderPrompt(provs map[string]Provider) (Provider, string, error) {
+	keys, providers, names := providerPromptEntries(provs)
+
+	i, err := RunSelectPrompt("Select a Provider", names)
 	if err != nil {
-		return Provider{}, err
+		return Provider{}, "", err
 	}
 
-	return provArray[i], nil
+	return providers[i], keys[i], nil
 }
 
 // chooseDirectProvider returns the provider the user named with --provider,
@@ -600,28 +767,10 @@ func IsServerRunning(serverAddr string) error {
 const tokenFileMode os.FileMode = 0o600
 
 // WriteTokenFile writes an auth token file and restricts it to its owner.
-// The open mode only applies when the file is created, so an existing token
-// file written by an older mesheryctl (0644 or 0666) is chmod-ed to 0600
-// before the new token is written into it. The file is opened without
-// O_TRUNC and truncated only after the chmod succeeds, so a chmod failure
-// (for example a token file owned by another user) leaves the previous
-// credentials intact instead of emptying the file and then erroring.
+// On non-Windows systems it restricts the file before truncating it, so a
+// permission failure leaves existing credentials intact and no new token is
+// written to a broadly accessible file. On Windows it writes to a private
+// temporary file and replaces the destination only after the write succeeds.
 func WriteTokenFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, tokenFileMode)
-	if err != nil {
-		return err
-	}
-	if err := f.Chmod(tokenFileMode); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Truncate(0); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return writeTokenFile(path, data)
 }
