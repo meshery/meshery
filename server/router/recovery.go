@@ -94,9 +94,9 @@ func routeLabel(r *http.Request) string {
 }
 
 // recoveryWriter records whether the response has started, so the middleware
-// knows if it can still send a 500. It passes Flush and Hijack through, because
-// Meshery serves streaming responses and GraphQL subscriptions over WebSocket;
-// wrapping the writer must not take either away.
+// knows if it can still send a 500. It passes Flush, FlushError, and Hijack
+// through, because Meshery serves streaming responses and GraphQL subscriptions
+// over WebSocket; wrapping the writer must not take any of them away.
 type recoveryWriter struct {
 	http.ResponseWriter
 	wroteHeader bool
