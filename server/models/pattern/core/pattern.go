@@ -152,7 +152,10 @@ func NewPatternFile(yml []byte) (patternFile pattern.PatternFile, err error) {
 	if err != nil {
 		return patternFile, err
 	}
-	for _, component := range patternFile.Components {
+	for i, component := range patternFile.Components {
+		if component == nil {
+			return patternFile, fmt.Errorf("component at index %d of the design is empty", i)
+		}
 		// If an explicit name is not given to the service then use
 		// the service identifier as its name
 		if component.DisplayName == "" {

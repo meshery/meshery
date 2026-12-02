@@ -379,3 +379,37 @@ func TestChainRejectsAnUnresolvableDependency(t *testing.T) {
 		t.Errorf("the chain terminated with error code %s, want the unresolvable-dependency code %s", got, planner.ErrUnresolvedDependencyCode)
 	}
 }
+
+// A component that names its model only by reference is validated against the
+// registry, and reaches deployment carrying the model found there.
+func TestChainResolvesAMissingModelFromItsReference(t *testing.T) {
+	act := newChainActionProvider(t)
+	comp := chainComponent("alpha")
+	delete(comp, "model")
+	comp["modelReference"] = map[string]interface{}{
+		"name":  chainModel,
+		"model": map[string]interface{}{"version": chainModelVer},
+	}
+
+	design, reported := runChain(t, act, comp)
+
+	if act.terminated != nil {
+		t.Fatalf("the chain terminated with %v, want it to reach deployment", act.terminated)
+	}
+	if got := design.Components[0].Model; got == nil || got.Name != chainModel {
+		t.Errorf("got model %+v, want %q from the registry", got, chainModel)
+	}
+	if !succeeded(reported["alpha"]) {
+		t.Error("\"alpha\" was not reported as successful")
+	}
+}
+
+// A spec that is not an object is an error of the design, not a panic.
+func TestHydrateComponentWithOriginalTypeRejectsANonObjectSpec(t *testing.T) {
+	for kind := range specialComps {
+		err := hydrateComponentWithOriginalType(kind, "not an object")
+		if err == nil || err.Error() != "invalid spec provided for component: "+kind {
+			t.Errorf("%s: got error %v, want the spec reported as invalid", kind, err)
+		}
+	}
+}

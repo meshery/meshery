@@ -8,12 +8,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models"
+	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/planner"
+	"github.com/meshery/meshery/server/models/pattern/stages"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/events"
 	meshkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
@@ -446,5 +451,196 @@ func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 	// Original component configuration must remain untouched
 	if cmp.Configuration["spec"] == nil {
 		t.Errorf("original component configuration was mutated: %v", cmp.Configuration)
+	}
+}
+
+// postDryRun sends a design to PatternFileHandler as a dry-run and returns the recorded response. The
+// registry holds one definition: the Namespace of the kubernetes model.
+func postDryRun(t *testing.T, cluster *fakeCluster, components []interface{}) *httptest.ResponseRecorder {
+	t.Helper()
+
+	rm, db := newTestRegistryDB(t)
+	seedNamespaceComponent(t, rm)
+	if err := db.AutoMigrate(events.Event{}); err != nil {
+		t.Fatalf("failed to migrate events: %v", err)
+	}
+	log, err := logger.New("dry-run-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{
+		config:          &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")},
+		log:             log,
+		SystemID:        &systemID,
+		registryManager: rm,
+	}
+	provider := &models.DefaultLocalProvider{EventsPersister: &models.EventsPersister{DB: db}, GenericPersister: db}
+
+	design, err := json.Marshal(map[string]interface{}{
+		"id":            uuid.Must(uuid.NewV4()).String(),
+		"name":          "dry-run-test",
+		"schemaVersion": "designs.meshery.io/v1beta3",
+		"version":       "0.0.1",
+		"components":    components,
+	})
+	if err != nil {
+		t.Fatalf("failed to encode the design: %v", err)
+	}
+	body, err := json.Marshal(models.MesheryPatternFileDeployPayload{PatternFile: string(design)})
+	if err != nil {
+		t.Fatalf("failed to encode the payload: %v", err)
+	}
+
+	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "token")
+	ctx = context.WithValue(ctx, models.KubeClustersKey, []models.K8sContext{{
+		ID:      "ctx-a",
+		Name:    "fake",
+		Cluster: map[string]interface{}{"name": "fake", "cluster": map[string]interface{}{"server": cluster.server.URL}},
+		Auth:    map[string]interface{}{"name": "fake", "user": map[string]interface{}{"token": "fake"}},
+	}})
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy?dryRun=true", bytes.NewReader(body)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	h.PatternFileHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	return rec
+}
+
+// designComponent describes a component that carries a model reference but no model of its own.
+func designComponent(displayName, kind, version string) map[string]interface{} {
+	return map[string]interface{}{
+		"id":             uuid.Must(uuid.NewV4()).String(),
+		"displayName":    displayName,
+		"component":      map[string]interface{}{"kind": kind, "version": version},
+		"modelReference": map[string]interface{}{"name": "kubernetes"},
+		"configuration":  map[string]interface{}{},
+		"metadata":       map[string]interface{}{},
+	}
+}
+
+// TestPatternFileHandlerDryRunReportsEveryComponent runs a 19-component design through the handler. One
+// component is rejected by Kubernetes; the other 18 keep their own successful results.
+//
+// The design of #24856 is not available, so this is a stand-in of the same size.
+func TestPatternFileHandlerDryRunReportsEveryComponent(t *testing.T) {
+	cluster := newFakeCluster(t, false, func(path string, body []byte) (int, interface{}) {
+		if strings.Contains(string(body), `"ns-7"`) {
+			return http.StatusUnprocessableEntity, metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details: &metav1.StatusDetails{Causes: []metav1.StatusCause{
+					{Type: metav1.CauseTypeFieldValueInvalid, Field: "metadata.name", Message: "bad name"},
+				}},
+			}
+		}
+		return echoDryRun(path, body)
+	})
+
+	components := []interface{}{}
+	for i := 0; i < 19; i++ {
+		components = append(components, designComponent(fmt.Sprintf("ns-%d", i), "Namespace", "v1"))
+	}
+	rec := postDryRun(t, cluster, components)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	var got map[string]map[string]map[string]patterncore.DryRunResponseWrapper
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("failed to decode the response: %v", err)
+	}
+	results := got[stages.DryRunResponseKey]
+	if len(results) != 19 {
+		t.Fatalf("got %d component results, want 19", len(results))
+	}
+	for name, perContext := range results {
+		result := perContext["ctx-a"]
+		if want := name != "ns-7"; result.Success != want {
+			t.Errorf("%s: got success %t, want %t (error %+v)", name, result.Success, want, result.Error)
+		}
+	}
+	failure := results["ns-7"]["ctx-a"].Error
+	if failure == nil || len(failure.Causes) != 1 || failure.Causes[0].FieldPath != "ns-7.name" {
+		t.Errorf("got failure %+v for ns-7, want one cause on ns-7.name", failure)
+	}
+}
+
+// TestPatternFileHandlerDryRunRejectsUnusableComponents covers designs that used to panic the handler
+// (#24856). Each now gets an error naming the problem, and nothing is sent to the cluster.
+func TestPatternFileHandlerDryRunRejectsUnusableComponents(t *testing.T) {
+	withoutReference := designComponent("orphan", "Widget", "example.com/v1")
+	delete(withoutReference, "modelReference")
+
+	tests := []struct {
+		name     string
+		bad      interface{}
+		wantCode int
+		want     []string
+	}{
+		{"no model, unknown to the registry", designComponent("gateway", "Widget", "example.com/v1"), http.StatusInternalServerError, []string{"gateway", "Widget", "model: kubernetes"}},
+		{"no model and no model reference", withoutReference, http.StatusInternalServerError, []string{"orphan", "model name is required"}},
+		{"null component", nil, http.StatusBadRequest, []string{"component at index 18 of the design is empty"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := newFakeCluster(t, false, echoDryRun)
+			components := []interface{}{}
+			for i := 0; i < 18; i++ {
+				components = append(components, designComponent(fmt.Sprintf("ns-%d", i), "Namespace", "v1"))
+			}
+			rec := postDryRun(t, cluster, append(components, tt.bad))
+
+			if rec.Code != tt.wantCode {
+				t.Errorf("got status %d, want %d", rec.Code, tt.wantCode)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(rec.Body.String(), want) {
+					t.Errorf("response %s does not mention %q", rec.Body.String(), want)
+				}
+			}
+			if paths := cluster.requestedPaths(); len(paths) != 0 {
+				t.Errorf("the cluster was called at %v, want no calls", paths)
+			}
+		})
+	}
+}
+
+func TestParseDryRunFailure(t *testing.T) {
+	cause := func(typ, field, message string) map[string]interface{} {
+		return map[string]interface{}{"reason": typ, "field": field, "message": message}
+	}
+	tests := []struct {
+		name   string
+		status map[string]interface{}
+		want   []patterncore.DryRunFailureCause
+	}{
+		{"several causes, some incomplete", map[string]interface{}{
+			"status": "Failure",
+			"details": map[string]interface{}{"causes": []interface{}{
+				cause("FieldValueInvalid", "spec.replicas", "must be positive"),
+				cause("", "", ""),
+				cause("FieldValueRequired", "metadata.labels.app", "missing"),
+			}},
+		}, []patterncore.DryRunFailureCause{
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.replicas", Message: "Field 'spec.replicas': must be positive"},
+			{Type: "Failure", FieldPath: "unknown", Message: "Field '': "},
+			{Type: "FieldValueRequired", FieldPath: "web.labels", Message: "Field 'metadata.labels.app': missing"},
+		}},
+		{"no details", map[string]interface{}{"status": "Failure", "message": "denied", "code": 403},
+			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "[Status Code: 403] denied"}}},
+		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
+			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "[Status Code: 0] "}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseDryRunFailure(tt.status, "web")
+			if got == nil || got.Status != "Failure" {
+				t.Fatalf("got %+v, want a Failure", got)
+			}
+			if fmt.Sprint(got.Causes) != fmt.Sprint(tt.want) {
+				t.Errorf("got causes %+v, want %+v", got.Causes, tt.want)
+			}
+		})
 	}
 }
