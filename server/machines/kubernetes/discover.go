@@ -70,6 +70,12 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	}
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 
+	if provider == nil {
+		errProvider := ErrDiscoverAction(fmt.Errorf("failed to retrieve provider from context"))
+		eventBuilder.WithMetadata(map[string]interface{}{"error": errProvider})
+		return machines.NoOp, eventBuilder.Build(), errProvider
+	}
+
 	// Persist the freshly-resolved context (k8sContext, which now carries the
 	// server ID and version assigned above) rather than the machine's original
 	// copy, so a brand-new connection is created with its server ID already set.
@@ -93,6 +99,13 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	} else if err != nil {
 		return machines.NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", k8sContext.Name, k8sContext.Server)).WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
+
+	// Update only the enriched server ID and version under setupLock, preserving
+	// any concurrent updates to other fields on the stored context.
+	machinectx.setupLock.Lock()
+	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
+	machinectx.K8sContext.Version = k8sContext.Version
+	machinectx.setupLock.Unlock()
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)
 

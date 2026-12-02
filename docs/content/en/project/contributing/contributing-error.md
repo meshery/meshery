@@ -6,7 +6,7 @@ categories: [contributing]
 
 Meshery pervasively uses MeshKit as a golang and infrastructure management-specific library in all of its components. MeshKit helps populate error messages with a uniform and useful set of informative attributes.
 
-To help with creating error codes, MeshKit contains a tool that analyzes, verifies and updates error codes in Meshery source code trees. It extracts error details into a file that can be used for publishing all error code references on the Meshery [error codes reference page]({{< ref "reference/error-codes.md" >}}). The objective to create this was to avoid centralized handling of error codes and automating everything
+To help with creating error codes, MeshKit contains a tool that analyzes, verifies and updates error codes in Meshery source code trees. It extracts error details into a file that can be used for publishing all error code references on the Meshery [error codes reference page]({{< ref "reference/error-codes.md" >}}). The objective of creating this tool was to avoid centralized handling of error codes and automate everything.
 
 In order to create a Meshery error object, you will need to create a custom wrapper object for the native golang error. This can be done from the <a href="https://github.com/meshery/meshkit/tree/master/errors">MeshKit Error</a> package.
 
@@ -14,18 +14,18 @@ This tool will create a couple of files, one of them is designed to be used to g
 
 ## Conventions to follow while creating errors
 
-1. Errors names and codes are namespaced to components, i.e. they need to be unique within a component, which is verified by this tool.
+1. Error names and codes are namespaced to components, i.e. they need to be unique within a component, which is verified by this tool.
 1. Errors are not to be reused across components and modules.
-1. Error codes are not to be set as integer. CI will take care of updating Error codes from a string to an integer.
+1. Error codes are not to be set as integers. CI updates error codes from strings to integers.
 1. Running `make error` analyzes your code and returns any warnings to be aware of.
-1. Capitalize the first letter of the every error description.
-1. Using errors.NewDefault(...) is deprecated. This tool emits a warning if its use is detected.
-1. Use errors.NewV3(...) for an error whose causes each need their own remediations (see [Errors with several causes](#errors-with-several-causes-errorsnewv3)); otherwise errors.NewV2(...) or errors.New(...).
-1. Use errors.New(...) from MeshKit to create actual errors with all the details.
-  This is often done in a factory function. It is important that the error code variable is used here, not a literal.
-  Specify detailed descriptions, probable causes, and remedies. They need to be string literals, call expressions are ignored.
-  This tool extracts this information from the code and exports it.
-  For the Code argument in the errors.New use the same Error name and append a "Code" after it. e.g error name : ErrApplyManifest then the error code is ErrApplyManifestCode
+1. Capitalize the first letter of every error description.
+1. Using `errors.NewDefault(...)` is deprecated. This tool emits a warning if its use is detected.
+1. Use `errors.NewV3(...)` for an error whose causes each need their own remediations (see [Errors with several causes](#errors-with-several-causes-errorsnewv3)); otherwise `errors.NewV2(...)` or `errors.New(...)`.
+1. Use `errors.New(...)` from MeshKit to create actual errors with all the details.
+   This is often done in a factory function. It is important that the error code variable is used here, not a literal.
+   Specify detailed descriptions, probable causes, and remedies. They need to be string literals; call expressions are ignored.
+   This tool extracts this information from the code and exports it.
+   For the code argument in `errors.New`, use the error name and append `Code` to it (for example, if the error name is `ErrApplyManifest`, the error code is `ErrApplyManifestCode`).
 1. Set the value to any string, like "replace_me" (no convention here), e.g. ErrApplyManifestCode = "replace_me".
 1. By convention, error codes and the factory functions live in files called error.go. The tool checks all files, but updates only error.go files.
 
@@ -129,7 +129,7 @@ func ErrUnreachableCluster(err error, server string) error {
 `errorutil` reads these definitions from source, so they follow strict rules:
 
 - **Literals only.** Write every `errors.Cause` and `errors.Remediation` as a keyed composite literal with string-literal `ID`, `Description` and `Action`. Every element of the short- and long-description lists is a string literal too: build instance text, such as an address or `err.Error()`, into `LongDescription` after `NewV3` returns, as above.
-- **Stable ids.** Ids are lowercase words joined by hyphens (`api-server-unreachable`) and never change once published: events name the causes that applied in `metadata.error.matchedCauses`, and each code's reference page anchors on them. Cause ids are unique within an error, and every cause has at least one remediation.
+- **Stable IDs.** IDs are lowercase words joined by hyphens (`api-server-unreachable`) and never change once published: events name the causes that applied in `metadata.error.matchedCauses`, and each code's reference page anchors on them. Cause IDs are unique within an error, and every cause has at least one remediation.
 - **Shared remediations.** A remediation that answers several causes is declared once as a package-level `var` (in any file of the package) and referenced from each cause. `errorutil` resolves the variable, and the flat remediation list carries it once.
 - **Action policies.** `errors.Manual` (also when empty) means a person applies the remediation. `errors.RequiresApproval` lets a client run the `Action` after a person approves it, and `errors.Automatic` lets it run the `Action` on its own and say so. Both need an `Action`, dot-separated lowercase words such as `connection.reconnect`. An unknown policy is never coerced: `errors.ValidateCauses` and `errorutil` reject it, and a reader treats it as manual.
 - **Tests.** Unit-test a definition with `errors.ValidateCauses(errors.GetCauses(err))`. `TestErrUnreachableKubeAPICauses` in `server/models/event_error_test.go` is an example.
