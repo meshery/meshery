@@ -50,6 +50,21 @@ func defaultModelsLocation() string {
 	return "models"
 }
 
+// resolveOutputLocation turns an explicit --output value into the directory
+// the command writes.
+//
+// filepath.Join always concatenates its arguments, so passing an absolute value
+// through it appends that value to the working directory instead of replacing
+// it: /work/run + /work/wanted becomes /work/run/work/wanted. An absolute value
+// is therefore used as given. Relative values, including the auto-detected
+// default, still resolve against the working directory.
+func resolveOutputLocation(cwd, location string) string {
+	if filepath.IsAbs(location) {
+		return filepath.Clean(location)
+	}
+	return filepath.Join(cwd, location)
+}
+
 func isDirectory(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
