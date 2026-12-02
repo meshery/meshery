@@ -1646,6 +1646,11 @@ func TestParseURLGithubDefaultPort(t *testing.T) {
 			wantPath: "",
 		},
 		{
+			name:    "http github URL with port 443 is rejected",
+			input:   "http://github.com:443/meshery/meshery/blob/master/sample.yaml",
+			wantErr: true,
+		},
+		{
 			name:    "github URL with non-default port 8443 is rejected",
 			input:   "https://github.com:8443/meshery/meshery/blob/master/sample.yaml",
 			wantErr: true,

@@ -958,7 +958,8 @@ func ParseURLGithub(URL string) (string, string, error) {
 		return "", "", ErrParsingUrl(fmt.Errorf("failed to retrieve file from URL: %s", URL))
 	}
 	host := strings.ToLower(parsedURL.Hostname())
-	if port := parsedURL.Port(); port != "" && port != "443" {
+	scheme := strings.ToLower(parsedURL.Scheme)
+	if port := parsedURL.Port(); port != "" && !(port == "443" && scheme == "https") {
 		return URL, "", ErrParsingUrl(errors.New("only github urls are supported"))
 	}
 	path := parsedURL.Path
