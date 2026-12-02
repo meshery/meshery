@@ -164,7 +164,13 @@ helm install cert-manager jetstack/cert-manager \
   --namespace cert-manager --create-namespace \
   --set crds.enabled=true
 kubectl -n cert-manager rollout status deployment/cert-manager-webhook
+kubectl -n cert-manager rollout status deployment/cert-manager-cainjector
 ```
+
+The webhook can be running before cainjector has populated its CA bundle, so
+the first resources you create may be rejected. If that happens, wait a moment
+and retry. With the [`cmctl`](https://cert-manager.io/docs/reference/cmctl/)
+CLI, `cmctl check api --wait=2m` blocks until the cert-manager API is ready.
 
 **2. Create an issuer.** Use the issuer that matches your environment.
 
@@ -173,6 +179,12 @@ kubectl -n cert-manager rollout status deployment/cert-manager-webhook
 | Production | ACME (for example Let's Encrypt) | Publicly trusted, so clients need no extra configuration |
 | Production | Your enterprise CA | Clients do not trust it automatically. Distribute the CA root certificate to the trust store of every client that connects to Meshery, or they will reject the ingress certificate |
 | Development and test | Self-signed CA, as in the example below | Clients must be configured to trust the CA |
+
+The `meshery-ca` Certificate below is created in the `cert-manager` namespace,
+which is cert-manager's default cluster resource namespace. If you installed
+cert-manager with a custom `--cluster-resource-namespace`, create it in that
+namespace instead, or the `meshery-ca-issuer` ClusterIssuer cannot find the
+signing Secret.
 
 ```yaml
 apiVersion: cert-manager.io/v1
@@ -246,6 +258,12 @@ you do not end up with two ingresses for the same host. The manifest is for
 deployments that have no ingress yet. Set the backend service name and port to match your
 deployment.
 
+If your existing ingress is annotated for cert-manager (for example with
+`cert-manager.io/cluster-issuer`), cert-manager's ingress-shim may already own
+the `meshery-tls` Certificate. Keep a single owner for the Certificate and its
+`issuerRef`: either the ingress annotation or the `Certificate` from step 3,
+not both.
+
 ```yaml
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -274,9 +292,12 @@ spec:
 **5. Verify.**
 
 ```bash
-kubectl -n meshery get certificate meshery-tls
-kubectl -n meshery describe certificate meshery-tls
+kubectl -n <ingress-namespace> get certificate meshery-tls
+kubectl -n <ingress-namespace> describe certificate meshery-tls
 ```
+
+Replace `<ingress-namespace>` with the namespace you created the `Certificate`
+in, which is the namespace of your ingress (`meshery` in this example).
 
 The certificate is ready when `READY` is `True`. That confirms cert-manager
 issued it, not that the ingress is serving it. Check the certificate that
