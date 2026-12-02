@@ -115,7 +115,6 @@ func matchName(name, pattern string) bool {
 	return err == nil && matched
 }
 
-
 // getMapString safely retrieves a string value from a map.
 func getMapString(m map[string]interface{}, key string) string {
 	if m == nil {

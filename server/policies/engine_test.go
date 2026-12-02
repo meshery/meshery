@@ -826,4 +826,3 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 		t.Fatalf("Expected exactly 1 keceb relationship on full design, got %d", len(kecebAll))
 	}
 }
-
