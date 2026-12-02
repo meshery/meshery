@@ -210,6 +210,7 @@ Using CSV | fa fa-list
 <p>Creating your model involves modifying these CSV files to match your specific requirements. When making changes, you have two valuable references at your disposal: the existing entries in the CSV files serve as practical examples, while the <a href="https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw">integration spreadsheet</a> provides comprehensive documentation of all possible fields and their purposes.</p>
 
 <h4>3. Generating Your Model</h4>
+<p>Before generating from local CSVs, give every relationship row a nonempty <code>filename</code> in <code>Relationships.csv</code>. Use a distinct <code>.json</code> filename for each relationship.</p>
 <p>Once you've customized your CSV files, you can generate your model using a single command. Ensure you're in the root directory of your forked Meshery repository, as this maintains the correct file path relationships:</p>
 <code>mesheryctl registry generate --directory mesheryctl/templates/template-csvs --model "YOUR_MODEL_NAME"</code>
 <p>The <code>--directory</code> flag takes the path to the folder that contains <code>Models.csv</code> and <code>Components.csv</code> (<code>Relationships.csv</code> is optional). This path is CSV-driven and does <strong>not</strong> require a Google Spreadsheet credential.</p>
@@ -232,7 +233,7 @@ Using Integration Spreadsheet | fa fa-table
 <p>Before you begin working with the Integration Spreadsheet, you'll need to complete several important setup steps:</p>
 
 <h4>1. Prepare a Spreadsheet</h4>
-<p>Use a spreadsheet with the Models, Components, and Relationships tabs from the <a href="https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" target="_blank" rel="noopener">Meshery Integration Sheet</a>. If you have permission to copy it, select <strong>File &gt; Make a copy</strong>. Note the spreadsheet ID between <code>/d/</code> and <code>/edit</code> in your sheet's URL.</p>
+<p>Make your own copy of the <a href="https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" target="_blank" rel="noopener">Meshery Integration Sheet</a> using <strong>File &gt; Make a copy</strong>. Keep the Models, Components, and Relationships tabs in your copy. The generator writes updates back to this copy. Note the spreadsheet ID between <code>/d/</code> and <code>/edit</code> in its URL. If you cannot copy the sheet, start from the templates in the <strong>Using CSV</strong> workflow.</p>
 
 <h4>2. Create a Google Service Account</h4>
 <ol>
@@ -250,11 +251,11 @@ SHEET_CRED="$(base64 &lt; "$SHEET_KEY_FILE" | tr -d '\n')"</code></pre>
 <p>Treat both the JSON key and its base64 encoding as secrets. Keep them out of shell startup files and version control.</p>
 
 {{% alert color="warning" title="Invalid JWT Token" %}}
-An empty or malformed <code>SHEET_CRED</code> can cause an <code>Invalid JWT Token</code> error. Check that the path points to the JSON key you downloaded, then load the credential again before running the command.
+An empty or malformed <code>SHEET_CRED</code> can cause an <code>Invalid JWT Token</code> error. In the same shell where you will run <code>mesheryctl</code>, check the variable with <code>test -n "${SHEET_CRED:-}"</code>. The check succeeds when the variable is nonempty and prints nothing. If the check fails or the error persists, verify the JSON key path and load the credential again.
 {{% /alert %}}
 
 <h4>4. Make the CSV Tabs Available to mesheryctl</h4>
-<p>After reading the spreadsheet metadata, the generator downloads the tab data as CSV without the service account credential. Use only a copy containing data you can share publicly. In that copy, select <strong>File &gt; Share &gt; Publish to web</strong> and publish the Models, Components, and Relationships tabs as CSV. For private data, export the tabs to local CSV files and follow the <strong>Using CSV</strong> instructions on this page.</p>
+<p>After reading the spreadsheet metadata, the generator downloads the tab data as CSV without the service account credential. Use only a copy containing data you can share publicly. In that copy, select <strong>File &gt; Share &gt; Publish to web</strong> and publish the Models, Components, and Relationships tabs as CSV. For private data, export the three tabs as <code>Models.csv</code>, <code>Components.csv</code>, and <code>Relationships.csv</code> into one folder, keeping their column headers. Follow <strong>Using CSV</strong> and pass the folder containing your exports to <code>--directory</code>.</p>
 
 <h3>Working with the Integration Spreadsheet</h3>
 <p>Once your environment is set up, you can begin working with the spreadsheet:</p>
