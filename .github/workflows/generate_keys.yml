@@ -24,8 +24,11 @@ jobs:
           fetch-depth: 1
       - name: Set spreadsheet_uri as environment variable
         run: echo "spreadsheet_uri=https://docs.google.com/spreadsheets/d/e/2PACX-1vQwzrUSKfuSRcpkp7sJTw1cSB63s4HCjYLJeGPWECsvqn222hjaaONQlN4X8auKvlaB0es3BqV5rQyz/pub?gid=64355745&single=true&output=csv" >> $GITHUB_ENV
+      - name: Override spreadsheet_uri from workflow input
         if: inputs.spreadsheet_uri != ''
-          echo "spreadsheet_uri=${{ inputs.spreadsheet_uri }}" >> $GITHUB_ENV
+        env:
+          INPUT_SPREADSHEET_URI: ${{ inputs.spreadsheet_uri }}
+        run: echo "spreadsheet_uri=$INPUT_SPREADSHEET_URI" >> $GITHUB_ENV
 
       - name: Download Google Sheets CSV
         uses: actions/github-script@v8
@@ -77,7 +80,7 @@ jobs:
           commit_options: "--signoff"
           commit_user_name: l5io
           commit_user_email: ci@meshery.io
-          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>author of the commit that triggered the run
+          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
 
       - name: Send Email on Generate permission keys failure
         if: ${{ failure() }}
@@ -99,4 +102,4 @@ jobs:
             <b>WORKFLOW:</b> ${{ github.workflow }}<br />
             <b>JOB:</b> ${{ github.job }}<br />
             <b>REASON:</b> ${{ env.msg }}<br />
-            <b>DETAILS:</b> <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}${{ job.status }}">${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}</a><br />
+            <b>DETAILS:</b> <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}">${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}</a><br />
