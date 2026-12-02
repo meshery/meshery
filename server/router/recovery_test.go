@@ -395,6 +395,7 @@ func (f *flushErrRecorder) FlushError() error {
 type nonFlushingWriter struct {
 	header http.Header
 	status int
+	body   bytes.Buffer
 }
 
 func (w *nonFlushingWriter) Header() http.Header {
@@ -404,8 +405,16 @@ func (w *nonFlushingWriter) Header() http.Header {
 	return w.header
 }
 
-func (w *nonFlushingWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (w *nonFlushingWriter) Write(p []byte) (int, error) { return w.body.Write(p) }
 func (w *nonFlushingWriter) WriteHeader(code int)        { w.status = code }
+
+type unsupportedFlushErrWriter struct {
+	nonFlushingWriter
+}
+
+func (w *unsupportedFlushErrWriter) FlushError() error {
+	return http.ErrNotSupported
+}
 
 func TestRecovery_FlushErrorPassesThrough(t *testing.T) {
 	log, _ := capturingLogger(t)
@@ -460,6 +469,68 @@ func TestRecovery_FlushErrorPassesThrough(t *testing.T) {
 
 		if !stderrors.Is(gotErr, http.ErrNotSupported) {
 			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotErr, http.ErrNotSupported)
+		}
+	})
+
+	t.Run("panic after ErrNotSupported from ResponseController.Flush still answers 500", func(t *testing.T) {
+		r := newTestRouter(log)
+		var gotErr error
+		r.HandleFunc("/noflush-panic", func(w http.ResponseWriter, _ *http.Request) {
+			gotErr = http.NewResponseController(w).Flush()
+			panic("boom after unsupported flush")
+		})
+
+		w := &nonFlushingWriter{}
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/noflush-panic", nil))
+
+		if !stderrors.Is(gotErr, http.ErrNotSupported) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotErr, http.ErrNotSupported)
+		}
+		if w.status != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", w.status)
+		}
+		if w.body.Len() == 0 {
+			t.Fatal("expected structured 500 body, got empty body")
+		}
+	})
+
+	t.Run("panic after FlushError returning ErrNotSupported still answers 500", func(t *testing.T) {
+		r := newTestRouter(log)
+		var gotErr error
+		r.HandleFunc("/unsupported-flusherr-panic", func(w http.ResponseWriter, _ *http.Request) {
+			gotErr = http.NewResponseController(w).Flush()
+			panic("boom after unsupported FlushError")
+		})
+
+		w := &unsupportedFlushErrWriter{}
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/unsupported-flusherr-panic", nil))
+
+		if !stderrors.Is(gotErr, http.ErrNotSupported) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotErr, http.ErrNotSupported)
+		}
+		if w.status != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", w.status)
+		}
+		if w.body.Len() == 0 {
+			t.Fatal("expected structured 500 body, got empty body")
+		}
+	})
+
+	t.Run("panic after Flusher.Flush on non-flushing writer still answers 500", func(t *testing.T) {
+		r := newTestRouter(log)
+		r.HandleFunc("/noflush-void-panic", func(w http.ResponseWriter, _ *http.Request) {
+			w.(http.Flusher).Flush()
+			panic("boom after unsupported void flush")
+		})
+
+		w := &nonFlushingWriter{}
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/noflush-void-panic", nil))
+
+		if w.status != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", w.status)
+		}
+		if w.body.Len() == 0 {
+			t.Fatal("expected structured 500 body, got empty body")
 		}
 	})
 }
