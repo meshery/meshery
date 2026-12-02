@@ -76,11 +76,15 @@ vi.mock('@/utils/TooltipButton', () => ({
   ),
 }));
 
-vi.mock('../../../../utils/utils', () => ({
-  getDesignVersion: (r: any) => r?.version || '',
-  getSharableCommonHostAndprotocolLink: (r: any) => `https://meshery.io/${r?.id}`,
-  modifyRJSFSchema: (s: any) => s,
-}));
+vi.mock('../../../../utils/utils', async () => {
+  const { default: lodash } = await import('lodash');
+  return {
+    getDesignVersion: (r: any) => r?.version || '',
+    getSharableCommonHostAndprotocolLink: (r: any) => `https://meshery.io/${r?.id}`,
+    modifyRJSFSchema: (schema: object, path: string, value: unknown) =>
+      lodash.set(lodash.cloneDeep(schema), path, value),
+  };
+});
 
 vi.mock('../../../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify }),
@@ -118,33 +122,59 @@ vi.mock('@/assets/icons', () => ({
   Public: () => <svg data-testid="public-icon" />,
 }));
 
-vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange }: any) {
-    const [data, setData] = React.useState(formData);
-    React.useImperativeHandle(
-      formRef,
-      () => ({
-        state: { formData: data, schema: { ...jsonSchema } },
-        validateForm: () => true,
-      }),
-      [data, jsonSchema],
-    );
+vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async () => {
+  const { optionsList } = await import('@rjsf/utils');
+  return {
+    default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange, uiSchema }: any) {
+      const [data, setData] = React.useState(formData);
+      React.useImperativeHandle(
+        formRef,
+        () => ({
+          state: { formData: data, schema: { ...jsonSchema } },
+          setFieldValue: (field: string, value: unknown) =>
+            setData((draft: object) => ({ ...draft, [field]: value })),
+          validateForm: () => true,
+        }),
+        [data, jsonSchema],
+      );
 
-    React.useEffect(() => {
-      if (data === formData) return;
-      const timer = setTimeout(() => onChange(data), 400);
-      return () => clearTimeout(timer);
-    }, [data, formData, onChange]);
+      React.useEffect(() => {
+        if (data === formData) return;
+        const timer = setTimeout(() => onChange(data), 400);
+        return () => clearTimeout(timer);
+      }, [data, formData, onChange]);
 
-    return (
-      <input
-        aria-label="Catalog description"
-        value={data?.pattern_info ?? ''}
-        onChange={(event) => setData({ ...data, pattern_info: event.target.value })}
-      />
-    );
-  },
-}));
+      const choices = optionsList(jsonSchema.properties?.compatibility?.items ?? {});
+      return (
+        <>
+          <input
+            aria-label="Catalog description"
+            value={data?.pattern_info ?? ''}
+            onChange={(event) => setData({ ...data, pattern_info: event.target.value })}
+          />
+          <select
+            multiple
+            aria-label="Technology"
+            value={data?.compatibility ?? []}
+            disabled={uiSchema?.compatibility?.['ui:disabled']}
+            onChange={(event) =>
+              setData({
+                ...data,
+                compatibility: Array.from(event.target.selectedOptions, (option) => option.value),
+              })
+            }
+          >
+            {choices?.map(({ label, value }) => (
+              <option key={String(value)} value={String(value)}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </>
+      );
+    },
+  };
+});
 
 vi.mock('js-yaml', () => ({
   load: (s: string) => ({ loaded: s }),
@@ -637,6 +667,65 @@ describe('InfoModal', () => {
     });
     expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['Save', 'Publish to Catalog'])(
+    'uses the first registry model for a duplicate Technology label on %s',
+    async (action) => {
+      const models = [
+        { name: 'kubernetes', displayName: 'Kubernetes' },
+        { name: 'crossplane', displayName: 'Crossplane' },
+        { name: 'crossplane-types', displayName: 'Crossplane' },
+      ];
+      let resolveRegistry!: (response: { models: typeof models }) => void;
+      mockGetMeshModels.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveRegistry = resolve;
+        }),
+      );
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={vi.fn()}
+          resourceOwnerID="u1"
+          selectedResource={{
+            ...baseSelectedResource,
+            catalogData: {
+              ...baseSelectedResource.catalogData,
+              compatibility: ['crossplane-types', 'unlisted-model'],
+            },
+          }}
+          patternFetcher={vi.fn()}
+        />,
+      );
+
+      fireEvent.change(screen.getByRole('textbox', { name: 'Catalog description' }), {
+        target: { value: 'Edited before the registry responded' },
+      });
+      await act(async () => {
+        resolveRegistry({ models });
+      });
+
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+        'Crossplane',
+        'Kubernetes',
+      ]);
+      expect(screen.getByRole('listbox', { name: 'Technology' })).toHaveValue(['Crossplane']);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: action, exact: true }));
+      });
+
+      const requestBody =
+        action === 'Save'
+          ? updatePatternMock.mock.calls[0]?.[0].updateBody
+          : publishMock.mock.calls[0]?.[0].publishBody;
+      expect(JSON.parse(requestBody!)).toMatchObject({
+        catalogData: {
+          pattern_info: 'Edited before the registry responded',
+          compatibility: ['crossplane'],
+        },
+      });
+    },
+  );
 
   it.each([
     {

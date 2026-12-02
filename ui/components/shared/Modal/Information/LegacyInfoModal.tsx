@@ -32,7 +32,7 @@ import { Close, Lock, Public } from '@/assets/icons';
 import * as yaml from 'js-yaml';
 import _ from 'lodash';
 import { useSnackbar } from 'notistack';
-import React, { useEffect, useMemo, useRef, useState, FC } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, FC } from 'react';
 import PatternIcon from '../../../../assets/icons/Pattern';
 import { MESHERY_CLOUD_PROD } from '../../../../constants/endpoints';
 import { iconMedium, iconSmall } from '../../../../css/icons.styles';
@@ -94,8 +94,11 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   );
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const isOwner = currentUserID === resourceOwnerID;
-  const [meshModels, setMeshModels] = useState<{ name: string; displayName: string }[]>([]);
+  const [meshModels, setMeshModels] = useState<{ name: string; displayName: string }[] | null>(
+    null,
+  );
   const catalogData = selectedResource?.catalogData;
+  const savedCompatibility = catalogData?.compatibility;
 
   useEffect(() => {
     getMeshModels()
@@ -103,29 +106,49 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       .catch((error) => console.error('Error while loading compatibility options', error));
   }, []);
 
+  const technologyModels = useMemo(
+    () =>
+      _.uniqBy(
+        meshModels?.filter((model) => model.displayName),
+        (model) => _.toLower(model.displayName),
+      ),
+    [meshModels],
+  );
+  const initialCompatibility = useMemo(() => {
+    if (!meshModels) return savedCompatibility ?? [];
+
+    const savedNames = new Set((savedCompatibility ?? []).map(_.toLower));
+    const savedLabels = new Set(
+      meshModels
+        .filter((model) => savedNames.has(_.toLower(model.name)))
+        .map((model) => _.toLower(model.displayName)),
+    );
+    return technologyModels
+      .filter((model) => savedLabels.has(_.toLower(model.displayName)))
+      .map((model) => model.displayName);
+  }, [meshModels, savedCompatibility, technologyModels]);
+
   const catalogSchema = useMemo(() => {
-    const options = new Map<string, string>(
-      (catalogData?.compatibility ?? []).map((name: string) => [name, name]),
-    );
-    for (const model of meshModels) {
-      if (model.displayName) options.set(model.name, model.displayName);
-    }
-    const choices = Array.from(options, ([name, label]) => ({ const: name, title: label })).sort(
-      (left, right) => left.title.localeCompare(right.title),
-    );
+    const choices = meshModels
+      ? technologyModels.map((model) => model.displayName).sort()
+      : _.uniq(initialCompatibility);
     return modifyRJSFSchema(
       { ...publishCatalogItemSchema, required: [] },
       'properties.compatibility.items',
-      choices.length ? { type: 'string', oneOf: choices } : { type: 'string' },
+      choices.length ? { type: 'string', enum: choices } : { type: 'string' },
     );
-  }, [catalogData?.compatibility, meshModels]);
+  }, [initialCompatibility, meshModels, technologyModels]);
+
+  useLayoutEffect(() => {
+    if (meshModels) formRef.current?.setFieldValue('compatibility', initialCompatibility);
+  }, [initialCompatibility, meshModels]);
 
   const uiSchema = {
     ...publishCatalogItemUiSchema,
     'ui:readonly': isReadOnly,
     compatibility: {
       ...publishCatalogItemUiSchema.compatibility,
-      'ui:disabled': meshModels.length === 0,
+      'ui:disabled': technologyModels.length === 0,
     },
   };
 
@@ -143,11 +166,21 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   const [publishCatalog] = usePublishPatternMutation();
 
+  const getCompatibilityNames = (labels: string[] = []) => {
+    if (!meshModels) return savedCompatibility ?? [];
+
+    const selectedLabels = new Set(labels.map(_.toLower));
+    return technologyModels
+      .filter((model) => selectedLabels.has(_.toLower(model.displayName)))
+      .map((model) => model.name);
+  };
+
   const handlePublish = (formData) => {
     const payload = {
       id: selectedResource?.id,
       catalogData: {
         ...formData,
+        compatibility: getCompatibilityNames(formData?.compatibility),
         type: _.toLower(formData?.type),
       },
     };
@@ -191,6 +224,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       name: selectedResource.name,
       catalogData: {
         ...formData,
+        compatibility: getCompatibilityNames(formData?.compatibility),
         type: formData?.type?.toLowerCase(),
       },
       designFile: yaml.load(selectedResource.patternFile),
@@ -224,15 +258,13 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
         console.error('Error while saving pattern data', error);
       });
   };
-  // Function to compare objects while normalizing case in compatibility array
   function isEqualIgnoringCase(obj1, obj2) {
     // Check each property one by one
     const isEqualPatternCaveats = obj1.pattern_caveats === obj2.pattern_caveats;
     const isEqualPatternInfo = obj1.pattern_info === obj2.pattern_info;
     const isEqualType = obj1.type?.toLowerCase() === obj2.type?.toLowerCase();
 
-    // Normalize and compare compatibility array
-    const isEqualCompatibility = _.isEqual(obj1.compatibility ?? [], obj2.compatibility ?? []);
+    const isEqualCompatibility = _.isEqual(initialCompatibility, obj2.compatibility ?? []);
 
     // Return true only if all properties are equal
     return isEqualPatternCaveats && isEqualPatternInfo && isEqualType && isEqualCompatibility;
@@ -246,9 +278,9 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       filterEmptyFields({
         ...catalogData,
         type: _.startCase(catalogData?.type),
-        compatibility: catalogData?.compatibility ?? [],
+        compatibility: initialCompatibility,
       }),
-    [catalogData],
+    [catalogData, initialCompatibility],
   );
 
   const shouldRenderSaveButton = () => {
