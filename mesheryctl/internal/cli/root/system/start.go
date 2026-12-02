@@ -223,6 +223,21 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 		if err := resetMesheryConfig(); err != nil {
 			return nil, nil, "", "", "", ErrResetMeshconfig(err)
 		}
+		mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			return nil, nil, "", "", "", errors.Wrap(err, "error processing config")
+		}
+
+		if tempContext != "" {
+			if err := mctlCfg.SetCurrentContext(tempContext); err != nil {
+				return nil, nil, "", "", "", errors.Wrap(err, "failed to set temporary context")
+			}
+		}
+
+		currCtx, err = mctlCfg.GetCurrentContext()
+		if err != nil {
+			return nil, nil, "", "", "", err
+		}
 	}
 
 	callbackURL := viper.GetString(pkgconstants.CallbackURLENV)
