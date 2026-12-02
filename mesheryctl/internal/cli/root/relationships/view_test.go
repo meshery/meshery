@@ -9,6 +9,7 @@ import (
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/schemas/models/v1alpha3/relationship"
 )
 
 func TestView(t *testing.T) {
@@ -208,5 +209,20 @@ func TestExtractRelationshipDataNil(t *testing.T) {
 	}
 	if total != 0 {
 		t.Errorf("expected total 0, got %d", total)
+	}
+}
+
+func TestExtractRelationshipDataNonNil(t *testing.T) {
+	rows, total := extractRelationshipData(&MeshmodelRelationshipsAPIResponse{
+		Count: 2,
+		Relationships: []relationship.RelationshipDefinition{
+			{Kind: "edge"},
+		},
+	})
+	if len(rows) != 1 || rows[0].Kind != "edge" {
+		t.Errorf("expected 1 relationship with Kind %q, got %v", "edge", rows)
+	}
+	if total != 2 {
+		t.Errorf("expected total 2, got %d", total)
 	}
 }

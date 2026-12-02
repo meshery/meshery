@@ -8,6 +8,8 @@ import (
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
 // expectedViewFlagError generates the expected error for an invalid view flag
@@ -137,5 +139,20 @@ func TestExtractComponentDataNil(t *testing.T) {
 	}
 	if total != 0 {
 		t.Errorf("expected total 0, got %d", total)
+	}
+}
+
+func TestExtractComponentDataNonNil(t *testing.T) {
+	rows, total := extractComponentData(&models.MeshmodelComponentsAPIResponse{
+		TotalCount: 3,
+		Components: []component.ComponentDefinition{
+			{DisplayName: "Pod"},
+		},
+	})
+	if len(rows) != 1 || rows[0].DisplayName != "Pod" {
+		t.Errorf("expected 1 component with DisplayName %q, got %v", "Pod", rows)
+	}
+	if total != 3 {
+		t.Errorf("expected total 3, got %d", total)
 	}
 }
