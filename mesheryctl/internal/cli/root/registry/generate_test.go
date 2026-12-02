@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -468,6 +469,59 @@ func TestHandleSpreadsheetResponseError(t *testing.T) {
 			assert.Error(t, resErr)
 			assert.Equal(t, tt.expectedCode, meshkiterrors.GetCode(resErr))
 			assert.Contains(t, resErr.Error(), tt.containsDiag)
+		})
+	}
+}
+
+func TestGenerateCmdOutputLocation(t *testing.T) {
+	prevLog := utils.Log
+	t.Cleanup(func() { utils.Log = prevLog })
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origCSVDir := csvDirectory
+	origOutputLocation := outputLocation
+	origRegistryLocation := registryLocation
+	t.Cleanup(func() {
+		csvDirectory = origCSVDir
+		outputLocation = origOutputLocation
+		registryLocation = origRegistryLocation
+		generateCmd.Flags().Lookup("output").Changed = false
+	})
+
+	workDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("evalsymlinks: %v", err)
+	}
+	chdir(t, workDir)
+	absOutput := filepath.Join(t.TempDir(), "models")
+
+	tests := []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{
+			name:   "absolute output is used as given",
+			output: absOutput,
+			want:   absOutput,
+		},
+		{
+			name:   "relative output is resolved against the working directory",
+			output: filepath.Join("out", "models"),
+			want:   filepath.Join(workDir, "out", "models"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// An empty CSV directory makes RunE stop right after it resolves
+			// the output location, before any model is generated.
+			csvDirectory = t.TempDir()
+			assert.NoError(t, generateCmd.Flags().Set("output", tt.output))
+
+			err := generateCmd.RunE(generateCmd, []string{})
+			assert.Error(t, err)
+			assert.Equal(t, tt.want, registryLocation)
 		})
 	}
 }
