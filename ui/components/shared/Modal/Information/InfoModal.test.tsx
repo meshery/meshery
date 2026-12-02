@@ -23,13 +23,8 @@ const enqueueSnackbar = vi.fn();
 const closeSnackbar = vi.fn();
 const updatePatternMock =
   vi.fn<(request: { updateBody: string }) => ReturnType<typeof createRtkMutationResult>>();
-const publishMock = vi.fn().mockReturnValue({
-  unwrap: () =>
-    Promise.resolve({
-      then: (cb: any) => cb(),
-      catch: vi.fn(),
-    }),
-});
+const publishMock =
+  vi.fn<(request: { publishBody: string }) => ReturnType<typeof createRtkMutationResult>>();
 const mockGetUserById = vi.fn();
 const mockGetProviderCapabilities = vi.fn();
 const mockGetMeshModels = vi.fn();
@@ -124,9 +119,16 @@ vi.mock('@/assets/icons', () => ({
 }));
 
 vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: function MockCatalogForm({ formData, formRef, onChange }: any) {
+  default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange }: any) {
     const [data, setData] = React.useState(formData);
-    React.useImperativeHandle(formRef, () => ({ state: { formData: data } }), [data]);
+    React.useImperativeHandle(
+      formRef,
+      () => ({
+        state: { formData: data, schema: { ...jsonSchema } },
+        validateForm: () => true,
+      }),
+      [data, jsonSchema],
+    );
 
     React.useEffect(() => {
       if (data === formData) return;
@@ -254,6 +256,8 @@ describe('InfoModal', () => {
     closeSnackbar.mockReset();
     updatePatternMock.mockReset();
     updatePatternMock.mockImplementation(() => createRtkMutationResult({ data: {} }));
+    publishMock.mockReset();
+    publishMock.mockImplementation(() => createRtkMutationResult({ data: {} }));
     mockGetUserById.mockReset();
     mockGetUserById.mockReturnValue({
       data: { id: 'user-1', firstName: 'Bob', lastName: 'Jones', avatarUrl: '/b.png' },
@@ -338,7 +342,7 @@ describe('InfoModal', () => {
     expect(canSpy).toHaveBeenCalledWith(Keys.CatalogManagementPublishDesign);
   });
 
-  it('disables Publish to Catalog when the publish permission is denied', () => {
+  it('disables Publish to Catalog when the publish permission is denied', async () => {
     canSpy.mockReturnValue(false);
     render(
       <InfoModal
@@ -350,10 +354,11 @@ describe('InfoModal', () => {
       />,
     );
 
+    await screen.findByDisplayValue('bar');
     expect(screen.getByTestId('publish-btn')).toBeDisabled();
   });
 
-  it('disables Publish to Catalog when the signed-in user does not own the design', () => {
+  it('disables Publish to Catalog when the signed-in user does not own the design', async () => {
     mockState = { ui: { user: { id: 'someone-else', roleNames: ['admin'] } } };
     render(
       <InfoModal
@@ -365,6 +370,7 @@ describe('InfoModal', () => {
       />,
     );
 
+    await screen.findByDisplayValue('bar');
     expect(screen.getByTestId('publish-btn')).toBeDisabled();
   });
 
@@ -558,10 +564,52 @@ describe('InfoModal', () => {
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
 
-  it('keeps catalog metadata when a visibility-only save succeeds', async () => {
+  it.each(['available', 'pending', 'unavailable'])(
+    'keeps catalog metadata on a visibility-only save when the registry is %s',
+    async (registry) => {
+      if (registry === 'pending') mockGetMeshModels.mockReturnValueOnce(new Promise(() => {}));
+      if (registry === 'unavailable') {
+        mockGetMeshModels.mockRejectedValueOnce(new Error('Model registry unavailable'));
+      }
+
+      const user = userEvent.setup();
+      const handleInfoModalClose = vi.fn();
+      const patternFetcher = vi.fn();
+
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={handleInfoModalClose}
+          resourceOwnerID="u1"
+          selectedResource={baseSelectedResource}
+          patternFetcher={patternFetcher}
+        />,
+      );
+
+      await user.click(screen.getByTestId('visibility-menu'));
+      await user.click(screen.getByTestId('save-btn'));
+
+      await waitFor(() => {
+        expect(notify).toHaveBeenCalledWith({
+          message: 'My Design data saved',
+          event_type: 'success',
+        });
+      });
+      expect(updatePatternMock).toHaveBeenCalledTimes(1);
+      const updateBody = updatePatternMock.mock.calls[0]![0].updateBody;
+      expect(JSON.parse(updateBody)).toMatchObject({
+        catalogData: baseSelectedResource.catalogData,
+        visibility: 'private',
+      });
+      expect(patternFetcher).toHaveBeenCalledTimes(1);
+      expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('publishes saved compatibility when the registry is unavailable', async () => {
+    mockGetMeshModels.mockRejectedValueOnce(new Error('Model registry unavailable'));
     const user = userEvent.setup();
     const handleInfoModalClose = vi.fn();
-    const patternFetcher = vi.fn();
 
     render(
       <InfoModal
@@ -569,27 +617,24 @@ describe('InfoModal', () => {
         handleInfoModalClose={handleInfoModalClose}
         resourceOwnerID="u1"
         selectedResource={baseSelectedResource}
-        patternFetcher={patternFetcher}
+        patternFetcher={vi.fn()}
       />,
     );
 
-    await screen.findByDisplayValue('bar');
-    await user.click(screen.getByTestId('visibility-menu'));
-    await user.click(screen.getByTestId('save-btn'));
+    await user.click(screen.getByTestId('publish-btn'));
 
     await waitFor(() => {
       expect(notify).toHaveBeenCalledWith({
-        message: 'My Design data saved',
+        message: 'My Design Design Published',
         event_type: 'success',
       });
     });
-    expect(updatePatternMock).toHaveBeenCalledTimes(1);
-    const updateBody = updatePatternMock.mock.calls[0]![0].updateBody;
-    expect(JSON.parse(updateBody)).toMatchObject({
+    expect(publishMock).toHaveBeenCalledTimes(1);
+    const publishBody = publishMock.mock.calls[0]![0].publishBody;
+    expect(JSON.parse(publishBody)).toMatchObject({
+      id: baseSelectedResource.id,
       catalogData: baseSelectedResource.catalogData,
-      visibility: 'private',
     });
-    expect(patternFetcher).toHaveBeenCalledTimes(1);
     expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
   });
 

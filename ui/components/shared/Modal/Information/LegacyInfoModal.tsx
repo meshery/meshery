@@ -82,7 +82,6 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   const [dataIsUpdated, setDataIsUpdated] = useState(false);
   const [visibility, setVisibility] = useState(selectedResource?.visibility);
   const [saveFormLoading, setSaveFormLoading] = useState(false);
-  const [uiSchema, setUiSchema] = useState({});
   const { notify } = useNotification();
   const canPublishDesign = useHasPermission(Keys.CatalogManagementPublishDesign);
 
@@ -95,36 +94,40 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   );
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const isOwner = currentUserID === resourceOwnerID;
-  const [meshModels, setMeshModels] = useState([]);
-  const [publishSchema, setPublishSchema] = useState<{
-    rjsfSchema: ReturnType<typeof modifyRJSFSchema>;
-    uiSchema: typeof publishCatalogItemUiSchema;
-  } | null>(null);
+  const [meshModels, setMeshModels] = useState<{ name: string; displayName: string }[]>([]);
+  const catalogData = selectedResource?.catalogData;
 
   useEffect(() => {
-    const fetchModels = async () => {
-      const { models } = await getMeshModels();
-      const modelNames = _.uniqBy(
-        models?.map((model) => {
-          if (model.displayName && model.displayName !== '') {
-            return model.displayName;
-          }
-        }),
-        _.toLower,
-      );
-      modelNames.sort();
-
-      // Modify the schema using the utility function
-      const modifiedSchema = modifyRJSFSchema(
-        publishCatalogItemSchema,
-        'properties.compatibility.items.enum',
-        modelNames,
-      );
-      setPublishSchema({ rjsfSchema: modifiedSchema, uiSchema: publishCatalogItemUiSchema });
-      setMeshModels(models);
-    };
-    fetchModels();
+    getMeshModels()
+      .then(({ models }) => setMeshModels(models ?? []))
+      .catch((error) => console.error('Error while loading compatibility options', error));
   }, []);
+
+  const catalogSchema = useMemo(() => {
+    const options = new Map<string, string>(
+      (catalogData?.compatibility ?? []).map((name: string) => [name, name]),
+    );
+    for (const model of meshModels) {
+      if (model.displayName) options.set(model.name, model.displayName);
+    }
+    const choices = Array.from(options, ([name, label]) => ({ const: name, title: label })).sort(
+      (left, right) => left.title.localeCompare(right.title),
+    );
+    return modifyRJSFSchema(
+      { ...publishCatalogItemSchema, required: [] },
+      'properties.compatibility.items',
+      choices.length ? { type: 'string', oneOf: choices } : { type: 'string' },
+    );
+  }, [catalogData?.compatibility, meshModels]);
+
+  const uiSchema = {
+    ...publishCatalogItemUiSchema,
+    'ui:readonly': isReadOnly,
+    compatibility: {
+      ...publishCatalogItemUiSchema.compatibility,
+      'ui:disabled': meshModels.length === 0,
+    },
+  };
 
   const handleCopy = () => {
     navigator.clipboard.writeText(getSharableCommonHostAndprotocolLink(selectedResource));
@@ -141,17 +144,10 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   const [publishCatalog] = usePublishPatternMutation();
 
   const handlePublish = (formData) => {
-    const compatibilityStore = _.uniqBy(meshModels, (model) => _.toLower(model.displayName))
-      ?.filter((model) =>
-        formData?.compatibility?.some((comp) => _.toLower(comp) === _.toLower(model.displayName)),
-      )
-      ?.map((model) => model.name);
-
     const payload = {
       id: selectedResource?.id,
       catalogData: {
         ...formData,
-        compatibility: compatibilityStore,
         type: _.toLower(formData?.type),
       },
     };
@@ -190,18 +186,12 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
     const { formData } = form.state;
     setSaveFormLoading(true);
-    const compatibilityStore = _.uniqBy(meshModels, (model) => _.toLower(model.displayName))
-      ?.filter((model) =>
-        formData?.compatibility?.some((comp) => _.toLower(comp) === _.toLower(model.displayName)),
-      )
-      ?.map((model) => model.name);
 
     const body = JSON.stringify({
       name: selectedResource.name,
       catalogData: {
         ...formData,
         type: formData?.type?.toLowerCase(),
-        compatibility: compatibilityStore,
       },
       designFile: yaml.load(selectedResource.patternFile),
       id: selectedResource.id,
@@ -234,16 +224,6 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
         console.error('Error while saving pattern data', error);
       });
   };
-  function normalizeCompatibility(arr) {
-    return (
-      arr?.map((item) => {
-        if (typeof item === 'string') {
-          return item.toLowerCase().split('-').join(' ');
-        }
-        return item;
-      }) || []
-    );
-  }
   // Function to compare objects while normalizing case in compatibility array
   function isEqualIgnoringCase(obj1, obj2) {
     // Check each property one by one
@@ -252,51 +232,24 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     const isEqualType = obj1.type?.toLowerCase() === obj2.type?.toLowerCase();
 
     // Normalize and compare compatibility array
-    const normalizedCompat1 = normalizeCompatibility(obj1.compatibility);
-    const normalizedCompat2 = normalizeCompatibility(obj2.compatibility);
-    const isEqualCompatibility = _.isEqual(normalizedCompat1, normalizedCompat2);
+    const isEqualCompatibility = _.isEqual(obj1.compatibility ?? [], obj2.compatibility ?? []);
 
     // Return true only if all properties are equal
     return isEqualPatternCaveats && isEqualPatternInfo && isEqualType && isEqualCompatibility;
   }
   const handleFormChange = (data) => {
-    setIsCatalogDataEqual(isEqualIgnoringCase(selectedResource?.catalogData ?? {}, data));
+    setIsCatalogDataEqual(isEqualIgnoringCase(catalogData ?? {}, data));
   };
 
-  const initialCatalogData = useMemo(() => {
-    const catalogData = selectedResource?.catalogData;
-    if (!catalogData || Object.keys(catalogData).length === 0) return {};
-
-    const compatibility = new Set(
-      (catalogData.compatibility || []).map((modelName) => modelName.toLowerCase()),
-    );
-    return filterEmptyFields({
-      ...catalogData,
-      type: _.startCase(catalogData.type),
-      compatibility: _.uniq(
-        meshModels
-          .filter((model) => compatibility.has(model.name.toLowerCase()))
-          .map((model) => model.displayName),
-      ),
-    });
-  }, [selectedResource?.catalogData, meshModels]);
-
-  useEffect(() => {
-    if (publishSchema) {
-      // The compatibility/Technology field's `ui:widget: select` is defined in
-      // the canonical catalog form UI schema in meshery/schemas
-      // (constructs/v1beta2/catalog/forms/publish.ui.json), so it flows in via
-      // publishSchema.uiSchema. Do not re-patch it here - keeping presentation
-      // in the construct's schema is the single source of truth.
-      const newUiSchema = { ...publishSchema.uiSchema };
-
-      if (isReadOnly) {
-        newUiSchema['ui:readonly'] = true;
-      }
-
-      setUiSchema(newUiSchema);
-    }
-  }, [resourceOwnerID, publishSchema, currentUserID]);
+  const initialCatalogData = useMemo(
+    () =>
+      filterEmptyFields({
+        ...catalogData,
+        type: _.startCase(catalogData?.type),
+        compatibility: catalogData?.compatibility ?? [],
+      }),
+    [catalogData],
+  );
 
   const shouldRenderSaveButton = () => {
     if (!isAdmin) {
@@ -310,9 +263,9 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   const handlePublishController = () => {
     const form = formRef.current;
-    if (!form || !publishSchema) return;
+    if (!form) return;
 
-    form.state.schema.required = publishSchema.rjsfSchema.required;
+    form.state.schema.required = publishCatalogItemSchema.required;
     if (form.validateForm()) {
       setSaveFormLoading(true);
       handleInfoModalClose();
@@ -460,32 +413,27 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
                     maxWidth: '39rem',
                   }}
                 >
-                  {publishSchema && (
-                    <RJSFWrapper
-                      formData={initialCatalogData}
-                      jsonSchema={{
-                        ...publishSchema.rjsfSchema,
-                        required: [],
-                      }}
-                      uiSchema={uiSchema}
-                      onChange={handleFormChange}
-                      liveValidate={false}
-                      formRef={formRef}
-                      hideTitle={true}
-                      transformErrors={(errors) => {
-                        return errors?.map((error) => {
-                          if (
-                            error.property === '.compatibility' ||
-                            (error.name === 'required' &&
-                              error.params?.missingProperty === 'compatibility')
-                          ) {
-                            error.message = 'Please select at least one technology.';
-                          }
-                          return error;
-                        });
-                      }}
-                    />
-                  )}
+                  <RJSFWrapper
+                    formData={initialCatalogData}
+                    jsonSchema={catalogSchema}
+                    uiSchema={uiSchema}
+                    onChange={handleFormChange}
+                    liveValidate={false}
+                    formRef={formRef}
+                    hideTitle={true}
+                    transformErrors={(errors) => {
+                      return errors?.map((error) => {
+                        if (
+                          error.property === '.compatibility' ||
+                          (error.name === 'required' &&
+                            error.params?.missingProperty === 'compatibility')
+                        ) {
+                          error.message = 'Please select at least one technology.';
+                        }
+                        return error;
+                      });
+                    }}
+                  />
                 </Grid>
               </Grid>
             </Grid>
@@ -507,7 +455,6 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
               variant="outlined"
               onClick={handlePublishController}
               disabled={
-                !publishSchema ||
                 isPublished ||
                 !(canPublishDesign && currentUser?.id === selectedResource?.userId)
               }
@@ -519,7 +466,6 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
               color="primary"
               onClick={handleSubmit}
               disabled={
-                !publishSchema ||
                 (isCatalogDataEqual && !dataIsUpdated) ||
                 !shouldRenderSaveButton() ||
                 saveFormLoading
