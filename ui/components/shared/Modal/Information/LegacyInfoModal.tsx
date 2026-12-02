@@ -102,8 +102,13 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   useEffect(() => {
     getMeshModels()
-      .then(({ models }) => setMeshModels(models ?? []))
-      .catch((error) => console.error('Error while loading compatibility options', error));
+      .then((res) => setMeshModels(Array.isArray(res?.models) ? res.models : []))
+      .catch((error) =>
+        console.error(
+          'Error while loading compatibility options',
+          error instanceof Error ? error.message : 'Model registry request failed',
+        ),
+      );
   }, []);
 
   const technologyModels = useMemo(
@@ -114,8 +119,9 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       ),
     [meshModels],
   );
+  const hasTechnologyChoices = technologyModels.length > 0;
   const initialCompatibility = useMemo(() => {
-    if (!meshModels) return savedCompatibility ?? [];
+    if (!meshModels || !hasTechnologyChoices) return savedCompatibility ?? [];
 
     const savedNames = new Set((savedCompatibility ?? []).map(_.toLower));
     const savedLabels = new Set(
@@ -126,10 +132,10 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     return technologyModels
       .filter((model) => savedLabels.has(_.toLower(model.displayName)))
       .map((model) => model.displayName);
-  }, [meshModels, savedCompatibility, technologyModels]);
+  }, [hasTechnologyChoices, meshModels, savedCompatibility, technologyModels]);
 
   const catalogSchema = useMemo(() => {
-    const choices = meshModels
+    const choices = hasTechnologyChoices
       ? technologyModels.map((model) => model.displayName).sort()
       : _.uniq(initialCompatibility);
     return modifyRJSFSchema(
@@ -137,18 +143,18 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       'properties.compatibility.items',
       choices.length ? { type: 'string', enum: choices } : { type: 'string' },
     );
-  }, [initialCompatibility, meshModels, technologyModels]);
+  }, [hasTechnologyChoices, initialCompatibility, technologyModels]);
 
   useLayoutEffect(() => {
-    if (meshModels) formRef.current?.setFieldValue('compatibility', initialCompatibility);
-  }, [initialCompatibility, meshModels]);
+    if (hasTechnologyChoices) formRef.current?.setFieldValue('compatibility', initialCompatibility);
+  }, [hasTechnologyChoices, initialCompatibility]);
 
   const uiSchema = {
     ...publishCatalogItemUiSchema,
     'ui:readonly': isReadOnly,
     compatibility: {
       ...publishCatalogItemUiSchema.compatibility,
-      'ui:disabled': technologyModels.length === 0,
+      'ui:disabled': !hasTechnologyChoices,
     },
   };
 
@@ -167,7 +173,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   const [publishCatalog] = usePublishPatternMutation();
 
   const getCompatibilityNames = (labels: string[] = []) => {
-    if (!meshModels) return savedCompatibility ?? [];
+    if (!hasTechnologyChoices) return savedCompatibility ?? [];
 
     const selectedLabels = new Set(labels.map(_.toLower));
     return technologyModels
@@ -245,17 +251,22 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       })
       .catch((error) => {
         setSaveFormLoading(false);
-        const { message } = formatApiError(
-          error?.status === 'PARSING_ERROR' ? error.error : error,
-          'Unknown error',
-        );
+        const isParsingError = error?.status === 'PARSING_ERROR';
+        const { message } = isParsingError
+          ? {
+              message:
+                typeof error.originalStatus === 'number'
+                  ? `Invalid server response (HTTP ${error.originalStatus})`
+                  : 'Invalid server response',
+            }
+          : formatApiError(error, 'Unknown error');
 
         notify({
           message: `Error while saving ${selectedResource.name} data: ${message}`,
           event_type: EVENT_TYPES.ERROR,
         });
 
-        console.error('Error while saving pattern data', error);
+        console.error('Error while saving pattern data', isParsingError ? message : error);
       });
   };
   function isEqualIgnoringCase(obj1, obj2) {
@@ -487,8 +498,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
               variant="outlined"
               onClick={handlePublishController}
               disabled={
-                isPublished ||
-                !(canPublishDesign && currentUser?.id === selectedResource?.userId)
+                isPublished || !(canPublishDesign && currentUser?.id === selectedResource?.userId)
               }
             >
               {isPublished ? 'Published' : 'Publish to Catalog'}

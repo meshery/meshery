@@ -594,79 +594,107 @@ describe('InfoModal', () => {
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
 
-  it.each(['available', 'pending', 'unavailable'])(
+  it.each(['available', 'pending', 'unavailable', 'empty'])(
     'keeps catalog metadata on a visibility-only save when the registry is %s',
     async (registry) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       if (registry === 'pending') mockGetMeshModels.mockReturnValueOnce(new Promise(() => {}));
       if (registry === 'unavailable') {
-        mockGetMeshModels.mockRejectedValueOnce(new Error('Model registry unavailable'));
+        mockGetMeshModels.mockRejectedValueOnce('<html>502 Bad Gateway</html>');
+      }
+      if (registry === 'empty') {
+        mockGetMeshModels.mockResolvedValueOnce({ models: [] });
       }
 
       const user = userEvent.setup();
       const handleInfoModalClose = vi.fn();
       const patternFetcher = vi.fn();
 
-      render(
-        <InfoModal
-          infoModalOpen={true}
-          handleInfoModalClose={handleInfoModalClose}
-          resourceOwnerID="u1"
-          selectedResource={baseSelectedResource}
-          patternFetcher={patternFetcher}
-        />,
-      );
+      try {
+        render(
+          <InfoModal
+            infoModalOpen={true}
+            handleInfoModalClose={handleInfoModalClose}
+            resourceOwnerID="u1"
+            selectedResource={baseSelectedResource}
+            patternFetcher={patternFetcher}
+          />,
+        );
 
-      await user.click(screen.getByTestId('visibility-menu'));
-      await user.click(screen.getByTestId('save-btn'));
+        await user.click(screen.getByTestId('visibility-menu'));
+        await user.click(screen.getByTestId('save-btn'));
 
-      await waitFor(() => {
-        expect(notify).toHaveBeenCalledWith({
-          message: 'My Design data saved',
-          event_type: 'success',
+        await waitFor(() => {
+          expect(notify).toHaveBeenCalledWith({
+            message: 'My Design data saved',
+            event_type: 'success',
+          });
         });
-      });
-      expect(updatePatternMock).toHaveBeenCalledTimes(1);
-      const updateBody = updatePatternMock.mock.calls[0]![0].updateBody;
-      expect(JSON.parse(updateBody)).toMatchObject({
-        catalogData: baseSelectedResource.catalogData,
-        visibility: 'private',
-      });
-      expect(patternFetcher).toHaveBeenCalledTimes(1);
-      expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+        expect(updatePatternMock).toHaveBeenCalledTimes(1);
+        const updateBody = updatePatternMock.mock.calls[0]![0].updateBody;
+        expect(JSON.parse(updateBody)).toMatchObject({
+          catalogData: baseSelectedResource.catalogData,
+          visibility: 'private',
+        });
+        expect(patternFetcher).toHaveBeenCalledTimes(1);
+        expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+        if (registry === 'unavailable') {
+          expect(consoleErrorSpy).toHaveBeenCalledWith(
+            'Error while loading compatibility options',
+            'Model registry request failed',
+          );
+          expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('<html>');
+        }
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
     },
   );
 
-  it('publishes saved compatibility when the registry is unavailable', async () => {
-    mockGetMeshModels.mockRejectedValueOnce(new Error('Model registry unavailable'));
-    const user = userEvent.setup();
-    const handleInfoModalClose = vi.fn();
+  it.each(['unavailable', 'empty'])(
+    'publishes saved compatibility when the registry is %s',
+    async (registry) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      if (registry === 'unavailable') {
+        mockGetMeshModels.mockRejectedValueOnce(new Error('Model registry unavailable'));
+      }
+      if (registry === 'empty') {
+        mockGetMeshModels.mockResolvedValueOnce({ models: [] });
+      }
+      const user = userEvent.setup();
+      const handleInfoModalClose = vi.fn();
 
-    render(
-      <InfoModal
-        infoModalOpen={true}
-        handleInfoModalClose={handleInfoModalClose}
-        resourceOwnerID="u1"
-        selectedResource={baseSelectedResource}
-        patternFetcher={vi.fn()}
-      />,
-    );
+      try {
+        render(
+          <InfoModal
+            infoModalOpen={true}
+            handleInfoModalClose={handleInfoModalClose}
+            resourceOwnerID="u1"
+            selectedResource={baseSelectedResource}
+            patternFetcher={vi.fn()}
+          />,
+        );
 
-    await user.click(screen.getByTestId('publish-btn'));
+        await user.click(screen.getByTestId('publish-btn'));
 
-    await waitFor(() => {
-      expect(notify).toHaveBeenCalledWith({
-        message: 'My Design Design Published',
-        event_type: 'success',
-      });
-    });
-    expect(publishMock).toHaveBeenCalledTimes(1);
-    const publishBody = publishMock.mock.calls[0]![0].publishBody;
-    expect(JSON.parse(publishBody)).toMatchObject({
-      id: baseSelectedResource.id,
-      catalogData: baseSelectedResource.catalogData,
-    });
-    expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
-  });
+        await waitFor(() => {
+          expect(notify).toHaveBeenCalledWith({
+            message: 'My Design Design Published',
+            event_type: 'success',
+          });
+        });
+        expect(publishMock).toHaveBeenCalledTimes(1);
+        const publishBody = publishMock.mock.calls[0]![0].publishBody;
+        expect(JSON.parse(publishBody)).toMatchObject({
+          id: baseSelectedResource.id,
+          catalogData: baseSelectedResource.catalogData,
+        });
+        expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    },
+  );
 
   it.each(['Save', 'Publish to Catalog'])(
     'uses the first registry model for a duplicate Technology label on %s',
@@ -762,9 +790,9 @@ describe('InfoModal', () => {
         status: 'PARSING_ERROR',
         originalStatus: 502,
         data: '<html>Bad Gateway</html>',
-        error: 'SyntaxError: Unexpected token < in JSON',
+        error: 'SyntaxError: Unexpected token \'<\', "<html>Bad "... is not valid JSON',
       },
-      detail: 'SyntaxError: Unexpected token < in JSON',
+      detail: 'Invalid server response (HTTP 502)',
     },
   ])('reports $failure and retains pending edits for retry', async ({ error, detail }) => {
     const handleInfoModalClose = vi.fn();
@@ -796,6 +824,10 @@ describe('InfoModal', () => {
         message: `Error while saving My Design data: ${detail}`,
         event_type: 'error',
       });
+      if (error.status === 'PARSING_ERROR') {
+        expect(consoleErrorSpy).toHaveBeenCalledWith('Error while saving pattern data', detail);
+        expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('<html>');
+      }
       expect(patternFetcher).not.toHaveBeenCalled();
       expect(handleInfoModalClose).not.toHaveBeenCalled();
       expect(description).toHaveValue('Edited catalog description');
