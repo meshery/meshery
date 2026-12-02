@@ -3,15 +3,33 @@ import { reactJsonTheme } from '../registry/helper';
 import dynamic from 'next/dynamic';
 import { SectionBody, ArrayFormatter, SectionHeading } from '../data-formatter';
 import _ from 'lodash';
-import { Grid2, Typography, styled, Box } from '@sistent/sistent';
+import {
+  Box,
+  CodeFormatter,
+  CollapsibleSectionFormatter,
+  ContainerFormatter,
+  extractPodVolumnTables,
+  Grid2,
+  KeyValueInRow,
+  LabelFormatter,
+  ListFormatter,
+  MemoryUsage,
+  NumberStateFormatter,
+  OperatorDynamicFormatter,
+  SecretFormatter,
+  splitCamelCaseString,
+  StatusFormatter,
+  styled,
+  TableDataFormatter,
+  TextWithLinkFormatter,
+  Typography,
+} from '@sistent/sistent';
 import { useTheme } from '@/theme';
 
 type FormatterMap = Record<string, (value: any) => React.ReactNode>;
 type ResourceFormatterProps = {
   data: any;
 };
-
-const splitCamelCaseString = (value: string) => value.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 
 const ReactJson = dynamic(() => import('@microlink/react-json-view'), { ssr: false });
 const FormatterContext = React.createContext<{ propertyFormatters: FormatterMap }>({
@@ -49,122 +67,6 @@ export const JSONViewFormatter = ({ data }: ResourceFormatterProps) => {
       displayDataTypes={false}
     />
   );
-};
-
-type KeyValueInRowProps = {
-  Key: string;
-  Value: React.ReactNode;
-  showFold?: boolean;
-};
-
-type TableDataFormatterProps = {
-  data?: unknown;
-  mainTableData?: unknown;
-  mainTableCols?: unknown;
-};
-
-const formatDisplayValue = (value: unknown) =>
-  typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-
-const KeyValueInRow = ({ Key, Value }: KeyValueInRowProps) => (
-  <Box sx={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-      {Key}
-    </Typography>
-    {Value}
-  </Box>
-);
-
-const StatusFormatter = ({ status }: { status: unknown }) => (
-  <Typography variant="body2">{formatDisplayValue(status)}</Typography>
-);
-
-const MemoryUsage = ({ allocatable, capacity }: { allocatable: unknown; capacity: unknown }) => (
-  <JSONViewFormatter data={{ allocatable, capacity }} />
-);
-
-const TextWithLinkFormatter = ({
-  title,
-  value,
-  onClick,
-}: {
-  title: string;
-  value: React.ReactNode;
-  onClick: () => void;
-}) => (
-  <Box sx={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-      {title}
-    </Typography>
-    <Typography
-      variant="body2"
-      sx={{ textDecoration: 'underline', cursor: 'pointer' }}
-      onClick={onClick}
-    >
-      {value}
-    </Typography>
-  </Box>
-);
-
-const CodeFormatter = ({ data }: { data: unknown }) => (
-  <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{formatDisplayValue(data)}</pre>
-);
-
-const LabelFormatter = ({ data }: { data: unknown }) => <JSONViewFormatter data={data} />;
-
-const TableDataFormatter = ({ data, mainTableData, mainTableCols }: TableDataFormatterProps) => (
-  <JSONViewFormatter
-    data={mainTableData ? { rows: mainTableData, columns: mainTableCols } : data}
-  />
-);
-
-const ListFormatter = ({ data }: { data: unknown }) =>
-  Array.isArray(data) ? (
-    <ArrayFormatter items={data} style={{}} />
-  ) : (
-    <JSONViewFormatter data={data} />
-  );
-
-const NumberStateFormatter = ({ data }: { data: unknown }) => <JSONViewFormatter data={data} />;
-
-const CollapsibleSectionFormatter = ({
-  title,
-  children,
-}: {
-  title: React.ReactNode;
-  children: React.ReactNode;
-}) => (
-  <details>
-    <summary>{title}</summary>
-    <Box sx={{ mt: 1 }}>{children}</Box>
-  </details>
-);
-
-const ContainerFormatter = ({
-  containerSpec,
-  containerStatus,
-}: {
-  containerSpec: unknown;
-  containerStatus: unknown;
-}) => <JSONViewFormatter data={{ containerSpec, containerStatus }} />;
-
-const OperatorDynamicFormatter = ({ data }: { data: unknown }) => <JSONViewFormatter data={data} />;
-
-const SecretFormatter = ({ data }: { data: unknown }) => <JSONViewFormatter data={data} />;
-
-const extractPodVolumnTables = (value: Record<string, unknown> | null | undefined) => {
-  if (!value || typeof value !== 'object') {
-    return [];
-  }
-
-  return Object.entries(value).map(([key, rows]) => ({
-    key,
-    rows,
-    columns:
-      Array.isArray(rows) && rows.length > 0 && typeof rows[0] === 'object' && rows[0] !== null
-        ? Object.keys(rows[0] as Record<string, unknown>)
-        : [],
-  }));
 };
 
 const Level = ({ children }: { children: React.ReactNode }) => {
@@ -251,6 +153,7 @@ const propertyFormatter: FormatterMap = {
               key={label}
               title={label}
               value={name}
+              variant="row"
               onClick={() => {
                 return value.router.push(
                   {
@@ -279,11 +182,17 @@ const propertyFormatter: FormatterMap = {
   labels: (value) => (
     <KeyValueInRow
       Key={'Labels'}
-      Value={<LabelFormatter data={value?.data} />}
+      Value={
+        <LabelFormatter
+          data={value?.data}
+          selectedLabels={value?.activeViewFilters ?? []}
+          onClick={() => {}}
+        />
+      }
       showFold={value?.data?.length > 7}
     />
   ),
-  annotations: (value: string | any[]) => (
+  annotations: (value) => (
     <KeyValueInRow
       Key={'Annotations'}
       Value={<StatusFormatter status={value} />}
