@@ -419,7 +419,14 @@ func init() {
 	applyCmd.Flags().StringVar(&profileIDFlag, "profile-id", "", "(optional) ID (UUID) of an existing performance profile to run")
 }
 
+// selectProfilePrompt is a package-level variable so tests can exercise the
+// interactive selection branch without opening /dev/tty.
+var selectProfilePrompt = userPrompt
+
 func selectExistingProfile(name string, profiles []perfprofile.PerformanceProfile) (*perfprofile.PerformanceProfile, error) {
+	if len(profiles) == 0 {
+		return nil, ErrNoProfileFound()
+	}
 	if len(profiles) == 1 {
 		return &profiles[0], nil
 	}
@@ -433,9 +440,12 @@ func selectExistingProfile(name string, profiles []perfprofile.PerformanceProfil
 	}
 
 	data := profilesToStringArrays(profiles)
-	index, err := userPrompt("profile", "Enter index of the profile", data)
+	index, err := selectProfilePrompt("profile", "Enter index of the profile", data)
 	if err != nil {
 		return nil, err
+	}
+	if index < 0 || index >= len(profiles) {
+		return nil, ErrNoProfileFound()
 	}
 	return &profiles[index], nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,6 +29,7 @@ func setupApplyProfileIDTest(t *testing.T) *utils.TestHelper {
 	origToken := utils.TokenFlag
 	origSilent := utils.SilentFlag
 	origIsTerminal := utils.IsInteractiveTerminal
+	origSelectPrompt := selectProfilePrompt
 	utils.ResetCommandFlags(PerfCmd, t)
 	resetVariables()
 	utils.TokenFlag = filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
@@ -44,6 +46,7 @@ func setupApplyProfileIDTest(t *testing.T) *utils.TestHelper {
 		utils.TokenFlag = origToken
 		utils.SilentFlag = origSilent
 		utils.IsInteractiveTerminal = origIsTerminal
+		selectProfilePrompt = origSelectPrompt
 	})
 
 	return testContext
@@ -275,4 +278,101 @@ func TestApplyAmbiguousProfileNameFailsWithoutPrompting(t *testing.T) {
 			assert.Contains(t, err.Error(), "--profile-id")
 		})
 	}
+}
+
+func TestApplyAmbiguousProfileNameInteractiveSelectsChosenProfile(t *testing.T) {
+	testContext := setupApplyProfileIDTest(t)
+
+	const (
+		idOne = "6d5ffc6b-6f86-4af9-9071-83137283afb3"
+		idTwo = "bdabe78e-0e5a-4422-b41e-3f102bc8d56e"
+	)
+
+	duplicatePage, err := json.Marshal(map[string]any{
+		"totalCount": 2,
+		"profiles": []map[string]any{
+			{
+				"id":                idOne,
+				"name":              "nightly-load",
+				"qps":               10,
+				"concurrentRequest": 1,
+				"duration":          "15s",
+				"endpoints":         []string{"https://first.example.com"},
+				"loadGenerators":    []string{"fortio"},
+			},
+			{
+				"id":                idTwo,
+				"name":              "nightly-load",
+				"qps":               25,
+				"concurrentRequest": 2,
+				"duration":          "30s",
+				"endpoints":         []string{"https://second.example.com"},
+				"loadGenerators":    []string{"fortio"},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	utils.IsInteractiveTerminal = func() bool { return true }
+	promptCalled := false
+	selectProfilePrompt = func(key, label string, data [][]string) (int, error) {
+		promptCalled = true
+		assert.Equal(t, "profile", key)
+		assert.Len(t, data, 2)
+		return 1, nil
+	}
+
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/performance/profiles",
+		httpmock.NewStringResponder(http.StatusOK, string(duplicatePage)))
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+idOne+"/run",
+		func(*http.Request) (*http.Response, error) {
+			t.Fatal("unexpected run against unselected profile")
+			return nil, nil
+		})
+
+	var runQuery url.Values
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+idTwo+"/run",
+		func(req *http.Request) (*http.Response, error) {
+			runQuery = req.URL.Query()
+			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		})
+
+	PerfCmd.SetArgs([]string{"apply", "nightly-load"})
+	require.NoError(t, PerfCmd.Execute())
+
+	assert.True(t, promptCalled, "expected interactive prompt to be invoked")
+	require.NotNil(t, runQuery, "expected load test run against selected second profile")
+	assert.Equal(t, "https://second.example.com", runQuery.Get("url"))
+	assert.Equal(t, "25", runQuery.Get("qps"))
+	assert.Equal(t, "2", runQuery.Get("c"))
+}
+
+func TestSelectExistingProfileGuards(t *testing.T) {
+	t.Run("returns ErrNoProfileFound for empty slice", func(t *testing.T) {
+		_ = setupApplyProfileIDTest(t)
+
+		selected, err := selectExistingProfile("nightly-load", nil)
+		require.Error(t, err)
+		assert.Nil(t, selected)
+		assert.Equal(t, ErrNoProfileFoundCode, meshkiterrors.GetCode(err))
+	})
+
+	t.Run("returns ErrNoProfileFound for out-of-range prompt index", func(t *testing.T) {
+		for _, badIdx := range []int{-1, 2} {
+			_ = setupApplyProfileIDTest(t)
+			utils.IsInteractiveTerminal = func() bool { return true }
+			selectProfilePrompt = func(string, string, [][]string) (int, error) {
+				return badIdx, nil
+			}
+
+			profiles := []perfprofile.PerformanceProfile{
+				{Name: "nightly-load"},
+				{Name: "nightly-load"},
+			}
+			selected, err := selectExistingProfile("nightly-load", profiles)
+			require.Error(t, err)
+			assert.Nil(t, selected)
+			assert.Equal(t, ErrNoProfileFoundCode, meshkiterrors.GetCode(err))
+		}
+	})
 }
