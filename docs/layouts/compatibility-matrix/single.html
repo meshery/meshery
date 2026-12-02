@@ -126,14 +126,14 @@
               <td><a href="https://github.com/meshery/meshery/releases/tag/{{ index .Params "meshery-server-version" }}">{{ index .Params "meshery-server-version" }}</a></td>
               {{- $service_mesh := index .Params "service-mesh" | lower -}}
               {{- $adapter_page := site.GetPage (printf "extensions/adapters/%s" $service_mesh) -}}
-              <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
+              <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
               <td>{{ index .Params "service-mesh-version" }}</td>
             </tr>
             <tr class="hidden-details" id="{{ $comp }}-edge" style="visibility:hidden; display:none;">
               <td colspan="2" class="details">
                 <i>Platform:</i>
                 <ul style="margin: 5px 0;">
-                  <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
+                  <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" alt="Kubernetes" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
                 </ul>
               </td>
               <td colspan="4" class="details">
@@ -190,14 +190,14 @@
             <td><a href="https://github.com/meshery/meshery/releases/tag/{{ index .Params "meshery-server-version" }}">{{ index .Params "meshery-server-version" }}</a></td>
             {{- $service_mesh := index .Params "service-mesh" | lower -}}
             {{- $adapter_page := site.GetPage (printf "extensions/adapters/%s" $service_mesh) -}}
-            <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
+            <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
             <td>{{ index .Params "service-mesh-version" }}</td>
           </tr>
           <tr class="hidden-details" id="{{ $comp }}-stable" style="visibility:hidden; display:none;">
             <td colspan="2" class="details">
               <i>Platform:</i>
               <ul style="margin: 5px 0;">
-                <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
+                <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" alt="Kubernetes" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
               </ul>
             </td>
             <td colspan="4" class="details">
