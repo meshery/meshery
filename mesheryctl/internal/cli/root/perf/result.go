@@ -79,6 +79,9 @@ mesheryctl perf result saturday-profile --view
 		if pageNumber < 1 {
 			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --page '%d'", pageNumber))
 		}
+		if pageSize < 1 {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '%d'", pageSize))
+		}
 		// Check for valid output Format
 		if outputFormatFlag != "" {
 			return display.ValidateOutputFormat(outputFormatFlag)
@@ -102,6 +105,8 @@ mesheryctl perf result saturday-profile --view
 			return ErrNoProfileName()
 		}
 
+		rawProfileName := strings.Join(args, " ")
+
 		// handles spaces in args if quoted args passed
 		for i, arg := range args {
 			args[i] = strings.ReplaceAll(arg, " ", "%20")
@@ -114,6 +119,8 @@ mesheryctl perf result saturday-profile --view
 			utils.Log.Error(err)
 			return err
 		}
+
+		profiles = filterExactProfiles(profiles, rawProfileName)
 
 		if len(profiles) == 0 {
 			return ErrNoProfileFound()
@@ -344,4 +351,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 func init() {
 	resultCmd.Flags().BoolVarP(&viewSingleResult, "view", "", false, "(optional) View single performance results with more info")
 	resultCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance results with --page (default = 1)")
+	resultCmd.Flags().IntVarP(&pageSize, "pagesize", "s", 25, "(optional) Number of performance results to be displayed per page (default = 25)")
+	resultCmd.Flags().IntVar(&pageSize, "page-size", 25, "(optional) Number of performance results to be displayed per page")
+	_ = resultCmd.Flags().MarkHidden("page-size")
 }

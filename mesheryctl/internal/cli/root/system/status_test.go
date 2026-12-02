@@ -15,19 +15,65 @@
 package system
 
 import (
+	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
+// TestStatusCmdArgs validates that system status rejects unexpected positional arguments
+// with a structured utils.ErrInvalidArgument and usage guidance.
 func TestStatusCmdArgs(t *testing.T) {
-	// status does not take any arguments
-	err := statusCmd.Args(statusCmd, []string{})
-	assert.NoError(t, err)
+	expectedUsage := "Usage: mesheryctl system status [flags]\nRun 'mesheryctl system status --help' to see detailed help message"
+	expectedErr := utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", expectedUsage))
 
-	err = statusCmd.Args(statusCmd, []string{"extra-arg"})
-	if assert.Error(t, err) {
-		assert.Contains(t, err.Error(), "too many arguments specified")
-		assert.Contains(t, err.Error(), "Usage: mesheryctl system status")
+	tests := []struct {
+		name      string
+		args      []string
+		wantError error
+	}{
+		{
+			name:      "valid with no positional arguments",
+			args:      []string{},
+			wantError: nil,
+		},
+		{
+			name:      "invalid with unexpected positional argument",
+			args:      []string{"unexpected-arg"},
+			wantError: expectedErr,
+		},
+		{
+			name:      "invalid with multiple unexpected positional arguments",
+			args:      []string{"arg1", "arg2"},
+			wantError: expectedErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := statusCmd.Args(statusCmd, tt.args)
+			if tt.wantError == nil {
+				if err != nil {
+					t.Fatalf("expected no error, got: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error, got nil")
+			}
+			utils.AssertMeshkitErrorsEqual(t, tt.wantError, err)
+		})
+	}
+}
+
+// TestStatusCmdFlags verifies that the --verbose flag is registered correctly
+// on statusCmd and is unaffected by argument validation.
+func TestStatusCmdFlags(t *testing.T) {
+	flag := statusCmd.Flags().Lookup("verbose")
+	if flag == nil {
+		t.Fatal("expected 'verbose' flag to be registered on statusCmd, got nil")
+	}
+	if flag.Value.Type() != "bool" {
+		t.Errorf("expected 'verbose' flag to be boolean type, got %s", flag.Value.Type())
 	}
 }
