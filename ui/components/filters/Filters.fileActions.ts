@@ -259,32 +259,34 @@ export function createHandleUnpublishModal({
   handleError,
 }: CreateHandleUnpublishArgs) {
   return (ev: React.MouseEvent, filter: any) => {
-    if (canPublishFilter) {
-      return async () => {
-        let response = await modalRef.current?.show({
-          title: `Unpublish Catalog item?`,
-          subtitle: `Are you sure that you want to unpublish "${filter?.name}"?`,
-          primaryOption: 'Yes',
-          showInfoIcon: `Unpublishing a catolog item removes the item from the public-facing catalog (a public website accessible to anonymous visitors at meshery.io/catalog). The catalog item's visibility will change to either public (or private with a subscription). The ability to for other users to continue to access, edit, clone and collaborate on your content depends upon the assigned visibility level (public or private). Prior collaborators (users with whom you have shared your catalog item) will retain access. However, you can always republish it whenever you want.  Remember: unpublished catalog items can still be available to other users if that item is set to public visibility. For detailed information, please refer to the documentation https://docs.meshery.io/concepts/designs.`,
-        });
-        if (response === 'Yes') {
-          updateProgress({ showProgress: true });
-          unpublishFilter({ unpublishBody: JSON.stringify({ id: filter?.id }) })
-            .unwrap()
-            .then(() => {
-              updateProgress({ showProgress: false });
-              notify({
-                message: `"${filter?.name}" filter unpublished`,
-                event_type: EVENT_TYPES.SUCCESS,
-              });
-            })
-            .catch((error) => {
-              updateProgress({ showProgress: false });
-              handleError(ACTION_TYPES.UNPUBLISH_CATALOG)(error);
-            });
-        }
-      };
+    if (!canPublishFilter) {
+      return async () => {};
     }
+
+    return async () => {
+      let response = await modalRef.current?.show({
+        title: `Unpublish Catalog item?`,
+        subtitle: `Are you sure that you want to unpublish "${filter?.name}"?`,
+        primaryOption: 'Yes',
+        showInfoIcon: `Unpublishing a catolog item removes the item from the public-facing catalog (a public website accessible to anonymous visitors at meshery.io/catalog). The catalog item's visibility will change to either public (or private with a subscription). The ability to for other users to continue to access, edit, clone and collaborate on your content depends upon the assigned visibility level (public or private). Prior collaborators (users with whom you have shared your catalog item) will retain access. However, you can always republish it whenever you want.  Remember: unpublished catalog items can still be available to other users if that item is set to public visibility. For detailed information, please refer to the documentation https://docs.meshery.io/concepts/designs.`,
+      });
+      if (response === 'Yes') {
+        updateProgress({ showProgress: true });
+        unpublishFilter({ unpublishBody: JSON.stringify({ id: filter?.id }) })
+          .unwrap()
+          .then(() => {
+            updateProgress({ showProgress: false });
+            notify({
+              message: `"${filter?.name}" filter unpublished`,
+              event_type: EVENT_TYPES.SUCCESS,
+            });
+          })
+          .catch((error) => {
+            updateProgress({ showProgress: false });
+            handleError(ACTION_TYPES.UNPUBLISH_CATALOG)(error);
+          });
+      }
+    };
   };
 }
 

@@ -229,6 +229,14 @@ describe('FiltersGrid', () => {
     expect(setPublishModal).not.toHaveBeenCalled();
   });
 
+  it('guards unpublish invocation safely even if handleUnpublishModal returns undefined', async () => {
+    const user = userEvent.setup();
+    const handleUnpublishModal = vi.fn(() => undefined as any);
+    renderComponent({ canPublishFilter: false, handleUnpublishModal });
+    await user.click(screen.getByTestId('unpublish-one'));
+    expect(handleUnpublishModal).toHaveBeenCalledWith(expect.anything(), filtersData[0]);
+  });
+
   it('renders the publish RJSF modal when publishModal.open is true', () => {
     renderComponent({
       publishModal: { open: true, filter: { name: 'one' }, name: '' },

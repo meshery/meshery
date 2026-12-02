@@ -207,7 +207,7 @@ function FiltersGrid({
               setSelectedFilters={setSelectedFilter}
               canPublishFilter={canPublishFilter}
               handlePublishModal={() => handlePublishModal(filter)}
-              handleUnpublishModal={(e) => handleUnpublishModal(e, filter)()}
+              handleUnpublishModal={(e) => handleUnpublishModal(e, filter)?.()}
               handleInfoModal={() => handleInfoModal(filter)}
             />
           ))}

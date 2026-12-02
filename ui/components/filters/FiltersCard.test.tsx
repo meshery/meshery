@@ -167,9 +167,21 @@ describe('FiltersCard', () => {
     expect(screen.getByTestId('btn-Publish')).toBeInTheDocument();
   });
 
-  it('shows Unpublish button for published visibility', () => {
+  it('shows Unpublish button for published visibility when canPublishFilter is true', () => {
     render(<FiltersCard {...baseProps} visibility="published" />);
     expect(screen.getByTestId('btn-Unpublish')).toBeInTheDocument();
+  });
+
+  it('does not render Publish or Unpublish buttons when canPublishFilter is false', () => {
+    const { rerender } = render(
+      <FiltersCard {...baseProps} canPublishFilter={false} visibility="private" />,
+    );
+    expect(screen.queryByTestId('btn-Publish')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('btn-Unpublish')).not.toBeInTheDocument();
+
+    rerender(<FiltersCard {...baseProps} canPublishFilter={false} visibility="published" />);
+    expect(screen.queryByTestId('btn-Publish')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('btn-Unpublish')).not.toBeInTheDocument();
   });
 
   it('shows the Clone button only for published filters', () => {
