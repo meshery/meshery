@@ -19,7 +19,7 @@ Delete a connection.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl connection delete [flags]
+mesheryctl connection delete [connection-id] [flags]
 
 </div>
 </div>
@@ -31,7 +31,7 @@ Delete a connection
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl connection delete [connection_id]
+mesheryctl connection delete [connection-id]
 
 </div>
 </div>

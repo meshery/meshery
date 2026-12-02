@@ -11,7 +11,7 @@ Please do! Thanks for your help! 🎈 Meshery is community-built and welcomes co
 
 ## General Contribution Flow
 
-Meshery and it's various architectural components are written in different languages, including Golang, Javascript (React.js and Next.js) To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in the every repository. These `make` targets are what you will use to build, run, test, and document.
+Meshery and its various architectural components are written in different languages, including Golang, JavaScript (React.js and Next.js). To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in every repository. These `make` targets are what you will use to build, run, test, and document.
 
 To contribute to Meshery, please follow this basic fork-and-pull request [gitflow]({{< ref "project/contributing/contributing-gitflow.md" >}}).
 
