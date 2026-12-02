@@ -165,6 +165,10 @@ const parseQuantity = (quantity?: string) => {
   return exponent ? Number(quantity) : Number(number) * quantityMultipliers[suffix];
 };
 
+const detailRow = (title: string, value: React.ReactElement) => (
+  <KeyValueInRow key={title} Key={title} Value={value} />
+);
+
 const NodeResourceUsage = ({
   capacity,
   allocatable,
@@ -175,66 +179,52 @@ const NodeResourceUsage = ({
   const metrics = nodeResources.flatMap(([resource, name]) => {
     const total = parseQuantity(capacity?.[resource]);
     const available = parseQuantity(allocatable?.[resource]);
-    if (
-      !Number.isFinite(total) ||
-      !Number.isFinite(available) ||
-      total <= 0 ||
-      available < 0 ||
-      available > total
-    ) {
+    if (!Number.isFinite(total) || total <= 0 || !(available >= 0 && available <= total)) {
       return [];
     }
 
     const percentage = Number((((total - available) / total) * 100).toFixed(2));
-    return [{ resource, name, percentage }];
+    const label = `${name} unavailable to pods`;
+    return (
+      <Box key={resource} role="group" aria-label={label} sx={{ textAlign: 'center' }}>
+        <Typography variant="body1">{label}</Typography>
+        <BBChart
+          options={{
+            data: { columns: [[name, percentage]], type: 'gauge' },
+            gauge: { min: 0, max: 100, label: { format: (value) => `${value}%` } },
+            size: { height: 150, width: 200 },
+            legend: { show: false },
+          }}
+        />
+      </Box>
+    );
   });
-  if (metrics.length === 0) return null;
-
-  return (
-    <KeyValueInRow
-      Key="Resource Usage"
-      Value={
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
-          {metrics.map(({ resource, name, percentage }) => {
-            const label = `${name} unavailable to pods`;
-
-            return (
-              <Box key={resource} role="group" aria-label={label} sx={{ textAlign: 'center' }}>
-                <Typography variant="body1">{label}</Typography>
-                <BBChart
-                  options={{
-                    data: { columns: [[name, percentage]], type: 'gauge' },
-                    gauge: { min: 0, max: 100, label: { format: (value) => `${value}%` } },
-                    size: { height: 150, width: 200 },
-                    legend: { show: false },
-                  }}
-                />
-              </Box>
-            );
-          })}
-        </Box>
-      }
-    />
-  );
+  return metrics.length
+    ? detailRow(
+        'Resource Usage',
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>{metrics}</Box>,
+      )
+    : null;
 };
 
-const isResourceRowArray = (value: unknown): boolean =>
-  Array.isArray(value) && value.every(_.isPlainObject);
-
-const renderNonTableValue = (title: string, value: unknown) => (
-  <KeyValueInRow
-    Key={title}
-    Value={
-      typeof value === 'string' ? (
-        <Box component="pre" sx={{ m: 0, whiteSpace: 'pre-wrap' }}>
-          {value}
-        </Box>
-      ) : (
-        <JSONViewFormatter data={value} />
-      )
-    }
-  />
-);
+const renderResourceTable = (
+  title: string,
+  value: unknown,
+  renderRows: (rows: Record<string, unknown>[]) => React.ReactElement,
+) => {
+  if (Array.isArray(value) && value.every(_.isPlainObject)) {
+    return detailRow(title, renderRows(value));
+  }
+  const content =
+    typeof value === 'string' ? (
+      <Box component="pre" sx={{ m: 0, whiteSpace: 'pre-wrap' }}>
+        {value}
+      </Box>
+    ) : (
+      <JSONViewFormatter data={value} />
+    );
+  return detailRow(title, content);
+};
 
 const ResourceRows = ({ rows }: { rows: Record<string, unknown>[] }) => {
   const columns = _.uniq(rows.flatMap((row) => Object.keys(row))).map((name) => ({
@@ -284,7 +274,7 @@ const renderContainers = (
   <KeyValueInRow
     Key={title}
     Value={
-      <>
+      <Box onClickCapture={copyFormattedText} sx={{ px: 1 }}>
         {spec.map((containerSpec) => {
           const containerStatus = status.find(({ name }) => name === containerSpec.name);
           const volumeMountSubpaths = containerSpec.volumeMounts
@@ -298,58 +288,40 @@ const renderContainers = (
             ..._.omit(_.values(containerStatus?.state)[0], 'startedAt'),
             ..._.pick(containerStatus, ['ready', 'started', 'imageID']),
           };
-          const previousState = containerStatus?.lastState;
-
+          const details = {
+            'Container Details': specDetails,
+            'State Details': stateDetails,
+            'Previous State': containerStatus?.lastState,
+          };
           return (
-            <Box
-              key={containerSpec.name}
-              onClickCapture={copyFormattedText}
-              sx={{ px: 1, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}
-            >
-              <CollapsibleSectionFormatter title={containerSpec.name}>
-                <ContainerFormatter
-                  containerSpec={{
-                    ...containerSpec,
-                    env: containerSpec.env?.map(({ name, value, valueFrom }) => {
-                      if (!valueFrom) return { name, value };
-                      const references = Object.entries(valueFrom).map(([source, fields]) => {
-                        const details = Object.entries(fields as Record<string, unknown>)
-                          .map(([field, fieldValue]) => `${field}: ${fieldValue}`)
-                          .join(', ');
-                        return `${source}(${details})`;
-                      });
-                      return { name, value: references.join(', ') };
-                    }),
-                  }}
-                  containerStatus={
-                    containerStatus?.restartCount === 0
-                      ? { ...containerStatus, restartCount: '0' }
-                      : containerStatus
-                  }
-                />
-                {!_.isEmpty(specDetails) && (
-                  <KeyValueInRow
-                    Key="Container Details"
-                    Value={<OperatorDynamicFormatter data={specDetails} />}
-                  />
-                )}
-                {!_.isEmpty(stateDetails) && (
-                  <KeyValueInRow
-                    Key="State Details"
-                    Value={<OperatorDynamicFormatter data={stateDetails} />}
-                  />
-                )}
-                {!_.isEmpty(previousState) && (
-                  <KeyValueInRow
-                    Key="Previous State"
-                    Value={<OperatorDynamicFormatter data={previousState} />}
-                  />
-                )}
-              </CollapsibleSectionFormatter>
-            </Box>
+            <CollapsibleSectionFormatter key={containerSpec.name} title={containerSpec.name}>
+              <ContainerFormatter
+                containerSpec={{
+                  ...containerSpec,
+                  env: containerSpec.env?.map(({ name, value, valueFrom }) => {
+                    if (!valueFrom) return { name, value };
+                    const references = Object.entries(valueFrom).map(([source, fields]) => {
+                      const details = Object.entries(fields as Record<string, unknown>)
+                        .map(([field, fieldValue]) => `${field}: ${fieldValue}`)
+                        .join(', ');
+                      return `${source}(${details})`;
+                    });
+                    return { name, value: references.join(', ') };
+                  }),
+                }}
+                containerStatus={
+                  containerStatus?.restartCount === 0
+                    ? { ...containerStatus, restartCount: '0' }
+                    : containerStatus
+                }
+              />
+              {Object.entries(_.omitBy(details, _.isEmpty)).map(([label, data]) =>
+                detailRow(label, <OperatorDynamicFormatter data={data} />),
+              )}
+            </CollapsibleSectionFormatter>
           );
         })}
-      </>
+      </Box>
     }
   />
 );
@@ -449,18 +421,11 @@ const propertyFormatter: FormatterMap = {
     );
   },
   tolerations: (value) =>
-    isResourceRowArray(value) ? (
-      <KeyValueInRow
-        Key={'Tolerations'}
-        Value={
-          <ColourContainer>
-            <ResourceRows rows={value} />
-          </ColourContainer>
-        }
-      />
-    ) : (
-      renderNonTableValue('Tolerations', value)
-    ),
+    renderResourceTable('Tolerations', value, (rows) => (
+      <ColourContainer>
+        <ResourceRows rows={rows} />
+      </ColourContainer>
+    )),
   nodeSelector: (value) => (
     <KeyValueInRow Key={'Node Selector'} Value={<ListFormatter data={value} />} />
   ),
@@ -481,39 +446,33 @@ const propertyFormatter: FormatterMap = {
   },
   initContainers: (value) => renderContainers('Init Containers', value),
   containers: (value) => renderContainers('Containers', value),
-  podVolumes: (value) => {
-    if (!isResourceRowArray(value)) return renderNonTableValue('Pod Volumes', value);
-
-    const volumes = value.map(({ name, ...sources }: { name: string; [key: string]: unknown }) => ({
-      name,
-      ..._.mapValues(sources, (source, type) =>
-        _.isObject(source)
-          ? _.mapKeys(source, (_, field) => {
-              if (type === 'projected' && field === 'sources') return 'projections';
-              return field === 'name' ? 'sourceName' : field;
-            })
-          : source,
-      ),
-    }));
-    const tables = extractPodVolumnTables(volumes);
-    return (
-      <KeyValueInRow
-        Key={'Pod Volumes'}
-        Value={
-          <>
-            {tables.map((table) => {
-              return (
-                <ColourContainer style={{ paddingInline: '1rem' }} key={table.key}>
-                  <Typography variant="body1">{splitCamelCaseString(table.key)}</Typography>
-                  <ResourceRows rows={table.rows} />
-                </ColourContainer>
-              );
-            })}
-          </>
-        }
-      />
-    );
-  },
+  podVolumes: (value) =>
+    renderResourceTable('Pod Volumes', value, (rows) => {
+      const volumes = rows.map(({ name, ...sources }) => ({
+        name,
+        ..._.mapValues(sources, (source, type) =>
+          _.isObject(source)
+            ? _.mapKeys(source, (_, field) => {
+                if (type === 'projected' && field === 'sources') return 'projections';
+                return field === 'name' ? 'sourceName' : field;
+              })
+            : source,
+        ),
+      }));
+      const tables = extractPodVolumnTables(
+        volumes as Parameters<typeof extractPodVolumnTables>[0],
+      );
+      return (
+        <>
+          {tables.map((table) => (
+            <ColourContainer style={{ paddingInline: '1rem' }} key={table.key}>
+              <Typography variant="body1">{splitCamelCaseString(table.key)}</Typography>
+              <ResourceRows rows={table.rows} />
+            </ColourContainer>
+          ))}
+        </>
+      );
+    }),
   connections: (value) => {
     return <KeyValueInRow Key={'Connections'} Value={<JSONViewFormatter data={value} />} />;
   },

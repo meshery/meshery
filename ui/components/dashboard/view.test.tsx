@@ -182,25 +182,12 @@ describe('View', () => {
     ['False', 'NotReady'],
     ['Unknown', 'Unknown'],
   ])('shows Node readiness %s as %s and preserves condition values', (ready, status) => {
-    render(
-      <View
-        setView={setView}
-        resource={{
-          kind: 'Node',
-          metadata: { name: 'worker-1' },
-          status: {
-            attribute: JSON.stringify({
-              conditions: [
-                { type: 'MemoryPressure', status: 'False' },
-                { type: 'Ready', status: ready },
-              ],
-            }),
-          },
-        }}
-        k8sConfig={{}}
-      />,
-    );
-
+    const conditions = [
+      { type: 'MemoryPressure', status: 'False' },
+      { type: 'Ready', status: ready },
+    ];
+    const resource = { kind: 'Node', status: { attribute: JSON.stringify({ conditions }) } };
+    render(<View setView={setView} resource={resource} k8sConfig={{}} />);
     const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
     expect(details).toMatchObject({
       status,
