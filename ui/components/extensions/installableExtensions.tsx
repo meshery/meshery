@@ -16,7 +16,7 @@ import { EVENT_TYPES } from '../../lib/event-types';
 import { useNotification } from '@/utils/hooks';
 import { formatApiError } from '@/utils/helpers/meshkitError';
 import { isLocalProvider } from '@/utils/provider';
-import { ResponsiveImage } from './ResponsiveImage';
+import { DEFAULT_EXTENSION_ICON, ResponsiveImage } from './ResponsiveImage';
 
 type ChildrenProps = {
   children: React.ReactNode;
@@ -136,7 +136,7 @@ const resolveExtensionHref = (href?: ExtensionMetadata['href']) => {
   return '/extension' + ensureLeadingSlash(href.uri);
 };
 
-const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }) => {
+export const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }) => {
   const { notify } = useNotification();
   const { data: providerCaps } = useGetProviderCapabilitiesQuery();
   const [installProviderExtension, { isLoading: isInstalling }] =
@@ -172,8 +172,7 @@ const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }
   const isMutating = isInstalling || isRemoving || isRemovingFromProvider;
   const installReady = Boolean(extension.packagePath);
 
-  const iconSrc =
-    extension.icon || extension.metadata?.icon || '/static/img/extensions/default-extension.svg';
+  const iconSrc = extension.icon || extension.metadata?.icon || DEFAULT_EXTENSION_ICON;
   const description =
     extension.description || extension.metadata?.description || 'No description available.';
 

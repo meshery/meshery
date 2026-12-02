@@ -171,7 +171,7 @@ operator, not to **observe** one - meshkit's `mesheryOperator` reads its
 `OperatorDeploymentConfig` in `Deploy` and `Undeploy` only, never in `GetStatus`
 or `GetVersion` - so all three handlers still attach and the operator card keeps
 reporting a healthy operator's status and image tag, which is exactly the value
-[the troubleshooting guide](/guides/troubleshooting/meshery-operator-meshsync)
+[the troubleshooting guide]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}})
 tells users to read. The failure is recorded on `operatorChartError`
 (`GetOperatorChartError`) as well as `setOperatorError`, and every install path
 refuses on it rather than handing Helm a version the repository does not
@@ -419,11 +419,13 @@ rules govern it:
   (`server/models/broker_supervisor.go`). Once the connection has been down for
   `brokerStaleAfter` it re-reads the endpoint and token, and when either changed
   it rebuilds the handler in place under `meshsyncMutex` with the inputs the
-  original was built from, and stops the old one only once the replacement is
-  attached; a rebuild that attaches nothing keeps the old handler and its
-  supervisor, which retries on the next tick. A merely-down Broker (same
-  endpoint and token), a token not provisioned yet, an endpoint that cannot be
-  resolved (even alongside a new token), and a live connection are left alone.
+  original was built from, and stops the old one only once the replacement
+  reports `IsConnected()` after re-acquiring `meshsyncMutex`; a rebuild that
+  attaches nothing or whose replacement is disconnected at that recheck rolls
+  back to the old handler and its supervisor, which retries on the next tick.
+  A merely-down Broker (same endpoint and token), a token not provisioned yet,
+  an endpoint that cannot be resolved (even alongside a new token), and a live
+  connection are left alone.
   A changed endpoint counts only if it answers a TCP dial (`brokerReachable`):
   `GetPublicEndpoint` returns the first published candidate that answers and
   falls back to the internal one when none does, so a down Broker reached
@@ -605,8 +607,9 @@ Unit coverage that exists today:
   rebuild (merely down, live connection, token not provisioned, no endpoint),
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
-  old handler and retrying, and a handler that fails to start closing its
-  broker connection.
+  old handler and retrying, the live `IsConnected()` check deciding whether to
+  accept or roll back a replacement after re-acquiring `meshsyncMutex`, and a
+  handler that fails to start closing its broker connection.
 - `server/models/operator_chart_version_test.go` - `operator.version` selecting
   the operator Helm chart version, the layering it resolves through, and the
   cases where a chart-version reconcile must not touch the cluster.
@@ -682,7 +685,7 @@ Unit coverage that exists today:
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure
 `testGroup` label - the same mechanism the Connection Lifecycle report uses (see
-[Contributing to Meshery's CLI tests]({{< relref "cli/tests.md" >}})). It covers
+[Contributing to Meshery's CLI tests]({{< ref "project/contributing/cli/tests/index.md" >}})). It covers
 every wire path in the tables above plus the precedence chain, the inherit
 round-trip, validation rejection, and the mode gating.
 
