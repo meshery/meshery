@@ -52,7 +52,7 @@ Meshery Catalog supports a collaborative environment, where DevOps engineers can
 6. **GitHub Workflow Integration**: Once approved, a GitHub workflow is triggered to publish the design to the Meshery.io Catalog.
 
 <a href="./images/Catalog-Publishing-Workflow.svg" class="lightbox-image">
-<img src="./images/Catalog-Publishing-Workflow.svg" alt="Sequence from author submission and workspace admin review to GitHub workflow publishing" width="70%" /></a>
+<img src="./images/Catalog-Publishing-Workflow.svg" alt="Sequence from author submission and workspace admin review to GitHub workflow publishing to the Meshery.io Catalog" width="70%" /></a>
 <figure>
   <figcaption>Figure: Approval workflow for reviewing design publishing requests in catalog</figcaption>
 </figure>
