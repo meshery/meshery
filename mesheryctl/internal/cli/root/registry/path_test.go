@@ -72,9 +72,11 @@ func TestDefaultModelsLocation(t *testing.T) {
 }
 
 func TestResolveOutputLocation(t *testing.T) {
-	volumeRoot := string(filepath.Separator)
-	cwd := filepath.Join(volumeRoot, "work", "run")
-	absolute := filepath.Join(volumeRoot, "work", "wanted")
+	// Both roots come from t.TempDir so the absolute case stays absolute on
+	// Windows, where a bare "\work" has no volume name.
+	tmp := t.TempDir()
+	cwd := filepath.Join(tmp, "work", "run")
+	absolute := filepath.Join(tmp, "work", "wanted")
 
 	tests := []struct {
 		name     string
@@ -87,14 +89,19 @@ func TestResolveOutputLocation(t *testing.T) {
 			want:     absolute,
 		},
 		{
+			name:     "absolute location is cleaned",
+			location: absolute + string(filepath.Separator),
+			want:     absolute,
+		},
+		{
 			name:     "relative location resolves against the working directory",
 			location: "models",
-			want:     filepath.Join(cwd, "models"),
+			want:     filepath.Join(tmp, "work", "run", "models"),
 		},
 		{
 			name:     "relative parent location resolves against the working directory",
 			location: filepath.Join("..", "models"),
-			want:     filepath.Join(cwd, "..", "models"),
+			want:     filepath.Join(tmp, "work", "models"),
 		},
 	}
 
