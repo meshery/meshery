@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const canSpy = vi.fn((_key?: unknown) => true);
+import { withMeshkitErrorTransform } from '@meshery/schemas/api';
 import { Keys } from '@meshery/schemas/permissions';
+import type { BaseQueryApi, FetchBaseQueryError } from '@reduxjs/toolkit/query';
 import InfoModal from './InfoModal';
 
 const createRtkMutationResult = (outcome: { data?: unknown; error?: unknown } = { data: {} }) => {
@@ -31,7 +33,8 @@ const mockGetMeshModels = vi.fn();
 
 let mockState: any = { ui: { user: { id: 'u1', roleNames: ['admin'] } } };
 
-vi.mock('react-redux', () => ({
+vi.mock('react-redux', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-redux')>()),
   useSelector: (fn: any) => fn(mockState),
 }));
 
@@ -149,8 +152,13 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
         <>
           <input
             aria-label="Catalog description"
-            value={data?.pattern_info ?? ''}
-            onChange={(event) => setData({ ...data, pattern_info: event.target.value })}
+            value={data?.patternInfo ?? ''}
+            onChange={(event) => setData({ ...data, patternInfo: event.target.value })}
+          />
+          <input
+            aria-label="Catalog caveats"
+            value={data?.patternCaveats ?? ''}
+            onChange={(event) => setData({ ...data, patternCaveats: event.target.value })}
           />
           <select
             multiple
@@ -267,8 +275,8 @@ const baseSelectedResource = {
   userId: 'u1',
   visibility: 'public',
   catalogData: {
-    pattern_caveats: 'foo',
-    pattern_info: 'bar',
+    patternCaveats: 'foo',
+    patternInfo: 'bar',
     type: 'pattern',
     compatibility: ['kubernetes'],
   },
@@ -696,9 +704,14 @@ describe('InfoModal', () => {
     },
   );
 
-  it.each(['Save', 'Publish to Catalog'])(
-    'uses the first registry model for a duplicate Technology label on %s',
-    async (action) => {
+  it.each([
+    { action: 'Save', editTechnology: false },
+    { action: 'Publish to Catalog', editTechnology: false },
+    { action: 'Save', editTechnology: true },
+    { action: 'Publish to Catalog', editTechnology: true },
+  ])(
+    'submits Technology on $action after registry load (selection edited: $editTechnology)',
+    async ({ action, editTechnology }) => {
       const models = [
         { name: 'kubernetes', displayName: 'Kubernetes' },
         { name: 'crossplane', displayName: 'Crossplane' },
@@ -729,6 +742,29 @@ describe('InfoModal', () => {
       fireEvent.change(screen.getByRole('textbox', { name: 'Catalog description' }), {
         target: { value: 'Edited before the registry responded' },
       });
+      const retry = action === 'Save' && !editTechnology;
+      if (retry) {
+        const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        updatePatternMock.mockReturnValueOnce(createRtkMutationResult({ error: 'Save failed' }));
+        fireEvent.click(screen.getByTestId('visibility-menu'));
+        try {
+          await act(async () => {
+            fireEvent.click(screen.getByTestId('save-btn'));
+          });
+          expect(JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody)).toMatchObject({
+            catalogData: {
+              patternInfo: 'Edited before the registry responded',
+              compatibility: ['crossplane-types', 'unlisted-model'],
+            },
+          });
+          expect(notify).toHaveBeenCalledWith({
+            message: 'Error while saving My Design data: Save failed',
+            event_type: 'error',
+          });
+        } finally {
+          consoleErrorSpy.mockRestore();
+        }
+      }
       await act(async () => {
         resolveRegistry({ models });
       });
@@ -737,47 +773,101 @@ describe('InfoModal', () => {
         'Crossplane',
         'Kubernetes',
       ]);
-      expect(screen.getByRole('listbox', { name: 'Technology' })).toHaveValue(['Crossplane']);
+      const technology = screen.getByRole('listbox', { name: 'Technology' });
+      expect(technology).toHaveValue(['Crossplane']);
+      if (editTechnology) {
+        await userEvent.selectOptions(technology, 'Kubernetes');
+      }
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: action, exact: true }));
       });
 
       const requestBody =
         action === 'Save'
-          ? updatePatternMock.mock.calls[0]?.[0].updateBody
+          ? updatePatternMock.mock.calls[retry ? 1 : 0]?.[0].updateBody
           : publishMock.mock.calls[0]?.[0].publishBody;
       expect(JSON.parse(requestBody!)).toMatchObject({
         catalogData: {
-          pattern_info: 'Edited before the registry responded',
-          compatibility: ['crossplane'],
+          patternInfo: 'Edited before the registry responded',
+          compatibility: editTechnology
+            ? ['kubernetes', 'crossplane']
+            : ['crossplane-types', 'unlisted-model'],
         },
       });
     },
   );
 
   it.each([
+    { label: 'Catalog description', field: 'patternInfo' },
+    { label: 'Catalog caveats', field: 'patternCaveats' },
+  ])('enables Save and retains a $label-only edit on failure', async ({ label, field }) => {
+    const handleInfoModalClose = vi.fn();
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    updatePatternMock.mockReturnValueOnce(
+      createRtkMutationResult({ error: { status: 'FETCH_ERROR', error: 'Failed to fetch' } }),
+    );
+
+    try {
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={handleInfoModalClose}
+          resourceOwnerID="u1"
+          selectedResource={baseSelectedResource}
+          patternFetcher={vi.fn()}
+        />,
+      );
+
+      const save = screen.getByTestId('save-btn');
+      await waitFor(() => expect(save).toBeDisabled());
+      const input = screen.getByRole('textbox', { name: label });
+      fireEvent.change(input, { target: { value: 'Revised catalog text' } });
+      await waitFor(() => expect(save).toBeEnabled());
+      await act(async () => {
+        fireEvent.click(save);
+      });
+
+      expect(JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody)).toMatchObject({
+        catalogData: { ...baseSelectedResource.catalogData, [field]: 'Revised catalog text' },
+        visibility: baseSelectedResource.visibility,
+      });
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Error while saving My Design data: Failed to fetch',
+        event_type: 'error',
+      });
+      expect(handleInfoModalClose).not.toHaveBeenCalled();
+      expect(input).toHaveValue('Revised catalog text');
+
+      await act(async () => {
+        fireEvent.click(save);
+      });
+      expect(updatePatternMock.mock.calls[1]?.[0]).toEqual(updatePatternMock.mock.calls[0]?.[0]);
+      expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it.each([
     {
-      failure: 'a structured MeshKit error',
+      failure: 'an invalid design version',
       error: {
         status: 400,
         data: {
-          error: 'Unable to save design',
-          code: 'meshery-server-1234',
-          suggestedRemediation: ['Check the design metadata.'],
-        },
-        meshkit: {
-          message: 'Unable to save design',
-          code: 'meshery-server-1234',
-          suggestedRemediation: ['Check the design metadata.'],
+          error: 'Invalid design version',
+          code: 'meshery-server-1496',
+          suggestedRemediation: [
+            "Set the design file's version to a semver string such as 0.0.1 and save again",
+          ],
         },
       },
       detail:
-        '**Unable to save design**\n\n*Try:*\n- Check the design metadata.\n\n`meshery-server-1234`',
+        "**Invalid design version**\n\n*Try:*\n- Set the design file's version to a semver string such as 0.0.1 and save again\n\n`meshery-server-1496`",
     },
     {
       failure: 'a plain JSON API error',
       error: { status: 400, data: { error: 'Invalid design metadata' } },
-      detail: 'Invalid design metadata',
+      detail: '**Invalid design metadata**',
     },
     {
       failure: 'a network error',
@@ -794,65 +884,70 @@ describe('InfoModal', () => {
       },
       detail: 'Invalid server response (HTTP 502)',
     },
-  ])('reports $failure and retains pending edits for retry', async ({ error, detail }) => {
-    const handleInfoModalClose = vi.fn();
-    const patternFetcher = vi.fn();
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    updatePatternMock.mockReturnValueOnce(createRtkMutationResult({ error }));
+  ] satisfies { failure: string; error: FetchBaseQueryError; detail: string }[])(
+    'reports $failure and retains pending edits for retry',
+    async ({ error, detail }) => {
+      const handleInfoModalClose = vi.fn();
+      const patternFetcher = vi.fn();
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const transform = withMeshkitErrorTransform(() => ({ error }));
+      const result = await transform(undefined, {} as BaseQueryApi, undefined);
+      updatePatternMock.mockReturnValueOnce(createRtkMutationResult(result));
 
-    try {
-      render(
-        <InfoModal
-          infoModalOpen={true}
-          handleInfoModalClose={handleInfoModalClose}
-          resourceOwnerID="u1"
-          selectedResource={baseSelectedResource}
-          patternFetcher={patternFetcher}
-        />,
-      );
+      try {
+        render(
+          <InfoModal
+            infoModalOpen={true}
+            handleInfoModalClose={handleInfoModalClose}
+            resourceOwnerID="u1"
+            selectedResource={baseSelectedResource}
+            patternFetcher={patternFetcher}
+          />,
+        );
 
-      const description = await screen.findByRole('textbox', { name: 'Catalog description' });
-      vi.useFakeTimers();
-      fireEvent.click(screen.getByTestId('visibility-menu'));
-      fireEvent.change(description, { target: { value: 'Edited catalog description' } });
-      const save = screen.getByTestId('save-btn');
-      await act(async () => {
-        fireEvent.click(save);
-      });
-
-      expect(notify).toHaveBeenCalledExactlyOnceWith({
-        message: `Error while saving My Design data: ${detail}`,
-        event_type: 'error',
-      });
-      if (error.status === 'PARSING_ERROR') {
-        expect(consoleErrorSpy).toHaveBeenCalledWith('Error while saving pattern data', detail);
-        expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('<html>');
-      }
-      expect(patternFetcher).not.toHaveBeenCalled();
-      expect(handleInfoModalClose).not.toHaveBeenCalled();
-      expect(description).toHaveValue('Edited catalog description');
-      expect(screen.getByTestId('visibility-menu')).toHaveAttribute('data-value', 'private');
-      expect(save).toBeEnabled();
-
-      await act(async () => {
-        fireEvent.click(save);
-      });
-
-      expect(updatePatternMock).toHaveBeenCalledTimes(2);
-      for (const [{ updateBody }] of updatePatternMock.mock.calls) {
-        expect(JSON.parse(updateBody)).toMatchObject({
-          catalogData: {
-            ...baseSelectedResource.catalogData,
-            pattern_info: 'Edited catalog description',
-          },
-          visibility: 'private',
+        const description = await screen.findByRole('textbox', { name: 'Catalog description' });
+        vi.useFakeTimers();
+        fireEvent.click(screen.getByTestId('visibility-menu'));
+        fireEvent.change(description, { target: { value: 'Edited catalog description' } });
+        const save = screen.getByTestId('save-btn');
+        await act(async () => {
+          fireEvent.click(save);
         });
+
+        expect(notify).toHaveBeenCalledExactlyOnceWith({
+          message: `Error while saving My Design data: ${detail}`,
+          event_type: 'error',
+        });
+        if (error.status === 'PARSING_ERROR') {
+          expect(consoleErrorSpy).toHaveBeenCalledWith('Error while saving pattern data', detail);
+          expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('<html>');
+        }
+        expect(patternFetcher).not.toHaveBeenCalled();
+        expect(handleInfoModalClose).not.toHaveBeenCalled();
+        expect(description).toHaveValue('Edited catalog description');
+        expect(screen.getByTestId('visibility-menu')).toHaveAttribute('data-value', 'private');
+        expect(save).toBeEnabled();
+
+        await act(async () => {
+          fireEvent.click(save);
+        });
+
+        expect(updatePatternMock).toHaveBeenCalledTimes(2);
+        for (const [{ updateBody }] of updatePatternMock.mock.calls) {
+          expect(JSON.parse(updateBody)).toMatchObject({
+            catalogData: {
+              ...baseSelectedResource.catalogData,
+              patternInfo: 'Edited catalog description',
+            },
+            visibility: 'private',
+          });
+        }
+        expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+        expect(patternFetcher).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+        consoleErrorSpy.mockRestore();
       }
-      expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
-      expect(patternFetcher).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-      consoleErrorSpy.mockRestore();
-    }
-  });
+    },
+  );
 });

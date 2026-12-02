@@ -283,16 +283,15 @@ func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBu
 	var event *events.Event
 	errorParsingToMeshkitError := json.Unmarshal(body, &meshkitErr)
 
-	description := ""
-	if len(meshkitErr.ShortDescription) > 0 {
-		description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
-	} else {
-		description = "Failed to save design"
-	}
-
 	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
-		_, _ = rw.Write(body)
+		description := "Failed to save design"
+		if len(meshkitErr.ShortDescription) > 0 {
+			description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
+			writeMeshkitError(rw, &meshkitErr, http.StatusBadRequest)
+		} else {
+			rw.WriteHeader(http.StatusBadRequest)
+			_, _ = rw.Write(body)
+		}
 		if h.log != nil {
 			h.log.Error(&meshkitErr)
 		}

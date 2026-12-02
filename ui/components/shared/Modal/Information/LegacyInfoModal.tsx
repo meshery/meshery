@@ -94,9 +94,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   );
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const isOwner = currentUserID === resourceOwnerID;
-  const [meshModels, setMeshModels] = useState<{ name: string; displayName: string }[] | null>(
-    null,
-  );
+  const [meshModels, setMeshModels] = useState<{ name: string; displayName: string }[]>([]);
   const catalogData = selectedResource?.catalogData;
   const savedCompatibility = catalogData?.compatibility;
 
@@ -114,14 +112,14 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   const technologyModels = useMemo(
     () =>
       _.uniqBy(
-        meshModels?.filter((model) => model.displayName),
+        meshModels.filter((model) => model.displayName),
         (model) => _.toLower(model.displayName),
       ),
     [meshModels],
   );
   const hasTechnologyChoices = technologyModels.length > 0;
   const initialCompatibility = useMemo(() => {
-    if (!meshModels || !hasTechnologyChoices) return savedCompatibility ?? [];
+    if (!hasTechnologyChoices) return savedCompatibility ?? [];
 
     const savedNames = new Set((savedCompatibility ?? []).map(_.toLower));
     const savedLabels = new Set(
@@ -172,8 +170,11 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   const [publishCatalog] = usePublishPatternMutation();
 
+  const isCompatibilityChanged = (labels: string[] = []) =>
+    hasTechnologyChoices && _.xor(labels, initialCompatibility).length > 0;
+
   const getCompatibilityNames = (labels: string[] = []) => {
-    if (!hasTechnologyChoices) return savedCompatibility ?? [];
+    if (!isCompatibilityChanged(labels)) return savedCompatibility ?? [];
 
     const selectedLabels = new Set(labels.map(_.toLower));
     return technologyModels
@@ -269,19 +270,13 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
         console.error('Error while saving pattern data', isParsingError ? message : error);
       });
   };
-  function isEqualIgnoringCase(obj1, obj2) {
-    // Check each property one by one
-    const isEqualPatternCaveats = obj1.pattern_caveats === obj2.pattern_caveats;
-    const isEqualPatternInfo = obj1.pattern_info === obj2.pattern_info;
-    const isEqualType = obj1.type?.toLowerCase() === obj2.type?.toLowerCase();
-
-    const isEqualCompatibility = _.isEqual(initialCompatibility, obj2.compatibility ?? []);
-
-    // Return true only if all properties are equal
-    return isEqualPatternCaveats && isEqualPatternInfo && isEqualType && isEqualCompatibility;
-  }
   const handleFormChange = (data) => {
-    setIsCatalogDataEqual(isEqualIgnoringCase(catalogData ?? {}, data));
+    setIsCatalogDataEqual(
+      (catalogData?.patternCaveats ?? '') === (data.patternCaveats ?? '') &&
+        (catalogData?.patternInfo ?? '') === (data.patternInfo ?? '') &&
+        _.toLower(catalogData?.type) === _.toLower(data.type) &&
+        !isCompatibilityChanged(data.compatibility),
+    );
   };
 
   const initialCatalogData = useMemo(
