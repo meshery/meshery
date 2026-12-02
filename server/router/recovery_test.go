@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	stderrors "errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -379,6 +381,87 @@ func TestRecovery_HijackWithoutSupportReturnsAnError(t *testing.T) {
 	})
 
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/nohijack", nil))
+}
+
+type flushErrRecorder struct {
+	*httptest.ResponseRecorder
+	flushErr error
+}
+
+func (f *flushErrRecorder) FlushError() error {
+	return f.flushErr
+}
+
+type nonFlushingWriter struct {
+	header http.Header
+	status int
+}
+
+func (w *nonFlushingWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *nonFlushingWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (w *nonFlushingWriter) WriteHeader(code int)        { w.status = code }
+
+func TestRecovery_FlushErrorPassesThrough(t *testing.T) {
+	log, _ := capturingLogger(t)
+	sentinelErr := fmt.Errorf("write tcp: broken pipe")
+
+	t.Run("propagates FlushError from underlying writer", func(t *testing.T) {
+		r := newTestRouter(log)
+		var gotErr error
+		r.HandleFunc("/stream", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			gotErr = http.NewResponseController(w).Flush()
+		})
+
+		rec := &flushErrRecorder{
+			ResponseRecorder: httptest.NewRecorder(),
+			flushErr:         sentinelErr,
+		}
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+
+		if !stderrors.Is(gotErr, sentinelErr) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotErr, sentinelErr)
+		}
+	})
+
+	t.Run("falls back to Flusher when FlushError is absent", func(t *testing.T) {
+		r := newTestRouter(log)
+		var gotErr error
+		r.HandleFunc("/stream", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			gotErr = http.NewResponseController(w).Flush()
+		})
+
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+
+		if gotErr != nil {
+			t.Fatalf("ResponseController.Flush() error = %v, want nil", gotErr)
+		}
+		if !rec.Flushed {
+			t.Fatal("expected underlying ResponseRecorder.Flush to be called")
+		}
+	})
+
+	t.Run("returns ErrNotSupported when underlying writer cannot flush", func(t *testing.T) {
+		r := newTestRouter(log)
+		var gotErr error
+		r.HandleFunc("/noflush", func(w http.ResponseWriter, _ *http.Request) {
+			gotErr = http.NewResponseController(w).Flush()
+		})
+
+		r.ServeHTTP(&nonFlushingWriter{}, httptest.NewRequest(http.MethodGet, "/noflush", nil))
+
+		if !stderrors.Is(gotErr, http.ErrNotSupported) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotErr, http.ErrNotSupported)
+		}
+	})
 }
 
 func TestWithLogger_SetsTheLogger(t *testing.T) {
