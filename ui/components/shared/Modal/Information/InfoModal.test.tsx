@@ -21,7 +21,8 @@ const createRtkMutationResult = (outcome: { data?: unknown; error?: unknown } = 
 const notify = vi.fn();
 const enqueueSnackbar = vi.fn();
 const closeSnackbar = vi.fn();
-const updatePatternMock = vi.fn(() => createRtkMutationResult({ data: {} }));
+const updatePatternMock =
+  vi.fn<(request: { updateBody: string }) => ReturnType<typeof createRtkMutationResult>>();
 const publishMock = vi.fn().mockReturnValue({
   unwrap: () =>
     Promise.resolve({
@@ -126,7 +127,7 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', () =>
   default: ({ formData, onChange }: any) => (
     <div data-testid="rjsf">
       <button
-        onClick={() => onChange?.({ ...(formData || {}), type: 'Pattern' })}
+        onClick={() => onChange?.({ ...formData, pattern_info: 'Edited catalog description' })}
         aria-label="form-change"
       >
         change
@@ -576,75 +577,91 @@ describe('InfoModal', () => {
     expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
   });
 
-  it('notifies error, skips patternFetcher, keeps modal open, and re-enables Save on HTTP 500 RTK Query error', async () => {
+  it.each([
+    {
+      failure: 'a structured MeshKit error',
+      error: {
+        status: 400,
+        data: {
+          error: 'Unable to save design',
+          code: 'meshery-server-1234',
+          suggestedRemediation: ['Check the design metadata.'],
+        },
+        meshkit: {
+          message: 'Unable to save design',
+          code: 'meshery-server-1234',
+          suggestedRemediation: ['Check the design metadata.'],
+        },
+      },
+      detail:
+        '**Unable to save design**\n\n*Try:*\n- Check the design metadata.\n\n`meshery-server-1234`',
+    },
+    {
+      failure: 'a plain JSON API error',
+      error: { status: 400, data: { error: 'Invalid design metadata' } },
+      detail: 'Invalid design metadata',
+    },
+    {
+      failure: 'a network error',
+      error: { status: 'FETCH_ERROR', error: 'TypeError: Failed to fetch' },
+      detail: 'TypeError: Failed to fetch',
+    },
+    {
+      failure: 'a non-JSON gateway response',
+      error: {
+        status: 'PARSING_ERROR',
+        originalStatus: 502,
+        data: '<html>Bad Gateway</html>',
+        error: 'SyntaxError: Unexpected token < in JSON',
+      },
+      detail: 'SyntaxError: Unexpected token < in JSON',
+    },
+  ])('reports $failure and retains edits for retry', async ({ error, detail }) => {
     const user = userEvent.setup();
     const handleInfoModalClose = vi.fn();
     const patternFetcher = vi.fn();
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    updatePatternMock.mockImplementation(() =>
-      createRtkMutationResult({
-        error: { status: 500, data: { message: 'Internal server error' } },
-      }),
-    );
+    updatePatternMock.mockReturnValueOnce(createRtkMutationResult({ error }));
 
-    render(
-      <InfoModal
-        infoModalOpen={true}
-        handleInfoModalClose={handleInfoModalClose}
-        resourceOwnerID="u1"
-        selectedResource={baseSelectedResource}
-        patternFetcher={patternFetcher}
-      />,
-    );
+    try {
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={handleInfoModalClose}
+          resourceOwnerID="u1"
+          selectedResource={baseSelectedResource}
+          patternFetcher={patternFetcher}
+        />,
+      );
 
-    await user.click(screen.getByTestId('save-btn'));
+      await user.click(screen.getByRole('button', { name: 'form-change' }));
+      await user.click(screen.getByTestId('visibility-menu'));
+      await user.click(screen.getByTestId('save-btn'));
 
-    await waitFor(() => {
-      expect(notify).toHaveBeenCalledWith({
-        message: 'Error while saving My Design data: Internal server error',
-        event_type: 'error',
+      await waitFor(() => {
+        expect(notify).toHaveBeenCalledExactlyOnceWith({
+          message: `Error while saving My Design data: ${detail}`,
+          event_type: 'error',
+        });
       });
-    });
-    expect(patternFetcher).not.toHaveBeenCalled();
-    expect(handleInfoModalClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId('save-btn')).toBeEnabled();
-    consoleErrorSpy.mockRestore();
-  });
+      expect(patternFetcher).not.toHaveBeenCalled();
+      expect(handleInfoModalClose).not.toHaveBeenCalled();
+      expect(screen.getByTestId('visibility-menu')).toHaveAttribute('data-value', 'private');
+      expect(screen.getByTestId('save-btn')).toBeEnabled();
 
-  it('formats RTK Query FETCH_ERROR cleanly without undefined', async () => {
-    const user = userEvent.setup();
-    const handleInfoModalClose = vi.fn();
-    const patternFetcher = vi.fn();
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    updatePatternMock.mockImplementation(() =>
-      createRtkMutationResult({
-        error: { status: 'FETCH_ERROR', error: 'TypeError: Failed to fetch' },
-      }),
-    );
+      await user.click(screen.getByTestId('save-btn'));
 
-    render(
-      <InfoModal
-        infoModalOpen={true}
-        handleInfoModalClose={handleInfoModalClose}
-        resourceOwnerID="u1"
-        selectedResource={baseSelectedResource}
-        patternFetcher={patternFetcher}
-      />,
-    );
-
-    await user.click(screen.getByTestId('save-btn'));
-
-    await waitFor(() => {
-      expect(notify).toHaveBeenCalledWith({
-        message: 'Error while saving My Design data: TypeError: Failed to fetch',
-        event_type: 'error',
-      });
-    });
-    const notifiedMessage = notify.mock.calls[0][0].message;
-    expect(notifiedMessage).not.toContain('undefined');
-    expect(patternFetcher).not.toHaveBeenCalled();
-    expect(handleInfoModalClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId('save-btn')).toBeEnabled();
-    consoleErrorSpy.mockRestore();
+      expect(updatePatternMock).toHaveBeenCalledTimes(2);
+      for (const [{ updateBody }] of updatePatternMock.mock.calls) {
+        expect(JSON.parse(updateBody)).toMatchObject({
+          catalogData: { pattern_info: 'Edited catalog description' },
+          visibility: 'private',
+        });
+      }
+      await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
+      expect(patternFetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

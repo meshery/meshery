@@ -123,7 +123,7 @@ const extractFallbackMessage = (error: unknown): string | undefined => {
   // RTK FetchBaseQueryError shape: { status, data }
   const data = readProperty(error, 'data');
   const dataMessage = nonEmptyString(data);
-  if (dataMessage) return dataMessage;
+  if (readProperty(error, 'status') !== 'PARSING_ERROR' && dataMessage) return dataMessage;
   if (data && typeof data === 'object') {
     const nestedMessage =
       nonEmptyString(readProperty(data, 'error')) ?? nonEmptyString(readProperty(data, 'message'));
