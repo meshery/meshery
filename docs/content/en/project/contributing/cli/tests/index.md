@@ -120,7 +120,7 @@ The tests will be available in [`mesheryctl/tests/e2e`](https://github.com/meshe
 
 ### Test Case Naming Convention
 
-Bats will run the tests sequentially so we use a prefix code alphanumeric to be able to order tests as required when necessary. The prefix code is used to order the tests in a way that makes sense for the command under test. The prefix code is used to group the tests by command and subcommand. The prefix code is also used to order the tests within the command and subcommand. For example, you need to import a [Meshery Model]({{< ref "concepts/logical/models/index.md" >}}) before being able to view the details of that model.
+Bats will run the tests sequentially, so we use an alphanumeric prefix code to order tests as required when necessary. The prefix code is used to order the tests in a way that makes sense for the command under test. The prefix code is used to group the tests by command and subcommand. The prefix code is also used to order the tests within the command and subcommand. For example, you need to import a [Meshery Model]({{< ref "concepts/logical/models/index.md" >}}) before being able to view the details of that model.
 
 **Test Folder**
 - **prefix**: 3 digits alphanumeric code
