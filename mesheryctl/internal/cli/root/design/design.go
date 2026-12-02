@@ -181,7 +181,7 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 
 const connectedClustersPath = "api/integrations/connections?kind=kubernetes&status=connected&pagesize=all"
 
-func confirmClusterRemoval(target string, content []byte) (bool, error) {
+func confirmClusterRemoval(target string, content []byte) ([]string, error) {
 	var design struct {
 		Name string `yaml:"name"`
 	}
@@ -196,32 +196,43 @@ func confirmClusterRemoval(target string, content []byte) (bool, error) {
 	return ConfirmClusterRemoval(fmt.Sprintf("Design '%s' will be undeployed", design.Name))
 }
 
-// ConfirmClusterRemoval checks all connected Kubernetes clusters and prompts before removal.
-func ConfirmClusterRemoval(action string) (bool, error) {
-	var names []string
+// ConfirmClusterRemoval lists the connected Kubernetes clusters, prompts before
+// removal, and returns the IDs of exactly the clusters it listed so the caller
+// can target those and not a cluster connected while the prompt waited.
+func ConfirmClusterRemoval(action string) ([]string, error) {
+	var names, ids []string
 	requestPath := connectedClustersPath
 	for page := 0; ; page++ {
 		result, err := api.Fetch[connection.ConnectionPage](requestPath)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, conn := range result.Connections {
 			names = append(names, conn.Name)
+			// KubernetesMiddleware matches `contexts` against the context ID the
+			// server builds from connection metadata, not the connection UUID.
+			id, _ := conn.Metadata["id"].(string)
+			if id == "" {
+				// Older connections may lack metadata; the local provider's
+				// context ID is the undashed form of the connection UUID.
+				id = strings.ReplaceAll(conn.ID.String(), "-", "")
+			}
+			ids = append(ids, id)
 		}
 		if len(names) >= result.TotalCount {
 			break
 		}
 		if len(result.Connections) == 0 {
-			return false, ErrDesignInvalidApiResponse("Connected Kubernetes cluster listing ended before reaching its total count")
+			return nil, ErrDesignInvalidApiResponse("Connected Kubernetes cluster listing ended before reaching its total count")
 		}
 		// The server accepts pagesize=all but caps each page at 100.
 		requestPath = fmt.Sprintf("%s&page=%d", connectedClustersPath, page+1)
 	}
-	if len(names) == 0 {
-		return false, ErrNoConnectedClusters()
+	if len(ids) == 0 {
+		return nil, ErrNoConnectedClusters()
 	}
 	if utils.SilentFlag {
-		return true, nil
+		return ids, nil
 	}
 
 	confirmed, err := utils.AskForConfirmation(fmt.Sprintf(
@@ -229,9 +240,12 @@ func ConfirmClusterRemoval(action string) (bool, error) {
 		action, len(names), strings.Join(names, ", "),
 	))
 	if err != nil {
-		return false, ErrConfirmClusterRemoval(err)
+		return nil, ErrConfirmClusterRemoval(err)
 	}
-	return confirmed, nil
+	if !confirmed {
+		return nil, nil
+	}
+	return ids, nil
 }
 
 func isGithubURL(fileURL string) bool {

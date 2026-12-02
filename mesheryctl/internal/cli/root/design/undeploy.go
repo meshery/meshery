@@ -97,8 +97,6 @@ mesheryctl design undeploy -f [filepath] --yes
 			return nil
 		}
 
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.AllK8sContextsQuery
-
 		if !utils.IsValidUrl(file) {
 			content, err := os.ReadFile(file)
 			if err != nil {
@@ -109,14 +107,15 @@ mesheryctl design undeploy -f [filepath] --yes
 			return utils.ErrInvalidArgument(fmt.Errorf("URLs are not currently supported"))
 		}
 
-		confirmed, err := confirmClusterRemoval(file, []byte(designFile))
+		contextIDs, err := confirmClusterRemoval(file, []byte(designFile))
 		if err != nil {
 			return err
 		}
-		if !confirmed {
+		if len(contextIDs) == 0 {
 			utils.Log.Info("Undeploy cancelled")
 			return nil
 		}
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.ContextsQuery(contextIDs)
 
 		importURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/import"
 		fileName := filepath.Base(file)

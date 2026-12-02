@@ -121,8 +121,6 @@ mesheryctl design delete -f [file | GitHub URL] --yes
 			utils.Log.Info("Design ", args[0], " deleted")
 			return nil
 		}
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.AllK8sContextsQuery
-
 		var patternFileByt []byte
 		// If file path not a valid URL, treat it like a local file path
 		if !utils.IsValidUrl(targetFile) {
@@ -140,14 +138,15 @@ mesheryctl design delete -f [file | GitHub URL] --yes
 			}
 		}
 
-		confirmed, err := confirmClusterRemoval(targetFile, patternFileByt)
+		contextIDs, err := confirmClusterRemoval(targetFile, patternFileByt)
 		if err != nil {
 			return err
 		}
-		if !confirmed {
+		if len(contextIDs) == 0 {
 			utils.Log.Info("Delete cancelled")
 			return nil
 		}
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.ContextsQuery(contextIDs)
 
 		// The server decodes this endpoint's body as a JSON
 		// MesheryPatternFileDeployPayload, so send the design the same way

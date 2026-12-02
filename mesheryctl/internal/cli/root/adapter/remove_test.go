@@ -49,7 +49,7 @@ func TestRemoveMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation?contexts=all",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -70,7 +70,7 @@ func TestRemoveMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation?contexts=all",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -91,7 +91,7 @@ func TestRemoveMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation?contexts=all",
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -152,7 +152,11 @@ func TestRemoveMesh(t *testing.T) {
 
 const (
 	removeClustersPath      = "api/integrations/connections?kind=kubernetes&status=connected&pagesize=all"
-	connectedRemoveClusters = `{"totalCount":2,"connections":[{"name":"east"},{"name":"west"}]}`
+	connectedRemoveClusters = `{"totalCount":2,"connections":[` +
+		`{"id":"3f2504e0-4f89-41d3-9a0c-0305e82c3301","name":"east","metadata":{"id":"adapter-east-ctx"}},` +
+		`{"id":"9e107d9d-372b-4b55-9c1c-2d3f7a1b2c4d","name":"west","metadata":{"id":"adapter-west-ctx"}}]}`
+	// removeContextsQuery is the explicit set matching connectedRemoveClusters.
+	removeContextsQuery = "contexts=adapter-east-ctx&contexts=adapter-west-ctx"
 )
 
 func TestRemoveMeshConfirmation(t *testing.T) {
@@ -175,7 +179,7 @@ func TestRemoveMeshConfirmation(t *testing.T) {
 			})
 			utils.TokenFlag = utils.GetToken(t)
 			clusterURL := ctx.BaseURL + "/" + removeClustersPath
-			operationURL := ctx.BaseURL + "/api/system/adapter/operation?contexts=all"
+			operationURL := ctx.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery
 			httpmock.RegisterResponder("GET", ctx.BaseURL+"/api/system/sync", httpmock.NewStringResponder(200,
 				utils.NewGoldenFile(t, "sync.golden", "fixtures").Load()))
 			httpmock.RegisterResponder("GET", clusterURL, httpmock.NewStringResponder(200, tc.clusters))

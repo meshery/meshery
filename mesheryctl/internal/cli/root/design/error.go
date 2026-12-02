@@ -40,8 +40,8 @@ const (
 	ErrDesignInvalidApiResponseCode   = "mesheryctl-1199"
 	ErrEvaluateDesignCode             = "mesheryctl-1247"
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
-	ErrConfirmClusterRemovalCode      = "mesheryctl-1268"
-	ErrNoConnectedClustersCode        = "mesheryctl-1269"
+	ErrConfirmClusterRemovalCode      = "mesheryctl-1278"
+	ErrNoConnectedClustersCode        = "mesheryctl-1279"
 )
 
 const (

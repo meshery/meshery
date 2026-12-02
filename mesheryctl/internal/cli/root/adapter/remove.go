@@ -53,11 +53,11 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			confirmed, err := design.ConfirmClusterRemoval(fmt.Sprintf("Adapter '%s' will be removed", strings.ToLower(meshName)))
+			contextIDs, err := design.ConfirmClusterRemoval(fmt.Sprintf("Adapter '%s' will be removed", strings.ToLower(meshName)))
 			if err != nil {
 				return err
 			}
-			if !confirmed {
+			if len(contextIDs) == 0 {
 				utils.Log.Info("Remove cancelled")
 				return nil
 			}
@@ -69,7 +69,7 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			}
 
 			s.Start()
-			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null")
+			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null", contextIDs)
 			if err != nil {
 				s.Stop()
 				return ErrSendOperation(err)

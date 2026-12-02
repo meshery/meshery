@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -48,7 +49,7 @@ func TestUndeployCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          "/api/pattern/deploy?contexts=all",
+					URL:          "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "undeploy.response.golden",
 					ResponseCode: 200,
 				},
@@ -69,7 +70,7 @@ func TestUndeployCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          "/api/pattern/deploy?contexts=all",
+					URL:          "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "undeploy.response.golden",
 					ResponseCode: 200,
 				},
@@ -247,13 +248,29 @@ func runRemovalPromptTestWithClusterPages(t *testing.T, args []string, input str
 	utils.TokenFlag = utils.GetToken(t)
 
 	clusterURLs := make([]string, 0, len(clusterPages))
+	var listedIDs []string
 	for i, page := range clusterPages {
 		pageURL := ctx.BaseURL + "/" + connectedClustersPath
 		if i > 0 {
 			pageURL = fmt.Sprintf("%s&page=%d", pageURL, i)
 		}
 		clusterURLs = append(clusterURLs, pageURL)
-		responder := httpmock.NewStringResponder(http.StatusOK, utils.NewGoldenFile(t, page, "fixtures").Load())
+		content := utils.NewGoldenFile(t, page, "fixtures").Load()
+		var listing struct {
+			Connections []struct {
+				ID       string         `json:"id"`
+				Metadata map[string]any `json:"metadata"`
+			} `json:"connections"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(content), &listing))
+		for _, conn := range listing.Connections {
+			id, _ := conn.Metadata["id"].(string)
+			if id == "" {
+				id = strings.ReplaceAll(conn.ID, "-", "")
+			}
+			listedIDs = append(listedIDs, id)
+		}
+		responder := httpmock.NewStringResponder(http.StatusOK, content)
 		httpmock.RegisterResponder("GET", pageURL, func(req *http.Request) (*http.Response, error) {
 			if onClusterLookup != nil {
 				onClusterLookup()
@@ -262,7 +279,7 @@ func runRemovalPromptTestWithClusterPages(t *testing.T, args []string, input str
 		})
 	}
 	patternURL := ctx.BaseURL + "/api/pattern"
-	deleteURL := ctx.BaseURL + "/api/pattern/deploy?contexts=all"
+	deleteURL := ctx.BaseURL + "/api/pattern/deploy?" + utils.ContextsQuery(listedIDs)
 	importURL := patternURL + "/import"
 	importResponse := utils.NewGoldenFile(t, "undeploy.import.response.golden", "fixtures").Load()
 	httpmock.RegisterResponder("POST", importURL, func(req *http.Request) (*http.Response, error) {

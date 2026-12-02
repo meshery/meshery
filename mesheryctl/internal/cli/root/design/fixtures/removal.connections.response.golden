@@ -1,1 +1,1 @@
-{"page":0,"pageSize":100,"totalCount":2,"connections":[{"name":"east","kind":"kubernetes","status":"connected"},{"name":"west","kind":"kubernetes","status":"connected"}]}
+{"page":0,"pageSize":100,"totalCount":2,"connections":[{"id":"3f2504e0-4f89-41d3-9a0c-0305e82c3301","name":"east","kind":"kubernetes","status":"connected","metadata":{"id":"east-context-id"}},{"id":"9e107d9d-372b-4b55-9c1c-2d3f7a1b2c4d","name":"west","kind":"kubernetes","status":"connected","metadata":{"id":"west-context-id"}}]}

@@ -132,6 +132,16 @@ const (
 	EndpointProtocol = "http"
 )
 
+// ContextsQuery encodes an explicit set of Kubernetes context IDs for a
+// request query. Meshery Server reads them as repeated `contexts` parameters.
+func ContextsQuery(ids []string) string {
+	query := url.Values{}
+	for _, id := range ids {
+		query.Add("contexts", id)
+	}
+	return query.Encode()
+}
+
 type cmdType string
 
 const (

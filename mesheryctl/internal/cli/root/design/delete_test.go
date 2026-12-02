@@ -17,6 +17,10 @@ import (
 
 const nonExistentID = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
 
+// removalContextsQuery is the explicit cluster set the removal flow must send
+// for the two clusters in removal.connections.response.golden.
+const removalContextsQuery = "contexts=east-context-id&contexts=west-context-id"
+
 func TestDeleteCmd(t *testing.T) {
 	// create a test helper
 	testContext := utils.NewTestHelper(t)
@@ -39,7 +43,7 @@ func TestDeleteCmd(t *testing.T) {
 				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -54,7 +58,7 @@ func TestDeleteCmd(t *testing.T) {
 				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -69,7 +73,7 @@ func TestDeleteCmd(t *testing.T) {
 				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -197,7 +201,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -220,7 +224,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -241,7 +245,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -262,7 +266,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -273,6 +277,20 @@ func TestDeleteCmd(t *testing.T) {
 
 	// Run tests
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, currDir, "design", resetVariables)
+}
+
+func TestRemovalNeverSendsAllContexts(t *testing.T) {
+	for _, command := range []string{"undeploy", "delete"} {
+		t.Run(command, func(t *testing.T) {
+			_, _, _, _, deletes, err := runRemovalPromptTest(t,
+				[]string{command, "--yes", "-f", filepath.Join("fixtures", "sampleDesign.golden")}, "")
+			require.NoError(t, err)
+			assert.Equal(t, 1, deletes)
+			for url := range httpmock.GetCallCountInfo() {
+				assert.NotContains(t, url, "contexts=all")
+			}
+		})
+	}
 }
 
 func TestDeleteFileConfirmation(t *testing.T) {
@@ -340,7 +358,7 @@ func TestDeleteWithGenericURL(t *testing.T) {
 				getCalled = true
 				return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
 			})
-			httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+utils.AllK8sContextsQuery,
+			httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+removalContextsQuery,
 				func(req *http.Request) (*http.Response, error) {
 					deleteCalled = true
 					if req.Body != nil {
