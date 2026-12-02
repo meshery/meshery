@@ -55,6 +55,7 @@ mesheryctl model import --file [path-to-model]
 mesheryctl model import --file [path-to-csv-directory]
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelImportFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
