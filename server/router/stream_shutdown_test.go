@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sort"
 	"sync"
@@ -44,9 +45,10 @@ var loadTestRoutes = []string{
 type streamingHandlers struct {
 	*handlers.Handler
 
-	mu      sync.Mutex
-	open    map[string]bool
-	release chan struct{}
+	mu            sync.Mutex
+	open          map[string]bool
+	release       chan struct{}
+	onEventStream func(http.ResponseWriter, *http.Request)
 }
 
 func newStreamingHandlers() *streamingHandlers {
@@ -78,6 +80,10 @@ func (s *streamingHandlers) ProvidersStreamHandler(w http.ResponseWriter, r *htt
 }
 
 func (s *streamingHandlers) EventStreamHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
+	if s.onEventStream != nil {
+		s.onEventStream(w, r)
+		return
+	}
 	s.serveStream(w, r, nil)
 }
 
@@ -272,4 +278,121 @@ func openStream(t *testing.T, addr, path string) {
 		t.Fatalf("GET %s returned %d, want %d", path, resp.StatusCode, http.StatusOK)
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+}
+
+type routerFlushErrWriter struct {
+	header           http.Header
+	flushErr         error
+	flushErrCalls    int
+	writeHeaderCalls int
+	lastStatus       int
+	writeDeadlineSet bool
+}
+
+func (w *routerFlushErrWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *routerFlushErrWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+func (w *routerFlushErrWriter) WriteHeader(code int) {
+	w.writeHeaderCalls++
+	w.lastStatus = code
+}
+
+func (w *routerFlushErrWriter) Flush() {}
+
+func (w *routerFlushErrWriter) FlushError() error {
+	w.flushErrCalls++
+	return w.flushErr
+}
+
+func (w *routerFlushErrWriter) SetWriteDeadline(time.Time) error {
+	w.writeDeadlineSet = true
+	return nil
+}
+
+func TestNewRouter_FlushErrorPassesThrough(t *testing.T) {
+	sentinelErr := fmt.Errorf("write tcp: broken pipe")
+
+	t.Run("propagates FlushError and SetWriteDeadline through otelmux and recovery", func(t *testing.T) {
+		h := newStreamingHandlers()
+		var gotFlushErr, gotDeadlineErr error
+		var gotFlusher bool
+		h.onEventStream = func(w http.ResponseWriter, _ *http.Request) {
+			_, gotFlusher = w.(http.Flusher)
+			rc := http.NewResponseController(w)
+			gotDeadlineErr = rc.SetWriteDeadline(time.Now().Add(time.Second))
+			w.WriteHeader(http.StatusOK)
+			gotFlushErr = rc.Flush()
+		}
+
+		r := NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler())
+		w := &routerFlushErrWriter{flushErr: sentinelErr}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil)
+		r.S.ServeHTTP(w, req)
+
+		if !gotFlusher {
+			t.Fatal("expected wrapped writer to implement http.Flusher")
+		}
+		if gotDeadlineErr != nil {
+			t.Fatalf("SetWriteDeadline() error = %v, want nil", gotDeadlineErr)
+		}
+		if !w.writeDeadlineSet {
+			t.Fatal("expected SetWriteDeadline to reach underlying writer")
+		}
+		if !errors.Is(gotFlushErr, sentinelErr) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotFlushErr, sentinelErr)
+		}
+		if w.flushErrCalls != 1 {
+			t.Fatalf("FlushError calls = %d, want 1", w.flushErrCalls)
+		}
+		if w.writeHeaderCalls != 1 || w.lastStatus != http.StatusOK {
+			t.Fatalf("WriteHeader calls = %d (status %d), want 1 (200)", w.writeHeaderCalls, w.lastStatus)
+		}
+	})
+
+	t.Run("commits implicit 200 status before FlushError when WriteHeader was not called", func(t *testing.T) {
+		h := newStreamingHandlers()
+		var gotFlushErr error
+		h.onEventStream = func(w http.ResponseWriter, _ *http.Request) {
+			gotFlushErr = http.NewResponseController(w).Flush()
+		}
+
+		r := NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler())
+		w := &routerFlushErrWriter{flushErr: sentinelErr}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil)
+		r.S.ServeHTTP(w, req)
+
+		if !errors.Is(gotFlushErr, sentinelErr) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotFlushErr, sentinelErr)
+		}
+		if w.writeHeaderCalls != 1 || w.lastStatus != http.StatusOK {
+			t.Fatalf("WriteHeader calls = %d (status %d), want 1 (200)", w.writeHeaderCalls, w.lastStatus)
+		}
+	})
+
+	t.Run("falls back to Flusher when underlying writer has no FlushError", func(t *testing.T) {
+		h := newStreamingHandlers()
+		var gotFlushErr error
+		h.onEventStream = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			gotFlushErr = http.NewResponseController(w).Flush()
+		}
+
+		r := NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler())
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil)
+		r.S.ServeHTTP(rec, req)
+
+		if gotFlushErr != nil {
+			t.Fatalf("ResponseController.Flush() error = %v, want nil", gotFlushErr)
+		}
+		if !rec.Flushed {
+			t.Fatal("expected underlying ResponseRecorder.Flush to be called")
+		}
+	})
 }

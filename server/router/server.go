@@ -72,6 +72,15 @@ func registerRegistryRoute(gMux *mux.Router, subpath string, handler http.Handle
 	gMux.Handle("/api/meshmodels"+subpath, handler).Methods(methods...) // Deprecated: /api/meshmodels alias
 }
 
+func otelmuxMiddleware(service string) mux.MiddlewareFunc {
+	otelMW := otelmux.Middleware(service)
+	return func(next http.Handler) http.Handler {
+		return otelMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(preserveFlushError(w), r)
+		}))
+	}
+}
+
 // NewRouter returns a new ServeMux with app routes.
 func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Handler, gp http.Handler, opts ...Option) *Router {
 	var options routerOptions
@@ -80,7 +89,7 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	}
 
 	gMux := mux.NewRouter()
-	gMux.Use(otelmux.Middleware("meshery-server"))
+	gMux.Use(otelmuxMiddleware("meshery-server"))
 	// Registered after otelmux so a contained panic is traced as the 500 it
 	// was answered with.
 	gMux.Use(recoveryMiddleware(options.log))
