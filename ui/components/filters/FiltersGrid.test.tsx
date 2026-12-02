@@ -238,6 +238,7 @@ describe('FiltersGrid', () => {
     expect(setPublishModal).not.toHaveBeenCalled();
   });
 
+  // Exercises the real createHandleUnpublishModal factory so returning undefined fails with TypeError.
   it('invokes handleUnpublishModal safely as a callable no-op when canPublishFilter is false', async () => {
     const user = userEvent.setup();
     const showMock = vi.fn().mockResolvedValue('Yes');
