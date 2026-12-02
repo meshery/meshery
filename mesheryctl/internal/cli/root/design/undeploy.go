@@ -119,11 +119,7 @@ mesheryctl design undeploy -f [filepath] --yes
 
 		importURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/import"
 		fileName := filepath.Base(file)
-		patternName := name
-		if patternName == "" {
-			patternName = fileName
-		}
-		imported, err := importDesignFile(importURL, patternName, fileName, []byte(designFile))
+		imported, err := importDesignFile(importURL, fileName, fileName, []byte(designFile))
 		if err != nil {
 			return err
 		}

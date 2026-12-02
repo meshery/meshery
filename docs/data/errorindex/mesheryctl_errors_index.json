@@ -4382,6 +4382,25 @@
       "suggestedRemediation": [
         "Connect a Kubernetes cluster using mesheryctl connection create --type <aks|eks|gke|minikube> or the Meshery UI and retry"
       ]
+    },
+    {
+      "code": "mesheryctl-1280",
+      "moniker": "ErrClusterContextIDCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1280",
+      "severity": "alert",
+      "shortDescription": "Connected Kubernetes cluster `north` has no context ID",
+      "longDescription": "The connection for cluster `north` carries no Kubernetes context ID in its metadata, so removal cannot target it",
+      "probableCause": [
+        "The connection was registered without the context ID Meshery Server targets",
+        "The cluster was connected by an older Meshery version"
+      ],
+      "suggestedRemediation": [
+        "Reconnect cluster `north` using 'mesheryctl connection create' or the Meshery UI so its connection metadata carries the context ID"
+      ]
     }
   ],
   "schemaVersion": 2

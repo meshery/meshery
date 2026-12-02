@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -220,16 +219,45 @@ func TestUndeployConfirmation(t *testing.T) {
 }
 
 func TestUndeployConfirmationListsEveryConnectedClusterPage(t *testing.T) {
-	output, prompt, gets, posts, deletes, err := runRemovalPromptTestWithClusterPages(t,
-		[]string{"undeploy", "-f", filepath.Join("fixtures", "sampleDesign.golden")}, "n\n", nil,
-		"removal.connections.page0.response.golden", "removal.connections.page1.response.golden")
+	t.Run("decline", func(t *testing.T) {
+		output, prompt, gets, posts, deletes, err := runRemovalPromptTestWithClusterPages(t,
+			[]string{"undeploy", "-f", filepath.Join("fixtures", "sampleDesign.golden")}, "n\n", nil,
+			"removal.connections.page0.response.golden", "removal.connections.page1.response.golden")
 
-	require.NoError(t, err)
-	assert.Equal(t, 2, gets)
-	assert.Zero(t, posts)
-	assert.Zero(t, deletes)
-	assert.Contains(t, prompt, "Design 'SampleApp' will be undeployed from 3 connected Kubernetes cluster(s): east, west, north.")
-	assert.Contains(t, output, "Undeploy cancelled")
+		require.NoError(t, err)
+		assert.Equal(t, 2, gets)
+		assert.Zero(t, posts)
+		assert.Zero(t, deletes)
+		assert.Contains(t, prompt, "Design 'SampleApp' will be undeployed from 3 connected Kubernetes cluster(s): east, west, north.")
+		assert.Contains(t, output, "Undeploy cancelled")
+	})
+	t.Run("accept targets the cluster on the second page", func(t *testing.T) {
+		_, prompt, gets, posts, deletes, err := runRemovalPromptTestWithClusterPages(t,
+			[]string{"undeploy", "-f", filepath.Join("fixtures", "sampleDesign.golden")}, "y\n", nil,
+			"removal.connections.page0.response.golden", "removal.connections.page1.response.golden")
+
+		require.NoError(t, err)
+		assert.Equal(t, 2, gets)
+		assert.Equal(t, 1, posts)
+		assert.Equal(t, 1, deletes)
+		assert.Contains(t, prompt, "east, west, north.")
+	})
+}
+
+func TestFileRemovalRequiresEveryClusterContextID(t *testing.T) {
+	for _, command := range []string{"undeploy", "delete"} {
+		t.Run(command, func(t *testing.T) {
+			_, prompt, gets, posts, deletes, err := runRemovalPromptTestWithClusterPages(t,
+				[]string{command, "-f", filepath.Join("fixtures", "sampleDesign.golden"), "--yes"}, "", nil,
+				"removal.connections.missing-context-id.response.golden")
+
+			utils.AssertMeshkitErrorsEqual(t, err, ErrClusterContextIDNotFound("north"))
+			assert.Equal(t, 1, gets)
+			assert.Zero(t, posts)
+			assert.Zero(t, deletes)
+			assert.Empty(t, prompt)
+		})
+	}
 }
 
 func runRemovalPromptTest(t *testing.T, args []string, input string) (output, prompt string, gets, posts, deletes int, err error) {
@@ -265,10 +293,9 @@ func runRemovalPromptTestWithClusterPages(t *testing.T, args []string, input str
 		require.NoError(t, json.Unmarshal([]byte(content), &listing))
 		for _, conn := range listing.Connections {
 			id, _ := conn.Metadata["id"].(string)
-			if id == "" {
-				id = strings.ReplaceAll(conn.ID, "-", "")
+			if id != "" {
+				listedIDs = append(listedIDs, id)
 			}
-			listedIDs = append(listedIDs, id)
 		}
 		responder := httpmock.NewStringResponder(http.StatusOK, content)
 		httpmock.RegisterResponder("GET", pageURL, func(req *http.Request) (*http.Response, error) {

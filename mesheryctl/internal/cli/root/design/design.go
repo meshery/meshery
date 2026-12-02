@@ -181,6 +181,19 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 
 const connectedClustersPath = "api/integrations/connections?kind=kubernetes&status=connected&pagesize=all"
 
+// contextIDKeys are the connection metadata keys Meshery Server reads a
+// Kubernetes context ID from for a kubernetes connection.
+var contextIDKeys = []string{"id", "contextId", "context_id", "k8sContextId", "k8s_context_id"}
+
+func contextIDFromConnection(conn *connection.Connection) string {
+	for _, key := range contextIDKeys {
+		if id, ok := conn.Metadata[key].(string); ok && id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 func confirmClusterRemoval(target string, content []byte) ([]string, error) {
 	var design struct {
 		Name string `yaml:"name"`
@@ -208,15 +221,13 @@ func ConfirmClusterRemoval(action string) ([]string, error) {
 			return nil, err
 		}
 		for _, conn := range result.Connections {
-			names = append(names, conn.Name)
-			// KubernetesMiddleware matches `contexts` against the context ID the
-			// server builds from connection metadata, not the connection UUID.
-			id, _ := conn.Metadata["id"].(string)
+			// Meshery Server matches each `contexts` value against K8sContext.ID,
+			// which it records in the connection metadata.
+			id := contextIDFromConnection(conn)
 			if id == "" {
-				// Older connections may lack metadata; the local provider's
-				// context ID is the undashed form of the connection UUID.
-				id = strings.ReplaceAll(conn.ID.String(), "-", "")
+				return nil, ErrClusterContextIDNotFound(conn.Name)
 			}
+			names = append(names, conn.Name)
 			ids = append(ids, id)
 		}
 		if len(names) >= result.TotalCount {
