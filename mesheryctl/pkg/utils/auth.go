@@ -363,7 +363,19 @@ func validateTokenObject(tokenObj map[string]string) error {
 		return ErrUnauthenticated()
 	}
 	ctx, ok := mctlCfg.Contexts[mctlCfg.CurrentContext]
-	if !ok || !IsLocalProvider(ctx.GetProvider()) {
+	if !ok {
+		return ErrUnauthenticated()
+	}
+	// Contexts created by `mesheryctl system start` carry no provider, and
+	// `system login` does not persist one, so an unset context provider defers
+	// to the explicit Local provider in the token object. Any provider that is
+	// set must still be Local.
+	//
+	// A blank token file is handled separately in emptyLocalTokenObject
+	// and still requires an explicitly Local context provider, so logout
+	// (which empties the token file) stays logged out when no Local
+	// intent is recorded anywhere.
+	if provider := ctx.GetProvider(); provider != "" && !IsLocalProvider(provider) {
 		return ErrUnauthenticated()
 	}
 	return nil
