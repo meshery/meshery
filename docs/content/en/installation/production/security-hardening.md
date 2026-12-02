@@ -216,8 +216,10 @@ certificate and key to the Secret named in `secretName`.
 The `issuerRef` below points at `meshery-ca-issuer`, the self-signed CA from
 the development and test example. In production, set both the `name` and
 `kind` in `issuerRef` to match the ACME or enterprise issuer you created in
-step 2 instead. If that issuer is a namespaced `Issuer`, the `Certificate`
-must be in the same namespace as the issuer.
+step 2 instead. Create the `Certificate` in the namespace of the ingress
+that will use it, because the ingress reads the Secret from its own
+namespace: use a `ClusterIssuer`, or a namespaced `Issuer` in that same
+namespace.
 
 ```yaml
 apiVersion: cert-manager.io/v1
