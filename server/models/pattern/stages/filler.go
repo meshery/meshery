@@ -121,13 +121,16 @@ func fillDependsOn(designName string, component *component.ComponentDefinition, 
 
 // fillVersion resolves references declared in a component's model or component version.
 func fillVersion(component *component.ComponentDefinition, flattenedPattern map[string]interface{}) error {
-	if versionKey, ok := matchPattern(component.Model.Model.Version); ok {
-		val, found := flattenedPattern[versionKey]
-		if !found || mutils.IsInterfaceNil(val) {
-			return fmt.Errorf("failed to resolve reference \"%s\": %s", "version", versionKey)
-		}
+	// Model is nil when the design omits it and the registry could not supply it.
+	if component.Model != nil {
+		if versionKey, ok := matchPattern(component.Model.Model.Version); ok {
+			val, found := flattenedPattern[versionKey]
+			if !found || mutils.IsInterfaceNil(val) {
+				return fmt.Errorf("failed to resolve reference \"%s\": %s", "version", versionKey)
+			}
 
-		component.Model.Model.Version = formatScalar(val)
+			component.Model.Model.Version = formatScalar(val)
+		}
 	}
 
 	if compVerKey, ok := matchPattern(component.Component.Version); ok {
