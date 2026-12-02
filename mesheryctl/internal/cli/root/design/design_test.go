@@ -17,4 +17,7 @@ func resetVariables() {
 	utils.SilentFlag = false
 	designFile = ""
 	file = ""
+	designViewFlagsProvided = designViewFlags{
+		OutputFormat: "yaml",
+	}
 }

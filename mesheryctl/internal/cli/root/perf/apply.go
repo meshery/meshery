@@ -271,19 +271,16 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			return ErrorArgumentOverflow()
 		}
 
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
-		// join all args to form profile name
-		profileName = strings.Join(args, "%20")
+		profileName = strings.Join(args, " ")
+		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
 		utils.Log.Debug("Fetching performance profile")
-		profiles, _, err := fetchPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), profileName, pageSize, pageNumber-1)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
 		if err != nil {
 			return err
 		}
+		profiles = filterExactProfiles(profiles, profileName)
 		index := 0
 		if len(profiles) == 0 {
 			// if the provided performance profile does not exist, prompt the user to create a new one

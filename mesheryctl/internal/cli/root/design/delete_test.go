@@ -1,11 +1,15 @@
 package design
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -202,6 +206,69 @@ func TestDeleteCmd(t *testing.T) {
 			IsOutputGolden: false,
 			ExpectedError:  utils.ErrAmbiguousID("a12", []string{"a12b3c4d-5e6f-4890-abcd-ef1234567890", "a12f9e8d-7c6b-4a59-8d4c-3b2a19087654"}),
 		},
+		{
+			Name:             "given generic remote URL with -f flag when design delete then design is deleted",
+			Args:             []string{"delete", "--yes", "-f", "https://example.com/designs/sample.yaml"},
+			ExpectedResponse: "delete.output.golden",
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
+				{
+					Method:       "GET",
+					URL:          "https://example.com/designs/sample.yaml",
+					Response:     "sampleDesign.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					Response:     "delete.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: false,
+		},
+		{
+			Name:             "given generic remote URL as positional argument when design delete then design is deleted",
+			Args:             []string{"delete", "--yes", "https://example.com/designs/sample.yaml"},
+			ExpectedResponse: "delete.output.golden",
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
+				{
+					Method:       "GET",
+					URL:          "https://example.com/designs/sample.yaml",
+					Response:     "sampleDesign.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					Response:     "delete.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: false,
+		},
+		{
+			Name:             "given github URL with -f flag when design delete then design is deleted",
+			Args:             []string{"delete", "--yes", "-f", "https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden"},
+			ExpectedResponse: "delete.output.golden",
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
+				{
+					Method:       "GET",
+					URL:          "https://raw.githubusercontent.com/meshery/meshery/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden",
+					Response:     "sampleDesign.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					Response:     "delete.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: false,
+		},
 	}
 
 	// Run tests
@@ -225,4 +292,73 @@ func TestDeleteFileConfirmation(t *testing.T) {
 		assert.Equal(t, 1, deletes)
 		assert.Empty(t, prompt)
 	})
+}
+
+// TestDeleteWithGenericURL verifies that mesheryctl design delete -f <generic-url>
+// downloads the design via fetchDesignFile and sends the undeploy payload to Meshery server.
+func TestDeleteWithGenericURL(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	const genericURL = "https://example.com/designs/sample.yaml"
+	const expectedContent = "name: sampleDesign\nservices:\n  app:\n    type: Application\n"
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "delete with -f flag",
+			args: []string{"delete", "--yes", "-f", genericURL},
+		},
+		{
+			name: "delete with positional URL",
+			args: []string{"delete", "--yes", genericURL},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer resetVariables()
+			defer utils.ResetCommandFlags(DesignCmd, t)
+
+			// ResetCommandFlags restores the --token flag to its default after
+			// each run, so point it at the fixture token for every subtest.
+			utils.TokenFlag = utils.GetToken(t)
+
+			var getCalled, deleteCalled bool
+			var undeployPayload struct {
+				PatternFile string `json:"patternFile"`
+			}
+
+			httpmock.Reset()
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/"+connectedClustersPath,
+				httpmock.NewStringResponder(http.StatusOK, utils.NewGoldenFile(t, "removal.connections.response.golden", "fixtures").Load()),
+			)
+			httpmock.RegisterResponder("GET", genericURL, func(req *http.Request) (*http.Response, error) {
+				getCalled = true
+				return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
+			})
+			httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+utils.AllK8sContextsQuery,
+				func(req *http.Request) (*http.Response, error) {
+					deleteCalled = true
+					if req.Body != nil {
+						defer func() { _ = req.Body.Close() }()
+						bodyBytes, err := io.ReadAll(req.Body)
+						assert.NoError(t, err)
+						assert.NoError(t, json.Unmarshal(bodyBytes, &undeployPayload))
+					}
+					return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+				},
+			)
+
+			DesignCmd.SetArgs(tt.args)
+			err := DesignCmd.Execute()
+			assert.NoError(t, err)
+			assert.True(t, getCalled, "expected GET request to download generic URL via fetchDesignFile")
+			assert.True(t, deleteCalled, "expected DELETE request to /api/pattern/deploy")
+			assert.Equal(t, expectedContent, undeployPayload.PatternFile)
+		})
+	}
 }
