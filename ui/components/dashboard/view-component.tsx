@@ -321,7 +321,11 @@ const renderContainers = (
                       return { name, value: references.join(', ') };
                     }),
                   }}
-                  containerStatus={containerStatus}
+                  containerStatus={
+                    containerStatus?.restartCount === 0
+                      ? { ...containerStatus, restartCount: '0' }
+                      : containerStatus
+                  }
                 />
                 {!_.isEmpty(specDetails) && (
                   <KeyValueInRow

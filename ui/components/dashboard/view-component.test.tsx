@@ -357,6 +357,7 @@ describe('ResourceDetailFormatData', () => {
                 {
                   name: 'agent',
                   state: { waiting: { reason: 'ImagePullBackOff', message: 'Image pull failed' } },
+                  restartCount: 0,
                   containerID: 'containerd://agent',
                 },
                 {
@@ -384,6 +385,7 @@ describe('ResourceDetailFormatData', () => {
       await user.click(screen.getByText('pending'));
       expect(screen.getByText('Unknown')).toBeInTheDocument();
       expect(screen.queryByText('containerd://agent')).not.toBeInTheDocument();
+      expect(screen.queryByText('Total Restarts')).not.toBeInTheDocument();
       expect(screen.queryByText('Ready:')).not.toBeInTheDocument();
       expect(screen.queryByText('Started:')).not.toBeInTheDocument();
 
@@ -428,12 +430,14 @@ describe('ResourceDetailFormatData', () => {
       expect(screen.getByText('containerd://agent')).toBeInTheDocument();
       expect(screen.getByText('ImagePullBackOff')).toBeInTheDocument();
       expect(screen.getByText('Image pull failed')).toBeInTheDocument();
+      expect(screen.getAllByText('Total Restarts')).toHaveLength(2);
+      expect(screen.getByText('0')).toBeVisible();
 
       await user.click(screen.getByText('finished'));
       expect(screen.getByText('Terminated')).toBeInTheDocument();
       expect(screen.getByText('Completed')).toBeInTheDocument();
       expect(screen.getByText('Job finished')).toBeInTheDocument();
-      expect(screen.getByText('0')).toBeInTheDocument();
+      expect(screen.getAllByText('0')).toHaveLength(2);
     },
   );
 
