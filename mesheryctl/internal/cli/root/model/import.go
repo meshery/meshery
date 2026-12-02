@@ -58,10 +58,24 @@ mesheryctl model import --file [path-to-csv-directory]
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelImportFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
-		if modelImportFlags.File == "" && len(args) == 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
-		} else if len(args) > 1 {
+		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
+		fileFlagSet := cmd.Flags().Changed("file")
+		if (fileFlagSet || modelImportFlags.File != "") && len(args) > 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errImportUsageMsg))
+		}
+		if fileFlagSet && modelImportFlags.File == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("file path cannot be empty\n\n%s", errImportUsageMsg))
+		}
+		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errImportUsageMsg))
+		}
+		if len(args) == 1 {
+			args[0] = strings.TrimSpace(args[0])
+			if args[0] == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
+			}
+		} else if modelImportFlags.File == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
 		}
 		return nil
 	},
