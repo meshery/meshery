@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -124,16 +124,24 @@ vi.mock('@/assets/icons', () => ({
 }));
 
 vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: ({ formData, onChange }: any) => (
-    <div data-testid="rjsf">
-      <button
-        onClick={() => onChange?.({ ...formData, pattern_info: 'Edited catalog description' })}
-        aria-label="form-change"
-      >
-        change
-      </button>
-    </div>
-  ),
+  default: function MockCatalogForm({ formData, formRef, onChange }: any) {
+    const [data, setData] = React.useState(formData);
+    React.useImperativeHandle(formRef, () => ({ state: { formData: data } }), [data]);
+
+    React.useEffect(() => {
+      if (data === formData) return;
+      const timer = setTimeout(() => onChange(data), 400);
+      return () => clearTimeout(timer);
+    }, [data, formData, onChange]);
+
+    return (
+      <input
+        aria-label="Catalog description"
+        value={data?.pattern_info ?? ''}
+        onChange={(event) => setData({ ...data, pattern_info: event.target.value })}
+      />
+    );
+  },
 }));
 
 vi.mock('js-yaml', () => ({
@@ -315,7 +323,7 @@ describe('InfoModal', () => {
     expect(screen.getByTestId('publish-btn')).toHaveTextContent('Publish to Catalog');
   });
 
-  it('enables Publish to Catalog for an owner holding the publish permission', () => {
+  it('enables Publish to Catalog for an owner holding the publish permission', async () => {
     render(
       <InfoModal
         infoModalOpen={true}
@@ -326,7 +334,7 @@ describe('InfoModal', () => {
       />,
     );
 
-    expect(screen.getByTestId('publish-btn')).toBeEnabled();
+    await waitFor(() => expect(screen.getByTestId('publish-btn')).toBeEnabled());
     expect(canSpy).toHaveBeenCalledWith(Keys.CatalogManagementPublishDesign);
   });
 
@@ -550,7 +558,7 @@ describe('InfoModal', () => {
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
 
-  it('notifies success, calls patternFetcher, and closes modal when saving succeeds', async () => {
+  it('keeps catalog metadata when a visibility-only save succeeds', async () => {
     const user = userEvent.setup();
     const handleInfoModalClose = vi.fn();
     const patternFetcher = vi.fn();
@@ -565,6 +573,8 @@ describe('InfoModal', () => {
       />,
     );
 
+    await screen.findByDisplayValue('bar');
+    await user.click(screen.getByTestId('visibility-menu'));
     await user.click(screen.getByTestId('save-btn'));
 
     await waitFor(() => {
@@ -572,6 +582,12 @@ describe('InfoModal', () => {
         message: 'My Design data saved',
         event_type: 'success',
       });
+    });
+    expect(updatePatternMock).toHaveBeenCalledTimes(1);
+    const updateBody = updatePatternMock.mock.calls[0]![0].updateBody;
+    expect(JSON.parse(updateBody)).toMatchObject({
+      catalogData: baseSelectedResource.catalogData,
+      visibility: 'private',
     });
     expect(patternFetcher).toHaveBeenCalledTimes(1);
     expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
@@ -616,8 +632,7 @@ describe('InfoModal', () => {
       },
       detail: 'SyntaxError: Unexpected token < in JSON',
     },
-  ])('reports $failure and retains edits for retry', async ({ error, detail }) => {
-    const user = userEvent.setup();
+  ])('reports $failure and retains pending edits for retry', async ({ error, detail }) => {
     const handleInfoModalClose = vi.fn();
     const patternFetcher = vi.fn();
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -634,33 +649,43 @@ describe('InfoModal', () => {
         />,
       );
 
-      await user.click(screen.getByRole('button', { name: 'form-change' }));
-      await user.click(screen.getByTestId('visibility-menu'));
-      await user.click(screen.getByTestId('save-btn'));
+      const description = await screen.findByRole('textbox', { name: 'Catalog description' });
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByTestId('visibility-menu'));
+      fireEvent.change(description, { target: { value: 'Edited catalog description' } });
+      const save = screen.getByTestId('save-btn');
+      await act(async () => {
+        fireEvent.click(save);
+      });
 
-      await waitFor(() => {
-        expect(notify).toHaveBeenCalledExactlyOnceWith({
-          message: `Error while saving My Design data: ${detail}`,
-          event_type: 'error',
-        });
+      expect(notify).toHaveBeenCalledExactlyOnceWith({
+        message: `Error while saving My Design data: ${detail}`,
+        event_type: 'error',
       });
       expect(patternFetcher).not.toHaveBeenCalled();
       expect(handleInfoModalClose).not.toHaveBeenCalled();
+      expect(description).toHaveValue('Edited catalog description');
       expect(screen.getByTestId('visibility-menu')).toHaveAttribute('data-value', 'private');
-      expect(screen.getByTestId('save-btn')).toBeEnabled();
+      expect(save).toBeEnabled();
 
-      await user.click(screen.getByTestId('save-btn'));
+      await act(async () => {
+        fireEvent.click(save);
+      });
 
       expect(updatePatternMock).toHaveBeenCalledTimes(2);
       for (const [{ updateBody }] of updatePatternMock.mock.calls) {
         expect(JSON.parse(updateBody)).toMatchObject({
-          catalogData: { pattern_info: 'Edited catalog description' },
+          catalogData: {
+            ...baseSelectedResource.catalogData,
+            pattern_info: 'Edited catalog description',
+          },
           visibility: 'private',
         });
       }
-      await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
+      expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
       expect(patternFetcher).toHaveBeenCalledTimes(1);
     } finally {
+      vi.useRealTimers();
       consoleErrorSpy.mockRestore();
     }
   });
