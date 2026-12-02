@@ -67,7 +67,7 @@ Various components of Meshery will need to be upgraded as new releases become av
 
 <p style="text-align:center">
 <a href="./images/upgrading-meshery.svg">
-    <img src="./images/upgrading-meshery.svg" style="margin: 1rem;" />
+    <img src="./images/upgrading-meshery.svg" alt="Meshery Server, Adapters, UI, and CLI architectural components" style="margin: 1rem;" />
 </a><br /><i><small>Figure: Meshery components</small></i>
 </p>
 
