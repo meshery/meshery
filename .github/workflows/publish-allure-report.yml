@@ -24,7 +24,6 @@ on:
 concurrency:
   group: qa-allure-sync         
   cancel-in-progress: false
-  queue: max
 
 jobs:
   publish:
