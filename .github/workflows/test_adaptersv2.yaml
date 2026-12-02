@@ -68,7 +68,12 @@ jobs:
         env:
           USER_INPUT: ${{ inputs.adapter_name }}
         run: |
-          echo "value=${USER_INPUT:-meshery}" >> $GITHUB_OUTPUT
+          value="${USER_INPUT:-meshery}"
+          if [[ ! "$value" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid adapter_name: must match ^[A-Za-z0-9._-]+$" >&2
+            exit 1
+          fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
       - name: Setting up minikube
         id: setk8s
         uses: manusa/actions-setup-minikube@v2.13.0
