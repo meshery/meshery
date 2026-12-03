@@ -55,6 +55,7 @@ describe('URLValidator', () => {
     expect(URLValidator('not a url')).toBe(false);
     expect(URLValidator('http:/missing-slash.com')).toBe(false);
     expect(URLValidator('http:\\\\example.com')).toBe(false);
+    expect(URLValidator('http://example.com\\path')).toBe(false);
     expect(URLValidator('http://')).toBe(false);
   });
 
@@ -63,15 +64,36 @@ describe('URLValidator', () => {
     expect(URLValidator('http://example.com:65536')).toBe(false);
   });
 
+  it('rejects hostnames the parser accepts but that cannot resolve', () => {
+    expect(URLValidator('http://exa!mple.com')).toBe(false);
+    expect(URLValidator('http://example..com')).toBe(false);
+    expect(URLValidator('http://.example.com')).toBe(false);
+    expect(URLValidator('http://-example.com')).toBe(false);
+    expect(URLValidator('http://example-.com')).toBe(false);
+    expect(URLValidator(`http://${'a'.repeat(64)}.com`)).toBe(false);
+    expect(URLValidator('http://my_service:8080')).toBe(false);
+  });
+
+  it('accepts hostnames with hyphens and the longest valid label', () => {
+    expect(URLValidator('http://my-service.default.svc.cluster.local:8080')).toBe(true);
+    expect(URLValidator(`http://${'a'.repeat(63)}.com`)).toBe(true);
+  });
+
+  it('accepts a fully qualified hostname with one trailing dot', () => {
+    expect(URLValidator('http://example.com.')).toBe(true);
+    expect(URLValidator('http://my-service.default.svc.cluster.local.:8080')).toBe(true);
+    expect(URLValidator('http://example.com..')).toBe(false);
+  });
+
   it('rejects whitespace anywhere in the URL', () => {
     expect(URLValidator(' http://example.com')).toBe(false);
     expect(URLValidator('http://example.com ')).toBe(false);
     expect(URLValidator('http://example.com/a b')).toBe(false);
   });
 
-  it('returns quickly on long hostile input (#21848)', () => {
+  it('rejects long hostile input, and returns quickly (#21848)', () => {
     const start = performance.now();
-    URLValidator('http://' + 'a'.repeat(50000) + '!');
+    expect(URLValidator('http://' + 'a'.repeat(50000) + '!')).toBe(false);
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
