@@ -4570,6 +4570,42 @@
         "short_description": "No shell or command available in this container",
         "probable_cause": "The container runs a minimal image (distroless or scratch) that ships without a shell.\nThe requested `command` is not installed in the image or is not on its PATH.",
         "suggested_remediation": "Open the container's logs console instead; it does not need a shell.\nRequest a command that exists in the image with the `command` query parameter.\nAttach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
+      },
+      "1520": {
+        "name": "ErrInvalidGuestModeConfigCode",
+        "code": "1520",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Guest mode is configured incorrectly",
+        "probable_cause": "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes",
+        "suggested_remediation": "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"
+      },
+      "1521": {
+        "name": "ErrGuestNotAllowedCode",
+        "code": "1521",
+        "severity": "Alert",
+        "long_description": "Guest mode only permits a fixed set of requests, and this one is not among them",
+        "short_description": "This action needs you to sign in",
+        "probable_cause": "The request was made without signing in",
+        "suggested_remediation": "Sign in to use this feature"
+      },
+      "1522": {
+        "name": "ErrGuestSessionCode",
+        "code": "1522",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Could not start a guest session",
+        "probable_cause": "The server could not read from the system's secure random source",
+        "suggested_remediation": "Retry the request; if it keeps failing, check the host's entropy source"
+      },
+      "1523": {
+        "name": "ErrGuestModeWithLocalProviderCode",
+        "code": "1523",
+        "severity": "Fatal",
+        "long_description": "GUEST_MODE is on and the Local provider is registered",
+        "short_description": "Guest mode cannot run with the Local provider",
+        "probable_cause": "The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in",
+        "suggested_remediation": "Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"
       }
     }
   }
