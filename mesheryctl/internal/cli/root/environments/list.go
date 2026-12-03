@@ -120,6 +120,9 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		if err != nil {
 			return err
 		}
+		if *environmentResponse == nil {
+			return utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
+		}
 
 		outputFormatterFactory := display.OutputFormatterFactory[map[string]any]{}
 		outputFormatter, err := outputFormatterFactory.New(strings.ToLower(environmentListFlagsProvided.OutputFormat), *environmentResponse)

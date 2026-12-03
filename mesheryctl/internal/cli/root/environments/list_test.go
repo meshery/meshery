@@ -1,15 +1,25 @@
 package environments
 
 import (
+	"bytes"
+	"flag"
 	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	mesheryctllogger "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/logger"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/schemas/models/v1beta1/environment"
 	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/require"
 )
 
 func TestListEnvironment(t *testing.T) {
@@ -145,6 +155,80 @@ func TestListEnvironment(t *testing.T) {
 
 	mesheryctlflags.InitValidators(EnvironmentCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, EnvironmentCmd, tests, currDir, "environments")
+}
+
+func TestListEnvironmentStructuredResponse(t *testing.T) {
+	// Execute in a child process so Cobra's shared command, flags, and writers
+	// stay untouched in the parent and stdout and stderr are real process streams.
+	if args := flag.Args(); len(args) >= 4 && args[0] == "environment-list" {
+		configPath, format, body := args[1], args[2], args[3]
+		utils.SetupCustomContextEnv(t, configPath)
+		utils.StartMockery(t)
+		utils.TokenFlag = utils.GetToken(t)
+		utils.Log = mesheryctllogger.GetMeshkitLogger(logrus.InfoLevel)
+		orgID := testConstants["orgId"]
+		url := fmt.Sprintf("%s/%s?orgId=%s&page=0&pagesize=10", utils.MesheryEndpoint, environmentApiPath, orgID)
+		httpmock.RegisterResponder(http.MethodGet, url, httpmock.NewStringResponder(http.StatusOK, body))
+		mesheryctlflags.InitValidators(EnvironmentCmd)
+		EnvironmentCmd.SilenceUsage = true
+		EnvironmentCmd.SetArgs([]string{"list", "--orgId", orgID, "-o", format})
+		err := EnvironmentCmd.Execute()
+		if len(args) > 4 {
+			require.Error(t, err)
+			EnvironmentCmd.SetArgs(args[4:])
+			err = EnvironmentCmd.Execute()
+		}
+		if err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
+	emptyPage := utils.NewGoldenFile(t, "list.environment.empty.response.golden", filepath.Join(utils.CallerDir(t), "fixtures")).Load()
+	for _, format := range []string{"json", "yaml"} {
+		for _, tc := range []struct {
+			name     string
+			body     string
+			wantErr  bool
+			nextArgs []string
+		}{
+			{name: "null", body: "null", wantErr: true},
+			{name: "empty page", body: emptyPage},
+			{name: "unknown flag after null", body: "null", wantErr: true, nextArgs: []string{"list", "--unknown-flag"}},
+		} {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				cmd := exec.Command(os.Args[0], "-test.run=^TestListEnvironmentStructuredResponse$", "--", "environment-list", configPath, format, tc.body)
+				cmd.Args = append(cmd.Args, tc.nextArgs...)
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				output, err := cmd.Output()
+				if tc.wantErr {
+					var exitErr *exec.ExitError
+					require.ErrorAs(t, err, &exitErr)
+					require.Equal(t, 1, exitErr.ExitCode())
+					lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
+					if len(tc.nextArgs) > 0 {
+						require.Len(t, lines, 2)
+						require.Equal(t, "Error: unknown flag: --unknown-flag", lines[1])
+					} else {
+						require.Len(t, lines, 1)
+					}
+					require.Contains(t, lines[0], utils.ErrInvalidAPIResponseCode)
+					require.Contains(t, lines[0], "expected an environments page object, got null")
+					require.Empty(t, output)
+					return
+				}
+				require.NoError(t, err, stderr.String())
+				require.Empty(t, stderr.String())
+				if format == "json" {
+					require.JSONEq(t, emptyPage, string(output))
+				} else {
+					require.YAMLEq(t, emptyPage, string(output))
+				}
+			})
+		}
+	}
 }
 
 func TestProcessEnvironmentData_NilResponse(t *testing.T) {
