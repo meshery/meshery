@@ -31,6 +31,8 @@ import (
 
 var listUsageMsg = "Usage: mesheryctl environment list --orgId [orgId]\nRun 'mesheryctl environment list --help' to see detailed help message"
 
+var errNullEnvironmentPage = utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
+
 type environmentListFlags struct {
 	Count        bool   `json:"count" validate:"boolean"`
 	OrgID        string `json:"orgId"`
@@ -121,7 +123,7 @@ mesheryctl environment list --orgId [orgId] --output-format json
 			return err
 		}
 		if *environmentResponse == nil {
-			return utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
+			return errNullEnvironmentPage
 		}
 
 		outputFormatterFactory := display.OutputFormatterFactory[map[string]any]{}
@@ -131,6 +133,22 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		}
 		return outputFormatter.Display()
 	},
+}
+
+func ExecuteWithListErrorReporting(root *cobra.Command) error {
+	silent := listEnvironmentCmd.SilenceErrors
+	listEnvironmentCmd.SilenceErrors = true
+	defer func() { listEnvironmentCmd.SilenceErrors = silent }()
+
+	cmd, err := root.ExecuteC()
+	if err != nil && cmd == listEnvironmentCmd && !silent && !root.SilenceErrors {
+		if err == errNullEnvironmentPage {
+			utils.Log.Error(err)
+		} else {
+			root.PrintErrln(cmd.ErrPrefix(), err.Error())
+		}
+	}
+	return err
 }
 
 func processEnvironmentData(environmentResponse *environment.EnvironmentPage) ([][]string, int64) {

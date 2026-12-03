@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	mesheryctllogger "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/logger"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta1/environment"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
@@ -166,15 +168,22 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 		utils.StartMockery(t)
 		utils.TokenFlag = utils.GetToken(t)
 		utils.Log = mesheryctllogger.GetMeshkitLogger(logrus.InfoLevel)
+		var logged bytes.Buffer
+		utils.Log.UpdateErrorLogOutput(io.MultiWriter(os.Stderr, &logged))
 		orgID := testConstants["orgId"]
 		url := fmt.Sprintf("%s/%s?orgId=%s&page=0&pagesize=10", utils.MesheryEndpoint, environmentApiPath, orgID)
 		httpmock.RegisterResponder(http.MethodGet, url, httpmock.NewStringResponder(http.StatusOK, body))
 		mesheryctlflags.InitValidators(EnvironmentCmd)
 		EnvironmentCmd.SilenceUsage = true
 		EnvironmentCmd.SetArgs([]string{"list", "--orgId", orgID, "-o", format})
-		err := EnvironmentCmd.Execute()
+		err := ExecuteWithListErrorReporting(EnvironmentCmd)
+		if body == "null" {
+			var apiErr *meshkiterrors.Error
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, utils.ErrInvalidAPIResponseCode, apiErr.Code)
+			require.Equal(t, err.Error()+"\n", logged.String())
+		}
 		if len(args) > 4 {
-			require.Error(t, err)
 			EnvironmentCmd.SetArgs(args[4:])
 			err = EnvironmentCmd.Execute()
 		}
@@ -216,6 +225,8 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 					}
 					require.Contains(t, lines[0], utils.ErrInvalidAPIResponseCode)
 					require.Contains(t, lines[0], "expected an environments page object, got null")
+					require.Contains(t, lines[0], "Probable Cause: Error occurred while generating a response body")
+					require.Contains(t, lines[0], "Suggested Remediation: Check your network connection and the status of Meshery Server via `mesheryctl system status`.")
 					require.Empty(t, output)
 					return
 				}
