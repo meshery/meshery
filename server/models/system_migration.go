@@ -108,7 +108,7 @@ var eventQueryIndexes = []string{
 	"CREATE INDEX IF NOT EXISTS idx_events_owner_created_at ON events (owner, created_at)",
 	"CREATE INDEX IF NOT EXISTS idx_events_owner_status_severity ON events (owner, status, severity)",
 	`CREATE INDEX IF NOT EXISTS idx_events_open_correlation_key ON events (correlation_key)
-		WHERE resolved_at IS NULL AND owner IS NOT NULL AND correlation_key IS NOT NULL`,
+		WHERE ` + openKubernetesConnectionConditionPredicate,
 }
 
 // migrateEventQueryIndexes creates every index in eventQueryIndexes.

@@ -121,6 +121,12 @@ func ConditionKey(component, subject, condition string) string {
 const KubernetesConnectionConditionComponent = "k8s-connection"
 const ConditionUnreachable = "unreachable"
 
+const kubernetesUnreachableKeyPrefix = EventSourceServer + "/" + KubernetesConnectionConditionComponent + "/"
+const kubernetesUnreachableKeySuffix = "/" + ConditionUnreachable
+const openKubernetesConnectionConditionPredicate = "resolved_at IS NULL AND owner IS NOT NULL" +
+	" AND substr(correlation_key, 1, length('" + kubernetesUnreachableKeyPrefix + "')) = '" + kubernetesUnreachableKeyPrefix + "'" +
+	" AND substr(correlation_key, length(correlation_key) - length('" + kubernetesUnreachableKeySuffix + "') + 1) = '" + kubernetesUnreachableKeySuffix + "'"
+
 func KubernetesUnreachableConditionKey(connectionID uuid.UUID) string {
 	return ConditionKey(KubernetesConnectionConditionComponent, connectionID.String(), ConditionUnreachable)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
+	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
@@ -338,6 +339,51 @@ func TestReportMachineOutcomeDropsSupersededReconnect(t *testing.T) {
 	h.reportMachineOutcome(provider, "", observer, recovery, nil)
 	if got := receiveEvent(t, stream); got.ID != opened.Event.ID || got.ResolvedAt == nil {
 		t.Fatalf("current reconnect published %+v, want the resolved condition", got)
+	}
+}
+
+func healthyDiscoveryStates(probe machines.Action) machines.States {
+	return machines.States{
+		machines.InitialState: {Events: machines.Events{machines.Discovery: machines.DISCOVERED}},
+		machines.DISCOVERED:   {Events: machines.Events{machines.Register: machines.REGISTERED}, Action: probe},
+		machines.REGISTERED:   {Events: machines.Events{machines.Connect: machines.CONNECTED}, Action: &nextEventAction{next: machines.Connect}},
+		machines.CONNECTED:    {Action: &nextEventAction{next: machines.NoOp}},
+	}
+}
+
+func TestManualRediscoveryRetriesUnresolvedCondition(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	owner := uuid.Must(uuid.NewV4())
+	conn, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k8sContext := models.K8sContext{ID: conn.ID.String(), ConnectionID: conn.ID.String(), Name: conn.Name}
+	if _, err := provider.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil {
+		t.Fatal(err)
+	}
+	key := models.KubernetesUnreachableConditionKey(conn.ID)
+	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := &resolvingProbeAction{probed: make(chan struct{}, 1)}
+	h.ConnectionToStateMachineInstanceTracker.Add(conn.ID, &machines.StateMachine{
+		ID: conn.ID, Name: "kubernetes", CurrentState: machines.CONNECTED,
+		Log: h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: k8sContext},
+		ConditionComponent: models.KubernetesConnectionConditionComponent,
+		States:             healthyDiscoveryStates(probe),
+	})
+	stream, stop := h.config.EventBroadcaster.Subscribe(owner)
+	defer stop()
+	if rec := putConnectionBody(h, provider, conn.ID.String(), `{"status":"discovered"}`); rec.Code != http.StatusOK {
+		t.Fatalf("rediscovery returned %d. body: %s", rec.Code, rec.Body.String())
+	}
+	if got := receiveEvent(t, stream); got.ID != opened.Event.ID || got.ResolvedAt == nil || len(probe.probed) != 1 {
+		t.Fatalf("rediscovery published %+v after %d probes", got, len(probe.probed))
 	}
 }
 

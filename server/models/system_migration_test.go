@@ -144,18 +144,26 @@ func TestAutoMigrateSystemTablesIndexesOpenConnectionRecovery(t *testing.T) {
 		}
 	}
 	var plan []struct{ Detail string }
-	err = db.Raw(`EXPLAIN QUERY PLAN SELECT * FROM events
-		WHERE correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ?`,
-		"meshery-server/k8s-connection/example/unreachable", uuid.Nil).Scan(&plan).Error
+	err = db.Raw("EXPLAIN QUERY PLAN SELECT * FROM events WHERE "+openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?",
+		KubernetesUnreachableConditionKey(uuid.Must(uuid.NewV4())), uuid.Nil).Scan(&plan).Error
 	if err != nil {
 		t.Fatalf("explain the open connection recovery query: %v", err)
 	}
+	seeksByKey := false
 	for _, step := range plan {
 		if strings.HasPrefix(step.Detail, "SEARCH events USING INDEX idx_events_open_correlation_key (correlation_key=?") {
-			return
+			seeksByKey = true
 		}
 	}
-	t.Fatalf("the open connection recovery query does not seek by correlation_key; plan: %+v", plan)
+	if !seeksByKey {
+		t.Fatalf("the open connection recovery query does not seek by correlation_key; plan: %+v", plan)
+	}
+	err = db.Raw(`EXPLAIN QUERY PLAN SELECT * FROM events INDEXED BY idx_events_open_correlation_key
+		WHERE correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL`,
+		"meshery-server/adapter/example/unreachable").Scan(&plan).Error
+	if err == nil || !strings.Contains(err.Error(), "no query solution") {
+		t.Fatalf("forcing the Kubernetes index for an unrelated key returned %v, want SQLite to reject the plan", err)
+	}
 }
 
 // TestAutoMigrateSystemTablesMigratesPurposeOnExistingTable reproduces the migration

@@ -2,6 +2,7 @@ package helpers
 
 import (
 	"context"
+	"net/http"
 	"sync"
 
 	"github.com/meshery/meshery/server/machines"
@@ -178,7 +179,9 @@ func InitializeMachineWithContext(
 	mtype string,
 	initFunc connections.InitFunc,
 ) (*machines.StateMachine, error) {
-	if smInstanceTracker != nil {
+	localProvider, local := provider.(*models.DefaultLocalProvider)
+	localKubernetes := local && mtype == "kubernetes"
+	if smInstanceTracker != nil && !localKubernetes {
 		if inst, ok := smInstanceTracker.Get(ID); ok {
 			return inst, nil
 		}
@@ -193,9 +196,9 @@ func InitializeMachineWithContext(
 		if inst, ok := smInstanceTracker.Get(ID); ok {
 			return inst, nil
 		}
-		if local, ok := provider.(*models.DefaultLocalProvider); ok && mtype == "kubernetes" {
+		if localKubernetes {
 			token, _ := ctx.Value(models.TokenCtxKey).(string)
-			if _, _, err := local.GetConnectionByID(token, ID); err != nil {
+			if _, _, err := localProvider.GetConnectionByID(token, ID); err != nil {
 				return nil, err
 			}
 		}
@@ -231,12 +234,26 @@ func newMachineWithContext(
 }
 
 func TeardownKubernetesConnection(
-	ctx context.Context, machineCtx *kubernetes.MachineCtx, id, userID core.Uuid,
+	ctx context.Context, machineCtx *kubernetes.MachineCtx, retired *connections.Connection, hardDelete bool, userID core.Uuid,
 	tracker *machines.ConnectionToStateMachineInstanceTracker, log logger.Handler, provider *models.DefaultLocalProvider,
 ) (*events.Event, error) {
+	id := retired.ID
 	mu := acquireInitLock(id)
 	mu.Lock()
 	defer releaseInitLock(id, mu)
+
+	token, _ := ctx.Value(models.TokenCtxKey).(string)
+	current, status, err := provider.GetConnectionByID(token, id)
+	if status != http.StatusNotFound && err != nil {
+		return nil, err
+	}
+	if hardDelete {
+		if status != http.StatusNotFound {
+			return nil, nil
+		}
+	} else if current == nil || current.Status != connections.DELETED || !current.CreatedAt.Equal(retired.CreatedAt) {
+		return nil, nil
+	}
 
 	var inst *machines.StateMachine
 	if tracker != nil {

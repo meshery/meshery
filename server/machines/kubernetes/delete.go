@@ -2,7 +2,6 @@ package kubernetes
 
 import (
 	"context"
-	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -63,7 +62,7 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
-	go func() {
+	detach := func() {
 		machinectx.setupLock.Lock()
 		defer machinectx.setupLock.Unlock()
 		if machinectx.MesheryCtrlsHelper != nil {
@@ -72,15 +71,17 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 			// connections may still depend on it.
 			machinectx.MesheryCtrlsHelper.DetachFromCluster(ctx, machinectx.OperatorTracker, machinectx.K8sContext)
 		}
-	}()
-
-	_ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	context.AfterFunc(_ctx, func() {
-		// machinectx.MesheryCtrlsHelper.UpdateOperatorsStatusMap(machinectx.OperatorTracker)
-	})
-
-	go models.FlushMeshSyncData(ctx, machinectx.K8sContext, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
+	}
+	flush := func() {
+		models.FlushMeshSyncData(ctx, machinectx.K8sContext, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
+	}
+	if _, local := provider.(*models.DefaultLocalProvider); local {
+		detach()
+		flush()
+	} else {
+		go detach()
+		go flush()
+	}
 
 	return machines.NoOp, nil, nil
 }

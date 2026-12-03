@@ -295,6 +295,10 @@ func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(id core.Uuid, k8sCo
 		if err != nil {
 			return err
 		}
+		if (connection.Kind != "" && !strings.EqualFold(connection.Kind, "kubernetes")) ||
+			(connection.Status != "" && !connections.ShouldConnectionBeManaged(connection)) {
+			return fmt.Errorf("connection %s no longer permits Kubernetes discovery", id)
+		}
 		healed := repairMissingConnectionFields(&connection, &defaults)
 		serverID := k8sContext.KubernetesServerID
 		if serverID != nil && !serverID.IsNil() && connection.Metadata["kubernetesServerId"] != serverID.String() {

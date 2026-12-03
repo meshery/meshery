@@ -7,6 +7,33 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 )
 
+func TestDiscoveryRepairSkipsIneligibleConnections(t *testing.T) {
+	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: newMigratedDB(t)}}
+	for _, c := range []connections.Connection{
+		{Kind: "kubernetes", Status: connections.DELETED},
+		{Status: connections.DISCONNECTED},
+		{Kind: "kubernetes", Status: connections.IGNORED},
+		{Kind: "grafana", Status: connections.CONNECTED},
+	} {
+		t.Run(c.Kind+"/"+string(c.Status), func(t *testing.T) {
+			original, err := provider.ConnectionPersister.SaveConnection(&c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serverID := mustUUID(t)
+			err = provider.UpdateDiscoveredK8sConnection(original.ID, K8sContext{Name: "cluster", KubernetesServerID: &serverID})
+			if err == nil {
+				t.Fatal("discovery accepted an ineligible connection")
+			}
+			stored, err := provider.ConnectionPersister.GetConnection(original.ID, "")
+			if err != nil || stored.Kind != original.Kind || stored.Status != original.Status ||
+				stored.Name != "" || stored.ConnectionType != "" || stored.SubType != "" || len(stored.Metadata) != 0 {
+				t.Fatalf("discovery changed an ineligible connection: %+v, error %v", stored, err)
+			}
+		})
+	}
+}
+
 // TestGetConnectionsFiltersByConnectionType checks that the `type` query
 // filter matches connections saved through SaveConnection. Those rows only
 // carry the type in `connection_type`; the legacy `type` column that meshkit's

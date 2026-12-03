@@ -351,6 +351,11 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
+	queuedDiscovery := expectedStatus != nil && localDiscovery
+	if queuedDiscovery {
+		sm.CurrentState = InitialState
+	}
+	startState := sm.CurrentState
 
 	for eventType != NoOp {
 		nextState, err := sm.getNextState(eventType)
@@ -370,7 +375,7 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 			// this mid-loop error (a transition error after a successful
 			// step): then there IS a new state to persist, so the flag is
 			// set only when nothing advanced at all.
-			if sm.CurrentState == initialState {
+			if sm.CurrentState == startState {
 				haltedWithoutTransition = true
 			}
 			break
@@ -389,7 +394,7 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 			// Same halt as above: the machine never advanced into
 			// nextState, so there is no new state to persist — unless an
 			// earlier iteration already advanced it.
-			if sm.CurrentState == initialState {
+			if sm.CurrentState == startState {
 				haltedWithoutTransition = true
 			}
 			break
@@ -450,6 +455,10 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 
 		sm.PreviousState = sm.CurrentState
 		sm.CurrentState = nextState
+	}
+	if queuedDiscovery && haltedWithoutTransition {
+		sm.CurrentState = initialState
+		sm.PreviousState = initialPreviousState
 	}
 	var discoveryObservedAt time.Time
 	if localDiscovery {

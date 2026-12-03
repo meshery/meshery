@@ -271,7 +271,7 @@ func TestNotifySmOfConnectionStatusChangeByKind(t *testing.T) {
 
 	for _, kind := range []string{"prometheus", "grafana", "anthropic-claude"} {
 		t.Run(kind+" skips the Kubernetes path", func(t *testing.T) {
-			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind)
+			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind, nil)
 			require.NoError(t, err)
 			assert.NotEqual(t, events.Error, event.Severity)
 			assert.Empty(t, h.ConnectionToStateMachineInstanceTracker.ConnectToInstanceMap)
@@ -280,7 +280,7 @@ func TestNotifySmOfConnectionStatusChangeByKind(t *testing.T) {
 
 	for _, kind := range []string{"kubernetes", "Kubernetes", ""} {
 		t.Run("kind '"+kind+"' keeps the Kubernetes path", func(t *testing.T) {
-			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind)
+			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind, nil)
 			require.Error(t, err, "the K8s context lookup must still run for this kind")
 			assert.Equal(t, events.Error, event.Severity)
 		})

@@ -673,7 +673,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	var updatedConnection *connections.Connection
 	var retirementEvents []events.Event
 	local, isLocal := provider.(*models.DefaultLocalProvider)
-	retiringLocally := isLocal && connection.Status == connections.DELETED
+	retiringLocally := isLocal && connection.Status == connections.DELETED && existing != nil && strings.EqualFold(existing.Kind, "kubernetes")
 	if retiringLocally {
 		deletion := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("delete").Build()
 		updatedConnection, retirementEvents, err = local.RetireConnection(*deletion, connection)
@@ -703,18 +703,18 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		kind = existing.Kind
 	}
 	notifyStatus := connection.Status != ""
+	var retired *connections.Connection
 	if retiringLocally {
-		if len(retirementEvents) > 0 {
-			kind = "kubernetes"
-		} else if strings.EqualFold(kind, "kubernetes") {
-			notifyStatus = existing != nil && existing.Kind != "" && !strings.EqualFold(existing.Kind, "kubernetes")
-			if notifyStatus {
-				kind = existing.Kind
-			}
+		kind = "kubernetes"
+		retired = updatedConnection
+	} else if isLocal && connection.Status == connections.DELETED && strings.EqualFold(kind, "kubernetes") {
+		notifyStatus = existing != nil && existing.Kind != "" && !strings.EqualFold(existing.Kind, "kubernetes")
+		if notifyStatus {
+			kind = existing.Kind
 		}
 	}
 	if notifyStatus {
-		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, kind)
+		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, kind, retired)
 		if notifyErr != nil {
 			// The new status is already saved, so the response stays 200, but the
 			// failure must not vanish: log it as well as persisting the event.
@@ -729,7 +729,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string) (events.Event, error) {
+func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string, retired *connections.Connection) (events.Event, error) {
 	connectionID := connection.ID
 
 	systemID := uuid.Nil
@@ -755,12 +755,12 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		}
 		smInstanceTracker := h.ConnectionToStateMachineInstanceTracker
 		localProvider, local := provider.(*models.DefaultLocalProvider)
-		localDeletion := local && connection.Status == connections.DELETED
+		localDeletion := local && retired != nil
 		k8scontext, err := provider.GetK8sContext(token, connectionID.String())
 
 		if err != nil {
 			if localDeletion {
-				h.queueLocalKubernetesTeardown(ctx, nil, connectionID, userID, token, localProvider)
+				h.queueLocalKubernetesTeardown(ctx, nil, retired, userID, token, localProvider)
 			}
 			eventBuilder = eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to update connection status for %s", connectionID)).WithMetadata(map[string]interface{}{
 				"error": err,
@@ -785,7 +785,7 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 			RegistryManager:    h.registryManager,
 		}
 		if localDeletion {
-			h.queueLocalKubernetesTeardown(ctx, machineCtx, connectionID, userID, token, localProvider)
+			h.queueLocalKubernetesTeardown(ctx, machineCtx, retired, userID, token, localProvider)
 			return *eventBuilder.Build(), nil
 		}
 
@@ -836,7 +836,12 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFSMTransitionTimeout)
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
-			event, err := inst.SendQueuedEvent(detachedCtx, helpers.StatusToEvent(status), status)
+			eventType := helpers.StatusToEvent(status)
+			event, err := inst.SendQueuedEvent(detachedCtx, eventType, status)
+			if local && eventType == machines.Discovery {
+				h.reportBackgroundDiscovery(provider, token, userID, event, err)
+				return
+			}
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
@@ -854,11 +859,11 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 	return *eventBuilder.Build(), nil
 }
 
-func (h *Handler) queueLocalKubernetesTeardown(ctx context.Context, machineCtx *kubernetes.MachineCtx, connectionID, userID core.Uuid, token string, provider *models.DefaultLocalProvider) {
+func (h *Handler) queueLocalKubernetesTeardown(ctx context.Context, machineCtx *kubernetes.MachineCtx, retired *connections.Connection, userID core.Uuid, token string, provider *models.DefaultLocalProvider) {
 	detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFSMTransitionTimeout)
 	go func() {
 		defer cancel()
-		event, err := helpers.TeardownKubernetesConnection(detachedCtx, machineCtx, connectionID, userID, h.ConnectionToStateMachineInstanceTracker, h.log, provider)
+		event, err := helpers.TeardownKubernetesConnection(detachedCtx, machineCtx, retired, false, userID, h.ConnectionToStateMachineInstanceTracker, h.log, provider)
 		if err != nil {
 			if h.log != nil {
 				h.log.Error(err)
@@ -913,7 +918,16 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	local, isLocal := provider.(*models.DefaultLocalProvider)
 
 	resolvesUnreachable := false
-	existing, _, gerr := provider.GetConnectionByID(token, connectionID)
+	existing, lookupStatus, gerr := provider.GetConnectionByID(token, connectionID)
+	if isLocal && gerr != nil {
+		if lookupStatus == http.StatusNotFound {
+			writeMeshkitError(w, models.ErrResultNotFound(gerr), http.StatusNotFound)
+		} else {
+			h.log.Error(gerr)
+			writeMeshkitError(w, ErrFailToDelete(gerr, "connection"), http.StatusInternalServerError)
+		}
+		return
+	}
 	if gerr == nil && existing != nil {
 		resolvesUnreachable = existing.Kind == "kubernetes" && existing.Status == connections.ConnectionStatus(machines.NOTFOUND)
 	}
@@ -1017,7 +1031,7 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 
 	var deletedConnection *connections.Connection
 	var retirementEvents []events.Event
-	if isLocal {
+	if isLocal && isKubernetes {
 		deletedConnection, retirementEvents, err = local.RetireConnection(*eventBuilder.Build(), nil)
 	} else {
 		prepareTeardown()
@@ -1072,11 +1086,11 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		writeMeshkitError(w, _err, providerStatusOrInternal(err))
 		return
 	}
-	localKubernetesDeletion := isLocal && strings.EqualFold(deletedConnection.Kind, "kubernetes")
+	localKubernetesDeletion := isLocal && isKubernetes
 	if localKubernetesDeletion {
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), defaultFSMTransitionTimeout)
 		defer cancel()
-		if _, err := helpers.TeardownKubernetesConnection(detachedCtx, teardownContext, connectionID, userID, tracker, h.log, local); err != nil {
+		if _, err := helpers.TeardownKubernetesConnection(detachedCtx, teardownContext, deletedConnection, true, userID, tracker, h.log, local); err != nil {
 			h.log.Warnf("failed to transition Kubernetes connection %s to deleted during teardown: %v", connectionID, err)
 		}
 	}

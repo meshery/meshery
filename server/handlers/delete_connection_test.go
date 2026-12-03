@@ -955,6 +955,59 @@ func TestDeleteConnectionTearsDownMachineTrackedDuringRetirement(t *testing.T) {
 	}
 }
 
+func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
+	for _, hardDelete := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hardDelete=%t", hardDelete), func(t *testing.T) {
+			h, provider := newDeleteConnectionFixture(t)
+			tracker := h.ConnectionToStateMachineInstanceTracker
+			ctx := context.Background()
+			k8sContext := models.K8sContext{Name: "shared", Server: "https://cluster.example"}
+			original, err := provider.SaveK8sContext("", k8sContext, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deletion := events.NewEvent().ActedUpon(original.ID).FromOwner(uuid.Must(uuid.NewV4())).
+				WithCategory("connection").WithAction("delete").Build()
+			var update *connections.ConnectionPayload
+			if !hardDelete {
+				update = &connections.ConnectionPayload{Status: connections.DELETED}
+			}
+			retired, _, err := provider.RetireConnection(*deletion, update)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := provider.SaveK8sContext("", k8sContext, nil)
+			if err != nil || current.ID != original.ID {
+				t.Fatalf("re-import returned connection %+v, error %v", current, err)
+			}
+			if _, _, err := provider.UpdateConnectionStatusByID("", current.ID, connections.CONNECTED); err != nil {
+				t.Fatal(err)
+			}
+			k8sContext.ConnectionID = current.ID.String()
+			machineCtx := &kubernetes.MachineCtx{K8sContext: k8sContext}
+			assign := func(_ context.Context, ctx interface{}, _ logger.Handler) (interface{}, *events.Event, error) {
+				return ctx, nil, nil
+			}
+			live, err := helpers.InitializeMachineWithContext(machineCtx, ctx, current.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deleted := make(chan struct{}, 1)
+			live.States[machines.DELETED] = machines.State{Action: &recordingDeleteAction{deleted: deleted}}
+			if _, err := helpers.TeardownKubernetesConnection(ctx, machineCtx, retired, hardDelete, uuid.Nil, tracker, h.log, provider); err != nil {
+				t.Fatal(err)
+			}
+			if tracked, ok := tracker.Get(current.ID); !ok || tracked != live || len(deleted) != 0 {
+				t.Fatalf("obsolete teardown changed the live machine, tracked=%t, teardown calls=%d", ok, len(deleted))
+			}
+			stored, err := provider.ConnectionPersister.GetConnection(current.ID, "")
+			if err != nil || stored.Status != connections.CONNECTED {
+				t.Fatalf("stored replacement = %+v, error %v, want connected", stored, err)
+			}
+		})
+	}
+}
+
 // TestDeleteConnection_NonKubernetesKindSkipsTeardown verifies that deleting a non-Kubernetes
 // connection does not dispatch cluster teardown events, even if a state machine exists in tracker.
 func TestDeleteConnection_NonKubernetesKindSkipsTeardown(t *testing.T) {

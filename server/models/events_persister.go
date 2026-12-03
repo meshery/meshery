@@ -337,7 +337,7 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ex
 
 func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Event, error) {
 	observedAt := resolutionObservedAt(event)
-	query := tx.Where("correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ?",
+	query := tx.Where(openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?",
 		*event.CorrelationKey, uuid.Nil)
 	if tx.Name() == "postgres" {
 		// Read the latest committed failure and lock rows in a consistent
@@ -386,7 +386,9 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 		if err != nil {
 			return err
 		}
-		isKubernetes := strings.EqualFold(connection.Kind, "kubernetes")
+		if !strings.EqualFold(connection.Kind, "kubernetes") {
+			return fmt.Errorf("connection %s is no longer Kubernetes", connection.ID)
+		}
 		if update == nil {
 			if err := deleteConnection(tx, &connection); err != nil {
 				return err
@@ -395,13 +397,12 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 			payload := *update
 			payload.ID = connection.ID
 			payload.Status = connections.DELETED
+			createdAt := connection.CreatedAt
 			connection = connectionFromPayload(&payload, &connection)
+			connection.CreatedAt = createdAt
 			if err := tx.Model(&connection).Select("*").Omit("created_at").Updates(&connection).Error; err != nil {
 				return err
 			}
-		}
-		if !isKubernetes {
-			return nil
 		}
 		key := KubernetesUnreachableConditionKey(connection.ID)
 		event.CorrelationKey = &key
