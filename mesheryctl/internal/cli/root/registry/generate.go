@@ -211,7 +211,13 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
 			sheetGID = GetSheetIDFromTitle(resp, "Models")
+			if sheetGID < 0 {
+				return missingGenerationTab("Models")
+			}
 			componentSpredsheetGID = GetSheetIDFromTitle(resp, "Components")
+			if componentSpredsheetGID < 0 {
+				return missingGenerationTab("Components")
+			}
 			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
 			fmt.Println()
 		} else {
@@ -253,6 +259,12 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 
 		return err
 	},
+}
+
+func missingGenerationTab(title string) error {
+	err := utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", title))
+	utils.Log.Error(err)
+	return err
 }
 
 // handleSpreadsheetResponseError processes Google Spreadsheet request failures,

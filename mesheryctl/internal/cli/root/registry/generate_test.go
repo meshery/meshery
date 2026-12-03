@@ -1,16 +1,25 @@
 package registry
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/api/sheets/v4"
 )
 
@@ -401,6 +410,58 @@ func TestGenerateCmd_InvalidCredentials(t *testing.T) {
 	err := generateCmd.RunE(generateCmd, []string{})
 	assert.Error(t, err, "generateCmd.RunE must return an error when credentials are invalid")
 	assert.Contains(t, err.Error(), "Invalid JWT Token")
+}
+
+func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
+	const tokenURL = "https://oauth.example/token"
+	const metadataURL = "https://sheets.googleapis.com/v4/spreadsheets/test-sheet"
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	credential, err := json.Marshal(map[string]string{
+		"type":         "service_account",
+		"client_email": "registry@example.com",
+		"private_key":  string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
+		"token_uri":    tokenURL,
+	})
+	require.NoError(t, err)
+
+	oldID, oldCred, oldService := spreadsheeetID, spreadsheeetCred, srv
+	oldCWD, oldOutput, oldRegistry := cwd, outputLocation, registryLocation
+	oldModels, oldComponents, oldRelationships := sheetGID, componentSpredsheetGID, relationshipSpredsheetGID
+	oldLog, oldRegistryLog := utils.Log, meshkitRegistryUtils.Log
+	t.Cleanup(func() {
+		spreadsheeetID, spreadsheeetCred, srv = oldID, oldCred, oldService
+		cwd, outputLocation, registryLocation = oldCWD, oldOutput, oldRegistry
+		sheetGID, componentSpredsheetGID, relationshipSpredsheetGID = oldModels, oldComponents, oldRelationships
+		utils.Log, meshkitRegistryUtils.Log = oldLog, oldRegistryLog
+	})
+	spreadsheeetID, spreadsheeetCred = "test-sheet", base64.StdEncoding.EncodeToString(credential)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	meshkitRegistryUtils.Log = utils.Log
+
+	for _, tc := range []struct{ present, missing string }{
+		{present: "Components", missing: "Models"},
+		{present: "Models", missing: "Components"},
+	} {
+		t.Run("missing "+tc.missing, func(t *testing.T) {
+			httpmock.Activate()
+			t.Cleanup(httpmock.DeactivateAndReset)
+			httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+				"access_token": "test-token", "token_type": "Bearer",
+			}))
+			// A real first tab can have ID zero.
+			metadata := fmt.Sprintf(`{"sheets":[{"properties":{"title":%q,"sheetId":0}}]}`, tc.present)
+			httpmock.RegisterResponder(http.MethodGet, metadataURL, httpmock.NewStringResponder(200, metadata))
+			httpmock.RegisterNoResponder(func(req *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected request after spreadsheet lookup: %s", req.URL)
+				return nil, fmt.Errorf("unexpected request: %s", req.URL)
+			})
+
+			err := generateCmd.RunE(generateCmd, nil)
+			require.ErrorContains(t, err, fmt.Sprintf("missing the required %q tab", tc.missing))
+			assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+metadataURL])
+		})
+	}
 }
 
 func TestHandleSpreadsheetResponseError(t *testing.T) {
