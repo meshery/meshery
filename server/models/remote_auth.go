@@ -313,8 +313,8 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 		return nil, ErrPraseUnverified(fmt.Errorf("token has %d segments, expected at least 2", len(x)))
 	}
 	kid, ok := tokenUP.Header["kid"].(string)
-	if !ok {
-		return nil, ErrPraseUnverified(fmt.Errorf("token header kid is missing or not a string"))
+	if !ok || kid == "" {
+		return nil, ErrPraseUnverified(fmt.Errorf("token header kid is missing, empty or not a string"))
 	}
 
 	var jtk map[string]interface{}

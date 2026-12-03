@@ -618,6 +618,7 @@ func TestVerifyToken_RejectsMalformedUnverifiedFields(t *testing.T) {
 	}{
 		{"missing kid", unsignedTestJWT(`{"alg":"none"}`, `{}`), ErrPraseUnverifiedCode, "kid"},
 		{"non-string kid", unsignedTestJWT(`{"alg":"none","kid":123}`, `{}`), ErrPraseUnverifiedCode, "kid"},
+		{"empty kid", unsignedTestJWT(`{"alg":"none","kid":""}`, `{}`), ErrPraseUnverifiedCode, "kid"},
 		{"non-numeric exp", unsignedTestJWT(validHeader, `{"exp":"x"}`), ErrPraseUnverifiedCode, "exp"},
 		{"null exp", unsignedTestJWT(validHeader, `{"exp":null}`), ErrPraseUnverifiedCode, "exp"},
 		{"fewer than two segments", "single-segment", ErrPraseUnverifiedCode, "segments"},
