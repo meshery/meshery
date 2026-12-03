@@ -254,6 +254,7 @@ func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesheryku
 	if err != nil && conn == nil {
 		return endpoint, err
 	}
+	published := false
 	defer func() {
 		if conn == nil || ct == nil {
 			return
@@ -263,23 +264,17 @@ func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesheryku
 			available[server] = true
 		}
 		ct.ResetEndpoints(available)
-		if ctxID != "" && available[endpoint] {
+		if published && ctxID != "" && available[endpoint] {
 			ct.Set(ctxID, endpoint)
 		}
 	}()
 
-	publishConn := conn
-	if brokerConn != nil {
-		if !brokerConn.IsEmpty() {
-			brokerConn.CloseConnection()
-		}
-		conn.DeepCopyInto(brokerConn)
-		publishConn = brokerConn
-	} else {
-		defer conn.CloseConnection()
+	if !brokerConn.IsEmpty() {
+		brokerConn.CloseConnection()
 	}
+	conn.DeepCopyInto(brokerConn)
 
-	err = publishConn.Publish(RequestSubject, &brokerpkg.Message{
+	err = brokerConn.Publish(RequestSubject, &brokerpkg.Message{
 		Request: &brokerpkg.RequestObject{
 			Entity: brokerpkg.ReSyncDiscoveryEntity,
 		},
@@ -288,6 +283,7 @@ func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesheryku
 	if err != nil {
 		return endpoint, ErrPublishBroker(err)
 	}
+	published = true
 
 	return endpoint, nil
 }
