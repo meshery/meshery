@@ -217,4 +217,4 @@ Run the server again:
 make server
 ```
 
-For more information, see the [Error Code Reference]({{< ref "reference/references/error-codes.md" >}}).
+For more information, see the [Error Code Reference]({{< ref "reference/error-codes.md" >}}).
