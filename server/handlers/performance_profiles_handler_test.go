@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/logger"
 	mkerrors "github.com/meshery/meshkit/errors"
 	"gorm.io/gorm"
 )
@@ -753,8 +754,15 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 		}
 	})
 
-	t.Run("save forwards full cert to provider while redacting log", func(t *testing.T) {
+	t.Run("save forwards full cert to provider while redacting log and default response", func(t *testing.T) {
 		h := newTestHandler(t, map[string]models.Provider{}, "")
+		var logBuf bytes.Buffer
+		bufLog, logErr := logger.New("perf-save-test", logger.Options{Output: &logBuf})
+		if logErr != nil {
+			t.Fatalf("logger.New: %v", logErr)
+		}
+		h.log = bufLog
+
 		base := &models.DefaultLocalProvider{}
 		base.Initialize()
 		var savedFile string
@@ -764,7 +772,7 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 				if caCert, ok := profile.Metadata["ca_certificate"].(map[string]interface{}); ok {
 					savedFile, _ = caCert["file"].(string)
 				}
-				return []byte(`{"id":"ok"}`), nil
+				return singlePayload, nil
 			},
 		}
 
@@ -776,6 +784,100 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 		}
 		if savedFile != certSecret {
 			t.Fatalf("expected provider to receive unredacted cert file, got %q", savedFile)
+		}
+		if strings.Contains(logBuf.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected logged profile to redact certificate file, got log: %s", logBuf.String())
+		}
+		if strings.Contains(rec.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected save response to redact certificate file by default, got: %s", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"ca.crt"`) {
+			t.Fatalf("expected save response to preserve certificate name, got: %s", rec.Body.String())
+		}
+
+		reqCert := httptest.NewRequest(http.MethodPost, "/api/user/performance/profiles?cert=true", bytes.NewReader(singlePayload))
+		recCert := httptest.NewRecorder()
+		h.SavePerformanceProfileHandler(recCert, reqCert, nil, nil, provider)
+		if recCert.Code != http.StatusOK {
+			t.Fatalf("save ?cert=true status = %d, want 200 (body=%s)", recCert.Code, recCert.Body.String())
+		}
+		if !strings.Contains(recCert.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected save response with ?cert=true to preserve certificate file, got: %s", recCert.Body.String())
+		}
+	})
+
+	t.Run("malformed provider response fails closed without leaking raw bytes", func(t *testing.T) {
+		h := newTestHandler(t, map[string]models.Provider{}, "")
+		base := &models.DefaultLocalProvider{}
+		base.Initialize()
+		malformedWithSecret := []byte(`{"metadata":{"ca_certificate":{"file":"SECRET-CERT-DATA"`)
+		provider := &perfProfilesMockProvider{
+			DefaultLocalProvider: base,
+			getProfilesFn: func(tokenVal, page, pageSize, search, order string) ([]byte, error) {
+				return malformedWithSecret, nil
+			},
+			getProfileFn: func(req *http.Request, id string) ([]byte, error) {
+				return malformedWithSecret, nil
+			},
+			saveProfileFn: func(_ string, _ *models.PerformanceProfile) ([]byte, error) {
+				return malformedWithSecret, nil
+			},
+		}
+
+		reqList := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles", nil)
+		reqList = reqList.WithContext(context.WithValue(reqList.Context(), models.TokenCtxKey, "valid-token"))
+		recList := httptest.NewRecorder()
+		h.GetPerformanceProfilesHandler(recList, reqList, nil, nil, provider)
+		if recList.Code != http.StatusInternalServerError || strings.Contains(recList.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("list handler did not fail closed safely: code=%d body=%s", recList.Code, recList.Body.String())
+		}
+
+		reqGet := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+profileID, nil)
+		reqGet = mux.SetURLVars(reqGet, map[string]string{"performanceProfileId": profileID})
+		recGet := httptest.NewRecorder()
+		h.GetPerformanceProfileHandler(recGet, reqGet, nil, nil, provider)
+		if recGet.Code != http.StatusInternalServerError || strings.Contains(recGet.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("get handler did not fail closed safely: code=%d body=%s", recGet.Code, recGet.Body.String())
+		}
+
+		reqSave := httptest.NewRequest(http.MethodPost, "/api/user/performance/profiles", bytes.NewReader(singlePayload))
+		recSave := httptest.NewRecorder()
+		h.SavePerformanceProfileHandler(recSave, reqSave, nil, nil, provider)
+		if recSave.Code != http.StatusInternalServerError || strings.Contains(recSave.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("save handler did not fail closed safely: code=%d body=%s", recSave.Code, recSave.Body.String())
+		}
+	})
+}
+
+func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
+	t.Run("redactMetadataCertData handles nil metadata and missing file", func(t *testing.T) {
+		if got, changed := redactMetadataCertData(nil); changed || got != nil {
+			t.Fatalf("expected (nil, false), got (%v, %v)", got, changed)
+		}
+		metaNoFile := map[string]interface{}{"ca_certificate": map[string]interface{}{"name": "ca.crt"}}
+		if got, changed := redactMetadataCertData(metaNoFile); changed || got == nil {
+			t.Fatalf("expected unchanged when file absent, got (%v, %v)", got, changed)
+		}
+	})
+
+	t.Run("sanitizePerformanceProfileCertData handles arrays, 64-bit numbers, and malformed JSON", func(t *testing.T) {
+		arrayJSON := []byte(`[{"id":"1","qps":9007199254740993,"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}]`)
+		sanitized, err := sanitizePerformanceProfileCertData(arrayJSON, false)
+		if err != nil {
+			t.Fatalf("sanitize array unexpected error: %v", err)
+		}
+		if strings.Contains(string(sanitized), "SECRET") {
+			t.Fatalf("expected SECRET removed from array payload, got %s", sanitized)
+		}
+		if !strings.Contains(string(sanitized), "9007199254740993") {
+			t.Fatalf("expected 64-bit integer precision preserved, got %s", sanitized)
+		}
+		if !strings.Contains(string(sanitized), `"ca.crt"`) {
+			t.Fatalf("expected certificate name preserved in array payload, got %s", sanitized)
+		}
+
+		if _, err := sanitizePerformanceProfileCertData([]byte(`{not-json`), false); err == nil {
+			t.Fatalf("expected error on malformed JSON")
 		}
 	})
 }
