@@ -95,7 +95,8 @@ func Execute() error {
 	//log formatter for improved UX
 	// Removing printing command usage on error
 	RootCmd.SilenceUsage = true
-	return environments.ExecuteWithListErrorReporting(RootCmd)
+	err := RootCmd.Execute()
+	return err
 }
 
 func init() {

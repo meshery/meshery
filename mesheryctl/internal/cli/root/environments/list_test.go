@@ -176,7 +176,7 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 		mesheryctlflags.InitValidators(EnvironmentCmd)
 		EnvironmentCmd.SilenceUsage = true
 		EnvironmentCmd.SetArgs([]string{"list", "--orgId", orgID, "-o", format})
-		err := ExecuteWithListErrorReporting(EnvironmentCmd)
+		err := EnvironmentCmd.Execute()
 		if body == "null" {
 			var apiErr *meshkiterrors.Error
 			require.ErrorAs(t, err, &apiErr)
@@ -218,11 +218,12 @@ func TestListEnvironmentStructuredResponse(t *testing.T) {
 					require.Equal(t, 1, exitErr.ExitCode())
 					lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
 					if len(tc.nextArgs) > 0 {
-						require.Len(t, lines, 2)
-						require.Equal(t, "Error: unknown flag: --unknown-flag", lines[1])
+						require.Len(t, lines, 3)
+						require.Equal(t, "Error: unknown flag: --unknown-flag", lines[2])
 					} else {
-						require.Len(t, lines, 1)
+						require.Len(t, lines, 2)
 					}
+					require.Equal(t, "Error: "+lines[0], lines[1])
 					require.Contains(t, lines[0], utils.ErrInvalidAPIResponseCode)
 					require.Contains(t, lines[0], "expected an environments page object, got null")
 					require.Contains(t, lines[0], "Probable Cause: Error occurred while generating a response body")
