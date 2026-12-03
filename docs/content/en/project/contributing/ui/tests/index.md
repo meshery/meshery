@@ -150,7 +150,7 @@ For more detail, you can read the [Playwright Cli docs](https://playwright.dev/d
 
 By default our test cases is running against both Meshery and Local Provider, we are utilizing playwright feature such as:
 
-- StorageState: In Meshery auth setup ([local.setup.js](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/local.setup.js) and [remote.setup.js](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/remote.setup.js)), we have 2 storage states, which store a session for Meshery and Local provider.
+- StorageState: In Meshery auth setup ([local.setup.ts](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/local.setup.ts) and [remote.setup.ts](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/remote.setup.ts)), we have 2 storage states, which store a session for Meshery and Local provider.
 - Project: After the setup completes, it will run the project-based test depending on which storage state for the Local Provider and one for the Meshery Provider
 - Test Parameterize:  In the Local provider we are limiting some features to test against. For the missing features, we leverage this playwright feature to check or even skip the test. If it is not possible to run then you need to specify the `provider` directly from the test, and make sure the test is wrapped using:
 
@@ -189,7 +189,7 @@ If a test is failing, fix it or mark it `test.fixme` with the tracking issue in 
 
 ## How much of the suite runs at once
 
-**The CI run is serial: one Playwright worker.** `ui/playwright.config.js` sets `workers: process.env.CI ? 1 : 4`, and a local run keeps 4. Raising the CI number is how this job goes back to failing for reasons that have nothing to do with the change under test.
+**The CI run is serial: one Playwright worker.** `ui/playwright.config.ts` sets `workers: process.env.CI ? 1 : 4`, and a local run keeps 4. Raising the CI number is how this job goes back to failing for reasons that have nothing to do with the change under test.
 
 The job runs the entire stack on a single 4-vCPU/16-GB hosted runner - a Kind cluster, the Meshery server container, and Playwright. Each worker adds a Chromium on top of that, and an over-subscribed runner does not fail like a broken test does. Two shapes to recognise, both from 2026-08-17, when the config carried `process.env.CI ? 4 : 4` under a comment that read "Opt out of parallel tests on CI":
 
