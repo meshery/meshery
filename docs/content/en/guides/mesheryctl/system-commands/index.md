@@ -81,7 +81,7 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 ### logs
 
-`mesheryctl system logs` prints Meshery Server's logs. Add `-f` (`--follow`) to keep streaming them, or pass a component name, for example `mesheryctl system logs meshery-istio`.
+See the [`mesheryctl system logs` reference]({{< ref "reference/mesheryctl/system/logs.md" >}}) for examples of printing, following, and selecting component logs.
 
 ### dashboard
 
