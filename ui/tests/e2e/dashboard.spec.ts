@@ -106,16 +106,23 @@ test.describe('Dashboard', () => {
     });
 
     const widgetsHeading = page.getByRole('heading', { name: 'Widgets', exact: true });
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save and Close', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
-    await expect(widgetsHeading).toBeVisible();
+    // The tooltip can replace the accessible name while leaving the visible label intact.
+    const cancel = page.getByRole('button').filter({ hasText: /^Cancel$/ });
 
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
-    await expect(widgetsHeading).toBeHidden();
-    expect(preferenceWrites).toEqual([]);
+    await test.step('Open the dashboard layout editor', async () => {
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Save and Close', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+      await expect(widgetsHeading).toBeVisible();
+    });
+
+    await test.step('Cancel editing without writing dashboard preferences', async () => {
+      await expect(cancel).toBeVisible();
+      await cancel.click();
+      await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+      await expect(widgetsHeading).toBeHidden();
+      expect(preferenceWrites).toEqual([]);
+    });
   });
 });
