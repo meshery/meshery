@@ -62,8 +62,8 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID 
 	return marshalMesheryResultsPage(resultPage), err
 }
 
-// GetAllResults returns a page of results. from and to, when set, are the first
-// and last days (YYYY-MM-DD) of the test start times to return.
+// GetAllResults returns a page of results. Nonempty from and to bounds are
+// inclusive calendar days in YYYY-MM-DD format.
 func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, to string, log logger.Handler) ([]byte, error) {
 	if from != "" {
 		if _, err := time.Parse(time.DateOnly, from); err != nil {
@@ -81,6 +81,7 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 	const runnerStart = "json_extract(CASE WHEN json_valid(result) THEN result END, '$.StartTime')"
 	const runnerDay = "SUBSTR(" + runnerStart + ", 1, 10)"
 	const runnerClock = "SUBSTR(" + runnerStart + ", 1, 19)"
+	// Round-trip the calendar day because SQLite can normalize impossible dates.
 	const startDay = "CASE WHEN DATE(" + runnerDay + ") = " + runnerDay +
 		" AND DATETIME(" + runnerClock + ", '+0 seconds') = REPLACE(" + runnerClock + ", 'T', ' ')" +
 		" AND SUBSTR(" + runnerStart + ", 11, 1) = 'T'" +
