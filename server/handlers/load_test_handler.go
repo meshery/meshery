@@ -55,13 +55,18 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	if req.Header.Get("Content-Type") == "application/json" {
 		body, err = yaml.JSONToYAML(body)
 		if err != nil {
-			h.log.Error(ErrPatternFile(err))
-			writeMeshkitError(w, ErrPatternFile(err), http.StatusInternalServerError)
+			h.log.Error(models.ErrUnmarshal(err, "performance test config"))
+			writeMeshkitError(w, models.ErrUnmarshal(err, "performance test config"), http.StatusBadRequest)
 			return
 		}
 	}
 
-	jsonBytes, _ := yaml.YAMLToJSON(body)
+	jsonBytes, err := yaml.YAMLToJSON(body)
+	if err != nil {
+		h.log.Error(models.ErrUnmarshal(err, "performance test config"))
+		writeMeshkitError(w, models.ErrUnmarshal(err, "performance test config"), http.StatusBadRequest)
+		return
+	}
 
 	perfTest := &models.PerformanceTestConfigFile{}
 	if err := json.Unmarshal(jsonBytes, perfTest); err != nil {
@@ -289,7 +294,7 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	if err != nil {
 		obj := "form"
 		h.log.Error(ErrParseBool(err, obj))
-		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusForbidden)
+		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
 		return
 	}
 	q := req.URL.Query()
@@ -338,7 +343,7 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	if err != nil {
 		obj := "load test duration"
 		h.log.Error(ErrParseBool(err, obj))
-		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusForbidden)
+		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
 		return
 	}
 
