@@ -54,9 +54,9 @@ describe('HandleError (ErrorHandling)', () => {
     const { result } = renderHook(() => HandleError());
     result.current(new Error('e1'), 'prefix', 'warning');
 
-    // Find the explicit "an error occured" call (avoid React internal noise).
+    // Find the explicit "an error occurred" call (avoid React internal noise).
     const ours = consoleSpy.mock.calls.find(
-      (args) => typeof args[0] === 'string' && args[0].includes('an error occured with severity'),
+      (args) => typeof args[0] === 'string' && args[0].includes('an error occurred with severity'),
     );
     expect(ours).toBeDefined();
     expect(ours![1]).toBe('warning');
