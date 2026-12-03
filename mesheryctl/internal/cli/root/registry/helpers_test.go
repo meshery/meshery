@@ -37,6 +37,16 @@ func TestGetSheetIDFromTitle(t *testing.T) {
 			want:  202,
 		},
 		{
+			name: "matching title with zero sheet ID returns 0",
+			spreadsheet: &sheets.Spreadsheet{
+				Sheets: []*sheets.Sheet{
+					{Properties: &sheets.SheetProperties{Title: "Models", SheetId: 0}},
+				},
+			},
+			title: "Models",
+			want:  0,
+		},
+		{
 			name: "skips nil sheet and nil properties entries",
 			spreadsheet: &sheets.Spreadsheet{
 				Sheets: []*sheets.Sheet{
