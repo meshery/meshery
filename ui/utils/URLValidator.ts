@@ -19,13 +19,20 @@ const USERINFO = /^[a-z0-9\-._~!$&'()*+,;=:@]*$/i;
 const BAD_ESCAPE = /%(?![0-9a-f]{2})/i;
 
 // The parser accepts hosts that can never resolve, such as `exa!mple.com` or
-// `example..com`, so each label of a hostname is checked after parsing: 1 to 63
-// letters, digits or hyphens, with no hyphen at either end, as the old pattern
-// required. One trailing dot (a fully qualified name such as `example.com.`) is
-// allowed, as before. IP addresses are already checked by the parser.
-const HOST_LABEL = /^[a-z0-9-]{1,63}$/;
+// `example..com`, so each label of a hostname is checked: 1 to 63 letters, digits
+// or hyphens, with no hyphen at either end, as the old pattern required. One
+// trailing dot (a fully qualified name such as `example.com.`) is allowed, as
+// before.
+const HOST_LABEL = /^[a-z0-9-]{1,63}$/i;
 const isHostLabel = (label: string) =>
   HOST_LABEL.test(label) && !label.startsWith('-') && !label.endsWith('-');
+const isHostName = (host: string) => {
+  const name = host.endsWith('.') ? host.slice(0, -1) : host;
+  return name.length <= 253 && name.split('.').every(isHostLabel);
+};
+
+// A host made only of digits and dots, or in brackets, is an IP address.
+const IP_HOST = /^(\[|[\d.]+(:|$))/;
 
 export const URLValidator = (url: unknown): boolean => {
   if (typeof url !== 'string' || FORBIDDEN.test(url)) {
@@ -47,14 +54,20 @@ export const URLValidator = (url: unknown): boolean => {
     return false;
   }
 
-  try {
-    const { hostname } = new URL(url);
-    if (hostname.startsWith('[')) {
-      return true;
+  const hostport = authority.slice(userinfo.length);
+  if (IP_HOST.test(hostport)) {
+    // The parser validates the address and its port.
+    try {
+      const { hostname } = new URL(url);
+      return hostname.startsWith('[') || isHostName(hostname);
+    } catch {
+      return false;
     }
-    const name = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
-    return name.length <= 253 && name.split('.').every(isHostLabel);
-  } catch {
-    return false;
   }
+
+  // A name is checked here and not by the parser, which reads a host whose last
+  // label is a number as an IPv4 address and rejects it: `vote.123` (service `vote`
+  // in namespace `123`) is a valid target that the server accepts.
+  const [host, port = '', ...rest] = hostport.split(':');
+  return rest.length === 0 && /^\d*$/.test(port) && Number(port) <= 65535 && isHostName(host);
 };
