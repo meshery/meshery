@@ -1,13 +1,13 @@
-// @ts-check
-const { defineConfig, devices } = require('@playwright/test');
-const { BASE_TIMEOUT } = require('./tests/e2e/delays');
-// Requiring this also loads ui/.env off CI - see tests/e2e/env.js.
-const { ENV } = require('./tests/e2e/env');
+import { defineConfig, devices } from '@playwright/test';
+import { BASE_TIMEOUT } from './tests/e2e/delays';
+// Importing this also loads ui/.env off CI - see tests/e2e/env.ts.
+import { ENV } from './tests/e2e/env';
+import type { ProjectFixtures } from './tests/e2e/fixtures/project';
 
 /**
  * @see https://playwright.dev/docs/test-configuration
  */
-module.exports = defineConfig({
+export default defineConfig<ProjectFixtures>({
   testDir: './tests/e2e',
   /* Run tests in files in parallel */
   fullyParallel: false,
@@ -44,10 +44,10 @@ module.exports = defineConfig({
    */
   workers: process.env.CI ? 1 : 4,
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-  // reporter: process.env.CI ? "./tests/e2e/custom-playwright-reporter.js" : "list",
+  // reporter: process.env.CI ? "./tests/e2e/custom-playwright-reporter.ts" : "list",
   reporter: [
     ['allure-playwright'],
-    ['./tests/e2e/custom-playwright-reporter.js'],
+    ['./tests/e2e/custom-playwright-reporter.ts'],
     ['html', { outputFolder: 'playwright-report', open: 'never' }],
   ],
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
@@ -72,11 +72,11 @@ module.exports = defineConfig({
     // setup
     {
       name: 'local-setup',
-      testMatch: 'tests/e2e/local.setup.js',
+      testMatch: 'tests/e2e/local.setup.ts',
     },
     {
       name: 'remote-setup',
-      testMatch: 'tests/e2e/remote.setup.js',
+      testMatch: 'tests/e2e/remote.setup.ts',
     },
     {
       name: 'chromium-meshery-provider',

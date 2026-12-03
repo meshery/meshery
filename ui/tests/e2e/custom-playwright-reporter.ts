@@ -2,40 +2,78 @@ import { readFileSync, writeFileSync } from 'fs';
 import { template } from 'lodash';
 import moment from 'moment';
 import path from 'path';
+import type {
+  FullConfig,
+  FullResult,
+  Reporter,
+  Suite,
+  TestCase,
+  TestResult,
+} from '@playwright/test/reporter';
 
-class MyReporter {
+interface TestTableRow {
+  provider: string;
+  project: string;
+  title: string;
+  tags: string;
+  statusEmoji: string;
+}
+
+interface FailedTestDetail {
+  provider: string;
+  project: string;
+  title: string;
+  tags: string;
+  fileLocation: string;
+  errorMessage: string;
+  snippet: string | null;
+}
+
+interface RelationshipTestData {
+  kind: string;
+  type: string;
+  subType: string;
+  from: string;
+  to: string;
+  model: string;
+  designName: string;
+  status: string;
+}
+
+class MyReporter implements Reporter {
   introMessage = '';
   totalTests = '';
   expectedTest = '';
-  testTableData = [];
-  failedTestDetails = [];
-  relationshipTestData = [];
-  seenRelationships = new Set();
+  testTableData: TestTableRow[] = [];
+  failedTestDetails: FailedTestDetail[] = [];
+  relationshipTestData: RelationshipTestData[] = [];
+  seenRelationships = new Set<string>();
   passed = 0;
   failed = 0;
   skipped = 0;
   flaky = 0;
   countLog = 1;
 
-  onBegin(_config, suite) {
+  onBegin(_config: FullConfig, suite: Suite): void {
     this.introMessage = `- Testing started at: ${moment().format('MMMM Do YYYY, h:mm:ss a')}`;
     this.totalTests = `- Total test cases: ${suite.allTests().length}`;
   }
 
-  onStdOut(chunk, _test, _result) {
+  onStdOut(chunk: string | Buffer, _test: TestCase, _result: TestResult): void {
     const text = chunk.toString('utf-8');
     process.stdout.write(text);
   }
 
-  onStdErr(chunk, _test, _result) {
+  onStdErr(chunk: string | Buffer, _test: TestCase, _result: TestResult): void {
     const text = chunk.toString('utf-8');
     process.stderr.write(text);
   }
 
-  onTestEnd(test, result) {
+  onTestEnd(test: TestCase, result: TestResult): void {
     const status = test.outcome();
-    const project = test.parent?.project()?.name;
-    const provider = test.parent?.project()?.use?.provider || 'Unknown';
+    const project = test.parent?.project()?.name ?? 'Unknown';
+    const projectUse = test.parent?.project()?.use as { provider?: string } | undefined;
+    const provider = projectUse?.provider || 'Unknown';
 
     this.displayLogs(project, test.title, test.tags, status, result);
     this.addTestTable(
@@ -54,7 +92,10 @@ class MyReporter {
       test.annotations?.filter((a) => a.type === 'relationship') || [];
     for (const annotation of relationshipAnnotations) {
       try {
-        const data = JSON.parse(annotation.description);
+        if (!annotation.description) {
+          continue;
+        }
+        const data = JSON.parse(annotation.description) as RelationshipTestData;
         this.collectRelationshipData(data);
       } catch {
         // Skip invalid annotations
@@ -62,7 +103,7 @@ class MyReporter {
     }
   }
 
-  collectRelationshipData(data) {
+  collectRelationshipData(data: RelationshipTestData): void {
     // Create a unique key for deduplication
     const key = `${data.kind}|${data.type}|${data.subType}|${data.from}|${data.to}|${data.model}|${data.designName}`;
 
@@ -74,7 +115,7 @@ class MyReporter {
     this.relationshipTestData.push(data);
   }
 
-  buildRelationshipTestTable() {
+  buildRelationshipTestTable(): string {
     // Sort by kind, type, subType, model, from, to
     this.relationshipTestData.sort((a, b) => {
       return (
@@ -98,7 +139,7 @@ class MyReporter {
     return table;
   }
 
-  buildTestTable() {
+  buildTestTable(): string {
     // Sort by provider, then by project, then by title
     this.testTableData.sort((a, b) => {
       return (
@@ -120,7 +161,7 @@ class MyReporter {
     return table;
   }
 
-  buildFailedTestDetails() {
+  buildFailedTestDetails(): string {
     if (this.failedTestDetails.length === 0) {
       return '';
     }
@@ -147,7 +188,7 @@ ${failedTest.snippet ? `**Code Snippet:**\n\`\`\`\n${failedTest.snippet}\n\`\`\`
     return details;
   }
 
-  async onEnd(result) {
+  async onEnd(result: FullResult): Promise<void> {
     const message = await this.buildMessage(result);
 
     try {
@@ -157,7 +198,13 @@ ${failedTest.snippet ? `**Code Snippet:**\n\`\`\`\n${failedTest.snippet}\n\`\`\`
     }
   }
 
-  displayLogs(project, title, tags, status, result) {
+  displayLogs(
+    project: string,
+    title: string,
+    tags: string[],
+    status: ReturnType<TestCase['outcome']>,
+    result: TestResult,
+  ): void {
     const allTags = tags.map((item) => item.replace('@', '')).join(', ');
 
     const logs = `${
@@ -181,7 +228,16 @@ ${failedTest.snippet ? `**Code Snippet:**\n\`\`\`\n${failedTest.snippet}\n\`\`\`
     this.countLog++;
   }
 
-  addTestTable(project, provider, title, tags, status, retry, retries, result) {
+  addTestTable(
+    project: string,
+    provider: string,
+    title: string,
+    tags: string[],
+    status: ReturnType<TestCase['outcome']>,
+    retry: number,
+    retries: number,
+    result: TestResult,
+  ): void {
     this.countTestStatus(tags, status, retry, retries);
 
     const lastRetriesRun = retry === retries;
@@ -225,7 +281,12 @@ ${failedTest.snippet ? `**Code Snippet:**\n\`\`\`\n${failedTest.snippet}\n\`\`\`
     }
   }
 
-  countTestStatus(tags, status, retry, retries) {
+  countTestStatus(
+    tags: string[],
+    status: ReturnType<TestCase['outcome']>,
+    retry: number,
+    retries: number,
+  ): void {
     const lastRetriesRun = retry === retries;
     const isFail = status === 'unexpected';
     const isSkipped = status === 'skipped';
@@ -251,7 +312,7 @@ ${failedTest.snippet ? `**Code Snippet:**\n\`\`\`\n${failedTest.snippet}\n\`\`\`
     }
   }
 
-  getStatusEmoji(tags, status) {
+  getStatusEmoji(tags: string[], status: ReturnType<TestCase['outcome']>): string {
     const isFlakyTest = tags.includes('@unstable');
 
     if (status === 'expected') {
@@ -269,7 +330,7 @@ ${failedTest.snippet ? `**Code Snippet:**\n\`\`\`\n${failedTest.snippet}\n\`\`\`
     return '➖';
   }
 
-  async buildMessage(result) {
+  async buildMessage(result: FullResult): Promise<string> {
     const duration = moment.duration(result.duration, 'milliseconds');
     const minutes = Math.floor(duration.asMinutes());
     const seconds = duration.seconds();
