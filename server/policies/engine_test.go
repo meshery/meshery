@@ -809,6 +809,9 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 	if len(gbkchMatches) != 1 {
 		t.Fatalf("Expected exactly 1 ClusterRoleBinding->ClusterRole relationship, got %d", len(gbkchMatches))
 	}
+	if fromComponentID(gbkchMatches[0]) != crbID.String() || toComponentID(gbkchMatches[0]) != crID.String() {
+		t.Fatalf("Expected ClusterRoleBinding->ClusterRole relationship, got %s->%s", fromComponentID(gbkchMatches[0]), toComponentID(gbkchMatches[0]))
+	}
 	kecebGhostMatches := policy.IdentifyRelationship(kecebRel, designClusterOnly)
 	if len(kecebGhostMatches) != 0 {
 		t.Fatalf("Expected 0 relationships from RoleBinding->Role on ClusterRole/ClusterRoleBinding, got %d ghost relationship(s)", len(kecebGhostMatches))
@@ -821,8 +824,14 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 	if len(gbkchAll) != 1 {
 		t.Fatalf("Expected exactly 1 gbkch relationship on full design, got %d", len(gbkchAll))
 	}
+	if fromComponentID(gbkchAll[0]) != crbID.String() || toComponentID(gbkchAll[0]) != crID.String() {
+		t.Fatalf("Expected ClusterRoleBinding->ClusterRole relationship, got %s->%s", fromComponentID(gbkchAll[0]), toComponentID(gbkchAll[0]))
+	}
 	kecebAll := policy.IdentifyRelationship(kecebRel, designAll)
 	if len(kecebAll) != 1 {
 		t.Fatalf("Expected exactly 1 keceb relationship on full design, got %d", len(kecebAll))
+	}
+	if fromComponentID(kecebAll[0]) != rbID.String() || toComponentID(kecebAll[0]) != roleID.String() {
+		t.Fatalf("Expected RoleBinding->Role relationship, got %s->%s", fromComponentID(kecebAll[0]), toComponentID(kecebAll[0]))
 	}
 }
