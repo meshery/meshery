@@ -156,6 +156,10 @@ func TestGenNumberStaysInBounds(t *testing.T) {
 		{"number multipleOf inside a fractional range", `{"type": "number", "minimum": 0.15, "maximum": 0.31, "multipleOf": 0.1}`, 0.2, false},
 		{"number multipleOf and no bounds", `{"type": "number", "multipleOf": 0.15}`, 1.2, false},
 		{"number multipleOf 0.35 and no bounds", `{"type": "number", "multipleOf": 0.35}`, 1.4, false},
+		// reviewed on #24688 (round 6): allOf keeps a boolean flag with its bound
+		{"allOf keeps the exclusive flag of the tighter minimum", `{"type": "integer", "minimum": 0, "exclusiveMinimum": false, "allOf": [{"minimum": 5, "exclusiveMinimum": true}]}`, 6, true},
+		{"allOf keeps the exclusive flag of the tighter maximum", `{"type": "integer", "maximum": 10, "exclusiveMaximum": false, "allOf": [{"maximum": -2, "exclusiveMaximum": true}]}`, -3, true},
+		{"allOf exclusive minimum wins a tie", `{"type": "integer", "minimum": 5, "allOf": [{"minimum": 5, "exclusiveMinimum": true}]}`, 6, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -404,6 +408,8 @@ func TestGenRound5BothAccept(t *testing.T) {
 	}{
 		{"allOf keeps the tighter minimum", `{"type": "integer", "minimum": 0, "allOf": [{"minimum": 5}]}`, 5.0},
 		{"allOf keeps the tighter maximum", `{"type": "integer", "maximum": 10, "allOf": [{"maximum": -2}]}`, -2.0},
+		{"allOf keeps the tighter numeric exclusiveMinimum", `{"type": "integer", "exclusiveMinimum": 0, "allOf": [{"exclusiveMinimum": 5}]}`, 6.0},
+		{"allOf keeps the tighter numeric exclusiveMaximum", `{"type": "integer", "exclusiveMaximum": 10, "allOf": [{"exclusiveMaximum": -2}]}`, -3.0},
 		{"default rejected by qri's multipleOf rule", `{"type": "number", "minimum": 0, "multipleOf": 0.1, "default": 0.3}`, 0.0},
 		{"null-only type", `{"type": "null"}`, nil},
 		{"null-only type list", `{"type": ["null"]}`, nil},
@@ -464,4 +470,33 @@ func TestMutationsRound5(t *testing.T) {
 	assert.NotContains(t, m, "null on nullable (valid)")
 	assert.False(t, m["null allowed by type, not in enum"].expectValid)
 	assert.True(t, kinds(`{"type": ["integer", "null"]}`)["null on nullable (valid)"].expectValid)
+
+	// type null allows null.
+	m = kinds(`{"type": "null"}`)
+	assert.NotContains(t, m, "null on non-nullable")
+	assert.True(t, m["null on nullable (valid)"].expectValid)
+}
+
+// Reviewed on #24688 (round 6): allOf pairs a boolean exclusive flag with the
+// bound it modifies, so a merged bound is not labelled exclusive when the
+// branch that set it is inclusive.
+func TestMutationsAllOfExclusiveFlag(t *testing.T) {
+	merged := func(schema string) map[string]mutation {
+		out := map[string]mutation{}
+		for _, m := range mutationsFor(target{path: []interface{}{"a"}, schema: merge(decode(t, schema))}) {
+			out[m.kind] = m
+		}
+		return out
+	}
+
+	inclusive := `{"type": "integer", "minimum": 0, "exclusiveMinimum": true, "allOf": [{"minimum": 5}]}`
+	ks := &openapi3.Schema{}
+	require.NoError(t, json.Unmarshal([]byte(inclusive), ks))
+	require.NoError(t, ks.VisitJSON(5.0, kinOptions...), "5 satisfies both branches")
+	assert.NotContains(t, merged(inclusive), "equals exclusiveMinimum (boolean form)")
+
+	exclusive := `{"type": "integer", "minimum": 0, "allOf": [{"minimum": 5, "exclusiveMinimum": true}]}`
+	m := merged(exclusive)
+	assert.Equal(t, 5.0, m["equals exclusiveMinimum (boolean form)"].value)
+	assert.Equal(t, 4.0, m["below minimum"].value)
 }

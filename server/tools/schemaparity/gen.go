@@ -27,8 +27,57 @@ type target struct {
 
 // lowerBounds and upperBounds are the keywords that, when several allOf
 // branches set them, combine by taking the tighter value.
-var lowerBounds = map[string]bool{"minimum": true, "minLength": true, "minItems": true, "minProperties": true}
-var upperBounds = map[string]bool{"maximum": true, "maxLength": true, "maxItems": true, "maxProperties": true}
+var lowerBounds = map[string]bool{"minLength": true, "minItems": true, "minProperties": true}
+var upperBounds = map[string]bool{"maxLength": true, "maxItems": true, "maxProperties": true}
+
+// mergeNumericBound sets out's bound / exclusive keyword pair (minimum and
+// exclusiveMinimum, or maximum and exclusiveMaximum) to the tightest bound
+// among schemas; tighter(a, b) reports whether a is stricter than b. A
+// boolean exclusive flag goes with the bound it modifies, and an exclusive
+// bound wins a tie with an inclusive one. Numeric (Draft-06) exclusive bounds
+// stay in that form unless a schema uses the boolean form.
+func mergeNumericBound(out map[string]interface{}, schemas []map[string]interface{}, bound, exKey string, tighter func(a, b float64) bool) {
+	var inc, exc float64
+	hasInc, hasExc, boolForm := false, false, false
+	take := func(v float64, ex bool) {
+		if ex {
+			if !hasExc || tighter(v, exc) {
+				exc, hasExc = v, true
+			}
+		} else if !hasInc || tighter(v, inc) {
+			inc, hasInc = v, true
+		}
+	}
+	for _, s := range schemas {
+		flag, isBool := s[exKey].(bool)
+		boolForm = boolForm || isBool
+		if n, ok := num(s[exKey]); ok {
+			take(n, true)
+		}
+		if b, ok := num(s[bound]); ok {
+			take(b, isBool && flag)
+		}
+	}
+	if !hasInc && !hasExc {
+		return
+	}
+	delete(out, bound)
+	delete(out, exKey)
+	if !boolForm {
+		if hasInc {
+			out[bound] = inc
+		}
+		if hasExc {
+			out[exKey] = exc
+		}
+		return
+	}
+	if hasExc && (!hasInc || !tighter(inc, exc)) {
+		out[bound], out[exKey] = exc, true
+	} else {
+		out[bound], out[exKey] = inc, false
+	}
+}
 
 // mergeKeyword combines a keyword that appears in more than one allOf branch.
 // Numeric bounds keep the tighter value, so every branch's constraint holds;
@@ -71,14 +120,17 @@ func merge(s map[string]interface{}) map[string]interface{} {
 	if r, ok := out["required"].([]interface{}); ok {
 		req = append(req, r...)
 	}
+	parts := []map[string]interface{}{s}
 	for _, b := range all {
 		bm, ok := b.(map[string]interface{})
 		if !ok {
 			continue
 		}
 		bm = merge(bm)
+		parts = append(parts, bm)
 		for k, v := range bm {
 			switch k {
+			case "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum":
 			case "properties":
 				if p, ok := v.(map[string]interface{}); ok {
 					for pk, pv := range p {
@@ -94,6 +146,8 @@ func merge(s map[string]interface{}) map[string]interface{} {
 			}
 		}
 	}
+	mergeNumericBound(out, parts, "minimum", "exclusiveMinimum", func(a, b float64) bool { return a > b })
+	mergeNumericBound(out, parts, "maximum", "exclusiveMaximum", func(a, b float64) bool { return a < b })
 	if len(props) > 0 {
 		out["properties"] = props
 	}
@@ -478,7 +532,7 @@ func mutationsFor(t target) []mutation {
 	if t.required {
 		ms = append(ms, mutation{kind: "missing required", path: t.path, remove: true})
 	}
-	if n, ok := s["nullable"].(bool); (ok && n) || typeAllows(types, nil) {
+	if n, ok := s["nullable"].(bool); (ok && n) || typ == "null" || typeAllows(types, nil) {
 		if e, ok := s["enum"].([]interface{}); ok && len(e) > 0 && !containsNil(e) {
 			// The type allows null but the enum doesn't, so null isn't valid.
 			ms = append(ms, mutation{kind: "null allowed by type, not in enum", path: t.path, value: nil})
