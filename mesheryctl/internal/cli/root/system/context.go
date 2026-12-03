@@ -478,7 +478,7 @@ mesheryctl system context
 		}
 
 		if ok := utils.IsValidSubcommand(cmd.Commands(), args[0]); !ok {
-			return errors.New(utils.SystemContextSubError(fmt.Sprintf("'%s' is an invalid command. Include one of these arguments: [ create | delete | list | switch | view ]. Use 'mesheryctl system context --help' to display sample usage.\n", args[0]), "context"))
+			return errors.New(utils.SystemContextSubError(fmt.Sprintf("'%s' is an invalid command. Include one of these arguments: [%s]. Use 'mesheryctl system context --help' to display sample usage.\n", args[0], utils.SubcommandNames(cmd.Commands())), "context"))
 		}
 
 		return nil

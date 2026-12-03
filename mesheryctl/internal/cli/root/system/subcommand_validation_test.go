@@ -15,11 +15,13 @@ func TestSystemChildSubcommandValidation(t *testing.T) {
 		name        string
 		args        []string
 		wantContain string
+		wantOptions string
 	}{
 		{
 			name:        "channel rejects top-level system subcommand",
 			args:        []string{"channel", "reset"},
 			wantContain: "'reset' is an invalid subcommand",
+			wantOptions: "set, switch, view",
 		},
 		{
 			name:        "config rejects top-level system subcommand",
@@ -30,11 +32,13 @@ func TestSystemChildSubcommandValidation(t *testing.T) {
 			name:        "context rejects top-level system subcommand",
 			args:        []string{"context", "start"},
 			wantContain: "'start' is an invalid command",
+			wantOptions: "create, delete, list, switch, view",
 		},
 		{
 			name:        "provider rejects top-level system subcommand",
 			args:        []string{"provider", "start"},
 			wantContain: "'start' is an invalid subcommand",
+			wantOptions: "list, reset, set, switch, view",
 		},
 		{
 			name:        "token rejects top-level system subcommand",
@@ -57,6 +61,9 @@ func TestSystemChildSubcommandValidation(t *testing.T) {
 			err := SystemCmd.Execute()
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantContain)
+			if tt.wantOptions != "" {
+				assert.Contains(t, err.Error(), tt.wantOptions)
+			}
 		})
 	}
 }
