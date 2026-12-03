@@ -428,17 +428,21 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				go func(inst *machines.StateMachine) {
 					defer cancel()
 					_, local := provider.(*models.DefaultLocalProvider)
+					if local && status == connections.DELETED {
+						return
+					}
+					recovering := local && status == connections.NOTFOUND
 					eventType := mhelpers.StatusToEvent(status)
-					if local && status == connections.NOTFOUND {
+					if recovering {
 						eventType = machines.Discovery
 						inst.ResetState()
 					}
 					event, err := inst.SendEvent(transitionCtx, eventType, nil)
-					if local && eventType == machines.Discovery {
+					if recovering {
 						h.reportBackgroundDiscovery(provider, token, userID, event, err)
 						return
 					}
-					if err != nil || machines.IsRecurrence(event, err) || (event != nil && event.ResolvedAt != nil) {
+					if err != nil || machines.IsRecurrence(event, err) {
 						h.reportMachineOutcome(provider, token, userID, event, err)
 					}
 				}(inst)

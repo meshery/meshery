@@ -817,7 +817,7 @@ users:
 		t.Fatalf("mark connection not found: %v", err)
 	}
 	owner := uuid.Must(uuid.NewV4())
-	key := kubernetes.UnreachableConditionKey(conn.ID)
+	key := models.KubernetesUnreachableConditionKey(conn.ID)
 	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
 	if err != nil {

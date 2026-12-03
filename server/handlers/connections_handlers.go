@@ -670,7 +670,14 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	// the payload id is nil, so pin it here for both of them.
 	connection.ID = connectionID
 
-	updatedConnection, err := provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
+	var updatedConnection *connections.Connection
+	var retirementEvents []events.Event
+	if local, ok := provider.(*models.DefaultLocalProvider); ok && connection.Status == connections.DELETED {
+		deletion := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("delete").Build()
+		updatedConnection, retirementEvents, err = local.RetireConnection(*deletion, connection)
+	} else {
+		updatedConnection, err = provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
+	}
 	if err != nil {
 		_err := ErrFailToSave(err, obj)
 		metadata := map[string]interface{}{
@@ -683,6 +690,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		writeMeshkitError(w, _err, http.StatusInternalServerError)
 		return
 	}
+	h.publishConnectionEvents(retirementEvents)
 
 	// TODO enhance event with information about meshsync deployment mode change
 	description := fmt.Sprintf("Connection %s updated.", updatedConnection.Name)
@@ -808,7 +816,14 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
 			eventType := helpers.StatusToEvent(status)
-			event, err := inst.SendEvent(detachedCtx, eventType, nil)
+			_, local := provider.(*models.DefaultLocalProvider)
+			var event *events.Event
+			var err error
+			if local && status == connections.DELETED {
+				event, err = inst.RunDeleteTeardown(detachedCtx)
+			} else {
+				event, err = inst.SendEvent(detachedCtx, eventType, nil)
+			}
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
@@ -817,9 +832,12 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 
 			if status == connections.DELETED {
 				smInstanceTracker.CompareAndDelete(inst.ID, inst)
+				if local {
+					return
+				}
 			}
 
-			if _, local := provider.(*models.DefaultLocalProvider); local && eventType == machines.Discovery && event != nil && event.ResolvedAt != nil {
+			if local && eventType == machines.Discovery && event != nil && event.ResolvedAt != nil {
 				h.reportBackgroundDiscovery(provider, token, userID, event, nil)
 				return
 			}
@@ -872,6 +890,7 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		systemID = *h.SystemID
 	}
 	eventBuilder := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("delete")
+	local, isLocal := provider.(*models.DefaultLocalProvider)
 
 	resolvesUnreachable := false
 	existing, _, gerr := provider.GetConnectionByID(token, connectionID)
@@ -980,7 +999,13 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		if inst != nil && helpers.HasMachineContext(inst) {
 			detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), defaultFSMTransitionTimeout)
 			defer cancel()
-			event, sendErr := inst.SendEvent(detachedCtx, machines.Delete, nil)
+			var event *events.Event
+			var sendErr error
+			if isLocal {
+				event, sendErr = inst.RunDeleteTeardown(detachedCtx)
+			} else {
+				event, sendErr = inst.SendEvent(detachedCtx, machines.Delete, nil)
+			}
 			if sendErr != nil {
 				h.log.Warnf("failed to transition Kubernetes connection %s to deleted during teardown: %v", connectionID, sendErr)
 			} else if event != nil && event.ResolvedAt != nil {
@@ -989,7 +1014,13 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		}
 	}
 
-	deletedConnection, err := provider.DeleteConnection(req, connectionID)
+	var deletedConnection *connections.Connection
+	var retirementEvents []events.Event
+	if isLocal {
+		deletedConnection, retirementEvents, err = local.RetireConnection(*eventBuilder.Build(), nil)
+	} else {
+		deletedConnection, err = provider.DeleteConnection(req, connectionID)
+	}
 	if err != nil {
 		if isKubernetes && h.ConnectionToStateMachineInstanceTracker != nil && inst != nil {
 			h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connectionID, inst)
@@ -1036,9 +1067,6 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		deletedConnection.Status == connections.ConnectionStatus(machines.NOTFOUND) {
 		resolvesUnreachable = true
 	}
-	if _, local := provider.(*models.DefaultLocalProvider); local {
-		resolvesUnreachable = isKubernetes || (deletedConnection != nil && strings.EqualFold(deletedConnection.Kind, "kubernetes"))
-	}
 
 	// Nothing can drive a deleted connection's machine any more; left in the
 	// tracker, the Kubernetes middlewares would keep probing it.
@@ -1056,16 +1084,18 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	if deletedConnection != nil && deletedConnection.Name != "" {
 		deletedName = deletedConnection.Name
 	}
-	description := fmt.Sprintf("Connection %s deleted.", deletedName)
-	if resolvesUnreachable {
-		eventBuilder = eventBuilder.WithCategory("connection").WithSeverity(events.Success).
-			Resolves(kubernetes.UnreachableConditionKey(connectionID), time.Now().UTC())
+	if len(retirementEvents) != 0 {
+		h.publishConnectionEvents(retirementEvents)
 	} else {
-		eventBuilder = eventBuilder.WithSeverity(events.Informational)
+		description := fmt.Sprintf("Connection %s deleted.", deletedName)
+		if !isLocal && resolvesUnreachable {
+			eventBuilder = eventBuilder.WithSeverity(events.Success).
+				Resolves(models.KubernetesUnreachableConditionKey(connectionID), time.Now().UTC())
+		} else {
+			eventBuilder = eventBuilder.WithSeverity(events.Informational)
+		}
+		h.persistAndPublish(provider, token, userID, eventBuilder.WithDescription(description).Build())
 	}
-	event := eventBuilder.WithDescription(description).Build()
-
-	h.reportMachineOutcome(provider, token, userID, event, nil)
 
 	h.log.Info("connection deleted.")
 	w.WriteHeader(http.StatusOK)

@@ -605,6 +605,63 @@ func TestResolveConnectionConditionPostgresPreservesConcurrentFailure(t *testing
 	}
 }
 
+func TestResolveConnectionConditionPostgresWaitsForDisconnect(t *testing.T) {
+	p, applicationName := newPostgresCorrelationTestPersister(t)
+	if err := p.DB.AutoMigrate(&connections.Connection{}); err != nil {
+		t.Fatalf("migrate connections: %v", err)
+	}
+	connection := connections.Connection{ID: mustUUID(t), Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED}
+	if err := p.DB.Create(&connection).Error; err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	owner := mustUUID(t)
+	key := KubernetesUnreachableConditionKey(connection.ID)
+	mustPersist(t, p, conditionEvent(owner, key, "unreachable").Build())
+
+	tx := p.DB.Begin()
+	if tx.Error != nil {
+		t.Fatalf("begin disconnect: %v", tx.Error)
+	}
+	defer tx.Rollback()
+	var backendPID int
+	if err := tx.Raw("SELECT pg_backend_pid()").Scan(&backendPID).Error; err != nil {
+		t.Fatalf("get disconnect backend PID: %v", err)
+	}
+	if err := tx.Model(&connection).UpdateColumn("status", connections.DISCONNECTED).Error; err != nil {
+		t.Fatalf("stage disconnect: %v", err)
+	}
+
+	done := make(chan error, 1)
+	recovery := events.NewEvent().ActedUpon(connection.ID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
+	go func() {
+		provider := &DefaultLocalProvider{EventsPersister: p}
+		resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED)
+		if err == nil && len(resolved) != 0 {
+			err = fmt.Errorf("resolved %d conditions after disconnect", len(resolved))
+		}
+		done <- err
+	}()
+	waitErr := waitForPostgresBlockedWriter(p, applicationName, backendPID, 5*time.Second)
+	if err := tx.Commit().Error; err != nil {
+		t.Fatalf("commit disconnect: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("recovery did not finish after disconnect committed")
+	}
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+	rows := storedEvents(t, p, owner)
+	if len(rows) != 1 || rows[0].ResolvedAt != nil {
+		t.Fatalf("stored conditions = %+v, want the original condition still open", rows)
+	}
+}
+
 func waitForPostgresBlockedWriter(p *EventsPersister, applicationName string, blockingPID int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
-	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
@@ -224,7 +223,7 @@ func TestReportBackgroundDiscoveryResolvesSharedConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
-	key := kubernetes.UnreachableConditionKey(saved.ID)
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	otherKey := models.ConditionKey("k8s-connection", uuid.Must(uuid.NewV4()).String(), "unreachable")
 
 	open := func(owner uuid.UUID, key string) *events.Event {
@@ -308,7 +307,7 @@ func TestHealthyDiscoveryRetriesUnresolvedCondition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
-	key := kubernetes.UnreachableConditionKey(saved.ID)
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
 	if err != nil {
@@ -346,7 +345,7 @@ func TestReportBackgroundDiscoveryRecoveryWithoutOpenConditionIsANoOp(t *testing
 	if err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
-	key := kubernetes.UnreachableConditionKey(saved.ID)
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	recovery := events.NewEvent().FromOwner(observer).ActedUpon(saved.ID).WithCategory("connection").WithAction("update").
 		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).
 		WithSeverity(events.Success).WithDescription("connection reachable").Resolves(key, time.Now().UTC()).Build()

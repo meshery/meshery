@@ -15,6 +15,7 @@ import (
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -243,7 +244,8 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 	}
 
 	connectionUUID := contextUUID
-	if _, local := provider.(*models.DefaultLocalProvider); local {
+	localProvider, local := provider.(*models.DefaultLocalProvider)
+	if local {
 		if linkedID := uuid.FromStringOrNil(k8scontext.ConnectionID); linkedID != uuid.Nil {
 			connectionUUID = linkedID
 		}
@@ -261,6 +263,14 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		"kubernetes",
 		kubernetes.AssignInitialCtx,
 	)
+	if err == nil && local {
+		deletion := newEvent().ActedUpon(connectionUUID).Build()
+		var retired []events.Event
+		_, retired, err = localProvider.RetireConnection(*deletion, &connections.ConnectionPayload{})
+		if err == nil {
+			h.publishConnectionEvents(retired)
+		}
+	}
 	// A machine that never initialized has no FSM state to unwind and no
 	// cluster-side resources to clean up: DeleteAction's work (undeploying
 	// operators, flushing MeshSync data) all runs off a MachineCtx that was
@@ -272,7 +282,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		if smInstanceTracker != nil && inst != nil {
 			smInstanceTracker.CompareAndDelete(connectionUUID, inst)
 		}
-	} else {
+	} else if err == nil {
 		// Detach from the request context so cancellation on HTTP handler exit
 		// does not abort background state machine transitions, bounded by a timeout.
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), defaultFSMTransitionTimeout)
@@ -282,7 +292,13 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 			if smInstanceTracker != nil {
 				defer smInstanceTracker.CompareAndDelete(connectionUUID, inst)
 			}
-			event, err := inst.SendEvent(detachedCtx, machines.Delete, nil)
+			var event *events.Event
+			var err error
+			if local {
+				event, err = inst.RunDeleteTeardown(detachedCtx)
+			} else {
+				event, err = inst.SendEvent(detachedCtx, machines.Delete, nil)
+			}
 			if err != nil {
 				if h.log != nil {
 					h.log.Error(err)
@@ -294,7 +310,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 				return
 			}
 
-			if event != nil && event.ResolvedAt != nil {
+			if !local && event != nil && event.ResolvedAt != nil {
 				h.reportMachineOutcome(provider, token, userID, event, nil)
 			}
 		}(inst)

@@ -21,6 +21,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
+	"gorm.io/gorm"
 )
 
 // newDeleteConnectionFixture wires the handler the way the router does, over a
@@ -253,7 +254,7 @@ func TestDeleteConnectionResolvesTheUnreachableCondition(t *testing.T) {
 		if err != nil {
 			t.Fatalf("save connection: %v", err)
 		}
-		key := kubernetes.UnreachableConditionKey(saved.ID)
+		key := models.KubernetesUnreachableConditionKey(saved.ID)
 		if _, err := provider.PersistEvent(*events.NewEvent().FromOwner(user.ID).WithCategory("connection").
 			WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), ""); err != nil {
 			t.Fatalf("open the condition: %v", err)
@@ -302,7 +303,7 @@ func TestDeleteConnectionRecordsEventWhenNoOpenCondition(t *testing.T) {
 	}
 
 	var rows []events.Event
-	if err := provider.EventsPersister.DB.Where("correlation_key = ?", kubernetes.UnreachableConditionKey(saved.ID)).Find(&rows).Error; err != nil {
+	if err := provider.EventsPersister.DB.Where("correlation_key = ?", models.KubernetesUnreachableConditionKey(saved.ID)).Find(&rows).Error; err != nil {
 		t.Fatalf("read events: %v", err)
 	}
 	if len(rows) != 1 {
@@ -339,7 +340,7 @@ func TestDeleteConnectionResolvesOpenConditionWithoutASecondEvent(t *testing.T) 
 	if err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
-	key := kubernetes.UnreachableConditionKey(saved.ID)
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(user.ID).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
 	if err != nil {
@@ -374,7 +375,7 @@ func TestDeleteConnectionRecordsDeletingUserWhenAnotherOwnerHadTheCondition(t *t
 	if err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
-	key := kubernetes.UnreachableConditionKey(saved.ID)
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(otherOwner).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
 	if err != nil {
@@ -422,7 +423,7 @@ func TestDeleteContextResolvesTheLinkedConnectionCondition(t *testing.T) {
 	if _, err := provider.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil {
 		t.Fatalf("save context: %v", err)
 	}
-	key := kubernetes.UnreachableConditionKey(saved.ID)
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
 	if err != nil {
@@ -464,9 +465,15 @@ func TestDeleteContextResolvesTheLinkedConnectionCondition(t *testing.T) {
 }
 
 func TestDeletionKeepsNewerConditionOpen(t *testing.T) {
-	h, provider := newDeleteConnectionFixture(t)
+	_, provider := newDeleteConnectionFixture(t)
 	owner := uuid.Must(uuid.NewV4())
-	key := kubernetes.UnreachableConditionKey(uuid.Must(uuid.NewV4()))
+	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	deletedAt := time.Now().UTC().Add(-time.Minute)
 	observedAt := deletedAt.Add(30 * time.Second)
 	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
@@ -475,9 +482,11 @@ func TestDeletionKeepsNewerConditionOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open condition: %v", err)
 	}
-	deletion := events.NewEvent().FromOwner(owner).WithCategory("connection").WithAction("delete").
+	deletion := events.NewEvent().FromOwner(owner).ActedUpon(saved.ID).WithCategory("connection").WithAction("delete").
 		WithSeverity(events.Success).Resolves(key, deletedAt).Build()
-	h.reportMachineOutcome(provider, "", owner, deletion, nil)
+	if _, _, err := provider.RetireConnection(*deletion, nil); err != nil {
+		t.Fatalf("retire connection: %v", err)
+	}
 	var rows []events.Event
 	if err := provider.EventsPersister.DB.Find(&rows).Error; err != nil {
 		t.Fatalf("read events: %v", err)
@@ -489,6 +498,119 @@ func TestDeletionKeepsNewerConditionOpen(t *testing.T) {
 		if row.ID == opened.Event.ID && row.ResolvedAt != nil {
 			t.Fatal("deletion closed a newer failure")
 		}
+	}
+}
+
+func TestLocalKubernetesDeletionRollsBackOnEventFailure(t *testing.T) {
+	for _, method := range []string{"connection delete", "context delete", "status update"} {
+		t.Run(method, func(t *testing.T) {
+			h, provider := newDeleteConnectionFixture(t)
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			owner := uuid.Must(uuid.NewV4())
+			saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+				Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED,
+			})
+			if err != nil {
+				t.Fatalf("save connection: %v", err)
+			}
+			if method != "status update" {
+				k8sContext := models.K8sContext{ID: saved.ID.String(), ConnectionID: saved.ID.String(), Name: saved.Name}
+				if _, err := provider.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil {
+					t.Fatalf("save context: %v", err)
+				}
+				h.ConnectionToStateMachineInstanceTracker.Add(saved.ID, &machines.StateMachine{
+					ID: saved.ID, Name: "kubernetes", CurrentState: machines.CONNECTED, Log: h.log, Provider: provider,
+					Context: &kubernetes.MachineCtx{K8sContext: k8sContext},
+					States: machines.States{
+						machines.CONNECTED: {Events: machines.Events{machines.Delete: machines.DELETED}},
+						machines.DELETED:   {Action: &recordingDeleteAction{}},
+					},
+				})
+			}
+			key := models.KubernetesUnreachableConditionKey(saved.ID)
+			if _, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
+				WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), ""); err != nil {
+				t.Fatalf("open condition: %v", err)
+			}
+			stream, stop := h.config.EventBroadcaster.Subscribe(owner)
+			defer stop()
+			if err := provider.EventsPersister.DB.Callback().Update().Before("gorm:update").Register("test:fail_resolution", func(tx *gorm.DB) {
+				if tx.Statement.Table == "events" {
+					_ = tx.AddError(errors.New("simulated event update failure"))
+				}
+			}); err != nil {
+				t.Fatalf("register update callback: %v", err)
+			}
+
+			rec := httptest.NewRecorder()
+			switch method {
+			case "connection delete":
+				req := httptest.NewRequest(http.MethodDelete, "/api/integrations/connections/"+saved.ID.String(), nil)
+				h.DeleteConnection(rec, mux.SetURLVars(req, map[string]string{"connectionId": saved.ID.String()}), nil, user, provider)
+			case "context delete":
+				req := httptest.NewRequest(http.MethodDelete, "/api/system/kubernetes/contexts/"+saved.ID.String(), nil)
+				req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "token"))
+				h.DeleteContext(rec, mux.SetURLVars(req, map[string]string{"id": saved.ID.String()}), nil, user, provider)
+			case "status update":
+				req := httptest.NewRequest(http.MethodPut, "/api/integrations/connections/"+saved.ID.String(), strings.NewReader(`{"status":"deleted"}`))
+				h.UpdateConnectionById(rec, mux.SetURLVars(req, map[string]string{"connectionId": saved.ID.String()}), nil, user, provider)
+			}
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d. body: %s", rec.Code, rec.Body.String())
+			}
+			conn, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
+			if err != nil || conn.Status != connections.CONNECTED {
+				t.Fatalf("connection = %+v, error %v, want the original connected row", conn, err)
+			}
+			if method != "status update" {
+				if _, err := provider.GetK8sContext("", saved.ID.String()); err != nil {
+					t.Fatalf("read original Kubernetes context after rollback: %v", err)
+				}
+			}
+			var open int64
+			if err := provider.EventsPersister.DB.Model(&events.Event{}).
+				Where("correlation_key = ? AND resolved_at IS NULL", key).Count(&open).Error; err != nil || open != 1 {
+				t.Fatalf("found %d open conditions, error %v, want the original condition", open, err)
+			}
+			select {
+			case unexpected := <-stream:
+				t.Fatalf("rolled-back resolution published %+v", unexpected)
+			default:
+			}
+		})
+	}
+}
+
+func TestPutDeletedRetiresConditionsWithoutKubernetesContext(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	owner := uuid.Must(uuid.NewV4())
+	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
+	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
+	if err != nil {
+		t.Fatalf("open condition: %v", err)
+	}
+	stream, stop := h.config.EventBroadcaster.Subscribe(owner)
+	defer stop()
+	req := httptest.NewRequest(http.MethodPut, "/api/integrations/connections/"+saved.ID.String(), strings.NewReader(`{"status":"deleted"}`))
+	rec := httptest.NewRecorder()
+	h.UpdateConnectionById(rec, mux.SetURLVars(req, map[string]string{"connectionId": saved.ID.String()}), nil, user, provider)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d. body: %s", rec.Code, rec.Body.String())
+	}
+	if got := receiveEvent(t, stream); got.ID != opened.Event.ID || got.ResolvedAt == nil {
+		t.Fatalf("owner's event = %+v, want the resolved original condition", got)
+	}
+	conn, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
+	if err != nil || conn.Status != connections.DELETED {
+		t.Fatalf("connection = %+v, error %v, want deleted", conn, err)
 	}
 }
 
@@ -506,7 +628,7 @@ func TestDeleteConnectionResolvesUnreachableConditionWhenLookupFails(t *testing.
 		t.Fatalf("save connection: %v", err)
 	}
 
-	key := kubernetes.UnreachableConditionKey(saved.ID)
+	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	if _, err := provider.PersistEvent(*events.NewEvent().
 		FromOwner(user.ID).
 		WithCategory("connection").

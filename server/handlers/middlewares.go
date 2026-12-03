@@ -613,7 +613,7 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 			if status, ok := eventCurrentStatus(event); ok && status == machines.CONNECTED && !event.ActedUpon.IsNil() {
 				// A later healthy observation retries a resolution whose earlier
 				// transaction failed after the connection status was saved.
-				key := kubernetes.UnreachableConditionKey(event.ActedUpon)
+				key := models.KubernetesUnreachableConditionKey(event.ActedUpon)
 				observedAt := event.CreatedAt
 				event.CorrelationKey = &key
 				event.ResolvedAt = &observedAt
@@ -639,7 +639,7 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 	if err == nil && event.ResolvedAt != nil {
 		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
 			if settled, ok := eventCurrentStatus(event); ok && !event.ActedUpon.IsNil() {
-				h.reportLocalConnectionResolution(localProvider, userUUID, event, connections.ConnectionStatus(settled))
+				h.reportLocalConnectionResolution(localProvider, event, connections.ConnectionStatus(settled))
 			}
 			return
 		}
@@ -737,14 +737,14 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 		// This is a server-generated recovery for shared connection state.
 		// Client-submitted resolutions still go through the owner-scoped API.
 		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
-			h.reportLocalConnectionResolution(localProvider, userID, event, "")
+			h.reportLocalConnectionResolution(localProvider, event, "")
 			return
 		}
 	}
 	h.persistAndPublish(provider, token, userID, event)
 }
 
-func (h *Handler) reportLocalConnectionResolution(provider *models.DefaultLocalProvider, userID core.Uuid, event *events.Event, discoveryStatus connections.ConnectionStatus) {
+func (h *Handler) reportLocalConnectionResolution(provider *models.DefaultLocalProvider, event *events.Event, discoveryStatus connections.ConnectionStatus) {
 	resolved, err := provider.ResolveConnectionCondition(*event, discoveryStatus)
 	if err != nil {
 		if h.log != nil {
@@ -752,26 +752,17 @@ func (h *Handler) reportLocalConnectionResolution(provider *models.DefaultLocalP
 		}
 		return
 	}
-	ownerResolved := false
-	for i := range resolved {
-		owner := *resolved[i].Owner
-		ownerResolved = ownerResolved || owner == userID
-		if h.config != nil && h.config.EventBroadcaster != nil {
-			h.config.EventBroadcaster.Publish(owner, &resolved[i])
-		}
-	}
-	if event.Action != "delete" || ownerResolved {
+	h.publishConnectionEvents(resolved)
+}
+
+func (h *Handler) publishConnectionEvents(stored []events.Event) {
+	if h.config == nil || h.config.EventBroadcaster == nil {
 		return
 	}
-	persisted, err := provider.PersistStandaloneConnectionDeletion(*event)
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(err)
+	for i := range stored {
+		if stored[i].Owner != nil {
+			h.config.EventBroadcaster.Publish(*stored[i].Owner, &stored[i])
 		}
-		return
-	}
-	if persisted.Event != nil && h.config != nil && h.config.EventBroadcaster != nil {
-		h.config.EventBroadcaster.Publish(userID, persisted.Event)
 	}
 }
 

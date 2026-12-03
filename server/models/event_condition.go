@@ -118,6 +118,13 @@ func ConditionKey(component, subject, condition string) string {
 	}, "/")
 }
 
+const KubernetesConnectionConditionComponent = "k8s-connection"
+const ConditionUnreachable = "unreachable"
+
+func KubernetesUnreachableConditionKey(connectionID uuid.UUID) string {
+	return ConditionKey(KubernetesConnectionConditionComponent, connectionID.String(), ConditionUnreachable)
+}
+
 func conditionKeySegment(segment string) string {
 	segment = strings.TrimSpace(segment)
 	if segment == "" {

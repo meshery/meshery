@@ -16,6 +16,7 @@ import (
 	schemasConnection "github.com/meshery/schemas/models/v1beta3/connection"
 	schemasEnv "github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ConnectionPersister is the persister for persisting
@@ -248,24 +249,55 @@ func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*co
 	// and every probe records a "Failed to retrieve the connection" event. The
 	// connection and its context therefore go together or not at all.
 	err = cp.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(connection).Error; err != nil {
-			return err
-		}
-		if tx.Migrator().HasTable(&schemasEnv.EnvironmentConnectionMapping{}) {
-			if err := tx.Where("connection_id = ?", connection.ID.String()).Delete(&schemasEnv.EnvironmentConnectionMapping{}).Error; err != nil {
-				return err
-			}
-		}
-		if connection.Kind != "kubernetes" {
-			return nil
-		}
-		return tx.Where("connection_id = ?", connection.ID.String()).Delete(&K8sContext{}).Error
+		return deleteConnection(tx, &connection)
 	})
 	if err != nil {
 		return nil, ErrDBDelete(err, cp.fetchUserDetails().ID.String())
 	}
 
 	return &connection, nil
+}
+
+func deleteConnection(tx *gorm.DB, connection *connections.Connection) error {
+	if err := tx.Delete(connection).Error; err != nil {
+		return err
+	}
+	if tx.Migrator().HasTable(&schemasEnv.EnvironmentConnectionMapping{}) {
+		if err := tx.Where("connection_id = ?", connection.ID.String()).Delete(&schemasEnv.EnvironmentConnectionMapping{}).Error; err != nil {
+			return err
+		}
+	}
+	if !strings.EqualFold(connection.Kind, "kubernetes") {
+		return nil
+	}
+	return tx.Where("connection_id = ?", connection.ID.String()).Delete(&K8sContext{}).Error
+}
+
+func connectionForUpdate(tx *gorm.DB, id core.Uuid) (connections.Connection, error) {
+	var connection connections.Connection
+	query := tx.Where("id = ?", id)
+	if tx.Name() == "postgres" {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err := query.Take(&connection).Error
+	return connection, err
+}
+
+func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(id core.Uuid, serverID *core.Uuid) error {
+	return l.ConnectionPersister.DB.Transaction(func(tx *gorm.DB) error {
+		connection, err := connectionForUpdate(tx, id)
+		if err != nil {
+			return err
+		}
+		if serverID == nil || serverID.IsNil() || connection.Metadata["kubernetesServerId"] == serverID.String() {
+			return nil
+		}
+		if connection.Metadata == nil {
+			connection.Metadata = map[string]interface{}{}
+		}
+		connection.Metadata["kubernetesServerId"] = serverID.String()
+		return tx.Model(&connection).Select("Metadata").Updates(&connection).Error
+	})
 }
 
 func (cp *ConnectionPersister) fetchUserDetails() *User {

@@ -1508,17 +1508,26 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	// FSM status transition sending only {kind, metadata, status}) must not
 	// clobber the columns it omits — UpdateConnection writes every column.
 	// Backfill omitted fields and immutable row metadata from the persisted row.
+	existing, err := l.ConnectionPersister.GetConnection(id, "")
+	if err != nil {
+		existing = nil
+	}
+	connection := connectionFromPayload(conn, existing)
+	return l.UpdateConnection(nil, &connection)
+}
+
+func connectionFromPayload(conn *connections.ConnectionPayload, existing *connections.Connection) connections.Connection {
 	createdAt := time.Now()
 	var owner *core.Uuid
-	if existing, gerr := l.ConnectionPersister.GetConnection(id, ""); gerr == nil && existing != nil {
+	if existing != nil {
 		connections.MergePayloadOntoExisting(conn, existing)
 		if !existing.CreatedAt.IsZero() {
 			createdAt = existing.CreatedAt
 		}
 		owner = existing.Owner
 	}
-	connection := connections.Connection{
-		ID:             id,
+	return connections.Connection{
+		ID:             conn.ID,
 		Name:           conn.Name,
 		ConnectionType: conn.Type,
 		SubType:        conn.SubType,
@@ -1530,7 +1539,6 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 		UpdatedAt:      time.Now(),
 		CredentialID:   conn.CredentialID,
 	}
-	return l.UpdateConnection(nil, &connection)
 }
 
 func (l *DefaultLocalProvider) DeleteConnection(_ *http.Request, connectionID core.Uuid) (*connections.Connection, error) {
