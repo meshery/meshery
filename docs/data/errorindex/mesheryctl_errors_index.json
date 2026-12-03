@@ -4347,6 +4347,24 @@
         "Pass --force to overwrite an existing model-source.yaml",
         "Ensure the target directory is writable"
       ]
+    },
+    {
+      "code": "mesheryctl-1278",
+      "moniker": "ErrAmbiguousProfileCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1278",
+      "severity": "alert",
+      "shortDescription": "Multiple performance profiles found",
+      "probableCause": [
+        "Multiple saved performance profiles share the same name"
+      ],
+      "suggestedRemediation": [
+        "Re-run with --profile-id <id> using one of the matching profile IDs",
+        "Run interactively without --yes to select a profile"
+      ]
     }
   ],
   "schemaVersion": 2
