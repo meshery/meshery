@@ -231,6 +231,27 @@ func TestApplyCmd(t *testing.T) {
 }
 
 func TestApplyCmdEncodesSearchTerm(t *testing.T) {
+	t.Run("whitespace-only name is rejected without making a request", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		defer utils.StopMockery(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		var requestCount int
+		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern",
+			func(_ *http.Request) (*http.Response, error) {
+				requestCount++
+				return httpmock.NewStringResponse(http.StatusOK, `{"patterns":[]}`), nil
+			})
+
+		DesignCmd.SetArgs([]string{"apply", "   "})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Equal(t, 0, requestCount)
+	})
+
 	tests := []struct {
 		name       string
 		args       []string

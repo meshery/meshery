@@ -86,6 +86,9 @@ mesheryctl design apply [design-name]
 		if len(args) > 0 {
 			// Merge args to get pattern-name
 			patternName := strings.TrimSpace(strings.Join(args, " "))
+			if patternName == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("design name cannot be empty"))
+			}
 
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
