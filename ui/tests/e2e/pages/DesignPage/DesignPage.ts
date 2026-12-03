@@ -1,9 +1,55 @@
+import type { Locator, Page } from '@playwright/test';
 import { ImportModal } from './components/ImportModal';
 import { DashboardPage } from '../DashboardPage';
 import { DeployModal } from './components/DeployModal';
 
+export type DesignVisibility = 'public' | 'published';
+
+interface BaseCardElements {
+  display: {
+    card: Locator;
+    name: Locator;
+    visibility: Locator;
+    modifiedDate: Locator;
+    actionsBar: Locator;
+  };
+  actionToggleBtn: Locator;
+  actionElements: {
+    validate: Locator;
+    dryRun: Locator;
+    deploy: Locator;
+    unDeploy: Locator;
+    clone: Locator;
+    download: Locator;
+    edit: Locator;
+    info: Locator;
+  };
+}
+
+interface CardElements extends Omit<BaseCardElements, 'actionElements'> {
+  actionElements: BaseCardElements['actionElements'] & Record<string, Locator>;
+}
+
 export class DesignPage {
-  constructor(page) {
+  readonly page: Page;
+  readonly DashboardPage: DashboardPage;
+  readonly DeployModal: DeployModal;
+  readonly ImportModal: ImportModal;
+  readonly pageLoader: Locator;
+  readonly createDesignBtn: Locator;
+  readonly importDesignBtn: Locator;
+  readonly searchBar: Locator;
+  readonly searchBtn: Locator;
+  readonly designGrid: Locator;
+  readonly designCards: Locator;
+  readonly deleteDesignBtn: Locator;
+  readonly deleteDesignModalHeader: Locator;
+  readonly deleteConfirmationBtn: Locator;
+  readonly universalFilter: Locator;
+  readonly visibilityFilter: Locator;
+  readonly filterApplyBtn: Locator;
+
+  constructor(page: Page) {
     this.page = page;
     this.DashboardPage = new DashboardPage(page);
     this.DeployModal = new DeployModal(page);
@@ -26,24 +72,24 @@ export class DesignPage {
     this.filterApplyBtn = page.getByTestId('meshery-patterns-universal-filter-apply-btn');
   }
 
-  async navigateTo() {
+  async navigateTo(): Promise<void> {
     await this.DashboardPage.navigateToDashboard();
     await this.DashboardPage.navigateToDesigns();
     await this.pageLoader.waitFor({ state: 'detached' });
   }
 
-  async navigateToDesignConfigurator() {
+  async navigateToDesignConfigurator(): Promise<void> {
     await this.applyVisibilityFilter('published');
-    const firstCard = await this.getFirstCardByVisibilityBadge('published');
+    const firstCard = this.getFirstCardByVisibilityBadge('published');
     const cardElements = this.getCardElements(firstCard, 'published');
     await cardElements.actionElements.edit.click();
   }
 
-  async clickImportDesignButton() {
+  async clickImportDesignButton(): Promise<void> {
     await this.importDesignBtn.click();
   }
 
-  getBaseCardElements(card) {
+  getBaseCardElements(card: Locator): BaseCardElements {
     return {
       display: {
         card: card,
@@ -66,7 +112,7 @@ export class DesignPage {
     };
   }
 
-  async applyVisibilityFilter(visibility) {
+  async applyVisibilityFilter(visibility: DesignVisibility): Promise<void> {
     await this.universalFilter.click();
     await this.visibilityFilter.first().click();
     await this.page.getByTestId(`meshery-patterns-universal-filter-option-${visibility}`).click();
@@ -74,7 +120,7 @@ export class DesignPage {
     await this.filterApplyBtn.click();
   }
 
-  getFirstCardByVisibilityBadge(visibility) {
+  getFirstCardByVisibilityBadge(visibility: DesignVisibility): Locator {
     return this.designCards
       .filter({
         has: this.page.getByTestId(`design-visibility-${visibility}`),
@@ -82,10 +128,10 @@ export class DesignPage {
       .first();
   }
 
-  getCardElements(card, visibility) {
+  getCardElements(card: Locator, visibility: DesignVisibility): CardElements {
     const baseElements = this.getBaseCardElements(card);
 
-    const extraActions = {};
+    const extraActions: Record<string, Locator> = {};
     const actionElements = this._getCardActionsMap()[visibility] || [];
     actionElements.forEach((element) => {
       extraActions[element] = card.getByTestId(`pattern-btn-${element}`);
@@ -103,7 +149,7 @@ export class DesignPage {
     };
   }
 
-  _getCardActionsMap() {
+  _getCardActionsMap(): Record<DesignVisibility, string[]> {
     return {
       public: [],
       published: ['unpublish'],

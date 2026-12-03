@@ -1,4 +1,5 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+
 const LEFT_NAV = {
   DASHBOARD: {
     name: 'Dashboard',
@@ -37,7 +38,7 @@ const LEFT_NAV = {
     name: 'extensions',
     NAV_ITEMS: {},
   },
-};
+} as const;
 
 const HEADER_NAV = {
   name: 'header-nav',
@@ -47,10 +48,16 @@ const HEADER_NAV = {
     PREFERENCES: 'nav-item-preferences',
     NOTIFICATIONS: 'nav-item-notifications',
   },
-};
+} as const;
 
 export class DashboardPage {
-  constructor(page) {
+  readonly page: Page;
+  readonly navigationPanel: Locator;
+  readonly notificationButton: Locator;
+  readonly profileButton: Locator;
+  readonly headerMenu: Locator;
+
+  constructor(page: Page) {
     this.page = page;
     this.navigationPanel = this.page.getByTestId('navigation');
     this.notificationButton = this.page.getByTestId('notification-button');
@@ -58,7 +65,7 @@ export class DashboardPage {
     this.headerMenu = this.page.getByTestId('header-menu');
   }
 
-  async navigateToMenu(navItem, options = {}) {
+  async navigateToMenu(navItem: string, options: { timeout?: number } = {}): Promise<void> {
     const menuItem = this.page.getByTestId(navItem);
     await expect(menuItem).toBeVisible(options.timeout ? { timeout: options.timeout } : undefined);
     await menuItem.click();
@@ -75,7 +82,7 @@ export class DashboardPage {
   // Retrying the parent click until the child is actually visible fixes the
   // race at its cause. A longer timeout cannot, because no amount of waiting
   // re-sends the swallowed click.
-  async navigateToSubMenuItem(parentItem, childItem) {
+  async navigateToSubMenuItem(parentItem: string, childItem: string): Promise<void> {
     const submenuItem = this.page.getByTestId(childItem);
     // Bound BOTH waits inside the retry. With the parent check left on the
     // default 60s expect timeout, a single attempt could consume most of the
@@ -97,76 +104,76 @@ export class DashboardPage {
     await submenuItem.click();
   }
 
-  async navigateToDashboard() {
+  async navigateToDashboard(): Promise<void> {
     await this.page.goto(LEFT_NAV.DASHBOARD.path, { waitUntil: 'domcontentloaded' });
     await expect(this.navigationPanel).toBeVisible();
     await expect(this.headerMenu).toBeVisible();
   }
 
-  async navigateToPerformance() {
+  async navigateToPerformance(): Promise<void> {
     await this.navigateToMenu(LEFT_NAV.PERFORMANCE.name);
   }
 
-  async navigateToExtensions() {
+  async navigateToExtensions(): Promise<void> {
     await this.navigateToMenu(LEFT_NAV.EXTENSIONS.name);
   }
 
-  async navigateToTelemetry() {
+  async navigateToTelemetry(): Promise<void> {
     await this.navigateToMenu(LEFT_NAV.TELEMETRY.name);
   }
 
-  async navigateToTelemetryCharts() {
+  async navigateToTelemetryCharts(): Promise<void> {
     await this.navigateToSubMenuItem(LEFT_NAV.TELEMETRY.name, LEFT_NAV.TELEMETRY.NAV_ITEMS.CHARTS);
   }
 
-  async navigateToTelemetryMetrics() {
+  async navigateToTelemetryMetrics(): Promise<void> {
     await this.navigateToSubMenuItem(LEFT_NAV.TELEMETRY.name, LEFT_NAV.TELEMETRY.NAV_ITEMS.METRICS);
   }
 
-  async navigateToLifecycle() {
+  async navigateToLifecycle(): Promise<void> {
     await this.navigateToMenu(LEFT_NAV.LIFECYCLE.name);
   }
 
-  async navigateToConfiguration() {
+  async navigateToConfiguration(): Promise<void> {
     await this.navigateToMenu(LEFT_NAV.CONFIGURATION.name);
   }
 
-  async navigateToConnections() {
+  async navigateToConnections(): Promise<void> {
     await this.navigateToSubMenuItem(
       LEFT_NAV.LIFECYCLE.name,
       LEFT_NAV.LIFECYCLE.NAV_ITEMS.CONNECTIONS,
     );
   }
 
-  async navigateToEnvironment() {
+  async navigateToEnvironment(): Promise<void> {
     await this.navigateToSubMenuItem(
       LEFT_NAV.LIFECYCLE.name,
       LEFT_NAV.LIFECYCLE.NAV_ITEMS.ENVIRONMENT,
     );
   }
 
-  async navigateToWorkspace() {
+  async navigateToWorkspace(): Promise<void> {
     await this.navigateToSubMenuItem(
       LEFT_NAV.LIFECYCLE.name,
       LEFT_NAV.LIFECYCLE.NAV_ITEMS.WORKSPACE,
     );
   }
 
-  async navigateToAdapters() {
+  async navigateToAdapters(): Promise<void> {
     await this.navigateToSubMenuItem(
       LEFT_NAV.LIFECYCLE.name,
       LEFT_NAV.LIFECYCLE.NAV_ITEMS.ADAPTERS,
     );
   }
 
-  async navigateToProfiles() {
+  async navigateToProfiles(): Promise<void> {
     await this.navigateToSubMenuItem(
       LEFT_NAV.PERFORMANCE.name,
       LEFT_NAV.PERFORMANCE.NAV_ITEMS.PROFILES,
     );
   }
 
-  async navigateToHeaderItem(navItem) {
+  async navigateToHeaderItem(navItem: string): Promise<void> {
     await expect(this.headerMenu).toBeVisible();
     await this.headerMenu.click();
     const headerItem = this.page.getByTestId(navItem);
@@ -174,22 +181,22 @@ export class DashboardPage {
     await headerItem.click();
   }
 
-  async navigateToSettings() {
+  async navigateToSettings(): Promise<void> {
     await this.navigateToHeaderItem(HEADER_NAV.NAV_ITEMS.SETTINGS);
   }
 
-  async navigateToPreferences() {
+  async navigateToPreferences(): Promise<void> {
     await this.navigateToHeaderItem(HEADER_NAV.NAV_ITEMS.PREFERENCES);
   }
 
-  async navigateToDesigns() {
+  async navigateToDesigns(): Promise<void> {
     await this.navigateToSubMenuItem(
       LEFT_NAV.CONFIGURATION.name,
       LEFT_NAV.CONFIGURATION.NAV_ITEMS.DESIGNS,
     );
   }
 
-  async navigateToLogout() {
+  async navigateToLogout(): Promise<void> {
     await this.navigateToHeaderItem(HEADER_NAV.NAV_ITEMS.LOGOUT);
   }
 }
