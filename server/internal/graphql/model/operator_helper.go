@@ -145,24 +145,12 @@ func newBrokerRESTClient(cfg rest.Config) (rest.Interface, error) {
 	return rest.RESTClientFor(&cfg)
 }
 
-func SubscribeToBroker(p models.Provider, mesheryKubeClient *mesherykube.Client, brokerConn brokerpkg.Handler, ct *K8sConnectionTracker) (string, error) {
-	return SubscribeToBrokerForContext(p, mesheryKubeClient, brokerConn, ct, "")
-}
-
-func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesherykube.Client, brokerConn brokerpkg.Handler, ct *K8sConnectionTracker, ctxID string) (string, error) {
+func pollBroker(brokerClient rest.Interface, attempts int, interval time.Duration) (*operatorv1alpha1.Broker, error) {
 	var broker *operatorv1alpha1.Broker
-	brokerClient, err := newBrokerRESTClient(mesheryKubeClient.RestConfig)
-	if err != nil {
-		if brokerClient == nil {
-			return "", ErrMesheryClientNil
-		}
-		return "", ErrMesheryClient(err)
-	}
-
-	timeout := 60
-	for timeout > 0 {
+	var lastErr error
+	for i := 0; i < attempts; i++ {
 		b := &operatorv1alpha1.Broker{}
-		err = brokerClient.Get().
+		err := brokerClient.Get().
 			Namespace(Namespace).
 			Resource("brokers").
 			Name("meshery-broker").
@@ -171,13 +159,38 @@ func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesheryku
 			Into(b)
 		if err == nil {
 			broker = b
+			if broker.Status.Endpoint.External != "" {
+				return broker, nil
+			}
+		} else {
+			lastErr = err
 		}
-		if err == nil && broker.Status.Endpoint.External != "" {
-			break
+		if interval > 0 {
+			time.Sleep(interval)
 		}
+	}
+	if broker == nil {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("meshery-broker not found")
+		}
+		return nil, lastErr
+	}
+	return broker, nil
+}
 
-		timeout--
-		time.Sleep(1 * time.Second)
+func SubscribeToBroker(p models.Provider, mesheryKubeClient *mesherykube.Client, brokerConn brokerpkg.Handler, ct *K8sConnectionTracker) (string, error) {
+	return SubscribeToBrokerForContext(p, mesheryKubeClient, brokerConn, ct, "")
+}
+
+func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesherykube.Client, brokerConn brokerpkg.Handler, ct *K8sConnectionTracker, ctxID string) (string, error) {
+	brokerClient, err := newBrokerRESTClient(mesheryKubeClient.RestConfig)
+	if err != nil {
+		return "", ErrMesheryClient(err)
+	}
+
+	broker, err := pollBroker(brokerClient, 60, 1*time.Second)
+	if err != nil {
+		return "", ErrMesheryClient(fmt.Errorf("failed to get meshery-broker: %w", err))
 	}
 
 	endpoint := broker.Status.Endpoint.Internal
