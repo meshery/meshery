@@ -177,6 +177,7 @@ describe('View', () => {
     expect(setView).toHaveBeenCalledWith('all');
   });
 
+  // Preserves Node readiness status and condition reason/message details when present
   it.each([
     ['True', 'Ready'],
     ['False', 'NotReady'],
@@ -184,16 +185,27 @@ describe('View', () => {
   ])('shows Node readiness %s as %s and preserves condition values', (ready, status) => {
     const conditions = [
       { type: 'MemoryPressure', status: 'False' },
-      { type: 'Ready', status: ready },
+      { type: 'Ready', status: ready, reason: 'KubeletStatus', message: 'node check' },
     ];
     const resource = { kind: 'Node', status: { attribute: JSON.stringify({ conditions }) } };
     render(<View setView={setView} resource={resource} k8sConfig={{}} />);
     const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
     expect(details).toMatchObject({
       status,
-      conditions: ['MemoryPressure: False', `Ready: ${ready}`],
+      conditions: ['MemoryPressure: False', `Ready: ${ready} - KubeletStatus - node check`],
     });
   });
+
+  // Falls back safely without blanking the detail view when Node status.attribute is malformed or non-array
+  it.each(['{not-json', JSON.stringify({ conditions: 'not-an-array' })])(
+    'handles malformed Node status.attribute (%s) safely',
+    (attribute) => {
+      const resource = { kind: 'Node', status: { attribute } };
+      render(<View setView={setView} resource={resource} k8sConfig={{}} />);
+      const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
+      expect(details).toMatchObject({ status: 'Unknown', conditions: [] });
+    },
+  );
 
   it('renders cleanly without crashing when connection data is loading (undefined)', () => {
     useGetConnectionsQuery.mockReturnValue({ data: undefined });

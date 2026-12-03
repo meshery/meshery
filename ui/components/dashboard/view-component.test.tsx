@@ -33,7 +33,8 @@ afterAll(() => {
   Reflect.deleteProperty(SVGElement.prototype, 'transform');
 });
 
-it('renders Node chips, clickable labels, and capacity and allocatable tables', async () => {
+// Renders Node chips, non-interactive labels without onClick, and capacity/allocatable tables
+it('renders Node chips, non-interactive labels by default, and capacity/allocatable tables', () => {
   const annotations = ['node.alpha.kubernetes.io/ttl=0'];
   const labels = { data: ['kubernetes.io/os=linux'] };
   renderDetails({
@@ -44,12 +45,10 @@ it('renders Node chips, clickable labels, and capacity and allocatable tables', 
     totalAllocatable: { pods: '110' },
   });
   expectVisible('Conditions', 'Annotations', 'Labels', 'Capacity', 'Allocatable');
-  for (const text of ['Ready', ...annotations]) {
+  for (const text of ['Ready', ...annotations, ...labels.data]) {
     expect(screen.getByText(text).closest('.MuiChip-root')).toBeVisible();
   }
-  const label = screen.getByRole('button', { name: labels.data[0] });
-  expect(label).toHaveClass('MuiChip-root');
-  await userEvent.click(label);
+  expect(screen.queryByRole('button', { name: labels.data[0] })).not.toBeInTheDocument();
   for (const [column, value] of [
     ['Memory', '5036776Ki'],
     ['Pods', '110'],
@@ -60,9 +59,28 @@ it('renders Node chips, clickable labels, and capacity and allocatable tables', 
   expect(screen.queryByTestId('json-view')).not.toBeInTheDocument();
 });
 
+// Wires LabelFormatter clicks to the provided filter callback when onClick is supplied
+it('toggles selected labels via LabelFormatter when onClick is provided', async () => {
+  const onClick = vi.fn();
+  renderDetails({
+    labels: {
+      data: ['kubernetes.io/os=linux', 'kubernetes.io/arch=amd64'],
+      activeViewFilters: ['kubernetes.io/os=linux'],
+      onClick,
+    },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'kubernetes.io/arch=amd64' }));
+  expect(onClick).toHaveBeenCalledWith(['kubernetes.io/os=linux', 'kubernetes.io/arch=amd64']);
+});
+
 const capacity = { cpu: '2', memory: '2Gi', 'ephemeral-storage': '4G' };
 it.each([
   [capacity, { cpu: '1500000u', memory: '1024Mi', 'ephemeral-storage': '1e9' }, [25, 50, 75]],
+  [
+    { cpu: '1000m', memory: '2097152Ki', 'ephemeral-storage': '100Xi' },
+    { cpu: '500m', memory: '1048576Ki', 'ephemeral-storage': '50Xi' },
+    [50, 50, null],
+  ],
   [{ cpu: '2', memory: '2Gi' }, { cpu: '1', memory: '1Gi' }, [50, 50, null]],
   [
     { ...capacity, cpu: '0' },
@@ -101,6 +119,17 @@ it.each([
     expect(JSON.parse(screen.getByTestId('json-view').textContent!)).toEqual(otherValue);
   },
 );
+
+// Handles empty table arrays and pending pods with omitted container spec/status safely
+it('handles empty tolerations arrays and pending pods missing container status safely', () => {
+  renderDetails({
+    tolerations: [],
+    containers: { spec: [{ name: 'pending-web' }] },
+  });
+  expect(screen.queryByRole('grid')).not.toBeInTheDocument();
+  clickText('pending-web');
+  expectVisible('Unknown');
+});
 
 it('keeps toleration columns and volume names, source names, and projections aligned', () => {
   const sources = [
@@ -211,7 +240,8 @@ it.each(['containers', 'initContainers'])('shows matched %s diagnostics', (secti
   expect(screen.getAllByText('0')).toHaveLength(2);
 });
 
-it('guards container copy on missing and rejected clipboard writes', () => {
+// Guards container copy on missing/rejected clipboard writes and surfaces copy failure feedback
+it('guards container copy and surfaces failure on missing or rejected clipboard writes', async () => {
   const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   const writeText = vi
     .fn()
@@ -224,14 +254,17 @@ it('guards container copy on missing and rejected clipboard writes', () => {
   clickText('web');
   clickText('setup');
   try {
-    for (const value of [{ writeText }, undefined]) {
-      Object.defineProperty(navigator, 'clipboard', { configurable: true, value });
-      for (const text of ['/bin/sh', '--configure']) {
-        fireEvent.click(within(screen.getByText(text).parentElement!).getByRole('button'));
-      }
-    }
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    fireEvent.click(within(screen.getByText('/bin/sh').parentElement!).getByRole('button'));
+    expect(screen.getByRole('status')).toHaveTextContent(/unavailable/i);
+
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    fireEvent.click(within(screen.getByText('/bin/sh').parentElement!).getByRole('button'));
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+
+    fireEvent.click(within(screen.getByText('--configure').parentElement!).getByRole('button'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/denied/i));
     expect(writeText.mock.calls).toEqual([['/bin/sh'], ['--configure']]);
-    expectVisible('/bin/sh', '--configure');
   } finally {
     if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
     else Reflect.deleteProperty(navigator, 'clipboard');

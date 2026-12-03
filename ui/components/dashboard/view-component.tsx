@@ -1,4 +1,4 @@
-import React, { useContext } from 'react';
+import React, { useContext, useState } from 'react';
 import { reactJsonTheme } from '../registry/helper';
 import dynamic from 'next/dynamic';
 import { SectionBody, ArrayFormatter, SectionHeading } from '../data-formatter';
@@ -14,7 +14,6 @@ import {
   KeyValueInRow,
   LabelFormatter,
   ListFormatter,
-  MemoryUsage,
   NumberStateFormatter,
   OperatorDynamicFormatter,
   SecretFormatter,
@@ -25,6 +24,7 @@ import {
   TextWithLinkFormatter,
   Typography,
 } from '@sistent/sistent';
+import type { MemoryUsage } from '@sistent/sistent';
 import { useTheme } from '@/theme';
 
 type FormatterMap = Record<string, (value: any) => React.ReactNode>;
@@ -156,13 +156,18 @@ const quantityMultipliers: Record<string, number> = {
   Ei: 1024 ** 6,
 };
 
+// Sistent 0.24.3's MemoryUsage parses memory/storage with `.replace('Ki', '')`,
+// which throws when `ephemeral-storage` is omitted and miscalculates ratios for
+// mixed Kubernetes quantity suffixes (e.g. Gi/Mi/m). Parse quantities here and
+// render each calculable metric with Sistent's BBChart until Sistent handles them.
 const parseQuantity = (quantity?: string) => {
   if (typeof quantity !== 'string') return NaN;
   const parts = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(e[+-]?\d+)|([a-z]*))$/i.exec(quantity);
   if (!parts) return NaN;
 
   const [, number, exponent, suffix] = parts;
-  return exponent ? Number(quantity) : Number(number) * quantityMultipliers[suffix];
+  const multiplier = quantityMultipliers[suffix];
+  return exponent ? Number(quantity) : multiplier === undefined ? NaN : Number(number) * multiplier;
 };
 
 const detailRow = (title: string, value: React.ReactElement) => (
@@ -212,7 +217,7 @@ const renderResourceTable = (
   value: unknown,
   renderRows: (rows: Record<string, unknown>[]) => React.ReactElement,
 ) => {
-  if (Array.isArray(value) && value.every(_.isPlainObject)) {
+  if (Array.isArray(value) && value.length > 0 && value.every(_.isPlainObject)) {
     return detailRow(title, renderRows(value));
   }
   const content =
@@ -246,85 +251,102 @@ const ResourceRows = ({ rows }: { rows: Record<string, unknown>[] }) => {
   );
 };
 
-const copyFormattedText = async (event: React.MouseEvent) => {
-  if (!(event.target instanceof Element)) return;
-  const button = event.target.closest('div + span > button.MuiIconButton-root');
-  if (!button) return;
-
-  event.stopPropagation();
-  const text = button.parentElement?.previousElementSibling?.textContent;
-  if (!text) return;
-
-  try {
-    await navigator.clipboard?.writeText(text);
-  } catch {
-    return;
-  }
-};
+// Tied to Sistent 0.24.3's ContainerFormatter / OperatorDynamicFormatter copy
+// button markup (`div + span > button.MuiIconButton-root`) to guard clipboard
+// writes when Meshery is served over insecure HTTP or clipboard access is denied.
+const CONTAINER_COPY_BUTTON_SELECTOR = 'div + span > button.MuiIconButton-root';
 
 type ContainerSpec = React.ComponentProps<typeof ContainerFormatter>['containerSpec'] & {
   name: string;
   envFrom?: unknown[];
 };
 
+const ContainerList = ({ spec = [], status = [] }: { spec?: ContainerSpec[]; status?: any[] }) => {
+  const [copyError, setCopyError] = useState<string | null>(null);
+
+  const handleCopyCapture = async (event: React.MouseEvent) => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest(CONTAINER_COPY_BUTTON_SELECTOR);
+    if (!button) return;
+
+    const text = button.parentElement?.previousElementSibling?.textContent;
+    if (!text) return;
+
+    event.stopPropagation();
+    if (!navigator.clipboard?.writeText) {
+      setCopyError('Copy is unavailable in this browser context.');
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyError(null);
+    } catch {
+      setCopyError('Copy failed: clipboard access was denied.');
+    }
+  };
+
+  return (
+    <Box onClickCapture={handleCopyCapture} sx={{ px: 1 }}>
+      {copyError && (
+        <Typography variant="caption" color="error" role="status" sx={{ display: 'block', mb: 1 }}>
+          {copyError}
+        </Typography>
+      )}
+      {spec.map((containerSpec) => {
+        const containerStatus = status.find(({ name }) => name === containerSpec.name);
+        const volumeMountSubpaths = containerSpec.volumeMounts
+          ?.filter((mount) => _.has(mount, 'subPath') || _.has(mount, 'subPathExpr'))
+          .map((mount) => _.pick(mount, ['name', 'mountPath', 'subPath', 'subPathExpr']));
+        const specDetails = _.omitBy(
+          { envFrom: containerSpec.envFrom, volumeMountSubpaths },
+          _.isEmpty,
+        );
+        const stateDetails = {
+          ..._.omit(_.values(containerStatus?.state)[0], 'startedAt'),
+          ..._.pick(containerStatus, ['ready', 'started', 'imageID']),
+        };
+        const details = {
+          'Container Details': specDetails,
+          'State Details': stateDetails,
+          'Previous State': containerStatus?.lastState,
+        };
+        return (
+          <CollapsibleSectionFormatter key={containerSpec.name} title={containerSpec.name}>
+            <ContainerFormatter
+              containerSpec={{
+                ...containerSpec,
+                env: containerSpec.env?.map(({ name, value, valueFrom }) => {
+                  if (!valueFrom) return { name, value };
+                  const references = Object.entries(valueFrom).map(([source, fields]) => {
+                    const details = Object.entries(fields as Record<string, unknown>)
+                      .map(([field, fieldValue]) => `${field}: ${fieldValue}`)
+                      .join(', ');
+                    return `${source}(${details})`;
+                  });
+                  return { name, value: references.join(', ') };
+                }),
+              }}
+              containerStatus={
+                containerStatus?.restartCount === 0
+                  ? { ...containerStatus, restartCount: '0' }
+                  : containerStatus
+              }
+            />
+            {Object.entries(_.omitBy(details, _.isEmpty)).map(([label, data]) =>
+              detailRow(label, <OperatorDynamicFormatter data={data} />),
+            )}
+          </CollapsibleSectionFormatter>
+        );
+      })}
+    </Box>
+  );
+};
+
 const renderContainers = (
   title: string,
-  { spec, status }: { spec: ContainerSpec[]; status: any[] },
-) => (
-  <KeyValueInRow
-    Key={title}
-    Value={
-      <Box onClickCapture={copyFormattedText} sx={{ px: 1 }}>
-        {spec.map((containerSpec) => {
-          const containerStatus = status.find(({ name }) => name === containerSpec.name);
-          const volumeMountSubpaths = containerSpec.volumeMounts
-            ?.filter((mount) => _.has(mount, 'subPath') || _.has(mount, 'subPathExpr'))
-            .map((mount) => _.pick(mount, ['name', 'mountPath', 'subPath', 'subPathExpr']));
-          const specDetails = _.omitBy(
-            { envFrom: containerSpec.envFrom, volumeMountSubpaths },
-            _.isEmpty,
-          );
-          const stateDetails = {
-            ..._.omit(_.values(containerStatus?.state)[0], 'startedAt'),
-            ..._.pick(containerStatus, ['ready', 'started', 'imageID']),
-          };
-          const details = {
-            'Container Details': specDetails,
-            'State Details': stateDetails,
-            'Previous State': containerStatus?.lastState,
-          };
-          return (
-            <CollapsibleSectionFormatter key={containerSpec.name} title={containerSpec.name}>
-              <ContainerFormatter
-                containerSpec={{
-                  ...containerSpec,
-                  env: containerSpec.env?.map(({ name, value, valueFrom }) => {
-                    if (!valueFrom) return { name, value };
-                    const references = Object.entries(valueFrom).map(([source, fields]) => {
-                      const details = Object.entries(fields as Record<string, unknown>)
-                        .map(([field, fieldValue]) => `${field}: ${fieldValue}`)
-                        .join(', ');
-                      return `${source}(${details})`;
-                    });
-                    return { name, value: references.join(', ') };
-                  }),
-                }}
-                containerStatus={
-                  containerStatus?.restartCount === 0
-                    ? { ...containerStatus, restartCount: '0' }
-                    : containerStatus
-                }
-              />
-              {Object.entries(_.omitBy(details, _.isEmpty)).map(([label, data]) =>
-                detailRow(label, <OperatorDynamicFormatter data={data} />),
-              )}
-            </CollapsibleSectionFormatter>
-          );
-        })}
-      </Box>
-    }
-  />
-);
+  { spec = [], status = [] }: { spec?: ContainerSpec[]; status?: any[] } = {},
+) => <KeyValueInRow Key={title} Value={<ContainerList spec={spec} status={status} />} />;
 
 const propertyFormatter: FormatterMap = {
   status: (status) => <KeyValueInRow Key={'Status'} Value={<StatusFormatter status={status} />} />,
@@ -371,11 +393,15 @@ const propertyFormatter: FormatterMap = {
     <KeyValueInRow
       Key={'Labels'}
       Value={
-        <LabelFormatter
-          data={value?.data}
-          selectedLabels={value?.activeViewFilters ?? []}
-          onClick={() => {}}
-        />
+        typeof value?.onClick === 'function' ? (
+          <LabelFormatter
+            data={value?.data}
+            selectedLabels={value?.activeViewFilters ?? []}
+            onClick={value.onClick}
+          />
+        ) : (
+          <StatusFormatter status={value?.data} />
+        )
       }
       showFold={value?.data?.length > 7}
     />
