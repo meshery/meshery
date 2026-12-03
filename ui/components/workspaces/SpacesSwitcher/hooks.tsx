@@ -153,6 +153,14 @@ export const getDefaultFilterType = () => {
   return RESOURCE_TYPE.DESIGN;
 };
 
+// The resource type a content list should show for the selected filter type.
+// Views need the KanvasViewViews permission, so a view selection falls back
+// to designs while the user lacks it: when the operator-mode default is VIEW
+// but the permission is missing, before permissions have loaded, or after
+// the permission is revoked mid-session.
+export const getVisibleFilterType = (type: string, canViewViews: boolean): string =>
+  type === RESOURCE_TYPE.VIEW && !canViewViews ? RESOURCE_TYPE.DESIGN : type;
+
 export const useGetIconBasedOnMode = ({ mode, designStyles, viewStyles }) => {
   const theme = useTheme();
   if (mode === RESOURCE_TYPE.DESIGN) {

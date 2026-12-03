@@ -23,7 +23,7 @@ import {
   UserSearchAutoComplete,
   VisibilitySelect,
 } from './components';
-import { getDefaultFilterType } from './hooks';
+import { getDefaultFilterType, getVisibleFilterType } from './hooks';
 
 const RecentContent = () => {
   const isViewVisible = useHasPermission(Keys.KanvasViewViews);
@@ -38,6 +38,9 @@ const RecentContent = () => {
     designsPage: 0,
     viewsPage: 0,
   });
+  // Never VIEW without the KanvasViewViews permission, so views are neither
+  // fetched nor rendered and the type <Select> keeps a value it offers.
+  const filterType = getVisibleFilterType(filters.type, isViewVisible);
 
   const handleTypeChange = useCallback((event) => {
     setFilters((prev) => ({
@@ -116,7 +119,7 @@ const RecentContent = () => {
       userId: filters.author,
     },
     {
-      skip: filters.type !== RESOURCE_TYPE.DESIGN,
+      skip: filterType !== RESOURCE_TYPE.DESIGN,
     },
   );
 
@@ -135,20 +138,20 @@ const RecentContent = () => {
       search: filters.searchQuery,
     },
     {
-      skip: filters.type !== RESOURCE_TYPE.VIEW,
+      skip: filterType !== RESOURCE_TYPE.VIEW,
     },
   );
 
   const theme = useTheme();
   const refetch = useCallback(() => {
-    if (filters.type === RESOURCE_TYPE.DESIGN) {
+    if (filterType === RESOURCE_TYPE.DESIGN) {
       if (filters.designsPage > 0) setDesignsPage(0);
       else refetchDesigns();
     } else {
       if (filters.viewsPage > 0) setViewsPage(0);
       else refetchViews();
     }
-  }, [filters.type, filters.designsPage, filters.viewsPage, refetchDesigns, refetchViews]);
+  }, [filterType, filters.designsPage, filters.viewsPage, refetchDesigns, refetchViews]);
 
   return (
     <>
@@ -159,13 +162,11 @@ const RecentContent = () => {
             <StyledSearchBar
               sx={{ backgroundColor: 'transparent' }}
               width="auto"
-              placeholder={
-                filters.type === RESOURCE_TYPE.DESIGN ? 'Search Designs' : 'Search Views'
-              }
+              placeholder={filterType === RESOURCE_TYPE.DESIGN ? 'Search Designs' : 'Search Views'}
               value={filters.searchQuery}
               onChange={onSearchChange}
               endAdornment={
-                filters.type === RESOURCE_TYPE.DESIGN ? (
+                filterType === RESOURCE_TYPE.DESIGN ? (
                   <p style={{ color: theme.palette.text.default, paddingLeft: '0.25rem' }}>
                     Total: {designsData?.totalCount ?? 0}
                   </p>
@@ -183,7 +184,7 @@ const RecentContent = () => {
             <FormControl fullWidth>
               <InputLabel>Type</InputLabel>
               <Select
-                value={filters.type}
+                value={filterType}
                 label="Type"
                 onChange={handleTypeChange}
                 sx={{
@@ -220,7 +221,7 @@ const RecentContent = () => {
           </Grid2>
 
           {/* Import Button */}
-          {filters.type === RESOURCE_TYPE.DESIGN && (
+          {filterType === RESOURCE_TYPE.DESIGN && (
             <Grid2 size={{ xs: 6, sm: 3, md: 3, lg: 1 }}>
               <ImportButton refetch={refetch} permissionKey={Keys.CatalogManagementImportDesign} />
             </Grid2>
@@ -230,7 +231,7 @@ const RecentContent = () => {
         <>
           <TableListHeader />
 
-          {filters.type == RESOURCE_TYPE.DESIGN && (
+          {filterType == RESOURCE_TYPE.DESIGN && (
             <MainDesignsContent
               key={RESOURCE_TYPE.DESIGN}
               page={filters.designsPage}
@@ -243,7 +244,7 @@ const RecentContent = () => {
               refetch={refetch}
             />
           )}
-          {filters.type == RESOURCE_TYPE.VIEW && (
+          {filterType == RESOURCE_TYPE.VIEW && (
             <MainViewsContent
               key={RESOURCE_TYPE.VIEW}
               page={filters.viewsPage}
