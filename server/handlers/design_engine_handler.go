@@ -328,6 +328,8 @@ func (sip *serviceInfoProvider) IsDelete() bool {
 }
 
 type serviceActionProvider struct {
+	// ctx is the per-operation request context set in _processPattern. It
+	// must not outlive that operation or be shared across requests.
 	ctx      context.Context
 	token    string
 	log      logger.Handler
@@ -571,13 +573,13 @@ func getComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
 }
 
 // operationContext returns ctx when non-nil, otherwise falls back to the
-// operation/request context stored on sap, or context.Background() if neither
-// is available.
+// per-operation context stored on sap, or context.Background() if neither is
+// available.
 func (sap *serviceActionProvider) operationContext(ctx context.Context) context.Context {
 	if ctx != nil {
 		return ctx
 	}
-	if sap != nil && sap.ctx != nil {
+	if sap.ctx != nil {
 		return sap.ctx
 	}
 	return context.Background()

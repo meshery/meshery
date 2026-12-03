@@ -211,6 +211,7 @@ func TestProvisionPropagatesSapContextWhenCompConfigContextNil(t *testing.T) {
 		sap := &serviceActionProvider{ctx: ctx, log: log, userID: "user", patternName: "design"}
 		hostName := host.Metadata["host_name"].(string)
 		hostPort := host.Metadata["port"].(int)
+		//nolint:staticcheck // Intentionally passing nil to verify fallback to sap.ctx.
 		msg, err := sap.provisionOnAdapter(nil, hostName, hostPort, *comp)
 		if err != nil {
 			t.Fatalf("provisionOnAdapter returned unexpected error: %v", err)
@@ -253,10 +254,11 @@ func TestProvisionPropagatesSapContextWhenCompConfigContextNil(t *testing.T) {
 		}
 	})
 
-	t.Run("nil sap and nil ctx fall back safely", func(t *testing.T) {
-		var nilSap *serviceActionProvider
-		if got := nilSap.operationContext(nil); got == nil {
-			t.Fatalf("expected non-nil fallback context for nil sap and nil ctx")
+	t.Run("both explicit ctx and sap.ctx nil fall back to Background", func(t *testing.T) {
+		sap := &serviceActionProvider{}
+		//nolint:staticcheck // Intentionally passing nil to verify context.Background() fallback.
+		if got := sap.operationContext(nil); got == nil {
+			t.Fatalf("expected non-nil fallback context when both explicit ctx and sap.ctx are nil")
 		}
 	})
 }
