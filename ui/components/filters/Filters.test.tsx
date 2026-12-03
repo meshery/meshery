@@ -9,16 +9,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const {
   getFiltersQuery,
   getMeshModels,
+  routerPush,
   routerReplace,
   ROUTER_STATE,
   FILTERS_QUERY_RESULT,
   CAPABILITIES_RESULT,
   REDUX_STATE,
 } = vi.hoisted(() => {
+  const routerPushMock = vi.fn();
   const state = {
     query: {} as Record<string, string>,
     pathname: '/configuration/filters',
-    push: vi.fn(),
+    push: routerPushMock,
     replace: vi.fn(),
   };
   state.replace = vi.fn((url: { query?: Record<string, string> }) => {
@@ -29,6 +31,7 @@ const {
   return {
     getFiltersQuery: vi.fn(),
     getMeshModels: vi.fn(),
+    routerPush: routerPushMock,
     routerReplace: state.replace,
     ROUTER_STATE: state,
     FILTERS_QUERY_RESULT: {
@@ -141,37 +144,43 @@ describe('Filters Grid search preservation', () => {
   beforeEach(() => {
     getFiltersQuery.mockReset();
     getMeshModels.mockReset().mockResolvedValue({ models: [] });
+    routerPush.mockReset();
     routerReplace.mockClear();
   });
 
-  it('hydrates fil_q from the URL on initial Grid view mount', async () => {
+  it('hydrates fil_q from the URL on initial Grid view mount without pushing history', async () => {
     ROUTER_STATE.query = { fil_q: 'wasm' };
 
     render(<MesheryFilters />);
 
     await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument();
+    expect(routerPush).not.toHaveBeenCalled();
     expect(routerReplace).not.toHaveBeenCalled();
     expect(ROUTER_STATE.query.fil_q).toBe('wasm');
     expect(getFiltersQuery).toHaveBeenCalledWith(expect.objectContaining({ search: 'wasm' }));
   });
 
   it('preserves URL-hydrated fil_q when switching from Table view back to Grid view', async () => {
-    ROUTER_STATE.query = { fil_q: 'wasm' };
+    ROUTER_STATE.query = { view: 'table', fil_q: 'wasm' };
 
     render(<MesheryFilters />);
 
     await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
-    expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument();
-
-    // Grid -> Table -> Grid
-    fireEvent.click(screen.getByTestId('filters-view-switch'));
     expect(screen.getByTestId('filters-table-view')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('filters-view-switch'));
-    expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument();
 
-    expect(routerReplace).not.toHaveBeenCalled();
+    expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument();
+    expect(routerReplace).toHaveBeenCalledTimes(1);
+    expect(routerReplace).toHaveBeenCalledWith(
+      {
+        pathname: '/configuration/filters',
+        query: { view: 'grid', fil_q: 'wasm' },
+      },
+      undefined,
+      { shallow: true },
+    );
     expect(ROUTER_STATE.query.fil_q).toBe('wasm');
     expect(getFiltersQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'wasm' }));
   });
