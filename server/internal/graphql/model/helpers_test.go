@@ -225,6 +225,15 @@ func TestSelectivelyFetchNamespaces_EmptyClusterIDs(t *testing.T) {
 	}
 }
 
+func TestSelectivelyFetchNamespaces_NilPersisterHandler(t *testing.T) {
+	persister := &mockPersister{dbHandler: nil}
+
+	namespaces, err := model.SelectivelyFetchNamespaces([]string{"cluster-1"}, persister)
+	require.NoError(t, err)
+	assert.NotNil(t, namespaces)
+	assert.Empty(t, namespaces)
+}
+
 func TestSelectivelyFetchNamespaces_NilInnerDB(t *testing.T) {
 	persister := &mockPersister{dbHandler: &database.Handler{DB: nil}}
 

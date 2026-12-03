@@ -195,6 +195,7 @@ func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterG
 		if err = rows.Scan(&name); err != nil {
 			return nil, err
 		}
+		// Defense in depth: the query already filters NULL and empty names.
 		if !name.Valid || name.String == "" {
 			continue
 		}
