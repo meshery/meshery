@@ -200,6 +200,20 @@ The automated pipeline executes 9 structured stages:
 <li><strong>Exempt Paths:</strong> Pull requests are automatically exempt from the pipeline requirement only when every changed path is documentation or the docs website (<code>docs/**</code>, root <code>CNAME</code>, and markdown files outside <code>server/</code>, <code>ui/</code>, <code>provider-ui/</code>, <code>mesheryctl/</code>, <code>install/</code>, and <code>models/</code>) or CI (<code>.github/workflows/**</code>, <code>.github/actions/**</code>, <code>.github/scripts/**</code>, and CI config files directly under <code>.github/</code>).</li>
 </ul>
 
+<h4>7. Troubleshooting Common Pitfalls</h4>
+<ul>
+<li><strong>Sparse / Partial &amp; Shallow Clones:</strong> Shallow clones fail when pushing to the local gate repository with <code>shallow update not allowed</code>. Unshallow history first (<code>git fetch --unshallow</code>), and note that blobless partial clones (<code>--filter=blob:none</code>) trigger large promisor fetches when pushing to an empty local gate bare repository.</li>
+<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run.</li>
+<li><strong>GitHub Codespaces <code>HTTP 403</code> in <code>step pr</code>:</strong> Fork Codespaces inject an ambient <code>GITHUB_TOKEN</code> that overrides <code>gh auth login</code>, causing <code>step pr</code> to fail with <code>gh: Resource not accessible by integration (HTTP 403)</code>. Unset <code>GITHUB_TOKEN</code> and export your authenticated CLI token before running the gate:
+<pre><code>unset GITHUB_TOKEN
+export GH_TOKEN="$(gh auth token)"</code></pre>
+If the daemon was already running, restart it so it picks up the new environment (<code>no-mistakes daemon restart</code>); wait until no runs are pending or running first, or use <code>--when-idle</code> to schedule the restart, and do not force it while runs are active.
+</li>
+<li><strong>Pipeline Commits &amp; DCO Sign-off:</strong> Commits generated automatically by pipeline steps (such as <code>no-mistakes(document)</code>) do not include a <code>Signed-off-by</code> trailer and can trigger a <code>DCO</code> check failure. Sync the branch (<code>no-mistakes axi sync</code>) and add a signed-off DCO remediation commit before re-running the gate, following the sign-off instructions above: use the unsigned commit's own name and email, and its full SHA:
+<pre><code>git commit --allow-empty -s -m "DCO Remediation Commit for Your Name &lt;you@example.com&gt;" -m "I, Your Name &lt;you@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;"</code></pre>
+</li>
+</ul>
+
 <p>
 For agent skill instructions and CI merge gate specifications, see the <a href="{{< ref "project/contributing/build-and-release.md#no-mistakes-merge-gate" >}}">No-mistakes merge gate technical specification</a> and <code>.agents/skills/no-mistakes/SKILL.md</code>.
 </p>
