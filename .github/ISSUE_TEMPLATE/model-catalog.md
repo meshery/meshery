@@ -22,8 +22,8 @@ assignees: ''
 - Run `mesheryctl system start`
 - Head to [models](https://github.com/meshery/meshery/tree/master/models) in your local meshery repository
 - Inside the `models` directory, scaffold your model with `mesheryctl model init <name>`
-- Edit the model definition, then from the repository root import it with `mesheryctl model import --file models/<name>/<version>`
 - Edit or delete the sample component and relationship files created by `mesheryctl model init` before importing and building, so they are not included in the published model artifact
+- Edit the model definition, then from the repository root import it with `mesheryctl model import --file models/<name>/<version>`
 - From the repository root, build the model OCI image with `mesheryctl model build <name>/<version> -p models`
 
 Now to publish your model to catalog:
