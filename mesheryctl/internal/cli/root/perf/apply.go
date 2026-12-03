@@ -246,19 +246,11 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			return err
 		}
 
+		// Validate SMP configuration file early if provided
 		if filePath != "" {
-			testConfig, err := loadSMPConfigFile(filePath)
-			if err != nil {
+			if _, err := parseSMPConfigFile(filePath); err != nil {
 				return err
 			}
-			consolidateSMPConfig(testConfig)
-		}
-
-		// Run test based on flags
-		if testName == "" {
-			utils.Log.Debug("Test Name not provided")
-			testName = utils.StringWithCharset(8)
-			utils.Log.Debug("Using random test name: ", testName)
 		}
 
 		// Throw error if a profile name is not provided
@@ -315,12 +307,17 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 				}
 				profileID = profiles[index].ID.String()
 			}
-			isExistingProfile = true
-			requestHeaders, requestCookies, contentType = consolidateExistingProfileConfig(&profiles[index], filePath != "")
-		}
 
-		if err := validateTestURL(testURL); err != nil {
-			return err
+			params, err := resolvePerformanceParams(currentFlagParams(), filePath, &profiles[index], false)
+			if err != nil {
+				return err
+			}
+			params.ApplyToGlobals()
+			isExistingProfile = true
+			profileName = profiles[index].Name
+			requestHeaders = profiles[index].RequestHeaders
+			requestCookies = profiles[index].RequestCookies
+			contentType = profiles[index].ContentType
 		}
 
 		utils.Log.Debugf("performance profile is: %s", profileName)
@@ -400,8 +397,8 @@ func init() {
 	applyCmd.Flags().BoolVar(&disableCert, "disable-cert", false, "(optional) Do not use certificate present in the profile")
 }
 
-// createPerformanceProfile saves a new profile from the flag values, filling in
-// defaults for the ones that are not set, and returns its ID and name.
+// createPerformanceProfile creates a new performance profile on the Meshery server
+// using resolved and validated parameters.
 func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string, error) {
 	utils.Log.Debug("Creating new performance profile inside function")
 
@@ -409,55 +406,15 @@ func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string,
 		return "", "", ErrNoProfileName()
 	}
 
-	if err := validateTestURL(testURL); err != nil {
+	params, err := resolvePerformanceParams(currentFlagParams(), filePath, nil, true)
+	if err != nil {
 		return "", "", err
 	}
+	params.ApplyToGlobals()
 
-	if testMesh == "" {
-		testMesh = "None"
-	}
+	convReq, _ := strconv.Atoi(concurrentRequests)
+	convQPS, _ := strconv.Atoi(qps)
 
-	if qps == "" {
-		qps = "0"
-	}
-
-	if concurrentRequests == "" {
-		concurrentRequests = "1"
-	}
-
-	if testDuration == "" {
-		testDuration = "30s"
-	}
-
-	// Reject an invalid duration before it is saved in the profile.
-	if _, _, err := splitTestDuration(testDuration); err != nil {
-		return "", "", err
-	}
-
-	if loadGenerator == "" {
-		loadGenerator = "fortio"
-	}
-
-	if loadTestBody != "" {
-		// Check if the loadTestBody is a filepath or a string
-		if _, err := os.Stat(loadTestBody); err == nil {
-			utils.Log.Info("Reading test body from file")
-			bodyFile, err := os.ReadFile(loadTestBody)
-			if err != nil {
-				return "", "", ErrReadFilepath(err)
-			}
-			loadTestBody = string(bodyFile)
-		}
-	}
-
-	convReq, err := strconv.Atoi(concurrentRequests)
-	if err != nil {
-		return "", "", ErrConvertConcurrentRequest()
-	}
-	convQPS, err := strconv.Atoi(qps)
-	if err != nil {
-		return "", "", ErrConvertQPS()
-	}
 	values := map[string]interface{}{
 		"concurrentRequest": convReq,
 		"duration":          testDuration,
@@ -611,4 +568,225 @@ func savePerformanceProfile(mctlCfg *config.MesheryCtlConfig, payload []byte) (*
 	}
 
 	return response, nil
+}
+
+// PerformanceTestParams holds the consolidated performance test parameters
+// resolved across CLI flags, configuration files, and performance profiles.
+type PerformanceTestParams struct {
+	Name               string
+	URL                string
+	Mesh               string
+	QPS                string
+	ConcurrentRequests string
+	Duration           string
+	LoadGenerator      string
+	Body               string
+	bodyLiteral        bool
+}
+
+// FallbackWith populates unset fields in p with non-empty values from fallback.
+func (p *PerformanceTestParams) FallbackWith(fallback PerformanceTestParams) {
+	if p.Name == "" {
+		p.Name = fallback.Name
+	}
+	if p.URL == "" {
+		p.URL = fallback.URL
+	}
+	if p.Mesh == "" {
+		p.Mesh = fallback.Mesh
+	}
+	if p.QPS == "" {
+		p.QPS = fallback.QPS
+	}
+	if p.ConcurrentRequests == "" {
+		p.ConcurrentRequests = fallback.ConcurrentRequests
+	}
+	if p.Duration == "" {
+		p.Duration = fallback.Duration
+	}
+	if p.LoadGenerator == "" {
+		p.LoadGenerator = fallback.LoadGenerator
+	}
+	if p.Body == "" && fallback.Body != "" {
+		p.Body = fallback.Body
+		p.bodyLiteral = fallback.bodyLiteral
+	}
+}
+
+// Validate validates the parameters: URL must be non-empty and valid,
+// Duration (when set) must be accepted by splitTestDuration, QPS and
+// ConcurrentRequests must be valid integers, and Body if pointing to an
+// existing file on disk is loaded into memory unless already a literal payload.
+func (p *PerformanceTestParams) Validate() error {
+	if p.URL == "" {
+		return ErrNoTestURL()
+	}
+	if !govalidator.IsURL(p.URL) {
+		return ErrNotValidURL()
+	}
+	if p.Duration != "" {
+		if _, _, err := splitTestDuration(p.Duration); err != nil {
+			return err
+		}
+	}
+	if p.QPS != "" {
+		if _, err := strconv.Atoi(p.QPS); err != nil {
+			return ErrConvertQPS()
+		}
+	}
+	if p.ConcurrentRequests != "" {
+		if _, err := strconv.Atoi(p.ConcurrentRequests); err != nil {
+			return ErrConvertConcurrentRequest()
+		}
+	}
+	if p.Body != "" && !p.bodyLiteral {
+		if _, err := os.Stat(p.Body); err == nil {
+			utils.Log.Info("Reading test body from file")
+			bodyFile, err := os.ReadFile(p.Body)
+			if err != nil {
+				return ErrReadFilepath(err)
+			}
+			p.Body = string(bodyFile)
+			p.bodyLiteral = true
+		}
+	}
+	return nil
+}
+
+// ApplyToGlobals updates the package-level variables with the values in p.
+func (p *PerformanceTestParams) ApplyToGlobals() {
+	testName = p.Name
+	testURL = p.URL
+	testMesh = p.Mesh
+	qps = p.QPS
+	concurrentRequests = p.ConcurrentRequests
+	testDuration = p.Duration
+	loadGenerator = p.LoadGenerator
+	loadTestBody = p.Body
+}
+
+// currentFlagParams returns the parameters currently set by command-line flags.
+func currentFlagParams() PerformanceTestParams {
+	return PerformanceTestParams{
+		Name:               testName,
+		URL:                testURL,
+		Mesh:               testMesh,
+		QPS:                qps,
+		ConcurrentRequests: concurrentRequests,
+		Duration:           testDuration,
+		LoadGenerator:      loadGenerator,
+		Body:               loadTestBody,
+	}
+}
+
+// defaultProfileParams returns standard default parameters used for performance tests.
+func defaultProfileParams() PerformanceTestParams {
+	return PerformanceTestParams{
+		Mesh:               "None",
+		QPS:                "0",
+		ConcurrentRequests: "1",
+		Duration:           "30s",
+		LoadGenerator:      "fortio",
+	}
+}
+
+// parseSMPConfigFile reads and parses an SMP test configuration file into PerformanceTestParams.
+func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
+	smpConfig, err := os.ReadFile(path)
+	if err != nil {
+		return PerformanceTestParams{}, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
+	}
+
+	testConfig := servermodels.PerformanceTestConfigFile{}
+	if err = yaml.Unmarshal(smpConfig, &testConfig); err != nil {
+		return PerformanceTestParams{}, ErrFailUnmarshalFile(err)
+	}
+
+	if testConfig.Config == nil || len(testConfig.Config.Clients) == 0 {
+		return PerformanceTestParams{}, ErrInvalidTestConfigFile()
+	}
+
+	// Decode rps and connections into pointer fields so omitted keys stay empty
+	// for profile/default fallback while explicit zero values remain "0".
+	var presence struct {
+		Test *struct {
+			Clients []struct {
+				Rps         *int `json:"rps"`
+				Connections *int `json:"connections"`
+			} `json:"clients"`
+		} `json:"test"`
+	}
+	if err = yaml.Unmarshal(smpConfig, &presence); err != nil {
+		return PerformanceTestParams{}, ErrFailUnmarshalFile(err)
+	}
+
+	client := testConfig.Config.Clients[0]
+	params := PerformanceTestParams{
+		Name:          testConfig.Config.Name,
+		URL:           firstString(client.EndpointUrls),
+		Mesh:          testConfig.ServiceMesh,
+		Duration:      testConfig.Config.Duration,
+		LoadGenerator: client.LoadGenerator,
+		Body:          client.Body,
+		bodyLiteral:   true,
+	}
+	if presence.Test != nil && len(presence.Test.Clients) > 0 {
+		if presence.Test.Clients[0].Rps != nil {
+			params.QPS = strconv.Itoa(*presence.Test.Clients[0].Rps)
+		}
+		if presence.Test.Clients[0].Connections != nil {
+			params.ConcurrentRequests = strconv.Itoa(*presence.Test.Clients[0].Connections)
+		}
+	}
+
+	return params, nil
+}
+
+// extractProfileParams converts a PerformanceProfile into PerformanceTestParams.
+func extractProfileParams(p perfprofile.PerformanceProfile) PerformanceTestParams {
+	return PerformanceTestParams{
+		URL:                firstString(p.Endpoints),
+		Mesh:               p.ServiceMesh,
+		QPS:                strconv.Itoa(p.QPS),
+		ConcurrentRequests: strconv.Itoa(p.ConcurrentRequest),
+		Duration:           p.Duration,
+		LoadGenerator:      firstString(p.LoadGenerators),
+		Body:               p.RequestBody,
+		bodyLiteral:        true,
+	}
+}
+
+// resolvePerformanceParams consolidates performance test parameters across CLI flags,
+// an optional SMP configuration file, an optional performance profile, and defaults.
+// Precedence: Flags > File > Profile > Defaults.
+func resolvePerformanceParams(flags PerformanceTestParams, smpFilePath string, profile *perfprofile.PerformanceProfile, applyDefaults bool) (PerformanceTestParams, error) {
+	resolved := flags
+
+	if smpFilePath != "" {
+		fileParams, err := parseSMPConfigFile(smpFilePath)
+		if err != nil {
+			return PerformanceTestParams{}, err
+		}
+		resolved.FallbackWith(fileParams)
+	}
+
+	if profile != nil {
+		resolved.FallbackWith(extractProfileParams(*profile))
+	}
+
+	if applyDefaults {
+		resolved.FallbackWith(defaultProfileParams())
+	}
+
+	if resolved.Name == "" {
+		utils.Log.Debug("Test Name not provided")
+		resolved.Name = utils.StringWithCharset(8)
+		utils.Log.Debug("Using random test name: ", resolved.Name)
+	}
+
+	if err := resolved.Validate(); err != nil {
+		return PerformanceTestParams{}, err
+	}
+
+	return resolved, nil
 }
