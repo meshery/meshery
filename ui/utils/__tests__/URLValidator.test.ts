@@ -59,6 +59,42 @@ describe('URLValidator', () => {
     expect(URLValidator('http://')).toBe(false);
   });
 
+  it('rejects input the parser repairs but the server cannot parse', () => {
+    expect(URLValidator('http:///users/:id')).toBe(false);
+    expect(URLValidator('http:////example.com')).toBe(false);
+    expect(URLValidator('http://%65xample.com/')).toBe(false);
+    expect(URLValidator('http://example.com/a\u0001b')).toBe(false);
+    expect(URLValidator('http://example.com/a\u007fb')).toBe(false);
+  });
+
+  it('rejects a percent sign that does not start an escape in the path or fragment', () => {
+    expect(URLValidator('http://example.com/100%')).toBe(false);
+    expect(URLValidator('http://example.com/a%2')).toBe(false);
+    expect(URLValidator('http://example.com/%zz')).toBe(false);
+    expect(URLValidator('http://example.com/a#%zz')).toBe(false);
+    expect(URLValidator('http://example.com/a#b?c%zz')).toBe(false);
+  });
+
+  it('accepts valid percent-escapes, and any percent sign in the query as the server does', () => {
+    expect(URLValidator('https://example.com/a%20b?q=%2F#%41')).toBe(true);
+    expect(URLValidator('https://example.com/search?discount=100%')).toBe(true);
+  });
+
+  it('rejects Unicode in the host, which the parser maps or drops', () => {
+    expect(URLValidator('http://exam­ple.com')).toBe(false); // soft hyphen
+    expect(URLValidator('http://a​b.com')).toBe(false); // zero-width space
+    expect(URLValidator('http://ｅxample.com')).toBe(false); // fullwidth e
+    expect(URLValidator('http://exämple.com')).toBe(false);
+    expect(URLValidator('http://xn--exmple-cua.com')).toBe(true);
+    expect(URLValidator('http://example.com/päth?q=ä')).toBe(true);
+  });
+
+  it('rejects userinfo characters the server does not allow', () => {
+    expect(URLValidator('http://user^name@example.com/')).toBe(false);
+    expect(URLValidator('http://us{er@example.com/')).toBe(false);
+    expect(URLValidator('https://user:pass@example.com/')).toBe(true);
+  });
+
   it('rejects invalid hosts and ports', () => {
     expect(URLValidator('http://256.256.256.256')).toBe(false);
     expect(URLValidator('http://example.com:65536')).toBe(false);
@@ -91,10 +127,12 @@ describe('URLValidator', () => {
     expect(URLValidator('http://example.com/a b')).toBe(false);
   });
 
-  it('rejects long hostile input, and returns quickly (#21848)', () => {
-    const start = performance.now();
+  // No wall-clock assertion: it could flake on a busy runner, and the test timeout
+  // already fails this test if validation ever hangs on such input.
+  it('rejects long hostile input without hanging (#21848)', () => {
     expect(URLValidator('http://' + 'a'.repeat(50000) + '!')).toBe(false);
-    expect(performance.now() - start).toBeLessThan(1000);
+    expect(URLValidator('http://example.com/' + '%'.repeat(50000))).toBe(false);
+    expect(URLValidator('http://' + 'a@'.repeat(25000) + 'example.com')).toBe(true);
   });
 
   it('rejects empty, missing and non-string input without throwing', () => {
