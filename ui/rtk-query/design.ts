@@ -63,10 +63,12 @@ export const designsApi = api
         // Key the cache on every filter except `page`, so infinite scroll still
         // merges pages of one list while callers with different filters (the
         // dashboard widget, the workspace switcher tabs) keep separate entries.
+        // `shared` is defaulted as the query does, so requests that send the
+        // same params share an entry.
         serializeQueryArgs: ({ endpointName, queryArgs, endpointDefinition }) =>
           defaultSerializeQueryArgs({
             endpointName,
-            queryArgs: _.omit(queryArgs, 'page'),
+            queryArgs: { ..._.omit(queryArgs, 'page'), shared: queryArgs?.shared || false },
             endpointDefinition,
           }),
 

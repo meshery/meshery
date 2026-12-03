@@ -114,6 +114,41 @@ describe('getUserDesigns cache key', () => {
     widget.unsubscribe();
   });
 
+  it('keeps separate entries when only one filter differs', async () => {
+    const { store } = setup();
+    const sharedOnly = { ...widgetArgs, shared: true };
+
+    const mine = store.dispatch(designsApi.endpoints.getUserDesigns.initiate(widgetArgs));
+    await mine;
+    const shared = store.dispatch(designsApi.endpoints.getUserDesigns.initiate(sharedOnly));
+    await shared;
+
+    expect(idsFor(store, widgetArgs)).toEqual(['mine-page-0']);
+    expect(idsFor(store, sharedOnly)).toEqual(['shared-from-alice']);
+    expect(userDesignsKeys(store)).toHaveLength(2);
+
+    mine.unsubscribe();
+    shared.unsubscribe();
+  });
+
+  it('shares one entry for equivalent requests: other key order, shared omitted vs false', async () => {
+    const { store } = setup();
+    const { userId, ...rest } = widgetArgs;
+    const reordered = { userId, ...rest, shared: false };
+    expect(Object.keys(reordered)).not.toEqual(Object.keys(widgetArgs));
+
+    const first = store.dispatch(designsApi.endpoints.getUserDesigns.initiate(widgetArgs));
+    await first;
+    const second = store.dispatch(designsApi.endpoints.getUserDesigns.initiate(reordered));
+    await second;
+
+    expect(userDesignsKeys(store)).toHaveLength(1);
+    expect(idsFor(store, reordered)).toEqual(['mine-page-0']);
+
+    first.unsubscribe();
+    second.unsubscribe();
+  });
+
   it('still merges later pages of the same filters into one entry', async () => {
     const { store } = setup();
 
