@@ -14,7 +14,7 @@ Publish Meshery Models to Websites, Remote Provider, Meshery Server
 
 ## Synopsis
 
-Publishes metadata about Meshery Models to Websites, Remote Provider, or Meshery Server, including model and component icons by reading from a Google Spreadsheet and outputing to markdown or json format.
+Publishes metadata about Meshery Models to Websites, Remote Provider, or Meshery Server, including model and component icons by reading from a Google Spreadsheet and outputting to markdown or json format.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>

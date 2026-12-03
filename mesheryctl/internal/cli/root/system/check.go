@@ -335,7 +335,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 			if err != nil {
 				return wrapDockerStartError(err)
 			}
-		} else if hc.Options.PrintLogs { // warn incase of printing logs
+		} else if hc.Options.PrintLogs { // warn in case of printing logs
 			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
 		} else { // else we're supposed to grab errors
 			return ErrDockerUnknown(err)
@@ -359,7 +359,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 				if err != nil {
 					return wrapDockerStartError(err)
 				}
-			} else if hc.Options.PrintLogs { // warn incase of printing logs
+			} else if hc.Options.PrintLogs { // warn in case of printing logs
 				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
@@ -416,21 +416,21 @@ func (hc *HealthChecker) runKubernetesAPIHealthCheck() error {
 		if hc.context.Platform == platformKubernetes { // increase failure count
 			failure++
 		}
-		if hc.Options.PrintLogs { // log incase we're supposed to
+		if hc.Options.PrintLogs { // log in case we're supposed to
 			utils.Log.Warn(fmt.Errorf("!! cannot query the Kubernetes API"))
 			return nil
 		}
 		return ErrK8SQuery(err)
 	}
 
-	if hc.Options.PrintLogs { // log incase we're supposed to
+	if hc.Options.PrintLogs { // log in case we're supposed to
 		utils.Log.Info("✓ can query the Kubernetes API")
 	}
 
 	return nil
 }
 
-// Run healthchecks to verify kubectl and kubenetes version with
+// Run healthchecks to verify kubectl and kubernetes version with
 // minimum compatible versions
 func (hc *HealthChecker) runKubernetesVersionHealthCheck() error {
 	if hc.Options.PrintLogs {
@@ -772,7 +772,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			if hc.Options.PrintLogs { // incase we're printing logs
+			if hc.Options.PrintLogs { // in case we're printing logs
 				utils.Log.Infof("!! failed to connect to Meshery Adapter for %s ", name)
 			} else { // or we're supposed to grab the errors
 				return utils.ErrFailedToConnectAdapter(name, err)
@@ -784,13 +784,13 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 		_ = resp.Body.Close()
 
 		if statusCode != http.StatusOK {
-			if hc.Options.PrintLogs { // incase we're printing logs
+			if hc.Options.PrintLogs { // in case we're printing logs
 				utils.Log.Infof("!! Meshery Adapter for %s is running but not reachable", name)
 			} else { // or we're supposed to grab the errors
 				return utils.ErrAdapterNotReachable(name)
 			}
 		} else { // if status == 200 we check if we are supposed to print logs
-			if hc.Options.PrintLogs { // incase we're printing logs
+			if hc.Options.PrintLogs { // in case we're printing logs
 				utils.Log.Infof("✓ %s adapter is running and reachable", name)
 			}
 		}
