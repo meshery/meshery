@@ -55,7 +55,7 @@ var (
 var publishCmd = &cobra.Command{
 	Use:   "publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]",
 	Short: "Publish Meshery Models to Websites and Remote Provider",
-	Long: `Publishes metadata about Meshery Models to Websites or Remote Provider, including model and component icons by reading from a Google Spreadsheet and outputing to markdown or json format.
+	Long: `Publishes metadata about Meshery Models to Websites or Remote Provider, including model and component icons by reading from a Google Spreadsheet and outputting to md, mdx or js format.
 For the remote-provider system, [models-output-path] and [imgs-output-path] are resolved relative to the parent of the current working directory, not the current directory itself, and icons are written to a subdirectory named for the model: from /work/project, models writes to /work/models and icons to /work/imgs/my-model.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/publish`,
 	Example: `

@@ -860,7 +860,7 @@ registry:
   subcommands:
     publish:
       name: publish
-      description: Publish Meshery Models to Websites and Remote Provider
+      description: Publish Meshery Models to Websites or Remote Provider
       usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]
       flags:
         output-format:
