@@ -136,6 +136,15 @@ const IGNORED_DIRS = new Set([
 
 const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
 
+// Path of a scanned file relative to its scan root, always with forward
+// slashes: path.relative() returns backslashes on Windows, while the
+// allowlists and the reported paths are written with forward slashes. Without
+// this, an allowlisted file on Windows never matches its entry, is reported as
+// an offender, and makes --fail-on-new exit 1.
+function relativeTo(root, file) {
+  return path.relative(root, file).split(path.sep).join('/');
+}
+
 // Match imports from @mui/*, @material-ui/*, or @rjsf/mui using
 // the TypeScript parser so comments and ordinary strings are ignored.
 function isMuiModuleSpecifier(moduleName) {
@@ -287,7 +296,7 @@ function runScan(scan) {
   const unreadableAllowlisted = new Set();
 
   for (const file of files) {
-    const rel = path.relative(scan.root, file);
+    const rel = relativeTo(scan.root, file);
     const matches = scanFile(file, scanErrors);
 
     if (matches === null) {

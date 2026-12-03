@@ -37,7 +37,10 @@ function writeFile(root, relativePath, contents = '') {
 }
 
 function createFixture(t) {
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-mui-'));
+  // Resolve the real path: on macOS os.tmpdir() is under /var, which symlinks
+  // to /private/var, and the spawned audit process reports the resolved path.
+  // Without this the injected-failure preload scripts never match their target.
+  const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'audit-mui-')));
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
   fs.mkdirSync(path.join(fixture, 'ui', 'scripts'), { recursive: true });
@@ -324,6 +327,34 @@ test('allowlisted imports are excluded from offender counts', (t) => {
   assert.equal(result.status, 0);
   assert.equal(result.json.scanComplete, true);
   assert.equal(result.json.files, 0);
+  assert.equal(result.json.scans[0].allowlistedFilesWithMuiImports, 1);
+});
+
+test('allowlist matching uses forward slashes when the platform uses backslashes', (t) => {
+  const fixture = createFixture(t);
+  writeFile(fixture, 'ui/theme/index.ts', "import { darken } from '@mui/material/styles';\n");
+
+  const preload = path.join(fixture, 'windows-paths.cjs');
+  writeFile(
+    fixture,
+    'windows-paths.cjs',
+    `
+      // Make path.relative() and path.sep behave as they do on Windows.
+      const path = require('node:path');
+      const originalRelative = path.relative;
+      path.sep = '\\\\';
+      path.relative = (...args) => originalRelative(...args).split('/').join('\\\\');
+    `,
+  );
+
+  const result = runAudit(fixture, ['--fail-on-new'], {
+    env: { NODE_OPTIONS: `--require=${preload}` },
+  });
+
+  assert.equal(result.status, 0);
+  assert.equal(result.json.scanComplete, true);
+  assert.equal(result.json.files, 0);
+  assert.equal(result.json.matches, 0);
   assert.equal(result.json.scans[0].allowlistedFilesWithMuiImports, 1);
 });
 

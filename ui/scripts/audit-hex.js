@@ -32,6 +32,13 @@ const ts = require('typescript');
 
 const UI_ROOT = path.resolve(__dirname, '..');
 
+// Path of a scanned file relative to ui/, always with forward slashes so the
+// report is the same on every platform: path.relative() uses backslashes on
+// Windows.
+function relativeToUi(file) {
+  return path.relative(UI_ROOT, file).split(path.sep).join('/');
+}
+
 // UI-root paths excluded by the companion ESLint color-literal rule.
 const IGNORED_ROOT_DIRS = new Set(['theme', 'assets', 'lib', 'public', 'tests', 'scripts']);
 
@@ -70,7 +77,7 @@ function walk(dir, out, scanErrors) {
       withFileTypes: true,
     });
   } catch (error) {
-    const message = `Unable to read directory ${path.relative(UI_ROOT, dir)}: ${error.message}`;
+    const message = `Unable to read directory ${relativeToUi(dir)}: ${error.message}`;
 
     scanErrors.push(message);
 
@@ -197,7 +204,7 @@ function main() {
     try {
       ({ hex, rgb } = scanFile(file));
     } catch (error) {
-      const message = `Unable to read file ${path.relative(UI_ROOT, file)}: ${error.code || error.message}`;
+      const message = `Unable to read file ${relativeToUi(file)}: ${error.code || error.message}`;
       scanErrors.push(message);
       continue;
     }
@@ -205,7 +212,7 @@ function main() {
     if (hex === 0 && rgb === 0) {
       continue;
     }
-    const rel = path.relative(UI_ROOT, file);
+    const rel = relativeToUi(file);
     offenders.push({ file: rel, hex, rgb, total: hex + rgb });
     totalHex += hex;
     totalRgb += rgb;

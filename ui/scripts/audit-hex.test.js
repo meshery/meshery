@@ -342,3 +342,29 @@ test('excludes nested node_modules directories at every depth', (t) => {
     ['components/feature/source.tsx'],
   );
 });
+
+test('reports forward-slash paths when the platform separator is a backslash', (t) => {
+  const fixture = createFixture(t);
+  writeFile(fixture, 'ui/components/colors.ts', "export const color = '#F91313';\n");
+
+  const preload = path.join(fixture, 'windows-paths.cjs');
+  fs.writeFileSync(
+    preload,
+    `
+      // Make path.relative() and path.sep behave as they do on Windows.
+      const path = require('node:path');
+      const originalRelative = path.relative;
+      path.sep = '\\\\';
+      path.relative = (...args) => originalRelative(...args).split('/').join('\\\\');
+    `,
+  );
+
+  const { json: result } = runAudit(fixture, ['--json'], {
+    env: { NODE_OPTIONS: `--require=${preload}` },
+  });
+
+  assert.deepEqual(
+    result.offenders.map((offender) => offender.file),
+    ['components/colors.ts'],
+  );
+});
