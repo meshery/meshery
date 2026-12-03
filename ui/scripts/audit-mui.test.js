@@ -57,7 +57,7 @@ function createFixture(t) {
 
 function runAudit(fixture, args = [], options = {}) {
   const script = path.join(fixture, 'ui', 'scripts', 'audit-mui.js');
-  const result = spawnSync(process.execPath, [script, '--json', ...args], {
+  const result = spawnSync(process.execPath, [...(options.nodeArgs || []), script, '--json', ...args], {
     encoding: 'utf8',
     env: { ...childEnv, ...(options.env ?? {}) },
   });
@@ -348,7 +348,7 @@ test('allowlist matching uses forward slashes when the platform uses backslashes
   );
 
   const result = runAudit(fixture, ['--fail-on-new'], {
-    env: { NODE_OPTIONS: `--require=${preload}` },
+    nodeArgs: ['--require', preload],
   });
 
   assert.equal(result.status, 0);

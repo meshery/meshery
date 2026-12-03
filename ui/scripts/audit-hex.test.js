@@ -360,7 +360,7 @@ test('reports forward-slash paths when the platform separator is a backslash', (
   );
 
   const { json: result } = runAudit(fixture, ['--json'], {
-    env: { NODE_OPTIONS: `--require=${preload}` },
+    nodeArgs: ['--require', preload],
   });
 
   assert.deepEqual(
