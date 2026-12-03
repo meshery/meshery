@@ -25,6 +25,29 @@ type target struct {
 	required bool // the last key is listed in the parent's required
 }
 
+// lowerBounds and upperBounds are the keywords that, when several allOf
+// branches set them, combine by taking the tighter value.
+var lowerBounds = map[string]bool{"minimum": true, "minLength": true, "minItems": true, "minProperties": true}
+var upperBounds = map[string]bool{"maximum": true, "maxLength": true, "maxItems": true, "maxProperties": true}
+
+// mergeKeyword combines a keyword that appears in more than one allOf branch.
+// Numeric bounds keep the tighter value, so every branch's constraint holds;
+// any other keyword keeps the first value seen.
+func mergeKeyword(k string, have, v interface{}) interface{} {
+	if have == nil {
+		return v
+	}
+	a, aok := num(have)
+	b, bok := num(v)
+	switch {
+	case aok && bok && lowerBounds[k]:
+		return math.Max(a, b)
+	case aok && bok && upperBounds[k]:
+		return math.Min(a, b)
+	}
+	return have
+}
+
 // merge flattens allOf (Kubernetes wraps every $ref'd type as allOf:[{...}])
 // so that properties, required and type from all branches are visible.
 func merge(s map[string]interface{}) map[string]interface{} {
@@ -67,9 +90,7 @@ func merge(s map[string]interface{}) map[string]interface{} {
 					req = append(req, r...)
 				}
 			default:
-				if _, exists := out[k]; !exists {
-					out[k] = v
-				}
+				out[k] = mergeKeyword(k, out[k], v)
 			}
 		}
 	}
@@ -171,26 +192,29 @@ var formatSamples = map[string]string{
 	"duration": "1s", "cidr": "10.0.0.0/8", "int-or-string": "1", "quantity": "1",
 }
 
-// shortFormatSamples are shorter valid values, used when the usual sample
-// doesn't fit a maxLength.
-var shortFormatSamples = map[string][]string{
-	"ipv4": {"1.1.1.1"}, "ipv6": {"::1"}, "hostname": {"a"}, "idn-hostname": {"a"},
-	"uri": {"a:b"}, "url": {"a:b"}, "byte": {"aGk="},
+// altFormatSamples are other valid values of different lengths, used when the
+// usual sample doesn't fit minLength / maxLength.
+var altFormatSamples = map[string][]string{
+	"ipv4":         {"1.1.1.1", "100.0.0.1", "100.100.100.100"},
+	"ipv6":         {"::1", "fd00:0:0:0:0:0:0:1"},
+	"hostname":     {"a", "www.example.com", "service.namespace.example.com"},
+	"idn-hostname": {"a", "www.example.com", "service.namespace.example.com"},
+	"uri":          {"a:b", "https://www.example.com/path"},
+	"url":          {"a:b", "https://www.example.com/path"},
+	"byte":         {"aGk=", "aGVsbG8gd29ybGQ="},
 }
 
-// formatSample returns a valid sample for format f that is at most maxLen
-// long (maxLen < 0: no limit), or the usual sample if none fits.
-func formatSample(f string, maxLen float64) (string, bool) {
+// formatSample returns a valid sample for format f whose length is within
+// [minLen, maxLen] (maxLen < 0: no upper limit), or the usual sample if none
+// fits.
+func formatSample(f string, minLen, maxLen float64) (string, bool) {
 	sample, ok := formatSamples[f]
 	if !ok {
 		return "", false
 	}
-	if maxLen < 0 || float64(len(sample)) <= maxLen {
-		return sample, true
-	}
-	for _, alt := range shortFormatSamples[f] {
-		if float64(len(alt)) <= maxLen {
-			return alt, true
+	for _, c := range append([]string{sample}, altFormatSamples[f]...) {
+		if n := float64(len(c)); n >= minLen && (maxLen < 0 || n <= maxLen) {
+			return c, true
 		}
 	}
 	return sample, true
@@ -208,7 +232,18 @@ func defaultFits(s map[string]interface{}, d interface{}) bool {
 	if err := json.Unmarshal(b, ks); err != nil || len(unresolvedRefs(ks)) > 0 {
 		return true
 	}
-	return ks.VisitJSON(d, kinOptions...) == nil
+	if ks.VisitJSON(d, kinOptions...) != nil {
+		return false
+	}
+	// kin-openapi allows a small relative error in multipleOf; qri-io does
+	// not. Use the default only if both would accept it, so a default the
+	// validators disagree on doesn't become the baseline for every mutation.
+	if m, ok := num(s["multipleOf"]); ok && m > 0 {
+		if f, ok := d.(float64); ok && !isMultiple(f, m) {
+			return false
+		}
+	}
+	return true
 }
 
 // gen builds a value that should satisfy s.
@@ -263,14 +298,18 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 			names = append(names, n)
 		}
 		sort.Strings(names)
-		for _, n := range names {
-			if !req[n] && (!c.full || depth >= c.maxDepth) {
-				continue
-			}
+		addProp := func(n string) {
 			p := append(append([]interface{}{}, path...), n)
 			obj[n] = gen(props[n], p, depth+1, c)
 			if c.targets != nil {
 				*c.targets = append(*c.targets, target{path: p, schema: merge(asMap(props[n])), required: req[n]})
+			}
+		}
+		// Required properties first, then (in full mode) optional ones, up
+		// to maxProperties.
+		for _, n := range names {
+			if req[n] {
+				addProp(n)
 			}
 		}
 		// required properties that have no schema of their own
@@ -279,16 +318,33 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 				obj[n] = "x"
 			}
 		}
+		maxProps, hasMax := num(s["maxProperties"])
+		room := func() bool { return !hasMax || float64(len(obj)) < maxProps }
+		if c.full && depth < c.maxDepth {
+			for _, n := range names {
+				if _, done := obj[n]; !done && room() {
+					addProp(n)
+				}
+			}
+		}
 		if mp, ok := num(s["minProperties"]); ok && mp <= maxGeneratedLength {
-			// Add fresh keys until there are enough; never overwrite a
-			// property generated above, and never reuse a declared property
-			// name, whose schema "x" may not satisfy.
-			for i := len(obj); float64(len(obj)) < mp; i++ {
-				k := fmt.Sprintf("k%d", i)
-				_, taken := obj[k]
-				_, declared := props[k]
-				if !taken && !declared {
-					obj[k] = "x"
+			// Fill up with declared properties first. Only add fresh keys
+			// when additionalProperties allows them, never overwrite a
+			// property generated above, and never reuse a declared name,
+			// whose schema "x" may not satisfy.
+			for _, n := range names {
+				if _, done := obj[n]; !done && float64(len(obj)) < mp {
+					addProp(n)
+				}
+			}
+			if ap, ok := s["additionalProperties"].(bool); !ok || ap {
+				for i := len(obj); float64(len(obj)) < mp; i++ {
+					k := fmt.Sprintf("k%d", i)
+					_, taken := obj[k]
+					_, declared := props[k]
+					if !taken && !declared {
+						obj[k] = "x"
+					}
 				}
 			}
 		}
@@ -318,14 +374,19 @@ func gen(raw interface{}, path []interface{}, depth int, c *genCtx) interface{} 
 		return genNumber(s, schemaType(s) == "integer")
 	case "boolean":
 		return true
+	case "null":
+		return nil
 	case "string":
 		str := "x"
 		if f, ok := s["format"].(string); ok {
-			maxLen := -1.0
+			minLen, maxLen := 0.0, -1.0
+			if ml, ok := num(s["minLength"]); ok {
+				minLen = ml
+			}
 			if ml, ok := num(s["maxLength"]); ok {
 				maxLen = ml
 			}
-			if sample, ok := formatSample(f, maxLen); ok {
+			if sample, ok := formatSample(f, minLen, maxLen); ok {
 				str = sample
 			}
 		}
@@ -369,7 +430,10 @@ func mutationsFor(t target) []mutation {
 		"int-or-string": map[string]interface{}{"x": 1.0},
 	}
 	types := typeList(s)
-	if w, ok := wrong[typ]; ok && !typeAllows(types, w) {
+	// Label a wrong-type mutation only when the schema states its type: a
+	// type inferred from properties/items doesn't reject other types.
+	explicit := s["type"] != nil || typ == "int-or-string"
+	if w, ok := wrong[typ]; ok && explicit && !typeAllows(types, w) {
 		ms = append(ms, mutation{kind: "wrong type (" + typ + ")", path: t.path, value: w})
 	}
 	if typ == "integer" && !typeAllows(types, 1.5) {
@@ -379,13 +443,13 @@ func mutationsFor(t target) []mutation {
 		ms = append(ms, mutation{kind: "not in enum", path: t.path, value: "__not_in_enum__"})
 	}
 	if lo, ok := num(s["minimum"]); ok {
-		ms = append(ms, mutation{kind: "below minimum", path: t.path, value: lo - 1})
+		ms = append(ms, outsideBound("below minimum", t.path, lo, -1))
 		if ex, ok := s["exclusiveMinimum"].(bool); ok && ex {
 			ms = append(ms, mutation{kind: "equals exclusiveMinimum (boolean form)", path: t.path, value: lo})
 		}
 	}
 	if hi, ok := num(s["maximum"]); ok {
-		ms = append(ms, mutation{kind: "above maximum", path: t.path, value: hi + 1})
+		ms = append(ms, outsideBound("above maximum", t.path, hi, 1))
 	}
 	if ml, ok := num(s["minLength"]); ok && ml > 0 {
 		if ml-1 > maxGeneratedLength {
@@ -415,11 +479,40 @@ func mutationsFor(t target) []mutation {
 		ms = append(ms, mutation{kind: "missing required", path: t.path, remove: true})
 	}
 	if n, ok := s["nullable"].(bool); (ok && n) || typeAllows(types, nil) {
-		ms = append(ms, mutation{kind: "null on nullable (valid)", path: t.path, value: nil, expectValid: true})
+		if e, ok := s["enum"].([]interface{}); ok && len(e) > 0 && !containsNil(e) {
+			// The type allows null but the enum doesn't, so null isn't valid.
+			ms = append(ms, mutation{kind: "null allowed by type, not in enum", path: t.path, value: nil})
+		} else {
+			ms = append(ms, mutation{kind: "null on nullable (valid)", path: t.path, value: nil, expectValid: true})
+		}
 	} else if typ != "" && typ != "int-or-string" {
 		ms = append(ms, mutation{kind: "null on non-nullable", path: t.path, value: nil})
 	}
 	return ms
+}
+
+// outsideBound returns a mutation just past bound in direction dir (-1 below,
+// 1 above). It steps by 1, or by the next representable float64 when adding 1
+// doesn't change the value (|bound| >= 2^53), and is skipped when no finite
+// value exists past the bound.
+func outsideBound(kind string, path []interface{}, bound, dir float64) mutation {
+	v := bound + dir
+	if v == bound {
+		v = math.Nextafter(bound, math.Inf(int(dir)))
+	}
+	if v == bound || math.IsInf(v, 0) {
+		return mutation{kind: kind, path: path, skip: "no finite value past the bound"}
+	}
+	return mutation{kind: kind, path: path, value: v}
+}
+
+func containsNil(e []interface{}) bool {
+	for _, v := range e {
+		if v == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // apply returns a deep copy of doc with m applied, or ok=false if the path no
@@ -562,11 +655,17 @@ func genNumber(s map[string]interface{}, integer bool) float64 {
 		start = math.Ceil(lo)
 		if loEx && start == lo {
 			start++
+			if start == lo { // |lo| >= 2^53: step to the next representable value
+				start = math.Nextafter(lo, math.Inf(1))
+			}
 		}
 	case hasHi && !inRange(1):
 		start = math.Floor(hi)
 		if hiEx && start == hi {
 			start--
+			if start == hi {
+				start = math.Nextafter(hi, math.Inf(-1))
+			}
 		}
 	}
 

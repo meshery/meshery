@@ -394,3 +394,74 @@ func TestFormatSamplesAreValid(t *testing.T) {
 		})
 	}
 }
+
+// Reviewed on #24688 (round 5): each case generates a value both validators
+// accept.
+func TestGenRound5BothAccept(t *testing.T) {
+	cases := []struct {
+		name, schema string
+		want         interface{}
+	}{
+		{"allOf keeps the tighter minimum", `{"type": "integer", "minimum": 0, "allOf": [{"minimum": 5}]}`, 5.0},
+		{"allOf keeps the tighter maximum", `{"type": "integer", "maximum": 10, "allOf": [{"maximum": -2}]}`, -2.0},
+		{"default rejected by qri's multipleOf rule", `{"type": "number", "minimum": 0, "multipleOf": 0.1, "default": 0.3}`, 0.0},
+		{"null-only type", `{"type": "null"}`, nil},
+		{"null-only type list", `{"type": ["null"]}`, nil},
+		{"exclusiveMinimum at 2^53", `{"type": "number", "exclusiveMinimum": 9007199254740992}`, 9007199254740994.0},
+		{"exclusiveMaximum at -2^53", `{"type": "number", "exclusiveMaximum": -9007199254740992}`, -9007199254740994.0},
+		{"ipv4 under minLength", `{"type": "string", "format": "ipv4", "minLength": 9}`, "100.0.0.1"},
+		{"ipv4 with both bounds", `{"type": "string", "format": "ipv4", "minLength": 12, "maxLength": 15}`, "100.100.100.100"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := gen(decode(t, tc.schema), nil, 0, &genCtx{})
+			assert.Equal(t, tc.want, got)
+			requireBothAccept(t, tc.schema, got)
+		})
+	}
+}
+
+// Reviewed on #24688 (round 5): generated objects respect maxProperties and
+// a closed object (additionalProperties: false) is filled from its declared
+// properties, not with fresh keys.
+func TestGenObjectPropertyLimits(t *testing.T) {
+	maxProps := `{"type": "object", "required": ["a"], "maxProperties": 1,
+		"properties": {"a": {"type": "string"}, "b": {"type": "string"}}}`
+	got := gen(decode(t, maxProps), nil, 0, &genCtx{full: true, maxDepth: 3})
+	assert.Equal(t, map[string]interface{}{"a": "x"}, got)
+	requireBothAccept(t, maxProps, got)
+
+	closed := `{"type": "object", "required": ["a"], "minProperties": 2, "additionalProperties": false,
+		"properties": {"a": {"type": "string"}, "b": {"type": "integer", "minimum": 3}}}`
+	got = gen(decode(t, closed), nil, 0, &genCtx{})
+	assert.Equal(t, map[string]interface{}{"a": "x", "b": 3.0}, got)
+	requireBothAccept(t, closed, got)
+}
+
+// Reviewed on #24688 (round 5): mutation labels and values.
+func TestMutationsRound5(t *testing.T) {
+	kinds := func(schema string) map[string]mutation {
+		out := map[string]mutation{}
+		for _, m := range mutationsFor(target{path: []interface{}{"a"}, schema: decode(t, schema)}) {
+			out[m.kind] = m
+		}
+		return out
+	}
+
+	// A type inferred from properties is not a type constraint.
+	assert.NotContains(t, kinds(`{"properties": {}}`), "wrong type (object)")
+	assert.Contains(t, kinds(`{"type": "object", "properties": {}}`), "wrong type (object)")
+
+	// Bound mutations move past the bound even at float64 precision.
+	m := kinds(`{"type": "number", "maximum": 9007199254740992, "minimum": -9007199254740992}`)
+	assert.Greater(t, m["above maximum"].value, 9007199254740992.0)
+	assert.Less(t, m["below minimum"].value, -9007199254740992.0)
+	assert.Equal(t, 6.0, kinds(`{"type": "integer", "maximum": 5}`)["above maximum"].value)
+	assert.NotEmpty(t, kinds(`{"type": "number", "maximum": 1.7976931348623157e308}`)["above maximum"].skip)
+
+	// null allowed by the type but excluded by the enum is not labelled valid.
+	m = kinds(`{"type": ["integer", "null"], "enum": [1]}`)
+	assert.NotContains(t, m, "null on nullable (valid)")
+	assert.False(t, m["null allowed by type, not in enum"].expectValid)
+	assert.True(t, kinds(`{"type": ["integer", "null"]}`)["null on nullable (valid)"].expectValid)
+}
