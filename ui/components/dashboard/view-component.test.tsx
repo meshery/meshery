@@ -120,17 +120,21 @@ it.each([
   },
 );
 
-// Handles empty table arrays, non-array list fields, and accessible container disclosure safely
-it('handles empty tolerations, non-array list fields, and accessible container disclosure', async () => {
+// Handles empty table arrays, non-array and object-entry list fields, and accessible container disclosure safely
+it('handles empty tolerations, non-array/object-entry list fields, and accessible container disclosure', async () => {
   const user = userEvent.setup();
   renderDetails({
     tolerations: [],
-    accessModes: { read: true },
+    accessModes: [{ mode: 'custom' }],
+    nodeSelector: { read: true },
     finalizers: ['kubernetes.io/pvc-protection'],
     containers: { spec: [{ name: 'pending-web' }] },
   });
   expect(screen.queryByRole('grid')).not.toBeInTheDocument();
-  expect(JSON.parse(screen.getByTestId('json-view').textContent!)).toEqual({ read: true });
+  expect(screen.getAllByTestId('json-view').map((el) => JSON.parse(el.textContent!))).toEqual([
+    [{ mode: 'custom' }],
+    { read: true },
+  ]);
   expectVisible('kubernetes.io/pvc-protection');
 
   const toggle = screen.getByRole('button', { name: 'pending-web' });
@@ -188,6 +192,8 @@ it.each(['containers', 'initContainers'])('shows matched %s diagnostics', (secti
   const env = Object.entries(references).map(([name, valueFrom]) => ({ name, valueFrom }));
   const web = {
     name: 'web',
+    workingDir: '/app',
+    securityContext: { runAsUser: 1000 },
     env: [{ name: 'MODE', value: 'release' }, ...env],
     envFrom: [
       { prefix: 'APP_', configMapRef: { name: 'app-settings' } },
@@ -228,7 +234,7 @@ it.each(['containers', 'initContainers'])('shows matched %s diagnostics', (secti
   expect(screen.queryByText('Ready:')).not.toBeInTheDocument();
 
   clickText('web');
-  expectVisible('Running', '7', 'containerd://web', 'web@sha256:01234');
+  expectVisible('Running', '7', 'containerd://web', 'web@sha256:01234', '/app', '1000');
   expectVisible('app-settings', 'APP_', 'db-secrets', 'DB_', 'data', 'logs/$(POD_NAME)');
   expectVisible('Previous State', 'OOMKilled', '137');
   for (const label of ['Ready:', 'Started:'])

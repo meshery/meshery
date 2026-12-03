@@ -295,6 +295,8 @@ const ContainerDisclosure = ({ title, children }: { title: string; children: Rea
 type ContainerSpec = React.ComponentProps<typeof ContainerFormatter>['containerSpec'] & {
   name: string;
   envFrom?: unknown[];
+  workingDir?: string;
+  securityContext?: Record<string, unknown>;
 };
 
 const ContainerList = ({ spec = [], status = [] }: { spec?: ContainerSpec[]; status?: any[] }) => {
@@ -335,7 +337,12 @@ const ContainerList = ({ spec = [], status = [] }: { spec?: ContainerSpec[]; sta
           ?.filter((mount) => _.has(mount, 'subPath') || _.has(mount, 'subPathExpr'))
           .map((mount) => _.pick(mount, ['name', 'mountPath', 'subPath', 'subPathExpr']));
         const specDetails = _.omitBy(
-          { envFrom: containerSpec.envFrom, volumeMountSubpaths },
+          {
+            envFrom: containerSpec.envFrom,
+            volumeMountSubpaths,
+            workingDir: containerSpec.workingDir,
+            securityContext: containerSpec.securityContext,
+          },
           _.isEmpty,
         );
         const stateDetails = {
@@ -388,7 +395,12 @@ const renderList = (title: string, value: unknown) => (
   <KeyValueInRow
     Key={title}
     Value={
-      Array.isArray(value) ? <ListFormatter data={value} /> : <JSONViewFormatter data={value} />
+      Array.isArray(value) &&
+      value.every((entry) => typeof entry === 'string' || typeof entry === 'number') ? (
+        <ListFormatter data={value.map(String)} />
+      ) : (
+        <JSONViewFormatter data={value} />
+      )
     }
   />
 );
