@@ -437,7 +437,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 						eventType = machines.Discovery
 						inst.ResetState()
 					}
-					event, err := inst.SendEvent(transitionCtx, eventType, nil)
+					event, err := inst.SendQueuedEvent(transitionCtx, eventType, status)
 					if recovering {
 						h.reportBackgroundDiscovery(provider, token, userID, event, err)
 						return

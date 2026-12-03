@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -230,11 +231,18 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
 func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payload interface{}) (*events.Event, error) {
-	return sm.sendEvent(ctx, eventType, payload, true)
+	return sm.sendEvent(ctx, eventType, payload, true, nil)
+}
+
+func (sm *StateMachine) SendQueuedEvent(ctx context.Context, eventType EventType, expectedStatus connections.ConnectionStatus) (*events.Event, error) {
+	if _, local := sm.Provider.(*models.DefaultLocalProvider); local {
+		return sm.sendEvent(ctx, eventType, nil, true, &expectedStatus)
+	}
+	return sm.SendEvent(ctx, eventType, nil)
 }
 
 func (sm *StateMachine) RunDeleteTeardown(ctx context.Context) (*events.Event, error) {
-	return sm.sendEvent(ctx, Delete, nil, false)
+	return sm.sendEvent(ctx, Delete, nil, false, nil)
 }
 
 type discoveryConnectionIDKey struct{}
@@ -244,12 +252,31 @@ func DiscoveryConnectionID(ctx context.Context) core.Uuid {
 	return id
 }
 
-func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool) (*events.Event, error) {
+func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool, expectedStatus *connections.ConnectionStatus) (*events.Event, error) {
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
 	ctx = context.WithValue(ctx, models.ProviderCtxKey, sm.Provider)
 	sm.mx.Lock()
 	defer sm.mx.Unlock()
 	var event *events.Event
+	token, _ := ctx.Value(models.TokenCtxKey).(string)
+	statusReadFailure := func(err error) (*events.Event, error) {
+		return events.NewEvent().WithDescription(fmt.Sprintf("Failed to retrieve the connection with id %s to update status.", sm.ID)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).FromSystem(systemID).FromOwner(userUUID).ActedUpon(sm.ID).WithCategory("connection").WithAction("update").Build(), err
+	}
+	var connection *connections.Connection
+	if expectedStatus != nil {
+		var statusCode int
+		var err error
+		connection, statusCode, err = sm.Provider.GetConnectionByID(token, sm.ID)
+		if statusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		if err != nil {
+			return statusReadFailure(err)
+		}
+		if connection == nil || connection.Status != *expectedStatus {
+			return nil, nil
+		}
+	}
 
 	// invalidTransitionEvent builds the Error event for a fatal transition
 	// error. It must be constructed at the failure site — not once up front —
@@ -464,12 +491,13 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 			sm.PreviousState = initialPreviousState
 		}
 
-		token, _ := ctx.Value(models.TokenCtxKey).(string)
-		connection, _, err := sm.Provider.GetConnectionByID(token, sm.ID)
-
-		if err != nil {
-			rollback()
-			return events.NewEvent().WithDescription(fmt.Sprintf("Failed to retrieve the connection with id %s to update status.", sm.ID)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).FromSystem(systemID).FromOwner(userUUID).ActedUpon(sm.ID).WithCategory("connection").WithAction("update").Build(), err
+		if expectedStatus == nil {
+			var err error
+			connection, _, err = sm.Provider.GetConnectionByID(token, sm.ID)
+			if err != nil {
+				rollback()
+				return statusReadFailure(err)
+			}
 		}
 
 		// Defensive guard: a provider that reports no error but hands back a nil
@@ -477,8 +505,7 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		// retrieval failure so the caller sees an error instead of a crash.
 		if connection == nil {
 			rollback()
-			err = ErrConnectionNotFound(sm.ID.String())
-			return events.NewEvent().WithDescription(fmt.Sprintf("Failed to retrieve the connection with id %s to update status.", sm.ID)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).FromSystem(systemID).FromOwner(userUUID).ActedUpon(sm.ID).WithCategory("connection").WithAction("update").Build(), err
+			return statusReadFailure(ErrConnectionNotFound(sm.ID.String()))
 		}
 
 		// Compare the currently persisted status against the state the machine
@@ -506,11 +533,13 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		// detached goroutine, so an in-flight Discovery can overwrite
 		// DISCONNECTED with CONNECTED and resolve the unreachable
 		// condition for a connection the user just disconnected
-		// (issue #23248). Other events keep the existing unconditional
-		// write: a user-initiated action must always be able to move the
-		// connection it was asked to move.
-		if originalEventType == Discovery {
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
+		// (issue #23248).
+		if expectedStatus != nil || originalEventType == Discovery {
+			fromStatuses := discoveryManagedStatuses
+			if expectedStatus != nil {
+				fromStatuses = []connections.ConnectionStatus{*expectedStatus}
+			}
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, fromStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or
@@ -549,6 +578,7 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 				connectionPayload.MetaData = map[string]interface{}{}
 			}
 
+			var err error
 			connection, err = sm.Provider.UpdateConnectionById(token, connectionPayload, sm.ID.String())
 
 			if err != nil {

@@ -269,6 +269,8 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		_, retired, err = localProvider.RetireConnection(*deletion, &connections.ConnectionPayload{})
 		if err == nil {
 			h.publishConnectionEvents(retired)
+			teardownCtx := context.WithValue(req.Context(), models.AllKubeClusterKey, contexts)
+			h.queueLocalKubernetesTeardown(teardownCtx, machineCtx, connectionUUID, userID, token, localProvider)
 		}
 	}
 	// A machine that never initialized has no FSM state to unwind and no
@@ -278,11 +280,11 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 	// Crucially it would also fail *before* reaching the Remove below, leaking
 	// the tracker entry for a connection the user just deleted - so drop the
 	// entry directly instead. See mhelpers.HasMachineContext.
-	if !mhelpers.HasMachineContext(inst) {
+	if !local && !mhelpers.HasMachineContext(inst) {
 		if smInstanceTracker != nil && inst != nil {
 			smInstanceTracker.CompareAndDelete(connectionUUID, inst)
 		}
-	} else if err == nil {
+	} else if !local && err == nil {
 		// Detach from the request context so cancellation on HTTP handler exit
 		// does not abort background state machine transitions, bounded by a timeout.
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), defaultFSMTransitionTimeout)
@@ -292,13 +294,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 			if smInstanceTracker != nil {
 				defer smInstanceTracker.CompareAndDelete(connectionUUID, inst)
 			}
-			var event *events.Event
-			var err error
-			if local {
-				event, err = inst.RunDeleteTeardown(detachedCtx)
-			} else {
-				event, err = inst.SendEvent(detachedCtx, machines.Delete, nil)
-			}
+			event, err := inst.SendEvent(detachedCtx, machines.Delete, nil)
 			if err != nil {
 				if h.log != nil {
 					h.log.Error(err)
@@ -310,7 +306,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 				return
 			}
 
-			if !local && event != nil && event.ResolvedAt != nil {
+			if event != nil && event.ResolvedAt != nil {
 				h.reportMachineOutcome(provider, token, userID, event, nil)
 			}
 		}(inst)

@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
 )
 
 // stubAction is a configurable machines.Action used to exercise SendEvent's
@@ -896,6 +899,92 @@ func TestSendEvent_DiscoveryDoesNotMoveDisconnectedConnection(t *testing.T) {
 	}
 	if sm.CurrentState != InitialState {
 		t.Fatalf("machine state = %q; want the pre-transition state %q (rolled back)", sm.CurrentState, InitialState)
+	}
+}
+
+func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		initial     connections.ConnectionStatus
+		concurrent  connections.ConnectionStatus
+		hardDelete  bool
+		wantStatus  connections.ConnectionStatus
+		wantActions int
+	}{
+		{name: "current connection", initial: connections.CONNECTED, wantStatus: connections.CONNECTED, wantActions: 1},
+		{name: "missing before execution"},
+		{name: "retired before execution", initial: connections.DELETED, wantStatus: connections.DELETED},
+		{name: "disconnected during execution", initial: connections.CONNECTED, concurrent: connections.DISCONNECTED, wantStatus: connections.DISCONNECTED, wantActions: 1},
+		{name: "retired during execution", initial: connections.CONNECTED, concurrent: connections.DELETED, wantStatus: connections.DELETED, wantActions: 1},
+		{name: "removed during execution", initial: connections.CONNECTED, hardDelete: true, wantActions: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "connections.db")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.DBClose() })
+			if err := db.AutoMigrate(&connections.Connection{}, &models.K8sContext{}); err != nil {
+				t.Fatal(err)
+			}
+			provider := &models.DefaultLocalProvider{
+				ConnectionPersister:        &models.ConnectionPersister{DB: &db},
+				MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+			}
+			sm := newTestMachine(t, provider, &stubAction{})
+			if tc.initial != "" {
+				if _, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+					ID: sm.ID, Name: "shared", Kind: "kubernetes", Status: tc.initial,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := provider.MesheryK8sContextPersister.SaveMesheryK8sContext(models.K8sContext{
+					ID: sm.ID.String(), ConnectionID: sm.ID.String(), Name: "shared",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.hardDelete || tc.concurrent != "" {
+				changed := false
+				if err := db.Callback().Query().After("gorm:query").Register("test:supersede_status_read", func(tx *gorm.DB) {
+					if changed || tx.Statement.Table != "connections" {
+						return
+					}
+					changed = true
+					if tc.hardDelete {
+						if _, err := provider.DeleteConnection(nil, sm.ID); err != nil {
+							t.Fatal(err)
+						}
+					} else if _, _, err := provider.UpdateConnectionStatusByID("", sm.ID, tc.concurrent); err != nil {
+						t.Fatal(err)
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			action := &stubAction{execNext: NoOp}
+			sm.States[InitialState] = State{Events: Events{Connect: CONNECTED}}
+			sm.States[CONNECTED] = State{Action: action}
+
+			event, err := sm.SendQueuedEvent(newTestContext(t), Connect, connections.CONNECTED)
+			if err != nil || (event != nil) != (tc.wantStatus == connections.CONNECTED) {
+				t.Fatalf("queued Connect returned event %+v, error %v", event, err)
+			}
+			if action.execCount != tc.wantActions {
+				t.Fatalf("Connect executed %d actions, want %d", action.execCount, tc.wantActions)
+			}
+			stored, err := provider.ConnectionPersister.GetConnection(sm.ID, "")
+			if tc.wantStatus == "" {
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					t.Fatalf("connection lookup returned %+v, error %v, want missing", stored, err)
+				}
+				if _, err := provider.GetK8sContext("", sm.ID.String()); !errors.Is(err, gorm.ErrRecordNotFound) {
+					t.Fatalf("context lookup returned error %v, want missing", err)
+				}
+			} else if err != nil || stored.Status != tc.wantStatus {
+				t.Fatalf("stored connection = %+v, error %v, want status %q", stored, err, tc.wantStatus)
+			}
+		})
 	}
 }
 

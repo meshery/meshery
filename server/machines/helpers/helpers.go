@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
 )
@@ -187,19 +188,36 @@ func InitializeMachineWithContext(
 	mu.Lock()
 	defer releaseInitLock(ID, mu)
 
-	// Double-check after acquiring the lock in case another goroutine initialized it
+	// Double-check after acquiring the lock in case another goroutine initialized it.
 	if smInstanceTracker != nil {
 		if inst, ok := smInstanceTracker.Get(ID); ok {
 			return inst, nil
 		}
+		if local, ok := provider.(*models.DefaultLocalProvider); ok && mtype == "kubernetes" {
+			token, _ := ctx.Value(models.TokenCtxKey).(string)
+			if _, _, err := local.GetConnectionByID(token, ID); err != nil {
+				return nil, err
+			}
+		}
 	}
 
+	inst, err := newMachineWithContext(machineCtx, ctx, ID, userID, log, provider, initialState, mtype, initFunc)
+	if err == nil && smInstanceTracker != nil {
+		smInstanceTracker.Add(ID, inst)
+	}
+	return inst, err
+}
+
+func newMachineWithContext(
+	machineCtx interface{}, ctx context.Context, id, userID core.Uuid, log logger.Handler,
+	provider models.Provider, initialState machines.StateType, mtype string, initFunc connections.InitFunc,
+) (*machines.StateMachine, error) {
 	var dbHandler *database.Handler
 	if provider != nil {
 		dbHandler = provider.GetGenericPersister()
 	}
 
-	inst, err := getMachine(initialState, mtype, ID.String(), userID, log, dbHandler)
+	inst, err := getMachine(initialState, mtype, id.String(), userID, log, dbHandler)
 	if err != nil {
 		log.Error(err)
 		return nil, err
@@ -209,9 +227,33 @@ func InitializeMachineWithContext(
 	if err != nil {
 		return nil, err
 	}
-	if smInstanceTracker != nil {
-		smInstanceTracker.Add(ID, inst)
-	}
-
 	return inst, nil
+}
+
+func TeardownKubernetesConnection(
+	ctx context.Context, machineCtx *kubernetes.MachineCtx, id, userID core.Uuid,
+	tracker *machines.ConnectionToStateMachineInstanceTracker, log logger.Handler, provider *models.DefaultLocalProvider,
+) (*events.Event, error) {
+	mu := acquireInitLock(id)
+	mu.Lock()
+	defer releaseInitLock(id, mu)
+
+	var inst *machines.StateMachine
+	if tracker != nil {
+		if tracked, ok := tracker.Get(id); ok {
+			inst = tracked
+			defer tracker.CompareAndDelete(id, tracked)
+		}
+	}
+	if !HasMachineContext(inst) {
+		if machineCtx == nil {
+			return nil, nil
+		}
+		var err error
+		inst, err = newMachineWithContext(machineCtx, ctx, id, userID, log, provider, machines.InitialState, "kubernetes", kubernetes.AssignInitialCtx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return inst.RunDeleteTeardown(ctx)
 }
