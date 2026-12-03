@@ -2225,6 +2225,96 @@
         "short_description": "Failed to replace token file",
         "probable_cause": "The destination path may be locked by another process\nThe filesystem may not support atomic rename",
         "suggested_remediation": "Retry the operation\nRun `mesheryctl system login` to re-authenticate"
+      },
+      "1268": {
+        "name": "ErrSignupLocalProviderCode",
+        "code": "1268",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Provider does not support account sign-up",
+        "probable_cause": "The Local provider does not have accounts\nThe Meshery Server is pinned to the Local provider",
+        "suggested_remediation": "Choose a remote provider with --provider (run `mesheryctl system provider list` to see options)\nOmit --provider to choose one interactively"
+      },
+      "1269": {
+        "name": "ErrSignupInvalidInputCode",
+        "code": "1269",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid sign-up input",
+        "probable_cause": "A required value is missing or does not meet the sign-up requirements",
+        "suggested_remediation": "Correct the value and run `mesheryctl system signup` again"
+      },
+      "1270": {
+        "name": "ErrSignupRequestCode",
+        "code": "1270",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to complete sign-up request",
+        "probable_cause": "The provider is unreachable or the network connection was interrupted\nThe provider answered with a body that is not valid JSON",
+        "suggested_remediation": "Check your network connection and the provider URL, then try again"
+      },
+      "1271": {
+        "name": "ErrSignupRefusedCode",
+        "code": "1271",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Sign-up was refused",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "1272": {
+        "name": "ErrSignupRateLimitedCode",
+        "code": "1272",
+        "severity": "Alert",
+        "long_description": "The provider is rate limiting sign-up requests from this network.",
+        "short_description": "Too many sign-up requests",
+        "probable_cause": "Sign-up requests are limited per client network and globally",
+        "suggested_remediation": ""
+      },
+      "1273": {
+        "name": "ErrSignupProofOfWorkCode",
+        "code": "1273",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to solve the sign-up proof-of-work challenge",
+        "probable_cause": "The challenge uses an algorithm this mesheryctl does not support, expired, or was cancelled",
+        "suggested_remediation": "Run `mesheryctl system signup` again; if the algorithm is unsupported, upgrade mesheryctl"
+      },
+      "1274": {
+        "name": "ErrSignupTimeoutCode",
+        "code": "1274",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Account provisioning is taking too long",
+        "probable_cause": "The provider is under load",
+        "suggested_remediation": "Verify your email address through the link in the verification email, then run `mesheryctl system login`"
+      },
+      "1275": {
+        "name": "ErrSignupTerminalRequiredCode",
+        "code": "1275",
+        "severity": "Alert",
+        "long_description": "The password and the emailed verification code are read from the terminal, and none is attached.",
+        "short_description": "Sign-up needs an interactive terminal",
+        "probable_cause": "mesheryctl is running in a script, a pipeline or with redirected input",
+        "suggested_remediation": "Run `mesheryctl system signup` from an interactive terminal"
+      },
+      "1276": {
+        "name": "ErrSignupUnexpectedResponseCode",
+        "code": "1276",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unexpected answer to sign-up request",
+        "probable_cause": "The provider does not implement the account sign-up API\nThe provider is misconfigured or temporarily unavailable",
+        "suggested_remediation": "Verify the provider supports sign-up and try again later"
+      },
+      "1277": {
+        "name": "ErrRegistryInitCode",
+        "code": "1277",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to scaffold the model source",
+        "probable_cause": "An invalid model name, flag value or source URL was provided\nA model-source.yaml already exists for this model\nThe target directory cannot be written",
+        "suggested_remediation": "Check the model name and flag values against `mesheryctl registry init --help`\nPass --force to overwrite an existing model-source.yaml\nEnsure the target directory is writable"
       }
     }
   }
