@@ -1,3 +1,4 @@
+import { defaultSerializeQueryArgs } from '@reduxjs/toolkit/query';
 import { urlEncodeArrayParam, urlEncodeParams } from '@/utils/utils';
 import { api, mesheryApiPath } from './index';
 import { initiateQuery } from './utils';
@@ -62,10 +63,15 @@ export const viewsApi = api
           );
         },
 
-        // Only have one cache entry
-        serializeQueryArgs: ({ endpointName }) => {
-          return endpointName;
-        },
+        // Key the cache on all filter args except page so that infinite-scroll
+        // page merges stay within one filtered query while distinct callers
+        // (MyViewsContent, RecentContent, SharedContent) remain isolated.
+        serializeQueryArgs: ({ endpointName, queryArgs, endpointDefinition }) =>
+          defaultSerializeQueryArgs({
+            endpointName,
+            queryArgs: _.omit(queryArgs, 'page'),
+            endpointDefinition,
+          }),
         // Always merge incoming data to the cache entry
         merge: (currentCache, newItems, { arg }) => {
           if (arg.page === 0) {
