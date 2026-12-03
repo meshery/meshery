@@ -226,7 +226,11 @@ func main() {
 	}
 	defer preferencePersister.ClosePersister()
 
-	dbHandler := models.GetNewDBInstance()
+	dbHandler, err := models.GetNewDBInstance()
+	if err != nil {
+		log.Error(err)
+		os.Exit(1)
+	}
 	regManager, err := meshmodel.NewRegistryManager(dbHandler)
 	if err != nil {
 		log.Error(ErrInitializingRegistryManager(err))
@@ -517,7 +521,7 @@ func main() {
 	})
 
 	port := viper.GetInt("PORT")
-	r := router.NewRouter(ctx, h, port, g, gp)
+	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
 	shutdown, stopShutdownNotify := notifyShutdown()
 
 	go func() {
