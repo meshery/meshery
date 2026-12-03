@@ -34,9 +34,14 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	}
 
 	k8sContext := machinectx.K8sContext
+	localProvider, local := provider.(*models.DefaultLocalProvider)
+	connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID)
+	if local {
+		connectionID = machines.DiscoveryConnectionID(ctx)
+	}
 	// The event is about the connection, so it names the connection once the
 	// machine context says which one it is.
-	if connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID); !connectionID.IsNil() {
+	if !connectionID.IsNil() {
 		eventBuilder.ActedUpon(connectionID)
 	}
 	handler := machinectx.clientset
@@ -76,10 +81,11 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), errProvider
 	}
 
-	// Persist the freshly-resolved context (k8sContext, which now carries the
-	// server ID and version assigned above) rather than the machine's original
-	// copy, so a brand-new connection is created with its server ID already set.
-	_, err = provider.SaveK8sContext(token, k8sContext, nil)
+	if local {
+		err = localProvider.UpdateDiscoveredK8sConnection(connectionID, k8sContext)
+	} else {
+		_, err = provider.SaveK8sContext(token, k8sContext, nil)
+	}
 	if errors.Is(err, models.ErrContextAlreadyPersisted) {
 		machinectx.log.Info(fmt.Sprintf("context already persisted (\"%s\" at %s)", k8sContext.Name, k8sContext.Server))
 		// The connection already exists, but its persisted kubernetesServerId can
@@ -100,9 +106,10 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", k8sContext.Name, k8sContext.Server)).WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
 
-	// Update only the enriched server ID and version under setupLock, preserving
-	// any concurrent updates to other fields on the stored context.
 	machinectx.setupLock.Lock()
+	if local {
+		machinectx.K8sContext.ConnectionID = connectionID.String()
+	}
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
 	machinectx.setupLock.Unlock()

@@ -87,15 +87,11 @@ type StateMachine struct {
 	// correlation (meshery/schemas event correlation contract): when set, a
 	// background Discovery failure that moves the connection to NOTFOUND
 	// reports the condition models.ConditionKey(ConditionComponent, ID,
-	// ConditionUnreachable), and the Discovery that later moves it out of
+	// models.ConditionUnreachable), and the Discovery that later moves it out of
 	// NOTFOUND resolves that condition. Empty leaves the machine's events
 	// uncorrelated.
 	ConditionComponent string
 }
-
-// ConditionUnreachable is the condition a connection is in while background
-// Discovery cannot reach it and its status is NOTFOUND.
-const ConditionUnreachable = "unreachable"
 
 type priorStatusCtxKey struct{}
 
@@ -234,6 +230,21 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
 func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payload interface{}) (*events.Event, error) {
+	return sm.sendEvent(ctx, eventType, payload, true)
+}
+
+func (sm *StateMachine) RunDeleteTeardown(ctx context.Context) (*events.Event, error) {
+	return sm.sendEvent(ctx, Delete, nil, false)
+}
+
+type discoveryConnectionIDKey struct{}
+
+func DiscoveryConnectionID(ctx context.Context) core.Uuid {
+	id, _ := ctx.Value(discoveryConnectionIDKey{}).(core.Uuid)
+	return id
+}
+
+func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool) (*events.Event, error) {
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
 	ctx = context.WithValue(ctx, models.ProviderCtxKey, sm.Provider)
 	sm.mx.Lock()
@@ -254,6 +265,11 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// It is needed after the loop to (a) skip the status update on an Exit event
 	// and (b) restrict failure de-duplication to the background Discovery path.
 	originalEventType := eventType
+	_, local := sm.Provider.(*models.DefaultLocalProvider)
+	localDiscovery := local && originalEventType == Discovery
+	if localDiscovery {
+		ctx = context.WithValue(ctx, discoveryConnectionIDKey{}, sm.ID)
+	}
 
 	// failureErr and failureEvent capture the FIRST genuine failure inside the
 	// transition loop, together with the Error event built for it. Two sources:
@@ -281,6 +297,14 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// on the captured values, never on loop state.
 	var failureErr error
 	var failureEvent *events.Event
+	var failureObservedAt time.Time
+	recordFailure := func(err error, event *events.Event) {
+		if failureErr == nil {
+			failureObservedAt = time.Now().UTC()
+			failureErr = err
+			failureEvent = event
+		}
+	}
 
 	// haltedWithoutTransition records that the machine aborted before advancing:
 	// it errored but never reached a new state, so there is no transition and
@@ -304,13 +328,10 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	for eventType != NoOp {
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
-			sm.Log.Error(err)
 			event = invalidTransitionEvent(eventType, err)
+			recordFailure(err, event)
+			sm.Log.Error(err)
 			sm.Log.Debug(event)
-			if failureErr == nil {
-				failureErr = err
-				failureEvent = event
-			}
 			// No transition advanced, so the status block below must not
 			// write the un-advanced CurrentState (e.g. "initialized") into
 			// the stored status: that would corrupt it, and — now that a
@@ -334,13 +355,10 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		state, ok := sm.States[nextState]
 		if !ok || state.Action == nil {
 			err = ErrInvalidTransition(sm.CurrentState, nextState)
-			sm.Log.Error(err)
 			event = invalidTransitionEvent(eventType, err)
+			recordFailure(err, event)
+			sm.Log.Error(err)
 			sm.Log.Debug(event)
-			if failureErr == nil {
-				failureErr = err
-				failureEvent = event
-			}
 			// Same halt as above: the machine never advanced into
 			// nextState, so there is no new state to persist — unless an
 			// earlier iteration already advanced it.
@@ -355,12 +373,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		if action != nil {
 			_, event, err = action.ExecuteOnExit(ctx, sm.Context, nil)
 			if err != nil {
+				recordFailure(err, event)
 				sm.Log.Error(err)
 				sm.Log.Debug(event)
-				if failureErr == nil {
-					failureErr = err
-					failureEvent = event
-				}
 				// An exit action failing aborts the transition before the machine
 				// advances — the same "halted without transitioning" shape as a NoOp
 				// halt, so it takes the same route rather than returning inline.
@@ -382,12 +397,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 			sm.Log.Debugf("%s: entry action executed, event emitted %v", sm.Name, eventType)
 
 			if err != nil {
+				recordFailure(err, event)
 				sm.Log.Error(err)
 				sm.Log.Debug(event)
-				if failureErr == nil {
-					failureErr = err
-					failureEvent = event
-				}
 				if eventType == NoOp {
 					haltedWithoutTransition = true
 					break
@@ -397,12 +409,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 
 				sm.Log.Debugf("%s: inside action executed, event emitted %v", sm.Name, eventType)
 				if err != nil {
+					recordFailure(err, event)
 					sm.Log.Error(err)
 					sm.Log.Debug(event)
-					if failureErr == nil {
-						failureErr = err
-						failureEvent = event
-					}
 					if eventType == NoOp {
 						haltedWithoutTransition = true
 						break
@@ -414,6 +423,10 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 
 		sm.PreviousState = sm.CurrentState
 		sm.CurrentState = nextState
+	}
+	var discoveryObservedAt time.Time
+	if localDiscovery {
+		discoveryObservedAt = time.Now().UTC()
 	}
 
 	// statusChanged tracks whether this send actually moves the persisted
@@ -440,7 +453,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// time the loop finishes, eventType has been overwritten to NoOp, so the
 	// caller's intent is only visible in the captured original. A halt without
 	// transition skips this block too: nothing advanced, so nothing to persist.
-	if sm.Provider != nil && originalEventType != Exit && !haltedWithoutTransition {
+	if persistStatus && sm.Provider != nil && originalEventType != Exit && !haltedWithoutTransition {
 		// Roll back in-memory state to the pre-transition state so the machine
 		// does not claim a state that failed to persist to the database. Rollback
 		// does not undo side effects of actions that already ran. A retry re-runs
@@ -584,31 +597,20 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		if failureEvent == nil {
 			failureEvent = events.NewEvent().WithDescription(fmt.Sprintf("%s connection action failed.", sm.Name)).ActedUpon(sm.ID).FromOwner(userUUID).FromSystem(systemID).WithCategory("connection").WithAction("update").WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": failureErr}).Build()
 		}
-		// observedAt is when this send saw the failure. Stamping it on the event
-		// keeps PersistEvent from substituting the later write time.
-		observedAt := time.Now().UTC()
-		if !statusChanged && originalEventType == Discovery {
-			// A repeat of a failure that left the connection NOTFOUND is not
-			// reported to the user again, but it is another occurrence of the
-			// open unreachable condition: it is returned without an error, as
-			// a Recurrence, for the caller to count without notifying.
-			if persistedStatusKnown && sm.CurrentState == NOTFOUND {
-				if key := sm.conditionKey(ConditionUnreachable); key != "" {
+		if originalEventType == Discovery {
+			if sm.CurrentState == NOTFOUND && (statusChanged || persistedStatusKnown) {
+				if key := sm.conditionKey(models.ConditionUnreachable); key != "" {
 					failureEvent.CorrelationKey = &key
-					stampFailureObservation(failureEvent, observedAt)
-					return failureEvent, nil
+					if failureEvent.LastSeenAt == nil {
+						failureEvent.LastSeenAt = &failureObservedAt
+					}
+					if !statusChanged {
+						return failureEvent, nil
+					}
 				}
 			}
-			return nil, nil
-		}
-		// A background Discovery failure that moved the connection to NOTFOUND
-		// opens (or, when concurrent requests both saw the status change, counts
-		// an occurrence of) the connection's unreachable condition. Repeats
-		// that left the status unchanged are Recurrences, returned above.
-		if originalEventType == Discovery && sm.CurrentState == NOTFOUND {
-			if key := sm.conditionKey(ConditionUnreachable); key != "" {
-				failureEvent.CorrelationKey = &key
-				stampFailureObservation(failureEvent, observedAt)
+			if !statusChanged {
+				return nil, nil
 			}
 		}
 		return failureEvent, failureErr
@@ -621,14 +623,16 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 			"previousStatus": sm.PreviousState,
 			"currentStatus":  sm.CurrentState,
 		}).WithSeverity(events.Informational).Build()
+		if localDiscovery {
+			event.CreatedAt = discoveryObservedAt
+		}
 	}
 
 	// A successful send that moves the connection out of NOTFOUND clears its
 	// unreachable condition, so the event announcing the change is the
 	// condition's resolution (the contract's resolution convention: the
 	// condition's key and category, resolvedAt, and a success severity and
-	// description saying what cleared). It is sent only on that change, never
-	// on every healthy check. The change can come from a background Discovery
+	// description saying what cleared). The change can come from a background Discovery
 	// that finds the cluster reachable again, from a manual reconnect, or from
 	// deleting the connection, which retires the condition with it.
 	//
@@ -641,15 +645,24 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	} else {
 		leftNotFound = statusChanged && persistedStatusKnown && persistedStatus == connections.ConnectionStatus(NOTFOUND)
 	}
-	if leftNotFound && sm.CurrentState != NOTFOUND {
-		if key := sm.conditionKey(ConditionUnreachable); key != "" {
+	if leftNotFound && sm.CurrentState != NOTFOUND && !(local && originalEventType == Delete) {
+		if key := sm.conditionKey(models.ConditionUnreachable); key != "" {
+			if local {
+				if event.Metadata == nil {
+					event.Metadata = make(map[string]interface{})
+				}
+				event.Metadata["currentStatus"] = sm.CurrentState
+				event.ActedUpon = sm.ID
+			}
 			resolvedAt := time.Now().UTC()
+			if localDiscovery {
+				resolvedAt = discoveryObservedAt
+			}
 			event.CorrelationKey = &key
 			event.ResolvedAt = &resolvedAt
 			event.Category = "connection"
 			event.Severity = events.Success
 			if sm.CurrentState == DELETED {
-				event.Action = "delete"
 				event.Description = fmt.Sprintf("%s connection was deleted", sm.Name)
 			} else {
 				event.Description = fmt.Sprintf("%s connection is reachable again and changed to %s", sm.Name, sm.CurrentState)
@@ -658,15 +671,4 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	}
 
 	return event, nil
-}
-
-// stampFailureObservation records when a failure was observed, unless the
-// event already names that time. Recovery events are not stamped here; their
-// observation stays ResolvedAt.
-func stampFailureObservation(event *events.Event, observed time.Time) {
-	if event == nil || event.LastSeenAt != nil {
-		return
-	}
-	seen := observed.UTC()
-	event.LastSeenAt = &seen
 }

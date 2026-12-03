@@ -191,7 +191,8 @@ func mustPersist(t *testing.T, p *EventsPersister, event *events.Event) Persiste
 func TestResolveConnectionConditionRollsBackOnUpdateFailure(t *testing.T) {
 	persister := newCorrelationTestPersister(t)
 	provider := &DefaultLocalProvider{EventsPersister: persister}
-	key := ConditionKey("k8s-connection", mustUUID(t).String(), "unreachable")
+	connectionID := saveRecoveryTestConnection(t, persister)
+	key := KubernetesUnreachableConditionKey(connectionID)
 	owners := []uuid.UUID{mustUUID(t), mustUUID(t)}
 	for _, owner := range owners {
 		mustPersist(t, persister, conditionEvent(owner, key, "unreachable").Build())
@@ -206,8 +207,8 @@ func TestResolveConnectionConditionRollsBackOnUpdateFailure(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("register update callback: %v", err)
 	}
-	recovery := events.NewEvent().WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
-	resolved, err := provider.ResolveConnectionCondition(*recovery, "")
+	recovery := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
+	resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED)
 	if err == nil || len(resolved) != 0 || updates != 2 {
 		t.Fatalf("got %d resolved rows, %d updates and error %v, want failure on second update", len(resolved), updates, err)
 	}
@@ -219,7 +220,18 @@ func TestResolveConnectionConditionRollsBackOnUpdateFailure(t *testing.T) {
 	}
 }
 
-func TestResolveConnectionConditionRequiresCurrentDiscoveryStatus(t *testing.T) {
+func saveRecoveryTestConnection(t *testing.T, persister *EventsPersister) core.Uuid {
+	t.Helper()
+	conn := connections.Connection{
+		ID: mustUUID(t), Kind: "kubernetes", Name: "shared", ConnectionType: "platform", Status: connections.CONNECTED,
+	}
+	if err := persister.DB.Create(&conn).Error; err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	return conn.ID
+}
+
+func TestResolveConnectionConditionRequiresCurrentStatus(t *testing.T) {
 	persister := newCorrelationTestPersister(t)
 	provider := &DefaultLocalProvider{EventsPersister: persister}
 	conn := connections.Connection{
@@ -232,6 +244,9 @@ func TestResolveConnectionConditionRequiresCurrentDiscoveryStatus(t *testing.T) 
 	key := ConditionKey("k8s-connection", conn.ID.String(), "unreachable")
 	opened := mustPersist(t, persister, conditionEvent(owner, key, "unreachable").Build())
 	recovery := events.NewEvent().ActedUpon(conn.ID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
+	if resolved, err := provider.ResolveConnectionCondition(*recovery, ""); err != nil || len(resolved) != 0 {
+		t.Fatalf("recovery without an expected status resolved %d conditions, error %v", len(resolved), err)
+	}
 	connectionPersister := &ConnectionPersister{DB: persister.DB}
 	if _, err := connectionPersister.UpdateConnectionStatusByID(conn.ID, connections.DISCONNECTED); err != nil {
 		t.Fatalf("disconnect: %v", err)
@@ -275,19 +290,20 @@ func TestResolveConnectionConditionSkipsLaterObservations(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			persister := newCorrelationTestPersister(t)
 			provider := &DefaultLocalProvider{EventsPersister: persister}
-			key := ConditionKey("k8s-connection", mustUUID(t).String(), "unreachable")
+			connectionID := saveRecoveryTestConnection(t, persister)
+			key := KubernetesUnreachableConditionKey(connectionID)
 			earlyOwner, sameOwner, laterOwner := mustUUID(t), mustUUID(t), mustUUID(t)
 
 			early := mustPersist(t, persister, conditionEvent(earlyOwner, key, "earlier failure").WithLastSeenAt(earlier).Build())
 			same := mustPersist(t, persister, conditionEvent(sameOwner, key, "observed with the recovery").WithLastSeenAt(observed).Build())
 			kept := mustPersist(t, persister, conditionEvent(laterOwner, key, "later failure").WithLastSeenAt(later).Build())
 
-			recovery := events.NewEvent().WithSeverity(events.Success).WithDescription("connection reachable").
+			recovery := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).WithDescription("connection reachable").
 				Resolves(key, c.resolvedAt)
 			if c.lastSeen != nil {
 				recovery = recovery.WithLastSeenAt(*c.lastSeen)
 			}
-			resolved, err := provider.ResolveConnectionCondition(*recovery.Build(), "")
+			resolved, err := provider.ResolveConnectionCondition(*recovery.Build(), connections.CONNECTED)
 			if err != nil {
 				t.Fatalf("ResolveConnectionCondition: %v", err)
 			}
@@ -547,7 +563,11 @@ func TestResolveConnectionConditionPostgresPreservesConcurrentFailure(t *testing
 	provider := &DefaultLocalProvider{EventsPersister: p}
 	owner := mustUUID(t)
 	cleanupPostgresEvents(t, p, owner)
-	key := ConditionKey("k8s-connection", mustUUID(t).String(), "unreachable")
+	if err := p.DB.AutoMigrate(&connections.Connection{}); err != nil {
+		t.Fatalf("migrate connections: %v", err)
+	}
+	connectionID := saveRecoveryTestConnection(t, p)
+	key := KubernetesUnreachableConditionKey(connectionID)
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	opened := mustPersist(t, p, conditionEvent(owner, key, "unreachable").WithLastSeenAt(base).Build())
 
@@ -571,9 +591,9 @@ func TestResolveConnectionConditionPostgresPreservesConcurrentFailure(t *testing
 		err      error
 	}
 	done := make(chan result, 1)
-	recovery := events.NewEvent().WithSeverity(events.Success).Resolves(key, base.Add(time.Minute)).Build()
+	recovery := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).Resolves(key, base.Add(time.Minute)).Build()
 	go func() {
-		resolved, err := provider.ResolveConnectionCondition(*recovery, "")
+		resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED)
 		done <- result{resolved: resolved, err: err}
 	}()
 

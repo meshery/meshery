@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -99,6 +101,70 @@ func TestDiscoverAction_PropagatesServerIDAndVersionToMachineCtx(t *testing.T) {
 	if snap.KubernetesServerID == nil || snap.KubernetesServerID.String() != clusterUID {
 		t.Fatalf("expected K8sContextSnapshot().KubernetesServerID to be %s, got %v", clusterUID, snap.KubernetesServerID)
 	}
+
+	t.Run("local probe only updates an existing connection", func(t *testing.T) {
+		db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "meshery.db")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.DBClose() })
+		if err := db.AutoMigrate(connections.Connection{}, models.K8sContext{}); err != nil {
+			t.Fatal(err)
+		}
+		provider := &models.DefaultLocalProvider{
+			ConnectionPersister:        &models.ConnectionPersister{DB: &db},
+			MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+		}
+		for name, metadata := range map[string]map[string]interface{}{
+			"missing metadata":   nil,
+			"matching server ID": {"kubernetesServerId": clusterUID, "reserved": "preserved"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				id := uuid.Must(uuid.NewV4())
+				connection := connections.Connection{ID: id, Status: connections.NOTFOUND, Metadata: metadata}
+				if err := db.Create(&connection).Error; err != nil {
+					t.Fatal(err)
+				}
+				k8sContext := models.K8sContext{ID: uuid.Must(uuid.NewV4()).String(), ConnectionID: id.String(), Name: "test-ctx", Server: server.URL}
+				if _, err := provider.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil {
+					t.Fatal(err)
+				}
+				sm, err := New(id.String(), uuid.Nil, log)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sm.Provider = provider
+				sm.Context = &MachineCtx{K8sContext: k8sContext, clientset: &mkkube.Client{KubeClient: clientset}, log: log}
+				sm.CurrentState = machines.NOTFOUND
+				sm.States[machines.REGISTERED] = machines.State{Action: &NotFoundAction{}}
+				event, err := sm.SendEvent(context.Background(), machines.Discovery, nil)
+				if err != nil || event == nil || event.ResolvedAt == nil || event.ActedUpon != id {
+					t.Fatalf("legacy connection: event = %+v, error = %v", event, err)
+				}
+				stored, err := provider.ConnectionPersister.GetConnection(id, "")
+				if err != nil || stored.Kind != "kubernetes" || stored.Name != "test-ctx" || stored.ConnectionType != "platform" ||
+					stored.SubType != "orchestrator" || stored.Status != connections.REGISTERED || stored.Metadata["kubernetesServerId"] != clusterUID {
+					t.Fatalf("discovered connection = %+v, error = %v", stored, err)
+				}
+				if metadata != nil && stored.Metadata["reserved"] != "preserved" {
+					t.Fatalf("discovery clobbered existing metadata: %+v", stored.Metadata)
+				}
+				if _, err := provider.DeleteConnection(nil, id); err != nil {
+					t.Fatal(err)
+				}
+				sm.ResetState()
+				if event, err := sm.SendEvent(context.Background(), machines.Discovery, nil); err != nil || event != nil {
+					t.Errorf("deleted connection: event = %+v, error = %v", event, err)
+				}
+				for _, record := range []any{&connections.Connection{}, &models.K8sContext{}} {
+					var count int64
+					if err := db.Model(record).Count(&count).Error; err != nil || count != 0 {
+						t.Fatalf("after probing the deleted connection, %T count = %d, error = %v", record, count, err)
+					}
+				}
+			})
+		}
+	})
 }
 
 func TestRefreshK8sContext_SynchronizesMissingServerID(t *testing.T) {

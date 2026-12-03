@@ -297,6 +297,50 @@ func TestReportBackgroundDiscoveryResolvesSharedConnection(t *testing.T) {
 	}
 }
 
+func TestReportMachineOutcomeDropsSupersededReconnect(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	observer := uuid.Must(uuid.NewV4())
+	owner := uuid.Must(uuid.NewV4())
+	conn, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	key := models.KubernetesUnreachableConditionKey(conn.ID)
+	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
+	if err != nil {
+		t.Fatalf("open condition: %v", err)
+	}
+	stream, stop := h.config.EventBroadcaster.Subscribe(owner)
+	defer stop()
+
+	recovery := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").WithAction("update").
+		WithMetadata(map[string]interface{}{"currentStatus": string(machines.CONNECTED)}).
+		WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
+	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.DISCONNECTED); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	h.reportMachineOutcome(provider, "", observer, recovery, nil)
+	select {
+	case got := <-stream:
+		t.Fatalf("stale reconnect published %+v", got)
+	default:
+	}
+	var stored events.Event
+	if err := provider.EventsPersister.DB.Where("id = ?", opened.Event.ID).Take(&stored).Error; err != nil || stored.ResolvedAt != nil {
+		t.Fatalf("condition after disconnect = %+v, error = %v, want open", stored, err)
+	}
+	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED); err != nil {
+		t.Fatalf("reconnect: %v", err)
+	}
+	h.reportMachineOutcome(provider, "", observer, recovery, nil)
+	if got := receiveEvent(t, stream); got.ID != opened.Event.ID || got.ResolvedAt == nil {
+		t.Fatalf("current reconnect published %+v, want the resolved condition", got)
+	}
+}
+
 func TestHealthyDiscoveryRetriesUnresolvedCondition(t *testing.T) {
 	h, provider := newDeleteConnectionFixture(t)
 	owner := uuid.Must(uuid.NewV4())

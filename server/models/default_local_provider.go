@@ -506,7 +506,30 @@ func (l *DefaultLocalProvider) HandleUnAuthenticated(w http.ResponseWriter, req 
 }
 
 func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	var connID core.Uuid
+	id, err := K8sContextGenerateID(k8sContext)
+	if err == nil {
+		connID = uuid.FromStringOrNil(id)
+	}
+	conn := l.k8sConnectionPayload(k8sContext, additionalMetadata)
+	conn.ID = connID
+	connectionCreated, err := l.SaveConnection(&conn, "", true)
+	if err != nil {
+		return connections.Connection{}, fmt.Errorf("error in saving k8s context %v", err)
+	}
+	if connectionCreated == nil {
+		return connections.Connection{}, ErrPersistConnection(fmt.Errorf("error in saving k8s context: nil connection returned"))
+	}
 
+	k8sContext.ConnectionID = connID.String()
+
+	if l.MesheryK8sContextPersister != nil {
+		_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
+	}
+	return *connectionCreated, nil
+}
+
+func (l *DefaultLocalProvider) k8sConnectionPayload(k8sContext K8sContext, additionalMetadata map[string]any) connections.ConnectionPayload {
 	// KubernetesServerID is only populated when the cluster is reachable (it is
 	// derived from the kube-system namespace UID). Unreachable contexts are still
 	// saved as DISCOVERED connections, so guard against a nil pointer here and
@@ -514,12 +537,6 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 	var k8sServerID string
 	if k8sContext.KubernetesServerID != nil {
 		k8sServerID = k8sContext.KubernetesServerID.String()
-	}
-
-	var connID core.Uuid
-	id, err := K8sContextGenerateID(k8sContext)
-	if err == nil {
-		connID = uuid.FromStringOrNil(id)
 	}
 
 	var mesheryInstanceID string
@@ -555,8 +572,7 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		"cluster": k8sContext.Cluster,
 	}
 
-	conn := &connections.ConnectionPayload{
-		ID:      connID,
+	return connections.ConnectionPayload{
 		Kind:    "kubernetes",
 		Name:    k8sContext.Name,
 		Type:    "platform",
@@ -567,20 +583,6 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		MetaData:         metadata,
 		CredentialSecret: cred,
 	}
-	connectionCreated, err := l.SaveConnection(conn, "", true)
-	if err != nil {
-		return connections.Connection{}, fmt.Errorf("error in saving k8s context %v", err)
-	}
-	if connectionCreated == nil {
-		return connections.Connection{}, ErrPersistConnection(fmt.Errorf("error in saving k8s context: nil connection returned"))
-	}
-
-	k8sContext.ConnectionID = connID.String()
-
-	if l.MesheryK8sContextPersister != nil {
-		_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
-	}
-	return *connectionCreated, nil
 }
 
 func (l *DefaultLocalProvider) GetK8sContexts(_, page, pageSize, search, order string, withStatus string, withCredentials bool) ([]byte, error) {

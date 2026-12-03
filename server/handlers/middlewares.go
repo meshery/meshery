@@ -637,13 +637,7 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 	// the event says the Discovery settled in. Recurrences and failures
 	// are unaffected: they carry no resolution to drop.
 	if err == nil && event.ResolvedAt != nil {
-		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
-			if settled, ok := eventCurrentStatus(event); ok && !event.ActedUpon.IsNil() {
-				h.reportLocalConnectionResolution(localProvider, event, connections.ConnectionStatus(settled))
-			}
-			return
-		}
-		if !discoveryResolutionStillCurrent(provider, token, event) {
+		if _, local := provider.(*models.DefaultLocalProvider); !local && !discoveryResolutionStillCurrent(provider, token, event) {
 			return
 		}
 	}
@@ -737,22 +731,22 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 		// This is a server-generated recovery for shared connection state.
 		// Client-submitted resolutions still go through the owner-scoped API.
 		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
-			h.reportLocalConnectionResolution(localProvider, event, "")
+			settled, ok := eventCurrentStatus(event)
+			if !ok {
+				return
+			}
+			resolved, err := localProvider.ResolveConnectionCondition(*event, connections.ConnectionStatus(settled))
+			if err != nil {
+				if h.log != nil {
+					h.log.Error(err)
+				}
+				return
+			}
+			h.publishConnectionEvents(resolved)
 			return
 		}
 	}
 	h.persistAndPublish(provider, token, userID, event)
-}
-
-func (h *Handler) reportLocalConnectionResolution(provider *models.DefaultLocalProvider, event *events.Event, discoveryStatus connections.ConnectionStatus) {
-	resolved, err := provider.ResolveConnectionCondition(*event, discoveryStatus)
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		return
-	}
-	h.publishConnectionEvents(resolved)
 }
 
 func (h *Handler) publishConnectionEvents(stored []events.Event) {

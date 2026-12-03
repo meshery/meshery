@@ -293,8 +293,8 @@ var correlatedEventsMu sync.Mutex
 // A row observed after the resolution stays open, so a delayed recovery cannot
 // close a newer failure. The remote provider uses its owner-scoped event API
 // instead.
-func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, discoveryStatus connections.ConnectionStatus) ([]events.Event, error) {
-	if event.CorrelationKey == nil || *event.CorrelationKey == "" || event.ResolvedAt == nil {
+func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, expectedStatus connections.ConnectionStatus) ([]events.Event, error) {
+	if expectedStatus == "" || event.ActedUpon.IsNil() || event.CorrelationKey == nil || *event.CorrelationKey == "" || event.ResolvedAt == nil {
 		return nil, nil
 	}
 
@@ -312,20 +312,18 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, di
 				return err
 			}
 		}
-		if discoveryStatus != "" {
-			connection := connections.Connection{}
-			query := tx.Select("status").Where("id = ?", event.ActedUpon)
-			if isPostgres {
-				query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-			}
-			if err := query.Take(&connection).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			} else if err != nil {
-				return err
-			}
-			if connection.Status != discoveryStatus {
-				return nil
-			}
+		connection := connections.Connection{}
+		query := tx.Select("status").Where("id = ?", event.ActedUpon)
+		if isPostgres {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := query.Take(&connection).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if connection.Status != expectedStatus {
+			return nil
 		}
 		var err error
 		resolved, err = resolveConnectionConditions(tx, event)
@@ -401,7 +399,6 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 			if err := tx.Model(&connection).Select("*").Omit("created_at").Updates(&connection).Error; err != nil {
 				return err
 			}
-			isKubernetes = isKubernetes || strings.EqualFold(connection.Kind, "kubernetes")
 		}
 		if !isKubernetes {
 			return nil
@@ -409,10 +406,9 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 		key := KubernetesUnreachableConditionKey(connection.ID)
 		event.CorrelationKey = &key
 		event.Severity = events.Success
-		if event.ResolvedAt == nil {
-			resolvedAt := time.Now().UTC()
-			event.ResolvedAt = &resolvedAt
-		}
+		resolvedAt := time.Now().UTC()
+		event.ResolvedAt = &resolvedAt
+		event.LastSeenAt = nil
 		name := connection.Name
 		if name == "" {
 			name = connection.ID.String()
