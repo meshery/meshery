@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -43,6 +44,9 @@ mesheryctl model search [query-text] --pagesize [pagesize-number]
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(errors.New(errInvalidArg))
 		}
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(errors.New(errSearchModelName))
+		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -50,7 +54,7 @@ mesheryctl model search [query-text] --pagesize [pagesize-number]
 		page, _ := cmd.Flags().GetInt("page")
 		pageSize, _ := cmd.Flags().GetInt("pagesize")
 		modelData := display.DisplayDataAsync{
-			UrlPath:  fmt.Sprintf("%s?search=%s", modelsApiPath, url.QueryEscape(args[0])),
+			UrlPath:  fmt.Sprintf("%s?search=%s", modelsApiPath, url.QueryEscape(strings.TrimSpace(args[0]))),
 			DataType: "model",
 			Header:   []string{"ID", "Model", "Category", "Version"},
 			Page:     page,
