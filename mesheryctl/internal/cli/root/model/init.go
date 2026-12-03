@@ -340,7 +340,26 @@ var initModelData = []struct {
 			utils.Log.Info("Generating model definition...")
 		},
 	},
-	
+	{
+		folderPath: "components",
+		// map file name to template key
+		files: map[string]string{
+			"component": initModelTemplatePathComponent,
+		},
+		beforeHook: func() {
+			utils.Log.Info("Adding sample components...")
+		},
+	},
+	{
+		folderPath: "relationships",
+		// map file name to template key
+		files: map[string]string{
+			"relationship": initModelTemplatePathRelationship,
+		},
+		beforeHook: func() {
+			utils.Log.Info("Creating sample relationships...")
+		},
+	},
 	{
 		folderPath: "connections",
 		// map file name to template key
