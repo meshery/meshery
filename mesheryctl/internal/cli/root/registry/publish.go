@@ -51,7 +51,7 @@ var (
 // Example publishing to remote provider docs
 // mesheryctl registry publish website $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw /src/collections/integrations /src/collections/integrations -o mdx
 
-// publishCmd represents the publish command to publish Meshery Models to Websites and Remote Provider
+// publishCmd represents the publish command to publish Meshery Models to Websites or Remote Provider
 var publishCmd = &cobra.Command{
 	Use:   "publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]",
 	Short: "Publish Meshery Models to Websites or Remote Provider",
