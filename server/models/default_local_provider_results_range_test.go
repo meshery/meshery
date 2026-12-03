@@ -70,6 +70,22 @@ func TestFetchAllResultsKeepsOnlyTheRequestedDateRange(t *testing.T) {
 		Log:             log,
 	}
 
+	fetch := func(pageNumber, size, from, to string) MesheryResultPage {
+		t.Helper()
+		body, err := provider.FetchAllResults("", pageNumber, size, "", "", from, to)
+		require.NoError(t, err)
+		var page MesheryResultPage
+		require.NoError(t, json.Unmarshal(body, &page))
+		if from != "" || to != "" {
+			require.NotNil(t, page.Results)
+		}
+		return page
+	}
+
+	fresh := fetch("0", "10", "", "")
+	require.Zero(t, fresh.TotalCount)
+	require.Nil(t, fresh.Results)
+
 	seedLegacy := func(name, runnerStart string, savedAt time.Time) {
 		t.Helper()
 		runnerResults := map[string]interface{}{}
@@ -96,16 +112,6 @@ func TestFetchAllResultsKeepsOnlyTheRequestedDateRange(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, provider.ResultPersister.WriteResult(id, result))
-
-	fetch := func(pageNumber, size, from, to string) MesheryResultPage {
-		t.Helper()
-		body, err := provider.FetchAllResults("", pageNumber, size, "", "", from, to)
-		require.NoError(t, err)
-		var page MesheryResultPage
-		require.NoError(t, json.Unmarshal(body, &page))
-		require.NotNil(t, page.Results)
-		return page
-	}
 
 	page := fetch("0", "10", "2026-11-01", "2026-11-30")
 	require.Equal(t, 2, page.TotalCount)
@@ -134,7 +140,6 @@ func TestFetchAllResultsKeepsOnlyTheRequestedDateRange(t *testing.T) {
 	require.NotNil(t, december.Results[0].TestStartTime)
 	require.Equal(t, "2026-12-01T00:15:00+05:30", december.Results[0].TestStartTime.Format(time.RFC3339Nano))
 	require.Equal(t, 12, fetch("0", "20", "", "2026-11-30").TotalCount)
-	require.Equal(t, 13, fetch("0", "20", "", "").TotalCount)
 
 	empty := fetch("0", "10", "2027-01-01", "2027-01-31")
 	require.Zero(t, empty.TotalCount)
@@ -143,13 +148,23 @@ func TestFetchAllResultsKeepsOnlyTheRequestedDateRange(t *testing.T) {
 	require.Equal(t, 2, pastEnd.TotalCount)
 	require.Empty(t, pastEnd.Results)
 
+	unfilteredPastEnd := fetch("2", "20", "", "")
+	require.Equal(t, 13, unfilteredPastEnd.TotalCount)
+	require.Nil(t, unfilteredPastEnd.Results)
+
 	unfiltered := fetch("0", "20", "", "")
+	require.Equal(t, 13, unfiltered.TotalCount)
+	require.Len(t, unfiltered.Results, 13)
+	found := false
 	for _, result := range unfiltered.Results {
 		if result.Name == "crossed midnight" {
+			found = true
 			require.NotNil(t, result.TestStartTime)
 			require.Equal(t, "2026-12-01T00:01:00Z", result.TestStartTime.UTC().Format(time.RFC3339Nano))
 		}
 	}
+
+	require.True(t, found, "unfiltered page must include the crossed-midnight fixture")
 
 	for _, tc := range []struct {
 		name string

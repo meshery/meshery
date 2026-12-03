@@ -105,17 +105,15 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 	}
 
 	results := convertLocalRepresentationSliceToMesheryResultSlice(res, log)
-	if results == nil {
-		results = []*MesheryResult{}
-	}
-	for _, result := range results {
-		// Only a date-filtered page reports the start time it was filtered by.
-		if from == "" && to == "" {
-			break
+	if from != "" || to != "" {
+		if results == nil {
+			results = []*MesheryResult{}
 		}
-		raw, _ := result.Result["StartTime"].(string)
-		if start, err := time.Parse(time.RFC3339Nano, raw); err == nil && !start.IsZero() {
-			result.TestStartTime = &start
+		for _, result := range results {
+			raw, _ := result.Result["StartTime"].(string)
+			if start, err := time.Parse(time.RFC3339Nano, raw); err == nil && !start.IsZero() {
+				result.TestStartTime = &start
+			}
 		}
 	}
 	resultPage := &MesheryResultPage{
