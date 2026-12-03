@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	operatorv1alpha1 "github.com/meshery/meshery-operator/api/v1alpha1"
@@ -20,6 +21,9 @@ import (
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -118,15 +122,38 @@ func GetMeshSyncInfo(meshsync controllers.IMesheryController, broker controllers
 	return meshsyncControllerStatus
 }
 
-func SubscribeToBroker(_ models.Provider, mesheryKubeClient *mesherykube.Client, brokerConn brokerpkg.Handler, ct *K8sConnectionTracker) (string, error) {
+var (
+	// brokerParamCodec is initialized once from operatorClient.Scheme so
+	// concurrent SubscribeToBroker calls do not race on meshery-operator's
+	// package-global v1alpha1.ParameterCodec (which operatorClient.New
+	// overwrites unsynchronized on every invocation).
+	brokerParamCodec = runtime.NewParameterCodec(operatorClient.Scheme)
+
+	// brokerConnMu serializes broker endpoint snapshotting, NATS connection
+	// replacement (including closing the prior connection before DeepCopyInto),
+	// K8sConnectionTracker reconciliation, and resync publishing so concurrent
+	// operator activations cannot race on the shared brokerConn or evict each
+	// other's tracked endpoints.
+	brokerConnMu sync.Mutex
+)
+
+func newBrokerRESTClient(cfg rest.Config) (rest.Interface, error) {
+	cfg.GroupVersion = &operatorClient.SchemeGroupVersion
+	cfg.APIPath = "/apis"
+	cfg.ContentType = runtime.ContentTypeJSON
+	cfg.NegotiatedSerializer = serializer.NewCodecFactory(operatorClient.Scheme).WithoutConversion()
+	return rest.RESTClientFor(&cfg)
+}
+
+func SubscribeToBroker(p models.Provider, mesheryKubeClient *mesherykube.Client, brokerConn brokerpkg.Handler, ct *K8sConnectionTracker) (string, error) {
+	return SubscribeToBrokerForContext(p, mesheryKubeClient, brokerConn, ct, "")
+}
+
+func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesherykube.Client, brokerConn brokerpkg.Handler, ct *K8sConnectionTracker, ctxID string) (string, error) {
 	var broker *operatorv1alpha1.Broker
-	var endpoints []string
-	if ct != nil {
-		endpoints = ct.ListBrokerEndpoints()
-	}
-	mesheryclient, err := operatorClient.New(&mesheryKubeClient.RestConfig)
+	brokerClient, err := newBrokerRESTClient(mesheryKubeClient.RestConfig)
 	if err != nil {
-		if mesheryclient == nil {
+		if brokerClient == nil {
 			return "", ErrMesheryClientNil
 		}
 		return "", ErrMesheryClient(err)
@@ -134,7 +161,17 @@ func SubscribeToBroker(_ models.Provider, mesheryKubeClient *mesherykube.Client,
 
 	timeout := 60
 	for timeout > 0 {
-		broker, err = mesheryclient.CoreV1Alpha1().Brokers(Namespace).Get(context.Background(), "meshery-broker", metav1.GetOptions{})
+		b := &operatorv1alpha1.Broker{}
+		err = brokerClient.Get().
+			Namespace(Namespace).
+			Resource("brokers").
+			Name("meshery-broker").
+			VersionedParams(&metav1.GetOptions{}, brokerParamCodec).
+			Do(context.Background()).
+			Into(b)
+		if err == nil {
+			broker = b
+		}
 		if err == nil && broker.Status.Endpoint.External != "" {
 			break
 		}
@@ -173,7 +210,24 @@ func SubscribeToBroker(_ models.Provider, mesheryKubeClient *mesherykube.Client,
 			}
 		}
 	}
-	endpoints = append(endpoints, endpoint)
+	brokerConnMu.Lock()
+	defer brokerConnMu.Unlock()
+
+	var endpoints []string
+	if ct != nil {
+		endpoints = ct.ListBrokerEndpoints()
+	}
+	alreadyTracked := false
+	for _, ep := range endpoints {
+		if ep == endpoint {
+			alreadyTracked = true
+			break
+		}
+	}
+	if !alreadyTracked {
+		endpoints = append(endpoints, endpoint)
+	}
+
 	// subscribing to nats
 	conn, err := nats.New(nats.Options{
 		URLS:           endpoints,
@@ -188,7 +242,7 @@ func SubscribeToBroker(_ models.Provider, mesheryKubeClient *mesherykube.Client,
 		return endpoint, err
 	}
 	defer func() {
-		if conn == nil {
+		if conn == nil || ct == nil {
 			return
 		}
 		available := make(map[string]bool)
@@ -196,10 +250,23 @@ func SubscribeToBroker(_ models.Provider, mesheryKubeClient *mesherykube.Client,
 			available[server] = true
 		}
 		ct.ResetEndpoints(available)
+		if ctxID != "" && available[endpoint] {
+			ct.Set(ctxID, endpoint)
+		}
 	}()
-	conn.DeepCopyInto(brokerConn)
 
-	err = brokerConn.Publish(RequestSubject, &brokerpkg.Message{
+	publishConn := conn
+	if brokerConn != nil {
+		if !brokerConn.IsEmpty() {
+			brokerConn.CloseConnection()
+		}
+		conn.DeepCopyInto(brokerConn)
+		publishConn = brokerConn
+	} else {
+		defer conn.CloseConnection()
+	}
+
+	err = publishConn.Publish(RequestSubject, &brokerpkg.Message{
 		Request: &brokerpkg.RequestObject{
 			Entity: brokerpkg.ReSyncDiscoveryEntity,
 		},
