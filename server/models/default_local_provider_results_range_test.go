@@ -143,6 +143,14 @@ func TestFetchAllResultsKeepsOnlyTheRequestedDateRange(t *testing.T) {
 	require.Equal(t, 2, pastEnd.TotalCount)
 	require.Empty(t, pastEnd.Results)
 
+	unfiltered := fetch("0", "20", "", "")
+	for _, result := range unfiltered.Results {
+		if result.Name == "crossed midnight" {
+			require.NotNil(t, result.TestStartTime)
+			require.Equal(t, "2026-12-01T00:01:00Z", result.TestStartTime.UTC().Format(time.RFC3339Nano))
+		}
+	}
+
 	for _, tc := range []struct {
 		name string
 		from string
@@ -157,4 +165,35 @@ func TestFetchAllResultsKeepsOnlyTheRequestedDateRange(t *testing.T) {
 			require.ErrorContains(t, err, tc.name+" must use YYYY-MM-DD")
 		})
 	}
+}
+
+// SQLite rolls 2026-02-30 forward instead of rejecting it, while Go refuses to
+// parse it, so the filter must fall back to the saved start time as the response does.
+func TestFetchAllResultsFallsBackOnImpossibleRunnerDate(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&MesheryResult{}))
+	persister := &MesheryResultsPersister{DB: &database.Handler{DB: db}}
+
+	savedAt := time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, db.Table("meshery_results").Save(convertMesheryResultToLocalRepresentation(&MesheryResult{
+		ID:            uuid.Must(uuid.NewV4()),
+		Result:        map[string]interface{}{"StartTime": "2026-02-30T12:00:00Z"},
+		TestStartTime: &savedAt,
+	})).Error)
+
+	fetch := func(from, to string) MesheryResultPage {
+		t.Helper()
+		body, err := persister.GetAllResults(0, 10, from, to, nil)
+		require.NoError(t, err)
+		var page MesheryResultPage
+		require.NoError(t, json.Unmarshal(body, &page))
+		return page
+	}
+
+	november := fetch("2026-11-01", "2026-11-30")
+	require.Equal(t, 1, november.TotalCount)
+	require.Len(t, november.Results, 1)
+	require.True(t, savedAt.Equal(*november.Results[0].TestStartTime))
+	require.Zero(t, fetch("2026-02-01", "2026-03-31").TotalCount)
 }

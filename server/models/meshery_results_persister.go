@@ -80,8 +80,10 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 	var count int64
 	// Take the date from the timestamp text to preserve its offset, as the calendar does.
 	// DATETIME validates the timestamp for the query without supplying the comparison date.
+	// DATE round-trips the day because SQLite rolls impossible dates such as Feb 30 forward.
 	const runnerStart = "json_extract(CASE WHEN json_valid(result) THEN result END, '$.StartTime')"
 	const startDay = "SUBSTR(CASE WHEN DATETIME(" + runnerStart + ") IS NOT NULL" +
+		" AND DATE(SUBSTR(" + runnerStart + ", 1, 10)) = SUBSTR(" + runnerStart + ", 1, 10)" +
 		" AND SUBSTR(" + runnerStart + ", 11, 1) = 'T'" +
 		" AND (SUBSTR(" + runnerStart + ", -1) = 'Z' OR SUBSTR(" + runnerStart + ", -6, 1) IN ('+', '-'))" +
 		" AND " + runnerStart + " <> '0001-01-01T00:00:00Z' THEN " + runnerStart + " ELSE test_start_time END, 1, 10)"
@@ -107,6 +109,10 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 		results = []*MesheryResult{}
 	}
 	for _, result := range results {
+		// Only a date-filtered page reports the start time it was filtered by.
+		if from == "" && to == "" {
+			break
+		}
 		raw, _ := result.Result["StartTime"].(string)
 		if start, err := time.Parse(time.RFC3339Nano, raw); err == nil && !start.IsZero() {
 			result.TestStartTime = &start
