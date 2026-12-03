@@ -108,7 +108,16 @@ function MesheryFilters() {
   const { width } = useWindowDimensions();
   const [meshModels, setMeshModels] = useState<any[]>([]);
   const { user, catalogVisibility } = useSelector((state) => state.ui);
-  const [viewType, setViewType] = useState<TypeView>(view === 'table' ? 'table' : 'grid');
+  const [viewType, setViewType] = useState<TypeView>(
+    router.isReady !== false && view === 'table' ? 'table' : 'grid',
+  );
+
+  useEffect(() => {
+    if (router.isReady === false) {
+      return;
+    }
+    setViewType(view === 'table' ? 'table' : 'grid');
+  }, [router.isReady, view]);
 
   const handleViewChange = useCallback(
     (nextView: TypeView) => {

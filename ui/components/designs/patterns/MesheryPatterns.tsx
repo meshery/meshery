@@ -125,7 +125,16 @@ function MesheryPatterns({
   });
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const { view } = router.query;
-  const [viewType, setViewType] = useState(view === 'table' ? 'table' : 'grid');
+  const [viewType, setViewType] = useState(
+    router.isReady !== false && view === 'table' ? 'table' : 'grid',
+  );
+
+  useEffect(() => {
+    if (router.isReady === false) {
+      return;
+    }
+    setViewType(view === 'table' ? 'table' : 'grid');
+  }, [router.isReady, view]);
   const { notify } = useNotification();
   const { selectedK8sContexts, catalogVisibility, user } = useSelector((state) => state.ui);
   const [deployPatternMutation] = useDeployPatternMutation();

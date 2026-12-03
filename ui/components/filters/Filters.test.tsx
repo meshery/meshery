@@ -18,6 +18,7 @@ const {
 } = vi.hoisted(() => {
   const routerPushMock = vi.fn();
   const state = {
+    isReady: true,
     query: {} as Record<string, string>,
     pathname: '/configuration/filters',
     push: routerPushMock,
@@ -146,6 +147,8 @@ describe('Filters Grid search preservation', () => {
     getMeshModels.mockReset().mockResolvedValue({ models: [] });
     routerPush.mockReset();
     routerReplace.mockClear();
+    ROUTER_STATE.isReady = true;
+    ROUTER_STATE.query = {};
   });
 
   it('hydrates fil_q from the URL on initial Grid view mount without pushing history', async () => {
@@ -183,5 +186,45 @@ describe('Filters Grid search preservation', () => {
     );
     expect(ROUTER_STATE.query.fil_q).toBe('wasm');
     expect(getFiltersQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'wasm' }));
+  });
+
+  it('hydrates view=table and fil_q after static-export router readiness resolves', async () => {
+    ROUTER_STATE.isReady = false;
+    ROUTER_STATE.query = {};
+
+    const { rerender } = render(<MesheryFilters />);
+
+    await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument();
+
+    ROUTER_STATE.isReady = true;
+    ROUTER_STATE.query = { view: 'table', fil_q: 'wasm' };
+    rerender(<MesheryFilters />);
+
+    await waitFor(() => expect(screen.getByTestId('filters-table-view')).toBeInTheDocument());
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(getFiltersQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'wasm' }));
+  });
+
+  it('syncs viewType on external query changes such as browser back/forward navigation', async () => {
+    ROUTER_STATE.isReady = true;
+    ROUTER_STATE.query = { view: 'table', fil_q: 'wasm' };
+
+    const { rerender } = render(<MesheryFilters />);
+
+    await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('filters-table-view')).toBeInTheDocument();
+
+    ROUTER_STATE.query = { fil_q: 'wasm' };
+    rerender(<MesheryFilters />);
+
+    await waitFor(() => expect(screen.getByTestId('filters-grid-view')).toBeInTheDocument());
+    expect(getFiltersQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'wasm' }));
+
+    ROUTER_STATE.query = { view: 'table', fil_q: 'wasm' };
+    rerender(<MesheryFilters />);
+
+    await waitFor(() => expect(screen.getByTestId('filters-table-view')).toBeInTheDocument());
   });
 });

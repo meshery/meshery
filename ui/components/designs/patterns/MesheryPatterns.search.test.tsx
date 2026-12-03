@@ -17,6 +17,7 @@ const {
 } = vi.hoisted(() => {
   const routerPushMock = vi.fn();
   const state = {
+    isReady: true,
     query: {} as Record<string, string>,
     pathname: '/configuration/designs',
     push: routerPushMock,
@@ -137,6 +138,8 @@ describe('MesheryPatterns Grid search preservation', () => {
     getMeshModels.mockReset().mockResolvedValue({ models: [] });
     routerPush.mockReset();
     routerReplace.mockClear();
+    ROUTER_STATE.isReady = true;
+    ROUTER_STATE.query = {};
   });
 
   it('hydrates des_q from the URL on initial Grid view mount without pushing history', async () => {
@@ -174,5 +177,45 @@ describe('MesheryPatterns Grid search preservation', () => {
     );
     expect(ROUTER_STATE.query.des_q).toBe('istio');
     expect(getPatternsQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'istio' }));
+  });
+
+  it('hydrates view=table and des_q after static-export router readiness resolves', async () => {
+    ROUTER_STATE.isReady = false;
+    ROUTER_STATE.query = {};
+
+    const { rerender } = render(<MesheryPatterns />);
+
+    await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('patterns-grid-view')).toBeInTheDocument();
+
+    ROUTER_STATE.isReady = true;
+    ROUTER_STATE.query = { view: 'table', des_q: 'istio' };
+    rerender(<MesheryPatterns />);
+
+    await waitFor(() => expect(screen.getByTestId('patterns-table-view')).toBeInTheDocument());
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(getPatternsQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'istio' }));
+  });
+
+  it('syncs viewType on external query changes such as browser back/forward navigation', async () => {
+    ROUTER_STATE.isReady = true;
+    ROUTER_STATE.query = { view: 'table', des_q: 'istio' };
+
+    const { rerender } = render(<MesheryPatterns />);
+
+    await waitFor(() => expect(getMeshModels).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('patterns-table-view')).toBeInTheDocument();
+
+    ROUTER_STATE.query = { des_q: 'istio' };
+    rerender(<MesheryPatterns />);
+
+    await waitFor(() => expect(screen.getByTestId('patterns-grid-view')).toBeInTheDocument());
+    expect(getPatternsQuery).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'istio' }));
+
+    ROUTER_STATE.query = { view: 'table', des_q: 'istio' };
+    rerender(<MesheryPatterns />);
+
+    await waitFor(() => expect(screen.getByTestId('patterns-table-view')).toBeInTheDocument());
   });
 });
