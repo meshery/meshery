@@ -7,7 +7,7 @@ const PROVIDERS = {
   LOCAL: 'Local',
   MESHERY: 'Meshery',
   // Extension Point: Add other providers as needed
-};
+} as const;
 
 setup('authenticate with Remote Provider', async ({ page }) => {
   const baseURL = ENV.MESHERY_SERVER_URL;
@@ -39,7 +39,7 @@ setup('authenticate with Remote Provider', async ({ page }) => {
   if (token) {
     console.log('Using token-based authentication');
     await loginPage.loginWithToken(token, baseURL);
-  } else {
+  } else if (email && password) {
     console.log('Using form-based authentication');
     const providerSelectionPage = new ProviderSelectionPage(page);
     await providerSelectionPage.navigateToProviderSelection();

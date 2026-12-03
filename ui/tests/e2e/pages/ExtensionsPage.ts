@@ -1,8 +1,29 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { DashboardPage } from './DashboardPage';
 
+declare global {
+  interface Window {
+    __mesheryOpenedUrl?: string | null;
+    __mesheryOriginalOpen?: typeof window.open;
+  }
+}
+
 export class ExtensionsPage {
-  constructor(page) {
+  readonly page: Page;
+  readonly extensionNavRegion: Locator;
+  readonly extensionRootNavItems: Locator;
+  readonly extensionRegionTopLevelLists: Locator;
+  readonly performanceHeading: Locator;
+  readonly performanceEnableBtn: Locator;
+  readonly dockerExtensionHeading: Locator;
+  readonly dockerExtensionDownloadBtn: Locator;
+  readonly designEmbedLearnMoreBtn: Locator;
+  readonly catalogSectionHeading: Locator;
+  readonly catalogToggleSwitch: Locator;
+  readonly catalogLink: Locator;
+  readonly adapterDocsIstioLink: Locator;
+
+  constructor(page: Page) {
     this.page = page;
     this.extensionNavRegion = page.getByTestId('extension-navigation-region');
     this.extensionRootNavItems = page.getByTestId('extension-nav-root-item');
@@ -23,61 +44,61 @@ export class ExtensionsPage {
     this.adapterDocsIstioLink = page.getByTestId('adapter-docs-istio');
   }
 
-  async goto() {
+  async goto(): Promise<void> {
     const dashboardPage = new DashboardPage(this.page);
     await dashboardPage.navigateToDashboard();
     await dashboardPage.navigateToExtensions();
   }
 
-  async hasExtensionNavigation() {
+  async hasExtensionNavigation(): Promise<boolean> {
     return (
       (await this.extensionNavRegion.count()) > 0 && (await this.extensionRootNavItems.count()) > 0
     );
   }
 
-  async hasPerformanceAnalysis() {
+  async hasPerformanceAnalysis(): Promise<boolean> {
     return (await this.performanceHeading.count()) > 0;
   }
 
-  async hasDockerExtension() {
+  async hasDockerExtension(): Promise<boolean> {
     return (await this.dockerExtensionHeading.count()) > 0;
   }
 
-  async hasDesignEmbed() {
+  async hasDesignEmbed(): Promise<boolean> {
     return (await this.designEmbedLearnMoreBtn.count()) > 0;
   }
 
-  async hasIstioAdapterDocs() {
+  async hasIstioAdapterDocs(): Promise<boolean> {
     return (await this.adapterDocsIstioLink.count()) > 0;
   }
 
-  async hasCatalogSection() {
+  async hasCatalogSection(): Promise<boolean> {
     return (await this.catalogSectionHeading.count()) > 0;
   }
 
-  async verifyPerformanceAnalysisDetails() {
+  async verifyPerformanceAnalysisDetails(): Promise<void> {
     await expect(this.performanceHeading).toBeVisible();
     await expect(this.performanceEnableBtn).toBeVisible();
     await expect(this.performanceEnableBtn).toBeEnabled();
   }
 
-  async toggleCatalog() {
+  async toggleCatalog(): Promise<void> {
     await this.catalogToggleSwitch.click();
   }
 
-  async verifyExtensionNavItemsUseTopLevelLayout() {
+  async verifyExtensionNavItemsUseTopLevelLayout(): Promise<void> {
     await expect(this.extensionNavRegion).toBeVisible();
     await expect(this.extensionRootNavItems.first()).toBeVisible();
     await expect(this.extensionRegionTopLevelLists).toHaveCount(0);
   }
 
-  normalizeUrl(url) {
+  normalizeUrl(url: string): string {
     const parsedUrl = new URL(url);
     const normalizedPath = parsedUrl.pathname.replace(/\/+$/, '') || '/';
     return `${parsedUrl.origin}${normalizedPath}${parsedUrl.search}${parsedUrl.hash}`;
   }
 
-  async verifyNewTab(locator, expectedUrl) {
+  async verifyNewTab(locator: Locator, expectedUrl: string): Promise<void> {
     const href = await locator.getAttribute('href');
 
     if (href) {
@@ -91,7 +112,7 @@ export class ExtensionsPage {
       // Save original window.open so it can be restored after the check.
       window.__mesheryOriginalOpen = window.open;
       window.open = (...args) => {
-        window.__mesheryOpenedUrl = args[0] ?? null;
+        window.__mesheryOpenedUrl = args[0] != null ? String(args[0]) : null;
         return null;
       };
     });
@@ -101,7 +122,7 @@ export class ExtensionsPage {
     try {
       await expect
         .poll(async () => {
-          const openedUrl = await this.page.evaluate(() => window.__mesheryOpenedUrl);
+          const openedUrl = await this.page.evaluate(() => window.__mesheryOpenedUrl ?? null);
           return openedUrl ? this.normalizeUrl(openedUrl) : null;
         })
         .toBe(this.normalizeUrl(expectedUrl));
