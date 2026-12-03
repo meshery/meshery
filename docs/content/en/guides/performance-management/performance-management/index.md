@@ -55,7 +55,13 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required:
+`mesheryctl perf apply` accepts a profile name or `--profile-id` with the UUID of an existing profile. Use the ID when names are duplicated or the command runs without an interactive terminal:
+
+```bash
+mesheryctl perf apply --profile-id 906f8876-33b5-4a97-906e-7a409d3b8ae9
+```
+
+With a profile name, Meshery runs the matching profile. If no profile matches, it creates one from your flags, and `--url` is required:
 
 ```bash
 mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage \

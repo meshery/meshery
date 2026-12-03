@@ -23,7 +23,7 @@ mesheryctl perf apply [profile-name] [flags]
 
 </div>
 </div>
-</pre> 
+</pre>
 
 ## Examples
 
