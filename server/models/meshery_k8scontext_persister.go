@@ -100,16 +100,24 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 	}
 
 	// Perform the operation in a transaction
+	alreadyPersisted := false
 	err := mkcp.DB.Transaction(func(tx *gorm.DB) error {
 		var mesheryK8sContext K8sContext
 
 		// Check if there is already an entry for this context
 		if err := tx.First(&mesheryK8sContext, "id = ?", mkc.ID).Error; err == nil {
-			return ErrContextAlreadyPersisted
+			alreadyPersisted = true
+			if mkc.ConnectionID != "" && mesheryK8sContext.ConnectionID != mkc.ConnectionID {
+				return tx.Model(&mesheryK8sContext).Update("connection_id", mkc.ConnectionID).Error
+			}
+			return nil
 		}
 
 		return tx.Save(&mkc).Error
 	})
+	if err == nil && alreadyPersisted {
+		return conn, ErrContextAlreadyPersisted
+	}
 
 	return conn, err
 }

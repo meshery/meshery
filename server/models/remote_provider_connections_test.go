@@ -363,6 +363,10 @@ func TestRemoteProviderDeleteMesheryConnectionAcceptsNoContent(t *testing.T) {
 func TestRemoteProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
 	var captured connections.ConnectionPayload
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
@@ -408,4 +412,64 @@ func TestRemoteProviderGetK8sContextsTypedNilInstanceID(t *testing.T) {
 	if !stderrors.Is(err, ErrMesheryInstanceID) {
 		t.Fatalf("err = %v, want ErrMesheryInstanceID", err)
 	}
+}
+
+func TestRemoteProviderSaveK8sContext_UserScopedDeduplication(t *testing.T) {
+	user1ID := "33333333-3333-3333-3333-333333333333"
+	user2ID := "44444444-4444-4444-4444-444444444444"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/user/profile" {
+			uid := user1ID
+			if strings.Contains(r.Header.Get("Authorization"), "token-user-2") {
+				uid = user2ID
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"user_id":"test-user"}`, uid))
+			return
+		}
+
+		switch r.Method {
+		case http.MethodGet:
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"name":"k8s-cluster","kind":"kubernetes","type":"platform","subType":"orchestrator","status":"discovered","owner":%q}`, remoteShapeConnectionID, user1ID))
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"id":%q,"name":"k8s-cluster","kind":"kubernetes","type":"platform","subType":"orchestrator","status":"discovered","owner":%q}`, remoteShapeOtherID, user2ID))
+		}
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+	provider.Capabilities = append(persistConnectionCapability(), Capability{
+		Feature:  UsersProfile,
+		Endpoint: "/api/user/profile",
+	})
+
+	k8sCtx := K8sContext{
+		ConnectionID: remoteShapeConnectionID,
+		Name:         "k8s-cluster",
+		Server:       "https://127.0.0.1:6443",
+	}
+
+	t.Run("same owner returns ErrContextAlreadyPersisted", func(t *testing.T) {
+		conn, err := provider.SaveK8sContext("token-user-1", k8sCtx, nil)
+		if !stderrors.Is(err, ErrContextAlreadyPersisted) {
+			t.Fatalf("expected ErrContextAlreadyPersisted, got %v", err)
+		}
+		if conn.ID.String() != remoteShapeConnectionID {
+			t.Fatalf("conn ID = %s, want %s", conn.ID, remoteShapeConnectionID)
+		}
+	})
+
+	t.Run("different owner falls through to POST and creates new connection", func(t *testing.T) {
+		conn, err := provider.SaveK8sContext("token-user-2", k8sCtx, nil)
+		if err != nil {
+			t.Fatalf("expected no error for different user, got %v", err)
+		}
+		if conn.ID.String() != remoteShapeOtherID {
+			t.Fatalf("conn ID = %s, want %s", conn.ID, remoteShapeOtherID)
+		}
+	})
 }

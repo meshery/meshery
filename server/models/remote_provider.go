@@ -1124,13 +1124,61 @@ func (l *RemoteProvider) HandleUnAuthenticated(w http.ResponseWriter, req *http.
 	http.Redirect(w, req, "/provider", http.StatusFound)
 }
 
+func (l *RemoteProvider) resolveTokenUserID(token string) *core.Uuid {
+	if token == "" {
+		return nil
+	}
+	if claims, err := l.VerifyToken(token); err == nil && claims != nil {
+		for _, key := range []string{"sub", "user_id", "userId", "id"} {
+			if val, ok := (*claims)[key].(string); ok && val != "" {
+				if uid := uuid.FromStringOrNil(val); uid != uuid.Nil {
+					return &uid
+				}
+			}
+		}
+	}
+	synReq, err := http.NewRequest(http.MethodGet, "/", nil)
+	if err == nil {
+		synReq.AddCookie(&http.Cookie{Name: TokenCookieName, Value: token})
+		if u, err := l.GetUserDetails(synReq); err == nil && u != nil && u.ID != uuid.Nil {
+			return &u.ID
+		}
+	}
+	return nil
+}
+
 func (l *RemoteProvider) SaveK8sContext(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	var targetConnID uuid.UUID
 	if k8sContext.ConnectionID != "" {
-		connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID)
-		if connectionID != uuid.Nil {
-			conn, status, _ := l.GetConnectionByID(token, connectionID)
-			if status >= http.StatusOK && status < http.StatusMultipleChoices && conn != nil && conn.Kind == "kubernetes" {
-				return connections.Connection{}, ErrContextAlreadyPersisted
+		targetConnID = uuid.FromStringOrNil(k8sContext.ConnectionID)
+	}
+	if targetConnID == uuid.Nil && k8sContext.ID != "" {
+		targetConnID = uuid.FromStringOrNil(k8sContext.ID)
+	}
+	if targetConnID == uuid.Nil {
+		if genID, err := K8sContextGenerateID(k8sContext); err == nil {
+			targetConnID = uuid.FromStringOrNil(genID)
+		}
+	}
+
+	if targetConnID != uuid.Nil {
+		conn, status, _ := l.GetConnectionByID(token, targetConnID)
+		if status >= http.StatusOK && status < http.StatusMultipleChoices && conn != nil && conn.Kind == "kubernetes" {
+			tokenUserID := l.resolveTokenUserID(token)
+			// Deduplication check: only treat connection as already persisted when the connection
+			// belongs to the same user (scoped by token's user).
+			if tokenUserID == nil || conn.Owner == nil || *conn.Owner == *tokenUserID {
+				if conn.Status == "" {
+					conn.Status = connections.DISCOVERED
+					if corrected, _, uerr := l.UpdateConnectionStatusByID(token, conn.ID, connections.DISCOVERED); uerr != nil {
+						if l.Log != nil {
+							l.Log.Warn(uerr)
+						}
+					} else if corrected != nil {
+						conn = corrected
+					}
+				}
+				return *conn, ErrContextAlreadyPersisted
 			}
 		}
 	}
@@ -1177,6 +1225,7 @@ func (l *RemoteProvider) SaveK8sContext(token string, k8sContext K8sContext, add
 	}
 
 	conn := &connections.ConnectionPayload{
+		ID:      targetConnID,
 		Kind:    "kubernetes",
 		Type:    "platform",
 		SubType: "orchestrator",
