@@ -613,7 +613,7 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 			if status, ok := eventCurrentStatus(event); ok && status == machines.CONNECTED && !event.ActedUpon.IsNil() {
 				// A later healthy observation retries a resolution whose earlier
 				// transaction failed after the connection status was saved.
-				key := models.ConditionKey("k8s-connection", event.ActedUpon.String(), machines.ConditionUnreachable)
+				key := kubernetes.UnreachableConditionKey(event.ActedUpon)
 				observedAt := event.CreatedAt
 				event.CorrelationKey = &key
 				event.ResolvedAt = &observedAt
@@ -636,8 +636,16 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 	// here and drop the resolution when it no longer matches the state
 	// the event says the Discovery settled in. Recurrences and failures
 	// are unaffected: they carry no resolution to drop.
-	if err == nil && event.ResolvedAt != nil && !discoveryResolutionStillCurrent(provider, token, event) {
-		return
+	if err == nil && event.ResolvedAt != nil {
+		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
+			if settled, ok := eventCurrentStatus(event); ok && !event.ActedUpon.IsNil() {
+				h.reportLocalConnectionResolution(localProvider, userUUID, event, connections.ConnectionStatus(settled))
+			}
+			return
+		}
+		if !discoveryResolutionStillCurrent(provider, token, event) {
+			return
+		}
 	}
 	h.reportMachineOutcome(provider, token, userUUID, event, err)
 }
@@ -729,47 +737,42 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 		// This is a server-generated recovery for shared connection state.
 		// Client-submitted resolutions still go through the owner-scoped API.
 		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
-			resolved, resolveErr := localProvider.ResolveConnectionCondition(*event)
-			if resolveErr != nil {
-				if h.log != nil {
-					h.log.Error(resolveErr)
-				}
-				return
-			}
-			if h.config != nil && h.config.EventBroadcaster != nil {
-				for i := range resolved {
-					h.config.EventBroadcaster.Publish(*resolved[i].Owner, &resolved[i])
-				}
-			}
-			// A deletion still needs a record for the deleting user when only
-			// another owner's condition was closed, or a newer failure was skipped.
-			if isConnectionDeletion(event) {
-				ownerResolved := false
-				for i := range resolved {
-					ownerResolved = ownerResolved || *resolved[i].Owner == userID
-				}
-				if !ownerResolved {
-					persisted, persistErr := localProvider.PersistStandaloneConnectionDeletion(*event)
-					if persistErr != nil {
-						if h.log != nil {
-							h.log.Error(persistErr)
-						}
-					} else if persisted.Event != nil && h.config != nil && h.config.EventBroadcaster != nil {
-						h.config.EventBroadcaster.Publish(userID, persisted.Event)
-					}
-				}
-			}
+			h.reportLocalConnectionResolution(localProvider, userID, event, "")
 			return
 		}
 	}
 	h.persistAndPublish(provider, token, userID, event)
 }
 
-// isConnectionDeletion reports the success event DeleteConnection builds for a
-// removed connection. That event's action is "delete". Discovery recoveries
-// use "update", so the two paths stay distinct when a resolution closes no row.
-func isConnectionDeletion(event *events.Event) bool {
-	return event != nil && event.Action == "delete"
+func (h *Handler) reportLocalConnectionResolution(provider *models.DefaultLocalProvider, userID core.Uuid, event *events.Event, discoveryStatus connections.ConnectionStatus) {
+	resolved, err := provider.ResolveConnectionCondition(*event, discoveryStatus)
+	if err != nil {
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		return
+	}
+	ownerResolved := false
+	for i := range resolved {
+		owner := *resolved[i].Owner
+		ownerResolved = ownerResolved || owner == userID
+		if h.config != nil && h.config.EventBroadcaster != nil {
+			h.config.EventBroadcaster.Publish(owner, &resolved[i])
+		}
+	}
+	if event.Action != "delete" || ownerResolved {
+		return
+	}
+	persisted, err := provider.PersistStandaloneConnectionDeletion(*event)
+	if err != nil {
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		return
+	}
+	if persisted.Event != nil && h.config != nil && h.config.EventBroadcaster != nil {
+		h.config.EventBroadcaster.Publish(userID, persisted.Event)
+	}
 }
 
 // persistAndPublish persists event and broadcasts it as stored: an occurrence

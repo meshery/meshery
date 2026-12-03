@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -291,7 +292,7 @@ var correlatedEventsMu sync.Mutex
 // A row observed after the resolution stays open, so a delayed recovery cannot
 // close a newer failure. The remote provider uses its owner-scoped event API
 // instead.
-func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event) ([]events.Event, error) {
+func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, discoveryStatus connections.ConnectionStatus) ([]events.Event, error) {
 	if event.CorrelationKey == nil || *event.CorrelationKey == "" || event.ResolvedAt == nil {
 		return nil, nil
 	}
@@ -305,12 +306,30 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event) ([
 	var resolved []events.Event
 	observedAt := resolutionObservedAt(event)
 	err := db.Transaction(func(tx *gorm.DB) error {
-		query := tx.Where("correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ?",
-			*event.CorrelationKey, uuid.Nil)
-		if tx.Name() == "postgres" {
+		isPostgres := tx.Name() == "postgres"
+		if isPostgres {
 			if err := tx.Exec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").Error; err != nil {
 				return err
 			}
+		}
+		if discoveryStatus != "" {
+			connection := connections.Connection{}
+			query := tx.Select("status").Where("id = ?", event.ActedUpon)
+			if isPostgres {
+				query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+			}
+			if err := query.Take(&connection).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			if connection.Status != discoveryStatus {
+				return nil
+			}
+		}
+		query := tx.Where("correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL AND owner <> ?",
+			*event.CorrelationKey, uuid.Nil)
+		if isPostgres {
 			// Read the latest committed failure and lock rows in a consistent
 			// order so overlapping recoveries can wait on each other safely.
 			query = query.Order("id").Clauses(clause.Locking{Strength: "UPDATE"})
@@ -351,6 +370,7 @@ func (l *DefaultLocalProvider) PersistStandaloneConnectionDeletion(event events.
 	} else if ok {
 		return replayed, nil
 	}
+	applyResolvedConditionDefaults(&event)
 	err := l.EventsPersister.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&event).Error; err != nil {
 			return err
@@ -471,16 +491,12 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 }
 
 // resolutionObservedAt is when the resolution was observed. A producer that
-// sets lastSeenAt names that instant; otherwise the observation is resolvedAt,
-// the same fallback resolutionUpdates uses.
+// sets lastSeenAt names that instant; otherwise the observation is resolvedAt.
 func resolutionObservedAt(event events.Event) time.Time {
 	if event.LastSeenAt != nil {
 		return event.LastSeenAt.UTC()
 	}
-	if event.ResolvedAt != nil {
-		return event.ResolvedAt.UTC()
-	}
-	return time.Time{}
+	return event.ResolvedAt.UTC()
 }
 
 // conditionObservedAt is when an open condition was last observed: lastSeenAt,
@@ -498,16 +514,12 @@ func conditionObservedAt(open events.Event) (time.Time, bool) {
 
 // resolutionUpdates records what cleared and retains the latest observation.
 func resolutionUpdates(open *events.Event, event events.Event, now time.Time) map[string]interface{} {
-	resolvedAt := event.ResolvedAt.UTC()
-	lastSeen := resolvedAt
-	if event.LastSeenAt != nil {
-		lastSeen = event.LastSeenAt.UTC()
-	}
+	lastSeen := resolutionObservedAt(event)
 	if open.LastSeenAt != nil && open.LastSeenAt.After(lastSeen) {
 		lastSeen = open.LastSeenAt.UTC()
 	}
 	updates := map[string]interface{}{
-		"resolved_at":  resolvedAt,
+		"resolved_at":  event.ResolvedAt.UTC(),
 		"last_seen_at": lastSeen,
 		"updated_at":   now,
 	}

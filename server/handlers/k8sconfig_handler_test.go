@@ -766,6 +766,94 @@ func (m *mockReimportProvider) PersistEvent(event events.Event, _ string) (model
 	return models.PersistedEvent{Event: &event, Disposition: models.EventCreated}, nil
 }
 
+func TestK8SConfigHandler_ReimportProbesNotFoundConnection(t *testing.T) {
+	cluster := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/namespaces/kube-system":
+			_, _ = fmt.Fprint(w, `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"ac8a696c-5139-4722-bf39-67e531d6eb3c"}}`)
+		case "/version":
+			_, _ = fmt.Fprint(w, `{"major":"1","minor":"32","gitVersion":"v1.32.0"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cluster.Close()
+	kubeconfig := []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+current-context: shared
+clusters:
+- name: shared
+  cluster:
+    server: %s
+contexts:
+- name: shared
+  context:
+    cluster: shared
+    user: shared
+users:
+- name: shared
+  user:
+    token: token
+`, cluster.URL))
+	h, provider := newDeleteConnectionFixture(t)
+	db, err := provider.EventsPersister.DB.DB.DB()
+	if err != nil {
+		t.Fatalf("get database connection pool: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	h.config.K8scontextChannel = models.NewContextHelper()
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	discovered := models.K8sContextsFromKubeconfig(provider, user.ID.String(), h.config.EventBroadcaster, kubeconfig, h.SystemID, nil, h.log)
+	if len(discovered) != 1 || !discovered[0].Reachable {
+		t.Fatalf("expected one reachable context, got %+v", discovered)
+	}
+	k8sContext := discovered[0]
+	conn, err := provider.SaveK8sContext("", *k8sContext, nil)
+	if err != nil {
+		t.Fatalf("save context: %v", err)
+	}
+	if _, _, err := provider.UpdateConnectionStatusByID("", conn.ID, connections.NOTFOUND); err != nil {
+		t.Fatalf("mark connection not found: %v", err)
+	}
+	owner := uuid.Must(uuid.NewV4())
+	key := kubernetes.UnreachableConditionKey(conn.ID)
+	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
+	if err != nil {
+		t.Fatalf("open condition: %v", err)
+	}
+	probe := &resolvingProbeAction{probed: make(chan struct{}, 1)}
+	h.ConnectionToStateMachineInstanceTracker.Add(conn.ID, &machines.StateMachine{
+		ID: conn.ID, Name: "kubernetes", InitialState: machines.InitialState, CurrentState: machines.CONNECTED,
+		Log: h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: *k8sContext},
+		ConditionComponent: "k8s-connection",
+		States: machines.States{
+			machines.InitialState: {Events: machines.Events{machines.Discovery: machines.DISCOVERED}},
+			machines.DISCOVERED:   {Events: machines.Events{machines.Register: machines.REGISTERED}, Action: probe},
+			machines.REGISTERED:   {Action: &recordingDeleteAction{}},
+		},
+	})
+	stream, stop := h.config.EventBroadcaster.Subscribe(owner)
+	defer stop()
+	req := uploadKubeconfigRequest(t, "/api/system/kubernetes", kubeconfig)
+	ctx := context.WithValue(req.Context(), models.TokenCtxKey, "token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, user)
+	rec := httptest.NewRecorder()
+	h.K8SConfigHandler(rec, req.WithContext(ctx), nil, user, provider)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-import status = %d. body: %s", rec.Code, rec.Body.String())
+	}
+	if got := receiveEvent(t, stream); got.ID != opened.Event.ID || got.ResolvedAt == nil {
+		t.Fatalf("owner's event = %+v, want the resolved original condition", got)
+	}
+	select {
+	case <-probe.probed:
+	default:
+		t.Fatal("re-import resolved the condition without probing")
+	}
+}
+
 func TestK8SConfigHandler_ReimportRefreshesCachedStateMachineContext(t *testing.T) {
 	authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
 	connUUID := uuid.Must(uuid.NewV4())

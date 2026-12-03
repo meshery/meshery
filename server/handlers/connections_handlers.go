@@ -807,7 +807,8 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFSMTransitionTimeout)
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
-			event, err := inst.SendEvent(detachedCtx, machines.EventType(helpers.StatusToEvent(status)), nil)
+			eventType := helpers.StatusToEvent(status)
+			event, err := inst.SendEvent(detachedCtx, eventType, nil)
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
@@ -818,6 +819,10 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 				smInstanceTracker.CompareAndDelete(inst.ID, inst)
 			}
 
+			if _, local := provider.(*models.DefaultLocalProvider); local && eventType == machines.Discovery && event != nil && event.ResolvedAt != nil {
+				h.reportBackgroundDiscovery(provider, token, userID, event, nil)
+				return
+			}
 			h.reportMachineOutcome(provider, token, userID, event, nil)
 		}(inst, connection.Status)
 	}
@@ -868,8 +873,6 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	}
 	eventBuilder := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("delete")
 
-	// A Kubernetes connection deleted while NOTFOUND retires its unreachable
-	// condition, so the deletion event resolves it.
 	resolvesUnreachable := false
 	existing, _, gerr := provider.GetConnectionByID(token, connectionID)
 	if gerr == nil && existing != nil {
@@ -1032,6 +1035,9 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		deletedConnection.Kind == "kubernetes" &&
 		deletedConnection.Status == connections.ConnectionStatus(machines.NOTFOUND) {
 		resolvesUnreachable = true
+	}
+	if _, local := provider.(*models.DefaultLocalProvider); local {
+		resolvesUnreachable = isKubernetes || (deletedConnection != nil && strings.EqualFold(deletedConnection.Kind, "kubernetes"))
 	}
 
 	// Nothing can drive a deleted connection's machine any more; left in the

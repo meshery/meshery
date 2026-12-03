@@ -243,6 +243,11 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 	}
 
 	connectionUUID := contextUUID
+	if _, local := provider.(*models.DefaultLocalProvider); local {
+		if linkedID := uuid.FromStringOrNil(k8scontext.ConnectionID); linkedID != uuid.Nil {
+			connectionUUID = linkedID
+		}
+	}
 
 	inst, err := mhelpers.InitializeMachineWithContext(
 		machineCtx,
@@ -289,9 +294,6 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 				return
 			}
 
-			// Deleting a connection that was NOTFOUND resolves its
-			// unreachable condition; the routine outcome is already
-			// reported by the request's own event.
 			if event != nil && event.ResolvedAt != nil {
 				h.reportMachineOutcome(provider, token, userID, event, nil)
 			}

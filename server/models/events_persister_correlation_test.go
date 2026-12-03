@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -206,7 +207,7 @@ func TestResolveConnectionConditionRollsBackOnUpdateFailure(t *testing.T) {
 		t.Fatalf("register update callback: %v", err)
 	}
 	recovery := events.NewEvent().WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
-	resolved, err := provider.ResolveConnectionCondition(*recovery)
+	resolved, err := provider.ResolveConnectionCondition(*recovery, "")
 	if err == nil || len(resolved) != 0 || updates != 2 {
 		t.Fatalf("got %d resolved rows, %d updates and error %v, want failure on second update", len(resolved), updates, err)
 	}
@@ -215,6 +216,41 @@ func TestResolveConnectionConditionRollsBackOnUpdateFailure(t *testing.T) {
 		if len(rows) != 1 || rows[0].ResolvedAt != nil {
 			t.Errorf("owner %s should still have one open condition after rollback, got %+v", owner, rows)
 		}
+	}
+}
+
+func TestResolveConnectionConditionRequiresCurrentDiscoveryStatus(t *testing.T) {
+	persister := newCorrelationTestPersister(t)
+	provider := &DefaultLocalProvider{EventsPersister: persister}
+	conn := connections.Connection{
+		ID: mustUUID(t), Kind: "kubernetes", Name: "shared", ConnectionType: "platform", Status: connections.CONNECTED,
+	}
+	if err := persister.DB.Create(&conn).Error; err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	owner := mustUUID(t)
+	key := ConditionKey("k8s-connection", conn.ID.String(), "unreachable")
+	opened := mustPersist(t, persister, conditionEvent(owner, key, "unreachable").Build())
+	recovery := events.NewEvent().ActedUpon(conn.ID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
+	connectionPersister := &ConnectionPersister{DB: persister.DB}
+	if _, err := connectionPersister.UpdateConnectionStatusByID(conn.ID, connections.DISCONNECTED); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED)
+	if err != nil || len(resolved) != 0 {
+		t.Fatalf("stale discovery resolved %d conditions, error %v", len(resolved), err)
+	}
+	rows := storedEvents(t, persister, owner)
+	if len(rows) != 1 || rows[0].ResolvedAt != nil {
+		t.Fatalf("disconnected owner should still have one open condition, got %+v", rows)
+	}
+	if _, err := connectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED); err != nil {
+		t.Fatalf("reconnect: %v", err)
+	}
+	recovery = events.NewEvent().ActedUpon(conn.ID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
+	resolved, err = provider.ResolveConnectionCondition(*recovery, connections.CONNECTED)
+	if err != nil || len(resolved) != 1 || resolved[0].ID != opened.Event.ID || resolved[0].ResolvedAt == nil {
+		t.Fatalf("current discovery resolved %+v, error %v", resolved, err)
 	}
 }
 
@@ -251,7 +287,7 @@ func TestResolveConnectionConditionSkipsLaterObservations(t *testing.T) {
 			if c.lastSeen != nil {
 				recovery = recovery.WithLastSeenAt(*c.lastSeen)
 			}
-			resolved, err := provider.ResolveConnectionCondition(*recovery.Build())
+			resolved, err := provider.ResolveConnectionCondition(*recovery.Build(), "")
 			if err != nil {
 				t.Fatalf("ResolveConnectionCondition: %v", err)
 			}
@@ -537,7 +573,7 @@ func TestResolveConnectionConditionPostgresPreservesConcurrentFailure(t *testing
 	done := make(chan result, 1)
 	recovery := events.NewEvent().WithSeverity(events.Success).Resolves(key, base.Add(time.Minute)).Build()
 	go func() {
-		resolved, err := provider.ResolveConnectionCondition(*recovery)
+		resolved, err := provider.ResolveConnectionCondition(*recovery, "")
 		done <- result{resolved: resolved, err: err}
 	}()
 
