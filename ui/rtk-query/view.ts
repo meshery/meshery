@@ -77,10 +77,16 @@ export const viewsApi = api
           if (arg.page === 0) {
             return newItems;
           }
+          const viewsById = new Map(
+            [...(currentCache?.views || []), ...(newItems?.views || [])].map((view) => [
+              view.id,
+              view,
+            ]),
+          );
           return {
             ...(currentCache || {}),
             ...(newItems || {}),
-            views: [...(currentCache?.views || []), ...(newItems?.views || [])],
+            views: [...viewsById.values()],
           };
         },
         // Refetch when the page arg changes

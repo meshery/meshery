@@ -276,6 +276,13 @@ describe('view mutations keep the cached views fresh', () => {
     })(store.getState()).data as { views: { id: string }[] };
     expect(data.views.map((v) => v.id)).toEqual(['v-1', 'v-2', 'v-3', 'v-4']);
 
+    await page1.refetch();
+    const refetchedData = viewsApi.endpoints.fetchViews.select({
+      page: 0,
+      pagesize: PAGE_SIZE,
+    })(store.getState()).data as { views: { id: string }[] };
+    expect(refetchedData.views.map((view) => view.id)).toEqual(['v-1', 'v-2', 'v-3', 'v-4']);
+
     page0.unsubscribe();
     page1.unsubscribe();
   });
