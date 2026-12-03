@@ -154,7 +154,7 @@ function MesheryPatterns({
 
   useEffect(() => {
     if (patternsData) {
-      const filteredPatterns = patternsData.patterns.filter((content) => {
+      const filteredPatterns = (patternsData.patterns ?? []).filter((content) => {
         if (visibilityFilter === null || content.visibility === visibilityFilter) {
           return true;
         }
@@ -264,14 +264,12 @@ function MesheryPatterns({
   const { data: capabilitiesData } = useGetProviderCapabilitiesQuery();
 
   useEffect(() => {
-    if (capabilitiesData) {
-      // `capabilitiesData.capabilities` is the provider-declared feature list.
-      const patternsCatalogueCapability = capabilitiesData?.capabilities?.filter(
-        (val) => val.feature === MesheryPatternsCatalog,
-      );
-      if (patternsCatalogueCapability?.length > 0) setCanPublishPattern(true);
-    }
-  }, []);
+    // `capabilitiesData.capabilities` is the provider-declared feature list.
+    const patternsCatalogueCapability = capabilitiesData?.capabilities?.filter(
+      (val) => val.feature === MesheryPatternsCatalog,
+    );
+    setCanPublishPattern((patternsCatalogueCapability?.length ?? 0) > 0);
+  }, [capabilitiesData]);
 
   const searchTimeout = useRef(null);
   /**

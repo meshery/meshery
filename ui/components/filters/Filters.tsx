@@ -277,7 +277,7 @@ function MesheryFilters() {
 
   useEffect(() => {
     if (filtersData) {
-      const filteredWasmFilters = filtersData.filters.filter((content) => {
+      const filteredWasmFilters = (filtersData.filters ?? []).filter((content) => {
         if (visibilityFilter === null || content.visibility === visibilityFilter) {
           return true;
         }
