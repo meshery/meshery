@@ -379,6 +379,7 @@ func TestGetPerformanceProfileHandler_Success(t *testing.T) {
 type perfProfilesMockProvider struct {
 	*models.DefaultLocalProvider
 	getProfilesFn func(tokenVal, page, pageSize, search, order string) ([]byte, error)
+	getProfileFn  func(req *http.Request, id string) ([]byte, error)
 	saveProfileFn func(tokenVal string, profile *models.PerformanceProfile) ([]byte, error)
 }
 
@@ -387,6 +388,13 @@ func (p *perfProfilesMockProvider) GetPerformanceProfiles(tokenVal, page, pageSi
 		return p.getProfilesFn(tokenVal, page, pageSize, search, order)
 	}
 	return p.DefaultLocalProvider.GetPerformanceProfiles(tokenVal, page, pageSize, search, order)
+}
+
+func (p *perfProfilesMockProvider) GetPerformanceProfile(req *http.Request, id string) ([]byte, error) {
+	if p.getProfileFn != nil {
+		return p.getProfileFn(req, id)
+	}
+	return p.DefaultLocalProvider.GetPerformanceProfile(req, id)
 }
 
 func (p *perfProfilesMockProvider) SavePerformanceProfile(tokenVal string, profile *models.PerformanceProfile) ([]byte, error) {
@@ -651,4 +659,123 @@ func TestSavePerformanceProfileHandler_BodyExceedsLimit_ReturnsRequestEntityTooL
 	if called {
 		t.Error("provider.SavePerformanceProfile must NOT be called when body exceeds maxBodyLimit")
 	}
+}
+
+func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
+	profileID := "abcdefab-abcd-abcd-abcd-abcdefabcdef"
+	certSecret := "-----BEGIN CERTIFICATE-----\nSECRET-CERT-DATA\n-----END CERTIFICATE-----"
+	singlePayload := []byte(fmt.Sprintf(
+		`{"id":%q,"name":"tls-profile","metadata":{"additional_options":["-k"],"ca_certificate":{"name":"ca.crt","file":%q}}}`,
+		profileID, certSecret,
+	))
+	pagePayload := []byte(fmt.Sprintf(
+		`{"page":0,"page_size":10,"total_count":1,"profiles":[%s]}`,
+		singlePayload,
+	))
+
+	newProvider := func(t *testing.T) *perfProfilesMockProvider {
+		t.Helper()
+		base := &models.DefaultLocalProvider{}
+		base.Initialize()
+		return &perfProfilesMockProvider{
+			DefaultLocalProvider: base,
+			getProfilesFn: func(tokenVal, page, pageSize, search, order string) ([]byte, error) {
+				return pagePayload, nil
+			},
+			getProfileFn: func(req *http.Request, id string) ([]byte, error) {
+				return singlePayload, nil
+			},
+		}
+	}
+
+	for _, query := range []string{"", "?cert=false"} {
+		t.Run("list hides cert file without cert=true "+query, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles"+query, nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "valid-token"))
+			rec := httptest.NewRecorder()
+
+			h.GetPerformanceProfilesHandler(rec, req, nil, nil, newProvider(t))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "SECRET-CERT-DATA") {
+				t.Fatalf("expected certificate file data to be redacted, got: %s", rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), `"ca.crt"`) {
+				t.Fatalf("expected certificate name to be preserved, got: %s", rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("list forwards cert file with cert=true", func(t *testing.T) {
+		h := newTestHandler(t, map[string]models.Provider{}, "")
+		req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles?cert=true", nil)
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "valid-token"))
+		rec := httptest.NewRecorder()
+
+		h.GetPerformanceProfilesHandler(rec, req, nil, nil, newProvider(t))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected certificate file data when cert=true, got: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("single profile gates cert file behind cert=true", func(t *testing.T) {
+		h := newTestHandler(t, map[string]models.Provider{}, "")
+		provider := newProvider(t)
+
+		reqDefault := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+profileID, nil)
+		reqDefault = mux.SetURLVars(reqDefault, map[string]string{"performanceProfileId": profileID})
+		recDefault := httptest.NewRecorder()
+		h.GetPerformanceProfileHandler(recDefault, reqDefault, nil, nil, provider)
+		if recDefault.Code != http.StatusOK {
+			t.Fatalf("default status = %d, want 200", recDefault.Code)
+		}
+		if strings.Contains(recDefault.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected certificate file data omitted by default, got: %s", recDefault.Body.String())
+		}
+		if !strings.Contains(recDefault.Body.String(), `"ca.crt"`) {
+			t.Fatalf("expected certificate name preserved, got: %s", recDefault.Body.String())
+		}
+
+		reqCert := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+profileID+"?cert=true", nil)
+		reqCert = mux.SetURLVars(reqCert, map[string]string{"performanceProfileId": profileID})
+		recCert := httptest.NewRecorder()
+		h.GetPerformanceProfileHandler(recCert, reqCert, nil, nil, provider)
+		if recCert.Code != http.StatusOK {
+			t.Fatalf("cert=true status = %d, want 200", recCert.Code)
+		}
+		if !strings.Contains(recCert.Body.String(), "SECRET-CERT-DATA") {
+			t.Fatalf("expected certificate file data when cert=true, got: %s", recCert.Body.String())
+		}
+	})
+
+	t.Run("save forwards full cert to provider while redacting log", func(t *testing.T) {
+		h := newTestHandler(t, map[string]models.Provider{}, "")
+		base := &models.DefaultLocalProvider{}
+		base.Initialize()
+		var savedFile string
+		provider := &perfProfilesMockProvider{
+			DefaultLocalProvider: base,
+			saveProfileFn: func(_ string, profile *models.PerformanceProfile) ([]byte, error) {
+				if caCert, ok := profile.Metadata["ca_certificate"].(map[string]interface{}); ok {
+					savedFile, _ = caCert["file"].(string)
+				}
+				return []byte(`{"id":"ok"}`), nil
+			},
+		}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/user/performance/profiles", bytes.NewReader(singlePayload))
+		rec := httptest.NewRecorder()
+		h.SavePerformanceProfileHandler(rec, req, nil, nil, provider)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("save status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if savedFile != certSecret {
+			t.Fatalf("expected provider to receive unredacted cert file, got %q", savedFile)
+		}
+	})
 }
