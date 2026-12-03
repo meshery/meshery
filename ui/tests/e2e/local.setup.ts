@@ -6,7 +6,7 @@ import { ENV } from './env';
 const PROVIDERS = {
   LOCAL: 'Local',
   MESHERY: 'Meshery',
-};
+} as const;
 
 // Authenticate as the built-in Local provider and persist the auth state.
 setup('authenticate as Local provider', async ({ page, provider }) => {

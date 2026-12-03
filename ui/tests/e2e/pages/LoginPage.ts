@@ -1,4 +1,6 @@
-export const waitForAuthRedirection = async (page) => {
+import type { Locator, Page } from '@playwright/test';
+
+export const waitForAuthRedirection = async (page: Page): Promise<void> => {
   await page.waitForURL((url) => {
     const pathname = new URL(url).pathname;
     return ['/', '/dashboard'].includes(pathname);
@@ -6,18 +8,23 @@ export const waitForAuthRedirection = async (page) => {
 };
 
 export class LoginPage {
-  constructor(page) {
+  readonly page: Page;
+  readonly emailInput: Locator;
+  readonly passwordInput: Locator;
+  readonly loginButton: Locator;
+
+  constructor(page: Page) {
     this.page = page;
     this.emailInput = this.page.locator('input[name="identifier"]');
     this.passwordInput = this.page.locator('input[name="password"]');
     this.loginButton = this.page.locator('button[name="method"][value="password"]');
   }
 
-  async navigateToLogin() {
+  async navigateToLogin(): Promise<void> {
     await this.page.goto('/login');
   }
 
-  async loginWithToken(token, baseURL, provider = 'Meshery') {
+  async loginWithToken(token: string, baseURL: string, provider = 'Meshery'): Promise<void> {
     if (!token) {
       throw new Error('Token is required for token-based authentication');
     }
@@ -44,7 +51,7 @@ export class LoginPage {
     await this.page.goto(baseURL);
   }
 
-  async loginWithEmail(email, password) {
+  async loginWithEmail(email: string, password: string): Promise<void> {
     if (!email) {
       throw new Error('Email is required for login');
     }
@@ -53,15 +60,15 @@ export class LoginPage {
     }
 
     await this.emailInput.evaluate((el, value) => {
-      el.value = value;
+      (el as HTMLInputElement).value = value;
     }, email);
     await this.passwordInput.evaluate((el, value) => {
-      el.value = value;
+      (el as HTMLInputElement).value = value;
     }, password);
     await this.loginButton.click();
   }
 
-  async waitForRedirection() {
+  async waitForRedirection(): Promise<void> {
     await waitForAuthRedirection(this.page);
   }
 }
