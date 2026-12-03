@@ -9,9 +9,10 @@ metadata:
     - Cloud Native
   prerequisites:
     - "Set a secure password for the 'POSTGRES_PASSWORD' key in 'postgres-secret' at deployment time or pre-provision it via secret management (e.g., SealedSecrets, External Secrets Operator) before applying to prevent credential overwrite."
+    - "Replace the placeholder backend image 'tiangolo/uvicorn-gunicorn-fastapi:python3.10-slim' (or mount application code into '/app') with a FastAPI application image that reads 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', and 'DB_PASSWORD' to connect to PostgreSQL."
   notes:
     - "Frontend Reverse Proxy: Uses Nginx alpine's built-in envsubst template mechanism (/etc/nginx/templates/default.conf.template) to route /api/ traffic dynamically to the FastAPI backend service (${BACKEND_API_URL})."
-    - "Backend Configuration: The tiangolo/uvicorn-gunicorn-fastapi image runs the ASGI application server; the DB_* environment variables establish the connection contract consumed by FastAPI application code."
+    - "Backend Configuration (Placeholder Image): 'tiangolo/uvicorn-gunicorn-fastapi:python3.10-slim' is an illustrative base ASGI image whose built-in sample app does not connect to PostgreSQL. 'PORT: \"8000\"' aligns the container listener with 'backend-service' (port 8000), and the 'DB_*' environment variables define the connection contract for your FastAPI application code."
     - "Database Persistence & Workload Strategy: PostgreSQL uses 'strategy.type: Recreate' and 'PGDATA: /var/lib/postgresql/data/pgdata' to ensure safe single-replica mounting and prevent multi-attach conflicts on ReadWriteOnce (RWO) storage during redeployment."
 components:
   - id: 11111111-1111-4111-8111-000000000001
@@ -235,6 +236,8 @@ components:
                   - containerPort: 8000
                     name: http
                 env:
+                  - name: PORT
+                    value: "8000"
                   - name: DB_HOST
                     valueFrom:
                       configMapKeyRef:
