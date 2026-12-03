@@ -308,7 +308,7 @@ test('continues auditing other files when one source file cannot be read', (t) =
 const fs = require('node:fs');
 const original = fs.readFileSync;
 fs.readFileSync = function (file, ...args) {
-  if (String(file).endsWith('/unreadable.js')) {
+  if (/[\\\\/]unreadable\\.js$/.test(String(file))) {
     throw new Error('injected read failure');
   }
   return original.call(this, file, ...args);
@@ -322,4 +322,29 @@ fs.readFileSync = function (file, ...args) {
   assert.match(execution.stderr, /unable to read.*unreadable.js/);
   assert.deepEqual(result.files, [{ file: 'components/readable.js', lines: 605 }]);
   assert.equal(result.over_warn, 1);
+});
+
+test('reports forward-slash paths when the platform separator is a backslash', (t) => {
+  const fixture = createFixture(t);
+  const lines = Array.from({ length: 605 }, (_, i) => `const value${i} = ${i};`);
+
+  writeFile(fixture, 'ui/components/nested/windows.js', `${lines.join('\n')}\n`);
+  writeFile(
+    fixture,
+    'simulate-windows-paths.cjs',
+    `
+// Make path.relative() and path.sep behave as they do on Windows.
+const path = require('node:path');
+const originalRelative = path.relative;
+path.sep = '\\\\';
+path.relative = function (...args) {
+  return originalRelative.apply(this, args).split('/').join('\\\\');
+};
+`,
+  );
+
+  const execution = runAudit(fixture, path.join(fixture, 'simulate-windows-paths.cjs'));
+  const result = JSON.parse(execution.stdout);
+
+  assert.deepEqual(result.files, [{ file: 'components/nested/windows.js', lines: 605 }]);
 });
