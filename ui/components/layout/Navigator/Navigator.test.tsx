@@ -10,11 +10,13 @@ const stateContainer: {
   catalogVisibility: boolean;
   meshAdapters: any[];
   capabilities: { feature: string; endpoint: string }[];
+  designShow?: boolean;
 } = {
   isDrawerCollapsed: false,
   catalogVisibility: true,
   meshAdapters: [],
   capabilities: [],
+  designShow: undefined,
 };
 
 vi.mock('react-redux', () => ({
@@ -273,6 +275,7 @@ vi.mock('./navigatorComponents', () => ({
           icon: <span data-testid="design-icon">d</span>,
           href: '/configuration/designs',
           link: true,
+          ...(stateContainer.designShow !== undefined ? { show: stateContainer.designShow } : {}),
         },
         {
           id: 'CATALOG',
@@ -296,6 +299,7 @@ describe('Navigator', () => {
     stateContainer.catalogVisibility = true;
     stateContainer.meshAdapters = [];
     stateContainer.capabilities = [];
+    stateContainer.designShow = undefined;
   });
 
   it('renders the sidebar drawer wrapper and logo', () => {
@@ -394,5 +398,19 @@ describe('Navigator', () => {
     fireEvent.click(configRow);
 
     expect(screen.getByTestId('design')).toBeInTheDocument();
+  });
+
+  it('keeps Designs hidden when show is false even with capability present', async () => {
+    stateContainer.designShow = false;
+    stateContainer.capabilities = [
+      { feature: 'persist-meshery-patterns', endpoint: '/api/pattern' },
+    ];
+    render(<Navigator />);
+    const configRow = await screen.findByTestId('CONFIGURATION');
+
+    fireEvent.click(configRow);
+
+    expect(screen.getByTestId('CATALOG')).toBeInTheDocument();
+    expect(screen.queryByTestId('design')).not.toBeInTheDocument();
   });
 });
