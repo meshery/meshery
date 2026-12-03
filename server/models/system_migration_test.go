@@ -151,7 +151,7 @@ func TestAutoMigrateSystemTablesIndexesOpenConnectionRecovery(t *testing.T) {
 		t.Fatalf("explain the open connection recovery query: %v", err)
 	}
 	for _, step := range plan {
-		if strings.Contains(step.Detail, "USING INDEX idx_events_open_correlation_key (correlation_key=?)") {
+		if strings.HasPrefix(step.Detail, "SEARCH events USING INDEX idx_events_open_correlation_key (correlation_key=?") {
 			return
 		}
 	}
