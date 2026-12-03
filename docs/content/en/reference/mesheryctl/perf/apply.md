@@ -14,7 +14,7 @@ Run a Performance test
 
 ## Synopsis
 
-Run Performance test using existing profiles or using flags.
+Run a performance test using an existing profile or create one using flags. Use `--profile-id` to select an existing profile by UUID. This flag cannot be combined with a profile name, and it never creates a profile when the ID is not found. When multiple profiles share a name, an interactive terminal is required to select one; use `--profile-id` for non-interactive runs.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>

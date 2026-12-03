@@ -55,11 +55,7 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` accepts a profile name or `--profile-id` with the UUID of an existing profile. Use the ID when names are duplicated or the command runs without an interactive terminal:
-
-```bash
-mesheryctl perf apply --profile-id 906f8876-33b5-4a97-906e-7a409d3b8ae9
-```
+For command syntax, profile ID selection, and non-interactive behavior, see the [`mesheryctl perf apply` reference]({{< ref "reference/mesheryctl/perf/apply.md" >}}).
 
 With a profile name, Meshery runs the matching profile. If no profile matches, it creates one from your flags, and `--url` is required:
 
