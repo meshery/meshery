@@ -85,16 +85,18 @@ var systemLogsFlags cmdSystemLogsFlags
 var logsCmd = &cobra.Command{
 	Use:   "logs",
 	Short: "Print logs",
-	Long: `Print history of Meshery's logs and begin tailing them.
+	Long: `Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
 It also shows the logs of a specific component.`,
 	Args: cobra.ArbitraryArgs,
 	Example: `
-// Show logs (without tailing)
+// Print existing Meshery logs
 mesheryctl system logs
 
-// Starts tailing Meshery server debug logs (works with components also)
+// Continue streaming new log entries (works with components also)
 mesheryctl system logs --follow
+
+// Print existing logs for the named component
 mesheryctl system logs meshery-istio
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
