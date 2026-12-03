@@ -1,46 +1,39 @@
+import { test as base, expect, type Page } from '@playwright/test';
 import { DYNAMIC_TIMEOUTS } from '../delays';
 import { ENV } from '../env';
 
-const base = require('@playwright/test');
-
 /* eslint-disable react-hooks/rules-of-hooks */
 
-// import types
-/** @typedef {import("@playwright/test")} PlaywrightTest
- * @typedef {import("@playwright/test").Page} PlaywrightPage
- * @typedef {import("@playwright/test").ElementHandle} PlaywrightElementHandle
- * @typedef {import("@playwright/test").JSHandle} JSHandle
- */
-
-/**
- * @typedef {import("@playwright/test").JSHandle<CytoscapeCore>} CytoscapeHandle
- */
-
-// Extend base test by providing "todoPage" and "settingsPage".
-// This new "test" can be used in multiple test files, and each of them will get the fixtures.
+function getMeshmapDesignUrl(id?: string): string {
+  return `${ENV.MESHERY_SERVER_URL}/extension/meshmap${id ? `?design=${id}` : ''}`;
+}
 
 // Follows Page Object pattern
 export class DesignsPage {
-  /**
-   * @param {import("@playwright/test").Page} page
-   */
-  constructor(page) {
+  readonly page: Page;
+
+  constructor(page: Page) {
     this.page = page;
   }
 
-  async loadDefault() {
-    await this.page.goto(ENV.MESHMAP_DESIGN_URL());
+  async loadDefault(): Promise<void> {
+    await this.page.goto(getMeshmapDesignUrl());
     await expect(this.page.getByTestId('DesignerContainer')).toBeVisible();
   }
 
-  async loadDesign(id) {
-    await this.page.goto(ENV.MESHMAP_DESIGN_URL(id));
+  async loadDesign(id: string): Promise<void> {
+    await this.page.goto(getMeshmapDesignUrl(id));
     await expect(this.page.getByTestId('DesignerContainer')).toBeVisible();
   }
 
   // NOTE: Refactor the import form to use accessible labels
   // and proper roles selectors to make it easier to test
-  async importDesignFromURI(type, uri, name, expectedNumberOfComponents = 1) {
+  async importDesignFromURI(
+    type: string,
+    uri: string,
+    name: string,
+    expectedNumberOfComponents = 1,
+  ): Promise<void> {
     const timeout = DYNAMIC_TIMEOUTS.DESING_IMPORT(expectedNumberOfComponents);
     const page = this.page;
     await page.getByRole('tab', { name: 'Designs' }).click();
@@ -59,7 +52,7 @@ export class DesignsPage {
     });
   }
 
-  async loadDesignFromSidePanel(name) {
+  async loadDesignFromSidePanel(name: string): Promise<void> {
     const page = this.page;
     await page.getByRole('tab', { name: 'Designs' }).click();
     const designsTable = page.getByRole('table', { name: 'sidepabel-tab-content' });
@@ -69,15 +62,14 @@ export class DesignsPage {
 }
 
 export class ConnectionsPage {
-  /**
-   * @param {PlaywrightPage} page
-   */
-  constructor(page) {
+  readonly page: Page;
+
+  constructor(page: Page) {
     this.page = page;
   }
 }
 
-export const test = base.test.extend({
+export const test = base.extend<{ designsPage: DesignsPage }>({
   designsPage: async ({ page }, use) => {
     const designerPage = new DesignsPage(page);
     await designerPage.loadDefault();
@@ -85,4 +77,4 @@ export const test = base.test.extend({
   },
 });
 
-export const expect = base.expect;
+export { expect };

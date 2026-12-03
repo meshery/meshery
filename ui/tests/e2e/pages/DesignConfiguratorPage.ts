@@ -1,5 +1,19 @@
+import type { Locator, Page } from '@playwright/test';
+
 export class DesignConfiguratorPage {
-  constructor(page) {
+  readonly page: Page;
+  readonly appBar: Locator;
+  readonly codeEditor: Locator;
+  readonly categorySelector: Locator;
+  readonly databaseCategory: Locator;
+  readonly analyticsCategory: Locator;
+  readonly modelSelector: Locator;
+  readonly modelAzure: Locator;
+  readonly modelContainer: Locator;
+  readonly saveButton: Locator;
+  readonly updateButton: Locator;
+
+  constructor(page: Page) {
     this.page = page;
 
     this.appBar = page.getByTestId('design-configurator-app-bar');
@@ -14,16 +28,16 @@ export class DesignConfiguratorPage {
     this.updateButton = page.getByTestId('design-configurator-update-design-btn');
   }
 
-  async navigateTo(designId) {
+  async navigateTo(designId?: string): Promise<void> {
     const query = designId ? `?design_id=${designId}` : '';
     await this.page.goto(`/configuration/designs/configurator${query}`);
   }
 
-  async saveDesign() {
+  async saveDesign(): Promise<void> {
     await this.saveButton.click();
   }
 
-  async updateDesign() {
+  async updateDesign(): Promise<void> {
     await this.updateButton.click();
   }
 }

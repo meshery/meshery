@@ -3,15 +3,15 @@ import dotenv from 'dotenv';
 
 // ui/.env has to be loaded before the captures below, and this module is
 // imported directly by the setup projects and the specs as well as by
-// playwright.config.js, so it owns the load. The path is resolved against this
+// playwright.config.ts, so it owns the load. The path is resolved against this
 // file rather than the working directory, a missing .env is normal, and real
 // environment variables win - dotenv does not override them by default.
 //
 // `__dirname`, not `import.meta.url`: ui/package.json declares no "type", so
-// Playwright transpiles this file to CommonJS and requires it from the CJS
-// playwright.config.js, and the CJS wrapper supplies `__dirname`. `import.meta`
-// is a SyntaxError under that loader and takes the whole suite down at config
-// load, not just this module.
+// Playwright transpiles this file and playwright.config.ts to CommonJS, and
+// the CJS wrapper supplies `__dirname`. `import.meta` is a SyntaxError under
+// that loader and takes the whole suite down at config load, not just this
+// module.
 if (!process.env.CI) {
   dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 }
