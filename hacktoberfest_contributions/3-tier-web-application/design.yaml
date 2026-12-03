@@ -8,7 +8,8 @@ metadata:
     - App Delivery
     - Cloud Native
   prerequisites:
-    - "Set a secure password for the 'POSTGRES_PASSWORD' key in 'postgres-secret' at deployment time or pre-provision it via secret management (e.g., SealedSecrets, External Secrets Operator) before applying to prevent credential overwrite."
+    - "Database Credentials (Option 1 — Deployment-time injection): Set a secure non-empty value for 'POSTGRES_PASSWORD' in 'postgres-secret' at deployment time before applying (PostgreSQL 16 rejects an empty password on fresh storage)."
+    - "Database Credentials (Option 2 — Externally managed Secret): If pre-provisioning 'postgres-secret' externally (e.g., SealedSecrets, External Secrets Operator), remove/exclude the 'postgres-secret' component from this design before applying so 'stringData' does not overwrite it, and ensure the external Secret defines all three keys ('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD')."
     - "Replace the placeholder backend image 'tiangolo/uvicorn-gunicorn-fastapi:python3.10-slim' (or mount application code into '/app') with a FastAPI application image that reads 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', and 'DB_PASSWORD' to connect to PostgreSQL."
   notes:
     - "Frontend Reverse Proxy: Uses Nginx alpine's built-in envsubst template mechanism (/etc/nginx/templates/default.conf.template) to route /api/ traffic dynamically to the FastAPI backend service (${BACKEND_API_URL})."
