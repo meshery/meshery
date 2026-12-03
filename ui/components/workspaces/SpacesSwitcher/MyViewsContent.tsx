@@ -62,6 +62,7 @@ const MyViewsContent = () => {
     data: viewsData,
     isLoading,
     isFetching,
+    isError,
     refetch: refetchViews,
   } = useFetchViewsQuery(
     {
@@ -141,6 +142,7 @@ const MyViewsContent = () => {
         page={filters.page}
         hasMore={hasMore}
         isFetching={isFetching}
+        isError={isError}
         isLoading={isLoading}
         setPage={setPage}
         views={views}

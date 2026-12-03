@@ -103,6 +103,7 @@ const RecentContent = () => {
     data: designsData,
     isLoading,
     isFetching,
+    isError,
     refetch: refetchDesigns,
   } = useGetUserDesignsQuery(
     {
@@ -124,6 +125,7 @@ const RecentContent = () => {
     data: viewsData,
     isLoading: isViewLoading,
     isFetching: isViewFetching,
+    isError: isViewError,
     refetch: refetchViews,
   } = useFetchViewsQuery(
     {
@@ -237,6 +239,7 @@ const RecentContent = () => {
               setPage={setDesignsPage}
               isLoading={isLoading}
               isFetching={isFetching}
+              isError={isError}
               designs={designsData?.patterns}
               hasMore={designsData?.totalCount > (filters.designsPage + 1) * designsData?.pageSize}
               totalCount={designsData?.totalCount}
@@ -250,6 +253,7 @@ const RecentContent = () => {
               setPage={setViewsPage}
               isLoading={isViewLoading}
               isFetching={isViewFetching}
+              isError={isViewError}
               views={viewsData?.views}
               hasMore={viewsData?.totalCount > viewsData?.pageSize * (viewsData?.page + 1)}
               totalCount={viewsData?.totalCount}
