@@ -141,8 +141,12 @@ const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
 // allowlists and the reported paths are written with forward slashes. Without
 // this, an allowlisted file on Windows never matches its entry, is reported as
 // an offender, and makes --fail-on-new exit 1.
+function toForwardSlashes(value) {
+  return value.replace(/\\/g, '/');
+}
+
 function relativeTo(root, file) {
-  return path.relative(root, file).split(path.sep).join('/');
+  return toForwardSlashes(path.relative(root, file));
 }
 
 // Match imports from @mui/*, @material-ui/*, or @rjsf/mui using
@@ -221,7 +225,7 @@ function walk(dir, out, scanErrors) {
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch (err) {
-    const message = `audit-mui: ${dir}: ${err.message}`;
+    const message = toForwardSlashes(`audit-mui: ${dir}: ${err.message}`);
     process.stderr.write(`${message}\n`);
     scanErrors.push(message);
     return;
@@ -245,7 +249,9 @@ function scanFile(file, scanErrors) {
   try {
     src = fs.readFileSync(file, 'utf8');
   } catch (error) {
-    const message = `audit-mui: unable to read scan file ${file}: ${error.message}`;
+    const message = toForwardSlashes(
+      `audit-mui: unable to read scan file ${file}: ${error.message}`,
+    );
     process.stderr.write(`${message}\n`);
     scanErrors.push(message);
     return null;
@@ -261,7 +267,7 @@ function runScan(scan) {
     const full = path.join(scan.root, dir);
 
     if (!fs.existsSync(full)) {
-      const message = `audit-mui: missing scan dir ${full}`;
+      const message = toForwardSlashes(`audit-mui: missing scan dir ${full}`);
       process.stderr.write(`${message}\n`);
       scanErrors.push(message);
       continue;
@@ -274,7 +280,7 @@ function runScan(scan) {
     const full = path.join(scan.root, file);
 
     if (!fs.existsSync(full)) {
-      const message = `audit-mui: missing scan file ${full}`;
+      const message = toForwardSlashes(`audit-mui: missing scan file ${full}`);
       process.stderr.write(`${message}\n`);
       scanErrors.push(message);
       continue;
@@ -347,7 +353,9 @@ function runScan(scan) {
       if (error.code === 'ENOENT') {
         allowlistStatus.missing.push(rel);
       } else {
-        const message = `audit-mui: unable to check allowlist file ${full}: ${error.message}`;
+        const message = toForwardSlashes(
+          `audit-mui: unable to check allowlist file ${full}: ${error.message}`,
+        );
         process.stderr.write(`${message}\n`);
         scanErrors.push(message);
       }

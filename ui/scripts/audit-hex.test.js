@@ -235,6 +235,49 @@ test('file read failures are reported while accessible files are scanned', (t) =
   assert.match(json.scanErrors[0], /blocked-file\.tsx/);
 });
 
+test('normalizes Windows paths in filesystem error reports', (t) => {
+  const fixture = createFixture(t);
+  const preload = path.join(fixture, 'windows-fs-errors.cjs');
+  const directoryError = new Error(
+    'Permission denied at C:\\work\\ui\\components\\blocked-directory',
+  );
+  const fileError = new Error('Permission denied at C:\\work\\ui\\components\\blocked-file.tsx');
+
+  writeFile(fixture, 'ui/components/blocked-directory/hidden.tsx', "const color = '#000';\n");
+  writeFile(fixture, 'ui/components/blocked-file.tsx', "const color = '#123';\n");
+  fs.writeFileSync(
+    preload,
+    `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const originalReaddirSync = fs.readdirSync;
+      const originalReadFileSync = fs.readFileSync;
+      fs.readdirSync = (target, ...args) => {
+        if (path.basename(String(target)) === 'blocked-directory') {
+          throw new Error(${JSON.stringify(directoryError.message)});
+        }
+        return originalReaddirSync.call(fs, target, ...args);
+      };
+      fs.readFileSync = (target, ...args) => {
+        if (path.basename(String(target)) === 'blocked-file.tsx') {
+          throw new Error(${JSON.stringify(fileError.message)});
+        }
+        return originalReadFileSync.call(fs, target, ...args);
+      };
+    `,
+  );
+  const options = { nodeArgs: ['--require', preload] };
+
+  const { json } = runAudit(fixture, ['--json'], options);
+  assert.equal(json.scanErrors.length, 2);
+  assert.match(json.scanErrors.join('\n'), /C:\/work\/ui\/components\/blocked-/);
+  assert.doesNotMatch(json.scanErrors.join('\n'), /\\/);
+
+  const result = runAudit(fixture, [], options);
+  assert.match(result.stderr, /C:\/work\/ui\/components\/blocked-/);
+  assert.doesNotMatch(result.stderr, /\\/);
+});
+
 test('text output warns about incomplete scans on stderr', (t) => {
   const fixture = createFixture(t);
   const preload = addFilesystemFailureMock(fixture);

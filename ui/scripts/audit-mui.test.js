@@ -57,10 +57,14 @@ function createFixture(t) {
 
 function runAudit(fixture, args = [], options = {}) {
   const script = path.join(fixture, 'ui', 'scripts', 'audit-mui.js');
-  const result = spawnSync(process.execPath, [...(options.nodeArgs || []), script, '--json', ...args], {
-    encoding: 'utf8',
-    env: { ...childEnv, ...(options.env ?? {}) },
-  });
+  const result = spawnSync(
+    process.execPath,
+    [...(options.nodeArgs || []), script, '--json', ...args],
+    {
+      encoding: 'utf8',
+      env: { ...childEnv, ...(options.env ?? {}) },
+    },
+  );
 
   let json;
   try {
@@ -127,6 +131,7 @@ test('a recursive directory read failure is recorded while sibling directories a
   writeFile(fixture, 'ui/components/accessible.js', "require('@mui/material');\n");
 
   const preload = path.join(fixture, 'readdir-failure.cjs');
+  const windowsError = 'injected recursive read failure at C:\\work\\ui\\components\\broken';
   writeFile(
     fixture,
     'readdir-failure.cjs',
@@ -135,18 +140,23 @@ test('a recursive directory read failure is recorded while sibling directories a
       const original = fs.readdirSync;
       const blocked = ${JSON.stringify(inaccessible)};
       fs.readdirSync = (directory, options) => {
-        if (directory === blocked) throw new Error('injected recursive read failure');
+        if (directory === blocked) throw new Error(${JSON.stringify(windowsError)});
         return original(directory, options);
       };
     `,
   );
 
   const result = runAudit(fixture, [], {
-    env: { NODE_OPTIONS: `--require=${preload}` },
+    nodeArgs: ['--require', preload],
   });
 
   assert.equal(result.json.scanComplete, false);
-  assert.match(scanErrorText(result), /injected recursive read failure/);
+  assert.match(
+    scanErrorText(result),
+    /injected recursive read failure at C:\/work\/ui\/components\/broken/,
+  );
+  assert.doesNotMatch(scanErrorText(result), /\\/);
+  assert.doesNotMatch(result.stderr, /\\/);
   const offenders = result.json.scans.flatMap((scan) => scan.offenders);
   assert.ok(offenders.some((offender) => offender.file === 'components/accessible.js'));
   assert.ok(!offenders.some((offender) => offender.file === 'components/broken/hidden.js'));
@@ -179,7 +189,7 @@ test('a file read failure is recorded while remaining files are scanned', (t) =>
   );
 
   const result = runAudit(fixture, ['--fail-on-new'], {
-    env: { NODE_OPTIONS: '--require=' + preload },
+    nodeArgs: ['--require', preload],
   });
 
   assert.equal(result.status, 1);
@@ -447,7 +457,7 @@ test('a failed read does not classify an allowlisted file as unused or missing',
   );
 
   const result = runAudit(fixture, [], {
-    env: { NODE_OPTIONS: '--require=' + preload },
+    nodeArgs: ['--require', preload],
   });
 
   const uiScan = result.json.scans.find((scan) => scan.name === 'ui');
@@ -515,7 +525,7 @@ test('scannedFiles counts only files that were successfully read', (t) => {
   );
 
   const result = runAudit(fixture, [], {
-    env: { NODE_OPTIONS: '--require=' + preload },
+    nodeArgs: ['--require', preload],
   });
 
   const uiScan = result.json.scans.find((scan) => scan.name === 'ui');
