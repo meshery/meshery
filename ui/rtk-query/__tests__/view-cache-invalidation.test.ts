@@ -257,11 +257,11 @@ describe('view mutations keep the cached views fresh', () => {
   it('merges pages within the same filter query', async () => {
     const { store } = setup();
     const page0 = store.dispatch(
-      viewsApi.endpoints.fetchViews.initiate({ page: 0, pagesize: PAGE_SIZE, userId: 'user-1' }),
+      viewsApi.endpoints.fetchViews.initiate({ page: 0, pagesize: PAGE_SIZE }),
     );
     await page0;
     const page1 = store.dispatch(
-      viewsApi.endpoints.fetchViews.initiate({ page: 1, pagesize: PAGE_SIZE, userId: 'user-1' }),
+      viewsApi.endpoints.fetchViews.initiate({ page: 1, pagesize: PAGE_SIZE }),
     );
     await page1;
 
@@ -273,7 +273,6 @@ describe('view mutations keep the cached views fresh', () => {
     const data = viewsApi.endpoints.fetchViews.select({
       page: 0,
       pagesize: PAGE_SIZE,
-      userId: 'user-1',
     })(store.getState()).data as { views: { id: string }[] };
     expect(data.views.map((v) => v.id)).toEqual(['v-1', 'v-2', 'v-3', 'v-4']);
 
