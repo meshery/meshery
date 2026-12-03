@@ -5,8 +5,7 @@
 // they use nullable, boolean exclusiveMinimum and x-kubernetes-* extensions,
 // and no JSON Schema Draft-07-only keywords. They are validated with
 // kin-openapi. The survey and the parity run behind this choice are on
-// https://github.com/meshery/meshery/issues/24633, and the tools that produced
-// them are in server/tools.
+// https://github.com/meshery/meshery/issues/24633.
 package jsonschema
 
 import (
