@@ -1,7 +1,13 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export class DeployModal {
-  constructor(page) {
+  readonly page: Page;
+  readonly modalContent: Locator;
+  readonly nextButton: Locator;
+  readonly checkboxBypassDryRun: Locator;
+  readonly loader: Locator;
+
+  constructor(page: Page) {
     this.page = page;
     this.modalContent = page.getByTestId('stepper-content');
     this.nextButton = page.getByTestId('deploy-stepper-next-btn');
@@ -9,37 +15,37 @@ export class DeployModal {
     this.loader = page.getByTestId('loading');
   }
 
-  getStepLabel(index) {
+  getStepLabel(index: number): Locator {
     return this.page.getByTestId(`step-label-${index}`);
   }
 
-  getEnvironmentSelect(envKey) {
+  getEnvironmentSelect(envKey: string): Locator {
     return this.page.getByTestId(`env-${envKey}`);
   }
 
-  async expectStepToBeVisible(index) {
+  async expectStepToBeVisible(index: number): Promise<void> {
     const step = this.getStepLabel(index);
     await expect(step).toBeVisible();
   }
 
-  async goToNextStep() {
+  async goToNextStep(): Promise<void> {
     await this.nextButton.click();
   }
 
-  async toggleBypassDryRun() {
+  async toggleBypassDryRun(): Promise<void> {
     await this.checkboxBypassDryRun.click();
   }
 
-  async selectEnvironment(envKey) {
+  async selectEnvironment(envKey: string): Promise<void> {
     const envSelector = this.getEnvironmentSelect(envKey);
     await envSelector.click();
   }
 
-  async waitForLoader() {
+  async waitForLoader(): Promise<void> {
     await this.loader.waitFor({ state: 'detached' });
   }
 
-  async deployWithBypass() {
+  async deployWithBypass(): Promise<void> {
     const errorMessage = this.page.getByTestId('dry-run-summary-errors');
     if (await errorMessage.isVisible()) {
       await this.toggleBypassDryRun();
