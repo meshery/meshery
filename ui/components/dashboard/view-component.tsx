@@ -6,9 +6,10 @@ import _ from 'lodash';
 import {
   BBChart,
   Box,
+  ChevronRightIcon,
   CodeFormatter,
-  CollapsibleSectionFormatter,
   ContainerFormatter,
+  ExpandMoreIcon,
   extractPodVolumnTables,
   Grid2,
   KeyValueInRow,
@@ -256,6 +257,41 @@ const ResourceRows = ({ rows }: { rows: Record<string, unknown>[] }) => {
 // writes when Meshery is served over insecure HTTP or clipboard access is denied.
 const CONTAINER_COPY_BUTTON_SELECTOR = 'div + span > button.MuiIconButton-root';
 
+// Accessible disclosure wrapper replacing Sistent's CollapsibleSectionFormatter,
+// which uses an icon-only button without an accessible name or aria-expanded.
+const ContainerDisclosure = ({ title, children }: { title: string; children: React.ReactNode }) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Box sx={{ my: 0.5 }}>
+      <Box
+        component="button"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 0.5,
+          width: '100%',
+          p: 0.5,
+          border: 0,
+          background: 'transparent',
+          color: 'inherit',
+          cursor: 'pointer',
+          textAlign: 'left',
+        }}
+      >
+        {open ? <ExpandMoreIcon fontSize="small" /> : <ChevronRightIcon fontSize="small" />}
+        <Typography variant="body1" component="span">
+          {title}
+        </Typography>
+      </Box>
+      {open && <Box sx={{ pl: 2, pt: 0.5 }}>{children}</Box>}
+    </Box>
+  );
+};
+
 type ContainerSpec = React.ComponentProps<typeof ContainerFormatter>['containerSpec'] & {
   name: string;
   envFrom?: unknown[];
@@ -312,7 +348,7 @@ const ContainerList = ({ spec = [], status = [] }: { spec?: ContainerSpec[]; sta
           'Previous State': containerStatus?.lastState,
         };
         return (
-          <CollapsibleSectionFormatter key={containerSpec.name} title={containerSpec.name}>
+          <ContainerDisclosure key={containerSpec.name} title={containerSpec.name}>
             <ContainerFormatter
               containerSpec={{
                 ...containerSpec,
@@ -336,7 +372,7 @@ const ContainerList = ({ spec = [], status = [] }: { spec?: ContainerSpec[]; sta
             {Object.entries(_.omitBy(details, _.isEmpty)).map(([label, data]) =>
               detailRow(label, <OperatorDynamicFormatter data={data} />),
             )}
-          </CollapsibleSectionFormatter>
+          </ContainerDisclosure>
         );
       })}
     </Box>
@@ -347,6 +383,15 @@ const renderContainers = (
   title: string,
   { spec = [], status = [] }: { spec?: ContainerSpec[]; status?: any[] } = {},
 ) => <KeyValueInRow Key={title} Value={<ContainerList spec={spec} status={status} />} />;
+
+const renderList = (title: string, value: unknown) => (
+  <KeyValueInRow
+    Key={title}
+    Value={
+      Array.isArray(value) ? <ListFormatter data={value} /> : <JSONViewFormatter data={value} />
+    }
+  />
+);
 
 const propertyFormatter: FormatterMap = {
   status: (status) => <KeyValueInRow Key={'Status'} Value={<StatusFormatter status={status} />} />,
@@ -452,21 +497,13 @@ const propertyFormatter: FormatterMap = {
         <ResourceRows rows={rows} />
       </ColourContainer>
     )),
-  nodeSelector: (value) => (
-    <KeyValueInRow Key={'Node Selector'} Value={<ListFormatter data={value} />} />
-  ),
-  selector: (value) => <KeyValueInRow Key={'Selector'} Value={<ListFormatter data={value} />} />,
-  images: (value) => <KeyValueInRow Key={'Images'} Value={<ListFormatter data={value} />} />,
-  finalizers: (value) => (
-    <KeyValueInRow Key={'Finalizers'} Value={<ListFormatter data={value} />} />
-  ),
-  accessModes: (value) => (
-    <KeyValueInRow Key={'Access Modes'} Value={<ListFormatter data={value} />} />
-  ),
-  loadBalancer: (value) => (
-    <KeyValueInRow Key={'Load Balancer'} Value={<ListFormatter data={value} />} />
-  ),
-  rules: (value) => <KeyValueInRow Key={'Rules'} Value={<ListFormatter data={value} />} />,
+  nodeSelector: (value) => renderList('Node Selector', value),
+  selector: (value) => renderList('Selector', value),
+  images: (value) => renderList('Images', value),
+  finalizers: (value) => renderList('Finalizers', value),
+  accessModes: (value) => renderList('Access Modes', value),
+  loadBalancer: (value) => renderList('Load Balancer', value),
+  rules: (value) => renderList('Rules', value),
   numberStates: (value) => {
     return <KeyValueInRow Key={'Number States'} Value={<NumberStateFormatter data={value} />} />;
   },

@@ -120,15 +120,27 @@ it.each([
   },
 );
 
-// Handles empty table arrays and pending pods with omitted container spec/status safely
-it('handles empty tolerations arrays and pending pods missing container status safely', () => {
+// Handles empty table arrays, non-array list fields, and accessible container disclosure safely
+it('handles empty tolerations, non-array list fields, and accessible container disclosure', async () => {
+  const user = userEvent.setup();
   renderDetails({
     tolerations: [],
+    accessModes: { read: true },
+    finalizers: ['kubernetes.io/pvc-protection'],
     containers: { spec: [{ name: 'pending-web' }] },
   });
   expect(screen.queryByRole('grid')).not.toBeInTheDocument();
-  clickText('pending-web');
+  expect(JSON.parse(screen.getByTestId('json-view').textContent!)).toEqual({ read: true });
+  expectVisible('kubernetes.io/pvc-protection');
+
+  const toggle = screen.getByRole('button', { name: 'pending-web' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  toggle.focus();
+  await user.keyboard('{Enter}');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expectVisible('Unknown');
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
 it('keeps toleration columns and volume names, source names, and projections aligned', () => {

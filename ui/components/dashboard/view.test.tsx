@@ -207,6 +207,21 @@ describe('View', () => {
     },
   );
 
+  // Filters null and malformed condition entries while preserving valid Node readiness entries
+  it('filters null and invalid Node condition entries before readiness lookup', () => {
+    const resource = {
+      kind: 'Node',
+      status: {
+        attribute: JSON.stringify({
+          conditions: [null, { type: 'Ready', status: 'True' }, { type: 123 }],
+        }),
+      },
+    };
+    render(<View setView={setView} resource={resource} k8sConfig={{}} />);
+    const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
+    expect(details).toMatchObject({ status: 'Ready', conditions: ['Ready: True'] });
+  });
+
   it('renders cleanly without crashing when connection data is loading (undefined)', () => {
     useGetConnectionsQuery.mockReturnValue({ data: undefined });
     render(

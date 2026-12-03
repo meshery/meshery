@@ -87,7 +87,19 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
       try {
         const parsed = JSON.parse(resource.status.attribute);
         if (Array.isArray(parsed?.conditions)) {
-          conditions = parsed.conditions;
+          conditions = parsed.conditions.filter(
+            (entry): entry is { type: string; status: string; reason?: string; message?: string } =>
+              typeof entry?.type === 'string' && typeof entry?.status === 'string',
+          );
+          if (conditions.length !== parsed.conditions.length) {
+            safeResource = {
+              ...resource,
+              status: {
+                ...resource.status,
+                attribute: JSON.stringify({ ...parsed, conditions }),
+              },
+            };
+          }
         } else if (parsed && typeof parsed === 'object') {
           safeResource = {
             ...resource,
