@@ -45,7 +45,7 @@ mesheryctl perf apply --profile-id 906f8876-33b5-4a97-906e-7a409d3b8ae9
 
 </div>
 </div>
-</pre> 
+</pre>
 
 Execute a Performance test with creating a new performance profile
 <pre class='codeblock-pre'>
