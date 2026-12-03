@@ -7743,6 +7743,41 @@
       "suggestedRemediation": [
         "Upload the kubeconfig file itself (for example ~/.kube/config), and check it with kubectl config view --kubeconfig <file>."
       ]
+    },
+    {
+      "code": "meshery-server-1502",
+      "moniker": "ErrInvalidPerformanceProfileCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1502",
+      "severity": "alert",
+      "shortDescription": "Invalid performance profile",
+      "probableCause": [
+        "The performance profile object is nil or invalid"
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid, non-nil performance profile is provided"
+      ]
+    },
+    {
+      "code": "meshery-server-1503",
+      "moniker": "ErrDiscoverActionCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1503",
+      "severity": "critical",
+      "shortDescription": "Error discover action",
+      "probableCause": [
+        "Failed to perform discover action for the kubernetes machine"
+      ],
+      "suggestedRemediation": [
+        "Check if provider is passed to machine from golang context correctly",
+        "Check if connection data is available for this kubernetes machine"
+      ]
     }
   ],
   "schemaVersion": 2

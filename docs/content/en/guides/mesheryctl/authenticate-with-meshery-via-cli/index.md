@@ -68,6 +68,23 @@ If `mesheryctl` runs on a machine with no browser, such as a remote server or a 
 
 5. Run `mesheryctl system check` and confirm that it reports no authentication error.
 
+## Create an account from the CLI
+
+`mesheryctl system signup` creates a Layer5 Cloud account without a browser, then signs you in with it. It needs a running Meshery Server, an interactive terminal, and a remote provider with the account sign-up API enabled, and it does not work with the Local provider.
+
+```bash
+mesheryctl system signup -p Meshery
+```
+
+1. Enter your email address and name (or pass `--email`, `--first-name` and `--last-name`), then choose a password. The password is always typed at a masked prompt (one `*` per character) and confirmed; there is no password flag.
+2. `mesheryctl` solves a short proof-of-work challenge, then the provider emails you a six-digit verification code.
+3. Type the code at the prompt. Type `r` to have a new code sent; the previous code stops working.
+4. When the address is verified, `mesheryctl` saves an API token for the current context in the same token file `mesheryctl system login` uses (mode `0600`). The token is never printed.
+
+The token is a Layer5 Cloud API token that Cloud names after the client, `mesheryctl`. The sign-up contract does not set an expiry for it: a Cloud API token expires only if it carries an `expiresAt`, and one without it never expires. Cloud API tokens can be revoked; manage your tokens on the Cloud [tokens page](https://cloud.meshery.io/security/tokens). `mesheryctl system logout` only empties the local token file; it does not revoke the token.
+
+If an account already exists for the email address, the command stops and tells you to run `mesheryctl system login`. If the command stops after the code was sent, finish through the link in the verification email and then run `mesheryctl system login`; starting `signup` again for the same address is refused.
+
 ## Log out
 
 `mesheryctl system logout` empties the token file for the current context. Run
