@@ -67,7 +67,12 @@ const setup = () => {
       return server[match[1]] ? json(server[match[1]]) : json({ error: 'not found' }, 404);
     }
     const page = Number(url.searchParams.get('page'));
-    const all = Object.values(server);
+    let all = Object.values(server);
+    if (url.searchParams.get('userId') === 'user-1') {
+      all = [{ id: 'my-view', name: 'My View' }];
+    } else if (url.searchParams.get('shared') === 'true') {
+      all = [{ id: 'shared-view', name: 'Shared View' }];
+    }
     return json({
       page,
       pageSize: PAGE_SIZE,
@@ -231,6 +236,19 @@ describe('view mutations keep the cached views fresh', () => {
     const queries = store.getState()[api.reducerPath].queries;
     const cacheKeys = Object.keys(queries).filter((k) => k.startsWith('fetchViews'));
     expect(cacheKeys.length).toBe(2);
+
+    const myViewData = viewsApi.endpoints.fetchViews.select({
+      page: 0,
+      pagesize: PAGE_SIZE,
+      userId: 'user-1',
+    })(store.getState()).data as { views: { id: string }[] };
+    const sharedViewData = viewsApi.endpoints.fetchViews.select({
+      page: 0,
+      pagesize: PAGE_SIZE,
+      shared: true,
+    })(store.getState()).data as { views: { id: string }[] };
+    expect(myViewData.views.map((view) => view.id)).toEqual(['my-view']);
+    expect(sharedViewData.views.map((view) => view.id)).toEqual(['shared-view']);
 
     myViews.unsubscribe();
     shared.unsubscribe();
