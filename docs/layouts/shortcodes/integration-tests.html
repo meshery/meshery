@@ -58,8 +58,12 @@
     color: var(--color-secondary-dark) !important;
   }
   body:not(.dark-mode) #test-table tbody tr {
+    background-color: var(--color-primary-light) !important;
     color: var(--color-secondary-dark);
     cursor: pointer;
+  }
+  body:not(.dark-mode) #test-table tbody tr.test-details:nth-of-type(odd) {
+    background-color: var(--color-primary-medium) !important;
   }
   body:not(.dark-mode) #test-table .hidden-details table tr {
     background-color: transparent !important;
