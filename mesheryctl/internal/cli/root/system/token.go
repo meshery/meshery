@@ -61,6 +61,20 @@ func checkTokenName(n int) cobra.PositionalArgs {
 	}
 }
 
+// checkNewTokenName validates the name of a token being created. Beyond
+// checkTokenName it rejects a whitespace-only name, which would otherwise be
+// written to the meshconfig as a token with no readable name. Commands that
+// act on an existing token (such as delete) keep using checkTokenName, so a
+// blank-named token created by an earlier version can still be removed.
+func checkNewTokenName(n int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) != n || strings.TrimSpace(args[0]) == "" {
+			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or blank name", n, len(args))
+		}
+		return nil
+	}
+}
+
 var createTokenCmd = &cobra.Command{
 	Use:   "create <token-name>",
 	Short: "Create a token in your meshconfig",
@@ -71,7 +85,7 @@ mesheryctl system token create my-token -f [token-path]
 mesheryctl system token create my-token (default path is auth.json)
 mesheryctl system token create my-token -f [token-path] --set
 	`,
-	Args: checkTokenName(1),
+	Args: checkNewTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
