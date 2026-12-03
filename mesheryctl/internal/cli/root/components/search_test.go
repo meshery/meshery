@@ -98,6 +98,34 @@ func TestSearchComponent(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '-1'")),
 		},
+		{
+			Name:             "search registered components with whitespace-only query",
+			Args:             []string{"search", "   "},
+			URL:              "",
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errInvalidArg, searchUsageMsg)),
+		},
+		{
+			Name:             "search registered components with mixed-whitespace query",
+			Args:             []string{"search", " \t\n "},
+			URL:              "",
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errInvalidArg, searchUsageMsg)),
+		},
+		{
+			Name:             "search registered components trims padded query",
+			Args:             []string{"search", "  Test  "},
+			URL:              fmt.Sprintf("/%s?search=Test&page=0&pagesize=10", componentApiPath),
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "components.search.success.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(ComponentCmd)
