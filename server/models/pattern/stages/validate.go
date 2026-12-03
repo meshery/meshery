@@ -127,15 +127,16 @@ func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinit
 	}
 
 	// Validate the json against the schema
-	errs, err := jsonschema.ValidateBytes(context.TODO(), schemaByt, jsonSettings)
-	if err != nil {
-		if errors.Is(err, jsonschema.ErrSchemaCreate) {
-			return err
-		}
+	err = jsonschema.ValidateBytes(context.TODO(), schemaByt, jsonSettings)
+	var invalid *jsonschema.ValidationError
+	switch {
+	case err == nil:
+	case errors.Is(err, jsonschema.ErrSchemaCreate):
+		return err
+	case errors.As(err, &invalid):
+		return fmt.Errorf("invalid settings: %s", invalid)
+	default:
 		return fmt.Errorf("error occurred during schema validation: %s", err)
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("invalid settings: %s", errs)
 	}
 
 	return nil
