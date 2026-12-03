@@ -53,16 +53,16 @@
     background-color: #6c757d !important;
     color: white !important;
   }
-  body:not(.dark-mode) #test-table .status-passing,
-  body:not(.dark-mode) #test-table .status-partial {
-    color: var(--color-secondary-dark) !important;
+  #test-table .status-passing,
+  #test-table .status-partial {
+    color: #212529 !important;
   }
   body:not(.dark-mode) #test-table tbody tr {
     background-color: var(--color-primary-light) !important;
     color: var(--color-secondary-dark);
     cursor: pointer;
   }
-  body:not(.dark-mode) #test-table tbody tr.test-details:nth-of-type(odd) {
+  body:not(.dark-mode) #test-table tbody tr.test-details {
     background-color: var(--color-primary-medium) !important;
   }
   body:not(.dark-mode) #test-table .hidden-details table tr {
