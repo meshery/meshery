@@ -115,6 +115,20 @@ describe('URLValidator', () => {
     expect(URLValidator(`http://${'a'.repeat(63)}.com`)).toBe(true);
   });
 
+  it('accepts a name whose last label is a number, which the parser reads as a broken IPv4', () => {
+    expect(URLValidator('http://vote.123:8080/')).toBe(true);
+    expect(URLValidator('http://example.123')).toBe(true);
+    expect(URLValidator('http://vote.123:65536/')).toBe(false);
+    expect(URLValidator('http://vote.123:80:80/')).toBe(false);
+    expect(URLValidator('http://vote.123:8a/')).toBe(false);
+  });
+
+  it('still leaves hosts of only digits and dots to the parser', () => {
+    expect(URLValidator('http://10.0.0.1:8080')).toBe(true);
+    expect(URLValidator('http://10.0.0.256')).toBe(false);
+    expect(URLValidator('http://1.2.3.4.5')).toBe(false);
+  });
+
   it('accepts a fully qualified hostname with one trailing dot', () => {
     expect(URLValidator('http://example.com.')).toBe(true);
     expect(URLValidator('http://my-service.default.svc.cluster.local.:8080')).toBe(true);
