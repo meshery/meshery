@@ -47,7 +47,6 @@ function FlipCard({ duration = 500, onClick, onShow, children }: FlipCardProps) 
             style={{
               backfaceVisibility: 'hidden',
               transform: 'scale(-1, 1)',
-              maxWidth: '50vw',
               wordBreak: 'break-word',
             }}
           >
