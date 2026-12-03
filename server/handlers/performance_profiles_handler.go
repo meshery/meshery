@@ -107,6 +107,16 @@ func (h *Handler) SavePerformanceProfileHandler(
 		return
 	}
 
+	resp, err = sanitizePerformanceProfileCertData(resp, r.URL.Query().Get("cert") == queryParamTrue)
+	if err != nil {
+		sanitizeErr := ErrFailToSave(err, "performance profile")
+		if h != nil && h.log != nil {
+			h.log.Error(sanitizeErr)
+		}
+		writeMeshkitError(rw, sanitizeErr, http.StatusInternalServerError)
+		return
+	}
+
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
 		if h != nil && h.log != nil {
@@ -155,7 +165,15 @@ func (h *Handler) GetPerformanceProfilesHandler(
 		return
 	}
 
-	resp = sanitizePerformanceProfileCertData(resp, q.Get("cert") == queryParamTrue)
+	resp, err = sanitizePerformanceProfileCertData(resp, q.Get("cert") == queryParamTrue)
+	if err != nil {
+		fetchErr := ErrFetchProfiles(err)
+		if h != nil && h.log != nil {
+			h.log.Error(fetchErr)
+		}
+		writeMeshkitError(rw, fetchErr, http.StatusInternalServerError)
+		return
+	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
@@ -223,7 +241,10 @@ func (h *Handler) DeletePerformanceProfileHandler(
 	}
 }
 
-// GetPerformanceProfileHandler fetches a performance profile with the given id from the current provider
+// GetPerformanceProfileHandler fetches a performance profile with the given id from
+// the current provider. Certificate file data (`metadata.ca_certificate.file`) is
+// stripped from the response unless the `cert=true` query flag is provided for a
+// test run.
 func (h *Handler) GetPerformanceProfileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -270,7 +291,15 @@ func (h *Handler) GetPerformanceProfileHandler(
 		return
 	}
 
-	resp = sanitizePerformanceProfileCertData(resp, r.URL.Query().Get("cert") == queryParamTrue)
+	resp, err = sanitizePerformanceProfileCertData(resp, r.URL.Query().Get("cert") == queryParamTrue)
+	if err != nil {
+		fetchErr := ErrFetchProfile(err)
+		if h != nil && h.log != nil {
+			h.log.Error(fetchErr)
+		}
+		writeMeshkitError(rw, fetchErr, http.StatusInternalServerError)
+		return
+	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
@@ -308,31 +337,48 @@ func redactProfileMapCertData(profile map[string]interface{}) bool {
 	return true
 }
 
-// sanitizePerformanceProfileCertData removes metadata.ca_certificate.file from
-// single or paginated performance profile JSON payloads unless includeCertData is
-// true. Certificate names and unrelated fields are preserved.
-func sanitizePerformanceProfileCertData(raw []byte, includeCertData bool) []byte {
-	if includeCertData || !bytes.Contains(raw, []byte(`"ca_certificate"`)) {
-		return raw
-	}
-	var doc map[string]interface{}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return raw
-	}
-	changed := redactProfileMapCertData(doc)
-	if profiles, ok := doc["profiles"].([]interface{}); ok {
-		for _, item := range profiles {
+func redactJSONValueCertData(v interface{}) bool {
+	switch val := v.(type) {
+	case map[string]interface{}:
+		changed := redactProfileMapCertData(val)
+		if profiles, ok := val["profiles"].([]interface{}); ok {
+			for _, item := range profiles {
+				if profileMap, ok := item.(map[string]interface{}); ok && redactProfileMapCertData(profileMap) {
+					changed = true
+				}
+			}
+		}
+		return changed
+	case []interface{}:
+		changed := false
+		for _, item := range val {
 			if profileMap, ok := item.(map[string]interface{}); ok && redactProfileMapCertData(profileMap) {
 				changed = true
 			}
 		}
+		return changed
+	default:
+		return false
 	}
-	if !changed {
-		return raw
+}
+
+// sanitizePerformanceProfileCertData removes metadata.ca_certificate.file from
+// single profile objects, paginated {profiles: [...]} objects, and top-level
+// profile JSON arrays unless includeCertData is true. Certificate names and
+// unrelated fields (including 64-bit integers via UseNumber) are preserved, and
+// malformed JSON fails closed by returning an error rather than forwarding raw bytes.
+func sanitizePerformanceProfileCertData(raw []byte, includeCertData bool) ([]byte, error) {
+	if includeCertData {
+		return raw, nil
 	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return raw
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc interface{}
+	if err := dec.Decode(&doc); err != nil {
+		return nil, err
 	}
-	return out
+	if !redactJSONValueCertData(doc) {
+		return raw, nil
+	}
+	return json.Marshal(doc)
 }
