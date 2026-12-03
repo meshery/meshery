@@ -1,13 +1,11 @@
 package models
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/core"
@@ -80,8 +78,17 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 
 	var res []*localMesheryResultDBRepresentation
 	var count int64
-	const startDay = "COALESCE(DATE(meshery_runner_start_day(result)), SUBSTR(test_start_time, 1, 10))"
-	readPage := func(tx *gorm.DB) error {
+	const runnerStart = "json_extract(CASE WHEN json_valid(result) THEN result END, '$.StartTime')"
+	const runnerDay = "SUBSTR(" + runnerStart + ", 1, 10)"
+	const runnerClock = "SUBSTR(" + runnerStart + ", 1, 19)"
+	const startDay = "CASE WHEN DATE(" + runnerDay + ") = " + runnerDay +
+		" AND DATETIME(" + runnerClock + ", '+0 seconds') = REPLACE(" + runnerClock + ", 'T', ' ')" +
+		" AND SUBSTR(" + runnerStart + ", 11, 1) = 'T'" +
+		" AND DATETIME(" + runnerStart + ") IS NOT NULL" +
+		" AND (SUBSTR(" + runnerStart + ", -1) = 'Z' OR SUBSTR(" + runnerStart + ", -6) GLOB '[+-][0-9][0-9]:[0-9][0-9]')" +
+		" AND " + runnerStart + " <> '0001-01-01T00:00:00Z' THEN " + runnerDay +
+		" ELSE SUBSTR(test_start_time, 1, 10) END"
+	err := mrp.DB.Transaction(func(tx *gorm.DB) error {
 		query := tx.Table("meshery_results")
 		if from != "" {
 			query = query.Where(startDay+" >= ?", from)
@@ -93,38 +100,13 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 			return err
 		}
 		return Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
-	}
-	db := mrp.DB.DB
-	filtered := from != "" || to != ""
-	var err error
-	if filtered {
-		err = db.Connection(func(conn *gorm.DB) error {
-			var registered bool
-			if err := conn.Raw("SELECT EXISTS (SELECT 1 FROM pragma_function_list WHERE name = 'meshery_runner_start_day')").Scan(&registered).Error; err != nil {
-				return err
-			}
-			if !registered {
-				if err := conn.Statement.ConnPool.(*sql.Conn).Raw(func(driverConn any) error {
-					sqliteConn, ok := driverConn.(*sqlite3.SQLiteConn)
-					if !ok {
-						return errors.New("performance result date filters require SQLite")
-					}
-					return sqliteConn.RegisterFunc("meshery_runner_start_day", runnerStartDay, true)
-				}); err != nil {
-					return err
-				}
-			}
-			return conn.Transaction(readPage)
-		})
-	} else {
-		err = db.Transaction(readPage)
-	}
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	results := convertLocalRepresentationSliceToMesheryResultSlice(res, log)
-	if filtered {
+	if from != "" || to != "" {
 		if results == nil {
 			results = []*MesheryResult{}
 		}
@@ -142,17 +124,6 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 	}
 
 	return marshalMesheryResultsPage(resultPage), nil
-}
-
-func runnerStartDay(payload []byte) any {
-	var result map[string]interface{}
-	if err := json.Unmarshal(payload, &result); err != nil {
-		return nil
-	}
-	if start := runnerStartTime(result); !start.IsZero() {
-		return start.Format(time.DateOnly)
-	}
-	return nil
 }
 
 func runnerStartTime(result map[string]interface{}) time.Time {
