@@ -88,6 +88,5 @@ docker extension update meshery/docker-extension-meshery:edge-latest
 <p style="text-align:center; width:100%;" align="center">
 <a href ="https://meshery.io/community"><img alt="MeshMates" src="https://docs.meshery.io/assets/img/readme/community.svg" style="margin-right:10px; margin-bottom:7px;" width="28%" align="center" /></a>
 </p>
-<p style="text-align:center; width:100%;" align="center">
-<h3 style="text-align:center;" align="center"><em>Have questions? Need help?</em> <strong>Ask in the <a href="https://discuss.meshery.io">Community Forum</a></strong>.</h3></p>
+<h3 style="text-align:center;" align="center"><em>Have questions? Need help?</em> <strong>Ask in the <a href="https://discuss.meshery.io">Community Forum</a></strong>.</h3>
 
