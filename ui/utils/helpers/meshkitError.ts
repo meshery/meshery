@@ -49,7 +49,9 @@ export const hasMeshkitError = (
  *
  * Sections are emitted only when their source data is non-empty, so a
  * minimally-populated MeshKit response (just `message`) renders as a single
- * bold line and degrades gracefully.
+ * bold line and degrades gracefully. Empty or whitespace-only messages,
+ * remediation entries, and codes are omitted; malformed remediation values
+ * are ignored instead of throwing.
  */
 const nonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
