@@ -184,18 +184,20 @@ func TestFetchAllResultsKeepsOnlyTheRequestedDateRange(t *testing.T) {
 
 // SQLite rolls 2026-02-30 forward instead of rejecting it, while Go refuses to
 // parse it, so the filter must fall back to the saved start time as the response does.
-func TestFetchAllResultsFallsBackOnImpossibleRunnerDate(t *testing.T) {
+func TestFetchAllResultsFallsBackOnInvalidRunnerTimestamp(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&MesheryResult{}))
 	persister := &MesheryResultsPersister{DB: &database.Handler{DB: db}}
 
-	savedAt := time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, db.Table("meshery_results").Save(convertMesheryResultToLocalRepresentation(&MesheryResult{
-		ID:            uuid.Must(uuid.NewV4()),
-		Result:        map[string]interface{}{"StartTime": "2026-02-30T12:00:00Z"},
-		TestStartTime: &savedAt,
-	})).Error)
+	savedAt := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	for _, invalid := range []string{"2026-02-30T12:00:00Z", "2026-11-30T24:00:00Z"} {
+		require.NoError(t, db.Table("meshery_results").Save(convertMesheryResultToLocalRepresentation(&MesheryResult{
+			ID:            uuid.Must(uuid.NewV4()),
+			Result:        map[string]interface{}{"StartTime": invalid},
+			TestStartTime: &savedAt,
+		})).Error)
+	}
 
 	fetch := func(from, to string) MesheryResultPage {
 		t.Helper()
@@ -206,9 +208,13 @@ func TestFetchAllResultsFallsBackOnImpossibleRunnerDate(t *testing.T) {
 		return page
 	}
 
-	november := fetch("2026-11-01", "2026-11-30")
-	require.Equal(t, 1, november.TotalCount)
-	require.Len(t, november.Results, 1)
-	require.True(t, savedAt.Equal(*november.Results[0].TestStartTime))
+	december := fetch("2026-12-01", "2026-12-01")
+	require.Equal(t, 2, december.TotalCount)
+	require.Len(t, december.Results, 2)
+	for _, result := range december.Results {
+		require.NotNil(t, result.TestStartTime)
+		require.True(t, savedAt.Equal(*result.TestStartTime))
+	}
+	require.Zero(t, fetch("", "2026-11-30").TotalCount)
 	require.Zero(t, fetch("2026-02-01", "2026-03-31").TotalCount)
 }
