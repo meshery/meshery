@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -56,8 +57,9 @@ func mustCache(size int) *lru.Cache[[sha256.Size]byte, *openapi3.Schema] {
 }
 
 // Load parses schemaBytes into a schema, using the cache when the same schema
-// has been loaded before. An unresolved $ref is reported here, as a load
-// failure, rather than later as a confusing validation error.
+// has been loaded before. An unresolved $ref or a pattern that can't be
+// compiled is reported here, as a load failure, rather than later as a
+// confusing validation error.
 func Load(schemaBytes []byte) (*openapi3.Schema, error) {
 	key := sha256.Sum256(schemaBytes)
 	if s, ok := schemaCache.Get(key); ok {
@@ -67,8 +69,8 @@ func Load(schemaBytes []byte) (*openapi3.Schema, error) {
 	if err := json.Unmarshal(schemaBytes, s); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSchemaCreate, err)
 	}
-	if refs := unresolvedRefs(s); len(refs) > 0 {
-		return nil, fmt.Errorf("%w: unresolved $ref %q", ErrSchemaCreate, refs[0])
+	if err := checkLoadable(s); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSchemaCreate, err)
 	}
 	schemaCache.Add(key, s)
 	return s, nil
@@ -106,10 +108,10 @@ func Validate(s *openapi3.Schema, data interface{}) error {
 }
 
 // collectProblems flattens kin-openapi's validation errors into messages and
-// reports false if err contains anything other than a validation error.
+// reports false if err contains anything other than a validation error. Only a
+// MultiError itself is split, so a failed oneOf or allOf stays one message.
 func collectProblems(err error, out *[]string) bool {
-	var multi openapi3.MultiError
-	if errors.As(err, &multi) {
+	if multi, ok := err.(openapi3.MultiError); ok {
 		for _, e := range multi {
 			if !collectProblems(e, out) {
 				return false
@@ -147,6 +149,8 @@ func conciseError(err *openapi3.SchemaError) string {
 		sb.WriteString("/" + strings.Join(p, "/") + ": ")
 	}
 	switch {
+	case err.SchemaField == "oneOf" && err.Reason != "":
+		sb.WriteString(err.Reason)
 	case err.Origin != nil:
 		sb.WriteString(err.Origin.Error())
 	case err.Reason != "":
@@ -157,12 +161,18 @@ func conciseError(err *openapi3.SchemaError) string {
 	return sb.String()
 }
 
-// unresolvedRefs lists the $ref values in s that were not resolved. Component
-// schemas are loaded without an OpenAPI document or loader, so a $ref can't
-// be resolved and would otherwise surface from VisitJSON as "found unresolved
-// ref" when a configuration is validated.
-func unresolvedRefs(s *openapi3.Schema) []string {
-	var refs []string
+// patternCodepoint matches the \uXXXX escapes that kin-openapi rewrites to Go
+// syntax before compiling a pattern.
+var patternCodepoint = regexp.MustCompile(`\\u([0-9A-F]{4})`)
+
+// checkLoadable reports the first $ref in s that was not resolved, or the
+// first pattern that Go's regexp can't compile. Component schemas are loaded
+// without an OpenAPI document or loader, so a $ref can't be resolved and would
+// otherwise surface from VisitJSON as "found unresolved ref"; and kin-openapi
+// compiles patterns lazily, so a bad pattern would otherwise be reported as a
+// problem with the configuration.
+func checkLoadable(s *openapi3.Schema) error {
+	var firstErr error
 	seen := map[*openapi3.Schema]bool{}
 	var visit func(s *openapi3.Schema)
 	visitRef := func(r *openapi3.SchemaRef) {
@@ -170,18 +180,28 @@ func unresolvedRefs(s *openapi3.Schema) []string {
 			return
 		}
 		if r.Value == nil {
-			if r.Ref != "" {
-				refs = append(refs, r.Ref)
+			if r.Ref != "" && firstErr == nil {
+				firstErr = fmt.Errorf("unresolved $ref %q", r.Ref)
 			}
 			return
 		}
 		visit(r.Value)
 	}
 	visit = func(s *openapi3.Schema) {
-		if s == nil || seen[s] {
+		if s == nil || seen[s] || firstErr != nil {
 			return
 		}
 		seen[s] = true
+		if ref, ok := s.Extensions["$ref"]; ok {
+			firstErr = fmt.Errorf("unresolved $ref %q", fmt.Sprint(ref))
+			return
+		}
+		if s.Pattern != "" {
+			if _, err := regexp.Compile(patternCodepoint.ReplaceAllString(s.Pattern, `\x{$1}`)); err != nil {
+				firstErr = fmt.Errorf("cannot compile pattern %q: %w", s.Pattern, err)
+				return
+			}
+		}
 		for _, rs := range []openapi3.SchemaRefs{s.OneOf, s.AnyOf, s.AllOf, s.PrefixItems} {
 			for _, r := range rs {
 				visitRef(r)
@@ -197,5 +217,5 @@ func unresolvedRefs(s *openapi3.Schema) []string {
 		}
 	}
 	visit(s)
-	return refs
+	return firstErr
 }

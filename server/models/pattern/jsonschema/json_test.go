@@ -143,6 +143,47 @@ func TestValidateBytes_UnresolvedRefFailsToLoad(t *testing.T) {
 	}
 }
 
+// A $ref on the root schema is not resolved either; it must not load as an
+// empty schema that accepts everything.
+func TestValidateBytes_RootRefFailsToLoad(t *testing.T) {
+	err := validate(t, `{"$ref": "#/definitions/Foo", "definitions": {"Foo": {"type": "string"}}}`, `{"a": 1}`)
+	if !errors.Is(err, ErrSchemaCreate) {
+		t.Fatalf("expected ErrSchemaCreate for a root $ref, got: %v", err)
+	}
+}
+
+// Go's regexp has no lookahead, so this ECMA pattern can't be compiled. That
+// is a defect in the schema, reported at load, not a problem with the
+// configuration, and it is reported even when the field is absent.
+func TestValidateBytes_UncompilablePatternFailsToLoad(t *testing.T) {
+	schema := `{"type": "object", "properties": {"name": {"type": "string", "pattern": "^(?!x)"}}}`
+	for _, data := range []string{`{"name": "y"}`, `{}`} {
+		err := validate(t, schema, data)
+		if !errors.Is(err, ErrSchemaCreate) {
+			t.Fatalf("expected ErrSchemaCreate for an uncompilable pattern with %s, got: %v", data, err)
+		}
+	}
+	if err := validate(t, `{"type": "string", "pattern": "^\\u0041$"}`, `"A"`); err != nil {
+		t.Fatalf("a \\uXXXX escape in a pattern should load and match: %v", err)
+	}
+}
+
+// A value that matches no oneOf branch is one problem: fixing either branch
+// would do, so the branches must not be listed as separate problems.
+func TestValidateBytes_OneOfIsOneProblem(t *testing.T) {
+	schema := `{"type": "object", "properties": {"x": {"oneOf": [
+		{"type": "object", "required": ["a"]},
+		{"type": "object", "required": ["b"]}
+	]}}}`
+	ve := requireInvalid(t, validate(t, schema, `{"x": {}}`))
+	if len(ve.Problems) != 1 {
+		t.Fatalf("expected 1 problem, got %d: %v", len(ve.Problems), ve.Problems)
+	}
+	if !strings.Contains(ve.Problems[0], "oneOf") {
+		t.Fatalf("expected the problem to name oneOf, got: %q", ve.Problems[0])
+	}
+}
+
 // GO-2026-6941: with additionalProperties: false, property names that are not
 // declared, including nested ones and names that look like nested paths, must
 // be rejected.
