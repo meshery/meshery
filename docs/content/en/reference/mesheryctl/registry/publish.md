@@ -10,7 +10,7 @@ aliases:
 
 # mesheryctl registry publish
 
-Publish Meshery Models to Websites and Remote Provider
+Publish Meshery Models to Websites or Remote Provider
 
 ## Synopsis
 
