@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 
 	"github.com/gofrs/uuid"
@@ -73,7 +74,11 @@ func (h *Handler) SavePerformanceProfileHandler(
 	}
 
 	if h != nil && h.log != nil {
-		j, _ := json.Marshal(parsedBody)
+		loggedProfile := *parsedBody
+		if sanitizedMeta, changed := redactMetadataCertData(parsedBody.Metadata); changed {
+			loggedProfile.Metadata = sanitizedMeta
+		}
+		j, _ := json.Marshal(&loggedProfile)
 		h.log.Info("performance profile is ", string(j))
 	}
 
@@ -110,8 +115,10 @@ func (h *Handler) SavePerformanceProfileHandler(
 	}
 }
 
-// GetPerformanceProfilesHandler returns the list of all the performance profiles saved by the current user
-// TODO: make sure cert data is not passed along and used only when test are run add a flag to control this
+// GetPerformanceProfilesHandler returns the list of all the performance profiles
+// saved by the current user. Certificate file data (`metadata.ca_certificate.file`)
+// is stripped from responses unless the `cert=true` query flag is provided for a
+// test run.
 func (h *Handler) GetPerformanceProfilesHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -147,6 +154,8 @@ func (h *Handler) GetPerformanceProfilesHandler(
 		writeMeshkitError(rw, fetchErr, providerStatusOrInternal(err))
 		return
 	}
+
+	resp = sanitizePerformanceProfileCertData(resp, q.Get("cert") == queryParamTrue)
 
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
@@ -261,10 +270,69 @@ func (h *Handler) GetPerformanceProfileHandler(
 		return
 	}
 
+	resp = sanitizePerformanceProfileCertData(resp, r.URL.Query().Get("cert") == queryParamTrue)
+
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
 		if h != nil && h.log != nil {
 			h.log.Error(err)
 		}
 	}
+}
+
+func redactMetadataCertData(metadata map[string]interface{}) (map[string]interface{}, bool) {
+	caCert, ok := metadata["ca_certificate"].(map[string]interface{})
+	if !ok {
+		return metadata, false
+	}
+	if _, hasFile := caCert["file"]; !hasFile {
+		return metadata, false
+	}
+	sanitizedCert := maps.Clone(caCert)
+	delete(sanitizedCert, "file")
+	sanitizedMeta := maps.Clone(metadata)
+	sanitizedMeta["ca_certificate"] = sanitizedCert
+	return sanitizedMeta, true
+}
+
+func redactProfileMapCertData(profile map[string]interface{}) bool {
+	metadata, ok := profile["metadata"].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	sanitized, changed := redactMetadataCertData(metadata)
+	if !changed {
+		return false
+	}
+	profile["metadata"] = sanitized
+	return true
+}
+
+// sanitizePerformanceProfileCertData removes metadata.ca_certificate.file from
+// single or paginated performance profile JSON payloads unless includeCertData is
+// true. Certificate names and unrelated fields are preserved.
+func sanitizePerformanceProfileCertData(raw []byte, includeCertData bool) []byte {
+	if includeCertData || !bytes.Contains(raw, []byte(`"ca_certificate"`)) {
+		return raw
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw
+	}
+	changed := redactProfileMapCertData(doc)
+	if profiles, ok := doc["profiles"].([]interface{}); ok {
+		for _, item := range profiles {
+			if profileMap, ok := item.(map[string]interface{}); ok && redactProfileMapCertData(profileMap) {
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return out
 }
