@@ -497,3 +497,35 @@ test('scannedFiles counts only files that were successfully read', (t) => {
   const perScanSum = result.json.scans.reduce((acc, scan) => acc + scan.scannedFiles, 0);
   assert.equal(result.json.scannedFiles, perScanSum);
 });
+
+test('allowlist entries still match when the platform separator is a backslash', (t) => {
+  const fixture = createFixture(t);
+  const preload = path.join(fixture, 'simulate-windows-paths.cjs');
+
+  writeFile(fixture, 'ui/theme/index.ts', "import { darken } from '@mui/material/styles';\n");
+  writeFile(fixture, 'ui/components/nested/widget.js', "require('@mui/material');\n");
+  writeFile(
+    fixture,
+    'simulate-windows-paths.cjs',
+    `
+// Make path.relative() and path.sep behave as they do on Windows.
+const path = require('node:path');
+const originalRelative = path.relative;
+path.sep = '\\\\';
+path.relative = function (...args) {
+  return originalRelative.apply(this, args).split('/').join('\\\\');
+};
+`,
+  );
+
+  const result = runAudit(fixture, [], { env: { NODE_OPTIONS: `--require=${preload}` } });
+  const uiScan = result.json.scans[0];
+
+  assert.equal(uiScan.allowlistedFilesWithMuiImports, 1);
+  assert.ok(uiScan.allowlistStatus.active.includes('theme/index.ts'));
+  assert.ok(!uiScan.allowlistStatus.unused.includes('theme/index.ts'));
+  assert.deepEqual(
+    uiScan.offenders.map((offender) => offender.file),
+    ['components/nested/widget.js'],
+  );
+});

@@ -206,6 +206,13 @@ function findMuiImports(file, src) {
   return matches;
 }
 
+// Path of a scanned file relative to its scan root, always with forward
+// slashes: the allowlists use them, and path.relative() returns backslashes
+// on Windows.
+function relativeToRoot(root, file) {
+  return path.relative(root, file).split(path.sep).join('/');
+}
+
 function walk(dir, out, scanErrors) {
   let entries;
 
@@ -287,7 +294,7 @@ function runScan(scan) {
   const unreadableAllowlisted = new Set();
 
   for (const file of files) {
-    const rel = path.relative(scan.root, file);
+    const rel = relativeToRoot(scan.root, file);
     const matches = scanFile(file, scanErrors);
 
     if (matches === null) {

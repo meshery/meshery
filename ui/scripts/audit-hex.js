@@ -62,6 +62,12 @@ const HEX_PATTERN = /#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g;
 // Match case-insensitive rgb()/rgba() calls without matching longer identifiers.
 const RGB_PATTERN = /(?<![\w$-])rgba?\(/gi;
 
+// Path relative to ui/, always with forward slashes so the report is the
+// same on every platform: path.relative() uses backslashes on Windows.
+function relativeToUi(target) {
+  return path.relative(UI_ROOT, target).split(path.sep).join('/');
+}
+
 function walk(dir, out, scanErrors) {
   let entries;
 
@@ -70,7 +76,7 @@ function walk(dir, out, scanErrors) {
       withFileTypes: true,
     });
   } catch (error) {
-    const message = `Unable to read directory ${path.relative(UI_ROOT, dir)}: ${error.message}`;
+    const message = `Unable to read directory ${relativeToUi(dir)}: ${error.message}`;
 
     scanErrors.push(message);
 
@@ -197,7 +203,7 @@ function main() {
     try {
       ({ hex, rgb } = scanFile(file));
     } catch (error) {
-      const message = `Unable to read file ${path.relative(UI_ROOT, file)}: ${error.code || error.message}`;
+      const message = `Unable to read file ${relativeToUi(file)}: ${error.code || error.message}`;
       scanErrors.push(message);
       continue;
     }
@@ -205,7 +211,7 @@ function main() {
     if (hex === 0 && rgb === 0) {
       continue;
     }
-    const rel = path.relative(UI_ROOT, file);
+    const rel = relativeToUi(file);
     offenders.push({ file: rel, hex, rgb, total: hex + rgb });
     totalHex += hex;
     totalRgb += rgb;
