@@ -108,8 +108,9 @@ func Validate(s *openapi3.Schema, data interface{}) error {
 }
 
 // collectProblems flattens kin-openapi's validation errors into messages and
-// reports false if err contains anything other than a validation error. Only a
-// MultiError itself is split, so a failed oneOf or allOf stays one message.
+// reports false if err contains anything other than a validation error. A
+// MultiError and a failed allOf are split, since each of their violations
+// must be fixed; a failed oneOf stays one message, since any branch would do.
 func collectProblems(err error, out *[]string) bool {
 	if multi, ok := err.(openapi3.MultiError); ok {
 		for _, e := range multi {
@@ -121,6 +122,10 @@ func collectProblems(err error, out *[]string) bool {
 	}
 	var se *openapi3.SchemaError
 	if errors.As(err, &se) {
+		var multi openapi3.MultiError
+		if se.SchemaField == "allOf" && errors.As(se.Origin, &multi) {
+			return collectProblems(multi, out)
+		}
 		*out = append(*out, se.Error())
 		return true
 	}

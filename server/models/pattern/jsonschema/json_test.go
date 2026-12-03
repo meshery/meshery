@@ -184,6 +184,23 @@ func TestValidateBytes_OneOfIsOneProblem(t *testing.T) {
 	}
 }
 
+// Every allOf branch must hold, so each violated branch is its own problem.
+func TestValidateBytes_AllOfReportsEachViolation(t *testing.T) {
+	schema := `{"type": "object", "properties": {"x": {"allOf": [
+		{"type": "object", "required": ["a"]},
+		{"type": "object", "required": ["b"]}
+	]}}}`
+	ve := requireInvalid(t, validate(t, schema, `{"x": {}}`))
+	if len(ve.Problems) != 2 {
+		t.Fatalf("expected 2 problems, got %d: %v", len(ve.Problems), ve.Problems)
+	}
+	for i, want := range []string{`"a"`, `"b"`} {
+		if !strings.HasPrefix(ve.Problems[i], "/x") || !strings.Contains(ve.Problems[i], want) {
+			t.Errorf("expected problem %d to be at /x and name %s, got: %q", i, want, ve.Problems[i])
+		}
+	}
+}
+
 // GO-2026-6941: with additionalProperties: false, property names that are not
 // declared, including nested ones and names that look like nested paths, must
 // be rejected.
