@@ -92,9 +92,12 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 				act.Terminate(fmt.Errorf("failed to find the definition of component %q of kind %q: %w", component.DisplayName, component.Component.Kind, err))
 				return
 			}
-			// Later stages read the component's model.
+			// Later stages read the component's model. Copy it, so that changing the component's
+			// model does not change the definition stored below. The copy is shallow: only
+			// the model's own fields are ever written on this path.
 			if component.Model == nil {
-				component.Model = wc.Model
+				model := *wc.Model
+				component.Model = &model
 			}
 			act.Log(fmt.Sprintf("%s version for %s: %s", component.Model.Name, component.DisplayName, wc.Model.Model.Version)) //Eg: kubernetes version for Namespace: v1.25.0
 			if core.Format {

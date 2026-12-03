@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/meshery/meshery/server/models"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/planner"
@@ -455,12 +457,14 @@ func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 }
 
 // postDryRun sends a design to PatternFileHandler as a dry-run and returns the recorded response. The
-// registry holds one definition: the Namespace of the kubernetes model.
+// registry holds the Namespace and EnvoyFilter kinds of the kubernetes model. A nil cluster means that no
+// Kubernetes cluster is connected.
 func postDryRun(t *testing.T, cluster *fakeCluster, components []interface{}) *httptest.ResponseRecorder {
 	t.Helper()
 
 	rm, db := newTestRegistryDB(t)
 	seedNamespaceComponent(t, rm)
+	seedKubernetesComponent(t, rm, "EnvoyFilter")
 	if err := db.AutoMigrate(events.Event{}); err != nil {
 		t.Fatalf("failed to migrate events: %v", err)
 	}
@@ -493,12 +497,16 @@ func postDryRun(t *testing.T, cluster *fakeCluster, components []interface{}) *h
 	}
 
 	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "token")
-	ctx = context.WithValue(ctx, models.KubeClustersKey, []models.K8sContext{{
-		ID:      "ctx-a",
-		Name:    "fake",
-		Cluster: map[string]interface{}{"name": "fake", "cluster": map[string]interface{}{"server": cluster.server.URL}},
-		Auth:    map[string]interface{}{"name": "fake", "user": map[string]interface{}{"token": "fake"}},
-	}})
+	k8sContexts := []models.K8sContext{}
+	if cluster != nil {
+		k8sContexts = append(k8sContexts, models.K8sContext{
+			ID:      "ctx-a",
+			Name:    "fake",
+			Cluster: map[string]interface{}{"name": "fake", "cluster": map[string]interface{}{"server": cluster.server.URL}},
+			Auth:    map[string]interface{}{"name": "fake", "user": map[string]interface{}{"token": "fake"}},
+		})
+	}
+	ctx = context.WithValue(ctx, models.KubeClustersKey, k8sContexts)
 	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy?dryRun=true", bytes.NewReader(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	h.PatternFileHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
@@ -572,6 +580,9 @@ func TestPatternFileHandlerDryRunRejectsUnusableComponents(t *testing.T) {
 	withoutReference := designComponent("orphan", "Widget", "example.com/v1")
 	delete(withoutReference, "modelReference")
 
+	malformedSpec := designComponent("filter", "EnvoyFilter", "v1")
+	malformedSpec["configuration"] = map[string]interface{}{"spec": "not an object"}
+
 	tests := []struct {
 		name     string
 		bad      interface{}
@@ -580,6 +591,7 @@ func TestPatternFileHandlerDryRunRejectsUnusableComponents(t *testing.T) {
 	}{
 		{"no model, unknown to the registry", designComponent("gateway", "Widget", "example.com/v1"), http.StatusInternalServerError, []string{"gateway", "Widget", "model: kubernetes"}},
 		{"no model and no model reference", withoutReference, http.StatusInternalServerError, []string{"orphan", "model name is required"}},
+		{"spec that is not an object", malformedSpec, http.StatusInternalServerError, []string{"invalid spec provided for component: EnvoyFilter"}},
 		{"null component", nil, http.StatusBadRequest, []string{"component at index 18 of the design is empty"}},
 	}
 	for _, tt := range tests {
@@ -606,6 +618,18 @@ func TestPatternFileHandlerDryRunRejectsUnusableComponents(t *testing.T) {
 	}
 }
 
+// A valid design that the server cannot process is a server error, not a fault of the design.
+func TestPatternFileHandlerDryRunWithoutAClusterIsAServerError(t *testing.T) {
+	rec := postDryRun(t, nil, []interface{}{designComponent("ns", "Namespace", "v1")})
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("got status %d, want 500: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "cluster not being available") {
+		t.Errorf("response %s does not name the unavailable cluster", rec.Body.String())
+	}
+}
+
 func TestParseDryRunFailure(t *testing.T) {
 	cause := func(typ, field, message string) map[string]interface{} {
 		return map[string]interface{}{"reason": typ, "field": field, "message": message}
@@ -623,23 +647,27 @@ func TestParseDryRunFailure(t *testing.T) {
 				cause("FieldValueRequired", "metadata.labels.app", "missing"),
 			}},
 		}, []patterncore.DryRunFailureCause{
-			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.replicas", Message: "Field 'spec.replicas': must be positive"},
-			{Type: "Failure", FieldPath: "unknown", Message: "Field '': "},
-			{Type: "FieldValueRequired", FieldPath: "web.labels", Message: "Field 'metadata.labels.app': missing"},
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.replicas", Message: "must be positive"},
+			{Type: "Failure", FieldPath: "unknown"},
+			{Type: "FieldValueRequired", FieldPath: "web.labels", Message: "missing"},
 		}},
 		{"no details", map[string]interface{}{"status": "Failure", "message": "denied", "code": 403},
-			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "[Status Code: 403] denied"}}},
+			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "denied"}}},
 		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
-			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "[Status Code: 0] "}}},
+			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := parseDryRunFailure(tt.status, "web")
-			if got == nil || got.Status != "Failure" {
-				t.Fatalf("got %+v, want a Failure", got)
+			want := &patterncore.DryRunResponse{Status: "Failure", Causes: tt.want}
+			// MeshKit words the message around the one Kubernetes sent, so only the latter is compared.
+			if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(patterncore.DryRunFailureCause{}, "Message")); diff != "" {
+				t.Fatalf("unexpected failure (-want +got):\n%s", diff)
 			}
-			if fmt.Sprint(got.Causes) != fmt.Sprint(tt.want) {
-				t.Errorf("got causes %+v, want %+v", got.Causes, tt.want)
+			for i, cause := range got.Causes {
+				if !strings.Contains(cause.Message, tt.want[i].Message) {
+					t.Errorf("cause %d has message %q, want it to contain %q", i, cause.Message, tt.want[i].Message)
+				}
 			}
 		})
 	}
