@@ -156,7 +156,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		if !cmd.Flags().Changed("output") {
 			outputLocation = defaultModelsLocation()
 		}
-		registryLocation = filepath.Join(cwd, outputLocation)
+		registryLocation = resolveOutputLocation(cwd, outputLocation)
 
 		if pathToRegistrantConnDefinition != "" {
 			utils.Log.Info("Model generation from Registrant definitions not yet supported.")

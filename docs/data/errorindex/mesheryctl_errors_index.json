@@ -4329,12 +4329,33 @@
     },
     {
       "code": "mesheryctl-1277",
-      "moniker": "ErrPrerequisiteFailedCode",
+      "moniker": "ErrRegistryInitCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
       "numericCode": "1277",
+      "severity": "alert",
+      "shortDescription": "Unable to scaffold the model source",
+      "probableCause": [
+        "An invalid model name, flag value or source URL was provided",
+        "A model-source.yaml already exists for this model",
+        "The target directory cannot be written"
+      ],
+      "suggestedRemediation": [
+        "Check the model name and flag values against `mesheryctl registry init --help`",
+        "Pass --force to overwrite an existing model-source.yaml",
+        "Ensure the target directory is writable"
+      ]
+    },
+    {
+      "code": "mesheryctl-1278",
+      "moniker": "ErrPrerequisiteFailedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1278",
       "severity": "alert",
       "shortDescription": "Prerequisite check failed for registry generate command",
       "probableCause": [

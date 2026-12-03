@@ -2308,8 +2308,17 @@
         "suggested_remediation": "Verify the provider supports sign-up and try again later"
       },
       "1277": {
-        "name": "ErrPrerequisiteFailedCode",
+        "name": "ErrRegistryInitCode",
         "code": "1277",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to scaffold the model source",
+        "probable_cause": "An invalid model name, flag value or source URL was provided\nA model-source.yaml already exists for this model\nThe target directory cannot be written",
+        "suggested_remediation": "Check the model name and flag values against `mesheryctl registry init --help`\nPass --force to overwrite an existing model-source.yaml\nEnsure the target directory is writable"
+      },
+      "1278": {
+        "name": "ErrPrerequisiteFailedCode",
+        "code": "1278",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Prerequisite check failed for registry generate command",
