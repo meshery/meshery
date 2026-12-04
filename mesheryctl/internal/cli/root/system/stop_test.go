@@ -15,6 +15,7 @@
 package system
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -142,9 +143,12 @@ func TestStopCmdCancelsInFlightKubernetesDelete(t *testing.T) {
 	started := make(chan struct{})
 	canceled := make(chan struct{})
 	release := make(chan struct{})
-	var requests atomic.Int32
+	var requests, deletes atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		if r.Method == http.MethodDelete {
+			deletes.Add(1)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/meshery/deployments":
@@ -205,6 +209,69 @@ users:
 
 		assert.ErrorIs(t, stopCmd.RunE(cmd, nil), context.Canceled)
 		assert.Zero(t, requests.Load())
+	})
+
+	t.Run("canceled while waiting for confirmation", func(t *testing.T) {
+		stdinR, stdinW, err := os.Pipe()
+		require.NoError(t, err)
+		stdoutR, stdoutW, err := os.Pipe()
+		require.NoError(t, err)
+		prompted := make(chan struct{})
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			reader := bufio.NewReader(stdoutR)
+			for {
+				line, err := reader.ReadString('?')
+				if strings.Contains(line, "Are you sure you want to continue [y/n]?") {
+					close(prompted)
+					_, _ = io.Copy(io.Discard, reader)
+					return
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+
+		oldStdin, oldStdout := os.Stdin, os.Stdout
+		os.Stdin, os.Stdout, utils.SilentFlag = stdinR, stdoutW, false
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd := &cobra.Command{}
+		cmd.SetContext(ctx)
+		finished := make(chan error, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			finished <- stopCmd.RunE(cmd, nil)
+		}()
+		defer func() {
+			cancel()
+			_ = stdinW.Close()
+			<-done
+			os.Stdin, os.Stdout, utils.SilentFlag = oldStdin, oldStdout, true
+			_ = stdoutW.Close()
+			<-drained
+			_ = stdinR.Close()
+			_ = stdoutR.Close()
+		}()
+
+		select {
+		case <-prompted:
+		case err := <-finished:
+			t.Fatalf("system stop returned before asking for confirmation: %v", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("system stop did not ask for confirmation")
+		}
+
+		cancel()
+		select {
+		case err := <-finished:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(3 * time.Second):
+			t.Fatal("system stop kept waiting for confirmation after its caller canceled")
+		}
+		assert.Zero(t, deletes.Load(), "no DELETE may reach the API server after cancellation")
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
