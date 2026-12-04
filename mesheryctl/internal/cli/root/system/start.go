@@ -361,14 +361,16 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 }
 
 func upsertServiceEnvVar(environment []string, key, value string) []string {
-	idx, found := utils.FindInSlice(key, environment)
-	if !found {
-		return append(environment, fmt.Sprintf("%s=%s", key, value))
+	prefix := key + "="
+	for idx, entry := range environment {
+		if entry == key || strings.HasPrefix(entry, prefix) {
+			if value != "" {
+				environment[idx] = prefix + value
+			}
+			return environment
+		}
 	}
-	if value != "" {
-		environment[idx] = fmt.Sprintf("%s=%s", key, value)
-	}
-	return environment
+	return append(environment, prefix+value)
 }
 
 func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, userPort []string) (meshkitutils.HostPort, error) {

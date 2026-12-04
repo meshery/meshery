@@ -61,3 +61,56 @@ func TestStartCmdArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestUpsertServiceEnvVar(t *testing.T) {
+	tests := []struct {
+		name     string
+		env      []string
+		key      string
+		value    string
+		expected []string
+	}{
+		{
+			name:     "appends when key is absent",
+			env:      []string{"OTHER=1"},
+			key:      "PROVIDER",
+			value:    "Meshery",
+			expected: []string{"OTHER=1", "PROVIDER=Meshery"},
+		},
+		{
+			name:     "updates existing KEY=VALUE entry in place",
+			env:      []string{"PROVIDER=Meshery", "OTHER=1"},
+			key:      "PROVIDER",
+			value:    "None",
+			expected: []string{"PROVIDER=None", "OTHER=1"},
+		},
+		{
+			name:     "updates bare KEY entry in place",
+			env:      []string{"PROVIDER", "OTHER=1"},
+			key:      "PROVIDER",
+			value:    "Meshery",
+			expected: []string{"PROVIDER=Meshery", "OTHER=1"},
+		},
+		{
+			name:     "preserves existing entry when value is empty",
+			env:      []string{"MESHERY_SERVER_CALLBACK_URL=https://custom.example.com"},
+			key:      "MESHERY_SERVER_CALLBACK_URL",
+			value:    "",
+			expected: []string{"MESHERY_SERVER_CALLBACK_URL=https://custom.example.com"},
+		},
+		{
+			name:     "does not match unrelated keys sharing a prefix",
+			env:      []string{"PROVIDER_BASE_URLS=https://cloud.layer5.io"},
+			key:      "PROVIDER",
+			value:    "Meshery",
+			expected: []string{"PROVIDER_BASE_URLS=https://cloud.layer5.io", "PROVIDER=Meshery"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := upsertServiceEnvVar(tt.env, tt.key, tt.value)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
