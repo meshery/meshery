@@ -1,4 +1,4 @@
 Hi, 
-I am Sumit Sahu
-I have attended the Meet today...
-Had cool discussion with Maanvi and Mahak
+I am Sumit Sahu.
+I attended the newcomer meeting today.
+Had a great discussion with Maanvi and Mahak.
