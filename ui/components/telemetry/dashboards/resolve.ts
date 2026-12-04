@@ -17,7 +17,7 @@ const escapePromqlRegexLiteral = (value: string): string =>
     if (ch === '\\') return '\\\\\\\\';
     if (ch === '^' || ch === ']') return `\\\\${ch}`;
     return `[${ch}]`;
-  });
+  }).replace(/"/g, '\\"');
 
 /**
  * buildVarValues resolves each dashboard template variable to the string that
