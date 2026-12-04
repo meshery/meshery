@@ -386,10 +386,10 @@ func validateTokenObject(tokenObj map[string]string) error {
 // "None" aliases are treated as equivalent.
 func validateTokenProvider(tokenObj map[string]string) error {
 	tokenProvider := strings.TrimSpace(tokenObj[providerName])
+	tokenObj[providerName] = tokenProvider
 	if tokenProvider == "" {
 		return nil
 	}
-	tokenObj[providerName] = tokenProvider
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
 		return fmt.Errorf("failed to load meshconfig while validating token provider: %w", err)

@@ -1454,3 +1454,16 @@ tokens:
 		})
 	}
 }
+
+func TestValidateTokenProviderCanonicalizesWhitespaceOnly(t *testing.T) {
+	tokenObj := map[string]string{
+		tokenName:    "test-token",
+		providerName: "   \t\n ",
+	}
+	if err := validateTokenProvider(tokenObj); err != nil {
+		t.Fatalf("unexpected error for whitespace-only provider: %v", err)
+	}
+	if got := tokenObj[providerName]; got != "" {
+		t.Fatalf("tokenObj[%q] = %q, want empty string", providerName, got)
+	}
+}
