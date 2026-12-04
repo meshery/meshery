@@ -15,7 +15,39 @@ Connect and use Meshery adapters
 ## Synopsis
 
 Provisioning, configuration, and on-going operational management of cloud and cloud native infrastructure.
-	
+
+## Examples
+
+Deploy infrastructure using an adapter
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter deploy [mesh-name]
+
+</div>
+</div>
+</pre> 
+
+Validate conformance to predefined standards
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi
+
+</div>
+</div>
+</pre> 
+
+Remove deployed infrastructure
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter remove [mesh-name]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
