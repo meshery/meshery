@@ -81,7 +81,7 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 ### logs
 
-`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. For example, on a default Docker installation, run `mesheryctl system logs meshery`.
+`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. If a component name matches multiple Kubernetes pods, use the full pod name. For example, on a default Docker installation, run `mesheryctl system logs meshery`.
 
 ### dashboard
 
