@@ -205,8 +205,16 @@ export const LayoutActionButton = ({
     );
   }
 
+  // The tooltip names its child after the description while it is open, so the
+  // button would be announced (and matched) as the description instead of its
+  // label. aria-label keeps the label as the name, as in the icon-only case above.
   return (
-    <ActionButton variant="text" onClick={action} endIcon={<Icon {...iconsProps} />}>
+    <ActionButton
+      variant="text"
+      onClick={action}
+      aria-label={label}
+      endIcon={<Icon {...iconsProps} />}
+    >
       <CustomTooltip title={description} variant="standard">
         <div>{label}</div>
       </CustomTooltip>
