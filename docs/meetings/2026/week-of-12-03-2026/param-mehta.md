@@ -3,4 +3,4 @@ Hi, I'm Param, a computer science student from India. I've been contributing to 
 Links
 - **GitHub:** [x1-xh](https://github.com/x1-xh)
 LinkedIn: Param Mehta
-Kaelix: github.com/x1-xh/kaelix
+- **Kaelix:** [github.com/x1-xh/kaelix](https://github.com/x1-xh/kaelix)
