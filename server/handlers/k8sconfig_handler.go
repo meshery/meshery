@@ -307,6 +307,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			ctx.ConnectionID = connection.ID.String()
 			eventBuilder.ActedUpon(connection.ID)
 			status := connection.Status
+			localProvider, local := provider.(*models.DefaultLocalProvider)
 			// Guard against a provider returning a saved k8s connection with an
 			// empty status (observed when re-importing an already-existing
 			// cluster). A persisted context is at least DISCOVERED; normalize and
@@ -314,7 +315,14 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			// status.
 			if status == "" {
 				status = connections.DISCOVERED
-				if corrected, _, uerr := provider.UpdateConnectionStatusByID(token, connection.ID, status); uerr != nil {
+				var corrected *connections.Connection
+				var uerr error
+				if local {
+					_, corrected, uerr = localProvider.ConnectionPersister.UpdateConnectionInstanceStatusIf(&connection, []connections.ConnectionStatus{""}, status)
+				} else {
+					corrected, _, uerr = provider.UpdateConnectionStatusByID(token, connection.ID, status)
+				}
+				if uerr != nil {
 					log.Warn(uerr)
 				} else if corrected != nil {
 					connection = *corrected
@@ -382,6 +390,9 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			// if the machine previously failed initial startup with a nil Context,
 			// its Context is properly initialized.
 			var refreshErr error
+			if inst != nil && local && (inst.ConnectionCreatedAt == nil || !inst.ConnectionCreatedAt.Equal(connection.CreatedAt)) {
+				inst = nil
+			}
 			if inst != nil {
 				inst.UpdateContext(func(oldCtx interface{}) interface{} {
 					if oldCtx == nil {
@@ -427,7 +438,6 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				transitionCtx, cancel := backgroundDiscoveryContext(req.Context())
 				go func(inst *machines.StateMachine) {
 					defer cancel()
-					_, local := provider.(*models.DefaultLocalProvider)
 					if local && status == connections.DELETED {
 						return
 					}
@@ -437,7 +447,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 					}
 					event, err := inst.SendQueuedEvent(transitionCtx, eventType, status)
 					if local && eventType == machines.Discovery {
-						h.reportBackgroundDiscovery(provider, token, userID, event, err)
+						h.reportBackgroundDiscovery(provider, token, userID, event, err, inst.ConnectionCreatedAt)
 						return
 					}
 					if err != nil || machines.IsRecurrence(event, err) {

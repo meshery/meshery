@@ -197,7 +197,13 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 			return nil
 		}
 
-		return tx.Save(connection).Error
+		if err := tx.Save(connection).Error; err != nil {
+			return err
+		}
+		if strings.EqualFold(connection.Kind, "kubernetes") {
+			return tx.First(connection, "id = ?", connection.ID).Error
+		}
+		return nil
 	})
 
 	return connection, err
@@ -206,34 +212,30 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 // DeleteConnectionById deletes a connection by its ID.
 // Any related Kubernetes context and environment connection mappings are also removed.
 func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*connections.Connection, error) {
-	connection := connections.Connection{}
-	err := cp.DB.Where("id = ?", connectionID).First(&connection).Error
+	var connection connections.Connection
+	err := cp.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		connection, err = connectionForUpdate(tx, connectionID)
+		if err != nil {
+			return err
+		}
+		kubernetes, err := isPersistedKubernetesConnection(tx, &connection)
+		if err != nil {
+			return err
+		}
+		return deleteConnection(tx, &connection, kubernetes)
+	})
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrResultNotFound(err)
 		}
-		// Any other read failure left `connection` zero-valued and fell through
-		// to Delete, which then issued an unscoped DELETE against a struct with
-		// no primary key. Report the read failure instead of acting on a row we
-		// never loaded.
-		return nil, ErrDBRead(err)
-	}
-	// A Kubernetes connection's context row lives in its own table, and
-	// LoadAllK8sContext lists every row of it. Left behind, the context keeps
-	// being probed by the Kubernetes middlewares after its connection is gone,
-	// and every probe records a "Failed to retrieve the connection" event. The
-	// connection and its context therefore go together or not at all.
-	err = cp.DB.Transaction(func(tx *gorm.DB) error {
-		return deleteConnection(tx, &connection)
-	})
-	if err != nil {
 		return nil, ErrDBDelete(err, cp.fetchUserDetails().ID.String())
 	}
 
 	return &connection, nil
 }
 
-func deleteConnection(tx *gorm.DB, connection *connections.Connection) error {
+func deleteConnection(tx *gorm.DB, connection *connections.Connection, kubernetes bool) error {
 	if err := tx.Delete(connection).Error; err != nil {
 		return err
 	}
@@ -242,7 +244,7 @@ func deleteConnection(tx *gorm.DB, connection *connections.Connection) error {
 			return err
 		}
 	}
-	if !strings.EqualFold(connection.Kind, "kubernetes") {
+	if !kubernetes {
 		return nil
 	}
 	return tx.Where("connection_id = ?", connection.ID.String()).Delete(&K8sContext{}).Error

@@ -108,13 +108,13 @@ func (e *EventsPersister) getCountBySeverity(userID core.Uuid, eventStatus event
 // or it was resolved. The event is the server's own: one that names no source
 // is recorded with source EventSourceServer.
 func (e *EventsPersister) PersistEvent(event events.Event, token string) (PersistedEvent, error) {
-	return e.persist(withServerSource(event))
+	return e.persist(withServerSource(event), nil)
 }
 
 // PersistClientEvent records an event a client sent as PersistEvent does, but
 // with its source as sent: one that names no source is recorded without one.
 func (e *EventsPersister) PersistClientEvent(event events.Event, token string) (PersistedEvent, error) {
-	return e.persist(event)
+	return e.persist(event, nil)
 }
 
 // CorrelatesConditions is always true: the local database applies the
@@ -123,7 +123,11 @@ func (e *EventsPersister) CorrelatesConditions() bool {
 	return true
 }
 
-func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
+func (e *EventsPersister) PersistKubernetesConnectionFailure(event events.Event, createdAt time.Time) (PersistedEvent, error) {
+	return e.persist(withServerSource(event), &createdAt)
+}
+
+func (e *EventsPersister) persist(event events.Event, outageInstance *time.Time) (PersistedEvent, error) {
 	event = PrepareEventForPersistence(event, e.Log)
 	// Replay runs first: a create carrying an idempotencyKey its caller
 	// already used records nothing and is answered with the bound event. A
@@ -134,7 +138,7 @@ func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
 	} else if ok {
 		return PersistedEvent{Event: bound, Disposition: EventReplayed}, nil
 	}
-	if !correlatesEvent(event) {
+	if outageInstance == nil && !correlatesEvent(event) {
 		// A new event is inserted, never upserted: the producer minted its ID
 		// (events.NewEvent does, and BeforeCreate keeps it), so a plain INSERT
 		// is the one statement it needs. GORM's Create requires a pointer.
@@ -157,7 +161,7 @@ func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
 		return PersistedEvent{Event: &event, Disposition: EventCreated}, nil
 	}
 
-	persisted, err := e.persistCorrelatedEvent(event)
+	persisted, err := e.persistCorrelatedEvent(event, outageInstance)
 	if err != nil && isUniqueViolation(err) {
 		// Either this event was already recorded (a retry of the same event,
 		// whose ID is taken), or a concurrent create opened the condition
@@ -169,7 +173,7 @@ func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
 		} else if ok {
 			return replayed, nil
 		}
-		persisted, err = e.persistCorrelatedEvent(event)
+		persisted, err = e.persistCorrelatedEvent(event, outageInstance)
 	}
 	if err != nil {
 		return PersistedEvent{}, ErrPersistEvent(err)
@@ -288,54 +292,64 @@ func PersistAndPublishSystemEvent(persister SystemEventPersister, broadcaster *B
 // invariant against any writer.
 var correlatedEventsMu sync.Mutex
 
+func connectionConditionTransaction(db *gorm.DB, work func(*gorm.DB) error) error {
+	if db.Name() == "sqlite" {
+		correlatedEventsMu.Lock()
+		defer correlatedEventsMu.Unlock()
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if tx.Name() == "postgres" {
+			if err := tx.Exec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").Error; err != nil {
+				return err
+			}
+		}
+		return work(tx)
+	})
+}
+
 // ResolveConnectionCondition closes the open rows for a server-generated
 // connection resolution. Each row keeps its owner, ID and occurrence history.
 // A row observed after the resolution stays open, so a delayed recovery cannot
 // close a newer failure. The remote provider uses its owner-scoped event API
 // instead.
-func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, expectedStatus connections.ConnectionStatus) ([]events.Event, error) {
+func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, expectedStatus connections.ConnectionStatus, createdAt time.Time, completion *events.Event) ([]events.Event, error) {
 	if expectedStatus == "" || event.ActedUpon.IsNil() || event.CorrelationKey == nil || *event.CorrelationKey == "" || event.ResolvedAt == nil {
 		return nil, nil
 	}
 
-	db := l.EventsPersister.DB
-	if db.Name() == "sqlite" {
-		correlatedEventsMu.Lock()
-		defer correlatedEventsMu.Unlock()
-	}
-
-	var resolved []events.Event
-	err := db.Transaction(func(tx *gorm.DB) error {
-		isPostgres := tx.Name() == "postgres"
-		if isPostgres {
-			if err := tx.Exec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").Error; err != nil {
-				return err
-			}
-		}
-		connection := connections.Connection{}
-		query := tx.Select("status").Where("id = ?", event.ActedUpon)
-		if isPostgres {
-			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		if err := query.Take(&connection).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	var stored []events.Event
+	err := connectionConditionTransaction(l.EventsPersister.DB.DB, func(tx *gorm.DB) error {
+		connection, err := connectionForUpdate(tx, event.ActedUpon)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
-		} else if err != nil {
+		}
+		if err != nil {
 			return err
 		}
-		if connection.Status != expectedStatus {
+		if connection.Status != expectedStatus || !connection.CreatedAt.Equal(createdAt) {
 			return nil
 		}
-		var err error
-		resolved, err = resolveConnectionConditions(tx, event)
-		return err
+		resolved, empty, err := resolveConnectionConditions(tx, event)
+		if err != nil {
+			return err
+		}
+		if empty && completion != nil {
+			completed := PrepareEventForPersistence(withServerSource(*completion), l.Log)
+			if err := tx.Create(&completed).Error; err != nil {
+				return err
+			}
+			resolved = append(resolved, completed)
+		}
+		stored = resolved
+		return nil
 	})
 	if err != nil {
 		return nil, ErrPersistEvent(err)
 	}
-	return resolved, nil
+	return stored, nil
 }
 
-func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Event, error) {
+func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Event, bool, error) {
 	observedAt := resolutionObservedAt(event)
 	query := tx.Where(openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?",
 		*event.CorrelationKey, uuid.Nil)
@@ -346,7 +360,7 @@ func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Even
 	}
 	var open []events.Event
 	if err := query.Find(&open).Error; err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var resolved []events.Event
 	now := time.Now().UTC()
@@ -357,11 +371,11 @@ func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Even
 		var persisted PersistedEvent
 		updates := resolutionUpdates(&open[i], event, now)
 		if err := updateOpenEvent(tx, &open[i], updates, EventResolved, &persisted); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		resolved = append(resolved, *persisted.Event)
 	}
-	return resolved, nil
+	return resolved, len(open) == 0, nil
 }
 
 // IsKubernetesConnection also recognizes older rows that only have a persisted
@@ -384,20 +398,10 @@ func isPersistedKubernetesConnection(tx *gorm.DB, connection *connections.Connec
 	return result.Error == nil, result.Error
 }
 
-func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *connections.ConnectionPayload) (*connections.Connection, []events.Event, error) {
-	db := l.ConnectionPersister.DB
-	if db.Name() == "sqlite" {
-		correlatedEventsMu.Lock()
-		defer correlatedEventsMu.Unlock()
-	}
+func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt time.Time, update *connections.ConnectionPayload) (*connections.Connection, []events.Event, error) {
 	var connection connections.Connection
 	var stored []events.Event
-	err := db.Transaction(func(tx *gorm.DB) error {
-		if tx.Name() == "postgres" {
-			if err := tx.Exec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").Error; err != nil {
-				return err
-			}
-		}
+	err := connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		var err error
 		connection, err = connectionForUpdate(tx, event.ActedUpon)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -405,6 +409,9 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 		}
 		if err != nil {
 			return err
+		}
+		if !connection.CreatedAt.Equal(createdAt) {
+			return ErrResultNotFound(gorm.ErrRecordNotFound)
 		}
 		kubernetes, err := isPersistedKubernetesConnection(tx, &connection)
 		if err != nil {
@@ -414,7 +421,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 			return fmt.Errorf("connection %s is no longer Kubernetes", connection.ID)
 		}
 		if update == nil {
-			if err := deleteConnection(tx, &connection); err != nil {
+			if err := deleteConnection(tx, &connection, kubernetes); err != nil {
 				return err
 			}
 		} else {
@@ -439,7 +446,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 			name = connection.ID.String()
 		}
 		event.Description = fmt.Sprintf("Connection %s deleted.", name)
-		stored, err = resolveConnectionConditions(tx, event)
+		stored, _, err = resolveConnectionConditions(tx, event)
 		if err != nil {
 			return err
 		}
@@ -465,19 +472,29 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 // persistCorrelatedEvent applies the createEvent correlation steps to an event
 // for which correlatesEvent holds, in one transaction, and returns the event as
 // stored.
-func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedEvent, error) {
-	isSQLite := e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "sqlite"
-	if isSQLite {
-		correlatedEventsMu.Lock()
-		defer correlatedEventsMu.Unlock()
-	}
-
+func (e *EventsPersister) persistCorrelatedEvent(event events.Event, outageInstance *time.Time) (PersistedEvent, error) {
 	var persisted PersistedEvent
-	err := e.DB.Transaction(func(tx *gorm.DB) error {
-		if tx.Name() == "postgres" {
-			if err := tx.Exec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").Error; err != nil {
+	err := connectionConditionTransaction(e.DB.DB, func(tx *gorm.DB) error {
+		if outageInstance != nil {
+			connection, err := connectionForUpdate(tx, event.ActedUpon)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
 				return err
 			}
+			if connection.Status != connections.NOTFOUND || !connection.CreatedAt.Equal(*outageInstance) {
+				return nil
+			}
+			if !correlatesEvent(event) {
+				if err := tx.Create(&event).Error; err != nil {
+					return err
+				}
+				persisted = PersistedEvent{Event: &event, Disposition: EventCreated}
+				return bindIdempotencyKey(tx, event, event.ID)
+			}
+		}
+		if tx.Name() == "postgres" {
 			if err := tx.Exec(
 				"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
 				event.Owner.String(),

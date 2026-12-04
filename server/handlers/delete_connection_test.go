@@ -568,6 +568,11 @@ func TestLocalKubernetesDeletionRollsBackOnEventFailure(t *testing.T) {
 				if _, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID); ok {
 					t.Fatal("successful retry left the state machine tracked")
 				}
+				if method == "connection delete" {
+					if _, err := provider.GetK8sContext("", saved.ID.String()); !errors.Is(err, gorm.ErrRecordNotFound) {
+						t.Fatalf("legacy Kubernetes context lookup after deletion returned %v, want missing", err)
+					}
+				}
 			})
 		})
 	}
@@ -971,26 +976,63 @@ func TestDeleteConnectionTearsDownMachineTrackedDuringRetirement(t *testing.T) {
 }
 
 func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
-	for _, hardDelete := range []bool{true, false} {
-		t.Run(fmt.Sprintf("hardDelete=%t", hardDelete), func(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		hardDelete      bool
+		initializeFirst bool
+	}{
+		{name: "hard delete, teardown first", hardDelete: true},
+		{name: "hard delete, initialization first", hardDelete: true, initializeFirst: true},
+		{name: "soft delete followed by reactivation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			h, provider := newDeleteConnectionFixture(t)
 			tracker := h.ConnectionToStateMachineInstanceTracker
 			ctx := context.Background()
-			k8sContext := models.K8sContext{Name: "shared", Server: "https://cluster.example"}
+			api := httptest.NewServer(http.NotFoundHandler())
+			defer api.Close()
+			k8sContext := models.K8sContext{
+				Name: "shared", Server: api.URL,
+				Cluster: map[string]interface{}{"name": "shared", "cluster": map[string]interface{}{"server": api.URL}},
+				Auth:    map[string]interface{}{"name": "user", "user": map[string]interface{}{"token": "test"}},
+			}
 			original, err := provider.SaveK8sContext("", k8sContext, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if hardDelete {
-				tracker.Add(original.ID, &machines.StateMachine{ID: original.ID, ConnectionCreatedAt: &original.CreatedAt})
+			newRunningMachineContext := func(connectionID uuid.UUID) (*kubernetes.MachineCtx, <-chan struct{}) {
+				t.Helper()
+				kube := k8sContext
+				kube.ID = connectionID.String()
+				kube.ConnectionID = connectionID.String()
+				ctrls := models.NewMesheryControllersHelper(h.log, models.NewOperatorDeploymentConfig(nil), provider.GetGenericPersister(), nil, provider, h.SystemID)
+				ctrls.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).AddMeshsyncDataHandlers(ctx, kube, uuid.Nil, *h.SystemID, provider)
+				handler := ctrls.GetMeshSyncDataHandlersForEachContext()
+				if handler == nil {
+					t.Fatal("MeshSync fixture did not attach its data handler")
+				}
+				stopped := make(chan struct{})
+				stop := handler.StopFunc
+				handler.StopFunc = func() {
+					stop()
+					close(stopped)
+				}
+				t.Cleanup(func() { ctrls.RemoveMeshSyncDataHandler(ctx, kube.ID) })
+				return &kubernetes.MachineCtx{K8sContext: kube, MesheryCtrlsHelper: ctrls}, stopped
+			}
+			var oldStopped <-chan struct{}
+			if tc.hardDelete {
+				var oldCtx *kubernetes.MachineCtx
+				oldCtx, oldStopped = newRunningMachineContext(original.ID)
+				tracker.Add(original.ID, &machines.StateMachine{ID: original.ID, ConnectionCreatedAt: &original.CreatedAt, Context: oldCtx})
 			}
 			deletion := events.NewEvent().ActedUpon(original.ID).FromOwner(uuid.Must(uuid.NewV4())).
 				WithCategory("connection").WithAction("delete").Build()
 			var update *connections.ConnectionPayload
-			if !hardDelete {
+			if !tc.hardDelete {
 				update = &connections.ConnectionPayload{Status: connections.DELETED}
 			}
-			retired, _, err := provider.RetireConnection(*deletion, update)
+			retired, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1001,12 +1043,11 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			if _, _, err := provider.UpdateConnectionStatusByID("", current.ID, connections.CONNECTED); err != nil {
 				t.Fatal(err)
 			}
-			k8sContext.ConnectionID = current.ID.String()
-			machineCtx := &kubernetes.MachineCtx{K8sContext: k8sContext}
+			machineCtx, liveStopped := newRunningMachineContext(current.ID)
 			assign := func(_ context.Context, ctx interface{}, _ logger.Handler) (interface{}, *events.Event, error) {
 				return ctx, nil, nil
 			}
-			if hardDelete {
+			if tc.hardDelete && !tc.initializeFirst {
 				if _, err := helpers.TeardownKubernetesConnection(ctx, machineCtx, retired, true, uuid.Nil, tracker, h.log, provider); err != nil {
 					t.Fatal(err)
 				}
@@ -1020,8 +1061,20 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			}
 			deleted := make(chan struct{}, 1)
 			live.States[machines.DELETED] = machines.State{Action: &recordingDeleteAction{deleted: deleted}}
-			if _, err := helpers.TeardownKubernetesConnection(ctx, machineCtx, retired, hardDelete, uuid.Nil, tracker, h.log, provider); err != nil {
+			if tc.hardDelete {
+				select {
+				case <-oldStopped:
+				default:
+					t.Fatal("evicted machine did not stop its MeshSync handler")
+				}
+			}
+			if _, err := helpers.TeardownKubernetesConnection(ctx, machineCtx, retired, tc.hardDelete, uuid.Nil, tracker, h.log, provider); err != nil {
 				t.Fatal(err)
+			}
+			select {
+			case <-liveStopped:
+				t.Fatal("old teardown stopped the replacement's MeshSync handler")
+			default:
 			}
 			if tracked, ok := tracker.Get(current.ID); !ok || tracked != live || len(deleted) != 0 {
 				t.Fatalf("obsolete teardown changed the live machine, tracked=%t, teardown calls=%d", ok, len(deleted))

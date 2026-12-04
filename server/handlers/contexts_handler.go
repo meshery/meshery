@@ -251,23 +251,30 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		}
 	}
 
-	inst, err := mhelpers.InitializeMachineWithContext(
-		machineCtx,
-		req.Context(),
-		connectionUUID,
-		userID,
-		smInstanceTracker,
-		h.log,
-		provider,
-		machines.InitialState,
-		"kubernetes",
-		kubernetes.AssignInitialCtx,
-	)
+	var observed *connections.Connection
+	if local {
+		observed, _, err = localProvider.GetConnectionByID(token, connectionUUID)
+	}
+	var inst *machines.StateMachine
+	if err == nil {
+		inst, err = mhelpers.InitializeMachineWithContext(
+			machineCtx,
+			req.Context(),
+			connectionUUID,
+			userID,
+			smInstanceTracker,
+			h.log,
+			provider,
+			machines.InitialState,
+			"kubernetes",
+			kubernetes.AssignInitialCtx,
+		)
+	}
 	if err == nil && local {
 		deletion := newEvent().ActedUpon(connectionUUID).Build()
 		var retired *connections.Connection
 		var retirementEvents []events.Event
-		retired, retirementEvents, err = localProvider.RetireConnection(*deletion, &connections.ConnectionPayload{})
+		retired, retirementEvents, err = localProvider.RetireConnection(*deletion, observed.CreatedAt, &connections.ConnectionPayload{})
 		if err == nil {
 			h.publishConnectionEvents(retirementEvents)
 			teardownCtx := context.WithValue(req.Context(), models.AllKubeClusterKey, contexts)

@@ -1518,6 +1518,34 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	return l.UpdateConnection(nil, &connection)
 }
 
+func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload) (*connections.Connection, connections.ConnectionStatus, error) {
+	var updated connections.Connection
+	var prior connections.ConnectionStatus
+	err := l.ConnectionPersister.DB.Transaction(func(tx *gorm.DB) error {
+		current, err := connectionForUpdate(tx, observed.ID)
+		if err != nil {
+			return err
+		}
+		if !current.CreatedAt.Equal(observed.CreatedAt) ||
+			(current.Status == connections.DELETED && observed.Status != connections.DELETED) {
+			return gorm.ErrRecordNotFound
+		}
+		payload := *update
+		payload.ID = observed.ID
+		prior = current.Status
+		updated = connectionFromPayload(&payload, &current)
+		updated.CreatedAt = current.CreatedAt
+		if err := tx.Model(&current).Select("*").Omit("created_at").Updates(&updated).Error; err != nil {
+			return err
+		}
+		return tx.Take(&updated, "id = ?", observed.ID).Error
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return &updated, prior, nil
+}
+
 func connectionFromPayload(conn *connections.ConnectionPayload, existing *connections.Connection) connections.Connection {
 	createdAt := time.Now()
 	var owner *core.Uuid

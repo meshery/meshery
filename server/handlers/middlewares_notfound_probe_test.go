@@ -1064,7 +1064,7 @@ func TestReportBackgroundDiscoveryDropsStaleResolution(t *testing.T) {
 			resolution.ResolvedAt = &now
 			resolution.CorrelationKey = &key
 
-			h.reportBackgroundDiscovery(provider, "", user.ID, resolution, nil)
+			h.reportBackgroundDiscovery(provider, "", user.ID, resolution, nil, nil)
 
 			if c.wantPersisted {
 				if got := provider.persistedCount(); got != 1 {

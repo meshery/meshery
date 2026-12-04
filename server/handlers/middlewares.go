@@ -588,13 +588,15 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 		if !mhelpers.HasMachineContext(inst) {
 			continue
 		}
-		inst.ResetState()
+		if _, local := provider.(*models.DefaultLocalProvider); !local {
+			inst.ResetState()
+		}
 		go func(inst *machines.StateMachine) {
 			// Discovery outlives the request but must not wait indefinitely on Kubernetes.
 			discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 			defer cancel()
 			event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)
-			h.reportBackgroundDiscovery(provider, token, userUUID, event, err)
+			h.reportBackgroundDiscovery(provider, token, userUUID, event, err, inst.ConnectionCreatedAt)
 		}(inst)
 	}
 	return ctx, nil
@@ -607,54 +609,65 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // Recurrence: it is counted on the open condition without notifying anyone. A
 // routine successful Discovery retries unresolved local conditions without
 // creating a new event when no condition remains open.
-func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
-	h.reportDiscoveryOutcome(provider, token, userUUID, event, err, false)
+func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, createdAt *time.Time) {
+	h.reportDiscoveryOutcome(provider, token, userUUID, event, err, createdAt, false)
 }
 
-func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, manual bool) {
-	original := event
-
-	if err == nil && event != nil && event.ResolvedAt == nil {
-		if _, local := provider.(*models.DefaultLocalProvider); local {
-			if status, ok := eventCurrentStatus(event); ok && status == machines.CONNECTED && !event.ActedUpon.IsNil() {
-				// A later healthy observation retries a resolution whose earlier
-				// transaction failed after the connection status was saved.
-				recovery := *event
-				event = &recovery
-				key := models.KubernetesUnreachableConditionKey(event.ActedUpon)
-				observedAt := event.CreatedAt
-				event.CorrelationKey = &key
-				event.ResolvedAt = &observedAt
-				event.Severity = events.Success
-				event.Description = "kubernetes connection is reachable again"
-			}
-		}
+func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, createdAt *time.Time, manual bool) {
+	if provider == nil || event == nil {
+		return
 	}
-	if manual && err == nil && !machines.IsRecurrence(event, err) {
-		if local, ok := provider.(*models.DefaultLocalProvider); ok && event != nil && event.ResolvedAt != nil {
-			if h.resolveLocalConnectionOutcome(local, event) {
+	recurrence := machines.IsRecurrence(event, err)
+	if local, ok := provider.(*models.DefaultLocalProvider); ok {
+		key := models.KubernetesUnreachableConditionKey(event.ActedUpon)
+		if event.ResolvedAt == nil && event.CorrelationKey != nil && *event.CorrelationKey == key {
+			if createdAt == nil {
 				return
 			}
+			persisted, persistErr := local.PersistKubernetesConnectionFailure(*event, *createdAt)
+			if persistErr != nil {
+				if h.log != nil {
+					h.log.Error(persistErr)
+				}
+			} else if !recurrence && persisted.Event != nil && persisted.Disposition != models.EventReplayed &&
+				h.config != nil && h.config.EventBroadcaster != nil {
+				h.config.EventBroadcaster.Publish(userUUID, persisted.Event)
+			}
+			return
 		}
-		h.persistAndPublish(provider, token, userUUID, original)
-		return
+
+		if err == nil && !recurrence {
+			settled, ok := eventCurrentStatus(event)
+			if createdAt == nil || !ok || settled != machines.CONNECTED {
+				return
+			}
+			recovery := *event
+			var completion *events.Event
+			if recovery.ResolvedAt == nil {
+				observedAt := recovery.CreatedAt
+				recovery.CorrelationKey = &key
+				recovery.ResolvedAt = &observedAt
+				recovery.Severity = events.Success
+				recovery.Description = "kubernetes connection is reachable again"
+				if manual {
+					completed := *event
+					completed.Owner = &userUUID
+					completion = &completed
+				}
+			}
+			stored, persistErr := local.ResolveConnectionCondition(recovery, connections.ConnectionStatus(settled), *createdAt, completion)
+			if persistErr != nil {
+				if h.log != nil {
+					h.log.Error(persistErr)
+				}
+				return
+			}
+			h.publishConnectionEvents(stored)
+			return
+		}
 	}
-	if provider == nil || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
-		return
-	}
-	// A Discovery resolution is reported only while the connection is
-	// still in the state the Discovery settled it in. SendEvent's
-	// conditional write (issue #23248) already refuses to move a
-	// connection the user has since disconnected, but the resolution is
-	// persisted later, in this goroutine, after SendEvent returns: a
-	// disconnect landing in between would otherwise close the
-	// unreachable condition and broadcast "reachable again" for a
-	// connection the user just disconnected. Re-read the stored status
-	// here and drop the resolution when it no longer matches the state
-	// the event says the Discovery settled in. Recurrences and failures
-	// are unaffected: they carry no resolution to drop.
-	if err == nil && event.ResolvedAt != nil {
-		if _, local := provider.(*models.DefaultLocalProvider); !local && !discoveryResolutionStillCurrent(provider, token, event) {
+	if err == nil && !recurrence {
+		if event.ResolvedAt == nil || !discoveryResolutionStillCurrent(provider, token, event) {
 			return
 		}
 	}
@@ -744,31 +757,7 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 		}
 		return
 	}
-	if err == nil && event.ResolvedAt != nil && event.CorrelationKey != nil {
-		// This is a server-generated recovery for shared connection state.
-		// Client-submitted resolutions still go through the owner-scoped API.
-		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
-			h.resolveLocalConnectionOutcome(localProvider, event)
-			return
-		}
-	}
 	h.persistAndPublish(provider, token, userID, event)
-}
-
-func (h *Handler) resolveLocalConnectionOutcome(provider *models.DefaultLocalProvider, event *events.Event) bool {
-	settled, ok := eventCurrentStatus(event)
-	if !ok {
-		return false
-	}
-	resolved, err := provider.ResolveConnectionCondition(*event, connections.ConnectionStatus(settled))
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		return false
-	}
-	h.publishConnectionEvents(resolved)
-	return len(resolved) != 0
 }
 
 func (h *Handler) publishConnectionEvents(stored []events.Event) {
@@ -1022,12 +1011,14 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 		return nil
 	}
 
-	inst.ResetState()
+	if _, local := provider.(*models.DefaultLocalProvider); !local {
+		inst.ResetState()
+	}
 	go func(inst *machines.StateMachine) {
 		discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 		defer cancel()
 		event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)
-		h.reportBackgroundDiscovery(provider, token, userUUID, event, err)
+		h.reportBackgroundDiscovery(provider, token, userUUID, event, err, inst.ConnectionCreatedAt)
 		if afterProbe != nil {
 			afterProbe(event, err)
 		}

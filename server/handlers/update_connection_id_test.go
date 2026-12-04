@@ -17,6 +17,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // putConnection sends PUT /api/integrations/connections/{connectionId} with a
@@ -33,6 +34,48 @@ func putConnectionBody(h *Handler, provider models.Provider, id, body string) *h
 	rec := httptest.NewRecorder()
 	h.UpdateConnectionById(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
 	return rec
+}
+
+func TestPutKubernetesStatusRequiresObservedInstance(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		name := "deleted"
+		if replace {
+			name = "replaced"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, provider := newDeleteConnectionFixture(t)
+			persister := provider.ConnectionPersister
+			original, err := persister.SaveConnection(&connections.Connection{
+				Name: "original", Kind: "kubernetes", Status: connections.CONNECTED, CreatedAt: time.Now().Add(-time.Minute),
+			})
+			require.NoError(t, err)
+			changed := false
+			require.NoError(t, persister.DB.Callback().Query().After("gorm:query").Register("test:replace_after_put_lookup", func(tx *gorm.DB) {
+				if changed || tx.Statement.Table != "connections" {
+					return
+				}
+				changed = true
+				_, err := provider.DeleteConnection(nil, original.ID)
+				require.NoError(t, err)
+				if replace {
+					_, err := persister.SaveConnection(&connections.Connection{
+						ID: original.ID, Name: "replacement", Kind: "kubernetes", Status: connections.DISCOVERED,
+					})
+					require.NoError(t, err)
+				}
+			}))
+			rec := putConnectionBody(h, provider, original.ID.String(), `{"status":"ignored"}`)
+			require.GreaterOrEqual(t, rec.Code, http.StatusBadRequest, rec.Body.String())
+			stored, err := persister.GetConnection(original.ID, "")
+			if replace {
+				require.NoError(t, err)
+				assert.Equal(t, "replacement", stored.Name)
+				assert.Equal(t, connections.DISCOVERED, stored.Status)
+			} else {
+				require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			}
+		})
+	}
 }
 
 func countConnections(t *testing.T, provider *models.DefaultLocalProvider) int64 {
@@ -271,7 +314,7 @@ func TestNotifySmOfConnectionStatusChangeByKind(t *testing.T) {
 
 	for _, kind := range []string{"prometheus", "grafana", "anthropic-claude"} {
 		t.Run(kind+" skips the Kubernetes path", func(t *testing.T) {
-			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind, nil)
+			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind, time.Time{}, nil)
 			require.NoError(t, err)
 			assert.NotEqual(t, events.Error, event.Severity)
 			assert.Empty(t, h.ConnectionToStateMachineInstanceTracker.ConnectToInstanceMap)
@@ -280,7 +323,7 @@ func TestNotifySmOfConnectionStatusChangeByKind(t *testing.T) {
 
 	for _, kind := range []string{"kubernetes", "Kubernetes", ""} {
 		t.Run("kind '"+kind+"' keeps the Kubernetes path", func(t *testing.T) {
-			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind, nil)
+			event, err := h.NotifySmOfConnectionStatusChange(context.Background(), userID, provider, "", newPayload(), kind, time.Time{}, nil)
 			require.Error(t, err, "the K8s context lookup must still run for this kind")
 			assert.Equal(t, events.Error, event.Severity)
 		})

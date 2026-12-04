@@ -681,13 +681,18 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	var updatedConnection *connections.Connection
 	var retirementEvents []events.Event
 	local, isLocal := provider.(*models.DefaultLocalProvider)
-	var retiringLocally bool
-	if isLocal && connection.Status == connections.DELETED {
-		retiringLocally, err = local.IsKubernetesConnection(existing)
+	var localKubernetes bool
+	if isLocal {
+		localKubernetes, err = local.IsKubernetesConnection(existing)
 	}
+	retiringLocally := localKubernetes && connection.Status == connections.DELETED
 	if err == nil && retiringLocally {
 		deletion := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("delete").Build()
-		updatedConnection, retirementEvents, err = local.RetireConnection(*deletion, connection)
+		updatedConnection, retirementEvents, err = local.RetireConnection(*deletion, existing.CreatedAt, connection)
+	} else if err == nil && localKubernetes {
+		var prior connections.ConnectionStatus
+		updatedConnection, prior, err = local.UpdateKubernetesConnection(existing, connection)
+		statusCtx = machines.WithPriorStatus(statusCtx, prior)
 	} else if err == nil {
 		updatedConnection, err = provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	}
@@ -725,7 +730,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		}
 	}
 	if notifyStatus {
-		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, kind, retired)
+		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, kind, updatedConnection.CreatedAt, retired)
 		if notifyErr != nil {
 			// The new status is already saved, so the response stays 200, but the
 			// failure must not vanish: log it as well as persisting the event.
@@ -740,7 +745,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string, retired *connections.Connection) (events.Event, error) {
+func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string, createdAt time.Time, retired *connections.Connection) (events.Event, error) {
 	connectionID := connection.ID
 
 	systemID := uuid.Nil
@@ -841,6 +846,9 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 			h.log.Debug(fmt.Sprintf("machine instance for connection %s has no context assigned, skipping the %q event", connectionID, connection.Status))
 			return *eventBuilder.Build(), nil
 		}
+		if local && (inst.ConnectionCreatedAt == nil || !inst.ConnectionCreatedAt.Equal(createdAt)) {
+			return *eventBuilder.Build(), nil
+		}
 
 		// detach from the http request lifecycle so that the goroutine isn't cancelled when
 		// the handler returns, while preserving context values and enforcing a bounded execution deadline.
@@ -850,11 +858,10 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 			eventType := helpers.StatusToEvent(status)
 			if prior, _ := machines.PriorStatusFrom(detachedCtx); local && eventType == machines.Connect && prior == connections.NOTFOUND {
 				eventType = machines.Discovery
-				inst.ResetState()
 			}
 			event, err := inst.SendQueuedEvent(detachedCtx, eventType, status)
 			if local && eventType == machines.Discovery {
-				h.reportDiscoveryOutcome(provider, token, userID, event, err, true)
+				h.reportDiscoveryOutcome(provider, token, userID, event, err, inst.ConnectionCreatedAt, true)
 				return
 			}
 			if err != nil {
@@ -1055,7 +1062,7 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	var deletedConnection *connections.Connection
 	var retirementEvents []events.Event
 	if isLocal && isKubernetes {
-		deletedConnection, retirementEvents, err = local.RetireConnection(*eventBuilder.Build(), nil)
+		deletedConnection, retirementEvents, err = local.RetireConnection(*eventBuilder.Build(), existing.CreatedAt, nil)
 	} else {
 		prepareTeardown()
 		if inst != nil && helpers.HasMachineContext(inst) {
