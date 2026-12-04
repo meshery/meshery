@@ -383,8 +383,6 @@ func TestDisconnectAndDeleteDetachHTTPCancellation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for DisconnectAction async detach goroutine")
 	}
-	mDisc.setupLock.Lock() //nolint:staticcheck // SA2001: wait for detachFromClusterAsync to release setupLock
-	mDisc.setupLock.Unlock()
 
 	// 2. DeleteAction on a fresh connected MachineCtx
 	delObservedCh := make(chan detachObservation, 1)
@@ -430,8 +428,6 @@ func TestDisconnectAndDeleteDetachHTTPCancellation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for DeleteAction async detach goroutine")
 	}
-	mDel.setupLock.Lock() //nolint:staticcheck // SA2001: wait for detachFromClusterAsync to release setupLock
-	mDel.setupLock.Unlock()
 
 	select {
 	case gotToken := <-flushTokenCh:

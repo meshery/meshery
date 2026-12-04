@@ -51,6 +51,24 @@ type AutoRegistrationHelper struct {
 	startOnce   sync.Once
 	lifecycleMu sync.Mutex
 	doneCh      chan struct{}
+	stopCtx     context.Context
+	stopCancel  context.CancelFunc
+}
+
+func (arh *AutoRegistrationHelper) ensureStopContext() context.Context {
+	arh.lifecycleMu.Lock()
+	defer arh.lifecycleMu.Unlock()
+	if arh.stopCtx == nil {
+		arh.stopCtx, arh.stopCancel = context.WithCancel(context.Background())
+	}
+	return arh.stopCtx
+}
+
+func (arh *AutoRegistrationHelper) isStopping() bool {
+	arh.lifecycleMu.Lock()
+	stopCtx := arh.stopCtx
+	arh.lifecycleMu.Unlock()
+	return stopCtx != nil && stopCtx.Err() != nil
 }
 
 // NewAutoRegistrationHelper constructs an isolated AutoRegistrationHelper instance.
@@ -95,6 +113,7 @@ func (arh *AutoRegistrationHelper) Stop(ctx context.Context) error {
 	}
 	arh.lifecycleMu.Lock()
 	doneCh := arh.doneCh
+	stopCancel := arh.stopCancel
 	arh.lifecycleMu.Unlock()
 	if doneCh == nil {
 		return nil
@@ -108,6 +127,9 @@ func (arh *AutoRegistrationHelper) Stop(ctx context.Context) error {
 	case <-doneCh:
 		return nil
 	case <-ctx.Done():
+		if stopCancel != nil {
+			stopCancel()
+		}
 		return ctx.Err()
 	}
 }
@@ -162,12 +184,16 @@ func (arh *AutoRegistrationHelper) processRegistration() {
 		workers = defaultAutoRegWorkers
 	}
 
+	stopCtx := arh.ensureStopContext()
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for data := range regChan {
+				if stopCtx.Err() != nil {
+					return
+				}
 				arh.handleRegistrationSafely(sysID, data)
 			}
 		}()
@@ -195,6 +221,9 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 		return
 	}
 
+	if arh.isStopping() {
+		return
+	}
 	connType := getTypeOfConnection(&data.Obj)
 	if connType == "" {
 		return
@@ -202,13 +231,17 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 
 	connectionDefs := arh.getConnectionDefinitions(connType)
 	connectionName := helpers.FormatToTitleCase(connType)
+	baseCtx := arh.ensureStopContext()
 	for _, connectionDef := range connectionDefs {
+		if arh.isStopping() {
+			return
+		}
 		urls, err := utils.Cast[[]interface{}](compCapabilites["urls"])
 		if err != nil {
 			return
 		}
 
-		ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
+		ctx := context.WithValue(baseCtx, models.UserCtxKey, &models.User{ID: userID})
 		ctx = context.WithValue(ctx, models.SystemIDKey, sysID)
 		ctx = context.WithValue(ctx, models.TokenCtxKey, data.MeshsyncDataHandler.Token)
 
@@ -245,6 +278,9 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				continue
 			}
 
+			if arh.isStopping() {
+				return
+			}
 			// Delete the meshsync resource which has been upgraded to Connection.
 			if arh.dbHandler != nil {
 				_ = arh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Delete(&meshsyncmodel.KubernetesResource{ID: data.Obj.ID})

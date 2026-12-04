@@ -167,6 +167,7 @@ func cloneRequestForRetry(req *http.Request) (*http.Request, error) {
 
 func (l *RemoteProvider) doRequestHelper(req *http.Request, token string) (*http.Response, error) {
 	c := &http.Client{
+		Timeout:   30 * time.Second,
 		Transport: tracing.NewTransport(http.DefaultTransport), // Create tracing transport to pass tracing context
 	}
 	req.Header.Set("Authorization", fmt.Sprintf("bearer %s", token))

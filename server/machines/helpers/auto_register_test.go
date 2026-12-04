@@ -177,12 +177,6 @@ func TestProcessRegistrationBoundedWorkersEmptyDefsAndStop(t *testing.T) {
 		t.Fatal("timed out waiting for bounded workers to saturate")
 	}
 
-	shortCtx, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancelShort()
-	if err := arh.Stop(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected context.DeadlineExceeded while blocked, got: %v", err)
-	}
-
 	releaseOnce.Do(func() { close(release) })
 	closeRegOnce.Do(func() { close(regCh) })
 
@@ -197,6 +191,79 @@ func TestProcessRegistrationBoundedWorkersEmptyDefsAndStop(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&fetchCalls); got != 12 {
 		t.Fatalf("expected 12 fetch calls when returning empty defs, got %d", got)
+	}
+}
+
+func TestAutoRegistrationHelperStopCancelsRemainingQueuedItems(t *testing.T) {
+	regCh := make(chan models.MeshSyncRegistrationData, 10)
+	arh := NewAutoRegistrationHelper(nil, nil, nil, nil)
+	arh.regChan = regCh
+	arh.workerCount = 1
+
+	release := make(chan struct{})
+	started := make(chan struct{})
+	var startOnce sync.Once
+	var releaseOnce sync.Once
+	var closeRegOnce sync.Once
+	var fetchCalls int32
+
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		closeRegOnce.Do(func() { close(regCh) })
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = arh.Stop(cleanupCtx)
+	})
+
+	arh.fetchDefs = func(string) []component.ComponentDefinition {
+		atomic.AddInt32(&fetchCalls, 1)
+		startOnce.Do(func() { close(started) })
+		<-release
+		return nil
+	}
+
+	arh.Start()
+
+	item := models.MeshSyncRegistrationData{
+		Obj: meshsyncmodel.KubernetesResource{
+			Kind: "Service",
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "prometheus-server",
+			},
+			ComponentMetadata: map[string]interface{}{
+				"capabilities": map[string]interface{}{
+					"connection": true,
+					"urls":       []interface{}{},
+				},
+			},
+		},
+	}
+	for i := 0; i < 5; i++ {
+		regCh <- item
+	}
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for worker to start first item")
+	}
+
+	shortCtx, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	if err := arh.Stop(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded while worker blocked, got: %v", err)
+	}
+
+	releaseOnce.Do(func() { close(release) })
+	closeRegOnce.Do(func() { close(regCh) })
+
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelDrain()
+	if err := arh.Stop(drainCtx); err != nil {
+		t.Fatalf("expected Stop after release to succeed, got: %v", err)
+	}
+	if got := atomic.LoadInt32(&fetchCalls); got != 1 {
+		t.Fatalf("expected remaining queued items to be skipped after Stop cancellation, got %d fetch calls", got)
 	}
 }
 
