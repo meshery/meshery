@@ -26,6 +26,6 @@ internship, I want to keep growing as a developer and help others get started to
 
 ### Links
 * **Email:** bishnoi.pramila.rg@gmail.com
-* **LinkedIn:** [(https://www.linkedin.com/in/pramila-bishnoi-638b04288/)]
+* **LinkedIn:** [pramila-bishnoi](https://www.linkedin.com/in/pramila-bishnoi-638b04288/)
 * **GitHub:** [https://github.com/pramila-bishnoi](https://github.com/pramila-bishnoi)
-* **LeetCode:** [https://leetcode.com/u/Pramila_Bishnoi/]
+* **LeetCode:** [Pramila_Bishnoi](https://leetcode.com/u/Pramila_Bishnoi/)
