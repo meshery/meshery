@@ -17,13 +17,20 @@ package system
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
@@ -129,4 +136,102 @@ func TestStopKubernetesDeletesHonorContext(t *testing.T) {
 		assert.ErrorIs(t, invokeDeleteCRs(ctx, meshkitClient), context.Canceled)
 		assert.Zero(t, hits.Load())
 	})
+}
+
+func TestStopCmdCancelsInFlightKubernetesDelete(t *testing.T) {
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/meshery/deployments":
+			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery"}}]}`)
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/namespaces/meshery/brokers/meshery-broker"):
+			_, _ = io.Copy(io.Discard, r.Body)
+			close(started)
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-release:
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, server.URL)), 0600))
+	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	oldCurrentContext, oldContexts := viper.Get("current-context"), viper.Get("contexts")
+	oldSilent, oldForce, oldTemp, oldLogger := utils.SilentFlag, forceDelete, tempContext, utils.Log
+	t.Cleanup(func() {
+		viper.Set("current-context", oldCurrentContext)
+		viper.Set("contexts", oldContexts)
+		utils.SilentFlag, forceDelete, tempContext, utils.Log = oldSilent, oldForce, oldTemp, oldLogger
+	})
+	viper.Set("current-context", "test")
+	viper.Set("contexts", map[string]any{"test": map[string]string{"platform": platformKubernetes}})
+	utils.SilentFlag, forceDelete, tempContext = true, false, ""
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	finished := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		finished <- stopCmd.RunE(cmd, nil)
+	}()
+	defer func() {
+		cancel()
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("system stop did not exit during cleanup")
+		}
+	}()
+
+	select {
+	case <-started:
+	case err := <-finished:
+		t.Fatalf("system stop returned before starting the DELETE: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("system stop did not start the DELETE")
+	}
+
+	cancel()
+	select {
+	case err := <-finished:
+		require.ErrorContains(t, err, context.Canceled.Error())
+	case <-time.After(3 * time.Second):
+		t.Fatal("system stop did not return after its caller canceled")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the Kubernetes API did not observe the canceled request")
+	}
 }
