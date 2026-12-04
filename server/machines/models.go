@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
 )
 
 const (
@@ -56,6 +58,10 @@ type Events map[EventType]StateType
 type StateMachine struct {
 	// ID to trace the events originated from the machine, also used in logs
 	ID core.Uuid
+
+	// ConnectionCreatedAt binds a tracked local machine to its original row.
+	// It is set before the instance is published in the tracker.
+	ConnectionCreatedAt *time.Time
 
 	UserID core.Uuid
 
@@ -106,7 +112,8 @@ func WithPriorStatus(ctx context.Context, status connections.ConnectionStatus) c
 	return context.WithValue(ctx, priorStatusCtxKey{}, status)
 }
 
-func priorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
+// PriorStatusFrom returns the status saved before a status-change request.
+func PriorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
 	status, ok := ctx.Value(priorStatusCtxKey{}).(connections.ConnectionStatus)
 	return status, ok && status != ""
 }
@@ -245,11 +252,12 @@ func (sm *StateMachine) RunDeleteTeardown(ctx context.Context) (*events.Event, e
 	return sm.sendEvent(ctx, Delete, nil, false, nil)
 }
 
-type discoveryConnectionIDKey struct{}
+type discoveryConnectionKey struct{}
 
-func DiscoveryConnectionID(ctx context.Context) core.Uuid {
-	id, _ := ctx.Value(discoveryConnectionIDKey{}).(core.Uuid)
-	return id
+// DiscoveryConnection returns the persisted row observed before a local probe.
+func DiscoveryConnection(ctx context.Context) *connections.Connection {
+	connection, _ := ctx.Value(discoveryConnectionKey{}).(*connections.Connection)
+	return connection
 }
 
 func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool, expectedStatus *connections.ConnectionStatus) (*events.Event, error) {
@@ -262,8 +270,11 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 	statusReadFailure := func(err error) (*events.Event, error) {
 		return events.NewEvent().WithDescription(fmt.Sprintf("Failed to retrieve the connection with id %s to update status.", sm.ID)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).FromSystem(systemID).FromOwner(userUUID).ActedUpon(sm.ID).WithCategory("connection").WithAction("update").Build(), err
 	}
+	originalEventType := eventType
+	localProvider, local := sm.Provider.(*models.DefaultLocalProvider)
+	localDiscovery := local && originalEventType == Discovery
 	var connection *connections.Connection
-	if expectedStatus != nil {
+	if expectedStatus != nil || localDiscovery {
 		var statusCode int
 		var err error
 		connection, statusCode, err = sm.Provider.GetConnectionByID(token, sm.ID)
@@ -273,8 +284,13 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		if err != nil {
 			return statusReadFailure(err)
 		}
-		if connection == nil || connection.Status != *expectedStatus {
+		if connection == nil ||
+			(expectedStatus != nil && connection.Status != *expectedStatus) ||
+			(sm.ConnectionCreatedAt != nil && !connection.CreatedAt.Equal(*sm.ConnectionCreatedAt)) {
 			return nil, nil
+		}
+		if localDiscovery {
+			ctx = context.WithValue(ctx, discoveryConnectionKey{}, connection)
 		}
 	}
 
@@ -285,17 +301,6 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 	// failed, not the one the caller originally sent.
 	invalidTransitionEvent := func(failedEventType EventType, err error) *events.Event {
 		return events.NewEvent().WithDescription(fmt.Sprintf("Invalid status change requested to %s for connection type %s.", failedEventType, sm.Name)).ActedUpon(sm.ID).FromOwner(userUUID).FromSystem(systemID).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build()
-	}
-
-	// eventType is reassigned inside the transition loop (to the recovery event,
-	// then ultimately to NoOp), so capture the caller's original event up front.
-	// It is needed after the loop to (a) skip the status update on an Exit event
-	// and (b) restrict failure de-duplication to the background Discovery path.
-	originalEventType := eventType
-	_, local := sm.Provider.(*models.DefaultLocalProvider)
-	localDiscovery := local && originalEventType == Discovery
-	if localDiscovery {
-		ctx = context.WithValue(ctx, discoveryConnectionIDKey{}, sm.ID)
 	}
 
 	// failureErr and failureEvent capture the FIRST genuine failure inside the
@@ -460,6 +465,11 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		sm.CurrentState = initialState
 		sm.PreviousState = initialPreviousState
 	}
+	if localDiscovery && errors.Is(failureErr, gorm.ErrRecordNotFound) {
+		sm.CurrentState = initialState
+		sm.PreviousState = initialPreviousState
+		return nil, nil
+	}
 	var discoveryObservedAt time.Time
 	if localDiscovery {
 		discoveryObservedAt = time.Now().UTC()
@@ -500,7 +510,7 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 			sm.PreviousState = initialPreviousState
 		}
 
-		if expectedStatus == nil {
+		if connection == nil {
 			var err error
 			connection, _, err = sm.Provider.GetConnectionByID(token, sm.ID)
 			if err != nil {
@@ -548,7 +558,15 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 			if expectedStatus != nil {
 				fromStatuses = []connections.ConnectionStatus{*expectedStatus}
 			}
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, fromStatuses, connections.ConnectionStatus(targetState))
+			var applied bool
+			var updated *connections.Connection
+			var uerr error
+			if local {
+				applied, updated, uerr = localProvider.ConnectionPersister.UpdateConnectionInstanceStatusIf(
+					connection, fromStatuses, connections.ConnectionStatus(targetState))
+			} else {
+				applied, updated, uerr = sm.Provider.UpdateConnectionStatusIf(token, sm.ID, fromStatuses, connections.ConnectionStatus(targetState))
+			}
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or
@@ -556,7 +574,8 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 				// rolling back in-memory state, as below: if the database
 				// already reflects targetState, keep in-memory state
 				// aligned with the database rather than rolling back.
-				if reconciled, _, getErr := sm.Provider.GetConnectionByID(token, sm.ID); getErr == nil && reconciled != nil && reconciled.Status == connections.ConnectionStatus(targetState) {
+				if reconciled, _, getErr := sm.Provider.GetConnectionByID(token, sm.ID); getErr == nil && reconciled != nil &&
+					(!local || reconciled.CreatedAt.Equal(connection.CreatedAt)) && reconciled.Status == connections.ConnectionStatus(targetState) {
 					sm.Log.Debugf("%s: update reported error (%v) but database persisted target state %s", sm.Name, uerr, targetState)
 					connection = reconciled
 				} else {
@@ -679,24 +698,14 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 	// machine, so the status this send read is already the new one; such a
 	// request names the status the connection had with WithPriorStatus.
 	var leftNotFound bool
-	if prior, ok := priorStatusFrom(ctx); ok {
+	if prior, ok := PriorStatusFrom(ctx); ok {
 		leftNotFound = prior == connections.ConnectionStatus(NOTFOUND)
 	} else {
 		leftNotFound = statusChanged && persistedStatusKnown && persistedStatus == connections.ConnectionStatus(NOTFOUND)
 	}
-	if leftNotFound && sm.CurrentState != NOTFOUND && !(local && originalEventType == Delete) {
+	if !local && leftNotFound && sm.CurrentState != NOTFOUND {
 		if key := sm.conditionKey(models.ConditionUnreachable); key != "" {
-			if local {
-				if event.Metadata == nil {
-					event.Metadata = make(map[string]interface{})
-				}
-				event.Metadata["currentStatus"] = sm.CurrentState
-				event.ActedUpon = sm.ID
-			}
 			resolvedAt := time.Now().UTC()
-			if localDiscovery {
-				resolvedAt = discoveryObservedAt
-			}
 			event.CorrelationKey = &key
 			event.ResolvedAt = &resolvedAt
 			event.Category = "connection"

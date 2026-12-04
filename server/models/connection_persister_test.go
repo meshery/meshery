@@ -21,7 +21,7 @@ func TestDiscoveryRepairSkipsIneligibleConnections(t *testing.T) {
 				t.Fatal(err)
 			}
 			serverID := mustUUID(t)
-			err = provider.UpdateDiscoveredK8sConnection(original.ID, K8sContext{Name: "cluster", KubernetesServerID: &serverID})
+			err = provider.UpdateDiscoveredK8sConnection(original, K8sContext{Name: "cluster", KubernetesServerID: &serverID})
 			if err == nil {
 				t.Fatal("discovery accepted an ineligible connection")
 			}
@@ -31,6 +31,34 @@ func TestDiscoveryRepairSkipsIneligibleConnections(t *testing.T) {
 				t.Fatalf("discovery changed an ineligible connection: %+v, error %v", stored, err)
 			}
 		})
+	}
+}
+
+func TestDiscoveryRepairSkipsReplacementWithSameID(t *testing.T) {
+	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: newMigratedDB(t)}}
+	persister := provider.ConnectionPersister
+	id := mustUUID(t)
+	original, err := persister.SaveConnection(&connections.Connection{
+		ID: id, Kind: "kubernetes", Status: connections.NOTFOUND, CreatedAt: time.Now().Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := persister.DB.Delete(original).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persister.SaveConnection(&connections.Connection{
+		ID: id, Name: "replacement", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	serverID := mustUUID(t)
+	if err := provider.UpdateDiscoveredK8sConnection(original, K8sContext{KubernetesServerID: &serverID}); err == nil {
+		t.Fatal("discovery accepted a replacement connection")
+	}
+	stored, err := persister.GetConnection(id, "")
+	if err != nil || stored.Name != "replacement" || len(stored.Metadata) != 0 {
+		t.Fatalf("discovery changed the replacement: %+v, error %v", stored, err)
 	}
 }
 

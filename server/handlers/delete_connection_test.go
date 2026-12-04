@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -474,7 +476,7 @@ func TestLocalKubernetesDeletionRollsBackOnEventFailure(t *testing.T) {
 				user := &models.User{ID: uuid.Must(uuid.NewV4())}
 				owner := uuid.Must(uuid.NewV4())
 				saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
-					Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED,
+					Name: "shared", ConnectionType: "platform", Status: connections.CONNECTED,
 				})
 				if err != nil {
 					t.Fatalf("save connection: %v", err)
@@ -748,9 +750,10 @@ func TestDeleteConnectionStopsProbingTheDeletedConnection(t *testing.T) {
 	if rec := deleteConnection(t, h, provider, saved.ID); rec.Code != http.StatusOK {
 		t.Fatalf("delete: status = %d. body: %s", rec.Code, rec.Body.String())
 	}
-	if _, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID); ok {
-		t.Error("the deleted connection's machine is still tracked")
-	}
+	require.Eventually(t, func() bool {
+		_, tracked := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID)
+		return !tracked
+	}, 5*time.Second, 10*time.Millisecond, "the deleted connection's machine is still tracked")
 
 	countEvents := func() int64 {
 		var n int64
@@ -841,8 +844,14 @@ func TestDeleteConnection_KubernetesKindTriggersTeardown(t *testing.T) {
 		t.Fatalf("save connection: %v", err)
 	}
 
-	deleteCh := make(chan struct{}, 1)
-	action := &recordingDeleteAction{deleted: deleteCh, onDelete: func() {
+	teardownStarted := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	action := &recordingDeleteAction{onDelete: func() {
+		defer func() { <-release }()
+		close(teardownStarted)
 		if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); !errors.Is(err, gorm.ErrRecordNotFound) {
 			t.Errorf("teardown observed connection lookup error %v, want the committed deletion", err)
 		}
@@ -864,21 +873,24 @@ func TestDeleteConnection_KubernetesKindTriggersTeardown(t *testing.T) {
 		},
 	})
 
-	rec := deleteConnection(t, h, provider, saved.ID)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-
+	response := make(chan *httptest.ResponseRecorder, 1)
+	go func() { response <- deleteConnection(t, h, provider, saved.ID) }()
 	select {
-	case <-deleteCh:
-		// Teardown action executed as expected
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("expected teardown action to be executed, but none was triggered")
+	case rec := <-response:
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("the delete response waited for blocked teardown")
 	}
-
-	if _, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID); ok {
-		t.Error("expected state machine to be evicted from tracker after delete")
+	select {
+	case <-teardownStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("teardown did not start after deletion")
 	}
+	unblock()
+	require.Eventually(t, func() bool {
+		_, tracked := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID)
+		return !tracked
+	}, 5*time.Second, 10*time.Millisecond, "teardown left the machine tracked")
 
 	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
 		t.Error("expected connection to be deleted from database")
@@ -944,12 +956,15 @@ func TestDeleteConnectionTearsDownMachineTrackedDuringRetirement(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("deletion did not finish")
 	}
-	if len(deleted) != 1 {
-		t.Fatalf("teardown ran %d times on the live machine, want one", len(deleted))
+	select {
+	case <-deleted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("teardown did not run on the live machine")
 	}
-	if _, ok := tracker.Get(conn.ID); ok {
-		t.Fatal("deletion left the live machine tracked")
-	}
+	require.Eventually(t, func() bool {
+		_, tracked := tracker.Get(conn.ID)
+		return !tracked
+	}, 5*time.Second, 10*time.Millisecond, "deletion left the live machine tracked")
 	if inst, err := helpers.InitializeMachineWithContext(machineCtx, context.Background(), conn.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign); inst != nil || !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("stale initialization returned machine %v, error %v, want missing connection", inst, err)
 	}
@@ -965,6 +980,9 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			original, err := provider.SaveK8sContext("", k8sContext, nil)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if hardDelete {
+				tracker.Add(original.ID, &machines.StateMachine{ID: original.ID, ConnectionCreatedAt: &original.CreatedAt})
 			}
 			deletion := events.NewEvent().ActedUpon(original.ID).FromOwner(uuid.Must(uuid.NewV4())).
 				WithCategory("connection").WithAction("delete").Build()
@@ -987,6 +1005,14 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			machineCtx := &kubernetes.MachineCtx{K8sContext: k8sContext}
 			assign := func(_ context.Context, ctx interface{}, _ logger.Handler) (interface{}, *events.Event, error) {
 				return ctx, nil, nil
+			}
+			if hardDelete {
+				if _, err := helpers.TeardownKubernetesConnection(ctx, machineCtx, retired, true, uuid.Nil, tracker, h.log, provider); err != nil {
+					t.Fatal(err)
+				}
+				if _, tracked := tracker.Get(current.ID); tracked {
+					t.Fatal("the machine for the original connection survived hard deletion")
+				}
 			}
 			live, err := helpers.InitializeMachineWithContext(machineCtx, ctx, current.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign)
 			if err != nil {
@@ -1093,9 +1119,10 @@ func TestDeleteConnection_KubernetesKindWithoutMachineContext_SafelyEvicts(t *te
 		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 
-	if _, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID); ok {
-		t.Error("expected uninitialized state machine to be evicted from tracker")
-	}
+	require.Eventually(t, func() bool {
+		_, tracked := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID)
+		return !tracked
+	}, 5*time.Second, 10*time.Millisecond, "teardown left the uninitialized machine tracked")
 
 	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
 		t.Error("expected connection to be deleted from database")

@@ -191,21 +191,30 @@ func InitializeMachineWithContext(
 	mu.Lock()
 	defer releaseInitLock(ID, mu)
 
-	// Double-check after acquiring the lock in case another goroutine initialized it.
+	var current *connections.Connection
+	if localKubernetes && smInstanceTracker != nil {
+		token, _ := ctx.Value(models.TokenCtxKey).(string)
+		var err error
+		current, _, err = localProvider.GetConnectionByID(token, ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Double-check under the lock and replace a machine for an older row.
 	if smInstanceTracker != nil {
 		if inst, ok := smInstanceTracker.Get(ID); ok {
-			return inst, nil
-		}
-		if localKubernetes {
-			token, _ := ctx.Value(models.TokenCtxKey).(string)
-			if _, _, err := localProvider.GetConnectionByID(token, ID); err != nil {
-				return nil, err
+			if current == nil || inst.ConnectionCreatedAt == nil || current.CreatedAt.Equal(*inst.ConnectionCreatedAt) {
+				return inst, nil
 			}
+			smInstanceTracker.CompareAndDelete(ID, inst)
 		}
 	}
 
 	inst, err := newMachineWithContext(machineCtx, ctx, ID, userID, log, provider, initialState, mtype, initFunc)
 	if err == nil && smInstanceTracker != nil {
+		if current != nil {
+			inst.ConnectionCreatedAt = &current.CreatedAt
+		}
 		smInstanceTracker.Add(ID, inst)
 	}
 	return inst, err
@@ -247,20 +256,26 @@ func TeardownKubernetesConnection(
 	if status != http.StatusNotFound && err != nil {
 		return nil, err
 	}
-	if hardDelete {
-		if status != http.StatusNotFound {
-			return nil, nil
-		}
-	} else if current == nil || current.Status != connections.DELETED || !current.CreatedAt.Equal(retired.CreatedAt) {
-		return nil, nil
-	}
+	retirementStillCurrent := hardDelete && status == http.StatusNotFound ||
+		!hardDelete && current != nil && current.Status == connections.DELETED && current.CreatedAt.Equal(retired.CreatedAt)
 
 	var inst *machines.StateMachine
 	if tracker != nil {
 		if tracked, ok := tracker.Get(id); ok {
-			inst = tracked
-			defer tracker.CompareAndDelete(id, tracked)
+			if tracked.ConnectionCreatedAt != nil && !retired.CreatedAt.Equal(*tracked.ConnectionCreatedAt) {
+				return nil, nil
+			}
+			replaced := current != nil && !current.CreatedAt.Equal(retired.CreatedAt)
+			if retirementStillCurrent || (replaced && tracked.ConnectionCreatedAt != nil) {
+				defer tracker.CompareAndDelete(id, tracked)
+				inst = tracked
+			}
 		}
+	}
+	// Evict the retired instance even if a replacement row has arrived, but
+	// leave cluster resources alone for the replacement.
+	if !retirementStillCurrent {
+		return nil, nil
 	}
 	if !HasMachineContext(inst) {
 		if machineCtx == nil {

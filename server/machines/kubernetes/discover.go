@@ -9,6 +9,7 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/events"
+	"gorm.io/gorm"
 )
 
 type DiscoverAction struct{}
@@ -36,8 +37,12 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	k8sContext := machinectx.K8sContext
 	localProvider, local := provider.(*models.DefaultLocalProvider)
 	connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID)
+	observed := machines.DiscoveryConnection(ctx)
 	if local {
-		connectionID = machines.DiscoveryConnectionID(ctx)
+		if observed == nil {
+			return machines.NoOp, nil, gorm.ErrRecordNotFound
+		}
+		connectionID = observed.ID
 	}
 	// The event is about the connection, so it names the connection once the
 	// machine context says which one it is.
@@ -82,7 +87,7 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	}
 
 	if local {
-		err = localProvider.UpdateDiscoveredK8sConnection(connectionID, k8sContext)
+		err = localProvider.UpdateDiscoveredK8sConnection(observed, k8sContext)
 	} else {
 		_, err = provider.SaveK8sContext(token, k8sContext, nil)
 	}

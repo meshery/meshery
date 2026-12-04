@@ -608,11 +608,19 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // routine successful Discovery retries unresolved local conditions without
 // creating a new event when no condition remains open.
 func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error) {
+	h.reportDiscoveryOutcome(provider, token, userUUID, event, err, false)
+}
+
+func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, manual bool) {
+	original := event
+
 	if err == nil && event != nil && event.ResolvedAt == nil {
 		if _, local := provider.(*models.DefaultLocalProvider); local {
 			if status, ok := eventCurrentStatus(event); ok && status == machines.CONNECTED && !event.ActedUpon.IsNil() {
 				// A later healthy observation retries a resolution whose earlier
 				// transaction failed after the connection status was saved.
+				recovery := *event
+				event = &recovery
 				key := models.KubernetesUnreachableConditionKey(event.ActedUpon)
 				observedAt := event.CreatedAt
 				event.CorrelationKey = &key
@@ -621,6 +629,15 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 				event.Description = "kubernetes connection is reachable again"
 			}
 		}
+	}
+	if manual && err == nil && !machines.IsRecurrence(event, err) {
+		if local, ok := provider.(*models.DefaultLocalProvider); ok && event != nil && event.ResolvedAt != nil {
+			if h.resolveLocalConnectionOutcome(local, event) {
+				return
+			}
+		}
+		h.persistAndPublish(provider, token, userUUID, original)
+		return
 	}
 	if provider == nil || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
 		return
@@ -731,22 +748,27 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 		// This is a server-generated recovery for shared connection state.
 		// Client-submitted resolutions still go through the owner-scoped API.
 		if localProvider, ok := provider.(*models.DefaultLocalProvider); ok {
-			settled, ok := eventCurrentStatus(event)
-			if !ok {
-				return
-			}
-			resolved, err := localProvider.ResolveConnectionCondition(*event, connections.ConnectionStatus(settled))
-			if err != nil {
-				if h.log != nil {
-					h.log.Error(err)
-				}
-				return
-			}
-			h.publishConnectionEvents(resolved)
+			h.resolveLocalConnectionOutcome(localProvider, event)
 			return
 		}
 	}
 	h.persistAndPublish(provider, token, userID, event)
+}
+
+func (h *Handler) resolveLocalConnectionOutcome(provider *models.DefaultLocalProvider, event *events.Event) bool {
+	settled, ok := eventCurrentStatus(event)
+	if !ok {
+		return false
+	}
+	resolved, err := provider.ResolveConnectionCondition(*event, connections.ConnectionStatus(settled))
+	if err != nil {
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		return false
+	}
+	h.publishConnectionEvents(resolved)
+	return len(resolved) != 0
 }
 
 func (h *Handler) publishConnectionEvents(stored []events.Event) {

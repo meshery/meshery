@@ -908,6 +908,7 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 		initial     connections.ConnectionStatus
 		concurrent  connections.ConnectionStatus
 		hardDelete  bool
+		replace     bool
 		wantStatus  connections.ConnectionStatus
 		wantActions int
 	}{
@@ -917,6 +918,7 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 		{name: "disconnected during execution", initial: connections.CONNECTED, concurrent: connections.DISCONNECTED, wantStatus: connections.DISCONNECTED, wantActions: 1},
 		{name: "retired during execution", initial: connections.CONNECTED, concurrent: connections.DELETED, wantStatus: connections.DELETED, wantActions: 1},
 		{name: "removed during execution", initial: connections.CONNECTED, hardDelete: true, wantActions: 1},
+		{name: "replaced during execution", initial: connections.CONNECTED, hardDelete: true, replace: true, wantStatus: connections.CONNECTED, wantActions: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "connections.db")})
@@ -934,7 +936,7 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 			sm := newTestMachine(t, provider, &stubAction{})
 			if tc.initial != "" {
 				if _, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
-					ID: sm.ID, Name: "shared", Kind: "kubernetes", Status: tc.initial,
+					ID: sm.ID, Name: "shared", Kind: "kubernetes", Status: tc.initial, CreatedAt: time.Now().Add(-time.Minute),
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -955,6 +957,13 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 						if _, err := provider.DeleteConnection(nil, sm.ID); err != nil {
 							t.Fatal(err)
 						}
+						if tc.replace {
+							if _, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+								ID: sm.ID, Name: "replacement", Kind: "kubernetes", Status: connections.CONNECTED,
+							}); err != nil {
+								t.Fatal(err)
+							}
+						}
 					} else if _, _, err := provider.UpdateConnectionStatusByID("", sm.ID, tc.concurrent); err != nil {
 						t.Fatal(err)
 					}
@@ -966,9 +975,14 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 			sm.States[InitialState] = State{Events: Events{Connect: CONNECTED}}
 			sm.States[CONNECTED] = State{Action: action}
 
-			event, err := sm.SendQueuedEvent(newTestContext(t), Connect, connections.CONNECTED)
-			if err != nil || (event != nil) != (tc.wantStatus == connections.CONNECTED) {
+			sm.ConditionComponent = models.KubernetesConnectionConditionComponent
+			ctx := WithPriorStatus(newTestContext(t), connections.NOTFOUND)
+			event, err := sm.SendQueuedEvent(ctx, Connect, connections.CONNECTED)
+			if err != nil || (event != nil) != (tc.wantStatus == connections.CONNECTED && !tc.replace) {
 				t.Fatalf("queued Connect returned event %+v, error %v", event, err)
+			}
+			if event != nil && (event.ResolvedAt != nil || event.CorrelationKey != nil) {
+				t.Fatalf("a status-only transition returned a recovery event: %+v", event)
 			}
 			if action.execCount != tc.wantActions {
 				t.Fatalf("Connect executed %d actions, want %d", action.execCount, tc.wantActions)

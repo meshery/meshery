@@ -138,7 +138,7 @@ func TestDiscoverAction_PropagatesServerIDAndVersionToMachineCtx(t *testing.T) {
 				sm.CurrentState = machines.NOTFOUND
 				sm.States[machines.REGISTERED] = machines.State{Action: &NotFoundAction{}}
 				event, err := sm.SendEvent(context.Background(), machines.Discovery, nil)
-				if err != nil || event == nil || event.ResolvedAt == nil || event.ActedUpon != id {
+				if err != nil || event == nil || event.ResolvedAt != nil || event.ActedUpon != id {
 					t.Fatalf("legacy connection: event = %+v, error = %v", event, err)
 				}
 				stored, err := provider.ConnectionPersister.GetConnection(id, "")

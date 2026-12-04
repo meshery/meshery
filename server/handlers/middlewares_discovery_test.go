@@ -387,6 +387,26 @@ func TestManualRediscoveryRetriesUnresolvedCondition(t *testing.T) {
 	}
 }
 
+func TestManualDiscoveryKeepsCompletionWithoutOpenCondition(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	owner := uuid.Must(uuid.NewV4())
+	connection, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name: "healthy", Kind: "kubernetes", Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, stop := h.config.EventBroadcaster.Subscribe(owner)
+	defer stop()
+	completed := events.NewEvent().FromOwner(owner).ActedUpon(connection.ID).WithCategory("connection").
+		WithAction("update").WithSeverity(events.Informational).WithDescription("Discovery completed").
+		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).Build()
+	h.reportDiscoveryOutcome(provider, "", owner, completed, nil, true)
+	if got := receiveEvent(t, stream); got.ID != completed.ID || got.ResolvedAt != nil || got.Description != completed.Description {
+		t.Fatalf("manual discovery published %+v, want its ordinary completion event", got)
+	}
+}
+
 func TestHealthyDiscoveryRetriesUnresolvedCondition(t *testing.T) {
 	h, provider := newDeleteConnectionFixture(t)
 	owner := uuid.Must(uuid.NewV4())

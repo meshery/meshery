@@ -287,17 +287,18 @@ func repairMissingConnectionFields(connection, defaults *connections.Connection)
 	return healed
 }
 
-func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(id core.Uuid, k8sContext K8sContext) error {
+func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(observed *connections.Connection, k8sContext K8sContext) error {
 	payload := l.k8sConnectionPayload(k8sContext, nil)
 	defaults := connectionFromPayload(&payload, nil)
 	return l.ConnectionPersister.DB.Transaction(func(tx *gorm.DB) error {
-		connection, err := connectionForUpdate(tx, id)
+		connection, err := connectionForUpdate(tx, observed.ID)
 		if err != nil {
 			return err
 		}
-		if (connection.Kind != "" && !strings.EqualFold(connection.Kind, "kubernetes")) ||
+		if !connection.CreatedAt.Equal(observed.CreatedAt) ||
+			(connection.Kind != "" && !strings.EqualFold(connection.Kind, "kubernetes")) ||
 			(connection.Status != "" && !connections.ShouldConnectionBeManaged(connection)) {
-			return fmt.Errorf("connection %s no longer permits Kubernetes discovery", id)
+			return gorm.ErrRecordNotFound
 		}
 		healed := repairMissingConnectionFields(&connection, &defaults)
 		serverID := k8sContext.KubernetesServerID
@@ -356,6 +357,31 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 	}
 
 	return true, &updatedConnection, nil
+}
+
+// UpdateConnectionInstanceStatusIf only updates the row originally observed by
+// a local state machine. The read-back shares the write transaction.
+func (cp *ConnectionPersister) UpdateConnectionInstanceStatusIf(observed *connections.Connection, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	var updated connections.Connection
+	var applied bool
+	err := cp.DB.Transaction(func(tx *gorm.DB) error {
+		query := tx.Model(&connections.Connection{}).Where("id = ? AND status IN ?", observed.ID, fromStatuses)
+		if observed.CreatedAt.IsZero() {
+			query = query.Where("(created_at IS NULL OR created_at = ?)", observed.CreatedAt)
+		} else {
+			query = query.Where("created_at = ?", observed.CreatedAt)
+		}
+		result := query.UpdateColumn("status", newStatus)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		applied = true
+		return tx.First(&updated, "id = ?", observed.ID).Error
+	})
+	if err != nil || !applied {
+		return false, nil, err
+	}
+	return true, &updated, nil
 }
 
 // UpdateConnectionByID persists updates to an existing connection while

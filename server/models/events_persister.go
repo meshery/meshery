@@ -364,6 +364,26 @@ func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Even
 	return resolved, nil
 }
 
+// IsKubernetesConnection also recognizes older rows that only have a persisted
+// kubeconfig link. A supplied or stored non-Kubernetes kind never qualifies.
+func (l *DefaultLocalProvider) IsKubernetesConnection(connection *connections.Connection) (bool, error) {
+	if connection == nil {
+		return false, nil
+	}
+	return isPersistedKubernetesConnection(l.ConnectionPersister.DB.DB, connection)
+}
+
+func isPersistedKubernetesConnection(tx *gorm.DB, connection *connections.Connection) (bool, error) {
+	if connection.Kind != "" {
+		return strings.EqualFold(connection.Kind, "kubernetes"), nil
+	}
+	result := tx.Select("id").Where("connection_id = ?", connection.ID.String()).Take(&K8sContext{})
+	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return result.Error == nil, result.Error
+}
+
 func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *connections.ConnectionPayload) (*connections.Connection, []events.Event, error) {
 	db := l.ConnectionPersister.DB
 	if db.Name() == "sqlite" {
@@ -386,7 +406,11 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, update *conn
 		if err != nil {
 			return err
 		}
-		if !strings.EqualFold(connection.Kind, "kubernetes") {
+		kubernetes, err := isPersistedKubernetesConnection(tx, &connection)
+		if err != nil {
+			return err
+		}
+		if !kubernetes {
 			return fmt.Errorf("connection %s is no longer Kubernetes", connection.ID)
 		}
 		if update == nil {
