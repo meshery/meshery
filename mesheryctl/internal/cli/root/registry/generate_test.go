@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -425,6 +426,13 @@ func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// Run in spreadsheet mode regardless of which command tests ran first.
+	for _, input := range []*string{&csvDirectory, &pathToRegistrantConnDefinition, &modelCSVFlag, &componentCSVFlag} {
+		previous := *input
+		t.Cleanup(func() { *input = previous })
+		*input = ""
+	}
+
 	oldID, oldCred, oldService := spreadsheeetID, spreadsheeetCred, srv
 	oldCWD, oldOutput, oldRegistry := cwd, outputLocation, registryLocation
 	oldModels, oldComponents, oldRelationships := sheetGID, componentSpredsheetGID, relationshipSpredsheetGID
@@ -436,7 +444,7 @@ func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
 		utils.Log, meshkitRegistryUtils.Log = oldLog, oldRegistryLog
 	})
 	spreadsheeetID, spreadsheeetCred = "test-sheet", base64.StdEncoding.EncodeToString(credential)
-	utils.SetupMeshkitLoggerTesting(t, false)
+	utils.Log = utils.SetupMeshkitLogger("mesheryctl-test", false, io.Discard)
 	meshkitRegistryUtils.Log = utils.Log
 
 	for _, tc := range []struct{ present, missing string }{
