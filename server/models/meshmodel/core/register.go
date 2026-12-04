@@ -217,6 +217,8 @@ func extractCRDsFromManifests(contents []apiResult, arrAPIResources []string) ([
 }
 
 // GetK8sMeshModelComponents fetches Kubernetes CRDs and OpenAPI definitions using the given kubeconfig and converts them into MeshModel component definitions.
+// When only some API groups fail OpenAPI fetch or discovery, the components of the healthy groups
+// are returned together with the joined error; it fails with no components only when nothing is usable.
 func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefinition, error) {
 	cli, err := kubernetes.New(kubeconfig)
 	if err != nil {
