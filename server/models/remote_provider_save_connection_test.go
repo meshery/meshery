@@ -64,7 +64,15 @@ func TestRemoteProviderSaveConnectionTimesOutOnStalledServer(t *testing.T) {
 	select {
 	case <-started:
 	case callErr := <-done:
-		t.Fatalf("SaveConnection returned before handler entry: %v", callErr)
+		select {
+		case <-started:
+			if callErr == nil {
+				t.Fatal("expected SaveConnection to time out when server stalls")
+			}
+			return
+		default:
+			t.Fatalf("SaveConnection returned before handler entry: %v", callErr)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for SaveConnection to reach handler")
 	}
@@ -141,7 +149,15 @@ func TestRemoteProviderSaveConnectionTimesOutOnStalledRefresh(t *testing.T) {
 	select {
 	case <-refreshStarted:
 	case callErr := <-done:
-		t.Fatalf("SaveConnection returned before /refresh entry: %v", callErr)
+		select {
+		case <-refreshStarted:
+			if callErr == nil {
+				t.Fatal("expected SaveConnection to time out when /refresh stalls")
+			}
+			return
+		default:
+			t.Fatalf("SaveConnection returned before /refresh entry: %v", callErr)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for SaveConnection to reach /refresh")
 	}
@@ -205,7 +221,15 @@ func TestRemoteProviderGetConnectionByIDTimesOutOnStalledServer(t *testing.T) {
 	select {
 	case <-started:
 	case callErr := <-done:
-		t.Fatalf("GetConnectionByID returned before handler entry: %v", callErr)
+		select {
+		case <-started:
+			if callErr == nil {
+				t.Fatal("expected GetConnectionByID to time out when server stalls")
+			}
+			return
+		default:
+			t.Fatalf("GetConnectionByID returned before handler entry: %v", callErr)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for GetConnectionByID to reach handler")
 	}
@@ -226,7 +250,8 @@ func TestRemoteProviderUpdateConnectionByIdTimesOutOnStalledServer(t *testing.T)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			w.WriteHeader(http.StatusNotFound)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{}"))
 			return
 		}
 		if r.Method == http.MethodPut {
@@ -279,7 +304,15 @@ func TestRemoteProviderUpdateConnectionByIdTimesOutOnStalledServer(t *testing.T)
 	select {
 	case <-putStarted:
 	case callErr := <-done:
-		t.Fatalf("UpdateConnectionById returned before PUT handler entry: %v", callErr)
+		select {
+		case <-putStarted:
+			if callErr == nil {
+				t.Fatal("expected UpdateConnectionById to time out when server stalls on PUT")
+			}
+			return
+		default:
+			t.Fatalf("UpdateConnectionById returned before PUT handler entry: %v", callErr)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for UpdateConnectionById to reach PUT handler")
 	}
@@ -342,7 +375,15 @@ func TestRemoteProviderSaveUserCredentialTimesOutOnStalledServer(t *testing.T) {
 	select {
 	case <-started:
 	case callErr := <-done:
-		t.Fatalf("SaveUserCredential returned before handler entry: %v", callErr)
+		select {
+		case <-started:
+			if callErr == nil {
+				t.Fatal("expected SaveUserCredential to time out when server stalls")
+			}
+			return
+		default:
+			t.Fatalf("SaveUserCredential returned before handler entry: %v", callErr)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for SaveUserCredential to reach handler")
 	}

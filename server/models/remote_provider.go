@@ -4975,7 +4975,11 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 	// FSM status transition sending only {kind, metadata, status}) must not
 	// clobber the fields it omits on the remote row. Backfill omitted fields from
 	// the persisted connection before sending the full PUT.
-	if existing, _, gerr := l.GetConnectionByID(token, connection.ID); gerr == nil && existing != nil {
+	existing, _, gerr := l.GetConnectionByID(token, connection.ID)
+	if gerr != nil {
+		return nil, gerr
+	}
+	if existing != nil {
 		connections.MergePayloadOntoExisting(connection, existing)
 	}
 	_conn, err := json.Marshal(connection)

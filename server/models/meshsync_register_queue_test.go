@@ -288,12 +288,20 @@ func TestMeshSyncRegistrationQueueConcurrentSendAndClose(t *testing.T) {
 		defer wg.Done()
 		q.Close()
 	}()
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	deadline := time.After(time.Second)
+	select {
+	case <-done:
+	case <-deadline:
+		t.Fatal("timed out waiting for concurrent Send and Close goroutines")
+	}
 	if !q.IsClosed() {
 		t.Fatal("expected queue to be closed")
 	}
-
-	deadline := time.After(time.Second)
 	for {
 		select {
 		case _, ok := <-q.RegChan:
