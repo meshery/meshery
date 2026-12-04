@@ -69,10 +69,11 @@ func TestGetTelemetryComps_ReturnsMatchingTelemetryServices(t *testing.T) {
 	names := []string{comps[0].Name, comps[1].Name}
 	assert.ElementsMatch(t, []string{"prometheus", "grafana"}, names)
 	for _, c := range comps {
-		if c.Name == "prometheus" {
+		switch c.Name {
+		case "prometheus":
 			assert.Equal(t, `{"type":"ClusterIP"}`, c.Spec)
 			assert.Equal(t, `{"loadBalancer":{}}`, c.Status)
-		} else if c.Name == "grafana" {
+		case "grafana":
 			assert.Equal(t, `{"type":"NodePort"}`, c.Spec)
 			assert.Equal(t, `{"loadBalancer":{}}`, c.Status)
 		}
@@ -108,5 +109,13 @@ func TestGetTelemetryComps_NilAndEmptyGuards(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, comps)
 		assert.Empty(t, comps)
+	})
+
+	t.Run("query error with nil logger returns error without panic", func(t *testing.T) {
+		db := setupResolverTestDB(t)
+		require.NoError(t, db.DBClose())
+		comps, err := r.getTelemetryComps(ctx, &telemetryTestProvider{dbHandler: db}, []string{"cluster-1"})
+		assert.Nil(t, comps)
+		assert.Error(t, err)
 	})
 }
