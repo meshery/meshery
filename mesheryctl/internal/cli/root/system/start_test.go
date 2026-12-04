@@ -105,6 +105,13 @@ func TestUpsertServiceEnvVar(t *testing.T) {
 			value:    "Meshery",
 			expected: []string{"PROVIDER_BASE_URLS=https://cloud.layer5.io", "PROVIDER=Meshery"},
 		},
+		{
+			name:     "updates duplicate entries in place",
+			env:      []string{"PROVIDER=Old1", "OTHER=1", "PROVIDER=Old2"},
+			key:      "PROVIDER",
+			value:    "None",
+			expected: []string{"PROVIDER=None", "OTHER=1", "PROVIDER=None"},
+		},
 	}
 
 	for _, tt := range tests {

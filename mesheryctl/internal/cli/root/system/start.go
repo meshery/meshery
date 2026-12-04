@@ -362,13 +362,17 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 
 func upsertServiceEnvVar(environment []string, key, value string) []string {
 	prefix := key + "="
+	found := false
 	for idx, entry := range environment {
 		if entry == key || strings.HasPrefix(entry, prefix) {
+			found = true
 			if value != "" {
 				environment[idx] = prefix + value
 			}
-			return environment
 		}
+	}
+	if found {
+		return environment
 	}
 	return append(environment, prefix+value)
 }
