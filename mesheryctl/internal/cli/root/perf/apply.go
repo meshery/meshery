@@ -38,6 +38,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"golang.org/x/net/http/httpguts"
 )
 
 var (
@@ -437,6 +438,9 @@ func flagValuesToJSON(flag, separator string, flagValues []string) (string, erro
 		name = strings.TrimSpace(name)
 		if !found || name == "" {
 			return "", utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --%s: expected name%svalue", flag, separator))
+		}
+		if !httpguts.ValidHeaderFieldName(name) {
+			return "", utils.ErrFlagsInvalid(fmt.Errorf("invalid name for --%s: %q is not a valid token", flag, name))
 		}
 		// Header names are case-insensitive, cookie names are not.
 		key := name
