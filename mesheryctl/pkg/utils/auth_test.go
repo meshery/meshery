@@ -1381,3 +1381,76 @@ func TestGetProviderInfoContextBoundsHangingEndpoint(t *testing.T) {
 		t.Fatalf("provider info request took %v, want it bounded by the context", elapsed)
 	}
 }
+
+func TestValidateTokenProviderRegistrationResolution(t *testing.T) {
+	tests := []struct {
+		name          string
+		providersJSON string
+		ctxProvider   string
+		tokenProvider string
+		wantErr       bool
+	}{
+		{
+			name:          "unique display name matches registration key",
+			providersJSON: `{"reg-a":{"provider_name":"Meshery Cloud"}}`,
+			ctxProvider:   "reg-a",
+			tokenProvider: "Meshery Cloud",
+			wantErr:       false,
+		},
+		{
+			name:          "shared display name across registrations is rejected",
+			providersJSON: `{"reg-a":{"provider_name":"Meshery"},"reg-b":{"provider_name":"Meshery"}}`,
+			ctxProvider:   "reg-a",
+			tokenProvider: "Meshery",
+			wantErr:       true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/providers" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.providersJSON))
+			}))
+			defer server.Close()
+
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+
+			tmpDir := t.TempDir()
+			cfgPath := filepath.Join(tmpDir, "config.yaml")
+			cfg := fmt.Sprintf(`contexts:
+  local:
+    endpoint: %s
+    provider: %s
+    token: default
+current-context: local
+tokens:
+  - name: default
+    location: %s
+`, server.URL, tc.ctxProvider, filepath.Join(tmpDir, "auth.json"))
+			if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+				t.Fatalf("write meshconfig: %v", err)
+			}
+			viper.SetConfigFile(cfgPath)
+			if err := viper.ReadInConfig(); err != nil {
+				t.Fatalf("read meshconfig: %v", err)
+			}
+
+			err := validateTokenProvider(map[string]string{
+				tokenName:    "test-token",
+				providerName: tc.tokenProvider,
+			})
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error for ctxProvider=%q tokenProvider=%q, got nil", tc.ctxProvider, tc.tokenProvider)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error for ctxProvider=%q tokenProvider=%q: %v", tc.ctxProvider, tc.tokenProvider, err)
+			}
+		})
+	}
+}

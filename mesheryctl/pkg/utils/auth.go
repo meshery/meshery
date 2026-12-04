@@ -405,16 +405,56 @@ func validateTokenProvider(tokenObj map[string]string) error {
 	if IsLocalProvider(ctxProvider) && IsLocalProvider(tokenProvider) {
 		return nil
 	}
-	if ctxProvider != tokenProvider {
-		return fmt.Errorf(
-			"token provider %q does not match active context %q provider %q; switch context with `mesheryctl system context switch` or re-authenticate: %w",
-			tokenProvider,
-			mctlCfg.CurrentContext,
-			ctxProvider,
-			ErrUnauthenticated(),
-		)
+	if ctxProvider == tokenProvider {
+		return nil
 	}
-	return nil
+	if providersMatchByRegistration(mctlCfg, ctxProvider, tokenProvider) {
+		return nil
+	}
+	return fmt.Errorf(
+		"token provider %q does not match active context %q provider %q; switch context with `mesheryctl system context switch` or re-authenticate: %w",
+		tokenProvider,
+		mctlCfg.CurrentContext,
+		ctxProvider,
+		ErrUnauthenticated(),
+	)
+}
+
+func providersMatchByRegistration(mctlCfg *config.MesheryCtlConfig, ctxProvider, tokenProvider string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	providers, err := GetProviderInfoContext(ctx, mctlCfg)
+	if err != nil {
+		return false
+	}
+	ctxKey, ok := resolveProviderKey(providers, ctxProvider)
+	if !ok {
+		return false
+	}
+	tokenKey, ok := resolveProviderKey(providers, tokenProvider)
+	if !ok {
+		return false
+	}
+	return ctxKey == tokenKey
+}
+
+func resolveProviderKey(providers map[string]Provider, value string) (string, bool) {
+	if _, ok := providers[value]; ok {
+		return value, true
+	}
+	var matchedKey string
+	for key, p := range providers {
+		if strings.TrimSpace(p.ProviderName) == value {
+			if matchedKey != "" {
+				return "", false
+			}
+			matchedKey = key
+		}
+	}
+	if matchedKey == "" {
+		return "", false
+	}
+	return matchedKey, true
 }
 
 // CreateTempAuthServer creates a temporary http server
