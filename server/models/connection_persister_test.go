@@ -15,8 +15,10 @@ func TestGetConnectionsFiltersByConnectionType(t *testing.T) {
 	db := newMigratedDB(t)
 	// On a real server meshkit's registry manager also migrates the v1beta1
 	// Connection, which adds a legacy `type` column next to `connection_type`.
-	if err := db.Exec("ALTER TABLE connections ADD COLUMN type text").Error; err != nil {
-		t.Fatalf("add legacy type column: %v", err)
+	if !db.Migrator().HasColumn("connections", "type") {
+		if err := db.Exec("ALTER TABLE connections ADD COLUMN type text").Error; err != nil {
+			t.Fatalf("add legacy type column: %v", err)
+		}
 	}
 	cp := &ConnectionPersister{DB: db}
 
