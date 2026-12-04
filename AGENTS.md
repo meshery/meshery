@@ -459,12 +459,10 @@ NATS topics: `meshsync.request`, `meshery.broker`. MeshSync publishes cluster st
 
 ### Hooks & Scripts
 
-- Git hooks: Husky hooks in `ui/.husky/`, installed by `make ui-setup`. `commit-msg`
-  rejects a commit that is not signed off, because once an unsigned commit is pushed
-  the DCO check can only be satisfied by rewriting the branch. It reaches only the
-  commits git routes through it: a checkout without `make ui-setup`, and any harness
-  that repoints `core.hooksPath` at its own hooks directory, bypass it silently. Always
-  `git commit -s`; never rely on the hook to catch the omission.
+- Git hooks: See the [contributor guide](./docs/content/en/project/contributing/_index.md)
+  for optional Husky setup, DCO sign-off, and recovering a rejected commit message
+  in a regular checkout or linked worktree. Always `git commit -s`; never rely on
+  the hook to catch the omission.
 - Repairing a pushed commit that lacks the trailer, first choice: a **remediation commit**
   (`.github/dco.yml` allows individual ones). The same author adds one commit, signed off,
   whose message has a line per unsigned commit: `I, <Name> <email>, hereby add my
