@@ -708,3 +708,69 @@ func TestGetK8sMeshModelComponents_AllDiscoveryFails(t *testing.T) {
 		t.Errorf("expected no components without any discovered resources, got %d", len(components))
 	}
 }
+
+// emptyCoreResources is a core/v1 discovery document that lists no resources.
+const emptyCoreResources = `{"kind":"APIResourceList","groupVersion":"v1","resources":[]}`
+
+func TestGetK8sMeshModelComponents_EmptyOpenAPIIndex(t *testing.T) {
+	srv := fakeKubeAPIServer(t, nil, nil)
+
+	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+
+	if err == nil {
+		t.Fatal("expected an error when the OpenAPI index lists no API groups, got nil")
+	}
+	if !strings.Contains(err.Error(), "no API group documents") {
+		t.Errorf("expected error to explain the empty OpenAPI index, got: %v", err)
+	}
+	if len(components) != 0 {
+		t.Errorf("expected no components, got %d", len(components))
+	}
+}
+
+func TestGetK8sMeshModelComponents_EmptyDiscovery(t *testing.T) {
+	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
+		"api/v1": respond(http.StatusOK, podOpenAPIDoc),
+	}, map[string]http.HandlerFunc{
+		"/api/v1": respond(http.StatusOK, emptyCoreResources),
+	})
+
+	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+
+	if err == nil {
+		t.Fatal("expected an error when discovery returns no resources, got nil")
+	}
+	if !strings.Contains(err.Error(), "discovery returned no resources") {
+		t.Errorf("expected error to explain the empty discovery result, got: %v", err)
+	}
+	if len(components) != 0 {
+		t.Errorf("expected no components, got %d", len(components))
+	}
+}
+
+// When discovery yields nothing usable after an OpenAPI group also failed,
+// both failures must be reported rather than the fetch error being dropped.
+func TestGetK8sMeshModelComponents_FetchAndDiscoveryFail(t *testing.T) {
+	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
+		"api/v1":       respond(http.StatusOK, podOpenAPIDoc),
+		"apis/apps/v1": respond(http.StatusServiceUnavailable, "unavailable"),
+	}, map[string]http.HandlerFunc{
+		"/api/v1":                      respond(http.StatusOK, emptyCoreResources),
+		"/apis":                        respond(http.StatusOK, metricsGroupList),
+		"/apis/metrics.k8s.io/v1beta1": respond(http.StatusServiceUnavailable, "unavailable"),
+	})
+
+	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+
+	if err == nil {
+		t.Fatal("expected an error when no resources were discovered, got nil")
+	}
+	for _, text := range []string{"/openapi/v3/apis/apps/v1", "metrics.k8s.io/v1beta1"} {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("expected error to contain %q, got: %v", text, err)
+		}
+	}
+	if len(components) != 0 {
+		t.Errorf("expected no components, got %d", len(components))
+	}
+}
