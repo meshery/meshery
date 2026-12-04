@@ -254,7 +254,7 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	}
 	apiResources, discoveryErr := getAPIRes(cli)
 	if discoveryErr != nil && len(apiResources) == 0 {
-		return nil, patterncore.ErrGetK8sComponents(discoveryErr)
+		return nil, patterncore.ErrGetK8sComponents(errors.Join(fetchErr, discoveryErr))
 	}
 
 	var arrAPIResources []string
