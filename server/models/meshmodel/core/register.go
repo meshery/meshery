@@ -249,11 +249,17 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
 	contents, fetchErr := mergeAllAPIResults(content, cli)
-	if fetchErr != nil && len(contents) == 0 {
+	if len(contents) == 0 {
+		if fetchErr == nil {
+			fetchErr = errors.New("the Kubernetes OpenAPI v3 index lists no API group documents")
+		}
 		return nil, patterncore.ErrGetK8sComponents(fetchErr)
 	}
 	apiResources, discoveryErr := getAPIRes(cli)
-	if discoveryErr != nil && len(apiResources) == 0 {
+	if len(apiResources) == 0 {
+		if discoveryErr == nil {
+			discoveryErr = errors.New("the Kubernetes API discovery returned no resources")
+		}
 		return nil, patterncore.ErrGetK8sComponents(errors.Join(fetchErr, discoveryErr))
 	}
 
