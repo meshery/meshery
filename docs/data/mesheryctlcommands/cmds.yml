@@ -1178,7 +1178,7 @@ environment:
         org:
           name: -o, --orgId
           description: organization id
-          usage: mesheryctl environment create --orgID [orgID] --name [name] --description [description]
+          usage: mesheryctl environment create --orgId [orgId] --name [name] --description [description]
     delete:
       name: delete
       description: delete a new environments by providing the name and description of the environment
@@ -1191,7 +1191,7 @@ environment:
         org:
           name: --orgId
           description: organization id
-          usage: mesheryctl environment list --orgID [orgId]
+          usage: mesheryctl environment list --orgId [orgId]
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [table|json|yaml] (default "table")
