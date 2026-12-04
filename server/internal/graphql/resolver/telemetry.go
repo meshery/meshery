@@ -16,6 +16,8 @@ func (r *Resolver) getTelemetryComps(ctx context.Context, provider models.Provid
 	}
 
 	components := make([]*model.TelemetryComp, 0)
+	// Degrade gracefully when the provider or persister DB is uninitialized
+	// rather than failing the GraphQL query before MeshSync data is ready.
 	if provider == nil {
 		return components, nil
 	}
