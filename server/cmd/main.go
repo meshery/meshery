@@ -567,7 +567,7 @@ func main() {
 		drainErr := arh.Stop(drainCtx)
 		cancelDrain()
 		if drainErr != nil {
-			joinCtx, cancelJoin := context.WithTimeout(shutdownCtx, workerJoinReserve)
+			joinCtx, cancelJoin := context.WithTimeout(context.Background(), workerJoinReserve)
 			joinErr := arh.Stop(joinCtx)
 			cancelJoin()
 			if joinErr != nil {

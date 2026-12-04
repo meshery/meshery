@@ -93,6 +93,11 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
 	l.TokenStoreMut.Lock()
 	defer l.TokenStoreMut.Unlock()
 	newTokenString := strings.TrimSpace(l.TokenStore[tokenString])

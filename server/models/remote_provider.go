@@ -972,7 +972,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 		}
 		l.Log.Info("Token verification and introspection failed, attempting refresh")
 		// Both failed — attempt token refresh as last resort
-		newts, refreshErr := l.refreshToken(context.Background(), ts)
+		newts, refreshErr := l.refreshToken(req.Context(), ts)
 		if refreshErr != nil {
 			l.Log.Error(ErrTokenRefresh(refreshErr))
 			return ErrTokenRefresh(refreshErr)
@@ -995,7 +995,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 		if introspectErr := l.introspectToken(ts); introspectErr != nil {
 			l.Log.Info("Token introspection failed, attempting refresh")
 			// Introspection failed — attempt token refresh before giving up
-			newts, refreshErr := l.refreshToken(context.Background(), ts)
+			newts, refreshErr := l.refreshToken(req.Context(), ts)
 			if refreshErr != nil {
 				l.Log.Error(ErrTokenRefresh(refreshErr))
 				return ErrTokenRefresh(refreshErr)
@@ -4985,7 +4985,9 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 	bf := bytes.NewBuffer(_conn)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connId))
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bf)
 	tokenString := token
 
 	resp, err := l.DoRequest(cReq, tokenString)
@@ -5505,7 +5507,9 @@ func (l *RemoteProvider) SaveUserCredential(token string, credential *Credential
 	}
 	bf := bytes.NewBuffer(_creds)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPost, remoteProviderURL.String(), bf)
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
