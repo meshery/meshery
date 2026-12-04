@@ -774,3 +774,27 @@ func TestGetK8sMeshModelComponents_FetchAndDiscoveryFail(t *testing.T) {
 		t.Errorf("expected no components, got %d", len(components))
 	}
 }
+
+// serviceOnlyResources is a core/v1 discovery document listing only Services,
+// a kind podOpenAPIDoc does not define.
+const serviceOnlyResources = `{"kind":"APIResourceList","groupVersion":"v1","resources":[{"name":"services","singularName":"service","namespaced":true,"kind":"Service","verbs":["get","list"]}]}`
+
+func TestGetK8sMeshModelComponents_NoDiscoveredKindInOpenAPI(t *testing.T) {
+	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
+		"api/v1": respond(http.StatusOK, podOpenAPIDoc),
+	}, map[string]http.HandlerFunc{
+		"/api/v1": respond(http.StatusOK, serviceOnlyResources),
+	})
+
+	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+
+	if err == nil {
+		t.Fatal("expected an error when no discovered kind is defined in the OpenAPI documents, got nil")
+	}
+	if !strings.Contains(err.Error(), "no Kubernetes components could be generated") {
+		t.Errorf("expected error to explain that no components were generated, got: %v", err)
+	}
+	if len(components) != 0 {
+		t.Errorf("expected no components, got %d", len(components))
+	}
+}
