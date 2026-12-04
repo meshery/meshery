@@ -63,6 +63,12 @@ func TestConnectionDeleteCmd(t *testing.T) {
 			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errMultiArgMsg, deleteUsageMsg)),
 		},
 		{
+			Name:          "given an empty connectionID followed by another argument when running mesheryctl connection delete then an error message is displayed",
+			Args:          []string{"delete", "", "id2"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errMultiArgMsg, deleteUsageMsg)),
+		},
+		{
 			Name:          "given an invalid connectionID provided when running mesheryctl connection delete invalid-id then an error message is displayed",
 			Args:          []string{"delete", "invalid-id"},
 			ExpectError:   true,
