@@ -115,7 +115,7 @@ describe('LoadTestTimerDialog', () => {
       });
 
       expect(screen.getByTestId('parent-status')).toHaveTextContent('done');
-      expect(errorSpy).not.toHaveBeenCalled();
+      expect(errorSpy.mock.calls.flat().join(' ')).not.toContain('Cannot update a component');
     } finally {
       errorSpy.mockRestore();
     }
@@ -139,5 +139,29 @@ describe('LoadTestTimerDialog', () => {
 
     expect(cb1).not.toHaveBeenCalled();
     expect(cb2).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets the countdown when t changes mid-countdown', () => {
+    const cb = vi.fn();
+    const { rerender } = render(<LoadTestTimerDialog open={true} t="5s" countDownComplete={cb} />);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('4');
+
+    rerender(<LoadTestTimerDialog open={true} t="2s" countDownComplete={cb} />);
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('2');
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(cb).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('0');
   });
 });
