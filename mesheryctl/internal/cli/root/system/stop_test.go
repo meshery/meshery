@@ -142,7 +142,9 @@ func TestStopCmdCancelsInFlightKubernetesDelete(t *testing.T) {
 	started := make(chan struct{})
 	canceled := make(chan struct{})
 	release := make(chan struct{})
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/meshery/deployments":
@@ -194,6 +196,16 @@ users:
 	viper.Set("contexts", map[string]any{"test": map[string]string{"platform": platformKubernetes}})
 	utils.SilentFlag, forceDelete, tempContext = true, false, ""
 	utils.SetupMeshkitLoggerTesting(t, false)
+
+	t.Run("canceled before checking Kubernetes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		cmd := &cobra.Command{}
+		cmd.SetContext(ctx)
+
+		assert.ErrorIs(t, stopCmd.RunE(cmd, nil), context.Canceled)
+		assert.Zero(t, requests.Load())
+	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := &cobra.Command{}
