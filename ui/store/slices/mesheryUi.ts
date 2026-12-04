@@ -4,6 +4,29 @@ import { getK8sClusterIdsFromCtxId, persistSelectedK8sContexts } from '@/utils/m
 import { mesheryEventBus } from '@/utils/eventBus';
 import { store } from '..';
 
+const isPlainObject = (value) => {
+  if (value === null || typeof value !== 'object') return false;
+
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+const persistSessionValue = (key, value) => {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+
+    if (value === undefined) {
+      window.sessionStorage.removeItem(key);
+      return;
+    }
+
+    window.sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage can be unavailable in SSR, private browsing, or restricted
+    // embedded contexts. UI state should continue to work without it.
+  }
+};
+
 const initialState = {
   page: {
     path: '',
@@ -77,16 +100,22 @@ const coreSlice = createSlice({
       state.connectionMetadataState = action.payload.connectionMetadataState;
     },
     setOrganization: (state, action) => {
+      if (!isPlainObject(action.payload)) return;
+
       state.organization = action.payload.organization;
-      sessionStorage.setItem('currentOrg', JSON.stringify(action.payload.organization));
+      persistSessionValue('currentOrg', action.payload.organization);
     },
     setWorkspace: (state, action) => {
+      if (!isPlainObject(action.payload)) return;
+
       state.workspace = action.payload.workspace;
-      sessionStorage.setItem('currentWorkspace', JSON.stringify(action.payload.workspace));
+      persistSessionValue('currentWorkspace', action.payload.workspace);
     },
     setKeys: (state, action) => {
+      if (!isPlainObject(action.payload)) return;
+
       state.keys = action.payload.keys;
-      sessionStorage.setItem('keys', JSON.stringify(action.payload.keys));
+      persistSessionValue('keys', action.payload.keys);
     },
   },
 });
@@ -149,10 +178,10 @@ export const selectSelectedK8sClusters = (state) => {
 };
 
 export const selectK8sConfig = (state) => {
-  return state.ui.k8sConfig;
+  return state.ui?.k8sConfig;
 };
 
 export const selectedOrg = (state) => {
-  return state.ui.organization;
+  return state.ui?.organization;
 };
 export default coreSlice.reducer;
