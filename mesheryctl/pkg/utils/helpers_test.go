@@ -19,6 +19,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -29,6 +30,12 @@ type mockCloser struct {
 func (m mockCloser) Close() error {
 	return m.closeFunc()
 
+}
+
+type failOnCloseCloser struct{}
+
+func (f *failOnCloseCloser) Close() error {
+	panic("unexpected Close call on typed-nil closer")
 }
 
 type trackingTransport struct {
@@ -114,12 +121,36 @@ func TestIsLocalProvider(t *testing.T) {
 }
 
 func TestSafeClose(t *testing.T) {
+	logBuf := SetupMeshkitLoggerTesting(t, false)
+	Log.UpdateErrorLogOutput(logBuf)
 
-	SetupMeshkitLoggerTesting(t, false)
+	t.Run("nil closer does not panic", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			SafeClose(nil)
+		})
+	})
 
-	// testcases for SafeClose(co io.Closer)
-	t.Run("SafeClose", func(t *testing.T) {
-		// define a io.Closer for testing
+	t.Run("typed nil pointer closer skips close", func(t *testing.T) {
+		var f *failOnCloseCloser
+		assert.NotPanics(t, func() {
+			SafeClose(f)
+		})
+	})
+
+	t.Run("valid closer closes successfully", func(t *testing.T) {
+		closed := false
+		mc := &mockCloser{
+			closeFunc: func() error {
+				closed = true
+				return nil
+			},
+		}
+		SafeClose(mc)
+		assert.True(t, closed, "closer should have been closed")
+	})
+
+	t.Run("closer returning error logs when logger is initialized", func(t *testing.T) {
+		logBuf.Reset()
 		expectedErr := errors.New("close error")
 		mc := &mockCloser{
 			closeFunc: func() error {
@@ -127,7 +158,23 @@ func TestSafeClose(t *testing.T) {
 			},
 		}
 		SafeClose(mc)
+		assert.Contains(t, logBuf.String(), "close error")
+	})
 
+	t.Run("closer returning error does not panic when logger is nil", func(t *testing.T) {
+		origLog := Log
+		Log = nil
+		defer func() { Log = origLog }()
+
+		expectedErr := errors.New("close error with nil logger")
+		mc := &mockCloser{
+			closeFunc: func() error {
+				return expectedErr
+			},
+		}
+		assert.NotPanics(t, func() {
+			SafeClose(mc)
+		})
 	})
 }
 
@@ -478,37 +525,6 @@ func TestFormatUUID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := FormatUUID(tt.id, tt.fallback); got != tt.want {
 				t.Errorf("FormatUUID() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestStringContainedInSlice(t *testing.T) {
-	tests := []struct {
-		name  string
-		str   string
-		slice []string
-		want  int
-	}{
-		{
-			name:  "test with present string",
-			str:   "data2",
-			slice: []string{"data1", "data2"},
-			want:  1,
-		},
-		{
-			name:  "test with absent string",
-			str:   "data3",
-			slice: []string{"data1", "data2"},
-			want:  -1,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := StringContainedInSlice(tt.str, tt.slice)
-			if got != tt.want {
-				t.Errorf("StringContainedInSlice got = %v want = %v", got, tt.want)
 			}
 		})
 	}
@@ -1445,6 +1461,77 @@ func TestGetCurrentK8sContext(t *testing.T) {
 				} else if !strings.Contains(err.Error(), tt.wantErrString) {
 					t.Errorf("getCurrentK8sContextForTest() error = %v, want error containing %v", err.Error(), tt.wantErrString)
 				}
+			}
+		})
+	}
+}
+
+func TestIsValidSubcommand(t *testing.T) {
+	available := []*cobra.Command{
+		{Use: "apply"},
+		{Use: "profile [profile-name]", Aliases: []string{"prof"}},
+	}
+
+	tests := []struct {
+		name      string
+		available []*cobra.Command
+		sub       string
+		want      bool
+	}{
+		{
+			name:      "empty string is rejected with uninvoked subcommands",
+			available: available,
+			sub:       "",
+			want:      false,
+		},
+		{
+			name:      "empty string is rejected with empty Use command",
+			available: []*cobra.Command{{}},
+			sub:       "",
+			want:      false,
+		},
+		{
+			name:      "valid command name matches",
+			available: available,
+			sub:       "apply",
+			want:      true,
+		},
+		{
+			name:      "command name extracted from usage string matches",
+			available: available,
+			sub:       "profile",
+			want:      true,
+		},
+		{
+			name:      "command alias matches",
+			available: available,
+			sub:       "prof",
+			want:      true,
+		},
+		{
+			name:      "unknown command is rejected",
+			available: available,
+			sub:       "invalid",
+			want:      false,
+		},
+		{
+			name:      "whitespace command is rejected",
+			available: available,
+			sub:       "   ",
+			want:      false,
+		},
+		{
+			name:      "nil command entry is ignored",
+			available: []*cobra.Command{nil, {Use: "apply"}},
+			sub:       "apply",
+			want:      true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsValidSubcommand(tt.available, tt.sub); got != tt.want {
+				t.Errorf("IsValidSubcommand(%q) = %v, want %v", tt.sub, got, tt.want)
 			}
 		})
 	}

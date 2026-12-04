@@ -89,7 +89,7 @@ The contract exists to convert that class of failure into a compile error or a f
 ## Where the contract lives
 
 The contract is declared **once**, in the `mesheryExtensionContract` module of
-[`@sistent/sistent`](https://github.com/meshery/sistent). Read that module for the
+[`@sistent/sistent`](https://github.com/layer5io/sistent). Read that module for the
 authoritative definitions. The exports Meshery UI consumes:
 
 | Export | Kind | Purpose |
@@ -249,7 +249,7 @@ store exposure the same way.
 **`ProviderUiAccessControlClass` is a class, not an instance.** The host passes the class;
 the extension constructs it with the raw `/api/provider/capabilities` payload
 (`new CapabilitiesRegistryClass(capabilitiesRegistry)`). `ProviderUiAccessControl`
-(`ui/utils/disabledComponents.js`) answers the provider-driven questions —
+(`ui/utils/disabledComponents.ts`) answers the provider-driven questions —
 `isNavigatorComponentEnabled`, `isHeaderComponentEnabled`, `isExtensionComponentEnabled` —
 which in a restricted (playground) environment walk `restrictedAccess.allowedComponents` to
 decide whether a given piece of UI may render at all.
@@ -270,6 +270,12 @@ Never infer navigability from the validator's state. It was once derived from th
 validator's `returnAddress`, which names who receives validation *replies*, not who handles
 *taps*, and which `ValidateDesign` clears with its own mount-time validation request. Every
 error in Kanvas Designer silently stopped linking for eight months.
+
+`designValidationMachine` handles `TAP_ON_ERROR` at its root, so it re-emits a tap in every
+state. Keep it there. The errors stay on screen while the machine resolves component
+definitions for the next request, which happens when `ValidateDesign` mounts and every time
+Kanvas re-validates a component after a configuration change. A tap handled only in `idle`
+was silently dropped for that whole fetch.
 
 ### How the extension consumes it
 
@@ -620,7 +626,7 @@ is indistinguishable from an event nobody receives.
 | An injected value is `undefined` in the extension | Capability renamed or dropped, or missing from the `useMemo` deps | `buildExtensionInjectProps`; run the gate test |
 | A feature works locally, fails in CI | `node_modules/@sistent/sistent` overwritten with a local dist | Re-run `npm ci` and retest |
 | Validation or dry-run errors in Kanvas Designer do not open the failing component | A host caller passed `canNavigateToErrors={false}`, or the designer stopped listening for `TAP_ON_ERROR` on `designValidationMachine` | `ValidateDesign.tsx`, `DryRun.tsx`; `validationUiEventsListener` in Kanvas |
-| Permission-gated UI misbehaves | `ProviderUiAccessControl` constructed from the wrong payload | `ui/utils/disabledComponents.js`; `capabilitiesRegistry` vs `providerCapabilities` |
+| Permission-gated UI misbehaves | `ProviderUiAccessControl` constructed from the wrong payload | `ui/utils/disabledComponents.ts`; `capabilitiesRegistry` vs `providerCapabilities` |
 
 ## File reference
 
@@ -635,7 +641,7 @@ is indistinguishable from an event nobody receives.
 | `ui/store/index.ts` | Subscribes the Redux store to `DispatchToMesheryStore`. |
 | `ui/store/slices/mesheryUi.ts` | Publishes `K8sContextsUpdated`. |
 | `ui/utils/can.ts` | Wires `createCanShow` to the bus for permission/capability events. |
-| `ui/utils/disabledComponents.js` | `ProviderUiAccessControl` — provider-driven UI gating. |
+| `ui/utils/disabledComponents.ts` | `ProviderUiAccessControl` — provider-driven UI gating. |
 | `@sistent/sistent` → `mesheryExtensionContract` | The contract itself. Authoritative. |
 | `meshery-extensions/ui/src/App.tsx` | Extension-side entry point; destructures `injectProps`. |
 | `meshery-extensions/ui/src/globals/mesherySdk.ts` | Extension-side accessors and local typing of the contract. |
