@@ -211,10 +211,6 @@ func (l *RemoteProvider) SetProviderProperties(providerProperties ProviderProper
 	l.ProviderProperties = clonedProperties
 }
 
-// cloneProviderProperties creates an independent copy of provider properties.
-// RemoteProvider protects its stored value with propertiesMu, while these
-// copies prevent callers from mutating shared slices, maps, or pointers
-// outside that lock.
 func cloneSlice[T any](source []T) []T {
 	if source == nil {
 		return nil
@@ -224,6 +220,10 @@ func cloneSlice[T any](source []T) []T {
 	return clone
 }
 
+// cloneProviderProperties creates an independent copy of provider properties.
+// RemoteProvider protects its stored value with propertiesMu, while these
+// copies prevent callers from mutating shared slices, maps, or pointers
+// outside that lock.
 func cloneProviderProperties(properties ProviderProperties) ProviderProperties {
 	clone := properties
 
