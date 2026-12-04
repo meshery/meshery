@@ -210,13 +210,9 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			sheetGID = GetSheetIDFromTitle(resp, "Models")
-			if sheetGID < 0 {
-				return missingGenerationTab("Models")
-			}
-			componentSpredsheetGID = GetSheetIDFromTitle(resp, "Components")
-			if componentSpredsheetGID < 0 {
-				return missingGenerationTab("Components")
+			sheetGID, componentSpredsheetGID, err = requiredGenerationTabIDs(resp)
+			if err != nil {
+				return err
 			}
 			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
 			fmt.Println()
@@ -261,10 +257,16 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	},
 }
 
-func missingGenerationTab(title string) error {
-	err := utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", title))
-	utils.Log.Error(err)
-	return err
+func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (int64, int64, error) {
+	models := GetSheetIDFromTitle(sheet, "Models")
+	if models < 0 {
+		return 0, 0, utils.ErrInvalidArgument(errors.New(`spreadsheet is missing the required "Models" tab`))
+	}
+	components := GetSheetIDFromTitle(sheet, "Components")
+	if components < 0 {
+		return 0, 0, utils.ErrInvalidArgument(errors.New(`spreadsheet is missing the required "Components" tab`))
+	}
+	return models, components, nil
 }
 
 // handleSpreadsheetResponseError processes Google Spreadsheet request failures,
