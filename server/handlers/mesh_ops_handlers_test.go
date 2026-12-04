@@ -10,8 +10,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/events"
 )
 
 // errYamlMarshal is a test fixture that implements yaml.Marshaler and returns an error.
@@ -188,5 +190,74 @@ func TestMeshOpsHandlerFailsGracefullyOnInvalidKubeConfig(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "broken-cluster") && !strings.Contains(body, "kube config") {
 		t.Errorf("expected error body to reference context or kube config error, got %q", body)
+	}
+}
+
+// adapterEventsProvider records persisted events. Only the methods a failed adapter
+// request reaches are implemented; any other call panics on the nil embedded Provider.
+type adapterEventsProvider struct {
+	models.Provider
+	persisted []events.Event
+}
+
+func (p *adapterEventsProvider) GetProviderToken(_ *http.Request) (string, error) {
+	return "test-token", nil
+}
+
+func (p *adapterEventsProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
+	p.persisted = append(p.persisted, event)
+	return models.PersistedEvent{Event: &event, Disposition: models.EventCreated}, nil
+}
+
+// TestMeshAdapterConfigHandlerRecordsDisconnectFailure verifies that a failed disconnect is
+// recorded as an error event for the user, so it shows in the notification center.
+func TestMeshAdapterConfigHandlerRecordsDisconnectFailure(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: newMockAdaptersTracker()}, log: log}
+	provider := &adapterEventsProvider{}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	prefObj := &models.Preference{MeshAdapters: []*models.Adapter{}}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/system/adapter/manage?adapter=localhost:10000", nil)
+	rec := httptest.NewRecorder()
+	h.MeshAdapterConfigHandler(rec, req, prefObj, user, provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+	if len(provider.persisted) != 1 {
+		t.Fatalf("expected 1 persisted event, got %d", len(provider.persisted))
+	}
+	event := provider.persisted[0]
+	if event.Category != "adapter" || event.Action != "disconnect" || event.Severity != events.Error {
+		t.Errorf("unexpected event category/action/severity: %q/%q/%q", event.Category, event.Action, event.Severity)
+	}
+	if event.Owner == nil || fmt.Sprint(*event.Owner) != user.ID.String() {
+		t.Errorf("expected event owned by %s, got %v", user.ID, event.Owner)
+	}
+	if !strings.Contains(event.Description, "localhost:10000") {
+		t.Errorf("expected description to name the adapter, got %q", event.Description)
+	}
+}
+
+// TestPublishAdapterFailureWithoutUserRecordsNothing verifies that a request with no user
+// (and so no owner for the event) does not persist an ownerless event.
+func TestPublishAdapterFailureWithoutUserRecordsNothing(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{config: &models.HandlerConfig{}, log: log}
+	provider := &adapterEventsProvider{}
+	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", nil)
+
+	h.publishAdapterFailure(req, provider, nil, "connect", "Unable to connect the adapter at localhost:10000", fmt.Errorf("unreachable"))
+
+	if len(provider.persisted) != 0 {
+		t.Errorf("expected no persisted events, got %d", len(provider.persisted))
 	}
 }

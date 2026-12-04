@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/gob"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/spf13/viper"
 )
 
@@ -130,6 +132,7 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		}
 		meshAdapters, err = h.addAdapter(req.Context(), meshAdapters, prefObj, meshLocationURL, provider)
 		if err != nil {
+			h.publishAdapterFailure(req, provider, user, "connect", fmt.Sprintf("Unable to connect the adapter at %s", meshLocationURL), err)
 			h.log.Error(ErrRetrieveData(err))
 			writeMeshkitError(w, ErrRetrieveData(err), http.StatusInternalServerError)
 			return // error is handled appropriately in the relevant method
@@ -137,6 +140,7 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 	case http.MethodDelete:
 		meshAdapters, err = h.deleteAdapter(meshAdapters, w, req)
 		if err != nil {
+			h.publishAdapterFailure(req, provider, user, "disconnect", fmt.Sprintf("Unable to disconnect the adapter at %s", req.URL.Query().Get("adapter")), err)
 			return // error is handled appropriately in the relevant method
 		}
 	default:
@@ -165,6 +169,34 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		}
 		return
 	}
+}
+
+// publishAdapterFailure records a failed adapter action as an error event, so it
+// reaches the user's notification center instead of only the HTTP response.
+func (h *Handler) publishAdapterFailure(req *http.Request, provider models.Provider, user *models.User, action, description string, err error) {
+	if provider == nil || user == nil {
+		return
+	}
+	token, tokenErr := provider.GetProviderToken(req)
+	if tokenErr != nil {
+		h.log.Debugf("not recording adapter %s failure: %v", action, tokenErr)
+		return
+	}
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	event := events.NewEvent().
+		ActedUpon(user.ID).
+		FromOwner(user.ID).
+		FromSystem(systemID).
+		WithCategory("adapter").
+		WithAction(action).
+		WithSeverity(events.Error).
+		WithDescription(description).
+		WithMetadata(map[string]interface{}{"error": err}).
+		Build()
+	h.persistAndPublish(provider, token, user.ID, event)
 }
 
 func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter, _ *models.Preference, meshLocationURL string, _ models.Provider) ([]*models.Adapter, error) {
