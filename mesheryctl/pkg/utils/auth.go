@@ -353,7 +353,7 @@ func emptyLocalTokenObject() (map[string]string, bool) {
 
 func validateTokenObject(tokenObj map[string]string) error {
 	if len(strings.TrimSpace(tokenObj[tokenName])) != 0 {
-		return nil
+		return validateTokenProvider(tokenObj)
 	}
 	if !IsLocalProvider(tokenObj[providerName]) {
 		return ErrUnauthenticated()
@@ -377,6 +377,41 @@ func validateTokenObject(tokenObj map[string]string) error {
 	// intent is recorded anywhere.
 	if provider := ctx.GetProvider(); provider != "" && !IsLocalProvider(provider) {
 		return ErrUnauthenticated()
+	}
+	return nil
+}
+
+// validateTokenProvider rejects a non-empty token when both the active context
+// and the token file explicitly specify differing providers. Local and legacy
+// "None" aliases are treated as equivalent.
+func validateTokenProvider(tokenObj map[string]string) error {
+	tokenProvider := strings.TrimSpace(tokenObj[providerName])
+	if tokenProvider == "" {
+		return nil
+	}
+	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return nil
+	}
+	ctx, ok := mctlCfg.Contexts[mctlCfg.CurrentContext]
+	if !ok {
+		return nil
+	}
+	ctxProvider := strings.TrimSpace(ctx.GetProvider())
+	if ctxProvider == "" {
+		return nil
+	}
+	if IsLocalProvider(ctxProvider) && IsLocalProvider(tokenProvider) {
+		return nil
+	}
+	if ctxProvider != tokenProvider {
+		return fmt.Errorf(
+			"token provider %q does not match active context %q provider %q; switch context with `mesheryctl system context switch` or re-authenticate: %w",
+			tokenProvider,
+			mctlCfg.CurrentContext,
+			ctxProvider,
+			ErrUnauthenticated(),
+		)
 	}
 	return nil
 }

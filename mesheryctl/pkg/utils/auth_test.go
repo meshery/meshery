@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -1158,6 +1159,175 @@ func TestEmptyTokenProviderValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestNonEmptyTokenProviderMismatchReproduction records the current behavior:
+// non-empty token files are sent as-is, even when their provider differs from
+// the active context. This is intentionally a reproduction, not the desired
+// policy; provider precedence still needs maintainer confirmation.
+func TestNonEmptyTokenProviderMismatchReproduction(t *testing.T) {
+	tests := []struct {
+		name          string
+		contextName   string
+		contextProv   string
+		tokenProvider string
+		wantSuccess   bool
+	}{
+		{name: "matching A/A", contextName: "ctx", contextProv: "cloud-a", tokenProvider: "cloud-a", wantSuccess: true},
+		{name: "mismatch A/B", contextName: "ctx", contextProv: "cloud-a", tokenProvider: "cloud-b", wantSuccess: false},
+		{name: "reverse mismatch B/A", contextName: "ctx", contextProv: "cloud-b", tokenProvider: "cloud-a", wantSuccess: false},
+		{name: "local context with None token", contextName: "ctx", contextProv: "Local", tokenProvider: "None", wantSuccess: true},
+		{name: "None context with Local token", contextName: "ctx", contextProv: "None", tokenProvider: "Local", wantSuccess: true},
+		{name: "unset context provider with Local token", contextName: "ctx", contextProv: "", tokenProvider: "Local", wantSuccess: true},
+		{name: "missing token provider", contextName: "ctx", contextProv: "cloud-a", tokenProvider: "", wantSuccess: true},
+		{name: "empty Local token in remote context", contextName: "ctx", contextProv: "cloud-a", tokenProvider: "Local", wantSuccess: false},
+		{name: "missing context with explicit token override", contextName: "", contextProv: "", tokenProvider: "cloud-b", wantSuccess: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			if tt.contextName != "" {
+				viper.Set("current-context", tt.contextName)
+				viper.Set("contexts."+tt.contextName+".provider", tt.contextProv)
+			}
+
+			token := "synthetic-token"
+			if tt.name == "empty Local token in remote context" {
+				token = ""
+			}
+			file := filepath.Join(t.TempDir(), "auth.json")
+			data, err := json.Marshal(map[string]string{tokenName: token, providerName: tt.tokenProvider})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			readToken, readErr := ReadToken(file)
+			if tt.wantSuccess && readErr != nil {
+				t.Fatalf("ReadToken: %v", readErr)
+			}
+			if !tt.wantSuccess && readErr == nil {
+				t.Fatal("ReadToken succeeded for empty Local token in a remote context")
+			}
+			if tt.wantSuccess && (readToken[tokenName] != token || readToken[providerName] != tt.tokenProvider) {
+				t.Fatalf("ReadToken returned token=%q provider=%q", readToken[tokenName], readToken[providerName])
+			}
+
+			originalTokenFlag := TokenFlag
+			TokenFlag = file // models an explicit --token file override
+			t.Cleanup(func() { TokenFlag = originalTokenFlag })
+
+			var receivedToken, receivedProvider string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if c, err := r.Cookie(tokenName); err == nil {
+					receivedToken = c.Value
+				}
+				if c, err := r.Cookie(providerName); err == nil {
+					receivedProvider = c.Value
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+
+			req, err := NewRequest(http.MethodGet, server.URL, nil)
+			if !tt.wantSuccess {
+				if err == nil {
+					t.Fatalf("NewRequest succeeded; server received token=%q provider=%q", receivedToken, receivedProvider)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewRequest: %v", err)
+			}
+			if req.URL.String() != server.URL {
+				t.Fatalf("request URL = %q, want %q", req.URL, server.URL)
+			}
+			resp, err := MakeRequest(req)
+			if err != nil {
+				t.Fatalf("MakeRequest: %v", err)
+			}
+			_ = resp.Body.Close()
+			if receivedToken != token || receivedProvider != tt.tokenProvider {
+				t.Fatalf("server got token=%q provider=%q, want token=%q provider=%q", receivedToken, receivedProvider, token, tt.tokenProvider)
+			}
+			t.Logf("server received token=%q; meshery-provider=%q", receivedToken, receivedProvider)
+		})
+	}
+}
+
+// TestNewRequestActiveContextProviderMismatchReproduction models the ordinary
+// path (without --token): the active context chooses the endpoint and token
+// file, while a non-empty token file naming another provider is still sent.
+func TestNewRequestActiveContextProviderMismatchReproduction(t *testing.T) {
+	var receivedToken, receivedProvider string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(tokenName); err == nil {
+			receivedToken = c.Value
+		}
+		if c, err := r.Cookie(providerName); err == nil {
+			receivedProvider = c.Value
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	mesheryDir := IsolateMesheryHome(t)
+	tokenFile := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(tokenFile, []byte(`{"token":"synthetic-token","meshery-provider":"cloud-b"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(mesheryDir, "config.yaml")
+	configContents := fmt.Sprintf(`contexts:
+  context-a:
+    endpoint: %s
+    token: default
+    provider: cloud-a
+current-context: context-a
+tokens:
+- name: default
+  location: %q
+`, server.URL, tokenFile)
+	if err := os.WriteFile(cfgFile, []byte(configContents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	oldDefaultConfigPath, oldCfgFile, oldTokenFlag := DefaultConfigPath, CfgFile, TokenFlag
+	DefaultConfigPath, CfgFile, TokenFlag = cfgFile, cfgFile, ""
+	t.Cleanup(func() {
+		DefaultConfigPath, CfgFile, TokenFlag = oldDefaultConfigPath, oldCfgFile, oldTokenFlag
+		viper.Reset()
+	})
+	viper.Reset()
+	viper.SetConfigFile(cfgFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	activeConfig, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeContext, ok := activeConfig.Contexts[activeConfig.CurrentContext]
+	if !ok || activeContext.GetProvider() != "cloud-a" || activeContext.GetEndpoint() != server.URL {
+		t.Fatalf("active context = %+v; want provider cloud-a at %s", activeContext, server.URL)
+	}
+
+	req, err := NewRequest(http.MethodGet, activeContext.GetEndpoint(), nil)
+	if err == nil {
+		t.Fatalf("NewRequest unexpectedly succeeded; req=%v", req)
+	}
+	if !strings.Contains(err.Error(), "cloud-b") || !strings.Contains(err.Error(), "cloud-a") {
+		t.Fatalf("expected mismatch error naming both providers, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "synthetic-token") {
+		t.Fatalf("error leaked token value: %v", err)
+	}
+	if receivedToken != "" || receivedProvider != "" {
+		t.Fatalf("server should not have received any request, got token=%q provider=%q", receivedToken, receivedProvider)
 	}
 }
 
