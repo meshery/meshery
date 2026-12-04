@@ -15,6 +15,7 @@ View a connection
 ## Synopsis
 
 View a connection by its ID or name.
+The connection name or ID must contain at least one non-whitespace character.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
