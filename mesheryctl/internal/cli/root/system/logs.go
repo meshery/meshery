@@ -96,8 +96,8 @@ mesheryctl system logs
 // Continue streaming new log entries (works with components also)
 mesheryctl system logs --follow
 
-// Print existing logs for the named component
-mesheryctl system logs meshery-istio
+// Print existing logs for the named component, for example on a default Docker installation
+mesheryctl system logs meshery
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 

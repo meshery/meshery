@@ -48,11 +48,11 @@ mesheryctl system logs --follow
 </div>
 </pre> 
 
-Print existing logs for the named component
+Print existing logs for the named component, for example on a default Docker installation
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl system logs meshery-istio
+mesheryctl system logs meshery
 
 </div>
 </div>
