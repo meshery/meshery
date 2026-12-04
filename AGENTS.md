@@ -559,6 +559,7 @@ worked detail behind them — open the one that matches what you are working on.
 | `mesheryctl`, golden files | [Contributing to Meshery CLI](./docs/content/en/project/contributing/cli/cli.md) |
 | A docs page, its assets or shortcodes | [Contributing to Meshery Docs](./docs/content/en/project/contributing/contributing-docs/docs.md) |
 | Agent definitions, skills, hooks | [.agents/README.md](./.agents/README.md) |
+| Git hooks, DCO sign-off, and rejected commit recovery | [Contributor guide](./docs/content/en/project/contributing/_index.md) |
 
 External: [Meshery Documentation](https://docs.meshery.io) ·
 [Architecture](https://docs.meshery.io/concepts/architecture) ·
