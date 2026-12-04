@@ -69,6 +69,9 @@ mesheryctl system stop --force
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if ctx := cmd.Context(); ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		//Check prerequisite
 		hcOptions := &HealthCheckOptions{
 			IsPreRunE:  true,
@@ -111,6 +114,13 @@ func interruptibleContext(ctx context.Context) (context.Context, context.CancelF
 
 // stopContext stops Meshery with the caller's context.
 func stopContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	// Get viper instance used for context
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -130,6 +140,9 @@ func stopContext(ctx context.Context) error {
 
 	ok, err := utils.AreMesheryComponentsRunning(currCtx.GetPlatform())
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	// if --force passed possibly no deployments running but other stale resource present
@@ -173,6 +186,9 @@ func stopContext(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// if the platform is kubernetes, stop the deployment by uninstalling the helm charts
 		userResponse = false
 		if utils.SilentFlag {
@@ -185,6 +201,9 @@ func stopContext(ctx context.Context) error {
 			}
 		}
 
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !userResponse {
 			utils.Log.Info("Stop aborted.")
 			return nil
@@ -192,12 +211,17 @@ func stopContext(ctx context.Context) error {
 
 		utils.Log.Info("Stopping Meshery resources...")
 
-		ctx, cancel := interruptibleContext(ctx)
-		defer cancel()
-
 		// Delete the CR instances for brokers and meshsyncs
 		// this needs to be executed before deleting the helm release, or the CR instances cannot be found for some reason
-		if err = invokeDeleteCRs(ctx, client); err != nil {
+		crCtx, stopCRInterrupts := interruptibleContext(ctx)
+		err = invokeDeleteCRs(crCtx, client)
+		stopCRInterrupts()
+		if err != nil {
+			return err
+		}
+
+		// Keep default interrupt handling during Helm uninstall and force cleanup.
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 
@@ -230,18 +254,20 @@ func stopContext(ctx context.Context) error {
 		}
 
 		// Delete the CRDs for brokers and meshsyncs
-		if err = invokeDeleteCRDs(ctx); err != nil {
+		deleteCtx, stopDeleteInterrupts := interruptibleContext(ctx)
+		defer stopDeleteInterrupts()
+		if err = invokeDeleteCRDs(deleteCtx); err != nil {
 			return err
 		}
 
 		if !utils.KeepNamespace {
 			utils.Log.Info("Deleting Meshery Namespace...")
-			if err = deleteNs(ctx, utils.MesheryNamespace, client.KubeClient); err != nil {
+			if err = deleteNs(deleteCtx, utils.MesheryNamespace, client.KubeClient); err != nil {
 				return err
 			}
 			// The namespace wait does not observe ctx; restore default
 			// interrupt handling for it.
-			cancel()
+			stopDeleteInterrupts()
 			// Wait for the namespace to be deleted
 			deleted, err := utils.CheckMesheryNsDelete()
 			if err != nil || !deleted {
