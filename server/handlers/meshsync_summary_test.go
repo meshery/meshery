@@ -71,3 +71,17 @@ func TestGetMeshSyncResourcesSummaryScopesNamespacesToPattern(t *testing.T) {
 	require.Len(t, summary.Kinds, 1)
 	require.EqualValues(t, 1, summary.Kinds[0].Count)
 }
+
+// The namespace list is what a caller picks the namespace filter from, so the
+// filter narrows the kinds but must leave the other namespaces listed.
+func TestGetMeshSyncResourcesSummaryNamespaceFilterKeepsOtherNamespaces(t *testing.T) {
+	h, provider := newLabelFilterFixture(t)
+	addSummaryFixtureResources(t, provider, uuid.New())
+
+	summary := getSummary(t, h, provider, url.Values{"clusterId": {"c1"}, "namespace": {"default"}})
+
+	require.Equal(t, []string{"default", "other"}, summary.Namespaces)
+	require.Len(t, summary.Kinds, 1)
+	require.Equal(t, "Pod", summary.Kinds[0].Kind)
+	require.EqualValues(t, 2, summary.Kinds[0].Count)
+}
