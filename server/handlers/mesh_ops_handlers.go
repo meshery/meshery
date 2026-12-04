@@ -132,9 +132,12 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		}
 		meshAdapters, err = h.addAdapter(req.Context(), meshAdapters, prefObj, meshLocationURL, provider)
 		if err != nil {
-			h.publishAdapterFailure(req, provider, user, "connect", fmt.Sprintf("Unable to connect the adapter at %s", meshLocationURL), err)
-			h.log.Error(ErrRetrieveData(err))
-			writeMeshkitError(w, ErrRetrieveData(err), http.StatusInternalServerError)
+			// The event gets the same MeshKit error as the response: a raw gRPC
+			// status error serializes to an empty object and loses the reason.
+			retrieveErr := ErrRetrieveData(err)
+			h.publishAdapterFailure(req, provider, user, "connect", fmt.Sprintf("Unable to connect the adapter at %s", meshLocationURL), retrieveErr)
+			h.log.Error(retrieveErr)
+			writeMeshkitError(w, retrieveErr, http.StatusInternalServerError)
 			return // error is handled appropriately in the relevant method
 		}
 	case http.MethodDelete:
@@ -186,16 +189,14 @@ func (h *Handler) publishAdapterFailure(req *http.Request, provider models.Provi
 	if h.SystemID != nil {
 		systemID = *h.SystemID
 	}
-	event := events.NewEvent().
+	event := models.AttachEventError(events.NewEvent().
 		ActedUpon(user.ID).
 		FromOwner(user.ID).
 		FromSystem(systemID).
 		WithCategory("adapter").
 		WithAction(action).
 		WithSeverity(events.Error).
-		WithDescription(description).
-		WithMetadata(map[string]interface{}{"error": err}).
-		Build()
+		WithDescription(description), err, h.log).Build()
 	h.persistAndPublish(provider, token, user.ID, event)
 }
 

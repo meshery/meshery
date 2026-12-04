@@ -112,16 +112,14 @@ func (r *Resolver) publishAdapterFailure(ctx context.Context, provider models.Pr
 	if sysID, ok := ctx.Value(models.SystemIDKey).(*core.Uuid); ok && sysID != nil {
 		systemID = *sysID
 	}
-	event := events.NewEvent().
+	event := models.AttachEventError(events.NewEvent().
 		ActedUpon(user.ID).
 		FromOwner(user.ID).
 		FromSystem(systemID).
 		WithCategory("adapter").
 		WithAction(strings.ToLower(operation)).
 		WithSeverity(events.Error).
-		WithDescription(fmt.Sprintf("Unable to %s the adapter at %s", strings.ToLower(operation), location)).
-		WithMetadata(map[string]interface{}{"error": err}).
-		Build()
+		WithDescription(fmt.Sprintf("Unable to %s the adapter at %s", strings.ToLower(operation), location)), err, r.Log).Build()
 	var broadcaster *models.Broadcast
 	if r.Config != nil {
 		broadcaster = r.Config.EventBroadcaster

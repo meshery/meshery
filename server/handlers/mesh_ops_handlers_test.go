@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -241,6 +242,65 @@ func TestMeshAdapterConfigHandlerRecordsDisconnectFailure(t *testing.T) {
 	}
 	if !strings.Contains(event.Description, "localhost:10000") {
 		t.Errorf("expected description to name the adapter, got %q", event.Description)
+	}
+}
+
+// TestMeshAdapterConfigHandlerRecordsConnectFailureReason verifies that a failed connect
+// stores the same MeshKit error as the HTTP response, in the schemas EventError shape, and
+// that the gRPC reason survives JSON serialization instead of becoming an empty object.
+func TestMeshAdapterConfigHandlerRecordsConnectFailureReason(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: newMockAdaptersTracker()}, log: log}
+	provider := &adapterEventsProvider{}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	prefObj := &models.Preference{MeshAdapters: []*models.Adapter{}}
+
+	// Nothing listens on port 1, so the adapter's SupportedOperations call fails
+	// with a gRPC Unavailable status.
+	form := url.Values{"meshLocationURL": {"127.0.0.1:1"}}
+	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.MeshAdapterConfigHandler(rec, req, prefObj, user, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+	}
+	if len(provider.persisted) != 1 {
+		t.Fatalf("expected 1 persisted event, got %d", len(provider.persisted))
+	}
+	event := provider.persisted[0]
+	if event.Action != "connect" || event.Severity != events.Error {
+		t.Errorf("unexpected event action/severity: %q/%q", event.Action, event.Severity)
+	}
+	if _, ok := event.Metadata[events.MetadataErrorKey].(events.EventError); !ok {
+		t.Fatalf("metadata.error is %T, want events.EventError", event.Metadata[events.MetadataErrorKey])
+	}
+
+	raw, err := json.Marshal(event)
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	var wire struct {
+		Metadata struct {
+			Error struct {
+				Code            string `json:"code"`
+				LongDescription string `json:"longDescription"`
+			} `json:"error"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("unmarshal event: %v", err)
+	}
+	if wire.Metadata.Error.Code != ErrRetrieveDataCode {
+		t.Errorf("expected metadata.error.code %q, got %q in %s", ErrRetrieveDataCode, wire.Metadata.Error.Code, raw)
+	}
+	if !strings.Contains(wire.Metadata.Error.LongDescription, "Unavailable") {
+		t.Errorf("expected the gRPC reason in metadata.error.longDescription, got %s", raw)
 	}
 }
 

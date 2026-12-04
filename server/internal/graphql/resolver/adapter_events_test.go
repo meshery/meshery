@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 )
 
@@ -39,7 +41,8 @@ func (p *adapterEventsProvider) PersistEvent(event events.Event, _ string) (mode
 }
 
 // TestChangeAdapterStatusRecordsFailureEvent verifies that a failed deploy or undeploy is
-// recorded as an error event for the requesting user, so it shows in the notification center.
+// recorded as an error event for the requesting user, so it shows in the notification center,
+// with the tracker's MeshKit error stored as metadata.error in the schemas EventError shape.
 func TestChangeAdapterStatusRecordsFailureEvent(t *testing.T) {
 	for _, tc := range []struct {
 		status model.Status
@@ -49,7 +52,9 @@ func TestChangeAdapterStatusRecordsFailureEvent(t *testing.T) {
 		{model.StatusDisabled, "undeploy"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			deployErr := errors.New("platform local is not supported")
+			deployErr := meshkiterrors.New("meshery-server-test", meshkiterrors.Alert,
+				[]string{"Unable to deploy adapter"}, []string{"platform local is not supported"},
+				[]string{"The platform is not supported"}, []string{"Run Meshery on Docker or Kubernetes"})
 			r := &Resolver{Config: &models.HandlerConfig{AdapterTracker: failingAdaptersTracker{err: deployErr}}}
 			provider := &adapterEventsProvider{}
 			user := &models.User{ID: uuid.Must(uuid.NewV4())}
@@ -72,6 +77,23 @@ func TestChangeAdapterStatusRecordsFailureEvent(t *testing.T) {
 			}
 			if !strings.Contains(event.Description, "meshery-istio:10003") {
 				t.Errorf("expected description to name the adapter, got %q", event.Description)
+			}
+			if _, ok := event.Metadata[events.MetadataErrorKey].(events.EventError); !ok {
+				t.Fatalf("metadata.error is %T, want events.EventError", event.Metadata[events.MetadataErrorKey])
+			}
+			raw, err := json.Marshal(event.Metadata[events.MetadataErrorKey])
+			if err != nil {
+				t.Fatalf("marshal metadata.error: %v", err)
+			}
+			var wire struct {
+				Code            string `json:"code"`
+				LongDescription string `json:"longDescription"`
+			}
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				t.Fatalf("unmarshal metadata.error: %v", err)
+			}
+			if wire.Code != "meshery-server-test" || !strings.Contains(wire.LongDescription, "platform local is not supported") {
+				t.Errorf("expected the tracker error's code and reason in metadata.error, got %s", raw)
 			}
 		})
 	}
