@@ -101,10 +101,10 @@ func TestServerEventConfiguration_NilReceiverAndNilLoggerDoNotPanic(t *testing.T
 }
 
 func TestServerEventConfiguration_SetsAndGetsLevel(t *testing.T) {
-	h := &Handler{log: newTestLogger(t)}
-	h.log.SetLevel(logrus.InfoLevel)
-
 	t.Run("PUT canonical key updates level", func(t *testing.T) {
+		h := &Handler{log: newTestLogger(t)}
+		h.log.SetLevel(logrus.InfoLevel)
+
 		req := httptest.NewRequest(http.MethodPut, "/api/system/event/level", strings.NewReader(`{"eventLogLevel":"debug"}`))
 		rec := httptest.NewRecorder()
 		h.ServerEventConfigurationHandler(rec, req, nil, nil, nil)
@@ -116,7 +116,10 @@ func TestServerEventConfiguration_SetsAndGetsLevel(t *testing.T) {
 		}
 	})
 
-	t.Run("GET returns updated level", func(t *testing.T) {
+	t.Run("GET returns configured level", func(t *testing.T) {
+		h := &Handler{log: newTestLogger(t)}
+		h.log.SetLevel(logrus.DebugLevel)
+
 		req := httptest.NewRequest(http.MethodGet, "/api/system/event/level", nil)
 		rec := httptest.NewRecorder()
 		h.ServerEventConfigurationHandler(rec, req, nil, nil, nil)
@@ -133,6 +136,7 @@ func TestServerEventConfiguration_SetsAndGetsLevel(t *testing.T) {
 	})
 
 	t.Run("POST returns 405 MethodNotAllowed", func(t *testing.T) {
+		h := &Handler{log: newTestLogger(t)}
 		req := httptest.NewRequest(http.MethodPost, "/api/system/event/level", nil)
 		rec := httptest.NewRecorder()
 		h.ServerEventConfigurationHandler(rec, req, nil, nil, nil)
