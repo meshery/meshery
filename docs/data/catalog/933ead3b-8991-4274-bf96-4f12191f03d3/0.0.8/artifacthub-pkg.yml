@@ -1,0 +1,23 @@
+version: 0.0.8
+name: aether
+displayName: AETHER
+createdAt: "2026-12-02T10:56:19Z"
+description: |-
+    AETHER is a cloud-native AI platform architecture built on Kubernetes. It integrates Ollama for AI model inference, Redis for supporting data services, Prometheus for monitoring, and Grafana for observability.
+
+    The architecture includes persistent storage, horizontal pod autoscaling, Kubernetes Services, Ingress, ConfigMaps, Secrets, and NetworkPolicies. It provides a modular foundation for deploying, managing, monitoring, and scaling AI inference workloads in a Kubernetes environment.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/933ead3b-8991-4274-bf96-4f12191f03d3/0.0.8/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "1. Configure a Kubernetes storage provisioner to support PersistentVolumeClaims.\n2. Ensure metrics-server is installed for Horizontal Pod Autoscaler functionality.\n3. Pull the required AI model into Ollama before using inference.\n4. Replace placeholder Grafana credentials with secure credentials before deployment.\n5. Verify Prometheus scrape targets and metrics endpoints.\n6. Review NetworkPolicy rules according to the cluster networking plugin and security requirements.\n7. Verify resource requests, limits, and storage capacity for the target environment.\n8. Meshery design validation confirms schema-level correctness but does not guarantee successful runtime deployment. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 27362b07-a3fe-4dc1-b4b7-4d1548d7c3ea
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
