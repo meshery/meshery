@@ -596,7 +596,8 @@ func main() {
 }
 
 // httpShutdownTimeout bounds how long the HTTP listener drains in-flight
-// requests after the shutdown signal before it is forced closed.
+// requests after the shutdown signal before it is forced closed, and how long
+// auto-registration workers are given to drain before cleanup proceeds.
 const httpShutdownTimeout = 30 * time.Second
 
 // shutdownSignals start a graceful shutdown: Ctrl-C (SIGINT) interactively,

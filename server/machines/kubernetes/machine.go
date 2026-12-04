@@ -111,20 +111,20 @@ func Initial() machines.State {
 }
 
 type MachineCtx struct {
-	K8sContext         models.K8sContext
-	MesheryCtrlsHelper *models.MesheryControllersHelper
-	K8sCompRegHelper   *models.ComponentsRegistrationHelper
-	EventBroadcaster   *models.Broadcast
-	clientset          *kubernetes.Client
-	log                logger.Handler
-	OperatorTracker    *models.OperatorTracker
-	K8scontextChannel  *models.K8scontextChan
-	RegistryManager    *meshmodel.RegistryManager
-	setupLock          sync.Mutex
-	lifecycleLock      sync.Mutex
-	setupInProgress    bool
-	retryPending       bool
-	disconnected       bool
+	K8sContext          models.K8sContext
+	MesheryCtrlsHelper  *models.MesheryControllersHelper
+	K8sCompRegHelper    *models.ComponentsRegistrationHelper
+	EventBroadcaster    *models.Broadcast
+	clientset           *kubernetes.Client
+	log                 logger.Handler
+	OperatorTracker     *models.OperatorTracker
+	K8scontextChannel   *models.K8scontextChan
+	RegistryManager     *meshmodel.RegistryManager
+	setupLock           sync.Mutex
+	lifecycleLock       sync.Mutex
+	setupInProgress     bool
+	retryPending        bool
+	disconnected        bool
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
