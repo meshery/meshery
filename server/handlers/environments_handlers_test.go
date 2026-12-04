@@ -582,3 +582,151 @@ func TestIsNotFoundError(t *testing.T) {
 		})
 	}
 }
+
+type environmentSpyProvider struct {
+	*models.DefaultLocalProvider
+	saveCalls          int
+	updateCalls        int
+	lastSavedPayload   *environment.EnvironmentPayload
+	lastUpdatedPayload *environment.EnvironmentPayload
+}
+
+func newEnvironmentSpyProvider() *environmentSpyProvider {
+	base := &models.DefaultLocalProvider{}
+	base.Initialize()
+	return &environmentSpyProvider{DefaultLocalProvider: base}
+}
+
+func (m *environmentSpyProvider) SaveEnvironment(_ *http.Request, payload *environment.EnvironmentPayload, _ string, _ bool) ([]byte, error) {
+	m.saveCalls++
+	cp := *payload
+	m.lastSavedPayload = &cp
+	return []byte(`{"id":"11111111-1111-1111-1111-111111111111","name":"prod"}`), nil
+}
+
+func (m *environmentSpyProvider) UpdateEnvironment(_ *http.Request, payload *environment.EnvironmentPayload, _ string) (*environment.Environment, error) {
+	m.updateCalls++
+	cp := *payload
+	m.lastUpdatedPayload = &cp
+	return &environment.Environment{Name: payload.Name}, nil
+}
+
+// TestEnvironmentHandlers_PurposeValidation verifies that SaveEnvironment and
+// UpdateEnvironmentHandler refuse non-"user" purpose values with HTTP 400 and
+// ErrInvalidEnvironmentPurposeCode without calling the provider, while
+// accepting "user" and omitted/null purpose (defaulting to "user" on create
+// and leaving Purpose nil/unchanged on update).
+func TestEnvironmentHandlers_PurposeValidation(t *testing.T) {
+	const orgID = "11111111-1111-1111-1111-111111111111"
+	const envID = "22222222-2222-2222-2222-222222222222"
+
+	cases := []struct {
+		name              string
+		body              string
+		wantReject        bool
+		wantUpdatePurpose bool
+	}{
+		{
+			name:       "administrative purpose rejected",
+			body:       `{"name":"prod","organizationId":"` + orgID + `","purpose":"administrative"}`,
+			wantReject: true,
+		},
+		{
+			name:       "admin purpose rejected",
+			body:       `{"name":"prod","organizationId":"` + orgID + `","purpose":"admin"}`,
+			wantReject: true,
+		},
+		{
+			name:       "empty string purpose rejected",
+			body:       `{"name":"prod","organizationId":"` + orgID + `","purpose":""}`,
+			wantReject: true,
+		},
+		{
+			name:              "user purpose accepted",
+			body:              `{"name":"prod","organizationId":"` + orgID + `","purpose":"user"}`,
+			wantReject:        false,
+			wantUpdatePurpose: true,
+		},
+		{
+			name:       "omitted purpose accepted",
+			body:       `{"name":"prod","organizationId":"` + orgID + `"}`,
+			wantReject: false,
+		},
+		{
+			name:       "null purpose accepted",
+			body:       `{"name":"prod","organizationId":"` + orgID + `","purpose":null}`,
+			wantReject: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("save/"+tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newEnvironmentSpyProvider()
+
+			req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			h.SaveEnvironment(rec, req, nil, nil, provider)
+
+			if tc.wantReject {
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+				}
+				if provider.saveCalls != 0 {
+					t.Fatalf("provider.SaveEnvironment called %d times, want 0", provider.saveCalls)
+				}
+				if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != ErrInvalidEnvironmentPurposeCode {
+					t.Errorf("code = %q, want %q", decoded.Code, ErrInvalidEnvironmentPurposeCode)
+				}
+				return
+			}
+
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusCreated, rec.Body.String())
+			}
+			if provider.saveCalls != 1 {
+				t.Fatalf("provider.SaveEnvironment called %d times, want 1", provider.saveCalls)
+			}
+			if provider.lastSavedPayload == nil || provider.lastSavedPayload.Purpose == nil || *provider.lastSavedPayload.Purpose != environment.EnvironmentPayloadPurposeUser {
+				t.Fatalf("saved payload Purpose = %v, want %q", provider.lastSavedPayload, environment.EnvironmentPayloadPurposeUser)
+			}
+		})
+
+		t.Run("update/"+tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newEnvironmentSpyProvider()
+
+			req := httptest.NewRequest(http.MethodPut, "/api/environments/"+envID, strings.NewReader(tc.body))
+			req = mux.SetURLVars(req, map[string]string{"id": envID})
+			rec := httptest.NewRecorder()
+			h.UpdateEnvironmentHandler(rec, req, nil, nil, provider)
+
+			if tc.wantReject {
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+				}
+				if provider.updateCalls != 0 {
+					t.Fatalf("provider.UpdateEnvironment called %d times, want 0", provider.updateCalls)
+				}
+				if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != ErrInvalidEnvironmentPurposeCode {
+					t.Errorf("code = %q, want %q", decoded.Code, ErrInvalidEnvironmentPurposeCode)
+				}
+				return
+			}
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			if provider.updateCalls != 1 {
+				t.Fatalf("provider.UpdateEnvironment called %d times, want 1", provider.updateCalls)
+			}
+			if tc.wantUpdatePurpose {
+				if provider.lastUpdatedPayload == nil || provider.lastUpdatedPayload.Purpose == nil || *provider.lastUpdatedPayload.Purpose != environment.EnvironmentPayloadPurposeUser {
+					t.Fatalf("updated payload Purpose = %v, want %q", provider.lastUpdatedPayload, environment.EnvironmentPayloadPurposeUser)
+				}
+			} else if provider.lastUpdatedPayload == nil || provider.lastUpdatedPayload.Purpose != nil {
+				t.Fatalf("updated payload Purpose = %v, want nil when omitted/null", provider.lastUpdatedPayload.Purpose)
+			}
+		})
+	}
+}
