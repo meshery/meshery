@@ -129,7 +129,11 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	machinectx.setupLock.Unlock()
 	machinectx.lifecycleLock.Unlock()
 
+	bgCtx, cancelBg := detachedActionContext(ctx, defaultAsyncActionTimeout)
+	addMeshsyncFn := addMeshsyncDataHandlersFn
+
 	go func() {
+		defer cancelBg()
 		workerExitedCleanly := false
 		defer func() {
 			if !workerExitedCleanly {
@@ -164,7 +168,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				UpdateOperatorsStatusMap(machinectx.OperatorTracker).
 				DeployUndeployedOperators(machinectx.OperatorTracker, k8sCtx)
 
-			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userUUID, systemID, provider)
+			addMeshsyncFn(ctrlHelper, bgCtx, k8sCtx, userUUID, systemID, provider)
 			machinectx.setupLock.Unlock()
 
 			// Operator mode: best-effort apply of the explicitly-set
@@ -186,10 +190,10 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
 				} else {
-					// Detached context: the connect request's context ends with the
-					// HTTP request, while this apply runs alongside the async
-					// operator deployment.
-					applyCtx, cancelApply := context.WithTimeout(context.Background(), 2*time.Minute)
+					// Keep the detached context values while restarting the per-pass
+					// 2-minute timeout so a queued retry pass never starts with an
+					// already-expired deadline from bgCtx.
+					applyCtx, cancelApply := context.WithTimeout(context.WithoutCancel(bgCtx), 2*time.Minute)
 					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
