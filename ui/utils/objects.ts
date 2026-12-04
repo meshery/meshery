@@ -59,7 +59,7 @@ export const filterEmptyFields = (data) => {
 /**
  * Checks whether a backend `deletedAt` field represents a soft-deleted record.
  * Handles `null`/`undefined`, SQL/GORM nullable time objects (`{ Time, Valid }`),
- * and ISO timestamp strings.
+ * ISO timestamp strings, and Go's zero-time string (an unset `time.Time`).
  */
 export const isSoftDeleted = (deletedAt) => {
   if (deletedAt == null) {
@@ -67,6 +67,10 @@ export const isSoftDeleted = (deletedAt) => {
   }
   if (typeof deletedAt === 'object' && 'Valid' in deletedAt) {
     return Boolean(deletedAt.Valid);
+  }
+  if (typeof deletedAt === 'string') {
+    // Go serializes an unset time.Time as 0001-01-01T00:00:00Z, not null.
+    return deletedAt !== '' && !deletedAt.startsWith('0001-01-01');
   }
   return Boolean(deletedAt);
 };

@@ -128,4 +128,9 @@ describe('isSoftDeleted', () => {
   it('handles ISO timestamp strings', () => {
     expect(isSoftDeleted('2026-01-15T12:00:00Z')).toBe(true);
   });
+
+  it('treats the Go zero-time string as not deleted', () => {
+    expect(isSoftDeleted('0001-01-01T00:00:00Z')).toBe(false);
+    expect(isSoftDeleted('0001-01-01T00:00:00.000Z')).toBe(false);
+  });
 });
