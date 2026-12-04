@@ -129,6 +129,8 @@ func TestApplyRejectsMalformedRequestFlags(t *testing.T) {
 		{name: "header without a name", flag: "header", value: ": value"},
 		{name: "cookie without an equals sign", flag: "cookie", value: "session"},
 		{name: "cookie without a name", flag: "cookie", value: "=value"},
+		{name: "header name with a space", flag: "header", value: "X Trace: 1"},
+		{name: "cookie name with a semicolon", flag: "cookie", value: "a;b=c"},
 	}
 
 	for _, tc := range tests {
