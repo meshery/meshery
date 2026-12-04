@@ -125,6 +125,10 @@ tags:
     description: Operations related to plans
   - name: Subscription_Payment Processors
     description: Operations related to payment processors
+  - name: TenantEmailMessage_tenantEmailMessages
+    description: Operations related to sending tenant email and reading the record of a send.
+  - name: TenantEmailTemplate_tenantEmailTemplates
+    description: Operations related to the email templates of an organization.
   - name: token_tokens
     description: Operations related to user tokens and sessions
   - name: Workspace_workspaces
@@ -76713,10 +76717,11 @@ paths:
         `desktop` registration without it with `400`, and refuse a caller who is not a live member of that organization
         with `403`. They must deduplicate on (organization, owner, `metadata.installationId`): registering the same
         install again updates that connection and returns `200`, while a new connection returns `201`. A repeat
-        registration carries the stored `metadata.platformSessions` and `metadata.platformSessionsReportedAt` forward
-        from the stored row: it can neither set nor erase them. A `desktop` body whose metadata lacks `installationId`
-        is refused with `400`. Installs on one computer share `metadata.computerId`, so a server can group them by
-        computer. The kind names the connection type, never the product that runs on the machine.
+        registration carries the stored `metadata.platformSessions`, `metadata.platformSessionsReportedAt`,
+        `metadata.chromeProfileMappings` and `metadata.chromeProfileMappingsReportedAt` forward from the stored row: it
+        can neither set nor erase them. A `desktop` body whose metadata lacks `installationId` is refused with `400`.
+        Installs on one computer share `metadata.computerId`, so a server can group them by computer. The kind names the
+        connection type, never the product that runs on the machine.
 
 
         A `desktop` registration whose `metadata.clientName` and `metadata.appVersion` fall below the server's minimum
@@ -80587,9 +80592,10 @@ paths:
         `installationsVerifiedAt` are carried forward from the stored row: a client edit can neither set nor erase them
         (other metadata keys are written as sent). Their shape is `GithubConnectionMetadata` in the v1beta3 `github`
         construct. On a `desktop` connection the server-written metadata keys `tokenId`, `lastSeenAt`,
-        `platformSessions` and `platformSessionsReportedAt` are likewise carried forward from the stored row: an edit
-        can neither set nor erase them, so a report can only be written through `reportDesktopPlatformSessions`.
-        `organizationId` is not in the body. The server keeps the organization assigned at registration.
+        `platformSessions`, `platformSessionsReportedAt`, `chromeProfileMappings` and `chromeProfileMappingsReportedAt`
+        are likewise carried forward from the stored row: an edit can neither set nor erase them, so a report can only
+        be written through `reportDesktopPlatformSessions` or `reportDesktopChromeProfileMappings`. `organizationId` is
+        not in the body. The server keeps the organization assigned at registration.
       parameters:
         - name: connectionId
           in: path
