@@ -313,10 +313,14 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	if discoveryErr != nil {
 		discoveryErr = patterncore.ErrGetK8sComponents(discoveryErr)
 	}
+	err = errors.Join(fetchErr, discoveryErr, extractErr)
+	if len(components) == 0 && err == nil {
+		return nil, patterncore.ErrGetK8sComponents(errors.New("no Kubernetes components could be generated from the fetched OpenAPI documents"))
+	}
 	// Components from the API groups that were fetched and discovered are
 	// returned alongside the error, so the caller can register them and report
 	// the failures.
-	return components, errors.Join(fetchErr, discoveryErr, extractErr)
+	return components, err
 }
 
 const customResourceKey = "isCustomResource"
