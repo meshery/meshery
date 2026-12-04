@@ -408,7 +408,11 @@ func validateTokenProvider(tokenObj map[string]string) error {
 	if ctxProvider == tokenProvider {
 		return nil
 	}
-	if providersMatchByRegistration(mctlCfg, ctxProvider, tokenProvider) {
+	matched, err := providersMatchByRegistration(mctlCfg, ctxProvider, tokenProvider)
+	if err != nil {
+		return fmt.Errorf("failed to resolve provider %q against active context %q provider %q: %w", tokenProvider, mctlCfg.CurrentContext, ctxProvider, err)
+	}
+	if matched {
 		return nil
 	}
 	return fmt.Errorf(
@@ -420,22 +424,22 @@ func validateTokenProvider(tokenObj map[string]string) error {
 	)
 }
 
-func providersMatchByRegistration(mctlCfg *config.MesheryCtlConfig, ctxProvider, tokenProvider string) bool {
+func providersMatchByRegistration(mctlCfg *config.MesheryCtlConfig, ctxProvider, tokenProvider string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	providers, err := GetProviderInfoContext(ctx, mctlCfg)
 	if err != nil {
-		return false
+		return false, err
 	}
 	ctxKey, ok := resolveProviderKey(providers, ctxProvider)
 	if !ok {
-		return false
+		return false, nil
 	}
 	tokenKey, ok := resolveProviderKey(providers, tokenProvider)
 	if !ok {
-		return false
+		return false, nil
 	}
-	return ctxKey == tokenKey
+	return ctxKey == tokenKey, nil
 }
 
 func resolveProviderKey(providers map[string]Provider, value string) (string, bool) {
