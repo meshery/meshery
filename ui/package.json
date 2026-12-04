@@ -32,7 +32,7 @@
     "audit:hex": "node scripts/audit-hex.js",
     "audit:size": "node scripts/audit-size.js",
     "audit:all": "node scripts/audit-mui.js && node scripts/audit-hex.js && node scripts/audit-size.js",
-    "test:scripts": "node --test scripts/audit-size.test.js"
+    "test:scripts": "node --test scripts/audit-size.test.js scripts/audit-mui.test.js scripts/audit-hex.test.js"
   },
   "keywords": [],
   "author": "Meshery Authors",
