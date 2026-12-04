@@ -90,7 +90,14 @@ func TestPatternV1beta1ToV1beta3_RoundTripKeepsComponentModel(t *testing.T) {
 		Model:       modelv1beta1.Model{Version: "v1.31.0"},
 		Registrant:  connectionv1beta1.Connection{Kind: "github"},
 	}
-	want := [4]string{"kubernetes", "v1.0.0", "v1.31.0", "github"}
+	type modelValues struct{ Name, DisplayName, Version, ModelVersion, Registrant string }
+	want := modelValues{
+		Name:         "kubernetes",
+		DisplayName:  "Kubernetes",
+		Version:      "v1.0.0",
+		ModelVersion: "v1.31.0",
+		Registrant:   "github",
+	}
 
 	bridged, err := PatternV1beta1ToV1beta3(src)
 	if err != nil {
@@ -100,8 +107,8 @@ func TestPatternV1beta1ToV1beta3_RoundTripKeepsComponentModel(t *testing.T) {
 	if m == nil {
 		t.Fatal("bridged component lost its model")
 	}
-	if got := [4]string{m.Name, string(m.Version), string(m.Model.Version), m.Registrant.Kind}; got != want {
-		t.Fatalf("bridged component model name/version/model version/registrant = %v, want %v", got, want)
+	if got := (modelValues{m.Name, m.DisplayName, string(m.Version), string(m.Model.Version), m.Registrant.Kind}); got != want {
+		t.Fatalf("bridged component model = %+v, want %+v", got, want)
 	}
 
 	roundtripped, err := PatternV1beta3ToV1beta1(bridged)
@@ -112,8 +119,8 @@ func TestPatternV1beta1ToV1beta3_RoundTripKeepsComponentModel(t *testing.T) {
 	if r == nil {
 		t.Fatal("round-tripped component lost its model")
 	}
-	if got := [4]string{r.Name, string(r.Version), string(r.Model.Version), r.Registrant.Kind}; got != want {
-		t.Fatalf("round-tripped component model name/version/model version/registrant = %v, want %v", got, want)
+	if got := (modelValues{r.Name, r.DisplayName, string(r.Version), string(r.Model.Version), r.Registrant.Kind}); got != want {
+		t.Fatalf("round-tripped component model = %+v, want %+v", got, want)
 	}
 }
 
