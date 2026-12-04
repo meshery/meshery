@@ -268,7 +268,7 @@ GraphQL subscriptions (`type Subscription`) and the associated WebSocket transpo
 | `Subscription.subscribeConfiguration` | `GET /api/pattern` (designs/applications), `GET /api/filter` (no separate `/api/application` endpoint; poll for updates) |
 | `Subscription.subscribeK8sContext` | `GET /api/integrations/connections?kind=kubernetes` |
 | `Subscription.subscribeMeshModelSummary` | `GET /api/registry/components`, `GET /api/registry/relationships` (or deprecated `/api/meshmodels/{components,relationships}`) |
-| `Subscription.subscribePerfProfiles`, `Subscription.subscribePerfResults` | `GET /api/user/performance/profiles`, `GET /api/user/performance/profiles/{id}/results` (REST snapshots; clients must poll for updates — no live stream replacement exists) |
+| `Subscription.subscribePerfProfiles`, `Subscription.subscribePerfResults` | `GET /api/user/performance/profiles`, `GET /api/user/performance/profiles/{id}/results` (REST snapshots; clients must poll for updates - no live stream replacement exists) |
 | `Query.getOperatorStatus` | `GET /api/system/controllers/operator/status` |
 | `Query.getMeshsyncStatus`, `Query.deployMeshsync` | `GET /api/system/controllers/meshsync/status` (status); no direct REST replacement for `deployMeshsync` (see `PUT /api/integrations/connections/{connectionId}/controllers/config` or `POST /api/integrations/connections/{connectionId}/actions` with `setMeshsyncMode`) |
 | `Query.getNatsStatus`, `Query.connectToNats` | `GET /api/system/controllers/broker/status` for status; `Query.connectToNats` has no direct REST replacement (`POST /api/integrations/connections/{connectionId}/actions` only accepts `setMeshsyncMode` and `flushMeshsync`) |
@@ -296,33 +296,6 @@ Details about the Addon Component.
 | ---- | ---- | ----------- |
 | <a id="addonlistname"></a>`name` | [`String!`](#string) | Name. |
 | <a id="addonlistowner"></a>`owner` | [`String!`](#string) | Owner. |
-
-### `ApplicationPage`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="applicationpageapplications"></a>`applications` | [`[ApplicationResult]`](#applicationresult) |  |
-| <a id="applicationpagepage"></a>`page` | [`Int!`](#int) |  |
-| <a id="applicationpagepage_size"></a>`page_size` | [`Int!`](#int) |  |
-| <a id="applicationpagetotal_count"></a>`total_count` | [`Int!`](#int) |  |
-
-### `ApplicationResult`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="applicationresultapplication_file"></a>`application_file` | [`String!`](#string) |  |
-| <a id="applicationresultcreated_at"></a>`created_at` | [`String`](#string) |  |
-| <a id="applicationresultid"></a>`id` | [`ID!`](#id) |  |
-| <a id="applicationresultlocation"></a>`location` | [`Location!`](#location) |  |
-| <a id="applicationresultname"></a>`name` | [`String!`](#string) |  |
-| <a id="applicationresulttype"></a>`type` | [`NullString!`](#nullstring) |  |
-| <a id="applicationresultupdated_at"></a>`updated_at` | [`String`](#string) |  |
-| <a id="applicationresultuser_id"></a>`user_id` | [`String!`](#string) |  |
-| <a id="applicationresultvisibility"></a>`visibility` | [`String!`](#string) |  |
 
 ### `CatalogFilter`
 
@@ -439,33 +412,6 @@ Data Plane for a particular Mesh.
 | ---- | ---- | ----------- |
 | <a id="errorcode"></a>`code` | [`String!`](#string) | Error Code. |
 | <a id="errordescription"></a>`description` | [`String!`](#string) | Error Details. |
-
-### `FilterPage`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="filterpagefilters"></a>`filters` | [`[FilterResult]`](#filterresult) |  |
-| <a id="filterpagepage"></a>`page` | [`Int!`](#int) |  |
-| <a id="filterpagepage_size"></a>`page_size` | [`Int!`](#int) |  |
-| <a id="filterpagetotal_count"></a>`total_count` | [`Int!`](#int) |  |
-
-### `FilterResult`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="filterresultcatalog_data"></a>`catalog_data` | [`Map`](#map) |  |
-| <a id="filterresultcreated_at"></a>`created_at` | [`String`](#string) |  |
-| <a id="filterresultfilter_file"></a>`filter_file` | [`String!`](#string) |  |
-| <a id="filterresultid"></a>`id` | [`ID!`](#id) |  |
-| <a id="filterresultlocation"></a>`location` | [`Location!`](#location) |  |
-| <a id="filterresultname"></a>`name` | [`String!`](#string) |  |
-| <a id="filterresultupdated_at"></a>`updated_at` | [`String`](#string) |  |
-| <a id="filterresultuser_id"></a>`user_id` | [`String!`](#string) |  |
-| <a id="filterresultvisibility"></a>`visibility` | [`String!`](#string) |  |
 
 ### `K8sContext`
 
