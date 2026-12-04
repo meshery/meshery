@@ -70,6 +70,9 @@ func validHostname(s string) error {
 // validTime accepts an RFC 3339 full-time, such as 08:30:06Z or
 // 08:30:06.283185+01:00.
 func validTime(s string) error {
+	if !rfc3339Separators(s) {
+		return errors.New("not a valid RFC 3339 time")
+	}
 	if _, err := time.Parse(time.RFC3339, "1970-01-01T"+strings.ToUpper(s)); err != nil {
 		return errors.New("not a valid RFC 3339 time")
 	}
@@ -117,8 +120,19 @@ func validDate(s string) error {
 // Go's parser doesn't, so the value is uppercased first, as validTime does and
 // as qri-io/jsonschema did.
 func validDateTime(s string) error {
+	if !rfc3339Separators(s) {
+		return errors.New("not a valid RFC 3339 date-time")
+	}
 	if _, err := time.Parse(time.RFC3339, strings.ToUpper(s)); err != nil {
 		return errors.New("not a valid RFC 3339 date-time")
 	}
 	return nil
+}
+
+// rfc3339Separators reports whether s is free of the comma that Go's time.Parse
+// accepts before fractional seconds. RFC 3339 only allows a period there (and
+// has no comma anywhere in its grammar), so 03:04:05,5 is rejected even though
+// it parses.
+func rfc3339Separators(s string) bool {
+	return !strings.Contains(s, ",")
 }
