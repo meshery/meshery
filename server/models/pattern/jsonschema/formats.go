@@ -113,9 +113,11 @@ func validDate(s string) error {
 
 // validDateTime accepts an RFC 3339 date-time, such as
 // 2024-01-02T03:04:05Z or 2024-01-02T03:04:05.5+05:30, and rejects
-// impossible dates and times.
+// impossible dates and times. RFC 3339 allows a lowercase "t" and "z", which
+// Go's parser doesn't, so the value is uppercased first, as validTime does and
+// as qri-io/jsonschema did.
 func validDateTime(s string) error {
-	if _, err := time.Parse(time.RFC3339, s); err != nil {
+	if _, err := time.Parse(time.RFC3339, strings.ToUpper(s)); err != nil {
 		return errors.New("not a valid RFC 3339 date-time")
 	}
 	return nil
