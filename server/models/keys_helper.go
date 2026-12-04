@@ -11,7 +11,7 @@ import (
 
 var (
 	rowIndex = 1
-	// The column in the spreadsheet which tracks whether the key should be registerd with Local Provider or not.
+	// The column in the spreadsheet which tracks whether the key should be registered with Local Provider or not.
 	shouldRegister = "Local Provider"
 )
 
