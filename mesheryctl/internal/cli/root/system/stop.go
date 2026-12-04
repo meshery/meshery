@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -81,7 +82,7 @@ mesheryctl system stop --force
 		return hc.RunPreflightHealthChecks()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := stop(); err != nil {
+		if err := stopContext(cmd.Context()); err != nil {
 			return errors.Wrap(err, utils.SystemError("failed to stop Meshery"))
 		}
 		return nil
@@ -90,7 +91,26 @@ mesheryctl system stop --force
 
 var userResponse bool
 
+// stop stops Meshery without a caller-supplied context.
 func stop() error {
+	return stopContext(context.Background())
+}
+
+// interruptibleContext returns a context that is canceled when ctx is done or
+// on the first interrupt. Once canceled, default interrupt handling is
+// restored so a further interrupt still terminates the process while a step
+// that does not observe the context is running.
+func interruptibleContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+	context.AfterFunc(ctx, cancel)
+	return ctx, cancel
+}
+
+// stopContext stops Meshery with the caller's context.
+func stopContext(ctx context.Context) error {
 	// Get viper instance used for context
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -129,6 +149,9 @@ func stop() error {
 
 		utils.Log.Info("Stopping Meshery resources...")
 
+		ctx, cancel := interruptibleContext(ctx)
+		defer cancel()
+
 		// Use compose library instead of exec.Command
 		composeClient, err := utils.NewComposeClient()
 		if err != nil {
@@ -136,12 +159,12 @@ func stop() error {
 		}
 
 		// Stop all Docker containers
-		if err := composeClient.Stop(context.Background(), utils.DockerComposeFile); err != nil {
+		if err := composeClient.Stop(ctx, utils.DockerComposeFile); err != nil {
 			return utils.ErrDockerComposeStop(err)
 		}
 
 		// Remove all Docker containers
-		if err := composeClient.Remove(context.Background(), utils.DockerComposeFile); err != nil {
+		if err := composeClient.Remove(ctx, utils.DockerComposeFile); err != nil {
 			return ErrStopMeshery(err)
 		}
 		utils.Log.Info("Meshery resources is stopped.")
@@ -169,9 +192,12 @@ func stop() error {
 
 		utils.Log.Info("Stopping Meshery resources...")
 
+		ctx, cancel := interruptibleContext(ctx)
+		defer cancel()
+
 		// Delete the CR instances for brokers and meshsyncs
 		// this needs to be executed before deleting the helm release, or the CR instances cannot be found for some reason
-		if err = invokeDeleteCRs(client); err != nil {
+		if err = invokeDeleteCRs(ctx, client); err != nil {
 			return err
 		}
 
@@ -204,15 +230,18 @@ func stop() error {
 		}
 
 		// Delete the CRDs for brokers and meshsyncs
-		if err = invokeDeleteCRDs(); err != nil {
+		if err = invokeDeleteCRDs(ctx); err != nil {
 			return err
 		}
 
 		if !utils.KeepNamespace {
 			utils.Log.Info("Deleting Meshery Namespace...")
-			if err = deleteNs(utils.MesheryNamespace, client.KubeClient); err != nil {
+			if err = deleteNs(ctx, utils.MesheryNamespace, client.KubeClient); err != nil {
 				return err
 			}
+			// The namespace wait does not observe ctx; restore default
+			// interrupt handling for it.
+			cancel()
 			// Wait for the namespace to be deleted
 			deleted, err := utils.CheckMesheryNsDelete()
 			if err != nil || !deleted {
@@ -236,7 +265,7 @@ func stop() error {
 }
 
 // invokeDeleteCRs is a wrapper of deleteCR to delete CR instances (brokers and meshsyncs)
-func invokeDeleteCRs(client *meshkitkube.Client) error {
+func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
 	const (
 		brokerResourceName   = "brokers"
 		brokerInstanceName   = "meshery-broker"
@@ -244,7 +273,7 @@ func invokeDeleteCRs(client *meshkitkube.Client) error {
 		meshsyncInstanceName = "meshery-meshsync"
 	)
 
-	if err := deleteCR(brokerResourceName, brokerInstanceName, client); err != nil {
+	if err := deleteCR(ctx, brokerResourceName, brokerInstanceName, client); err != nil {
 		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CR "+brokerInstanceName))
 		if !forceDelete {
 			return err
@@ -253,7 +282,7 @@ func invokeDeleteCRs(client *meshkitkube.Client) error {
 		utils.Log.Debug(err)
 	}
 
-	if err := deleteCR(meshsyncResourceName, meshsyncInstanceName, client); err != nil {
+	if err := deleteCR(ctx, meshsyncResourceName, meshsyncInstanceName, client); err != nil {
 		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CR "+meshsyncInstanceName))
 		if !forceDelete {
 			return err
@@ -262,20 +291,24 @@ func invokeDeleteCRs(client *meshkitkube.Client) error {
 		utils.Log.Debug(err)
 	}
 
-	return nil
+	return ctx.Err()
 }
 
 // deleteCRs delete the specified CR instance in the clusters
-func deleteCR(resourceName, instanceName string, client *meshkitkube.Client) error {
+func deleteCR(ctx context.Context, resourceName, instanceName string, client *meshkitkube.Client) error {
 	return client.DynamicKubeClient.Resource(schema.GroupVersionResource{
 		Group:    v1alpha1.GroupVersion.Group,
 		Version:  v1alpha1.GroupVersion.Version,
 		Resource: resourceName,
-	}).Namespace(utils.MesheryNamespace).Delete(context.TODO(), instanceName, metav1.DeleteOptions{})
+	}).Namespace(utils.MesheryNamespace).Delete(ctx, instanceName, metav1.DeleteOptions{})
 }
 
 // invokeDeleteCRs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
-func invokeDeleteCRDs() error {
+func invokeDeleteCRDs(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	const (
 		brokerCRDName   = "brokers.meshery.io"
 		meshsyncCRDName = "meshsyncs.meshery.io"
@@ -292,7 +325,7 @@ func invokeDeleteCRDs() error {
 		utils.Log.Debug(err)
 	}
 
-	if err = deleteCRD(brokerCRDName, client); err != nil {
+	if err = deleteCRD(ctx, brokerCRDName, client); err != nil {
 		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+brokerCRDName))
 		if !forceDelete {
 			return err
@@ -301,7 +334,7 @@ func invokeDeleteCRDs() error {
 		utils.Log.Debug(err)
 	}
 
-	if err = deleteCRD(meshsyncCRDName, client); err != nil {
+	if err = deleteCRD(ctx, meshsyncCRDName, client); err != nil {
 		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+meshsyncCRDName))
 		if !forceDelete {
 			return err
@@ -310,16 +343,16 @@ func invokeDeleteCRDs() error {
 		utils.Log.Debug(err)
 	}
 
-	return nil
+	return ctx.Err()
 }
 
 // deleteCRs delete the specified CRD in the clusters
-func deleteCRD(name string, client *apiextension.Clientset) error {
-	return client.ApiextensionsV1().CustomResourceDefinitions().Delete(context.TODO(), name, metav1.DeleteOptions{})
+func deleteCRD(ctx context.Context, name string, client *apiextension.Clientset) error {
+	return client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
 }
 
-func deleteNs(ns string, client *kubernetes.Clientset) error {
-	return client.CoreV1().Namespaces().Delete(context.TODO(), ns, metav1.DeleteOptions{})
+func deleteNs(ctx context.Context, ns string, client *kubernetes.Clientset) error {
+	return client.CoreV1().Namespaces().Delete(ctx, ns, metav1.DeleteOptions{})
 }
 
 func init() {
