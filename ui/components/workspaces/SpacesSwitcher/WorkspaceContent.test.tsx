@@ -53,7 +53,11 @@ vi.mock('@/utils/fileDownloader', () => ({
 }));
 
 vi.mock('@/utils/context/WorkspaceModalContextProvider', () => ({
-  WorkspaceModalContext: React.createContext({}),
+  // Same default as the real context: no selection and a no-op setter.
+  WorkspaceModalContext: React.createContext({
+    multiSelectedContent: [],
+    setMultiSelectedContent: () => {},
+  }),
 }));
 
 vi.mock('../../designs/export/ExportDesignModal', () => ({ default: () => null }));
@@ -105,6 +109,7 @@ vi.mock('./MainViewsContent', () => ({
 }));
 
 import WorkspaceContent from './WorkspaceContent';
+import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProvider';
 
 const queryResult = { data: undefined, isLoading: false, isFetching: false, refetch: vi.fn() };
 const workspace = { id: 'workspace-1', name: 'Workspace 1' };
@@ -170,5 +175,43 @@ describe('WorkspaceContent view permission', () => {
     expect(lastQueryOptions(useGetViewsOfWorkspaceQuery)).toEqual({ skip: true });
     expect(screen.getByTestId('designs-content')).toBeInTheDocument();
     expect(screen.queryByTestId('views-content')).not.toBeInTheDocument();
+  });
+
+  it('clears the selection when the permission is revoked while views are selected', () => {
+    const setMultiSelectedContent = vi.fn();
+    const withSelectedView = (ui: React.ReactNode) => (
+      <WorkspaceModalContext.Provider
+        value={{ multiSelectedContent: [{ id: 'view-1' }], setMultiSelectedContent } as any}
+      >
+        {ui}
+      </WorkspaceModalContext.Provider>
+    );
+
+    canViewViews.mockReturnValue(true);
+    const { rerender } = render(withSelectedView(<WorkspaceContent workspace={workspace} />));
+    expect(setMultiSelectedContent).not.toHaveBeenCalled();
+
+    canViewViews.mockReturnValue(false);
+    rerender(withSelectedView(<WorkspaceContent workspace={workspace} />));
+
+    expect(setMultiSelectedContent).toHaveBeenCalledTimes(1);
+    expect(setMultiSelectedContent).toHaveBeenCalledWith([]);
+  });
+
+  it('keeps the selection while the shown type does not change', () => {
+    const setMultiSelectedContent = vi.fn();
+    const withSelectedView = (ui: React.ReactNode) => (
+      <WorkspaceModalContext.Provider
+        value={{ multiSelectedContent: [{ id: 'view-1' }], setMultiSelectedContent } as any}
+      >
+        {ui}
+      </WorkspaceModalContext.Provider>
+    );
+
+    canViewViews.mockReturnValue(true);
+    const { rerender } = render(withSelectedView(<WorkspaceContent workspace={workspace} />));
+    rerender(withSelectedView(<WorkspaceContent workspace={workspace} />));
+
+    expect(setMultiSelectedContent).not.toHaveBeenCalled();
   });
 });

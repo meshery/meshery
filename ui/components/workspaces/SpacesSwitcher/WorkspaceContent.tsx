@@ -11,7 +11,7 @@ import {
   WorkspaceContentMoveModal,
   useHasPermission,
 } from '@sistent/sistent';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { StyledSearchBar } from '@sistent/sistent';
 import MainDesignsContent from './MainDesignsContent';
 import MainViewsContent from './MainViewsContent';
@@ -63,6 +63,18 @@ const WorkspaceContent = ({ workspace }) => {
   // Never VIEW without the KanvasViewViews permission, so views are neither
   // fetched nor rendered and the type <Select> keeps a value it offers.
   const filterType = getVisibleFilterType(filters.type, isViewVisible);
+
+  // Selected items belong to the type they were selected under. Clear them when
+  // the shown type changes, whether the user switched type or the permission
+  // loaded or was revoked, so the toolbar never applies design actions to views
+  // or view actions to designs.
+  const { setMultiSelectedContent } = useContext(WorkspaceModalContext);
+  const previousFilterType = useRef(filterType);
+  useEffect(() => {
+    if (previousFilterType.current === filterType) return;
+    previousFilterType.current = filterType;
+    setMultiSelectedContent([]);
+  }, [filterType, setMultiSelectedContent]);
 
   const handleTypeChange = useCallback((event) => {
     setFilters((prev) => ({
