@@ -125,6 +125,10 @@ tags:
     description: Operations related to plans
   - name: Subscription_Payment Processors
     description: Operations related to payment processors
+  - name: TenantEmailMessage_tenantEmailMessages
+    description: Operations related to sending tenant email and reading the record of a send.
+  - name: TenantEmailTemplate_tenantEmailTemplates
+    description: Operations related to the email templates of an organization.
   - name: token_tokens
     description: Operations related to user tokens and sessions
   - name: Workspace_workspaces
