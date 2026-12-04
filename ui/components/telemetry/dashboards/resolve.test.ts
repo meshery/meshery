@@ -31,23 +31,21 @@ describe('buildVarValues', () => {
         multi: true,
       },
     ];
-    const values = buildVarValues(vars);
-    expect(values).toEqual({
+    expect(buildVarValues(vars)).toEqual({
       cluster: 'prod[.]eu|dev',
       special: String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|plain`,
     });
-
-    // Simulate PromQL double-quoted string unescaping (`\\` -> `\`) before RE2 compilation.
-    const unquoted = values.special.replace(/\\\\/g, '\\');
-    const re = new RegExp(`^(?:${unquoted})$`, 'u');
-    expect(re.test('a+b*c?d(e)[0]{1}^$f|g\\h')).toBe(true);
-    expect(re.test('plain')).toBe(true);
-    expect(re.test('axb')).toBe(false);
   });
 
   it('matches only selected values in positive and negative regex matchers', () => {
     const varValues = buildVarValues([
       { name: 'cluster', type: 'query', current: ['prod.eu', 'dev'], multi: true },
+      {
+        name: 'special',
+        type: 'query',
+        current: ['a+b*c?d(e)[0]{1}^$f|g\\h', 'plain'],
+        multi: true,
+      },
     ]);
 
     const positive = resolveExpr('sum(up{cluster=~"$cluster"})', varValues, win);
@@ -59,6 +57,20 @@ describe('buildVarValues', () => {
     expect(negative).toBe('sum(up{cluster!~"prod[.]eu|dev"})');
     expect(upgradedPositive).toBe('sum(up{cluster=~"prod[.]eu|dev"})');
     expect(upgradedNegative).toBe('sum(up{cluster!~"prod[.]eu|dev"})');
+
+    const expectedSpecial = String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|plain`;
+    expect(resolveExpr('sum(up{label=~"$special"})', varValues, win)).toBe(
+      `sum(up{label=~"${expectedSpecial}"})`,
+    );
+    expect(resolveExpr('sum(up{label!~"$special"})', varValues, win)).toBe(
+      `sum(up{label!~"${expectedSpecial}"})`,
+    );
+    expect(resolveExpr('sum(up{label="$special"})', varValues, win)).toBe(
+      `sum(up{label=~"${expectedSpecial}"})`,
+    );
+    expect(resolveExpr('sum(up{label!="$special"})', varValues, win)).toBe(
+      `sum(up{label!~"${expectedSpecial}"})`,
+    );
 
     const pattern = positive.match(/cluster=~"([^"]+)"/)![1];
     const re = new RegExp(`^(?:${pattern})$`, 'u');
