@@ -492,14 +492,14 @@ func TestMeshAdapterConfigHandlerCanonicalizesPreferencesAndTracker(t *testing.T
 		t.Fatalf("tracker adapters = %+v, want single canonical %q", tracked, adapterAddr)
 	}
 
-	// 2. POST with equivalent canonical location does not create a duplicate.
+	// 2. POST with equivalent canonical location is rejected as already connected and does not create a duplicate.
 	formDup := url.Values{"meshLocationURL": {adapterAddr}}
 	reqDup := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(formDup.Encode()))
 	reqDup.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recDup := httptest.NewRecorder()
 	h.MeshAdapterConfigHandler(recDup, reqDup, pref, user, provider)
-	if recDup.Code != http.StatusOK {
-		t.Fatalf("POST dup status = %d, want %d; body: %s", recDup.Code, http.StatusOK, recDup.Body.String())
+	if recDup.Code != http.StatusConflict {
+		t.Fatalf("POST dup status = %d, want %d; body: %s", recDup.Code, http.StatusConflict, recDup.Body.String())
 	}
 	if len(pref.MeshAdapters) != 1 {
 		t.Fatalf("expected no duplicate preference entries, got %d: %+v", len(pref.MeshAdapters), pref.MeshAdapters)
@@ -530,5 +530,88 @@ func TestMeshAdapterConfigHandlerCanonicalizesPreferencesAndTracker(t *testing.T
 	}
 	if len(pref.MeshAdapters) != 0 || len(tracker.GetAdapters(context.Background())) != 0 {
 		t.Fatalf("expected unchanged empty pref/tracker on persistence failure, got pref=%+v tracker=%+v", pref.MeshAdapters, tracker.GetAdapters(context.Background()))
+	}
+}
+
+// TestMeshAdapterConfigHandlerRejectsAlreadyConnectedAdapter verifies that connecting an
+// address that is already connected returns a conflict instead of a success that changed nothing.
+func TestMeshAdapterConfigHandlerRejectsAlreadyConnectedAdapter(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	existing := &models.Adapter{Location: "localhost:10000", Name: "meshery-istio"}
+	tracker := newMockAdaptersTracker(*existing)
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: tracker}, log: log}
+	prefObj := &models.Preference{MeshAdapters: []*models.Adapter{existing}}
+
+	form := url.Values{"meshLocationURL": {"localhost:10000"}}
+	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+
+	// Provider and user are not needed: the request must be rejected before
+	// the adapter is dialed or preferences are recorded.
+	h.MeshAdapterConfigHandler(rec, req, prefObj, nil, nil)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected status %d, got %d (body: %s)", http.StatusConflict, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), ErrAdapterExistsCode) {
+		t.Errorf("expected body to carry %s, got %s", ErrAdapterExistsCode, rec.Body.String())
+	}
+	if len(prefObj.MeshAdapters) != 1 || prefObj.MeshAdapters[0] != existing {
+		t.Errorf("expected preferences to be unchanged, got %+v", prefObj.MeshAdapters)
+	}
+	if got := tracker.GetAdapters(context.Background()); len(got) != 1 {
+		t.Errorf("expected tracker to be unchanged, got %+v", got)
+	}
+}
+
+// TestAddAdapterSkipsAlreadyConnectedAdapter verifies that addAdapter, which session sync also
+// calls, still treats an address it already has as a no-op without dialing the adapter.
+func TestAddAdapterSkipsAlreadyConnectedAdapter(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	existing := &models.Adapter{Location: "localhost:10000", Name: "meshery-istio"}
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: newMockAdaptersTracker()}, log: log}
+
+	got, err := h.addAdapter(context.Background(), []*models.Adapter{existing}, nil, "localhost:10000", nil)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if len(got) != 1 || got[0] != existing {
+		t.Errorf("expected the list to be unchanged, got %+v", got)
+	}
+}
+
+// TestMeshAdapterConfigHandlerRejectsAlreadyConnectedAdapterByNormalizedAddress verifies that a
+// second spelling of a connected address (here with an http:// prefix) is also rejected.
+func TestMeshAdapterConfigHandlerRejectsAlreadyConnectedAdapterByNormalizedAddress(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	existing := &models.Adapter{Location: "localhost:10000", Name: "meshery-istio"}
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: newMockAdaptersTracker(*existing)}, log: log}
+	prefObj := &models.Preference{MeshAdapters: []*models.Adapter{existing}}
+
+	form := url.Values{"meshLocationURL": {"http://localhost:10000"}}
+	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+
+	h.MeshAdapterConfigHandler(rec, req, prefObj, nil, nil)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected status %d, got %d (body: %s)", http.StatusConflict, rec.Code, rec.Body.String())
+	}
+	if len(prefObj.MeshAdapters) != 1 {
+		t.Errorf("expected preferences to be unchanged, got %+v", prefObj.MeshAdapters)
 	}
 }
