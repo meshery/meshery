@@ -4,6 +4,12 @@ import type { Datasource, TemplateVar, TimeWindow } from './types';
 
 const win: TimeWindow = { start: 1000, end: 4600, step: 15 };
 
+const decodePromqlString = (query: string): string => {
+  const quoted = query.match(/label=~("(?:\\.|[^"\\])*")/)?.[1];
+  if (!quoted) throw new Error('Expected a quoted PromQL label matcher');
+  return JSON.parse(quoted) as string;
+};
+
 describe('buildVarValues', () => {
   it('resolves single, multi, all/unset, and skips datasource vars', () => {
     const vars: TemplateVar[] = [
@@ -27,13 +33,13 @@ describe('buildVarValues', () => {
       {
         name: 'special',
         type: 'query',
-        current: ['a+b*c?d(e)[0]{1}^$f|g\\h', 'plain'],
+        current: ['a+b*c?d(e)[0]{1}^$f|g\\h', 'a"b', 'plain'],
         multi: true,
       },
     ];
     expect(buildVarValues(vars)).toEqual({
       cluster: 'prod[.]eu|dev',
-      special: String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|plain`,
+      special: String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|a\"b|plain`,
     });
   });
 
@@ -43,7 +49,7 @@ describe('buildVarValues', () => {
       {
         name: 'special',
         type: 'query',
-        current: ['a+b*c?d(e)[0]{1}^$f|g\\h', 'plain'],
+        current: ['a+b*c?d(e)[0]{1}^$f|g\\h', 'a"b', 'plain'],
         multi: true,
       },
     ]);
@@ -58,8 +64,9 @@ describe('buildVarValues', () => {
     expect(upgradedPositive).toBe('sum(up{cluster=~"prod[.]eu|dev"})');
     expect(upgradedNegative).toBe('sum(up{cluster!~"prod[.]eu|dev"})');
 
-    const expectedSpecial = String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|plain`;
-    expect(resolveExpr('sum(up{label=~"$special"})', varValues, win)).toBe(
+    const expectedSpecial = String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|a\"b|plain`;
+    const specialPositive = resolveExpr('sum(up{label=~"$special"})', varValues, win);
+    expect(specialPositive).toBe(
       `sum(up{label=~"${expectedSpecial}"})`,
     );
     expect(resolveExpr('sum(up{label!~"$special"})', varValues, win)).toBe(
@@ -77,6 +84,19 @@ describe('buildVarValues', () => {
     const available = ['prod.eu', 'dev', 'prod-eu'];
     expect(available.filter((v) => re.test(v))).toEqual(['prod.eu', 'dev']);
     expect(available.filter((v) => !re.test(v))).toEqual(['prod-eu']);
+
+    const specialPattern = decodePromqlString(specialPositive);
+    const specialRe = new RegExp(`^(?:${specialPattern})$`, 'u');
+    const selected = ['a+b*c?d(e)[0]{1}^$f|g\\h', 'a"b', 'plain'];
+    const nearMisses = [
+      'a+b*c?d(e)[0]{1}^$f|g/h',
+      'a+b*c?d(e)[0]{1}^$f|g\\\\h',
+      'a-b',
+      'a"c',
+      'plane',
+    ];
+    expect(selected.filter((value) => specialRe.test(value))).toEqual(selected);
+    expect(nearMisses.filter((value) => specialRe.test(value))).toEqual([]);
   });
 });
 
