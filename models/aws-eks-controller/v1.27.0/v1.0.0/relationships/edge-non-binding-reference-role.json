@@ -148,36 +148,6 @@
           },
           {
             "id": null,
-            "kind": "PodIdentityAssociation",
-            "match": {},
-            "match_strategy_matrix": null,
-            "model": {
-              "displayName": "",
-              "id": "00000000-0000-0000-0000-000000000000",
-              "model": {
-                "version": ""
-              },
-              "name": "aws-eks-controller",
-              "registrant": {
-                "kind": "github"
-              },
-              "version": ""
-            },
-            "patch": {
-              "mutatedRef": [
-                [
-                  "configuration",
-                  "spec",
-                  "targetRoleRef",
-                  "from",
-                  "name"
-                ]
-              ],
-              "patchStrategy": "replace"
-            }
-          },
-          {
-            "id": null,
             "kind": "Capability",
             "match": {},
             "match_strategy_matrix": null,
