@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -8,7 +9,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"net/http"
 	"testing"
 	"time"
@@ -413,6 +413,21 @@ func TestGenerateCmd_InvalidCredentials(t *testing.T) {
 	assert.Contains(t, err.Error(), "Invalid JWT Token")
 }
 
+func TestRequiredGenerationTabIDsAcceptZero(t *testing.T) {
+	for _, tc := range []struct{ models, components int64 }{{0, 7}, {7, 0}} {
+		t.Run(fmt.Sprintf("Models=%d Components=%d", tc.models, tc.components), func(t *testing.T) {
+			sheet := &sheets.Spreadsheet{Sheets: []*sheets.Sheet{
+				{Properties: &sheets.SheetProperties{Title: "Components", SheetId: tc.components}},
+				{Properties: &sheets.SheetProperties{Title: "Models", SheetId: tc.models}},
+			}}
+			models, components, err := requiredGenerationTabIDs(sheet)
+			require.NoError(t, err)
+			assert.Equal(t, tc.models, models)
+			assert.Equal(t, tc.components, components)
+		})
+	}
+}
+
 func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
 	const tokenURL = "https://oauth.example/token"
 	const metadataURL = "https://sheets.googleapis.com/v4/spreadsheets/test-sheet"
@@ -444,7 +459,8 @@ func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
 		utils.Log, meshkitRegistryUtils.Log = oldLog, oldRegistryLog
 	})
 	spreadsheeetID, spreadsheeetCred = "test-sheet", base64.StdEncoding.EncodeToString(credential)
-	utils.Log = utils.SetupMeshkitLogger("mesheryctl-test", false, io.Discard)
+	var logOutput bytes.Buffer
+	utils.Log = utils.SetupMeshkitLogger("mesheryctl-test", false, &logOutput)
 	meshkitRegistryUtils.Log = utils.Log
 
 	for _, tc := range []struct{ present, missing string }{
@@ -466,7 +482,9 @@ func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
 			})
 
 			err := generateCmd.RunE(generateCmd, nil)
-			require.ErrorContains(t, err, fmt.Sprintf("missing the required %q tab", tc.missing))
+			message := fmt.Sprintf("missing the required %q tab", tc.missing)
+			require.ErrorContains(t, err, message)
+			assert.NotContains(t, logOutput.String(), message, "Cobra prints the returned error")
 			assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+metadataURL])
 		})
 	}
