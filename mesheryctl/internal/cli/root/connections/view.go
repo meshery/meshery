@@ -63,6 +63,10 @@ mesheryctl connection view [connection-name|connection-id] --output-format json 
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errMultiArgMsg, viewUsageMsg))
 		}
 
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg))
+		}
+
 		return display.ValidateOutputFormat(connectionViewFlagsProvided.outputFormat)
 	},
 

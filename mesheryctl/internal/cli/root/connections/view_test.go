@@ -34,6 +34,22 @@ func TestConnectionViewCmd(t *testing.T) {
 			IsOutputGolden: false,
 		},
 		{
+			Name:           "given empty argument provided when connection view then throw error",
+			Args:           []string{"view", ""},
+			Fixture:        "view.connection.api.empty.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)),
+			IsOutputGolden: false,
+		},
+		{
+			Name:           "given whitespace-only argument provided when connection view then throw error",
+			Args:           []string{"view", "   "},
+			Fixture:        "view.connection.api.empty.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)),
+			IsOutputGolden: false,
+		},
+		{
 			Name:           "given multiple arguments provided when connection view then throw error",
 			Args:           []string{"view", "foo", "bar"},
 			Fixture:        "view.connection.api.empty.response.golden",
