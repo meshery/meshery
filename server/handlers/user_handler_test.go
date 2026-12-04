@@ -328,15 +328,15 @@ func TestUserHandlers_NilGuards(t *testing.T) {
 	}
 }
 
-// errResponseWriter wraps httptest.ResponseRecorder and returns a scripted error
+// userHandlerErrResponseWriter wraps httptest.ResponseRecorder and returns a scripted error
 // from Write without committing headers, allowing tests to deterministically
 // trigger json.NewEncoder(w).Encode failures while still observing WriteHeader.
-type errResponseWriter struct {
+type userHandlerErrResponseWriter struct {
 	*httptest.ResponseRecorder
 	writeErr error
 }
 
-func (w *errResponseWriter) Write(_ []byte) (int, error) {
+func (w *userHandlerErrResponseWriter) Write(_ []byte) (int, error) {
 	return 0, w.writeErr
 }
 
@@ -405,7 +405,7 @@ func TestUserHandlers_NilLogger_DoesNotPanic(t *testing.T) {
 
 	t.Run("UserHandler encoding error", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		w := &errResponseWriter{ResponseRecorder: rec, writeErr: fmt.Errorf("write failed")}
+		w := &userHandlerErrResponseWriter{ResponseRecorder: rec, writeErr: fmt.Errorf("write failed")}
 		req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
 		h.UserHandler(w, req, nil, &models.User{}, nil)
 		if rec.Code != http.StatusInternalServerError {
@@ -418,7 +418,7 @@ func TestUserHandlers_NilLogger_DoesNotPanic(t *testing.T) {
 
 	t.Run("UserPrefsHandler GET encoding error", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		w := &errResponseWriter{ResponseRecorder: rec, writeErr: fmt.Errorf("write failed")}
+		w := &userHandlerErrResponseWriter{ResponseRecorder: rec, writeErr: fmt.Errorf("write failed")}
 		req := httptest.NewRequest(http.MethodGet, "/api/user/prefs", nil)
 		h.UserPrefsHandler(w, req, &models.Preference{}, nil, nil)
 		if rec.Code != http.StatusInternalServerError {
@@ -439,8 +439,8 @@ func TestUserHandlers_NilLogger_DoesNotPanic(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{invalid`))
 		h.UserPrefsHandler(rec, req, nil, nil, provider)
-		if rec.Code != http.StatusInternalServerError {
-			t.Errorf("status = %d, want 500", rec.Code)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("status = %d, want 400", rec.Code)
 		}
 	})
 

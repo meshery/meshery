@@ -149,7 +149,7 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDecoding(err, "user preferences"))
 		}
-		writeMeshkitError(w, ErrDecoding(err, "user preferences"), http.StatusInternalServerError)
+		writeMeshkitError(w, ErrDecoding(err, "user preferences"), http.StatusBadRequest)
 		return
 	}
 
