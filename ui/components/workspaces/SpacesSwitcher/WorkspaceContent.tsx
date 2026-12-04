@@ -160,7 +160,7 @@ const WorkspaceContent = ({ workspace }) => {
       page: filters.viewsPage,
       pagesize: 10,
       visibility: filters.visibility,
-      order: 'updated_at desc',
+      order: filters.sortBy,
     },
     {
       skip: filterType !== RESOURCE_TYPE.VIEW || !workspace?.id,

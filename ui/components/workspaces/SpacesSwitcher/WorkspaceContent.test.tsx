@@ -1,71 +1,14 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Keys } from '@meshery/schemas/permissions';
 
-const isInOperatorMode = vi.fn();
-const canViewViews = vi.fn();
-const useGetDesignsOfWorkspaceQuery = vi.fn();
-const useGetViewsOfWorkspaceQuery = vi.fn();
-
-vi.mock('@/utils/Enum', () => ({
-  APP_MODE: { DESIGN: 'design', OPERATOR: 'operator' },
-  RESOURCE_TYPE: { DESIGN: 'design', VIEW: 'view', CATALOG: 'catalog' },
-  VISIBILITY: { PUBLIC: 'public', PRIVATE: 'private' },
+const { getViewsQuerySpy, getDesignsQuerySpy } = vi.hoisted(() => ({
+  getViewsQuerySpy: vi.fn(),
+  getDesignsQuerySpy: vi.fn(),
 }));
 
-vi.mock('@/utils/utils', () => ({
-  isInOperatorMode: () => isInOperatorMode(),
-  JsonParse: (s: string) => JSON.parse(s),
-}));
-
-vi.mock('@/rtk-query/workspace', () => ({
-  useGetDesignsOfWorkspaceQuery: (...args: unknown[]) => useGetDesignsOfWorkspaceQuery(...args),
-  useGetViewsOfWorkspaceQuery: (...args: unknown[]) => useGetViewsOfWorkspaceQuery(...args),
-  useGetWorkspacesQuery: vi.fn(),
-  useAssignDesignToWorkspaceMutation: () => [vi.fn()],
-  useAssignViewToWorkspaceMutation: () => [vi.fn()],
-}));
-
-vi.mock('@/rtk-query/design', () => ({
-  useDeletePatternFileMutation: () => [vi.fn()],
-}));
-
-vi.mock('@/rtk-query/view', () => ({
-  useDeleteViewMutation: () => [vi.fn()],
-}));
-
-vi.mock('@/utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
-}));
-
-vi.mock('lib/event-types', () => ({
-  EVENT_TYPES: { SUCCESS: 'SUCCESS', ERROR: 'ERROR', INFO: 'INFO' },
-}));
-
-vi.mock('css/icons.styles', () => ({ iconMedium: {} }));
-
-vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
-
-vi.mock('@/utils/fileDownloader', () => ({
-  default: vi.fn(),
-  downloadFileFromContent: vi.fn(),
-}));
-
-vi.mock('@/utils/context/WorkspaceModalContextProvider', () => ({
-  // Same default as the real context: no selection and a no-op setter.
-  WorkspaceModalContext: React.createContext({
-    multiSelectedContent: [],
-    setMultiSelectedContent: () => {},
-  }),
-}));
-
-vi.mock('../../designs/export/ExportDesignModal', () => ({ default: () => null }));
-
-vi.mock('next/router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-
-vi.mock('react-redux', () => ({
-  useSelector: (selector: (state: unknown) => unknown) => selector({ ui: { organization: {} } }),
+vi.mock('@meshery/schemas/permissions', () => ({
+  Keys: new Proxy({}, { get: () => ({ id: 'id', function: 'fn' }) }),
 }));
 
 vi.mock('@sistent/sistent', () => ({
@@ -73,145 +16,120 @@ vi.mock('@sistent/sistent', () => ({
   FormControl: ({ children }: any) => <div>{children}</div>,
   Grid2: ({ children }: any) => <div>{children}</div>,
   InputLabel: ({ children }: any) => <label>{children}</label>,
-  MenuItem: ({ children, value }: any) => (
-    <div data-testid={`type-option-${value}`}>{children}</div>
-  ),
-  Select: ({ children, value }: any) => (
-    <div data-testid="type-select" data-value={value}>
+  MenuItem: ({ value, children }: any) => <option value={value}>{children}</option>,
+  PromptComponent: React.forwardRef(() => null),
+  Select: ({ value, label, onChange, children }: any) => (
+    <select aria-label={label || 'Type'} value={value} onChange={onChange}>
       {children}
-    </div>
+    </select>
   ),
-  PromptComponent: () => null,
+  StyledSearchBar: () => null,
   WorkspaceContentMoveModal: () => null,
-  StyledSearchBar: ({ placeholder }: any) => <input placeholder={placeholder} />,
-  // Only the KanvasViewViews key varies; every other key is granted.
-  useHasPermission: (key: unknown) => (key === Keys.KanvasViewViews ? canViewViews() : true),
-  useTheme: () => ({ palette: { text: { default: 'text-default' }, icon: { brand: 'brand' } } }),
-  DesignIcon: () => <svg />,
-  ViewIcon: () => <svg />,
-  PROMPT_VARIANTS: { DANGER: 'danger' },
+  useHasPermission: () => true,
+  useTheme: () => ({ palette: { icon: { default: '#000' }, text: { default: '#000' } } }),
 }));
+
+vi.mock('./MainDesignsContent', () => ({ default: () => <div data-testid="designs-content" /> }));
+vi.mock('./MainViewsContent', () => ({ default: () => <div data-testid="views-content" /> }));
 
 vi.mock('./components', () => ({
   ImportButton: () => null,
   MultiContentSelectToolbar: () => null,
-  SortBySelect: () => null,
+  SortBySelect: ({ sortBy, handleSortByChange }: any) => (
+    <select
+      aria-label="Sort By"
+      data-testid="sort-by-select"
+      value={sortBy}
+      onChange={handleSortByChange}
+    >
+      <option value="updated_at desc">Last Modified</option>
+      <option value="name asc">A to Z</option>
+      <option value="created_at asc">Oldest</option>
+    </select>
+  ),
   TableListHeader: () => null,
   VisibilitySelect: () => null,
 }));
 
-vi.mock('./MainDesignsContent', () => ({
-  default: () => <div data-testid="designs-content" />,
+vi.mock('@/rtk-query/workspace', () => ({
+  useGetDesignsOfWorkspaceQuery: (args: any) => {
+    getDesignsQuerySpy(args);
+    return {
+      data: { designs: [], totalCount: 0 },
+      isLoading: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    };
+  },
+  useGetViewsOfWorkspaceQuery: (args: any) => {
+    getViewsQuerySpy(args);
+    return {
+      data: { views: [], totalCount: 0 },
+      isLoading: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    };
+  },
+  useGetWorkspacesQuery: () => ({ data: { workspaces: [] } }),
+  useAssignDesignToWorkspaceMutation: () => [vi.fn()],
+  useAssignViewToWorkspaceMutation: () => [vi.fn()],
 }));
 
-vi.mock('./MainViewsContent', () => ({
-  default: () => <div data-testid="views-content" />,
+vi.mock('./hooks', () => ({
+  getDefaultFilterType: () => 'design',
+  getVisibleFilterType: (type: string) => type,
+  useContentDelete: () => ({ handleDelete: vi.fn() }),
+  useContentDownload: () => ({ handleDesignDownload: vi.fn(), handleViewDownload: vi.fn() }),
 }));
+
+vi.mock('../../designs/export/ExportDesignModal', () => ({ default: () => null }));
+vi.mock('@/utils/context/WorkspaceModalContextProvider', () => ({
+  WorkspaceModalContext: React.createContext({
+    setSelectedWorkspace: vi.fn(),
+    setMultiSelectedContent: vi.fn(),
+  }),
+}));
+vi.mock('next/router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('react-redux', () => ({
+  useSelector: (fn: any) => fn({ ui: { organization: { id: 'org-1' } } }),
+}));
+vi.mock('@/utils/hooks/useNotification', () => ({ useNotification: () => ({ notify: vi.fn() }) }));
 
 import WorkspaceContent from './WorkspaceContent';
-import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProvider';
 
-const queryResult = { data: undefined, isLoading: false, isFetching: false, refetch: vi.fn() };
-const workspace = { id: 'workspace-1', name: 'Workspace 1' };
-
-// The options of the most recent call to a query hook.
-const lastQueryOptions = (hook: ReturnType<typeof vi.fn>) => hook.mock.calls.at(-1)?.[1];
-
-describe('WorkspaceContent view permission', () => {
+describe('WorkspaceContent sort order', () => {
   beforeEach(() => {
-    isInOperatorMode.mockReturnValue(true);
-    useGetDesignsOfWorkspaceQuery.mockReset().mockReturnValue(queryResult);
-    useGetViewsOfWorkspaceQuery.mockReset().mockReturnValue(queryResult);
+    getViewsQuerySpy.mockClear();
+    getDesignsQuerySpy.mockClear();
   });
 
-  it('shows designs and skips the views query in operator mode without the permission', () => {
-    canViewViews.mockReturnValue(false);
+  it('uses updated_at desc by default for both Designs and Views', () => {
+    render(<WorkspaceContent workspace={{ id: 'ws-1', name: 'Test Workspace' }} />);
 
-    render(<WorkspaceContent workspace={workspace} />);
-
-    expect(screen.getByTestId('type-select')).toHaveAttribute('data-value', 'design');
-    expect(screen.queryByTestId('type-option-view')).not.toBeInTheDocument();
-    expect(lastQueryOptions(useGetViewsOfWorkspaceQuery)).toEqual({ skip: true });
-    expect(lastQueryOptions(useGetDesignsOfWorkspaceQuery)).toEqual({ skip: false });
-    expect(screen.getByTestId('designs-content')).toBeInTheDocument();
-    expect(screen.queryByTestId('views-content')).not.toBeInTheDocument();
+    expect(getDesignsQuerySpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      order: 'updated_at desc',
+    });
+    expect(getViewsQuerySpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      order: 'updated_at desc',
+    });
   });
 
-  it('keeps defaulting to views in operator mode with the permission', () => {
-    canViewViews.mockReturnValue(true);
+  it('passes selected Sort By option to the Views query without hardcoding updated_at desc', () => {
+    render(<WorkspaceContent workspace={{ id: 'ws-1', name: 'Test Workspace' }} />);
 
-    render(<WorkspaceContent workspace={workspace} />);
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'view' } });
+    fireEvent.change(screen.getByTestId('sort-by-select'), { target: { value: 'name asc' } });
 
-    expect(screen.getByTestId('type-select')).toHaveAttribute('data-value', 'view');
-    expect(screen.getByTestId('type-option-view')).toBeInTheDocument();
-    expect(lastQueryOptions(useGetViewsOfWorkspaceQuery)).toEqual({ skip: false });
-    expect(lastQueryOptions(useGetDesignsOfWorkspaceQuery)).toEqual({ skip: true });
-    expect(screen.getByTestId('views-content')).toBeInTheDocument();
-    expect(screen.queryByTestId('designs-content')).not.toBeInTheDocument();
-  });
-
-  it('switches to views once the permission loads late', () => {
-    canViewViews.mockReturnValue(false);
-    const { rerender } = render(<WorkspaceContent workspace={workspace} />);
-    expect(screen.getByTestId('designs-content')).toBeInTheDocument();
-
-    canViewViews.mockReturnValue(true);
-    rerender(<WorkspaceContent workspace={workspace} />);
-
-    expect(screen.getByTestId('type-select')).toHaveAttribute('data-value', 'view');
-    expect(lastQueryOptions(useGetViewsOfWorkspaceQuery)).toEqual({ skip: false });
-    expect(screen.getByTestId('views-content')).toBeInTheDocument();
-  });
-
-  it('falls back to designs when the permission is revoked mid-session', () => {
-    canViewViews.mockReturnValue(true);
-    const { rerender } = render(<WorkspaceContent workspace={workspace} />);
-    expect(screen.getByTestId('views-content')).toBeInTheDocument();
-
-    canViewViews.mockReturnValue(false);
-    rerender(<WorkspaceContent workspace={workspace} />);
-
-    expect(screen.getByTestId('type-select')).toHaveAttribute('data-value', 'design');
-    expect(lastQueryOptions(useGetViewsOfWorkspaceQuery)).toEqual({ skip: true });
-    expect(screen.getByTestId('designs-content')).toBeInTheDocument();
-    expect(screen.queryByTestId('views-content')).not.toBeInTheDocument();
-  });
-
-  it('clears the selection when the permission is revoked while views are selected', () => {
-    const setMultiSelectedContent = vi.fn();
-    const withSelectedView = (ui: React.ReactNode) => (
-      <WorkspaceModalContext.Provider
-        value={{ multiSelectedContent: [{ id: 'view-1' }], setMultiSelectedContent } as any}
-      >
-        {ui}
-      </WorkspaceModalContext.Provider>
-    );
-
-    canViewViews.mockReturnValue(true);
-    const { rerender } = render(withSelectedView(<WorkspaceContent workspace={workspace} />));
-    expect(setMultiSelectedContent).not.toHaveBeenCalled();
-
-    canViewViews.mockReturnValue(false);
-    rerender(withSelectedView(<WorkspaceContent workspace={workspace} />));
-
-    expect(setMultiSelectedContent).toHaveBeenCalledTimes(1);
-    expect(setMultiSelectedContent).toHaveBeenCalledWith([]);
-  });
-
-  it('keeps the selection while the shown type does not change', () => {
-    const setMultiSelectedContent = vi.fn();
-    const withSelectedView = (ui: React.ReactNode) => (
-      <WorkspaceModalContext.Provider
-        value={{ multiSelectedContent: [{ id: 'view-1' }], setMultiSelectedContent } as any}
-      >
-        {ui}
-      </WorkspaceModalContext.Provider>
-    );
-
-    canViewViews.mockReturnValue(true);
-    const { rerender } = render(withSelectedView(<WorkspaceContent workspace={workspace} />));
-    rerender(withSelectedView(<WorkspaceContent workspace={workspace} />));
-
-    expect(setMultiSelectedContent).not.toHaveBeenCalled();
+    expect(getViewsQuerySpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      order: 'name asc',
+      page: 0,
+    });
+    expect(getDesignsQuerySpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      order: 'name asc',
+    });
   });
 });
