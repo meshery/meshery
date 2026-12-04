@@ -2,5 +2,5 @@ Hi, I'm Param, a computer science student from India. I've been contributing to 
 
 Links
 - **GitHub:** [x1-xh](https://github.com/x1-xh)
-LinkedIn: Param Mehta
+- **LinkedIn:** [Param Mehta](https://www.linkedin.com/in/param-mehta-a00b41298/)
 - **Kaelix:** [github.com/x1-xh/kaelix](https://github.com/x1-xh/kaelix)
