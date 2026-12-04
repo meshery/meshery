@@ -159,30 +159,38 @@ type apiResult struct {
 	content []byte
 }
 
-func mergeAllAPIResults(content []byte, cli *kubernetes.Client) []apiResult {
+// mergeAllAPIResults fetches the OpenAPI v3 document of every API group listed
+// in the /openapi/v3 index. A group that cannot be fetched does not discard the
+// others: the documents that were fetched are returned together with an error
+// naming every group that failed.
+func mergeAllAPIResults(content []byte, cli *kubernetes.Client) ([]apiResult, error) {
 	var res OpenAPIV3Response
-	_ = json.Unmarshal(content, &res)
+	if err := json.Unmarshal(content, &res); err != nil {
+		return nil, fmt.Errorf("failed to decode Kubernetes OpenAPI v3 index: %w", err)
+	}
 	m := make([]apiResult, 0)
+	var errs []error
 	for k, path := range res.Paths {
 		if !strings.HasPrefix(k, "api") {
 			continue
+		}
+		apiPath := path.URL
+		if apiPath == "" {
+			apiPath = k
 		}
 		req := cli.KubeClient.RESTClient().Get().RequestURI(path.URL)
 		res := req.Do(context.Background())
 		content, err := res.Raw()
 		if err != nil {
-			return nil
-		}
-		apiPath := path.URL
-		if apiPath == "" {
-			apiPath = k
+			errs = append(errs, fmt.Errorf("failed to fetch OpenAPI document for API group %s: %w", apiPath, err))
+			continue
 		}
 		m = append(m, apiResult{
 			path:    apiPath,
 			content: content,
 		})
 	}
-	return m
+	return m, errors.Join(errs...)
 }
 
 // extractCRDsFromManifests extracts CRD schemas from manifest responses, preserving
@@ -238,7 +246,10 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
-	contents := mergeAllAPIResults(content, cli)
+	contents, fetchErr := mergeAllAPIResults(content, cli)
+	if fetchErr != nil && len(contents) == 0 {
+		return nil, patterncore.ErrGetK8sComponents(fetchErr)
+	}
 	apiResources, err := getAPIRes(cli)
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
@@ -288,10 +299,12 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 		}
 		components = append(components, c)
 	}
-	if extractErr != nil {
-		return components, extractErr
+	if fetchErr != nil {
+		fetchErr = patterncore.ErrGetK8sComponents(fetchErr)
 	}
-	return components, nil
+	// Components from the API groups that were fetched are returned alongside
+	// the error, so the caller can register them and report the failures.
+	return components, errors.Join(fetchErr, extractErr)
 }
 
 const customResourceKey = "isCustomResource"
