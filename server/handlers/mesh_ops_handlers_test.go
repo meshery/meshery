@@ -304,6 +304,56 @@ func TestMeshAdapterConfigHandlerRecordsConnectFailureReason(t *testing.T) {
 	}
 }
 
+// failingPreferencesProvider is an adapterEventsProvider whose preference save fails.
+type failingPreferencesProvider struct {
+	adapterEventsProvider
+}
+
+func (p *failingPreferencesProvider) RecordPreferences(_ *http.Request, _ string, _ *models.Preference) error {
+	return fmt.Errorf("preference store unavailable")
+}
+
+// TestMeshAdapterConfigHandlerRecordsPreferenceSaveFailure verifies that when the adapter is
+// removed but saving the preferences fails, the failed disconnect is still recorded as an
+// error event carrying the ErrRecordPreferences code, not only returned as HTTP 500.
+func TestMeshAdapterConfigHandlerRecordsPreferenceSaveFailure(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	adapter := models.Adapter{Location: "localhost:10000", Name: "meshery-istio"}
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: newMockAdaptersTracker(adapter)}, log: log}
+	provider := &failingPreferencesProvider{}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	prefObj := &models.Preference{MeshAdapters: []*models.Adapter{&adapter}}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/system/adapter/manage?adapter=localhost:10000", nil)
+	rec := httptest.NewRecorder()
+	h.MeshAdapterConfigHandler(rec, req, prefObj, user, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+	}
+	if len(provider.persisted) != 1 {
+		t.Fatalf("expected 1 persisted event, got %d", len(provider.persisted))
+	}
+	event := provider.persisted[0]
+	if event.Action != "disconnect" || event.Severity != events.Error {
+		t.Errorf("unexpected event action/severity: %q/%q", event.Action, event.Severity)
+	}
+	if !strings.Contains(event.Description, "localhost:10000") {
+		t.Errorf("expected description to name the adapter, got %q", event.Description)
+	}
+	stored, ok := event.Metadata[events.MetadataErrorKey].(events.EventError)
+	if !ok {
+		t.Fatalf("metadata.error is %T, want events.EventError", event.Metadata[events.MetadataErrorKey])
+	}
+	if stored.Code != ErrRecordPreferencesCode {
+		t.Errorf("expected metadata.error code %q, got %q", ErrRecordPreferencesCode, stored.Code)
+	}
+}
+
 // TestPublishAdapterFailureWithoutUserRecordsNothing verifies that a request with no user
 // (and so no owner for the event) does not persist an ownerless event.
 func TestPublishAdapterFailureWithoutUserRecordsNothing(t *testing.T) {

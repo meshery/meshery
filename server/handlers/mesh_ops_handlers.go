@@ -156,8 +156,16 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 	prefObj.MeshAdapters = meshAdapters
 	err = provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil {
-		h.log.Error(ErrRecordPreferences(err))
-		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
+		recordErr := ErrRecordPreferences(err)
+		// The adapter was already added to or removed from the tracker, but the
+		// request still fails, so it is recorded like any other failed action.
+		if req.Method == http.MethodPost {
+			h.publishAdapterFailure(req, provider, user, "connect", fmt.Sprintf("Unable to save the adapter at %s", req.FormValue("meshLocationURL")), recordErr)
+		} else {
+			h.publishAdapterFailure(req, provider, user, "disconnect", fmt.Sprintf("Unable to save the removal of the adapter at %s", req.URL.Query().Get("adapter")), recordErr)
+		}
+		h.log.Error(recordErr)
+		writeMeshkitError(w, recordErr, http.StatusInternalServerError)
 		return
 	}
 
