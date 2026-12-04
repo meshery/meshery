@@ -81,7 +81,7 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 ### logs
 
-See the [`mesheryctl system logs` reference]({{< ref "reference/mesheryctl/system/logs.md" >}}) for examples of printing, following, and selecting component logs.
+`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. For example, on a default Docker installation, run `mesheryctl system logs meshery`.
 
 ### dashboard
 

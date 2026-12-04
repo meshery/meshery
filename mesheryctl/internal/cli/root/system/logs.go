@@ -108,7 +108,7 @@ mesheryctl system logs meshery
 		hcOptions := &HealthCheckOptions{
 			IsPreRunE:  true,
 			PrintLogs:  false,
-			Subcommand: cmd.Use,
+			Subcommand: cmd.Name(),
 		}
 		hc, err := NewHealthChecker(hcOptions)
 		if err != nil {
