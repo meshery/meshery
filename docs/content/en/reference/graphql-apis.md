@@ -266,8 +266,8 @@ GraphQL subscriptions (`type Subscription`) and the associated WebSocket transpo
 | `Subscription.listenToOperatorState`, `Subscription.subscribeBrokerConnection`, `Subscription.subscribeMesheryControllersStatus` | `GET /api/system/controllers/status/subscribe` (SSE) |
 | `Subscription.subscribeClusterResources`, `Query.getClusterResources` | `GET /api/system/meshsync/resources` and `GET /api/system/meshsync/resources/summary` (snapshot responses; clients must poll for changes) |
 | `Subscription.subscribeConfiguration` | `GET /api/pattern` (designs/applications), `GET /api/filter` (no separate `/api/application` endpoint; poll for updates) |
-| `Subscription.subscribeK8sContext` | `GET /api/integrations/connections?kind=kubernetes` |
-| `Subscription.subscribeMeshModelSummary` | `GET /api/registry/components`, `GET /api/registry/relationships` (or deprecated `/api/meshmodels/{components,relationships}`) |
+| `Subscription.subscribeK8sContext` | `GET /api/integrations/connections?kind=kubernetes` (snapshot; refetch or poll for updates) |
+| `Subscription.subscribeMeshModelSummary` | `GET /api/registry/components`, `GET /api/registry/relationships` (or deprecated `/api/meshmodels/{components,relationships}`; snapshot responses - refetch or poll for updates) |
 | `Subscription.subscribePerfProfiles`, `Subscription.subscribePerfResults` | `GET /api/user/performance/profiles`, `GET /api/user/performance/profiles/{id}/results` (REST snapshots; clients must poll for updates - no live stream replacement exists) |
 | `Query.getOperatorStatus` | `GET /api/system/controllers/operator/status` |
 | `Query.getMeshsyncStatus`, `Query.deployMeshsync` | `GET /api/system/controllers/meshsync/status` (status); no direct REST replacement for `deployMeshsync` (see `PUT /api/integrations/connections/{connectionId}/controllers/config` or `POST /api/integrations/connections/{connectionId}/actions` with `setMeshsyncMode`) |
