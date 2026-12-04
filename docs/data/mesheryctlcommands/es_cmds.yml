@@ -113,7 +113,7 @@ system:
 
     logs:
       name: logs
-      description: Inicia el seguimiento de los registros de depuración del servidor Meshery
+      description: Imprime los registros existentes de Meshery; use --follow para transmitir nuevas entradas
       usage: |
 
         # View the logs for a specific component

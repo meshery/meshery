@@ -153,7 +153,7 @@ system:
 
     logs:
       name: logs
-      description: Starts tailing Meshery server debug logs
+      description: Prints existing Meshery logs; use --follow to stream new entries
       usage: |
         # View logs for specific component
         mesheryctl system logs [component-name]
