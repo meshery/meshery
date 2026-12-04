@@ -250,9 +250,9 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	if fetchErr != nil && len(contents) == 0 {
 		return nil, patterncore.ErrGetK8sComponents(fetchErr)
 	}
-	apiResources, err := getAPIRes(cli)
-	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+	apiResources, discoveryErr := getAPIRes(cli)
+	if discoveryErr != nil && len(apiResources) == 0 {
+		return nil, patterncore.ErrGetK8sComponents(discoveryErr)
 	}
 
 	var arrAPIResources []string
@@ -302,9 +302,13 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	if fetchErr != nil {
 		fetchErr = patterncore.ErrGetK8sComponents(fetchErr)
 	}
-	// Components from the API groups that were fetched are returned alongside
-	// the error, so the caller can register them and report the failures.
-	return components, errors.Join(fetchErr, extractErr)
+	if discoveryErr != nil {
+		discoveryErr = patterncore.ErrGetK8sComponents(discoveryErr)
+	}
+	// Components from the API groups that were fetched and discovered are
+	// returned alongside the error, so the caller can register them and report
+	// the failures.
+	return components, errors.Join(fetchErr, discoveryErr, extractErr)
 }
 
 const customResourceKey = "isCustomResource"
@@ -413,17 +417,19 @@ func getCRDsFromManifest(manifest string, arrAPIResources []string) ([]crdRespon
 }
 
 // getAPIRes gets all the available api resources from kube-api server. It is equivalent to the output of `kubectl api-resources`
-// Returns a map of api resources with key as api-resource kind and value as api-resource object
+// Returns a map of api resources with key as api-resource kind and value as api-resource object.
+// When some API groups fail discovery, ServerPreferredResources still returns the lists of the
+// groups that succeeded; those are kept and returned together with the discovery error.
 func getAPIRes(cli *kubernetes.Client) (map[string]v1.APIResource, error) {
 	var apiRes = make(map[string]v1.APIResource)
 	lists, err := cli.KubeClient.ServerPreferredResources()
-	if err != nil {
-		return nil, err
-	}
 	for _, list := range lists {
+		if list == nil {
+			continue
+		}
 		for _, name := range list.APIResources {
 			apiRes[name.Kind] = name
 		}
 	}
-	return apiRes, nil
+	return apiRes, err
 }

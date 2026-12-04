@@ -523,8 +523,9 @@ func TestMergeAllAPIResults_EmptyIndex(t *testing.T) {
 
 // fakeKubeAPIServer serves just enough of the Kubernetes API for
 // GetK8sMeshModelComponents: version, CRDs, discovery of core/v1 Pods, and the
-// OpenAPI v3 index plus the given per-group handlers.
-func fakeKubeAPIServer(t *testing.T, groups map[string]http.HandlerFunc) *httptest.Server {
+// OpenAPI v3 index plus the given per-group handlers. discovery overrides or
+// adds discovery endpoints (e.g. advertising an API group under /apis).
+func fakeKubeAPIServer(t *testing.T, groups, discovery map[string]http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	groupPaths := make([]string, 0, len(groups))
 	handlers := map[string]http.HandlerFunc{
@@ -537,6 +538,9 @@ func fakeKubeAPIServer(t *testing.T, groups map[string]http.HandlerFunc) *httpte
 	for p, h := range groups {
 		groupPaths = append(groupPaths, p)
 		handlers["/openapi/v3/"+p] = h
+	}
+	for p, h := range discovery {
+		handlers[p] = h
 	}
 	index := string(openAPIIndex(t, groupPaths...))
 	handlers["/openapi/v3"] = respond(http.StatusOK, index)
@@ -566,7 +570,7 @@ func TestGetK8sMeshModelComponents_PartialAPIGroupFailure(t *testing.T) {
 	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
 		"api/v1":                      respond(http.StatusOK, podOpenAPIDoc),
 		"apis/metrics.k8s.io/v1beta1": respond(http.StatusServiceUnavailable, "the server is currently unable to handle the request"),
-	})
+	}, nil)
 
 	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
 
@@ -587,7 +591,7 @@ func TestGetK8sMeshModelComponents_PartialAPIGroupFailure(t *testing.T) {
 func TestGetK8sMeshModelComponents_AllAPIGroupsHealthy(t *testing.T) {
 	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
 		"api/v1": respond(http.StatusOK, podOpenAPIDoc),
-	})
+	}, nil)
 
 	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
 
@@ -602,7 +606,7 @@ func TestGetK8sMeshModelComponents_AllAPIGroupsHealthy(t *testing.T) {
 func TestGetK8sMeshModelComponents_AllAPIGroupsFail(t *testing.T) {
 	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
 		"api/v1": respond(http.StatusServiceUnavailable, "unavailable"),
-	})
+	}, nil)
 
 	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
 
@@ -614,5 +618,93 @@ func TestGetK8sMeshModelComponents_AllAPIGroupsFail(t *testing.T) {
 	}
 	if len(components) != 0 {
 		t.Errorf("expected no components, got %d", len(components))
+	}
+}
+
+// metricsGroupList advertises the aggregated metrics.k8s.io/v1beta1 group, as
+// a cluster running metrics-server does.
+const metricsGroupList = `{"kind":"APIGroupList","apiVersion":"v1","groups":[{"name":"metrics.k8s.io","versions":[{"groupVersion":"metrics.k8s.io/v1beta1","version":"v1beta1"}],"preferredVersion":{"groupVersion":"metrics.k8s.io/v1beta1","version":"v1beta1"}}]}`
+
+// joinedErrors returns the errors joined into err, or err itself if it is not a join.
+func joinedErrors(err error) []error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return joined.Unwrap()
+	}
+	return []error{err}
+}
+
+func TestGetK8sMeshModelComponents_PartialDiscoveryFailure(t *testing.T) {
+	unavailable := respond(http.StatusServiceUnavailable, "the server is currently unable to handle the request")
+	tests := []struct {
+		name   string
+		groups map[string]http.HandlerFunc
+		// wantErrs is how many independent failures are joined: discovery
+		// only, or discovery plus the OpenAPI fetch of the same group.
+		wantErrs     int
+		wantErrTexts []string
+	}{
+		{
+			name:         "discovery fails for an advertised group",
+			groups:       map[string]http.HandlerFunc{"api/v1": respond(http.StatusOK, podOpenAPIDoc)},
+			wantErrs:     1,
+			wantErrTexts: []string{"metrics.k8s.io/v1beta1"},
+		},
+		{
+			name: "discovery and OpenAPI fetch both fail for the group",
+			groups: map[string]http.HandlerFunc{
+				"api/v1":                      respond(http.StatusOK, podOpenAPIDoc),
+				"apis/metrics.k8s.io/v1beta1": unavailable,
+			},
+			wantErrs:     2,
+			wantErrTexts: []string{"metrics.k8s.io/v1beta1", "/openapi/v3/apis/metrics.k8s.io/v1beta1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := fakeKubeAPIServer(t, tt.groups, map[string]http.HandlerFunc{
+				"/apis":                        respond(http.StatusOK, metricsGroupList),
+				"/apis/metrics.k8s.io/v1beta1": unavailable,
+			})
+
+			components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+
+			if err == nil {
+				t.Fatal("expected an error naming the group that failed discovery, got nil")
+			}
+			for _, text := range tt.wantErrTexts {
+				if !strings.Contains(err.Error(), text) {
+					t.Errorf("expected error to contain %q, got: %v", text, err)
+				}
+			}
+			if n := len(joinedErrors(err)); n != tt.wantErrs {
+				t.Errorf("expected %d joined errors, got %d: %v", tt.wantErrs, n, err)
+			}
+			if len(components) != 1 {
+				t.Fatalf("expected the Pod component from the healthy core group, got %d components", len(components))
+			}
+			if components[0].Component.Kind != "Pod" || components[0].Component.Version != "v1" {
+				t.Errorf("expected Pod v1, got %s %s", components[0].Component.Kind, components[0].Component.Version)
+			}
+			if namespaced, _ := components[0].Metadata.AdditionalProperties[namespacedKey].(bool); !namespaced {
+				t.Error("expected the discovered core resource list to mark Pod as namespaced")
+			}
+		})
+	}
+}
+
+func TestGetK8sMeshModelComponents_AllDiscoveryFails(t *testing.T) {
+	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
+		"api/v1": respond(http.StatusOK, podOpenAPIDoc),
+	}, map[string]http.HandlerFunc{
+		"/api/v1": respond(http.StatusServiceUnavailable, "unavailable"),
+	})
+
+	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+
+	if err == nil {
+		t.Fatal("expected an error when no resource list could be discovered, got nil")
+	}
+	if len(components) != 0 {
+		t.Errorf("expected no components without any discovered resources, got %d", len(components))
 	}
 }
