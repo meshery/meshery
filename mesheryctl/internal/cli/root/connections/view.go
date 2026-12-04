@@ -72,7 +72,7 @@ mesheryctl connection view [connection-name|connection-id] --output-format json 
 	},
 
 	RunE: func(cmd *cobra.Command, args []string) error {
-		connectionNameOrID := args[0]
+		connectionNameOrID := strings.TrimSpace(args[0])
 
 		var selectedConnection *connection.Connection
 

@@ -43,7 +43,7 @@ func TestConnectionViewCmd(t *testing.T) {
 		},
 		{
 			Name:           "given whitespace-only argument provided when connection view then throw error",
-			Args:           []string{"view", "   "},
+			Args:           []string{"view", "\t \n"},
 			Fixture:        "view.connection.api.empty.response.golden",
 			ExpectError:    true,
 			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)),
@@ -69,6 +69,15 @@ func TestConnectionViewCmd(t *testing.T) {
 		{
 			Name:             "given a valid connection-id provided when connection view then display detailed information",
 			Args:             []string{"view", connectionId},
+			URL:              "/api/integrations/connections/" + connectionId,
+			Fixture:          "view.connection.api.response.golden",
+			ExpectedResponse: "view.connection.yaml.output.golden",
+			ExpectError:      false,
+			IsOutputGolden:   true,
+		},
+		{
+			Name:             "given a whitespace-padded connection-id provided when connection view then trim and display detailed information",
+			Args:             []string{"view", " " + connectionId + "\t"},
 			URL:              "/api/integrations/connections/" + connectionId,
 			Fixture:          "view.connection.api.response.golden",
 			ExpectedResponse: "view.connection.yaml.output.golden",
