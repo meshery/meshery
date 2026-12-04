@@ -68,9 +68,10 @@ optional; set <code>HUSKY=0</code> before installing to skip it.
 <li>
 The hook applies the same rules as the DCO check: merge commits are exempt, and at least
 one <code>Signed-off-by</code> trailer must name the author or committer. If the hook
-rejects a commit, nothing was committed. The hook prints the saved message path. You can
-also find it in a regular checkout or linked worktree with
-<code>git rev-parse --git-path COMMIT_EDITMSG</code>. Before retrying, copy the draft to a
+rejects a commit, nothing was committed. Run <code>git rev-parse --git-path COMMIT_EDITMSG</code>
+to find the saved message in a regular checkout or linked worktree. Use the path Git returns
+rather than the hook's <code>.git/COMMIT_EDITMSG</code> hint, which can be wrong for linked
+worktrees. Before retrying, copy the draft to a
 separate file outside the working tree. Keep only the intended commit message, removing
 any Git-generated comments and verbose diff. Then run
 <code>git commit -s -F "path/to/copied-message"</code>, substituting the path to your copy.

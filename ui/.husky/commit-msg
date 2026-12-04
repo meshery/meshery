@@ -69,11 +69,10 @@ fi
 echo >&2
 echo "  Expected: Signed-off-by: $author" >&2
 echo >&2
-echo "  Nothing was committed. Your draft was kept in:" >&2
-printf '    %s\n' "$message_file" >&2
-echo "  Copy the intended message to a separate file before retrying, then run:" >&2
+echo "  Nothing was committed. Re-run the commit with -s to add the trailer;" >&2
+echo "  your message was kept in .git/COMMIT_EDITMSG:" >&2
 echo >&2
-echo '    git commit -s -F "path/to/copied-message"' >&2
+echo "    git commit -s" >&2
 echo >&2
 echo "  Signing off certifies the Developer Certificate of Origin" >&2
 echo "  (https://developercertificate.org). Use your real name and a reachable" >&2
