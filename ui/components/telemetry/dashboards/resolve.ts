@@ -13,11 +13,13 @@ const ALL_VALUE = '$__all';
 // expansion; `^`, `]`, and `\` use PromQL-escaped backslashes so both RE2 and
 // JS `RegExp` accept them.
 const escapePromqlRegexLiteral = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, (ch) => {
-    if (ch === '\\') return '\\\\\\\\';
-    if (ch === '^' || ch === ']') return `\\\\${ch}`;
-    return `[${ch}]`;
-  }).replace(/"/g, '\\"');
+  value
+    .replace(/[.*+?^${}()|[\]\\]/g, (ch) => {
+      if (ch === '\\') return '\\\\\\\\';
+      if (ch === '^' || ch === ']') return `\\\\${ch}`;
+      return `[${ch}]`;
+    })
+    .replace(/"/g, '\\"');
 
 /**
  * buildVarValues resolves each dashboard template variable to the string that
