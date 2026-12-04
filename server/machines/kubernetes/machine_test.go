@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -259,5 +260,93 @@ func TestWithConnectedK8sContext_SkipsDisconnectedMachine(t *testing.T) {
 	}
 	if called {
 		t.Fatal("callback was called for a disconnected machine")
+	}
+}
+
+func TestMachineCtxLifecycleContextCancelledOnDisconnect(t *testing.T) {
+	m := &MachineCtx{}
+
+	ctx1 := m.LifecycleContext()
+	if ctx1.Err() != nil {
+		t.Fatalf("expected initial LifecycleContext to be active, got %v", ctx1.Err())
+	}
+
+	// Calling SetDisconnected(false) while already connected must NOT cancel active ctx1.
+	m.SetDisconnected(false)
+	if ctx1.Err() != nil {
+		t.Fatalf("expected active LifecycleContext to stay active on SetDisconnected(false), got %v", ctx1.Err())
+	}
+
+	// Derived applyCtx simulates ConnectAction's 2m apply context.
+	applyCtx, cancelApply := context.WithTimeout(ctx1, 2*time.Minute)
+	defer cancelApply()
+
+	m.SetDisconnected(true)
+	select {
+	case <-applyCtx.Done():
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected applyCtx derived from LifecycleContext to cancel immediately on SetDisconnected(true)")
+	}
+
+	// Subsequent LifecycleContext while disconnected stays cancelled.
+	if err := m.LifecycleContext().Err(); err == nil {
+		t.Fatal("expected LifecycleContext while disconnected to be cancelled")
+	}
+
+	// Reconnecting issues a fresh active context distinct from ctx1.
+	m.SetDisconnected(false)
+	ctx2 := m.LifecycleContext()
+	if ctx2.Err() != nil {
+		t.Fatalf("expected fresh LifecycleContext after SetDisconnected(false), got %v", ctx2.Err())
+	}
+	if ctx2 == ctx1 {
+		t.Fatal("expected reconnected LifecycleContext to be a new context instance")
+	}
+}
+
+func TestDisconnectAndDeleteDetachHTTPCancellation(t *testing.T) {
+	reqCtx, cancelReq := context.WithCancel(context.WithValue(context.Background(), models.TokenCtxKey, "test-token"))
+	// Simulate HTTP handler returning and cancelling reqCtx immediately.
+	cancelReq()
+
+	// 1. DisconnectAction on a fresh connected MachineCtx
+	mDisc := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-disconnect-test"},
+	}
+	discLifecycle := mDisc.LifecycleContext()
+	da := &DisconnectAction{}
+	if _, _, err := da.Execute(reqCtx, mDisc, nil); err != nil {
+		t.Fatalf("DisconnectAction.Execute failed: %v", err)
+	}
+	if !mDisc.IsDisconnected() {
+		t.Fatal("expected MachineCtx to be marked disconnected after DisconnectAction")
+	}
+	if discLifecycle.Err() == nil {
+		t.Fatal("expected LifecycleContext to be cancelled after DisconnectAction")
+	}
+
+	// 2. DeleteAction on a fresh connected MachineCtx
+	mDel := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-delete-test"},
+	}
+	delLifecycle := mDel.LifecycleContext()
+	del := &DeleteAction{}
+	if _, _, err := del.Execute(reqCtx, mDel, nil); err != nil {
+		t.Fatalf("DeleteAction.Execute failed: %v", err)
+	}
+	if !mDel.IsDisconnected() {
+		t.Fatal("expected MachineCtx to be marked disconnected after DeleteAction")
+	}
+	if delLifecycle.Err() == nil {
+		t.Fatal("expected LifecycleContext to be cancelled after DeleteAction")
+	}
+
+	// 3. Verify context.WithoutCancel preserves TokenCtxKey while detaching cancellation.
+	detached := context.WithoutCancel(reqCtx)
+	if detached.Err() != nil {
+		t.Fatalf("expected detached context not to be cancelled, got %v", detached.Err())
+	}
+	if got, _ := detached.Value(models.TokenCtxKey).(string); got != "test-token" {
+		t.Fatalf("expected detached context to preserve TokenCtxKey, got %q", got)
 	}
 }

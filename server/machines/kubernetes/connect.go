@@ -116,6 +116,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
 	machinectx.disconnected = false
+	if machinectx.lifecycleCtx == nil || machinectx.lifecycleCtx.Err() != nil {
+		machinectx.resetLifecycleLocked()
+	}
 	if machinectx.setupInProgress {
 		machinectx.retryPending = true
 		machinectx.setupLock.Unlock()
@@ -186,10 +189,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
 				} else {
-					// Detached context: the connect request's context ends with the
-					// HTTP request, while this apply runs alongside the async
-					// operator deployment.
-					applyCtx, cancelApply := context.WithTimeout(context.Background(), 2*time.Minute)
+					// Derive from the connection's lifecycle context so Disconnect/Delete
+					// cancels in-flight cluster applies without tying them to the HTTP request.
+					applyCtx, cancelApply := context.WithTimeout(machinectx.LifecycleContext(), 2*time.Minute)
 					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
 						machinectx.log.Error(errApply)
 					}

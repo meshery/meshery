@@ -30,22 +30,20 @@ func (da *DisconnectAction) Execute(ctx context.Context, machineCtx interface{},
 
 	machinectx.SetDisconnected(true)
 
+	k8sCtx := machinectx.K8sContextSnapshot()
+	detachBaseCtx := context.WithoutCancel(ctx)
 	go func() {
+		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
+		defer cancelDetach()
 		machinectx.setupLock.Lock()
 		defer machinectx.setupLock.Unlock()
 		if machinectx.MesheryCtrlsHelper != nil {
 			// Releases this connection's claim on the cluster's Meshery Operator
 			// without uninstalling it: the operator is cluster-scoped and other
 			// connections may still depend on it.
-			machinectx.MesheryCtrlsHelper.DetachFromCluster(ctx, machinectx.OperatorTracker, machinectx.K8sContext)
+			machinectx.MesheryCtrlsHelper.DetachFromCluster(detachCtx, machinectx.OperatorTracker, k8sCtx)
 		}
 	}()
-
-	_ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	context.AfterFunc(_ctx, func() {
-		// machinectx.MesheryCtrlsHelper.UpdateOperatorsStatusMap(machinectx.OperatorTracker)
-	})
 
 	return machines.NoOp, nil, nil
 }

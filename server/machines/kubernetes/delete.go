@@ -63,24 +63,26 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
+	k8sCtx := machinectx.K8sContextSnapshot()
+	detachBaseCtx := context.WithoutCancel(ctx)
 	go func() {
+		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
+		defer cancelDetach()
 		machinectx.setupLock.Lock()
 		defer machinectx.setupLock.Unlock()
 		if machinectx.MesheryCtrlsHelper != nil {
 			// Releases this connection's claim on the cluster's Meshery Operator
 			// without uninstalling it: the operator is cluster-scoped and other
 			// connections may still depend on it.
-			machinectx.MesheryCtrlsHelper.DetachFromCluster(ctx, machinectx.OperatorTracker, machinectx.K8sContext)
+			machinectx.MesheryCtrlsHelper.DetachFromCluster(detachCtx, machinectx.OperatorTracker, k8sCtx)
 		}
 	}()
 
-	_ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	context.AfterFunc(_ctx, func() {
-		// machinectx.MesheryCtrlsHelper.UpdateOperatorsStatusMap(machinectx.OperatorTracker)
-	})
-
-	go models.FlushMeshSyncData(ctx, machinectx.K8sContext, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
+	go func() {
+		flushCtx, cancelFlush := context.WithTimeout(detachBaseCtx, 30*time.Second)
+		defer cancelFlush()
+		models.FlushMeshSyncData(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
+	}()
 
 	return machines.NoOp, nil, nil
 }

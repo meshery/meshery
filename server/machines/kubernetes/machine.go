@@ -124,6 +124,37 @@ type MachineCtx struct {
 	setupInProgress    bool
 	retryPending       bool
 	disconnected       bool
+	lifecycleCtx       context.Context
+	lifecycleCancel    context.CancelFunc
+}
+
+// resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
+func (m *MachineCtx) resetLifecycleLocked() {
+	if m.lifecycleCancel != nil {
+		m.lifecycleCancel()
+	}
+	m.lifecycleCtx, m.lifecycleCancel = context.WithCancel(context.Background())
+}
+
+// LifecycleContext returns a context that is cancelled when the connection transitions
+// to disconnected or deleted.
+func (m *MachineCtx) LifecycleContext() context.Context {
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+
+	if m.disconnected {
+		if m.lifecycleCtx == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			m.lifecycleCtx = ctx
+			m.lifecycleCancel = nil
+		}
+		return m.lifecycleCtx
+	}
+	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.resetLifecycleLocked()
+	}
+	return m.lifecycleCtx
 }
 
 // IsSetupInProgress reports whether background connection setup is currently running.
@@ -157,6 +188,16 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
 		m.retryPending = false
+		if m.lifecycleCancel != nil {
+			m.lifecycleCancel()
+			m.lifecycleCancel = nil
+		} else if m.lifecycleCtx == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			m.lifecycleCtx = ctx
+		}
+	} else if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.resetLifecycleLocked()
 	}
 	m.setupLock.Unlock()
 }

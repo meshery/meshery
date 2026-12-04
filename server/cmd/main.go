@@ -552,6 +552,14 @@ func main() {
 	if err := r.Shutdown(shutdownCtx); err != nil {
 		log.Error(fmt.Errorf("failed to shut down HTTP server gracefully: %w", err))
 	}
+	models.GetMeshSyncRegistrationQueue().Close()
+	if arh := mhelpers.GetAutoRegistrationSingleton(); arh != nil {
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), httpShutdownTimeout)
+		if err := arh.Stop(drainCtx); err != nil {
+			log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", err))
+		}
+		cancelDrain()
+	}
 	regManager.Cleanup()
 	log.Info("Doing seeded content cleanup...")
 

@@ -217,3 +217,58 @@ func TestMeshSyncRegistrationQueueObservability(t *testing.T) {
 		t.Fatalf("expected 1 dropped, got %d", q.Dropped())
 	}
 }
+
+// TestMeshSyncRegistrationQueueCloseIdempotent verifies Close is idempotent,
+// marks the queue closed, and causes subsequent Send calls to return false.
+func TestMeshSyncRegistrationQueueCloseIdempotent(t *testing.T) {
+	var nilQueue *MeshSyncRegistrationQueue
+	nilQueue.Close()
+	if !nilQueue.IsClosed() {
+		t.Fatal("expected nil queue IsClosed to return true")
+	}
+
+	q := NewMeshSyncRegistrationQueue(2)
+	if q.IsClosed() {
+		t.Fatal("expected newly created queue not to be closed")
+	}
+	if !q.Send(MeshSyncRegistrationData{Obj: meshsyncmodel.KubernetesResource{Kind: "Pod"}}) {
+		t.Fatal("expected Send to succeed before Close")
+	}
+
+	q.Close()
+	q.Close() // idempotent
+	if !q.IsClosed() {
+		t.Fatal("expected IsClosed to return true after Close")
+	}
+	if q.Send(MeshSyncRegistrationData{Obj: meshsyncmodel.KubernetesResource{Kind: "Pod"}}) {
+		t.Fatal("expected Send to return false after Close")
+	}
+	if q.Dropped() != 0 {
+		t.Fatalf("expected Dropped to remain 0 after Close, got %d", q.Dropped())
+	}
+}
+
+// TestMeshSyncRegistrationQueueConcurrentSendAndClose verifies concurrent Send
+// and Close calls never panic or race.
+func TestMeshSyncRegistrationQueueConcurrentSendAndClose(t *testing.T) {
+	q := NewMeshSyncRegistrationQueue(16)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				q.Send(MeshSyncRegistrationData{Obj: meshsyncmodel.KubernetesResource{Kind: "Pod"}})
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		q.Close()
+	}()
+	wg.Wait()
+	if !q.IsClosed() {
+		t.Fatal("expected queue to be closed")
+	}
+}
