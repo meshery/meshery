@@ -16,11 +16,11 @@ Print logs
 
 Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
-It also shows the logs of a specific component.
+Pass a component name to print only that component's logs.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl system logs [flags]
+mesheryctl system logs [component...] [flags]
 
 </div>
 </div>

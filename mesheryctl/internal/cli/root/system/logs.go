@@ -83,11 +83,11 @@ var systemLogsFlags cmdSystemLogsFlags
 
 // logsCmd represents the logs command
 var logsCmd = &cobra.Command{
-	Use:   "logs",
+	Use:   "logs [component...]",
 	Short: "Print logs",
 	Long: `Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
-It also shows the logs of a specific component.`,
+Pass a component name to print only that component's logs.`,
 	Args: cobra.ArbitraryArgs,
 	Example: `
 // Print existing Meshery logs
