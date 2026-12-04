@@ -7778,6 +7778,76 @@
         "Check if provider is passed to machine from golang context correctly",
         "Check if connection data is available for this kubernetes machine"
       ]
+    },
+    {
+      "code": "meshery-server-1504",
+      "moniker": "ErrInvalidGuestModeConfigCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1504",
+      "severity": "fatal",
+      "shortDescription": "Guest mode is configured incorrectly",
+      "probableCause": [
+        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes"
+      ],
+      "suggestedRemediation": [
+        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"
+      ]
+    },
+    {
+      "code": "meshery-server-1505",
+      "moniker": "ErrGuestNotAllowedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1505",
+      "severity": "alert",
+      "shortDescription": "This action needs you to sign in",
+      "longDescription": "Guest mode only permits a fixed set of requests, and this one is not among them",
+      "probableCause": [
+        "The request was made without signing in"
+      ],
+      "suggestedRemediation": [
+        "Sign in to use this feature"
+      ]
+    },
+    {
+      "code": "meshery-server-1506",
+      "moniker": "ErrGuestSessionCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1506",
+      "severity": "alert",
+      "shortDescription": "Could not start a guest session",
+      "probableCause": [
+        "The server could not read from the system's secure random source"
+      ],
+      "suggestedRemediation": [
+        "Retry the request; if it keeps failing, check the host's entropy source"
+      ]
+    },
+    {
+      "code": "meshery-server-1507",
+      "moniker": "ErrGuestModeWithLocalProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1507",
+      "severity": "fatal",
+      "shortDescription": "Guest mode cannot run with the Local provider",
+      "longDescription": "GUEST_MODE is on and the Local provider is registered",
+      "probableCause": [
+        "The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in"
+      ],
+      "suggestedRemediation": [
+        "Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"
+      ]
     }
   ],
   "schemaVersion": 2

@@ -4426,6 +4426,42 @@
         "short_description": "Error discover action",
         "probable_cause": "Failed to perform discover action for the kubernetes machine",
         "suggested_remediation": "Check if provider is passed to machine from golang context correctly\nCheck if connection data is available for this kubernetes machine"
+      },
+      "1504": {
+        "name": "ErrInvalidGuestModeConfigCode",
+        "code": "1504",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Guest mode is configured incorrectly",
+        "probable_cause": "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes",
+        "suggested_remediation": "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"
+      },
+      "1505": {
+        "name": "ErrGuestNotAllowedCode",
+        "code": "1505",
+        "severity": "Alert",
+        "long_description": "Guest mode only permits a fixed set of requests, and this one is not among them",
+        "short_description": "This action needs you to sign in",
+        "probable_cause": "The request was made without signing in",
+        "suggested_remediation": "Sign in to use this feature"
+      },
+      "1506": {
+        "name": "ErrGuestSessionCode",
+        "code": "1506",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Could not start a guest session",
+        "probable_cause": "The server could not read from the system's secure random source",
+        "suggested_remediation": "Retry the request; if it keeps failing, check the host's entropy source"
+      },
+      "1507": {
+        "name": "ErrGuestModeWithLocalProviderCode",
+        "code": "1507",
+        "severity": "Fatal",
+        "long_description": "GUEST_MODE is on and the Local provider is registered",
+        "short_description": "Guest mode cannot run with the Local provider",
+        "probable_cause": "The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in",
+        "suggested_remediation": "Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"
       }
     }
   }

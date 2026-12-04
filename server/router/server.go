@@ -84,6 +84,11 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	// Registered after otelmux so a contained panic is traced as the 500 it
 	// was answered with.
 	gMux.Use(recoveryMiddleware(options.log))
+	// Guest mode is off unless the server was started with GUEST_MODE, and then
+	// there is no gate to install and requests pass through no extra code.
+	if gate := h.GuestMiddleware(); gate != nil {
+		gMux.Use(gate)
+	}
 
 	// shuttingDown is cancelled when the HTTP server starts shutting down.
 	// Every SSE stream that serves until its client leaves is wrapped with

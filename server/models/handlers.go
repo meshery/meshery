@@ -5,6 +5,7 @@ import (
 
 	"time"
 
+	"github.com/meshery/meshery/server/internal/guest"
 	"github.com/meshery/meshkit/utils/events"
 )
 
@@ -13,6 +14,8 @@ type HandlerInterface interface {
 	ServerVersionHandler(w http.ResponseWriter, r *http.Request)
 
 	ProviderMiddleware(http.Handler) http.Handler
+	// GuestMiddleware returns the guest mode gate, or nil when guest mode is off.
+	GuestMiddleware() func(http.Handler) http.Handler
 	NoCacheMiddleware(next http.Handler) http.Handler
 	//Set the AuthenticationMechanism as NoAuth to skip provider authentication for certain endpoints. If the provider is enforced, then this flag will not be respected.
 	//Make sure all the endpoints are behind this middleware thereby protecting them. The reason for not just skipping this middleware is:
@@ -287,7 +290,10 @@ type HandlerConfig struct {
 	// GraphQLHandler           http.Handler
 	// GraphQLPlaygroundHandler http.Handler
 	PlaygroundBuild bool
-	Providers       map[string]Provider
+	// GuestSigner issues and verifies guest cookies. It is nil unless GUEST_MODE
+	// is on, and a nil signer means guest mode adds nothing to any request.
+	GuestSigner *guest.Signer
+	Providers   map[string]Provider
 	// ProviderTracker is the authoritative availability state for
 	// Providers. /api/providers reads its snapshot and
 	// /api/providers/stream subscribes to its updates so the provider
