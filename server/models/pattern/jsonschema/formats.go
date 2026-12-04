@@ -94,8 +94,13 @@ func validURI(s string) error {
 
 // validByte accepts standard or URL-safe base64, padded as RFC 4648 requires
 // (the two alphabets kin-openapi's pattern allows), and rejects malformed
-// padding or length.
+// padding or length. Go's decoder skips CR and LF, so a value with a line
+// break inside would otherwise pass; kin-openapi's pattern rejects those, so
+// they are rejected here before decoding.
 func validByte(s string) error {
+	if strings.ContainsAny(s, "\r\n") {
+		return errors.New("not valid base64")
+	}
 	if _, err := base64.StdEncoding.DecodeString(s); err == nil {
 		return nil
 	}

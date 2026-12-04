@@ -352,7 +352,7 @@ func TestValidateBytes_ParsedFormats(t *testing.T) {
 			[]string{"2024-02-29T03:04:05Z", "2024-01-02T03:04:05.5+05:30", "2024-02-29t03:04:05z", "2024-02-29t03:04:05Z", "2024-02-29T03:04:05z", "2024-01-02t03:04:05.5+05:30"},
 			[]string{"2024-02-30T03:04:05Z", "2024-01-02T25:00:00Z", "2024-02-30t03:04:05z", "2024-01-02t25:00:00z", "2024-01-02t03:04:05,5z", "2024-01-02T03:04:05,5+05:30"}},
 		{"time", []string{"08:30:06Z", "08:30:06.283185+01:00", "08:30:06z"}, []string{"08:30:06,283185Z", "25:00:00Z"}},
-		{"byte", []string{"aGVsbG8=", "", "aGk=", "_-8="}, []string{"a===", "aGVsbG8", "%%not-base64%%"}},
+		{"byte", []string{"aGVsbG8=", "", "aGk=", "_-8="}, []string{"a===", "aGVsbG8", "%%not-base64%%", "aGVs\nbG8=", "aGVs\rbG8=", "aGVs\r\nbG8=", "aGVsbG8=\n"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.format, func(t *testing.T) {
