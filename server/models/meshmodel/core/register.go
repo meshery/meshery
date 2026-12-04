@@ -255,8 +255,8 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	for _, crd := range crds {
 		m := make(map[string]interface{})
 		m[customResourceKey] = customResources[crd.kind]
-		m[namespacedKey] = kindToNamespace[crd.kind]
 		compMetadata := component.ComponentDefinition_Metadata{
+			IsNamespaced:         kindToNamespace[crd.kind],
 			AdditionalProperties: m,
 		}
 		apiVersion := crd.apiVersion
@@ -295,7 +295,6 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 }
 
 const customResourceKey = "isCustomResource"
-const namespacedKey = "isNamespaced"
 
 func getResolvedManifest(manifest string) (string, error) {
 	cuectx := cuecontext.New()

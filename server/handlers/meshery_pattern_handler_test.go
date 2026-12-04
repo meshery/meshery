@@ -15,8 +15,14 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/errors"
 	_events "github.com/meshery/meshkit/models/events"
+	"github.com/meshery/meshkit/models/meshmodel/registry"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta1/category"
+	"github.com/meshery/schemas/models/v1beta1/connection"
+	"github.com/meshery/schemas/models/v1beta1/model"
 	component "github.com/meshery/schemas/models/v1beta2/component"
 	relationship "github.com/meshery/schemas/models/v1beta2/relationship"
+	v1beta3comp "github.com/meshery/schemas/models/v1beta3/component"
 	design "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -903,4 +909,96 @@ func TestGetMesheryPatternsHandler_InvalidPagination_ReturnsBadRequest(t *testin
 			}
 		})
 	}
+}
+
+func TestMapModelRelatedData_CopiesIsNamespaced(t *testing.T) {
+	rm, _ := newTestRegistryManager(t)
+
+	registerComp := func(kind, apiVersion string, isNamespaced bool) {
+		conn := connection.Connection{
+			Name:    "test-registrant",
+			Kind:    "kubernetes",
+			Type:    "platform",
+			SubType: "orchestration",
+			Status:  connection.ConnectionStatusConnected,
+		}
+		enabled := v1beta3comp.Enabled
+		bgColor := "#326ce5"
+		shape := core.Shape("round-rectangle")
+		comp := v1beta3comp.ComponentDefinition{
+			DisplayName:   kind,
+			SchemaVersion: "components.meshery.io/v1beta1",
+			Version:       "v1.0.0",
+			Status:        &enabled,
+			Component: v1beta3comp.Component{
+				Kind:    kind,
+				Version: apiVersion,
+				Schema:  `{"type":"object","properties":{}}`,
+			},
+			Metadata: v1beta3comp.ComponentDefinition_Metadata{
+				IsNamespaced: isNamespaced,
+			},
+			Model: &model.ModelDefinition{
+				Name:          "kubernetes",
+				DisplayName:   "Kubernetes",
+				SchemaVersion: "models.meshery.io/v1beta1",
+				Version:       "v1.0.0",
+				Model:         model.Model{Version: "v1.25.0"},
+				Category:      category.CategoryDefinition{Name: "Orchestration & Management"},
+				Metadata:      &model.ModelDefinition_Metadata{},
+				Status:        model.Enabled,
+			},
+			Styles: &core.ComponentStyles{
+				BackgroundColor: &bgColor,
+				PrimaryColor:    "#326ce5",
+				Shape:           &shape,
+			},
+		}
+		id, err := comp.GenerateID()
+		require.NoError(t, err)
+		comp.ID = id
+		_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
+		require.NoError(t, err)
+	}
+
+	registerComp("Deployment", "apps/v1", true)
+	registerComp("ClusterRole", "rbac.authorization.k8s.io/v1", false)
+
+	patternFile := &design.PatternFile{
+		Components: []*component.ComponentDefinition{
+			{
+				DisplayName: "web",
+				Component: component.Component{
+					Kind:    "Deployment",
+					Version: "apps/v1",
+				},
+				Model: &model.ModelDefinition{
+					Name:  "kubernetes",
+					Model: model.Model{Version: "v1.25.0"},
+				},
+				Metadata: component.ComponentDefinition_Metadata{
+					IsNamespaced: false,
+				},
+			},
+			{
+				DisplayName: "reader",
+				Component: component.Component{
+					Kind:    "ClusterRole",
+					Version: "rbac.authorization.k8s.io/v1",
+				},
+				Model: &model.ModelDefinition{
+					Name:  "kubernetes",
+					Model: model.Model{Version: "v1.25.0"},
+				},
+				Metadata: component.ComponentDefinition_Metadata{
+					IsNamespaced: true,
+				},
+			},
+		},
+	}
+
+	err := mapModelRelatedData(rm, patternFile)
+	require.NoError(t, err)
+	assert.True(t, patternFile.Components[0].Metadata.IsNamespaced, "namespaced registry component must hydrate Metadata.IsNamespaced=true")
+	assert.False(t, patternFile.Components[1].Metadata.IsNamespaced, "cluster-scoped registry component must hydrate Metadata.IsNamespaced=false")
 }

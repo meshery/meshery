@@ -421,10 +421,24 @@ func formatDryRunResponse(resp []byte, err error) (status map[string]interface{}
 }
 
 // getNamespaceForComponent extracts the effective namespace for a component definition, inspecting metadata and configuration.
+// Because Metadata.IsNamespaced is a non-pointer bool whose zero value (false)
+// cannot distinguish cluster-scoped from unset on legacy in-memory callers, the
+// default-"default" check uses OR semantics (Metadata.IsNamespaced ||
+// AdditionalProperties["isNamespaced"]). JSON-unmarshaled components never
+// retain the legacy key because ComponentDefinition_Metadata.UnmarshalJSON
+// strips "isNamespaced" from AdditionalProperties.
 func getNamespaceForComponent(comp *component.ComponentDefinition) string {
+	if comp == nil {
+		return ""
+	}
 	namespace := ""
-	isNamespaced, ok := comp.Metadata.AdditionalProperties["isNamespaced"].(bool)
-	if ok && isNamespaced {
+	isNamespaced := comp.Metadata.IsNamespaced
+	if !isNamespaced {
+		if legacyNamespaced, ok := comp.Metadata.AdditionalProperties["isNamespaced"].(bool); ok {
+			isNamespaced = legacyNamespaced
+		}
+	}
+	if isNamespaced {
 		namespace = "default"
 	}
 

@@ -582,6 +582,102 @@ func TestGetNamespaceForComponent(t *testing.T) {
 			t.Errorf("got %q, want %q", ns, "default")
 		}
 	})
+
+	t.Run("defaults to default when JSON-unmarshaled component sets typed Metadata.IsNamespaced", func(t *testing.T) {
+		raw := `{
+			"component": {"kind": "Deployment", "version": "apps/v1"},
+			"metadata": {"isNamespaced": true},
+			"configuration": {"metadata": {"name": "web"}}
+		}`
+		var comp component.ComponentDefinition
+		if err := json.Unmarshal([]byte(raw), &comp); err != nil {
+			t.Fatalf("unmarshal failed: %v", err)
+		}
+		if _, exists := comp.Metadata.AdditionalProperties["isNamespaced"]; exists {
+			t.Fatalf("expected UnmarshalJSON to strip isNamespaced from AdditionalProperties")
+		}
+		ns := getNamespaceForComponent(&comp)
+		if ns != "default" {
+			t.Errorf("got %q, want %q", ns, "default")
+		}
+
+		// Verify the fallback path (nil RESTMapper) builds a namespaced URL rather than a cluster-scoped URL.
+		k8sRes := map[string]interface{}{
+			"apiVersion": "apps/v1",
+			"kind":       "Deployment",
+			"metadata":   map[string]interface{}{"name": "web"},
+		}
+		basePath, resourcePath, err := resolveResourcePath(k8sRes, ns, nil)
+		if err != nil {
+			t.Fatalf("resolveResourcePath failed: %v", err)
+		}
+		if basePath != "/apis/apps/v1/namespaces/default" || resourcePath != "deployments" {
+			t.Errorf("got (%q, %q), want (%q, %q)", basePath, resourcePath, "/apis/apps/v1/namespaces/default", "deployments")
+		}
+	})
+
+	t.Run("prefers explicit metadata.namespace over typed Metadata.IsNamespaced default", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: true,
+			},
+			Configuration: map[string]interface{}{
+				"metadata": map[string]interface{}{
+					"namespace": "staging",
+				},
+			},
+		}
+		ns := getNamespaceForComponent(comp)
+		if ns != "staging" {
+			t.Errorf("got %q, want %q", ns, "staging")
+		}
+	})
+
+	t.Run("returns empty string for cluster-scoped component with typed IsNamespaced false", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: false,
+			},
+		}
+		ns := getNamespaceForComponent(comp)
+		if ns != "" {
+			t.Errorf("got %q, want %q", ns, "")
+		}
+	})
+
+	t.Run("returns empty string safely for nil component", func(t *testing.T) {
+		if ns := getNamespaceForComponent(nil); ns != "" {
+			t.Errorf("got %q, want %q", ns, "")
+		}
+	})
+
+	t.Run("uses OR migration semantics when typed IsNamespaced is false and legacy AdditionalProperties is true", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: false,
+				AdditionalProperties: map[string]interface{}{
+					"isNamespaced": true,
+				},
+			},
+		}
+		if ns := getNamespaceForComponent(comp); ns != "default" {
+			t.Errorf("got %q, want %q", ns, "default")
+		}
+	})
+
+	t.Run("uses OR migration semantics when typed IsNamespaced is true and legacy AdditionalProperties is false", func(t *testing.T) {
+		comp := &component.ComponentDefinition{
+			Metadata: component.ComponentDefinition_Metadata{
+				IsNamespaced: true,
+				AdditionalProperties: map[string]interface{}{
+					"isNamespaced": false,
+				},
+			},
+		}
+		if ns := getNamespaceForComponent(comp); ns != "default" {
+			t.Errorf("got %q, want %q", ns, "default")
+		}
+	})
 }
 
 // TestIsMissingNamespaceError_SingularKind tests detection of missing namespace errors when error details specify singular kind "namespace".
