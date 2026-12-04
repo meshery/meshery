@@ -66,9 +66,7 @@ describe('buildVarValues', () => {
 
     const expectedSpecial = String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|a\"b|plain`;
     const specialPositive = resolveExpr('sum(up{label=~"$special"})', varValues, win);
-    expect(specialPositive).toBe(
-      `sum(up{label=~"${expectedSpecial}"})`,
-    );
+    expect(specialPositive).toBe(`sum(up{label=~"${expectedSpecial}"})`);
     expect(resolveExpr('sum(up{label!~"$special"})', varValues, win)).toBe(
       `sum(up{label!~"${expectedSpecial}"})`,
     );
