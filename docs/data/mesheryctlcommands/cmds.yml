@@ -156,10 +156,10 @@ system:
       description: Prints existing Meshery logs; use --follow to stream new entries
       usage: |
         # View logs for specific component
-        mesheryctl system logs [component-name]
+        mesheryctl system logs [component...]
       example: |
         mesheryctl system logs --verbose
-          mesheryctl system logs meshery-istio
+          mesheryctl system logs meshery
       flags:
         follow:
           name: --follow, -f

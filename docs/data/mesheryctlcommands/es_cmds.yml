@@ -117,10 +117,10 @@ system:
       usage: |
 
         # View the logs for a specific component
-        mesheryctl system logs [component-name]
+        mesheryctl system logs [component...]
 
         # Example
-        mesheryctl system logs meshery-istio
+        mesheryctl system logs meshery
 
     reset:
       name: reset
