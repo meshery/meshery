@@ -415,8 +415,14 @@ func TestCreatePlanRejectsMissingComponentID(t *testing.T) {
 	if got := errorCode(t, err); got != "meshery-server-1504" {
 		t.Fatalf("got error code %s, want %s", got, "meshery-server-1504")
 	}
-	if !strings.Contains(err.Error(), `Component "missing-component"`) {
-		t.Errorf("error %q does not identify the component", err)
+	for _, want := range []string{
+		`Component "missing-component"`,
+		`missing-id-design`,
+		`the ID is missing`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
 	}
 }
 
