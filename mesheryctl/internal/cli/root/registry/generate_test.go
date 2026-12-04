@@ -414,16 +414,16 @@ func TestGenerateCmd_InvalidCredentials(t *testing.T) {
 }
 
 func TestRequiredGenerationTabIDsAcceptZero(t *testing.T) {
-	for _, tc := range []struct{ models, components int64 }{{0, 7}, {7, 0}} {
-		t.Run(fmt.Sprintf("Models=%d Components=%d", tc.models, tc.components), func(t *testing.T) {
+	for _, tc := range []generationTabIDs{{0, 7, 9}, {7, 0, 9}, {7, 9, 0}} {
+		t.Run(fmt.Sprintf("Models=%d Components=%d Relationships=%d", tc.models, tc.components, tc.relationships), func(t *testing.T) {
 			sheet := &sheets.Spreadsheet{Sheets: []*sheets.Sheet{
+				{Properties: &sheets.SheetProperties{Title: "Relationships", SheetId: tc.relationships}},
 				{Properties: &sheets.SheetProperties{Title: "Components", SheetId: tc.components}},
 				{Properties: &sheets.SheetProperties{Title: "Models", SheetId: tc.models}},
 			}}
-			models, components, err := requiredGenerationTabIDs(sheet)
+			tabs, err := requiredGenerationTabIDs(sheet)
 			require.NoError(t, err)
-			assert.Equal(t, tc.models, models)
-			assert.Equal(t, tc.components, components)
+			assert.Equal(t, tc, tabs)
 		})
 	}
 }
@@ -463,26 +463,30 @@ func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
 	utils.Log = utils.SetupMeshkitLogger("mesheryctl-test", false, &logOutput)
 	meshkitRegistryUtils.Log = utils.Log
 
-	for _, tc := range []struct{ present, missing string }{
-		{present: "Components", missing: "Models"},
-		{present: "Models", missing: "Components"},
-	} {
-		t.Run("missing "+tc.missing, func(t *testing.T) {
+	for _, missing := range []string{"Models", "Components", "Relationships"} {
+		t.Run("missing "+missing, func(t *testing.T) {
 			httpmock.Activate()
 			t.Cleanup(httpmock.DeactivateAndReset)
 			httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
 				"access_token": "test-token", "token_type": "Bearer",
 			}))
-			// A real first tab can have ID zero.
-			metadata := fmt.Sprintf(`{"sheets":[{"properties":{"title":%q,"sheetId":0}}]}`, tc.present)
-			httpmock.RegisterResponder(http.MethodGet, metadataURL, httpmock.NewStringResponder(200, metadata))
+			// Malformed entries should not hide valid tabs that follow them.
+			metadata := sheets.Spreadsheet{Sheets: []*sheets.Sheet{nil, {}}}
+			for id, title := range []string{"Models", "Components", "Relationships"} {
+				if title != missing {
+					metadata.Sheets = append(metadata.Sheets, &sheets.Sheet{
+						Properties: &sheets.SheetProperties{Title: title, SheetId: int64(id)},
+					})
+				}
+			}
+			httpmock.RegisterResponder(http.MethodGet, metadataURL, httpmock.NewJsonResponderOrPanic(200, metadata))
 			httpmock.RegisterNoResponder(func(req *http.Request) (*http.Response, error) {
 				t.Errorf("unexpected request after spreadsheet lookup: %s", req.URL)
 				return nil, fmt.Errorf("unexpected request: %s", req.URL)
 			})
 
 			err := generateCmd.RunE(generateCmd, nil)
-			message := fmt.Sprintf("missing the required %q tab", tc.missing)
+			message := fmt.Sprintf("missing the required %q tab", missing)
 			require.ErrorContains(t, err, message)
 			assert.NotContains(t, logOutput.String(), message, "Cobra prints the returned error")
 			assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+metadataURL])

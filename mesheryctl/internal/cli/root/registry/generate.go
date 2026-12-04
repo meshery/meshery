@@ -210,11 +210,13 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			sheetGID, componentSpredsheetGID, err = requiredGenerationTabIDs(resp)
+			tabs, err := requiredGenerationTabIDs(resp)
 			if err != nil {
 				return err
 			}
-			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
+			sheetGID = tabs.models
+			componentSpredsheetGID = tabs.components
+			relationshipSpredsheetGID = tabs.relationships
 			fmt.Println()
 		} else {
 			// Using directory with CSV files
@@ -257,16 +259,28 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	},
 }
 
-func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (int64, int64, error) {
-	models := GetSheetIDFromTitle(sheet, "Models")
-	if models < 0 {
-		return 0, 0, utils.ErrInvalidArgument(errors.New(`spreadsheet is missing the required "Models" tab`))
+type generationTabIDs struct {
+	models, components, relationships int64
+}
+
+func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, error) {
+	tabs := generationTabIDs{
+		models:        GetSheetIDFromTitle(sheet, "Models"),
+		components:    GetSheetIDFromTitle(sheet, "Components"),
+		relationships: GetSheetIDFromTitle(sheet, "Relationships"),
 	}
-	components := GetSheetIDFromTitle(sheet, "Components")
-	if components < 0 {
-		return 0, 0, utils.ErrInvalidArgument(errors.New(`spreadsheet is missing the required "Components" tab`))
+	var missing string
+	switch {
+	case tabs.models < 0:
+		missing = "Models"
+	case tabs.components < 0:
+		missing = "Components"
+	case tabs.relationships < 0:
+		missing = "Relationships"
+	default:
+		return tabs, nil
 	}
-	return models, components, nil
+	return generationTabIDs{}, utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", missing))
 }
 
 // handleSpreadsheetResponseError processes Google Spreadsheet request failures,
