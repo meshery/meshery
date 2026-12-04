@@ -391,7 +391,7 @@ func validateTokenProvider(tokenObj map[string]string) error {
 	}
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
-		return nil
+		return fmt.Errorf("failed to load meshconfig while validating token provider: %w", err)
 	}
 	ctx, ok := mctlCfg.Contexts[mctlCfg.CurrentContext]
 	if !ok {

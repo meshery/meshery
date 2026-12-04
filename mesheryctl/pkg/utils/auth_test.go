@@ -1162,11 +1162,11 @@ func TestEmptyTokenProviderValidation(t *testing.T) {
 	}
 }
 
-// TestNonEmptyTokenProviderMismatchReproduction records the current behavior:
-// non-empty token files are sent as-is, even when their provider differs from
-// the active context. This is intentionally a reproduction, not the desired
-// policy; provider precedence still needs maintainer confirmation.
-func TestNonEmptyTokenProviderMismatchReproduction(t *testing.T) {
+// TestNonEmptyTokenProviderMismatch verifies that non-empty token files are
+// rejected when both the active context and token file explicitly specify
+// differing providers, while preserving Local/None and missing-provider
+// compatibility.
+func TestNonEmptyTokenProviderMismatch(t *testing.T) {
 	tests := []struct {
 		name          string
 		contextName   string
@@ -1259,10 +1259,10 @@ func TestNonEmptyTokenProviderMismatchReproduction(t *testing.T) {
 	}
 }
 
-// TestNewRequestActiveContextProviderMismatchReproduction models the ordinary
-// path (without --token): the active context chooses the endpoint and token
-// file, while a non-empty token file naming another provider is still sent.
-func TestNewRequestActiveContextProviderMismatchReproduction(t *testing.T) {
+// TestNewRequestActiveContextProviderMismatch verifies the ordinary path
+// (without --token): when the active context provider differs from the token
+// file provider, NewRequest rejects the mismatch before sending any request.
+func TestNewRequestActiveContextProviderMismatch(t *testing.T) {
 	var receivedToken, receivedProvider string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(tokenName); err == nil {
