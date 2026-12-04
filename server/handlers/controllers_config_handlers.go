@@ -348,7 +348,6 @@ func (h *Handler) applyControllersConfigToConnection(
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to resolve the connection's controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
 		return
 	}
-	ctrlHelper.SetControllersConfig(merged)
 
 	// The layered document outranks the materialized meshsync_deployment_mode
 	// cache, so a server-wide default change reaches connections that inherit
@@ -357,26 +356,57 @@ func (h *Handler) applyControllersConfigToConnection(
 
 	switch resolvedMode.Mode {
 	case connections.MeshsyncDeploymentModeEmbedded:
+		var systemID core.Uuid
+		if h.SystemID != nil {
+			systemID = *h.SystemID
+		}
 		// Restart the in-process run so libmeshsync options (output
 		// filters) and, when the target cluster carries a MeshSync CR, the
-		// watch-list are re-read.
-		contextID := machineCtx.K8sContext.ID
-		ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
-		ctrlHelper.AddMeshsyncDataHandlers(ctx, machineCtx.K8sContext, userID, *h.SystemID, provider)
+		// watch-list are re-read. Serialize the restart with disconnect so
+		// a config reapply cannot attach a new handler after teardown.
+		restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
+			ctrlHelper.SetControllersConfig(merged)
+			ctrlHelper.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, systemID, provider)
+		})
+		if !restarted {
+			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
+			return
+		}
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
 	case connections.MeshsyncDeploymentModeOperator:
 		// operator.version fixes the Helm chart version the operator is
 		// deployed at, and the controller handler captures it at construction,
 		// so a changed version has to be redeployed here rather than waiting
 		// for the connection to reconnect.
-		if chartVersion, redeployed, verr := ctrlHelper.ReconcileOperatorChartVersion(machineCtx.K8sContext, machineCtx.OperatorTracker); verr != nil {
+		var (
+			k8sCtx       models.K8sContext
+			chartVersion string
+			redeployed   bool
+			verr         error
+		)
+		connected, _ := machineCtx.WithConnectedK8sContext(func(snap models.K8sContext) error {
+			k8sCtx = snap
+			ctrlHelper.SetControllersConfig(merged)
+			chartVersion, redeployed, verr = ctrlHelper.ReconcileOperatorChartVersion(snap, machineCtx.OperatorTracker)
+			return nil
+		})
+		if !connected {
+			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
+			return
+		}
+		if verr != nil {
 			h.log.Error(verr)
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
 		} else if redeployed {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
 		}
 
-		kubeClient, err := machineCtx.K8sContext.GenerateKubeHandler()
+		if machineCtx.IsDisconnected() {
+			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
+			return
+		}
+		kubeClient, err := k8sCtx.GenerateKubeHandler()
 		if err != nil {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
 			return
@@ -390,6 +420,24 @@ func (h *Handler) applyControllersConfigToConnection(
 		}
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
 	}
+}
+
+// restartEmbeddedMeshSyncIfConnected prevents a config reapply from
+// reattaching MeshSync after disconnect has started. The callback runs while
+// MachineCtx holds its lifecycle lock and receives a consistent context
+// snapshot.
+func restartEmbeddedMeshSyncIfConnected(
+	machineCtx *kubernetes.MachineCtx,
+	restart func(models.K8sContext),
+) bool {
+	if machineCtx == nil || restart == nil {
+		return false
+	}
+	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
+		restart(k8sCtx)
+		return nil
+	})
+	return connected && err == nil
 }
 
 // reapplyControllersConfigToTrackedConnections fans a server-wide defaults
