@@ -17,6 +17,7 @@ Print logs
 Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
 Pass a component name to print only that component's logs.
+If a component name matches multiple Kubernetes pods, use the full pod name.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

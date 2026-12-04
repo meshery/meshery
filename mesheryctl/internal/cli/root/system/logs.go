@@ -87,7 +87,8 @@ var logsCmd = &cobra.Command{
 	Short: "Print logs",
 	Long: `Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
-Pass a component name to print only that component's logs.`,
+Pass a component name to print only that component's logs.
+If a component name matches multiple Kubernetes pods, use the full pod name.`,
 	Args: cobra.ArbitraryArgs,
 	Example: `
 // Print existing Meshery logs
