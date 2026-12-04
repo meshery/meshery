@@ -7778,6 +7778,23 @@
         "Check if provider is passed to machine from golang context correctly",
         "Check if connection data is available for this kubernetes machine"
       ]
+    },
+    {
+      "code": "meshery-server-1504",
+      "moniker": "ErrAdapterExistsCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1504",
+      "severity": "alert",
+      "shortDescription": "Adapter is already connected",
+      "probableCause": [
+        "The same host and port was submitted again, for example by connecting an adapter that is already connected"
+      ],
+      "suggestedRemediation": [
+        "Use the adapter that is already connected, or connect an adapter at a different host or port"
+      ]
     }
   ],
   "schemaVersion": 2
