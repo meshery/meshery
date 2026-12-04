@@ -23,9 +23,9 @@ export const viewsApi = api
       }),
       // The view mutations invalidate only the changed view's id, so an open
       // getView refetches. They deliberately leave fetchViews alone: it merges
-      // every page within one filter context, so an invalidation would refetch
-      // the current page and append it a second time. List callers refetch
-      // from page 0 themselves.
+      // every page within one filter context, so invalidating it would refetch
+      // only the subscribed page while the merged rows from the other pages
+      // stay stale. List callers refetch from page 0 themselves.
       deleteView: builder.mutation({
         query: ({ id }) => ({
           url: mesheryApiPath(`extensions/api/content/views/${id}`),
