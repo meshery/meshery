@@ -1175,6 +1175,8 @@ func TestNonEmptyTokenProviderMismatch(t *testing.T) {
 		wantSuccess   bool
 	}{
 		{name: "matching A/A", contextName: "ctx", contextProv: "cloud-a", tokenProvider: "cloud-a", wantSuccess: true},
+		{name: "matching padded token provider", contextName: "ctx", contextProv: "cloud-a", tokenProvider: " cloud-a ", wantSuccess: true},
+		{name: "matching padded context provider", contextName: "ctx", contextProv: " cloud-a ", tokenProvider: "cloud-a", wantSuccess: true},
 		{name: "mismatch A/B", contextName: "ctx", contextProv: "cloud-a", tokenProvider: "cloud-b", wantSuccess: false},
 		{name: "reverse mismatch B/A", contextName: "ctx", contextProv: "cloud-b", tokenProvider: "cloud-a", wantSuccess: false},
 		{name: "local context with None token", contextName: "ctx", contextProv: "Local", tokenProvider: "None", wantSuccess: true},
@@ -1213,7 +1215,8 @@ func TestNonEmptyTokenProviderMismatch(t *testing.T) {
 			if !tt.wantSuccess && readErr == nil {
 				t.Fatal("ReadToken succeeded for empty Local token in a remote context")
 			}
-			if tt.wantSuccess && (readToken[tokenName] != token || readToken[providerName] != tt.tokenProvider) {
+			wantProvider := strings.TrimSpace(tt.tokenProvider)
+			if tt.wantSuccess && (readToken[tokenName] != token || readToken[providerName] != wantProvider) {
 				t.Fatalf("ReadToken returned token=%q provider=%q", readToken[tokenName], readToken[providerName])
 			}
 
@@ -1251,8 +1254,8 @@ func TestNonEmptyTokenProviderMismatch(t *testing.T) {
 				t.Fatalf("MakeRequest: %v", err)
 			}
 			_ = resp.Body.Close()
-			if receivedToken != token || receivedProvider != tt.tokenProvider {
-				t.Fatalf("server got token=%q provider=%q, want token=%q provider=%q", receivedToken, receivedProvider, token, tt.tokenProvider)
+			if receivedToken != token || receivedProvider != wantProvider {
+				t.Fatalf("server got token=%q provider=%q, want token=%q provider=%q", receivedToken, receivedProvider, token, wantProvider)
 			}
 			t.Logf("server received token=%q; meshery-provider=%q", receivedToken, receivedProvider)
 		})
