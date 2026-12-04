@@ -146,3 +146,43 @@ func assertAdaptersEqual(t *testing.T, got, want []models.Adapter) {
 		}
 	}
 }
+
+func TestExtractAdapterPort(t *testing.T) {
+	tests := []struct {
+		name     string
+		location string
+		wantPort string
+		wantErr  bool
+	}{
+		{name: "host and port", location: "meshery-istio:10000", wantPort: "10000"},
+		{name: "scheme host and port", location: "http://meshery-istio:10000", wantPort: "10000"},
+		{name: "ipv6 host and port", location: "[::1]:10000", wantPort: "10000"},
+		{name: "bare port", location: "10000", wantPort: "10000"},
+		{name: "leading-zero bare port", location: "010000", wantPort: "10000"},
+		{name: "leading-zero host and port", location: "meshery-istio:010000", wantPort: "10000"},
+		{name: "padded host and port", location: "  meshery-istio:10001  ", wantPort: "10001"},
+		{name: "empty location", location: "", wantErr: true},
+		{name: "portless hostname", location: "meshery-istio", wantErr: true},
+		{name: "scheme without port", location: "http://meshery-istio", wantErr: true},
+		{name: "non-numeric port", location: "meshery-istio:abc", wantErr: true},
+		{name: "out-of-range port", location: "meshery-istio:70000", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractAdapterPort(tc.location)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q, got port %q", tc.location, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for %q: %v", tc.location, err)
+			}
+			if got != tc.wantPort {
+				t.Fatalf("extractAdapterPort(%q) = %q, want %q", tc.location, got, tc.wantPort)
+			}
+		})
+	}
+}

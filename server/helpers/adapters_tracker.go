@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,7 +127,10 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 			for _, net := range nets {
 				if net.Name == netName {
 					// Create and start the container
-					portNum := strings.Split(adapter.Location, ":")[1] // eg: for location=meshery-istio:10000, portNum=10000
+					portNum, err := extractAdapterPort(adapter.Location)
+					if err != nil {
+						return ErrDeployingAdapterInDocker(err)
+					}
 					port := nat.Port(portNum + "/tcp")
 					adapterContainerCreatedBody, err := cli.ContainerCreate(ctx, &container.Config{
 						Image: adapterImage,
@@ -242,17 +247,21 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 		if err != nil {
 			return ErrUnDeployingAdapterInDocker(err)
 		}
+		portNum, err := extractAdapterPort(adapter.Location)
+		if err != nil {
+			return ErrUnDeployingAdapterInDocker(err)
+		}
 		var containerID string
 		for _, container := range containers {
 			for _, p := range container.Ports {
-				if strconv.Itoa(int(p.PublicPort)) == strings.Split(adapter.Location, ":")[1] {
+				if strconv.Itoa(int(p.PublicPort)) == portNum {
 					containerID = container.ID
 					break
 				}
 			}
 		}
 		if containerID == "" {
-			return ErrUnDeployingAdapterInDocker(fmt.Errorf("no container found for port %s", strings.Split(adapter.Location, ":")[1]))
+			return ErrUnDeployingAdapterInDocker(fmt.Errorf("no container found for port %s", portNum))
 		}
 
 		// Stop and remove the container
@@ -316,4 +325,34 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 
 	a.RemoveAdapter(ctx, adapter)
 	return nil
+}
+
+// extractAdapterPort parses the numeric TCP port from an adapter location.
+// Supported formats include "host:port", "[ipv6]:port", "scheme://host:port", and bare "port".
+// The returned port is canonical decimal, so equivalent representations such as
+// "010000" and "10000" compare equal against a container's PublicPort.
+func extractAdapterPort(location string) (string, error) {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return "", fmt.Errorf("adapter location is empty")
+	}
+
+	var port string
+	if strings.Contains(loc, "://") {
+		u, err := url.Parse(loc)
+		if err != nil {
+			return "", fmt.Errorf("invalid adapter location %q: %w", location, err)
+		}
+		port = u.Port()
+	} else if _, p, err := net.SplitHostPort(loc); err == nil {
+		port = p
+	} else {
+		port = loc
+	}
+
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", fmt.Errorf("invalid port in adapter location %q", location)
+	}
+	return strconv.Itoa(n), nil
 }
