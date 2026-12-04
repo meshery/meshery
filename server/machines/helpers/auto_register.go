@@ -114,7 +114,8 @@ func (arh *AutoRegistrationHelper) Start() {
 }
 
 // Stop waits for processRegistration and all bounded workers to drain after the
-// registration queue is closed, or returns ctx.Err() if ctx expires first.
+// registration queue is closed, or cancels in-flight work and returns ctx.Err()
+// if ctx expires first.
 // Calling Stop on a nil or unstarted helper is a no-op and returns nil.
 func (arh *AutoRegistrationHelper) Stop(ctx context.Context) error {
 	if arh == nil {

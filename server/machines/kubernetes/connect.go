@@ -22,7 +22,6 @@ func (ca *ConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interfac
 	return machines.NoOp, nil, nil
 }
 
-// Execute establishes connection to the Kubernetes cluster and registers MeshSync data handlers.
 // isConnectionMeantToBeConnected reports whether the connection is in a state
 // intended to be active and connected. If the connection transitioned to
 // disconnected, deleted, or ignored, queued retries must not execute.
@@ -38,6 +37,7 @@ func isConnectionMeantToBeConnected(conn *connections.Connection) bool {
 	}
 }
 
+// Execute establishes connection to the Kubernetes cluster and registers MeshSync data handlers.
 func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	userUUID, systemID := machines.ResolveUserAndSystemID(ctx)
 	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
