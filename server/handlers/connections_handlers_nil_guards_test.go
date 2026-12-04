@@ -10,8 +10,10 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/schemas/models/core"
 )
 
 func TestProcessConnectionRegistration_NilUser_ReturnsUnauthorized(t *testing.T) {
@@ -274,5 +276,117 @@ func TestUpdateConnectionById_NilSystemID_DoesNotPanic(t *testing.T) {
 
 	if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 200 OK or 500 InternalServerError, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCancelConnectionRegister_InvalidAndNilUUIDIsBadRequest(t *testing.T) {
+	h, _ := newDeleteConnectionFixture(t)
+
+	for _, tc := range []struct {
+		name           string
+		registrationID string
+	}{
+		{name: "missing", registrationID: ""},
+		{name: "malformed", registrationID: "not-a-uuid"},
+		{name: "zero UUID", registrationID: uuid.Nil.String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/integrations/connections/register/"+tc.registrationID, nil)
+			if tc.registrationID != "" {
+				req = mux.SetURLVars(req, map[string]string{"registrationId": tc.registrationID})
+			}
+			rec := httptest.NewRecorder()
+
+			h.CancelConnectionRegister(rec, req, nil, nil, nil)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			decoded := decodeErrorBody(t, rec.Body.Bytes())
+			if decoded.Code != models.ErrInvalidUUIDValueCode {
+				t.Fatalf("code = %q, want %q", decoded.Code, models.ErrInvalidUUIDValueCode)
+			}
+		})
+	}
+}
+
+func TestCancelConnectionRegister_NilReceiverAndNilDependenciesDoNotPanic(t *testing.T) {
+	validID := uuid.Must(uuid.NewV4()).String()
+
+	for _, tc := range []struct {
+		name           string
+		handler        *Handler
+		registrationID string
+		wantStatus     int
+	}{
+		{name: "nil handler invalid id", handler: nil, registrationID: "not-a-uuid", wantStatus: http.StatusBadRequest},
+		{name: "nil handler valid id", handler: nil, registrationID: validID, wantStatus: http.StatusNoContent},
+		{name: "nil logger and tracker invalid id", handler: &Handler{}, registrationID: uuid.Nil.String(), wantStatus: http.StatusBadRequest},
+		{name: "nil logger and tracker valid id", handler: &Handler{}, registrationID: validID, wantStatus: http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/integrations/connections/register/"+tc.registrationID, nil)
+			req = mux.SetURLVars(req, map[string]string{"registrationId": tc.registrationID})
+			rec := httptest.NewRecorder()
+
+			tc.handler.CancelConnectionRegister(rec, req, nil, nil, nil)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestCancelConnectionRegister_RemovesTrackedInstance(t *testing.T) {
+	id := core.Uuid(uuid.Must(uuid.NewV4()))
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{
+			id: {},
+		},
+	}
+	h := &Handler{
+		log:                                     newTestLogger(t),
+		ConnectionToStateMachineInstanceTracker: tracker,
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/integrations/connections/register/"+id.String(), nil)
+	req = mux.SetURLVars(req, map[string]string{"registrationId": id.String()})
+	rec := httptest.NewRecorder()
+
+	h.CancelConnectionRegister(rec, req, nil, nil, nil)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+	if _, ok := tracker.Get(id); ok {
+		t.Fatalf("expected state machine instance %s to be removed from tracker", id)
+	}
+}
+
+func TestCancelConnectionRegister_UnknownValidUUIDIsIdempotent(t *testing.T) {
+	existingID := core.Uuid(uuid.Must(uuid.NewV4()))
+	unknownID := core.Uuid(uuid.Must(uuid.NewV4()))
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{
+			existingID: {},
+		},
+	}
+	h := &Handler{
+		log:                                     newTestLogger(t),
+		ConnectionToStateMachineInstanceTracker: tracker,
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/integrations/connections/register/"+unknownID.String(), nil)
+	req = mux.SetURLVars(req, map[string]string{"registrationId": unknownID.String()})
+	rec := httptest.NewRecorder()
+
+	h.CancelConnectionRegister(rec, req, nil, nil, nil)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+	if _, ok := tracker.Get(existingID); !ok {
+		t.Fatalf("expected existing state machine instance %s to remain in tracker", existingID)
 	}
 }
