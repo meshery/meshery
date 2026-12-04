@@ -131,19 +131,11 @@ func (w *recoveryWriter) Flush() {
 
 // FlushError implements the FlushError interface checked by http.ResponseController.
 func (w *recoveryWriter) FlushError() error {
-	if f, ok := w.ResponseWriter.(interface{ FlushError() error }); ok {
-		err := f.FlushError()
-		if !errors.Is(err, http.ErrNotSupported) {
-			w.wroteHeader = true
-		}
-		return err
-	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if !errors.Is(err, http.ErrNotSupported) {
 		w.wroteHeader = true
-		f.Flush()
-		return nil
 	}
-	return http.ErrNotSupported
+	return err
 }
 
 // Hijack implements http.Hijacker for WebSocket upgrades.
@@ -166,6 +158,9 @@ type flushErrorWriter struct {
 
 func preserveFlushError(w http.ResponseWriter) http.ResponseWriter {
 	if _, ok := w.(interface{ FlushError() error }); ok {
+		return w
+	}
+	if _, ok := w.(http.Flusher); !ok {
 		return w
 	}
 	target, ok := findFlushError(w)

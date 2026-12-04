@@ -339,6 +339,21 @@ func (w *routerFlushErrWriter) SetWriteDeadline(time.Time) error {
 	return nil
 }
 
+type nonFlushingFlushErrRecorder struct {
+	nonFlushingWriter
+	statuses []int
+	flushErr error
+}
+
+func (w *nonFlushingFlushErrRecorder) WriteHeader(code int) {
+	w.statuses = append(w.statuses, code)
+	w.nonFlushingWriter.WriteHeader(code)
+}
+
+func (w *nonFlushingFlushErrRecorder) FlushError() error {
+	return w.flushErr
+}
+
 func TestNewRouter_FlushErrorPassesThrough(t *testing.T) {
 	sentinelErr := fmt.Errorf("write tcp: broken pipe")
 
@@ -417,6 +432,67 @@ func TestNewRouter_FlushErrorPassesThrough(t *testing.T) {
 		}
 		if !rec.Flushed {
 			t.Fatal("expected underlying ResponseRecorder.Flush to be called")
+		}
+	})
+
+	t.Run("propagates FlushError without Flusher through otelmux and recovery", func(t *testing.T) {
+		h := newStreamingHandlers()
+		var gotFlushErr error
+		h.onEventStream = func(w http.ResponseWriter, _ *http.Request) {
+			gotFlushErr = http.NewResponseController(w).Flush()
+		}
+
+		r := NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler())
+		w := &nonFlushingFlushErrRecorder{flushErr: sentinelErr}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil)
+		r.S.ServeHTTP(w, req)
+
+		if !errors.Is(gotFlushErr, sentinelErr) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotFlushErr, sentinelErr)
+		}
+	})
+
+	t.Run("does not commit 200 on ErrNotSupported without Flusher and answers 500 on panic", func(t *testing.T) {
+		h := newStreamingHandlers()
+		var gotFlushErr error
+		h.onEventStream = func(w http.ResponseWriter, _ *http.Request) {
+			gotFlushErr = http.NewResponseController(w).Flush()
+			panic("boom after unsupported FlushError")
+		}
+
+		r := NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler())
+		w := &nonFlushingFlushErrRecorder{flushErr: http.ErrNotSupported}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil)
+		r.S.ServeHTTP(w, req)
+
+		if !errors.Is(gotFlushErr, http.ErrNotSupported) {
+			t.Fatalf("ResponseController.Flush() error = %v, want %v", gotFlushErr, http.ErrNotSupported)
+		}
+		if !slices.Equal(w.statuses, []int{http.StatusInternalServerError}) {
+			t.Fatalf("WriteHeader statuses = %v, want [500]", w.statuses)
+		}
+		if w.body.Len() == 0 {
+			t.Fatal("expected structured 500 body, got empty body")
+		}
+	})
+
+	t.Run("does not mark non-Flusher writer started on Flusher.Flush and answers 500 on panic", func(t *testing.T) {
+		h := newStreamingHandlers()
+		h.onEventStream = func(w http.ResponseWriter, _ *http.Request) {
+			w.(http.Flusher).Flush()
+			panic("boom after void Flush on non-Flusher")
+		}
+
+		r := NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler())
+		w := &nonFlushingFlushErrRecorder{flushErr: http.ErrNotSupported}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/adapter/events", nil)
+		r.S.ServeHTTP(w, req)
+
+		if !slices.Equal(w.statuses, []int{http.StatusInternalServerError}) {
+			t.Fatalf("WriteHeader statuses = %v, want [500]", w.statuses)
+		}
+		if w.body.Len() == 0 {
+			t.Fatal("expected structured 500 body, got empty body")
 		}
 	})
 }
