@@ -337,3 +337,59 @@ func TestValidateBytes_ConcurrentDifferentSchemas(t *testing.T) {
 		t.Errorf("concurrency validation failure: %v", err)
 	}
 }
+
+// Reviewed on #24949: kin-openapi's default date, date-time and byte checks
+// are regexps; these formats are now parsed, so impossible dates and
+// malformed base64 are rejected while valid values still pass.
+func TestValidateBytes_ParsedFormats(t *testing.T) {
+	cases := []struct {
+		format  string
+		valid   []string
+		invalid []string
+	}{
+		{"date", []string{"2024-02-29", "2023-12-31"}, []string{"2024-02-30", "2023-02-29", "2024-13-01"}},
+		{"date-time", []string{"2024-02-29T03:04:05Z", "2024-01-02T03:04:05.5+05:30"}, []string{"2024-02-30T03:04:05Z", "2024-01-02T25:00:00Z"}},
+		{"byte", []string{"aGVsbG8=", "", "aGk=", "_-8="}, []string{"a===", "aGVsbG8", "%%not-base64%%"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.format, func(t *testing.T) {
+			schema := fmt.Sprintf(`{"type": "object", "properties": {"f": {"type": "string", "format": %q}}}`, tc.format)
+			for _, v := range tc.valid {
+				if err := validate(t, schema, fmt.Sprintf(`{"f": %q}`, v)); err != nil {
+					t.Errorf("%q should be a valid %s: %v", v, tc.format, err)
+				}
+			}
+			for _, v := range tc.invalid {
+				t.Run(v, func(t *testing.T) {
+					assertInvalid(t, validate(t, schema, fmt.Sprintf(`{"f": %q}`, v)))
+				})
+			}
+		})
+	}
+}
+
+// Reviewed on #24949: each JSON Pointer token is escaped (RFC 6901), so a
+// property named "a/b~c" is reported as /a~1b~0c rather than as a nested path.
+func TestValidateBytes_EscapesJSONPointerTokens(t *testing.T) {
+	schema := `{"type": "object", "additionalProperties": false, "properties": {
+		"a/b~c": {"type": "integer"},
+		"spec": {"type": "object", "additionalProperties": false, "properties": {"replicas": {"type": "integer"}}}
+	}}`
+	ve := requireInvalid(t, validate(t, schema, `{"a/b~c": "x"}`))
+	if len(ve.Problems) != 1 || !strings.HasPrefix(ve.Problems[0], "/a~1b~0c: ") {
+		t.Fatalf("expected the pointer /a~1b~0c, got %q", ve.Problems)
+	}
+
+	// An undeclared slash-bearing name is reported at its parent, with the
+	// name itself in the reason, so it can't be mistaken for a nested path.
+	ve = requireInvalid(t, validate(t, schema, `{"spec": {"replicas": 2, "replicas/extra": 1}}`))
+	if len(ve.Problems) != 1 || !strings.HasPrefix(ve.Problems[0], "/spec: ") || !strings.Contains(ve.Problems[0], `"replicas/extra"`) {
+		t.Fatalf("expected /spec with the property name in the reason, got %q", ve.Problems)
+	}
+
+	// Ordinary paths are unchanged.
+	ve = requireInvalid(t, validate(t, schema, `{"spec": {"replicas": "two"}}`))
+	if len(ve.Problems) != 1 || !strings.HasPrefix(ve.Problems[0], "/spec/replicas: ") {
+		t.Fatalf("expected /spec/replicas, got %q", ve.Problems)
+	}
+}

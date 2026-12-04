@@ -147,10 +147,19 @@ var validationOptions = []openapi3.SchemaValidationOption{
 	openapi3.WithStringFormatValidators(formatValidators),
 }
 
+// pointerEscaper escapes a JSON Pointer reference token (RFC 6901): "~"
+// becomes "~0" and "/" becomes "~1", so a property named "spec/extra" isn't
+// read as "spec" then "extra".
+var pointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+
 func conciseError(err *openapi3.SchemaError) string {
 	var sb strings.Builder
 	if p := err.JSONPointer(); len(p) > 0 {
-		sb.WriteString("/" + strings.Join(p, "/") + ": ")
+		escaped := make([]string, len(p))
+		for i, segment := range p {
+			escaped[i] = pointerEscaper.Replace(segment)
+		}
+		sb.WriteString("/" + strings.Join(escaped, "/") + ": ")
 	}
 	switch {
 	case err.SchemaField == "oneOf" && err.Reason != "":

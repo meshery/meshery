@@ -1,6 +1,7 @@
 package jsonschema
 
 import (
+	"encoding/base64"
 	"errors"
 	"net"
 	"net/url"
@@ -11,8 +12,14 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
-// formatValidators are the string formats checked in addition to the ones
-// kin-openapi checks by default (byte, date and date-time).
+// formatValidators are the string formats checked on top of kin-openapi's
+// defaults.
+//
+// kin-openapi checks byte, date and date-time with regular expressions only,
+// which accept impossible dates such as 2024-02-30 and malformed base64 such
+// as "a===". Those three are replaced here with parsing checks: dates go
+// through time.Parse (as qri-io/jsonschema did) and byte through a base64
+// decoder.
 //
 // They cover every format that qri-io/jsonschema checked and that component
 // schemas in models/ use, so moving to kin-openapi doesn't silently drop a
@@ -24,11 +31,14 @@ import (
 // either, Cilium uses it on a field that holds a POSIX regex, and
 // qri-io/jsonschema's check rejected any value containing a hyphen.
 var formatValidators = map[string]openapi3.StringFormatValidator{
-	"ipv4":     openapi3.NewCallbackValidator(validIPv4),
-	"ipv6":     openapi3.NewCallbackValidator(validIPv6),
-	"hostname": openapi3.NewCallbackValidator(validHostname),
-	"time":     openapi3.NewCallbackValidator(validTime),
-	"uri":      openapi3.NewCallbackValidator(validURI),
+	"byte":      openapi3.NewCallbackValidator(validByte),
+	"date":      openapi3.NewCallbackValidator(validDate),
+	"date-time": openapi3.NewCallbackValidator(validDateTime),
+	"ipv4":      openapi3.NewCallbackValidator(validIPv4),
+	"ipv6":      openapi3.NewCallbackValidator(validIPv6),
+	"hostname":  openapi3.NewCallbackValidator(validHostname),
+	"time":      openapi3.NewCallbackValidator(validTime),
+	"uri":       openapi3.NewCallbackValidator(validURI),
 }
 
 func validIPv4(s string) error {
@@ -75,6 +85,38 @@ func validURI(s string) error {
 	}
 	if !schemePrefix.MatchString(s) {
 		return errors.New("not a valid URI: missing scheme")
+	}
+	return nil
+}
+
+// validByte accepts standard or URL-safe base64, padded as RFC 4648 requires
+// (the two alphabets kin-openapi's pattern allows), and rejects malformed
+// padding or length.
+func validByte(s string) error {
+	if _, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return nil
+	}
+	if _, err := base64.URLEncoding.DecodeString(s); err == nil {
+		return nil
+	}
+	return errors.New("not valid base64")
+}
+
+// validDate accepts an RFC 3339 full-date such as 2024-02-29 and rejects
+// dates that don't exist, such as 2024-02-30.
+func validDate(s string) error {
+	if _, err := time.Parse(time.DateOnly, s); err != nil {
+		return errors.New("not a valid RFC 3339 date")
+	}
+	return nil
+}
+
+// validDateTime accepts an RFC 3339 date-time, such as
+// 2024-01-02T03:04:05Z or 2024-01-02T03:04:05.5+05:30, and rejects
+// impossible dates and times.
+func validDateTime(s string) error {
+	if _, err := time.Parse(time.RFC3339, s); err != nil {
+		return errors.New("not a valid RFC 3339 date-time")
 	}
 	return nil
 }
