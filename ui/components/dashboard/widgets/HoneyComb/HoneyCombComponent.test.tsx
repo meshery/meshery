@@ -92,11 +92,13 @@ vi.mock('@sistent/sistent', () => ({
   IconButton: ({
     children,
     onClick,
+    'aria-label': ariaLabel,
   }: {
     children?: React.ReactNode;
     onClick?: React.MouseEventHandler;
+    'aria-label'?: string;
   }) => (
-    <button data-testid="icon-button" type="button" onClick={onClick}>
+    <button data-testid="icon-button" type="button" onClick={onClick} aria-label={ariaLabel}>
       {children}
     </button>
   ),
@@ -174,6 +176,14 @@ describe('HoneycombComponent', () => {
     expect(screen.getByTestId('arrow-down')).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId('icon-button'));
+    expect(screen.getByTestId('arrow-up')).toBeInTheDocument();
+  });
+
+  it('gives the icon-only sort button an accessible name', async () => {
+    render(<HoneycombComponent kinds={[{ kind: 'Pod', count: 5 }]} />);
+
+    const sortButton = screen.getByRole('button', { name: 'Sort by Count' });
+    await userEvent.click(sortButton);
     expect(screen.getByTestId('arrow-up')).toBeInTheDocument();
   });
 
