@@ -5,7 +5,6 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -177,14 +176,9 @@ func (arh *AutoRegistrationHelper) processRegistration() {
 }
 
 func (arh *AutoRegistrationHelper) handleRegistrationSafely(sysID *core.Uuid, data models.MeshSyncRegistrationData) {
-	defer func() {
-		if r := recover(); r != nil {
-			if arh.log != nil {
-				arh.log.Error(fmt.Errorf("panic in auto-registration: %v\n%s", r, debug.Stack()))
-			}
-		}
-	}()
-	arh.handleRegistration(sysID, data)
+	helpers.Guard("auto-registration", arh.log, func() {
+		arh.handleRegistration(sysID, data)
+	})
 }
 
 func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data models.MeshSyncRegistrationData) {

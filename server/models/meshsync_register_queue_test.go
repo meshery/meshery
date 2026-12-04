@@ -246,6 +246,27 @@ func TestMeshSyncRegistrationQueueCloseIdempotent(t *testing.T) {
 	if q.Dropped() != 0 {
 		t.Fatalf("expected Dropped to remain 0 after Close, got %d", q.Dropped())
 	}
+
+	select {
+	case item, ok := <-q.RegChan:
+		if !ok {
+			t.Fatal("expected pre-close item to remain deliverable before channel close")
+		}
+		if item.Obj.Kind != "Pod" {
+			t.Fatalf("expected pre-close item Kind %q, got %q", "Pod", item.Obj.Kind)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for pre-close item from RegChan")
+	}
+
+	select {
+	case _, ok := <-q.RegChan:
+		if ok {
+			t.Fatal("expected RegChan to be closed after draining pre-close items")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for RegChan to report closed")
+	}
 }
 
 // TestMeshSyncRegistrationQueueConcurrentSendAndClose verifies concurrent Send
@@ -270,5 +291,17 @@ func TestMeshSyncRegistrationQueueConcurrentSendAndClose(t *testing.T) {
 	wg.Wait()
 	if !q.IsClosed() {
 		t.Fatal("expected queue to be closed")
+	}
+
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case _, ok := <-q.RegChan:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for RegChan to close after concurrent Send and Close")
+		}
 	}
 }

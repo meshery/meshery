@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	serverhelpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
@@ -269,6 +270,10 @@ func TestHandleRegistrationSafelyRecoversPanicWithNilLogger(t *testing.T) {
 			},
 		},
 	}
+	before := serverhelpers.RecoveredPanicCounts()["auto-registration"]
 	// Must recover without panicking even when arh.log is nil.
 	arh.handleRegistrationSafely(nil, item)
+	if got := serverhelpers.RecoveredPanicCounts()["auto-registration"]; got != before+1 {
+		t.Fatalf("expected auto-registration recovered panic count to increment from %d to %d, got %d", before, before+1, got)
+	}
 }
