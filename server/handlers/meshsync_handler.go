@@ -17,6 +17,7 @@ import (
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshkit/models/patterns"
 	"github.com/meshery/meshsync/pkg/model"
+
 	// NOTE: meshsync_handler retains v1beta1/pattern + v1beta1/component
 	// because it calls EvaluateDesign, which consumes
 	// pattern.EvaluationRequest / pattern.EvaluationResponse. Those eval
@@ -603,12 +604,16 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 		}
 	}
 
-	err2 := persister.
+	namespacesQuery := persister.
 		Model(&model.KubernetesResource{}).
 		Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resources.id = kubernetes_resource_object_meta.id").
-		Select("distinct namespace").
-		Where("kubernetes_resources.cluster_id IN (?)", clusterIds).
-		Scan(&namespaces).Error
+		Select("distinct kubernetes_resource_object_meta.namespace").
+		Where("kubernetes_resource_object_meta.namespace <> ''")
+
+	namespacesQuery = filterByClusters(namespacesQuery, clusterIds)
+	namespacesQuery = filterByPatternIds(namespacesQuery, patternIds)
+
+	err2 := namespacesQuery.Scan(&namespaces).Error
 
 	if err2 != nil {
 		if h != nil && h.log != nil {
