@@ -232,10 +232,17 @@ func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	if h != nil && h.ConnectionToStateMachineInstanceTracker != nil {
-		if registrationID, err := uuid.FromString(rawID); err == nil {
-			h.ConnectionToStateMachineInstanceTracker.Remove(registrationID)
+	registrationID, err := uuid.FromString(rawID)
+	if err != nil {
+		invalidIDErr := models.ErrInvalidUUID(err)
+		if h != nil && h.log != nil {
+			h.log.Error(invalidIDErr)
 		}
+		writeMeshkitError(w, invalidIDErr, http.StatusBadRequest)
+		return
+	}
+	if h != nil && h.ConnectionToStateMachineInstanceTracker != nil {
+		h.ConnectionToStateMachineInstanceTracker.Remove(registrationID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

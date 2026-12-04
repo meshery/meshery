@@ -363,3 +363,30 @@ func TestCancelConnectionRegister_RemovesTrackedInstance(t *testing.T) {
 		t.Fatalf("expected state machine instance %s to be removed from tracker", id)
 	}
 }
+
+func TestCancelConnectionRegister_UnknownValidUUIDIsIdempotent(t *testing.T) {
+	existingID := core.Uuid(uuid.Must(uuid.NewV4()))
+	unknownID := core.Uuid(uuid.Must(uuid.NewV4()))
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{
+			existingID: {},
+		},
+	}
+	h := &Handler{
+		log:                                     newTestLogger(t),
+		ConnectionToStateMachineInstanceTracker: tracker,
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/integrations/connections/register/"+unknownID.String(), nil)
+	req = mux.SetURLVars(req, map[string]string{"registrationId": unknownID.String()})
+	rec := httptest.NewRecorder()
+
+	h.CancelConnectionRegister(rec, req, nil, nil, nil)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+	if _, ok := tracker.Get(existingID); !ok {
+		t.Fatalf("expected existing state machine instance %s to remain in tracker", existingID)
+	}
+}
