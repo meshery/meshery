@@ -4664,11 +4664,7 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 	bf := bytes.NewBuffer(_conn)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	timeout := l.saveConnectionTimeout
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
-	reqCtx, cancelReq := context.WithTimeout(context.Background(), timeout)
+	reqCtx, cancelReq := l.connectionRequestContext()
 	defer cancelReq()
 	cReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, remoteProviderURL.String(), bf)
 	if err != nil {
@@ -4778,6 +4774,14 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 	return &cp, nil
 }
 
+func (l *RemoteProvider) connectionRequestContext() (context.Context, context.CancelFunc) {
+	timeout := l.saveConnectionTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return context.WithTimeout(context.Background(), timeout)
+}
+
 func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
 	if !l.Capabilities.IsSupported(PersistConnection) {
 		l.Log.Error(ErrInvalidCapability("PersistConnection", l.ProviderName))
@@ -4788,7 +4792,9 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connectionID))
 	l.Log.Debugf("fetching connection %s from remote provider at %s", connectionID, remoteProviderURL.String())
 
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, remoteProviderURL.String(), nil)
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {

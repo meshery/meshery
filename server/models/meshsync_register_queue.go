@@ -114,29 +114,34 @@ func (mrq *MeshSyncRegistrationQueue) Send(data MeshSyncRegistrationData) bool {
 		return false
 	}
 	mrq.mu.RLock()
-	defer mrq.mu.RUnlock()
 	if mrq.closed {
+		mrq.mu.RUnlock()
 		return false
 	}
+	var sent bool
 	select {
 	case mrq.RegChan <- data:
-		return true
+		sent = true
 	default:
-		atomic.AddInt64(&mrq.dropped, 1)
-		var resName, resNamespace string
-		if data.Obj.KubernetesResourceMeta != nil {
-			resName = data.Obj.KubernetesResourceMeta.Name
-			resNamespace = data.Obj.KubernetesResourceMeta.Namespace
-		}
-		resKind := data.Obj.Kind
-		if resKind == "" {
-			resKind = "resource"
-		}
-		if data.MeshsyncDataHandler.log != nil {
-			data.MeshsyncDataHandler.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
-		} else if mrq.log != nil {
-			mrq.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
-		}
-		return false
 	}
+	mrq.mu.RUnlock()
+	if sent {
+		return true
+	}
+	atomic.AddInt64(&mrq.dropped, 1)
+	var resName, resNamespace string
+	if data.Obj.KubernetesResourceMeta != nil {
+		resName = data.Obj.KubernetesResourceMeta.Name
+		resNamespace = data.Obj.KubernetesResourceMeta.Namespace
+	}
+	resKind := data.Obj.Kind
+	if resKind == "" {
+		resKind = "resource"
+	}
+	if data.MeshsyncDataHandler.log != nil {
+		data.MeshsyncDataHandler.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
+	} else if mrq.log != nil {
+		mrq.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
+	}
+	return false
 }

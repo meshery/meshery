@@ -135,6 +135,11 @@ func (arh *AutoRegistrationHelper) Stop(ctx context.Context) error {
 	case <-doneCh:
 		return nil
 	case <-ctx.Done():
+		select {
+		case <-doneCh:
+			return nil
+		default:
+		}
 		arh.lifecycleMu.Lock()
 		if arh.stopCancel != nil {
 			arh.stopCancel()
@@ -308,9 +313,6 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				continue
 			}
 
-			if arh.isStopping() {
-				return
-			}
 			// Delete the meshsync resource which has been upgraded to Connection.
 			if arh.dbHandler != nil {
 				_ = arh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Delete(&meshsyncmodel.KubernetesResource{ID: data.Obj.ID})
@@ -323,6 +325,9 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 				persister = data.MeshsyncDataHandler.Provider
 			}
 			_ = models.PersistAndPublishSystemEvent(persister, arh.eventBroadcast, data.MeshsyncDataHandler.UserID, event)
+			if arh.isStopping() {
+				return
+			}
 		}
 	}
 }
@@ -367,7 +372,7 @@ func (arh *AutoRegistrationHelper) getConnectionDefinitions(connType string) []c
 		if arh.connDefCache == nil {
 			arh.connDefCache = make(map[string][]component.ComponentDefinition)
 		}
-		arh.connDefCache[connType] = defs
+		arh.connDefCache[connType] = slices.Clone(defs)
 		arh.connDefMu.Unlock()
 	}
 	return defs
