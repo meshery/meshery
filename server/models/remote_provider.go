@@ -99,8 +99,9 @@ type RemoteProvider struct {
 	// deregistration call (DeleteMesheryConnection) and the subsequent token
 	// revocation. The anonymous global token is rejected by the remote
 	// provider for these privileged operations.
-	mostRecentToken    string
-	mostRecentTokenMut sync.RWMutex
+	mostRecentToken       string
+	mostRecentTokenMut    sync.RWMutex
+	saveConnectionTimeout time.Duration
 
 	// propertiesMu guards full-struct writes to the embedded
 	// ProviderProperties (Initialize / SetProviderProperties /
@@ -971,7 +972,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 		}
 		l.Log.Info("Token verification and introspection failed, attempting refresh")
 		// Both failed — attempt token refresh as last resort
-		newts, refreshErr := l.refreshToken(ts)
+		newts, refreshErr := l.refreshToken(context.Background(), ts)
 		if refreshErr != nil {
 			l.Log.Error(ErrTokenRefresh(refreshErr))
 			return ErrTokenRefresh(refreshErr)
@@ -994,7 +995,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 		if introspectErr := l.introspectToken(ts); introspectErr != nil {
 			l.Log.Info("Token introspection failed, attempting refresh")
 			// Introspection failed — attempt token refresh before giving up
-			newts, refreshErr := l.refreshToken(ts)
+			newts, refreshErr := l.refreshToken(context.Background(), ts)
 			if refreshErr != nil {
 				l.Log.Error(ErrTokenRefresh(refreshErr))
 				return ErrTokenRefresh(refreshErr)
@@ -4663,7 +4664,16 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 	bf := bytes.NewBuffer(_conn)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	timeout := l.saveConnectionTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), timeout)
+	defer cancelReq()
+	cReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, err
+	}
 
 	l.Log.Info(fmt.Sprintf("attempting to save %s connection %s to remote provider with status %s", conn.Name, conn.Kind, conn.Status))
 	resp, err := l.DoRequest(cReq, token)

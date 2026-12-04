@@ -555,10 +555,13 @@ func main() {
 	models.GetMeshSyncRegistrationQueue().Close()
 	if arh := mhelpers.GetAutoRegistrationSingleton(); arh != nil {
 		drainCtx, cancelDrain := context.WithTimeout(context.Background(), httpShutdownTimeout)
-		if err := arh.Stop(drainCtx); err != nil {
-			log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", err))
-		}
+		drainErr := arh.Stop(drainCtx)
 		cancelDrain()
+		if drainErr != nil {
+			log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", drainErr))
+			log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+			return
+		}
 	}
 	regManager.Cleanup()
 	log.Info("Doing seeded content cleanup...")
