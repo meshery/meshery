@@ -16,5 +16,7 @@ try {
   if (message) console.warn(message.trimEnd());
 } catch (error) {
   // Hook installation is optional when dependencies or Git configuration are unavailable.
-  console.warn(`Husky hook setup skipped: ${error.message}`);
+  console.warn(
+    `Husky hook setup skipped: ${error instanceof Error ? error.message : String(error)}`,
+  );
 }
