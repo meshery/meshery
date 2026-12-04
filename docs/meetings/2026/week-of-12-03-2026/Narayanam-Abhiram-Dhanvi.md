@@ -1,4 +1,4 @@
-Hi everyone! Myself Abhiram Dhanvi, currently pursuing my B.Tech in my 2nd year at Guru Nanak University, Hyderabad.
+Hi everyone! I'm Abhiram Dhanvi, a second-year B.Tech student at Guru Nanak University, Hyderabad.
 
 I'm passionate about technology and constantly exploring new things in software development.
 
