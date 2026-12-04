@@ -146,6 +146,7 @@ func TestRemoteProviderSaveConnectionTimesOutOnStalledRefresh(t *testing.T) {
 		done <- callErr
 	}()
 
+	alreadyCompleted := false
 	select {
 	case <-refreshStarted:
 	case callErr := <-done:
@@ -154,20 +155,22 @@ func TestRemoteProviderSaveConnectionTimesOutOnStalledRefresh(t *testing.T) {
 			if callErr == nil {
 				t.Fatal("expected SaveConnection to time out when /refresh stalls")
 			}
-			return
+			alreadyCompleted = true
 		default:
 			t.Fatalf("SaveConnection returned before /refresh entry: %v", callErr)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for SaveConnection to reach /refresh")
 	}
-	select {
-	case callErr := <-done:
-		if callErr == nil {
-			t.Fatal("expected SaveConnection to time out when /refresh stalls")
+	if !alreadyCompleted {
+		select {
+		case callErr := <-done:
+			if callErr == nil {
+				t.Fatal("expected SaveConnection to time out when /refresh stalls")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("SaveConnection did not time out within expected bound when /refresh stalled")
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("SaveConnection did not time out within expected bound when /refresh stalled")
 	}
 
 	if got := refreshCalls.Load(); got != 1 {
