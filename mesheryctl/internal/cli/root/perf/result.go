@@ -105,14 +105,9 @@ mesheryctl perf result saturday-profile --view
 			return ErrNoProfileName()
 		}
 
+		// Merge args to get profile-name; fetchPerformanceProfiles encodes it
 		rawProfileName := strings.Join(args, " ")
-
-		// handles spaces in args if quoted args passed
-		for i, arg := range args {
-			args[i] = strings.ReplaceAll(arg, " ", "%20")
-		}
-		// Merge args to get profile-name
-		searchString = strings.Join(args, "%20")
+		searchString = rawProfileName
 
 		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString)
 		if err != nil {
