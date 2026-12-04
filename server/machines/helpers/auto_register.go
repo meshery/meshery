@@ -55,13 +55,24 @@ type AutoRegistrationHelper struct {
 	stopCancel  context.CancelFunc
 }
 
-func (arh *AutoRegistrationHelper) ensureStopContext() context.Context {
-	arh.lifecycleMu.Lock()
-	defer arh.lifecycleMu.Unlock()
+func (arh *AutoRegistrationHelper) initLifecycleLocked() (chan struct{}, context.Context, context.CancelFunc) {
+	if arh.doneCh == nil {
+		arh.doneCh = make(chan struct{})
+	}
 	if arh.stopCtx == nil {
 		arh.stopCtx, arh.stopCancel = context.WithCancel(context.Background())
 	}
-	return arh.stopCtx
+	return arh.doneCh, arh.stopCtx, arh.stopCancel
+}
+
+func (arh *AutoRegistrationHelper) stopContext() context.Context {
+	arh.lifecycleMu.Lock()
+	stopCtx := arh.stopCtx
+	arh.lifecycleMu.Unlock()
+	if stopCtx == nil {
+		return context.Background()
+	}
+	return stopCtx
 }
 
 func (arh *AutoRegistrationHelper) isStopping() bool {
@@ -96,9 +107,7 @@ func (arh *AutoRegistrationHelper) Start() {
 	}
 	arh.startOnce.Do(func() {
 		arh.lifecycleMu.Lock()
-		if arh.doneCh == nil {
-			arh.doneCh = make(chan struct{})
-		}
+		arh.initLifecycleLocked()
 		arh.lifecycleMu.Unlock()
 		go arh.processRegistration()
 	})
@@ -113,7 +122,6 @@ func (arh *AutoRegistrationHelper) Stop(ctx context.Context) error {
 	}
 	arh.lifecycleMu.Lock()
 	doneCh := arh.doneCh
-	stopCancel := arh.stopCancel
 	arh.lifecycleMu.Unlock()
 	if doneCh == nil {
 		return nil
@@ -127,9 +135,11 @@ func (arh *AutoRegistrationHelper) Stop(ctx context.Context) error {
 	case <-doneCh:
 		return nil
 	case <-ctx.Done():
-		if stopCancel != nil {
-			stopCancel()
+		arh.lifecycleMu.Lock()
+		if arh.stopCancel != nil {
+			arh.stopCancel()
 		}
+		arh.lifecycleMu.Unlock()
 		return ctx.Err()
 	}
 }
@@ -147,12 +157,16 @@ func (arh *AutoRegistrationHelper) processRegistration() {
 	}
 
 	arh.lifecycleMu.Lock()
-	if arh.doneCh == nil {
-		arh.doneCh = make(chan struct{})
-	}
-	doneCh := arh.doneCh
+	doneCh, stopCtx, stopCancel := arh.initLifecycleLocked()
 	arh.lifecycleMu.Unlock()
-	defer close(doneCh)
+	defer func() {
+		stopCancel()
+		close(doneCh)
+	}()
+
+	if stopCtx.Err() != nil {
+		return
+	}
 
 	var sysID *core.Uuid
 	if id, ok := viper.Get("INSTANCE_ID").(*core.Uuid); ok && id != nil {
@@ -184,17 +198,24 @@ func (arh *AutoRegistrationHelper) processRegistration() {
 		workers = defaultAutoRegWorkers
 	}
 
-	stopCtx := arh.ensureStopContext()
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for data := range regChan {
+			for {
 				if stopCtx.Err() != nil {
 					return
 				}
-				arh.handleRegistrationSafely(sysID, data)
+				select {
+				case <-stopCtx.Done():
+					return
+				case data, ok := <-regChan:
+					if !ok || stopCtx.Err() != nil {
+						return
+					}
+					arh.handleRegistrationSafely(sysID, data)
+				}
 			}
 		}()
 	}
@@ -231,7 +252,7 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 
 	connectionDefs := arh.getConnectionDefinitions(connType)
 	connectionName := helpers.FormatToTitleCase(connType)
-	baseCtx := arh.ensureStopContext()
+	baseCtx := arh.stopContext()
 	for _, connectionDef := range connectionDefs {
 		if arh.isStopping() {
 			return
@@ -246,6 +267,9 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 		ctx = context.WithValue(ctx, models.TokenCtxKey, data.MeshsyncDataHandler.Token)
 
 		for _, url := range urls {
+			if arh.isStopping() {
+				return
+			}
 			connMetadata := map[string]interface{}{
 				"name": data.Obj.KubernetesResourceMeta.Name,
 				"url":  url,
@@ -266,8 +290,14 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			if err != nil && !IsConnectionUpdateErr(err) {
 				continue
 			}
+			if arh.isStopping() {
+				return
+			}
 			event, err := machineInst.SendEvent(ctx, machines.Connect, connectionPayload)
 			if err != nil {
+				if arh.isStopping() {
+					return
+				}
 				if event != nil {
 					event.Description = fmt.Sprintf("Failed to auto register \"%s\" connection at %s", connectionName, url)
 					// Do not publish the event if auto registration fails.
