@@ -77,36 +77,6 @@ func jwtCookie(rec *httptest.ResponseRecorder) *http.Cookie {
 // anywhere. A reply that genuinely carries no id must therefore fail the sign-in
 // rather than proceed, and it must fail BEFORE the JWT cookie is set so a
 // refused session leaves no half-authenticated browser behind.
-func TestInterceptAnonymousSession_FallsBackToRemoteProviderURL(t *testing.T) {
-	requestPaths := make(chan string, 1)
-	provider, closeServer := newAnonymousFlowProvider(t, func(w http.ResponseWriter, r *http.Request) {
-		requestPaths <- r.URL.Path
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(anonymousFlowReply))
-	})
-	defer closeServer()
-
-	props := provider.GetProviderProperties()
-	props.ProviderURL = ""
-	provider.SetProviderProperties(props)
-
-	rec := httptest.NewRecorder()
-	provider.InterceptLoginAndInitiateAnonymousUserSession(newAnonymousFlowRequest(), rec)
-
-	if rec.Code != http.StatusFound {
-		t.Fatalf("status = %d, want %d; location = %q", rec.Code, http.StatusFound, rec.Header().Get("Location"))
-	}
-
-	select {
-	case got := <-requestPaths:
-		if got != "/anonymous" {
-			t.Fatalf("anonymous endpoint path = %q, want %q", got, "/anonymous")
-		}
-	default:
-		t.Fatal("anonymous request did not reach the configured RemoteProviderURL")
-	}
-}
-
 func TestInterceptAnonymousSession_RefusesReplyWithoutUserID(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

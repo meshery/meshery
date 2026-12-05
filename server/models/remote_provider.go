@@ -830,11 +830,7 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
-	providerURLValue := providerProperties.ProviderURL
-	if providerURLValue == "" {
-		providerURLValue = l.RemoteProviderURL
-	}
-	providerURL, _ := url.Parse(providerURLValue)
+	providerURL, _ := url.Parse(providerProperties.ProviderURL)
 	errorUI := "/error"
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
