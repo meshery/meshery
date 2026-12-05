@@ -630,16 +630,6 @@ func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderPropert
 	l.waitForSyncPreferencesStop(done)
 }
 
-// reconcilePreferenceSync applies the current provider capability state to
-// the preference synchronization worker.
-func (l *RemoteProvider) reconcilePreferenceSync() {
-	if l.supportsFeature(SyncPrefs) {
-		l.SyncPreferences()
-		return
-	}
-	l.StopSyncPreferences()
-}
-
 // GetProviderCapabilities returns all of the provider properties
 func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *http.Request, userID string) {
 	tokenString := req.Context().Value(TokenCtxKey).(string)
