@@ -210,8 +210,10 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			sheetGID = GetSheetIDFromTitle(resp, "Models")
-			componentSpredsheetGID = GetSheetIDFromTitle(resp, "Components")
+			sheetGID, componentSpredsheetGID, err = requiredGenerationTabIDs(resp)
+			if err != nil {
+				return err
+			}
 			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
 			fmt.Println()
 		} else {
@@ -253,6 +255,18 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 
 		return err
 	},
+}
+
+func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (int64, int64, error) {
+	models := GetSheetIDFromTitle(sheet, "Models")
+	if models < 0 {
+		return 0, 0, utils.ErrInvalidArgument(errors.New(`spreadsheet is missing the required "Models" tab`))
+	}
+	components := GetSheetIDFromTitle(sheet, "Components")
+	if components < 0 {
+		return 0, 0, utils.ErrInvalidArgument(errors.New(`spreadsheet is missing the required "Components" tab`))
+	}
+	return models, components, nil
 }
 
 // handleSpreadsheetResponseError processes Google Spreadsheet request failures,
