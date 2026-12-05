@@ -331,8 +331,8 @@ func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.Kubern
 		if err := tx.Where("id = ?", obj.ID).Delete(&meshsyncmodel.KubernetesKeyValue{}).Error; err != nil {
 			return err
 		}
-		// ConfigMap watch updates are snapshots. Struct updates skip empty
-		// strings, so explicitly persist the contents when a field is cleared.
+		// A ConfigMap snapshot can clear either content field independently.
+		// GORM skips empty strings in the struct update below.
 		if obj.APIVersion == "v1" && obj.Kind == "ConfigMap" {
 			cleared := map[string]any{}
 			if obj.Data == "" {
