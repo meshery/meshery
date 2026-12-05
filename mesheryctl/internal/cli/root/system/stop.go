@@ -47,6 +47,8 @@ var stopCmd = &cobra.Command{
 	Use:   "stop",
 	Short: "Stop Meshery",
 	Long: `Stop all Meshery containers / remove all Meshery resources.
+On Kubernetes, namespace deletion is waited on through the resolved cluster
+client, so the wait stays with the cluster from which Meshery was stopped.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/stop`,
 	Example: `
 // Stop Meshery

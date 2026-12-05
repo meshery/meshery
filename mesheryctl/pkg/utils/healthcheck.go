@@ -389,7 +389,7 @@ func namespaceDeleted(ctx context.Context, kube kubernetes.Interface, namespace 
 	return true, nil
 }
 
-// Poll up to timeout seconds every 5 seconds until the namespace no more exists.
+// pollForNamespaceDeleted polls every second until the namespace no longer exists.
 func pollForNamespaceDeleted(c *meshkitkube.Client, namespace string, timeout time.Duration) error {
 	return wait.PollUntilContextTimeout(context.Background(), time.Second, timeout, false, func(ctx context.Context) (done bool, err error) {
 		return namespaceDeleted(ctx, c.KubeClient, namespace)
