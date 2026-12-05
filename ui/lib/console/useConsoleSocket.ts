@@ -49,6 +49,9 @@ export const useConsoleSocket = ({
 
   useEffect(() => {
     if (!enabled || !url) {
+      setStatus('closed');
+      setCapabilities(null);
+      setClosed(null);
       return undefined;
     }
 
