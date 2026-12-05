@@ -139,10 +139,35 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 	return dataPlaneList, nil
 }
 
+// DataPlaneClusterResult holds per-cluster data planes along with any selector-scoped Pod decode errors.
+type DataPlaneClusterResult struct {
+	Data           []*DataPlane
+	SelectorErrors map[MeshType]error
+}
+
 // BatchGetDataPlaneState fetches data-plane proxy containers for multiple clusters
 // and mesh selectors in a single batched SQL query with cluster_id and namespace pushdown,
 // grouping results by clusterID.
 func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*DataPlane, error) {
+	detailed, err := BatchGetDataPlaneStateDetailed(ctx, selectors, provider, clusterIDs)
+	if err != nil {
+		return nil, err
+	}
+	resultMap := make(map[string][]*DataPlane, len(detailed))
+	for cid, clusterRes := range detailed {
+		for _, sel := range selectors {
+			if selErr, ok := clusterRes.SelectorErrors[sel]; ok {
+				return nil, selErr
+			}
+		}
+		resultMap[cid] = clusterRes.Data
+	}
+	return resultMap, nil
+}
+
+// BatchGetDataPlaneStateDetailed fetches data-plane proxy containers for multiple clusters and mesh
+// selectors in a single batched SQL query, scoping Pod decode errors to the affected cluster and selectors.
+func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string]*DataPlaneClusterResult, error) {
 	if len(clusterIDs) > 0 {
 		seen := make(map[string]struct{}, len(clusterIDs))
 		uniq := make([]string, 0, len(clusterIDs))
@@ -169,9 +194,12 @@ func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider 
 		selectors = uniqSel
 	}
 
-	resultMap := make(map[string][]*DataPlane, len(clusterIDs))
+	resultMap := make(map[string]*DataPlaneClusterResult, len(clusterIDs))
 	for _, cid := range clusterIDs {
-		resultMap[cid] = make([]*DataPlane, 0, len(selectors))
+		resultMap[cid] = &DataPlaneClusterResult{
+			Data:           make([]*DataPlane, 0, len(selectors)),
+			SelectorErrors: make(map[MeshType]error),
+		}
 	}
 
 	if provider == nil || provider.GetGenericPersister() == nil || len(clusterIDs) == 0 || len(selectors) == 0 {
@@ -218,18 +246,25 @@ func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider 
 			if !meshsyncmodel.IsObject(obj) {
 				continue
 			}
+			clusterRes, ok := resultMap[obj.ClusterID]
+			if !ok {
+				continue
+			}
+			affectedSelectors := nsToMeshTypes[obj.KubernetesResourceMeta.Namespace]
 			podProxies, err := extractProxyContainers(obj)
 			if err != nil {
-				return nil, err
+				for _, meshType := range affectedSelectors {
+					if _, exists := clusterRes.SelectorErrors[meshType]; !exists {
+						clusterRes.SelectorErrors[meshType] = err
+					}
+				}
+				continue
 			}
 			if len(podProxies) == 0 {
 				continue
 			}
-			clusterBuckets, ok := proxiesByCluster[obj.ClusterID]
-			if !ok {
-				continue
-			}
-			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
+			clusterBuckets := proxiesByCluster[obj.ClusterID]
+			for _, meshType := range affectedSelectors {
 				clusterBuckets[meshType] = append(clusterBuckets[meshType], podProxies...)
 			}
 		}
@@ -241,7 +276,7 @@ func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider 
 			if proxies == nil {
 				proxies = make([]*Container, 0)
 			}
-			resultMap[cid] = append(resultMap[cid], &DataPlane{
+			resultMap[cid].Data = append(resultMap[cid].Data, &DataPlane{
 				Name:    strings.ToLower(selector.String()),
 				Proxies: proxies,
 			})
