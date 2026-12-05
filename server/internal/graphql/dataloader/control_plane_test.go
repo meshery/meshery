@@ -301,7 +301,7 @@ func TestBatchGetControlPlaneState_MissingSpecSkippedSafely(t *testing.T) {
 }
 
 func TestControlPlaneDataLoader_ClusterScopedDecodeError(t *testing.T) {
-	dbHandler, _ := setupTestDB(t)
+	dbHandler, queryCount := setupTestDB(t)
 
 	// Seed cluster-bad with a corrupt PodSpec JSON and cluster-good with a healthy Istio pod.
 	require.NoError(t, dbHandler.Create(&meshsyncmodel.KubernetesResource{
@@ -334,11 +334,14 @@ func TestControlPlaneDataLoader_ClusterScopedDecodeError(t *testing.T) {
 
 	// A batch containing both cluster-cp-bad and cluster-cp-good fails LoadMany for the caller requesting both,
 	// while caching cluster-cp-good's healthy result so a cluster-cp-good-only caller succeeds without failing.
+	atomic.StoreInt64(queryCount, 0)
 	_, err := loader.ControlPlaneLoader.LoadMany([]string{"cluster-cp-bad", "cluster-cp-good"}, []model.MeshType{model.MeshTypeIstio})
 	require.Error(t, err)
+	queriesAfterBatch := atomic.LoadInt64(queryCount)
 
 	goodRes, err := loader.ControlPlaneLoader.Load("cluster-cp-good", []model.MeshType{model.MeshTypeIstio})
 	require.NoError(t, err)
+	assert.Equal(t, queriesAfterBatch, atomic.LoadInt64(queryCount), "healthy cluster result must be served from cache without extra DB queries")
 	var istioCp *model.ControlPlane
 	for _, cp := range goodRes {
 		if cp.Name == "istio" {
