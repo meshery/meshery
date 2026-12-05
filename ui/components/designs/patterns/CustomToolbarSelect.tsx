@@ -20,8 +20,10 @@ const CustomToolbarSelect = ({
       toBeDeleted.map((p) => ' ' + p.name),
     );
     if (response && response.trim().toUpperCase() === 'DELETE') {
-      deletePatterns({ patterns: toBeDeleted }).then(() => {
-        setSelectedRows([]);
+      deletePatterns({ patterns: toBeDeleted }).then((deleted) => {
+        if (deleted) {
+          setSelectedRows([]);
+        }
       });
     }
   };
