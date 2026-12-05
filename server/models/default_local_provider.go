@@ -509,6 +509,20 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 	return l.SaveLocalK8sContext(&k8sContext, additionalMetadata)
 }
 
+var localKubeconfigCreation struct {
+	sync.Mutex
+	last time.Time
+}
+
+func nextLocalKubeconfigCreationTime(now time.Time) time.Time {
+	localKubeconfigCreation.Lock()
+	defer localKubeconfigCreation.Unlock()
+	// A fast delete and re-import can occur within one database clock tick.
+	// Distinct creation times let a stale context identify its original row.
+	localKubeconfigCreation.last = nextConnectionTimestamp(now, localKubeconfigCreation.last)
+	return localKubeconfigCreation.last
+}
+
 func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
 	id, err := K8sContextGenerateID(*k8sContext)
 	if err != nil {
@@ -524,10 +538,12 @@ func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, addit
 		storedContext.ID = id
 	}
 	storedContext.ConnectionID = defaults.ID.String()
-	storedContext.CreatedAt, storedContext.UpdatedAt = nil, nil
 
 	var stored connections.Connection
 	err = connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
+		createdAt := nextLocalKubeconfigCreationTime(tx.NowFunc())
+		defaults.CreatedAt, defaults.UpdatedAt = createdAt, createdAt
+		storedContext.CreatedAt, storedContext.UpdatedAt = &createdAt, &createdAt
 		var err error
 		stored, err = saveConnectionIfMissing(tx, &defaults)
 		if err != nil {

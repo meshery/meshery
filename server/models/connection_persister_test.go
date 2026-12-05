@@ -96,6 +96,8 @@ func TestLocalKubeconfigImportRollsBackConnectionOnContextFailure(t *testing.T) 
 
 func TestKubernetesContextRejectsReplacementConnection(t *testing.T) {
 	db := newMigratedDB(t)
+	now := time.Now()
+	db.DB = db.DB.Session(&gorm.Session{NowFunc: func() time.Time { return now }})
 	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: db}}
 	if err := db.AutoMigrate(&K8sContext{}); err != nil {
 		t.Fatal(err)
@@ -112,6 +114,10 @@ func TestKubernetesContextRejectsReplacementConnection(t *testing.T) {
 	replacement, err := provider.SaveLocalK8sContext(&reimported, nil)
 	if err != nil || replacement.ID != conn.ID {
 		t.Fatalf("repeat import returned %+v, error %v", replacement, err)
+	}
+	if replacement.CreatedAt.Equal(conn.CreatedAt) ||
+		original.CreatedAt == nil || reimported.CreatedAt == nil || reimported.CreatedAt.Equal(*original.CreatedAt) {
+		t.Fatal("re-import reused the identity of the retired connection or context")
 	}
 	if _, err := provider.KubernetesConnectionForContext(conn.ID, original, nil, false); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("stale context bound to the replacement, error %v", err)

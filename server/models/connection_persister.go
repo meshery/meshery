@@ -341,7 +341,11 @@ func sameKubernetesContext(current, observed *K8sContext) bool {
 }
 
 func nextConnectionUpdate(previous time.Time) time.Time {
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	return nextConnectionTimestamp(time.Now(), previous)
+}
+
+func nextConnectionTimestamp(now, previous time.Time) time.Time {
+	now = now.UTC().Truncate(time.Microsecond)
 	if !now.After(previous) {
 		return previous.UTC().Truncate(time.Microsecond).Add(time.Microsecond)
 	}
