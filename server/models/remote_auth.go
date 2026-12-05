@@ -143,6 +143,8 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 	l.TokenStore[tokenString] = newTokenString
 	time.AfterFunc(1*time.Hour, func() {
 		l.Log.Info("deleting old token string")
+		l.TokenStoreMut.Lock()
+		defer l.TokenStoreMut.Unlock()
 		delete(l.TokenStore, tokenString)
 	})
 	return newTokenString, nil
