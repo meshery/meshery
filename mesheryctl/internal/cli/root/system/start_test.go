@@ -16,10 +16,14 @@ package system
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	pkgconstants "github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestStartCmdArgs verifies that system start rejects unexpected positional arguments upfront.
@@ -112,12 +116,95 @@ func TestUpsertServiceEnvVar(t *testing.T) {
 			value:    "None",
 			expected: []string{"PROVIDER=None", "OTHER=1", "PROVIDER=None"},
 		},
+		{
+			name:     "ignores empty key without mutating slice",
+			env:      []string{"OTHER=1"},
+			key:      "",
+			value:    "Meshery",
+			expected: []string{"OTHER=1"},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			origEnv := slices.Clone(tt.env)
 			got := upsertServiceEnvVar(tt.env, tt.key, tt.value)
 			assert.Equal(t, tt.expected, got)
+			assert.Equal(t, origEnv, tt.env)
 		})
 	}
+}
+
+func TestBuildAllowedDockerServicesUpsertsEnvVars(t *testing.T) {
+	origServices := utils.Services
+	origProviderFlag := providerFlag
+	t.Cleanup(func() {
+		utils.Services = origServices
+		providerFlag = origProviderFlag
+	})
+
+	t.Run("updates context provider in place and preserves existing callback URL when empty", func(t *testing.T) {
+		origMesheryEnv := []string{
+			pkgconstants.ProviderENV + "=Meshery",
+			pkgconstants.CallbackURLENV + "=https://existing.example.com",
+		}
+		utils.Services = map[string]utils.Service{
+			"meshery": {
+				Image:       "meshery/meshery:stable-latest",
+				Environment: slices.Clone(origMesheryEnv),
+			},
+			"watchtower": {
+				Image: "containrrr/watchtower:latest",
+			},
+		}
+		providerFlag = ""
+
+		currCtx := &config.Context{
+			Channel:  "stable",
+			Provider: "None",
+		}
+
+		allowed, err := buildAllowedDockerServices(currCtx, "v1.0.0", "")
+		require.NoError(t, err)
+		assert.Equal(
+			t,
+			[]string{
+				pkgconstants.ProviderENV + "=None",
+				pkgconstants.CallbackURLENV + "=https://existing.example.com",
+			},
+			allowed["meshery"].Environment,
+		)
+	})
+
+	t.Run("applies callbackURL and providerFlag overrides without duplicating keys", func(t *testing.T) {
+		utils.Services = map[string]utils.Service{
+			"meshery": {
+				Image: "meshery/meshery:stable-latest",
+				Environment: []string{
+					pkgconstants.ProviderENV + "=None",
+					pkgconstants.CallbackURLENV + "=https://old.example.com",
+				},
+			},
+			"watchtower": {
+				Image: "containrrr/watchtower:latest",
+			},
+		}
+		providerFlag = "Meshery"
+
+		currCtx := &config.Context{
+			Channel:  "stable",
+			Provider: "None",
+		}
+
+		allowed, err := buildAllowedDockerServices(currCtx, "v1.0.0", "https://override.example.com/cb")
+		require.NoError(t, err)
+		assert.Equal(
+			t,
+			[]string{
+				pkgconstants.ProviderENV + "=Meshery",
+				pkgconstants.CallbackURLENV + "=https://override.example.com/cb",
+			},
+			allowed["meshery"].Environment,
+		)
+	})
 }
