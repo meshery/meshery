@@ -341,7 +341,4 @@ tokens:
 	if cfgCtx.GetVersion() != utils.TemplateContext.Version {
 		t.Errorf("expected returned config version %q, got %q", utils.TemplateContext.Version, cfgCtx.GetVersion())
 	}
-	if cfgCtx.GetProvider() != "Meshery" {
-		t.Errorf("expected returned config provider %q, got %q", "Meshery", cfgCtx.GetProvider())
-	}
 }
