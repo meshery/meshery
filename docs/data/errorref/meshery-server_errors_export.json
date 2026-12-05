@@ -4453,6 +4453,15 @@
         "short_description": "Invalid boolean query parameter",
         "probable_cause": "The value is not a recognized boolean literal",
         "suggested_remediation": "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
+      },
+      "1507": {
+        "name": "ErrInvalidEventIDCode",
+        "code": "1507",
+        "severity": "Alert",
+        "long_description": "An event ID must be a UUID other than the nil UUID",
+        "short_description": "Invalid event ID",
+        "probable_cause": "The provided event ID is not a valid UUID\nThe provided event ID is the nil UUID",
+        "suggested_remediation": "Pass the ID of an existing event"
       }
     }
   }
