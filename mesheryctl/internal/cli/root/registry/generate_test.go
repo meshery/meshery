@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -298,25 +299,53 @@ func TestGenerationOptionsCreation(t *testing.T) {
 func TestPreRunEValidation(t *testing.T) {
 	// Test PreRunE validation for various input scenarios
 	tests := []struct {
-		name        string
-		args        []string
-		setup       func()
-		expectError bool
-		errorMsg    string
+		name         string
+		args         []string
+		setup        func(t *testing.T, root string)
+		isWorktree   bool
+		expectError  bool
+		expectedCode string
+		errorMsg     string
 	}{
 		{
-			name:        "No input source specified",
-			args:        []string{},
-			setup:       func() { resetGenerateFlags(generateCmd) },
+			name: "No input source specified from valid repo root",
+			args: []string{},
+			setup: func(t *testing.T, root string) {
+				chdir(t, root)
+				resetGenerateFlags(generateCmd)
+			},
 			expectError: true,
 			errorMsg:    "isn't specified",
+		},
+		{
+			name: "No input source specified from valid worktree repo root",
+			args: []string{},
+			setup: func(t *testing.T, root string) {
+				chdir(t, root)
+				resetGenerateFlags(generateCmd)
+			},
+			isWorktree:  true,
+			expectError: true,
+			errorMsg:    "isn't specified",
+		},
+		{
+			name: "Executed from outside repo root fails prerequisite check",
+			args: []string{},
+			setup: func(t *testing.T, root string) {
+				subDir := filepath.Join(root, "mesheryctl")
+				chdir(t, subDir)
+				resetGenerateFlags(generateCmd)
+			},
+			expectError:  true,
+			expectedCode: ErrPrerequisiteFailedCode,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			root := setupMockMesheryRepo(t, tt.isWorktree)
 			if tt.setup != nil {
-				tt.setup()
+				tt.setup(t, root)
 			}
 
 			generateCmd.SetArgs(tt.args)
@@ -324,6 +353,9 @@ func TestPreRunEValidation(t *testing.T) {
 
 			if tt.expectError {
 				assert.Error(t, err)
+				if tt.expectedCode != "" {
+					assert.Equal(t, tt.expectedCode, meshkiterrors.GetCode(err))
+				}
 				if tt.errorMsg != "" {
 					assert.Contains(t, err.Error(), tt.errorMsg)
 				}

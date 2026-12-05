@@ -23,6 +23,7 @@ var (
 	ErrPurgeRemoveCode           = "mesheryctl-1251"
 	ErrPurgeUnsafePathCode       = "mesheryctl-1252"
 	ErrRegistryInitCode          = "mesheryctl-1277"
+	ErrPrerequisiteFailedCode    = "mesheryctl-1278"
 )
 
 func errString(err error) string {
@@ -95,4 +96,18 @@ func ErrRegistryInit(err error) error {
 		[]string{err.Error()},
 		[]string{"An invalid model name, flag value or source URL was provided", "A model-source.yaml already exists for this model", "The target directory cannot be written"},
 		[]string{"Check the model name and flag values against `mesheryctl registry init --help`", "Pass --force to overwrite an existing model-source.yaml", "Ensure the target directory is writable"})
+}
+
+func ErrPrerequisiteFailed(cause error, remediation string) error {
+	return errors.New(
+		ErrPrerequisiteFailedCode,
+		errors.Alert,
+		[]string{"Prerequisite check failed for registry generate command"},
+		[]string{cause.Error()},
+		[]string{
+			"Command was executed from an invalid working directory",
+			"Current directory is not the root of a meshery/meshery repository fork",
+		},
+		[]string{remediation},
+	)
 }
