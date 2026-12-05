@@ -121,6 +121,44 @@ describe('formatDate', () => {
   });
 });
 
+describe('Fortio error reporting', () => {
+  const checkErrors = (result, metadata: string, title = metadata) => {
+    expect(getMetadata(null, result).errors.display.value).toBe(metadata);
+    expect(makeTitle(null, result)).toContain(`Errors: ${title}`);
+  };
+
+  it.each([201, 204, 299, 418])('counts HTTP %i as successful in older results', (status) => {
+    checkErrors(makeResult({ RetCodes: { [status]: 100 } }), 'No Errors', 'No Error');
+  });
+
+  it('counts mixed HTTP outcomes when only status codes are available', () => {
+    checkErrors(makeResult({ RetCodes: { 200: 20, 204: 60, 500: 20 } }), '20% errors');
+  });
+
+  it.each([
+    [0, 'No Errors', 'No Error'],
+    [20, '20% errors', '20% errors'],
+    [100, '100% errors!', '100% errors!'],
+  ] as const)('uses the measured failure count of %i', (count, metadata, title) => {
+    const result = makeResult({ ErrorsDurationHistogram: { Count: count }, RetCodes: null });
+    checkErrors(result, metadata, title);
+  });
+
+  it('falls back to status codes for an invalid measured count', () => {
+    const result = makeResult({ ErrorsDurationHistogram: { Count: 101 }, RetCodes: { 204: 75 } });
+    checkErrors(result, '25% errors');
+  });
+
+  it('does not report a percentage for zero requests', () => {
+    const result = makeResult({ DurationHistogram: { ...makeResult().DurationHistogram, Count: 0 } });
+    checkErrors(result, 'N/A');
+  });
+
+  it('keeps gRPC health checks compatible with older results', () => {
+    checkErrors(makeResult({ RetCodes: { SERVING: 75, NOT_SERVING: 25 } }), '25% errors');
+  });
+});
+
 describe('getMetadata', () => {
   it('uses Labels when rawdata is not supplied', () => {
     const md = getMetadata(null, makeResult());
