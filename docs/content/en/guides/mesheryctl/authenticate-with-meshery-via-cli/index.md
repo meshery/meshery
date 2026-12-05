@@ -66,6 +66,8 @@ If `mesheryctl` runs on a machine with no browser, such as a remote server or a 
     mesheryctl system token create my-token -f /path/to/auth.json --set
     ```
 
+    When the active context has a provider set, its provider must match the `meshery-provider` value in the token file. If they differ, switch to a context for the token's provider or re-authenticate. Local and its legacy `None` alias are treated as the same provider.
+
 5. Run `mesheryctl system check` and confirm that it reports no authentication error.
 
 ## Create an account from the CLI
