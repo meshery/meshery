@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
@@ -781,16 +782,30 @@ func TestRemoteProviderRefreshTokenWaiterCanCancelIndependently(t *testing.T) {
 	}
 }
 
-func TestRemoteProviderRefreshTokenOwnerCancellationPropagatesToWaiter(t *testing.T) {
-	requestStarted := make(chan struct{})
-	handlerRelease := make(chan struct{})
-	defer close(handlerRelease)
+func TestRemoteProviderRefreshTokenInitiatingCallerCancelDoesNotCancelSharedRefresh(t *testing.T) {
+	var (
+		refreshCalls int32
+		release      = make(chan struct{})
+		requestStart = make(chan struct{})
+		releaseOnce  sync.Once
+		reqCtxErr    atomic.Value
+	)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(requestStarted)
-		<-handlerRelease
+		atomic.AddInt32(&refreshCalls, 1)
+		close(requestStart)
+		<-release
+		if err := r.Context().Err(); err != nil {
+			reqCtxErr.Store(err)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"refreshed-token"}`)
 	}))
-	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
 
 	provider := newTestRemoteProvider(t, server.URL)
 
@@ -799,9 +814,13 @@ func TestRemoteProviderRefreshTokenOwnerCancellationPropagatesToWaiter(t *testin
 		err   error
 	}
 
-	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	ownerBaseCtx, cancelOwner := context.WithCancel(context.Background())
 	defer cancelOwner()
 
+	ownerCtx := &doneObservedContext{
+		Context:  ownerBaseCtx,
+		observed: make(chan struct{}),
+	}
 	ownerResult := make(chan result, 1)
 	go func() {
 		token, err := provider.refreshTokenWithContext(ownerCtx, "original-token")
@@ -809,9 +828,15 @@ func TestRemoteProviderRefreshTokenOwnerCancellationPropagatesToWaiter(t *testin
 	}()
 
 	select {
-	case <-requestStarted:
+	case <-requestStart:
 	case <-time.After(3 * time.Second):
 		t.Fatal("owner refresh request did not start")
+	}
+
+	select {
+	case <-ownerCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner did not start waiting on shared refresh")
 	}
 
 	waiterCtx := &doneObservedContext{
@@ -832,6 +857,223 @@ func TestRemoteProviderRefreshTokenOwnerCancellationPropagatesToWaiter(t *testin
 
 	cancelOwner()
 
+	select {
+	case got := <-ownerResult:
+		if !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("owner refresh error = %v, want %v", got.err, context.Canceled)
+		}
+		if got.token != "" {
+			t.Fatalf("owner refresh returned token %q after cancellation", got.token)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled owner did not return")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+
+	select {
+	case got := <-waiterResult:
+		if got.err != nil {
+			t.Fatalf("waiter refresh returned error: %v", got.err)
+		}
+		if got.token != "refreshed-token" {
+			t.Fatalf("waiter refresh returned token %q, want %q", got.token, "refreshed-token")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiter refresh did not complete after owner cancellation")
+	}
+
+	if got := reqCtxErr.Load(); got != nil {
+		t.Fatalf("expected server refresh request context to remain active, got %v", got)
+	}
+	if got := atomic.LoadInt32(&refreshCalls); got != 1 {
+		t.Fatalf("expected exactly one HTTP refresh request, got %d", got)
+	}
+
+	provider.TokenStoreMut.Lock()
+	_, callStillPresent := provider.refreshCalls["original-token"]
+	cachedToken := provider.TokenStore["original-token"]
+	provider.TokenStoreMut.Unlock()
+	if callStillPresent {
+		t.Error("in-flight refresh entry was not cleaned up")
+	}
+	if cachedToken != "refreshed-token" {
+		t.Errorf("cached token = %q, want %q", cachedToken, "refreshed-token")
+	}
+}
+
+func TestRemoteProviderRefreshTokenInitiatingCallerDeadlineDoesNotTruncateSharedRefresh(t *testing.T) {
+	var (
+		refreshCalls int32
+		release      = make(chan struct{})
+		requestStart = make(chan struct{})
+		releaseOnce  sync.Once
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&refreshCalls, 1)
+		close(requestStart)
+		<-release
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"refreshed-token"}`)
+	}))
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	type result struct {
+		token string
+		err   error
+	}
+
+	ownerCtx, cancelOwner := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelOwner()
+
+	ownerResult := make(chan result, 1)
+	go func() {
+		token, err := provider.refreshTokenWithContext(ownerCtx, "original-token")
+		ownerResult <- result{token: token, err: err}
+	}()
+
+	select {
+	case <-requestStart:
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner refresh request did not start")
+	}
+
+	waiterCtx := &doneObservedContext{
+		Context:  context.Background(),
+		observed: make(chan struct{}),
+	}
+	waiterResult := make(chan result, 1)
+	go func() {
+		token, err := provider.refreshTokenWithContext(waiterCtx, "original-token")
+		waiterResult <- result{token: token, err: err}
+	}()
+
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second caller did not join the in-flight refresh")
+	}
+
+	select {
+	case got := <-ownerResult:
+		if !errors.Is(got.err, context.DeadlineExceeded) {
+			t.Fatalf("owner refresh error = %v, want %v", got.err, context.DeadlineExceeded)
+		}
+		if got.token != "" {
+			t.Fatalf("owner refresh returned token %q after deadline", got.token)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner did not return after its deadline expired")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+
+	select {
+	case got := <-waiterResult:
+		if got.err != nil {
+			t.Fatalf("waiter refresh returned error: %v", got.err)
+		}
+		if got.token != "refreshed-token" {
+			t.Fatalf("waiter refresh returned token %q, want %q", got.token, "refreshed-token")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiter refresh did not complete after owner deadline expired")
+	}
+
+	if got := atomic.LoadInt32(&refreshCalls); got != 1 {
+		t.Fatalf("expected exactly one HTTP refresh request, got %d", got)
+	}
+}
+
+func TestRemoteProviderRefreshTokenAllCallersCanCancelIndependently(t *testing.T) {
+	var (
+		refreshCalls int32
+		release      = make(chan struct{})
+		requestStart = make(chan struct{})
+		releaseOnce  sync.Once
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&refreshCalls, 1)
+		close(requestStart)
+		<-release
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"refreshed-token"}`)
+	}))
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	type result struct {
+		token string
+		err   error
+	}
+
+	ownerBaseCtx, cancelOwner := context.WithCancel(context.Background())
+	defer cancelOwner()
+
+	ownerCtx := &doneObservedContext{
+		Context:  ownerBaseCtx,
+		observed: make(chan struct{}),
+	}
+	ownerResult := make(chan result, 1)
+	go func() {
+		token, err := provider.refreshTokenWithContext(ownerCtx, "original-token")
+		ownerResult <- result{token: token, err: err}
+	}()
+
+	select {
+	case <-requestStart:
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner refresh request did not start")
+	}
+
+	select {
+	case <-ownerCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner did not start waiting on shared refresh")
+	}
+
+	waiterBaseCtx, cancelWaiter := context.WithCancel(context.Background())
+	defer cancelWaiter()
+
+	waiterCtx := &doneObservedContext{
+		Context:  waiterBaseCtx,
+		observed: make(chan struct{}),
+	}
+	waiterResult := make(chan result, 1)
+	go func() {
+		token, err := provider.refreshTokenWithContext(waiterCtx, "original-token")
+		waiterResult <- result{token: token, err: err}
+	}()
+
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second caller did not join the in-flight refresh")
+	}
+
+	provider.TokenStoreMut.Lock()
+	call := provider.refreshCalls["original-token"]
+	provider.TokenStoreMut.Unlock()
+	if call == nil {
+		t.Fatal("expected in-flight refresh entry to be registered")
+	}
+
+	cancelOwner()
+	cancelWaiter()
+
 	for name, resultCh := range map[string]<-chan result{
 		"owner":  ownerResult,
 		"waiter": waiterResult,
@@ -839,22 +1081,83 @@ func TestRemoteProviderRefreshTokenOwnerCancellationPropagatesToWaiter(t *testin
 		select {
 		case got := <-resultCh:
 			if !errors.Is(got.err, context.Canceled) {
-				t.Errorf("%s refresh error = %v, want an error wrapping %v",
-					name, got.err, context.Canceled)
+				t.Errorf("%s refresh error = %v, want %v", name, got.err, context.Canceled)
 			}
 			if got.token != "" {
 				t.Errorf("%s refresh returned token %q after cancellation", name, got.token)
 			}
 		case <-time.After(3 * time.Second):
-			t.Errorf("%s refresh did not return after owner cancellation", name)
+			t.Errorf("%s refresh did not return after cancellation", name)
 		}
+	}
+
+	releaseOnce.Do(func() { close(release) })
+
+	select {
+	case <-call.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("background shared refresh did not complete and close call.done")
 	}
 
 	provider.TokenStoreMut.Lock()
 	_, callStillPresent := provider.refreshCalls["original-token"]
+	cachedToken := provider.TokenStore["original-token"]
 	provider.TokenStoreMut.Unlock()
 	if callStillPresent {
-		t.Error("in-flight refresh entry was not cleaned up after cancellation")
+		t.Error("in-flight refresh entry was not cleaned up after all callers canceled")
+	}
+	if cachedToken != "refreshed-token" {
+		t.Errorf("cached token = %q, want %q", cachedToken, "refreshed-token")
+	}
+	if got := atomic.LoadInt32(&refreshCalls); got != 1 {
+		t.Errorf("expected exactly one HTTP refresh request, got %d", got)
+	}
+}
+
+func TestRemoteProviderRefreshTokenCanceledCallerSkipsRefreshAndPreservesContextValues(t *testing.T) {
+	var refreshCalls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&refreshCalls, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"refreshed-token"}`)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	token, err := provider.refreshTokenWithContext(canceledCtx, "original-token")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("refresh with canceled context error = %v, want %v", err, context.Canceled)
+	}
+	if token != "" {
+		t.Fatalf("refresh with canceled context returned token %q", token)
+	}
+	if got := atomic.LoadInt32(&refreshCalls); got != 0 {
+		t.Fatalf("expected zero HTTP refresh requests for canceled caller, got %d", got)
+	}
+
+	var traceObserved atomic.Bool
+	tracedCtx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) {
+			traceObserved.Store(true)
+		},
+	})
+
+	token, err = provider.refreshTokenWithContext(tracedCtx, "original-token")
+	if err != nil {
+		t.Fatalf("refresh with traced context returned error: %v", err)
+	}
+	if token != "refreshed-token" {
+		t.Fatalf("refresh returned token %q, want %q", token, "refreshed-token")
+	}
+	if !traceObserved.Load() {
+		t.Fatal("expected request context values (ClientTrace) to propagate to detached refresh request")
+	}
+	if got := atomic.LoadInt32(&refreshCalls); got != 1 {
+		t.Fatalf("expected one HTTP refresh request, got %d", got)
 	}
 }
 

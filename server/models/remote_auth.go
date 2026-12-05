@@ -106,11 +106,16 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 
 // refreshTokenWithContext refreshes a token without holding TokenStoreMut
 // during network I/O. Concurrent refreshes for the same token share one
-// in-flight request. Waiting callers can independently cancel their wait.
+// in-flight request under a detached bounded context, and every caller can
+// independently cancel its own wait.
 func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenString string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
 	l.TokenStoreMut.Lock()
 
 	if cached := strings.TrimSpace(l.TokenStore[tokenString]); cached != "" {
@@ -118,25 +123,29 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 		return cached, nil
 	}
 
-	if call := l.refreshCalls[tokenString]; call != nil {
-		l.TokenStoreMut.Unlock()
-
-		select {
-		case <-call.done:
-			return call.token, call.err
-		case <-ctx.Done():
-			return "", ctx.Err()
+	call := l.refreshCalls[tokenString]
+	if call == nil {
+		if l.refreshCalls == nil {
+			l.refreshCalls = make(map[string]*tokenRefreshCall)
 		}
-	}
 
-	if l.refreshCalls == nil {
-		l.refreshCalls = make(map[string]*tokenRefreshCall)
-	}
+		call = &tokenRefreshCall{done: make(chan struct{})}
+		l.refreshCalls[tokenString] = call
 
-	call := &tokenRefreshCall{done: make(chan struct{})}
-	l.refreshCalls[tokenString] = call
+		refreshCtx := context.WithoutCancel(ctx)
+		go l.runTokenRefresh(refreshCtx, tokenString, call)
+	}
 	l.TokenStoreMut.Unlock()
 
+	select {
+	case <-call.done:
+		return call.token, call.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string, call *tokenRefreshCall) {
 	newToken, err := l.performTokenRefresh(ctx, tokenString)
 
 	l.TokenStoreMut.Lock()
@@ -161,19 +170,14 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 			l.TokenStoreMut.Unlock()
 		})
 	}
-
-	return newToken, err
 }
 
 func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	bd := map[string]string{
 		TokenCookieName: tokenString,
 	}
