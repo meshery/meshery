@@ -98,6 +98,71 @@ func TestEnvironmentPersister_NilGuards(t *testing.T) {
 			},
 			wantCode: ErrInvalidEnvironmentCode,
 		},
+		{
+			name: "ErrInvalidEnvironment nil err",
+			call: func() error {
+				return ErrInvalidEnvironment(nil)
+			},
+			wantCode: ErrInvalidEnvironmentCode,
+		},
+		{
+			name: "GetEnvironments nil DB",
+			call: func() error {
+				_, err := (&EnvironmentPersister{}).GetEnvironments("", "", "", "", "", "")
+				return err
+			},
+			wantCode: ErrDBConnectionCode,
+		},
+		{
+			name: "GetEnvironment nil persister",
+			call: func() error {
+				var ep *EnvironmentPersister
+				_, err := ep.GetEnvironment(validID)
+				return err
+			},
+			wantCode: ErrDBConnectionCode,
+		},
+		{
+			name: "GetEnvironmentByID nil DB",
+			call: func() error {
+				_, err := (&EnvironmentPersister{}).GetEnvironmentByID(validID)
+				return err
+			},
+			wantCode: ErrDBConnectionCode,
+		},
+		{
+			name: "DeleteEnvironmentByID nil persister",
+			call: func() error {
+				var ep *EnvironmentPersister
+				_, err := ep.DeleteEnvironmentByID(validID)
+				return err
+			},
+			wantCode: ErrDBConnectionCode,
+		},
+		{
+			name: "AddConnectionToEnvironment nil DB",
+			call: func() error {
+				_, err := (&EnvironmentPersister{}).AddConnectionToEnvironment(validID, validID)
+				return err
+			},
+			wantCode: ErrDBConnectionCode,
+		},
+		{
+			name: "GetEnvironmentConnections nil DB",
+			call: func() error {
+				_, err := (&EnvironmentPersister{}).GetEnvironmentConnections(validID, "", "", "", "", "")
+				return err
+			},
+			wantCode: ErrDBConnectionCode,
+		},
+		{
+			name: "DeleteConnectionFromEnvironment nil DB",
+			call: func() error {
+				_, err := (&EnvironmentPersister{}).DeleteConnectionFromEnvironment(validID, validID)
+				return err
+			},
+			wantCode: ErrDBConnectionCode,
+		},
 	}
 
 	for _, tc := range tests {
