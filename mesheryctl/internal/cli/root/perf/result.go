@@ -105,6 +105,8 @@ mesheryctl perf result saturday-profile --view
 			return ErrNoProfileName()
 		}
 
+		rawProfileName := strings.Join(args, " ")
+
 		// handles spaces in args if quoted args passed
 		for i, arg := range args {
 			args[i] = strings.ReplaceAll(arg, " ", "%20")
@@ -117,6 +119,8 @@ mesheryctl perf result saturday-profile --view
 			utils.Log.Error(err)
 			return err
 		}
+
+		profiles = filterExactProfiles(profiles, rawProfileName)
 
 		if len(profiles) == 0 {
 			return ErrNoProfileFound()
