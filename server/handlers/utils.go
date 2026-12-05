@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -145,13 +146,57 @@ func getPaginationParams(req *http.Request) (page, offset, limit int, search, or
 	return
 }
 
-// Extracts specified boolean query parameters from the request and returns a map of params and their value.
+// extractBoolQueryParams reads the named boolean query parameters from the request
+// and returns a map of each parameter to its value.
+//
+// An absent or empty parameter is reported as false, so clients may omit a flag
+// or send flag= instead of flag=false. Every non-empty value for a present
+// parameter must be a valid boolean (see strconv.ParseBool); invalid values are
+// rejected with ErrInvalidBoolQueryParam naming the offending parameter.
 func extractBoolQueryParams(r *http.Request, params ...string) (map[string]bool, error) {
-	result := make(map[string]bool)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		// ParseQuery still returns every pair it could decode. Fail only when the
+		// malformed pair belongs to one of the requested parameters, and never
+		// echo the raw query back to the caller.
+		for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+			rawName, rawValue, _ := strings.Cut(pair, "=")
+			name, nameErr := url.QueryUnescape(rawName)
+			if nameErr != nil {
+				continue
+			}
+			_, valueErr := url.QueryUnescape(rawValue)
+			if valueErr == nil && !strings.Contains(pair, ";") {
+				continue
+			}
+			for _, param := range params {
+				if name == param {
+					return nil, ErrInvalidBoolQueryParam(param, "malformed encoding")
+				}
+			}
+		}
+	}
+	result := make(map[string]bool, len(params))
 	for _, param := range params {
-		val, err := strconv.ParseBool(r.URL.Query().Get(param))
-		if err != nil {
-			val = false
+		values := query[param]
+		if len(values) == 0 {
+			result[param] = false
+			continue
+		}
+		var val bool
+		for i, value := range values {
+			parsed := false
+			if value != "" {
+				var err error
+				parsed, err = strconv.ParseBool(value)
+				if err != nil {
+					return nil, ErrInvalidBoolQueryParam(param, value)
+				}
+			}
+			if i > 0 && parsed != val {
+				return nil, ErrInvalidBoolQueryParam(param, "conflicting repeated values")
+			}
+			val = parsed
 		}
 		result[param] = val
 	}
