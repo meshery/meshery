@@ -90,6 +90,16 @@ func TestDataPlaneDataLoader_BatchingAndQueryReduction(t *testing.T) {
 	queriesWithoutLoader := atomic.LoadInt64(queryCount)
 
 	// 2. Batched DataLoader pattern (single SQL query regardless of cluster/selector count)
+	var sqlFetchedClusterIDs []string
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:capture_batch_clusters", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "kubernetes_resources" {
+			if rows, ok := tx.Statement.Dest.(*[]meshsyncmodel.KubernetesResource); ok {
+				for _, r := range *rows {
+					sqlFetchedClusterIDs = append(sqlFetchedClusterIDs, r.ClusterID)
+				}
+			}
+		}
+	}))
 	atomic.StoreInt64(queryCount, 0)
 	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
 		return provider
@@ -120,6 +130,8 @@ func TestDataPlaneDataLoader_BatchingAndQueryReduction(t *testing.T) {
 		assert.Equal(t, "app-"+cid, istioProxies[0].ControlPlaneMemberName)
 	}
 	assert.NotContains(t, results, "dp-other")
+	assert.NotContains(t, sqlFetchedClusterIDs, "dp-other", "SQL cluster_id IN (?) pushdown must exclude unrequested clusters")
+	assert.ElementsMatch(t, clusters, sqlFetchedClusterIDs)
 }
 
 func TestDataPlaneDataLoader_SelectorIsolation(t *testing.T) {
@@ -232,6 +244,17 @@ func TestBatchGetDataPlaneState_NamespacePushdownExcludesNonMatching(t *testing.
 
 	seedDataPlanePod(t, db, "pod-match", "cluster-ns", "gw-match", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
 	seedDataPlanePod(t, db, "pod-nonmatch", "cluster-ns", "app-default", "default", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+
+	var sqlFetchedIDs []string
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:capture_ns_pushdown", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "kubernetes_resources" {
+			if rows, ok := tx.Statement.Dest.(*[]meshsyncmodel.KubernetesResource); ok {
+				for _, r := range *rows {
+					sqlFetchedIDs = append(sqlFetchedIDs, r.ID)
+				}
+			}
+		}
+	}))
 	provider := &mockProvider{dbHandler: db}
 
 	resultMap, err := model.BatchGetDataPlaneState(
@@ -246,6 +269,7 @@ func TestBatchGetDataPlaneState_NamespacePushdownExcludesNonMatching(t *testing.
 	assert.Equal(t, "istio", dps[0].Name)
 	require.Len(t, dps[0].Proxies, 1)
 	assert.Equal(t, "gw-match", dps[0].Proxies[0].ControlPlaneMemberName)
+	assert.Equal(t, []string{"pod-match"}, sqlFetchedIDs, "SQL EXISTS namespace pushdown must exclude non-matching namespaces")
 }
 
 func TestBatchGetDataPlaneState_MismatchedSpecAndStatusSkipped(t *testing.T) {
@@ -505,10 +529,31 @@ func TestBatchAndGetDataPlaneState_MissingSpecOrStatusSkippedSafely(t *testing.T
 	seedDataPlanePod(t, db, "pod-deleted-status-legacy", "cluster-nil-legacy", "gw-deleted-status-legacy", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
 	seedDataPlanePod(t, db, "pod-deleted-spec-legacy", "cluster-nil-legacy", "gw-deleted-spec-legacy", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
 
+	var batchParentIDs []string
+	var legacyParentIDs []string
 	require.NoError(t, db.Callback().Query().Before("gorm:preload").Register("test:delete_assoc_before_preload", func(tx *gorm.DB) {
-		if tx.Statement != nil && tx.Statement.Table == "kubernetes_resources" {
-			_ = db.Exec("DELETE FROM kubernetes_resource_statuses WHERE id IN (?, ?)", "pod-deleted-status", "pod-deleted-status-legacy").Error
-			_ = db.Exec("DELETE FROM kubernetes_resource_specs WHERE id IN (?, ?)", "pod-deleted-spec", "pod-deleted-spec-legacy").Error
+		if tx.Statement == nil || tx.Statement.Table != "kubernetes_resources" {
+			return
+		}
+		rows, ok := tx.Statement.Dest.(*[]meshsyncmodel.KubernetesResource)
+		if !ok {
+			return
+		}
+		for _, r := range *rows {
+			switch r.ID {
+			case "pod-deleted-status":
+				batchParentIDs = append(batchParentIDs, r.ID)
+				require.NoError(t, db.Exec("DELETE FROM kubernetes_resource_statuses WHERE id = ?", r.ID).Error)
+			case "pod-deleted-spec":
+				batchParentIDs = append(batchParentIDs, r.ID)
+				require.NoError(t, db.Exec("DELETE FROM kubernetes_resource_specs WHERE id = ?", r.ID).Error)
+			case "pod-deleted-status-legacy":
+				legacyParentIDs = append(legacyParentIDs, r.ID)
+				require.NoError(t, db.Exec("DELETE FROM kubernetes_resource_statuses WHERE id = ?", r.ID).Error)
+			case "pod-deleted-spec-legacy":
+				legacyParentIDs = append(legacyParentIDs, r.ID)
+				require.NoError(t, db.Exec("DELETE FROM kubernetes_resource_specs WHERE id = ?", r.ID).Error)
+			}
 		}
 	}))
 
@@ -520,6 +565,7 @@ func TestBatchAndGetDataPlaneState_MissingSpecOrStatusSkippedSafely(t *testing.T
 		[]string{"cluster-nil-assoc"},
 	)
 	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"pod-deleted-status", "pod-deleted-spec"}, batchParentIDs)
 	require.Len(t, resultMap["cluster-nil-assoc"], 1)
 	assert.Empty(t, resultMap["cluster-nil-assoc"][0].Proxies)
 
@@ -530,7 +576,119 @@ func TestBatchAndGetDataPlaneState_MissingSpecOrStatusSkippedSafely(t *testing.T
 		[]string{"cluster-nil-legacy"},
 	)
 	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"pod-deleted-status-legacy", "pod-deleted-spec-legacy"}, legacyParentIDs)
 	for _, dp := range legacyRes {
 		assert.Empty(t, dp.Proxies)
+	}
+}
+
+func TestDataPlaneDataLoader_SelectorScopedDecodeError(t *testing.T) {
+	db, _ := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	seedDataPlanePod(t, db, "pod-istio-ok", "cluster-err", "gw-ok", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+
+	// Seed a Linkerd pod whose spec JSON fails corev1.PodSpec unmarshaling while matching LIKE '%proxy%'.
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "pod-linkerd-bad",
+		ClusterID: "cluster-err",
+		Kind:      "Pod",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:        "pod-linkerd-bad",
+		ClusterID: "cluster-err",
+		Name:      "web-bad",
+		Namespace: "linkerd-system",
+		UID:       "uid-pod-linkerd-bad",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceSpec{
+		ID:        "pod-linkerd-bad",
+		Attribute: `{"containers":"proxy"}`,
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceStatus{
+		ID:        "pod-linkerd-bad",
+		Attribute: `{"containerStatuses":[{"name":"linkerd-proxy"}]}`,
+	}).Error)
+
+	provider := &mockProvider{dbHandler: db}
+	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return provider
+	})
+	var loader *dataloader.Loaders
+	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", nil))
+
+	// Istio caller succeeds despite the corrupt Linkerd pod on the same cluster.
+	istioRes, err := loader.DataPlaneLoader.Load("cluster-err", []model.MeshType{model.MeshTypeIstio})
+	require.NoError(t, err)
+	require.Len(t, istioRes, 1)
+	assert.Equal(t, "istio", istioRes[0].Name)
+	require.Len(t, istioRes[0].Proxies, 1)
+	assert.Equal(t, "gw-ok", istioRes[0].Proxies[0].ControlPlaneMemberName)
+
+	// Linkerd caller still receives the decode error for the affected selector.
+	_, err = loader.DataPlaneLoader.Load("cluster-err", []model.MeshType{model.MeshTypeLinkerd})
+	require.Error(t, err)
+}
+
+func TestDataPlaneDataLoader_InFlightCoalescing(t *testing.T) {
+	db, _ := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	seedDataPlanePod(t, db, "pod-inflight", "cluster-inflight", "gw-inflight", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	provider := &mockProvider{dbHandler: db}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var dispatchCalls int64
+
+	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		if atomic.AddInt64(&dispatchCalls, 1) == 1 {
+			close(entered)
+			<-release
+		}
+		return provider
+	})
+	var loader *dataloader.Loaders
+	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", nil))
+
+	var wg sync.WaitGroup
+	results := make(chan []*model.DataPlane, 2)
+	errs := make(chan error, 2)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := loader.DataPlaneLoader.Load("cluster-inflight", []model.MeshType{model.MeshTypeIstio})
+		errs <- err
+		results <- res
+	}()
+
+	<-entered
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := loader.DataPlaneLoader.Load("cluster-inflight", []model.MeshType{model.MeshTypeIstio})
+		errs <- err
+		results <- res
+	}()
+
+	// Give the second goroutine time to attach to inFlight before releasing the first query.
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	close(results)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, int64(1), atomic.LoadInt64(&dispatchCalls), "in-flight cluster must coalesce duplicate callers into one DB dispatch")
+	for res := range results {
+		require.Len(t, res, 1)
+		assert.Equal(t, "gw-inflight", res[0].Proxies[0].ControlPlaneMemberName)
 	}
 }

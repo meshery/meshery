@@ -141,6 +141,8 @@ func TestGetDataPlanes_WithDataLoader_MultiClusterAndSelectorIsolation(t *testin
 	require.Len(t, resIstio, 1)
 	assert.Equal(t, "istio", resIstio[0].Name)
 	require.Len(t, resIstio[0].Proxies, 2)
+	istioMembers := []string{resIstio[0].Proxies[0].ControlPlaneMemberName, resIstio[0].Proxies[1].ControlPlaneMemberName}
+	assert.ElementsMatch(t, []string{"gw-1", "gw-2"}, istioMembers)
 
 	linkerd := model.MeshTypeLinkerd
 	resLinkerd, err := r.getDataPlanes(reqCtx, provider, &model.ServiceMeshFilter{
@@ -228,7 +230,12 @@ func TestGetDataPlanes_ConcurrentWithDataLoader(t *testing.T) {
 			assert.NoError(t, err)
 			if assert.Len(t, res, 1) {
 				assert.Equal(t, "istio", res[0].Name)
-				assert.Len(t, res[0].Proxies, 2)
+				if assert.Len(t, res[0].Proxies, 2) {
+					assert.ElementsMatch(t, []string{"gw-1", "gw-2"}, []string{
+						res[0].Proxies[0].ControlPlaneMemberName,
+						res[0].Proxies[1].ControlPlaneMemberName,
+					})
+				}
 			}
 		}()
 
