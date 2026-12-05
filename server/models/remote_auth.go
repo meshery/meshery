@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -68,7 +69,7 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 			l.Log.Error(err)
 		}
 		l.Log.Warn(ErrTokenRetry)
-		newToken, err := l.refreshToken(tokenString)
+		newToken, err := l.refreshToken(req.Context(), tokenString)
 		if err != nil {
 			return nil, ErrTokenRefresh(err)
 		}
@@ -88,7 +89,15 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 }
 
 // refreshToken - takes a tokenString and returns a new tokenString
-func (l *RemoteProvider) refreshToken(tokenString string) (string, error) {
+func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
 	l.TokenStoreMut.Lock()
 	defer l.TokenStoreMut.Unlock()
 	newTokenString := strings.TrimSpace(l.TokenStore[tokenString])
@@ -102,7 +111,13 @@ func (l *RemoteProvider) refreshToken(tokenString string) (string, error) {
 	if err != nil {
 		return "", ErrMarshal(err, "refreshing token")
 	}
-	r, err := http.Post(l.RemoteProviderURL+"/refresh", "application/json; charset=utf-8", bytes.NewReader(jsonString))
+	refreshReq, err := http.NewRequestWithContext(ctx, http.MethodPost, l.RemoteProviderURL+"/refresh", bytes.NewReader(jsonString))
+	if err != nil {
+		return "", err
+	}
+	refreshReq.Header.Set("Content-Type", "application/json; charset=utf-8")
+	c := &http.Client{}
+	r, err := c.Do(refreshReq)
 	if err != nil {
 		return "", err
 	}
