@@ -83,19 +83,22 @@ var systemLogsFlags cmdSystemLogsFlags
 
 // logsCmd represents the logs command
 var logsCmd = &cobra.Command{
-	Use:   "logs",
+	Use:   "logs [component...]",
 	Short: "Print logs",
-	Long: `Print history of Meshery's logs and begin tailing them.
+	Long: `Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
-It also shows the logs of a specific component.`,
+Pass a component name to print only that component's logs.
+If a component name matches multiple Kubernetes pods, use the full pod name.`,
 	Args: cobra.ArbitraryArgs,
 	Example: `
-// Show logs (without tailing)
+// Print existing Meshery logs
 mesheryctl system logs
 
-// Starts tailing Meshery server debug logs (works with components also)
+// Continue streaming new log entries (works with components also)
 mesheryctl system logs --follow
-mesheryctl system logs meshery-istio
+
+// Print existing logs for the named component, for example on a default Docker installation
+mesheryctl system logs meshery
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 
@@ -106,7 +109,7 @@ mesheryctl system logs meshery-istio
 		hcOptions := &HealthCheckOptions{
 			IsPreRunE:  true,
 			PrintLogs:  false,
-			Subcommand: cmd.Use,
+			Subcommand: cmd.Name(),
 		}
 		hc, err := NewHealthChecker(hcOptions)
 		if err != nil {
