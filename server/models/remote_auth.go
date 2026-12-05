@@ -40,6 +40,10 @@ const (
 	MaxAuthRetries = 3
 )
 
+// tokenStoreTTL is how long a refreshed token stays in RemoteProvider.TokenStore
+// before it is evicted. It is a variable so tests can shorten it.
+var tokenStoreTTL = 1 * time.Hour
+
 // JWK - a type respresting the JSON web Key
 type JWK map[string]string
 
@@ -141,9 +145,16 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 		return "", fmt.Errorf("failed to refresh token. response missing %q", TokenCookieName)
 	}
 	l.TokenStore[tokenString] = newTokenString
-	time.AfterFunc(1*time.Hour, func() {
-		l.Log.Info("deleting old token string")
-		delete(l.TokenStore, tokenString)
+	// Capture the value this timer is responsible for, so the eviction only
+	// removes the entry it scheduled and never one written after it.
+	scheduledToken := newTokenString
+	time.AfterFunc(tokenStoreTTL, func() {
+		l.TokenStoreMut.Lock()
+		defer l.TokenStoreMut.Unlock()
+		if l.TokenStore[tokenString] == scheduledToken {
+			l.Log.Info("deleting old token string")
+			delete(l.TokenStore, tokenString)
+		}
 	})
 	return newTokenString, nil
 }
