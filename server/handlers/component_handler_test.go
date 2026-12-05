@@ -23,6 +23,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/events"
 	_models "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
@@ -462,7 +463,8 @@ func TestDeleteModel_InvalidUUID(t *testing.T) {
 	})
 	rw := httptest.NewRecorder()
 
-	h.DeleteModel(rw, req, nil, nil, nil)
+	prov := &models.DefaultLocalProvider{}
+	h.DeleteModel(rw, req, nil, nil, prov)
 	resp := rw.Result()
 	defer func() {
 		_ = resp.Body.Close()
@@ -488,7 +490,8 @@ func TestDeleteModel_NotFound(t *testing.T) {
 	})
 	rw := httptest.NewRecorder()
 
-	h.DeleteModel(rw, req, nil, nil, nil)
+	prov := &models.DefaultLocalProvider{}
+	h.DeleteModel(rw, req, nil, nil, prov)
 	resp := rw.Result()
 	defer func() {
 		_ = resp.Body.Close()
@@ -521,7 +524,8 @@ func TestDeleteModel_Success(t *testing.T) {
 	})
 	rw := httptest.NewRecorder()
 
-	h.DeleteModel(rw, req, nil, nil, nil)
+	prov := &models.DefaultLocalProvider{}
+	h.DeleteModel(rw, req, nil, nil, prov)
 	resp := rw.Result()
 	defer func() {
 		_ = resp.Body.Close()
@@ -532,4 +536,165 @@ func TestDeleteModel_Success(t *testing.T) {
 	var count int64
 	dbHandler.Model(&model.ModelDefinition{}).Where("id = ?", modelID).Count(&count)
 	assert.Equal(t, int64(0), count, "model record must be deleted from database")
+}
+
+func TestComponentHandlers_NilUser(t *testing.T) {
+	h := &Handler{
+		config: &models.HandlerConfig{},
+		log:    newTestLogger(t),
+	}
+	prov := &models.DefaultLocalProvider{}
+
+	t.Run("UpdateEntityStatus", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/models/status", strings.NewReader(`{}`))
+		rw := httptest.NewRecorder()
+		h.UpdateEntityStatus(rw, req, nil, nil, prov)
+		assert.Equal(t, http.StatusUnauthorized, rw.Code)
+		assert.Contains(t, rw.Body.String(), "user unauthorized")
+	})
+
+	t.Run("RegisterMeshmodels", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(`{}`))
+		rw := httptest.NewRecorder()
+		h.RegisterMeshmodels(rw, req, nil, nil, prov)
+		assert.Equal(t, http.StatusUnauthorized, rw.Code)
+		assert.Contains(t, rw.Body.String(), "user unauthorized")
+	})
+}
+
+func TestComponentHandlers_NilProvider(t *testing.T) {
+	h := &Handler{
+		config: &models.HandlerConfig{},
+		log:    newTestLogger(t),
+	}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	for _, tc := range []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed nil pointer", provider: (*models.DefaultLocalProvider)(nil)},
+	} {
+		t.Run(fmt.Sprintf("UpdateEntityStatus_%s", tc.name), func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/models/status", strings.NewReader(`{}`))
+			rw := httptest.NewRecorder()
+			h.UpdateEntityStatus(rw, req, nil, user, tc.provider)
+			assert.Equal(t, http.StatusInternalServerError, rw.Code)
+			assert.Contains(t, rw.Body.String(), ErrNilProviderCode)
+		})
+
+		t.Run(fmt.Sprintf("RegisterMeshmodels_%s", tc.name), func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(`{}`))
+			rw := httptest.NewRecorder()
+			h.RegisterMeshmodels(rw, req, nil, user, tc.provider)
+			assert.Equal(t, http.StatusInternalServerError, rw.Code)
+			assert.Contains(t, rw.Body.String(), ErrNilProviderCode)
+		})
+
+		t.Run(fmt.Sprintf("DeleteModel_%s", tc.name), func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/meshmodels/models/123", nil)
+			req = mux.SetURLVars(req, map[string]string{"id": uuid.Must(uuid.NewV4()).String()})
+			rw := httptest.NewRecorder()
+			h.DeleteModel(rw, req, nil, user, tc.provider)
+			assert.Equal(t, http.StatusInternalServerError, rw.Code)
+			assert.Contains(t, rw.Body.String(), ErrNilProviderCode)
+		})
+	}
+}
+
+func TestComponentHandlers_NilReceiver(t *testing.T) {
+	var h *Handler = nil
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	prov := &models.DefaultLocalProvider{}
+
+	t.Run("UpdateEntityStatus_NilReceiver", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/models/status", strings.NewReader(`{}`))
+		rw := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UpdateEntityStatus(rw, req, nil, nil, prov)
+		})
+		assert.Equal(t, http.StatusUnauthorized, rw.Code)
+	})
+
+	t.Run("UpdateEntityStatus_NilReceiver_ValidUserAndProvider", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/models/status", strings.NewReader(`{"id":"any-id","status":"enabled"}`))
+		rw := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UpdateEntityStatus(rw, req, nil, user, prov)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rw.Code)
+	})
+
+	t.Run("RegisterMeshmodels_NilReceiver", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(`{}`))
+		rw := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.RegisterMeshmodels(rw, req, nil, nil, prov)
+		})
+		assert.Equal(t, http.StatusUnauthorized, rw.Code)
+	})
+
+	t.Run("RegisterMeshmodels_NilReceiver_ValidUserAndProvider", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(`{}`))
+		rw := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.RegisterMeshmodels(rw, req, nil, user, prov)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rw.Code)
+		assert.Contains(t, rw.Body.String(), "registry manager is uninitialized")
+	})
+
+	t.Run("DeleteModel_NilReceiver", func(t *testing.T) {
+		validUUID := uuid.Must(uuid.NewV4()).String()
+		req := httptest.NewRequest(http.MethodDelete, "/api/meshmodels/models/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rw := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.DeleteModel(rw, req, nil, user, prov)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rw.Code)
+	})
+}
+
+type mockComponentEventProvider struct {
+	*models.DefaultLocalProvider
+	persistCount int
+	lastEvent    *events.Event
+}
+
+func (m *mockComponentEventProvider) PersistEvent(event events.Event, token string) (models.PersistedEvent, error) {
+	m.persistCount++
+	copied := event
+	m.lastEvent = &copied
+	return models.PersistedEvent{}, nil
+}
+
+func TestUpdateEntityStatus_NilSystemID(t *testing.T) {
+	rm, dbHandler := newTestRegistryDB(t)
+	seedTestExportModel(t, rm, "systemid-test-model")
+
+	h := &Handler{
+		config:          &models.HandlerConfig{},
+		log:             newTestLogger(t),
+		dbHandler:       dbHandler,
+		registryManager: rm,
+		SystemID:        nil, // explicit nil SystemID
+	}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	mockProv := &mockComponentEventProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+	}
+
+	payload := `{"id":"any-id","status":"enabled","displayName":"SystemID Model"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/models/status", strings.NewReader(payload))
+	req = mux.SetURLVars(req, map[string]string{"entityType": "models"})
+	rw := httptest.NewRecorder()
+
+	assert.NotPanics(t, func() {
+		h.UpdateEntityStatus(rw, req, nil, user, mockProv)
+	})
+	require.Equal(t, 1, mockProv.persistCount, "expected PersistEvent to be called once")
+	require.NotNil(t, mockProv.lastEvent, "expected an event to be captured")
+	assert.Equal(t, uuid.Nil, mockProv.lastEvent.SystemID)
 }

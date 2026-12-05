@@ -863,13 +863,26 @@ func (h *Handler) GetMeshmodelRegistrants(rw http.ResponseWriter, r *http.Reques
 	}
 }
 
+func (h *Handler) logError(err error) {
+	if h != nil && h.log != nil {
+		h.log.Error(err)
+	}
+}
+
 // UpdateEntityStatus expects the request body to be a JSON object with id, status, displayName (and legacy displayname) fields.
 func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(rw, provider) {
+		return
+	}
 	dec := json.NewDecoder(r.Body)
 	userID := user.ID
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
-		h.log.Error(ErrRetrieveUserToken(err))
+		h.logError(ErrRetrieveUserToken(err))
 		writeMeshkitError(rw, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 		return
 	}
@@ -885,7 +898,7 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 	}
 	err = dec.Decode(&updateData)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
+		h.logError(ErrRequestBody(err))
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
@@ -893,15 +906,25 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 		updateData.DisplayName = updateData.DisplayNameLegacy
 	}
 
-	eventBuilder := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory(entityType).WithAction("update")
-	err = h.registryManager.UpdateEntityStatus(updateData.ID, updateData.Status, entityType)
+	systemID := uuid.Nil
+	if h != nil && h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	eventBuilder := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(systemID).WithCategory(entityType).WithAction("update")
+	if h != nil && h.registryManager != nil {
+		err = h.registryManager.UpdateEntityStatus(updateData.ID, updateData.Status, entityType)
+	} else {
+		err = fmt.Errorf("registry manager is uninitialized")
+	}
 	if err != nil {
 		wrappedErr := ErrUpdateEntityStatus(err)
 		eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to update '%s' status to %s", updateData.DisplayName, updateData.Status)).WithMetadata(map[string]interface{}{
 			"error": wrappedErr,
 		})
 		_event := eventBuilder.Build()
-		h.persistAndPublish(provider, token, userID, _event)
+		if h != nil {
+			h.persistAndPublish(provider, token, userID, _event)
+		}
 		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 		return
 	}
@@ -909,7 +932,9 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 	description := fmt.Sprintf("Status of '%s' updated to %s.", updateData.DisplayName, updateData.Status)
 
 	event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).Build()
-	h.persistAndPublish(provider, token, userID, event)
+	if h != nil {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 
 	// Respond with success status
 	rw.WriteHeader(http.StatusNoContent)
@@ -936,6 +961,17 @@ func processComponentDefinitions(entities []entity.Entity) []component.Component
 // request content byte in form value and header of the type in form
 
 func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(rw, provider) {
+		return
+	}
+	if h == nil || h.registryManager == nil {
+		writeJSONError(rw, "registry manager is uninitialized", http.StatusInternalServerError)
+		return
+	}
 	var response models.RegistryAPIResponse
 	regErrorStore := models.NewRegistrationFailureLogHandler()
 	var tempFilePath string
@@ -948,7 +984,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
-		h.log.Error(ErrRetrieveUserToken(err))
+		h.logError(ErrRetrieveUserToken(err))
 		writeMeshkitError(rw, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 		return
 	}
@@ -958,8 +994,12 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 	err = json.NewDecoder(r.Body).Decode(&importRequest)
 	if err != nil {
-		h.log.Info("Error in unmarshalling request body")
-		h.sendErrorEvent(userID, provider, "Error in unmarshalling request body", err, token)
+		if h != nil && h.log != nil {
+			h.log.Info("Error in unmarshalling request body")
+		}
+		if h != nil {
+			h.sendErrorEvent(userID, provider, "Error in unmarshalling request body", err, token)
+		}
 		writeMeshkitError(rw, models.ErrUnmarshal(err, "import request"), http.StatusBadRequest)
 		return
 	}
@@ -1635,11 +1675,18 @@ func RegisterEntity(content []byte, entityType entity.EntityType, h *Handler) er
 //	404:
 //	500:
 func (h *Handler) DeleteModel(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if !h.requireProvider(rw, provider) {
+		return
+	}
 	modelID := mux.Vars(r)["id"]
 	modelUUID, err := uuid.FromString(modelID)
 	if err != nil {
-		h.log.Error(models.ErrInvalidUUID(err))
+		h.logError(models.ErrInvalidUUID(err))
 		writeMeshkitError(rw, models.ErrInvalidUUID(err), http.StatusBadRequest)
+		return
+	}
+	if h == nil || h.dbHandler == nil {
+		writeJSONError(rw, "database handler is uninitialized", http.StatusInternalServerError)
 		return
 	}
 
