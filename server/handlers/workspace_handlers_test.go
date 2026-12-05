@@ -48,8 +48,9 @@ const testWorkspaceID = "11111111-1111-1111-1111-111111111111"
 // parameter correctly.
 type workspaceSpyProvider struct {
 	*models.DefaultLocalProvider
-	observedOrgID string
-	called        bool
+	observedOrgID    string
+	observedPageSize string
+	called           bool
 }
 
 func newWorkspaceSpyProvider() *workspaceSpyProvider {
@@ -58,9 +59,10 @@ func newWorkspaceSpyProvider() *workspaceSpyProvider {
 	return &workspaceSpyProvider{DefaultLocalProvider: base}
 }
 
-func (m *workspaceSpyProvider) GetWorkspaces(_, _, _, _, _, _, orgID string) ([]byte, error) {
+func (m *workspaceSpyProvider) GetWorkspaces(_, _, pageSize, _, _, _, orgID string) ([]byte, error) {
 	m.called = true
 	m.observedOrgID = orgID
+	m.observedPageSize = pageSize
 	targetID := uuid.FromStringOrNil(testWorkspaceID)
 	return json.Marshal(&workspace.WorkspacePage{
 		Page:       0,
@@ -88,6 +90,30 @@ func (m *workspaceSpyProvider) GetWorkspaceByID(_ *http.Request, _, orgID string
 func (m *workspaceSpyProvider) SaveWorkspace(_ *http.Request, _ *workspace.WorkspacePayload, _ string, _ bool) ([]byte, error) {
 	m.called = true
 	return []byte(`{"id":"` + testWorkspaceID + `"}`), nil
+}
+
+func (m *workspaceSpyProvider) GetEnvironmentsOfWorkspace(_ *http.Request, _, _, pageSize, _, _, _ string) ([]byte, error) {
+	m.called = true
+	m.observedPageSize = pageSize
+	return []byte(`{"page":0,"page_size":10,"total_count":0,"environments":[]}`), nil
+}
+
+func (m *workspaceSpyProvider) GetDesignsOfWorkspace(_ *http.Request, _, _, pageSize, _, _, _ string, _ []string) ([]byte, error) {
+	m.called = true
+	m.observedPageSize = pageSize
+	return []byte(`{"page":0,"page_size":10,"total_count":0,"patterns":[]}`), nil
+}
+
+func (m *workspaceSpyProvider) GetViewsOfWorkspace(_ *http.Request, _, _, pageSize, _, _, _ string) ([]byte, error) {
+	m.called = true
+	m.observedPageSize = pageSize
+	return []byte(`{"page":0,"page_size":10,"total_count":0,"views":[]}`), nil
+}
+
+func (m *workspaceSpyProvider) GetTeamsOfWorkspace(_ *http.Request, _, _, pageSize, _, _, _ string) ([]byte, error) {
+	m.called = true
+	m.observedPageSize = pageSize
+	return []byte(`{"page":0,"page_size":10,"total_count":0,"teams":[]}`), nil
 }
 
 // TestGetWorkspacesHandler_AcceptsOrgIdAndLegacyOrgID asserts that the
@@ -173,6 +199,161 @@ func TestGetWorkspacesHandler_AcceptsOrgIdAndLegacyOrgID(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestGetWorkspacesHandler_AcceptsPageSizeAndLegacyPagesize asserts that the
+// canonical `pageSize` query parameter is preferred, AND that the legacy
+// `pagesize` spelling is still accepted as a dual-accept fallback.
+func TestGetWorkspacesHandler_AcceptsPageSizeAndLegacyPagesize(t *testing.T) {
+	cases := []struct {
+		name         string
+		rawQuery     string
+		wantPageSize string
+	}{
+		{
+			name:         "canonical pageSize is accepted",
+			rawQuery:     "orgId=abc&pageSize=20",
+			wantPageSize: "20",
+		},
+		{
+			name:         "legacy pagesize is accepted as fallback",
+			rawQuery:     "orgId=abc&pagesize=15",
+			wantPageSize: "15",
+		},
+		{
+			name:         "canonical pageSize wins when both are provided",
+			rawQuery:     "orgId=abc&pageSize=25&pagesize=10",
+			wantPageSize: "25",
+		},
+		{
+			name:         "pageSize all is accepted",
+			rawQuery:     "orgId=abc&pageSize=all",
+			wantPageSize: "all",
+		},
+		{
+			name:         "empty query yields empty pageSize string to provider",
+			rawQuery:     "orgId=abc",
+			wantPageSize: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newWorkspaceSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/workspaces?"+tc.rawQuery, nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.GetWorkspacesHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status %d, got %d (body=%q)", http.StatusOK, rec.Code, rec.Body.String())
+			}
+
+			if !provider.called {
+				t.Fatalf("expected provider to be called")
+			}
+
+			if provider.observedPageSize != tc.wantPageSize {
+				t.Errorf("provider received pageSize=%q, want %q", provider.observedPageSize, tc.wantPageSize)
+			}
+		})
+	}
+}
+
+// runWorkspaceSubresourcePageSizeTests verifies that a workspace sub-resource handler
+// forwards canonical `pageSize`, falls back to legacy `pagesize`, and gives canonical
+// `pageSize` precedence when both are provided.
+func runWorkspaceSubresourcePageSizeTests(t *testing.T, resource string, call func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, provider *workspaceSpyProvider)) {
+	t.Helper()
+
+	cases := []struct {
+		name         string
+		rawQuery     string
+		wantPageSize string
+	}{
+		{
+			name:         "canonical pageSize is accepted",
+			rawQuery:     "pageSize=20",
+			wantPageSize: "20",
+		},
+		{
+			name:         "legacy pagesize is accepted as fallback",
+			rawQuery:     "pagesize=15",
+			wantPageSize: "15",
+		},
+		{
+			name:         "canonical pageSize wins when both are provided",
+			rawQuery:     "pageSize=25&pagesize=10",
+			wantPageSize: "25",
+		},
+		{
+			name:         "pageSize all is accepted",
+			rawQuery:     "pageSize=all",
+			wantPageSize: "all",
+		},
+		{
+			name:         "empty query yields empty pageSize string to provider",
+			rawQuery:     "",
+			wantPageSize: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newWorkspaceSpyProvider()
+
+			path := "/api/workspaces/" + testWorkspaceID + "/" + resource
+			if tc.rawQuery != "" {
+				path += "?" + tc.rawQuery
+			}
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": testWorkspaceID})
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			call(h, rec, req, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status %d, got %d (body=%q)", http.StatusOK, rec.Code, rec.Body.String())
+			}
+
+			if !provider.called {
+				t.Fatalf("expected provider to be called")
+			}
+
+			if provider.observedPageSize != tc.wantPageSize {
+				t.Errorf("provider received pageSize=%q, want %q", provider.observedPageSize, tc.wantPageSize)
+			}
+		})
+	}
+}
+
+func TestGetEnvironmentsOfWorkspaceHandler_AcceptsPageSizeAndLegacyPagesize(t *testing.T) {
+	runWorkspaceSubresourcePageSizeTests(t, "environments", func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, provider *workspaceSpyProvider) {
+		h.GetEnvironmentsOfWorkspaceHandler(rec, req, nil, nil, provider)
+	})
+}
+
+func TestGetDesignsOfWorkspaceHandler_AcceptsPageSizeAndLegacyPagesize(t *testing.T) {
+	runWorkspaceSubresourcePageSizeTests(t, "designs", func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, provider *workspaceSpyProvider) {
+		h.GetDesignsOfWorkspaceHandler(rec, req, nil, nil, provider)
+	})
+}
+
+func TestGetViewsOfWorkspaceHandler_AcceptsPageSizeAndLegacyPagesize(t *testing.T) {
+	runWorkspaceSubresourcePageSizeTests(t, "views", func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, provider *workspaceSpyProvider) {
+		h.GetViewsOfWorkspaceHandler(rec, req, nil, nil, provider)
+	})
+}
+
+func TestGetTeamsOfWorkspaceHandler_AcceptsPageSizeAndLegacyPagesize(t *testing.T) {
+	runWorkspaceSubresourcePageSizeTests(t, "teams", func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, provider *workspaceSpyProvider) {
+		h.GetTeamsOfWorkspaceHandler(rec, req, nil, nil, provider)
+	})
 }
 
 // TestGetWorkspaceByIdHandler_AcceptsOrgIdAndLegacyOrgID mirrors the coverage
