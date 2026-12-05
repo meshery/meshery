@@ -148,7 +148,9 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   );
 
   const handleToggle = useCallback((_event: React.MouseEvent, next: string[]) => {
-    setFollow(next.includes('follow'));
+    const nextFollow = next.includes('follow');
+    setFollow(nextFollow);
+    if (!nextFollow) setPaused(false);
     setTimestamps(next.includes('timestamps'));
     setPrevious(next.includes('previous'));
   }, []);
