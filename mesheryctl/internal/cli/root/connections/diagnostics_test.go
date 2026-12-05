@@ -117,6 +117,11 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			findings: "[]", wantDiagnostics: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
 		},
 		{
+			name: "Unicode name unchanged by case folding", target: "東京",
+			pages:    []string{strings.Replace(exact, "private-connection", "東京", 1)},
+			findings: "[]", wantDiagnostics: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
+		},
+		{
 			name: "UUID of another kind falls through to Kubernetes name", target: uuidName, idStatus: http.StatusOK,
 			idBody:   `{"id":"` + uuidName + `","name":"other","kind":"prometheus"}`,
 			pages:    []string{`{"id":"` + connectionId + `","name":"` + uuidName + `","kind":"kubernetes"}`},
