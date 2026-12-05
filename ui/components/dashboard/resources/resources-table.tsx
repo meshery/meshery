@@ -120,6 +120,12 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
   );
   const tableConfig = submenu ? resolvedConfig[workloadType] : resolvedConfig;
 
+  const { toTableRow } = tableConfig;
+  const tableRows = useMemo(
+    () => (toTableRow ? meshSyncResources.map(toTableRow) : meshSyncResources),
+    [meshSyncResources, toTableRow],
+  );
+
   const encodedClusterIds = useMemo(() => JSON.stringify(clusterIds), [clusterIds]);
 
   const { notify } = useNotification();
@@ -343,7 +349,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                 </div>
               </ToolWrapper>
               <ResponsiveDataTable
-                data={meshSyncResources}
+                data={tableRows}
                 columns={tableConfig.columns}
                 options={options}
                 tableCols={tableCols}
