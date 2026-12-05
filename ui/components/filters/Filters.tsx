@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useRouter } from 'next/router';
 import { useTableUrlState } from '@/utils/hooks/useTableUrlState';
 import { useColumnVisibilityPreference } from '@/utils/hooks/useColumnVisibilityPreference';
 import { NoSsr, useHasPermission } from '@sistent/sistent';
@@ -69,6 +70,8 @@ function resetSelectedFilter() {
 }
 
 function MesheryFilters() {
+  const router = useRouter();
+  const { view } = router.query;
   const canViewFilters = useHasPermission(Keys.CatalogManagementViewFilters);
   const canPublishWasmFilter = useHasPermission(Keys.CatalogManagementPublishWasmFilter);
   const canImportFilter = useHasPermission(Keys.CatalogManagementImportFilter);
@@ -105,7 +108,31 @@ function MesheryFilters() {
   const { width } = useWindowDimensions();
   const [meshModels, setMeshModels] = useState<any[]>([]);
   const { user, catalogVisibility } = useSelector((state) => state.ui);
-  const [viewType, setViewType] = useState<TypeView>('grid');
+  const [viewType, setViewType] = useState<TypeView>(
+    router.isReady !== false && view === 'table' ? 'table' : 'grid',
+  );
+
+  useEffect(() => {
+    if (router.isReady === false) {
+      return;
+    }
+    setViewType(view === 'table' ? 'table' : 'grid');
+  }, [router.isReady, view]);
+
+  const handleViewChange = useCallback(
+    (nextView: TypeView) => {
+      setViewType(nextView);
+      router.replace(
+        {
+          pathname: router.pathname,
+          query: { ...router.query, view: nextView },
+        },
+        undefined,
+        { shallow: true },
+      );
+    },
+    [router],
+  );
 
   //hooks
   const { notify } = useNotification();
@@ -323,10 +350,6 @@ function MesheryFilters() {
   }, [capabilitiesData]);
 
   useEffect(() => {
-    if (viewType === 'grid') setSearch('');
-  }, [viewType]);
-
-  useEffect(() => {
     catalogVisibilityRef.current = catalogVisibility;
     const fetchCatalogFilters = fetchCatalogFilter({
       selector: {
@@ -491,7 +514,11 @@ function MesheryFilters() {
                   )}
 
                   {!selectedFilter.show && (
-                    <ViewSwitch data-cy="table-view" view={viewType} changeView={setViewType} />
+                    <ViewSwitch
+                      data-cy="table-view"
+                      view={viewType}
+                      changeView={handleViewChange}
+                    />
                   )}
                 </div>
               </ToolWrapper>
