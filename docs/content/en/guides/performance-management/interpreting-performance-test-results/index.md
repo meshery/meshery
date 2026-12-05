@@ -14,7 +14,9 @@ For Fortio runs, the **Errors** field in the result metadata and chart title
 shows the percentage of all requests that failed. Meshery uses Fortio's measured
 failure count when it is valid. If that count is missing or invalid, Meshery
 counts HTTP 2xx and 418 responses and gRPC `SERVING` responses as successes.
-All other requests count as failures in that calculation.
+All other requests count as failures in that calculation. If the request total
+is invalid, or the fallback success counts are invalid or exceed that total,
+both displays show `N/A`.
 
 <img src="images/performance-dashboard.png" alt="Performance results in Meshery" />
 
