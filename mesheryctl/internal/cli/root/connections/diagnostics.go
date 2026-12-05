@@ -123,38 +123,56 @@ func resolveDiagnosticConnection(target string) (uuid.UUID, error) {
 	noMatch := utils.ErrInvalidArgument(errors.New("no matching Kubernetes connection found"))
 	lookupFailed := utils.ErrFailRequest(errors.New("could not look up the Kubernetes connection"))
 
-	if id, err := uuid.FromString(target); err == nil {
+	if id, err := uuid.FromString(target); err == nil && id != uuid.Nil {
 		conn, err := fetchConnectionByID(id.String())
 		if err != nil {
 			return uuid.Nil, lookupFailed
 		}
-		if conn == nil || id == uuid.Nil || conn.ID != id {
-			return uuid.Nil, noMatch
+		if conn != nil {
+			if conn.ID != id {
+				return uuid.Nil, lookupFailed
+			}
+			if !strings.EqualFold(conn.Kind, "kubernetes") {
+				return uuid.Nil, utils.ErrInvalidArgument(errors.New("diagnostics require a Kubernetes connection"))
+			}
+			return id, nil
 		}
-		if !strings.EqualFold(conn.Kind, "kubernetes") {
-			return uuid.Nil, utils.ErrInvalidArgument(errors.New("diagnostics require a Kubernetes connection"))
-		}
-		return id, nil
 	}
 
 	const pageSize = 100
-	query := url.Values{"kind": {"kubernetes"}, "search": {target}, "pageSize": {strconv.Itoa(pageSize)}}
+	query := url.Values{"kind": {"kubernetes"}, "search": {target}, "pageSize": {strconv.Itoa(pageSize)}, "order": {"createdAt asc"}}
+	inconsistent := utils.ErrInvalidArgument(errors.New("could not verify the connection listing; use the connection UUID"))
+	seen := make(map[uuid.UUID]struct{})
 	var id uuid.UUID
+	var total int
 	for page := 0; ; page++ {
 		query.Set("page", strconv.Itoa(page))
 		result, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?" + query.Encode())
 		if err != nil {
 			return uuid.Nil, lookupFailed
 		}
+		if page == 0 {
+			total = result.TotalCount
+		}
+		if result.TotalCount != total || len(result.Connections) != min(pageSize, total-len(seen)) {
+			return uuid.Nil, inconsistent
+		}
 		for _, conn := range result.Connections {
-			if conn != nil && conn.ID != uuid.Nil && conn.Name == target && strings.EqualFold(conn.Kind, "kubernetes") {
-				if id != uuid.Nil && id != conn.ID {
+			if conn == nil || conn.ID == uuid.Nil {
+				return uuid.Nil, inconsistent
+			}
+			if _, exists := seen[conn.ID]; exists {
+				return uuid.Nil, inconsistent
+			}
+			seen[conn.ID] = struct{}{}
+			if conn.Name == target && strings.EqualFold(conn.Kind, "kubernetes") {
+				if id != uuid.Nil {
 					return uuid.Nil, utils.ErrInvalidArgument(errors.New("multiple Kubernetes connections have that name; use the connection UUID"))
 				}
 				id = conn.ID
 			}
 		}
-		if (page+1)*pageSize >= result.TotalCount {
+		if len(seen) == total {
 			break
 		}
 	}
