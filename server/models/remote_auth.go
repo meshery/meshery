@@ -104,6 +104,15 @@ type tokenRefreshCall struct {
 // refresh per token is sent at a time, while callers waiting on that refresh
 // remain independently cancellable.
 func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
+
 	for {
 		l.TokenStoreMut.Lock()
 		newTokenString := strings.TrimSpace(l.TokenStore[tokenString])
@@ -167,12 +176,13 @@ func (l *RemoteProvider) requestTokenRefresh(ctx context.Context, tokenString st
 	if err != nil {
 		return "", ErrMarshal(err, "refreshing token")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.RemoteProviderURL+"/refresh", bytes.NewReader(jsonString))
+	refreshReq, err := http.NewRequestWithContext(ctx, http.MethodPost, l.RemoteProviderURL+"/refresh", bytes.NewReader(jsonString))
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	r, err := http.DefaultClient.Do(req)
+	refreshReq.Header.Set("Content-Type", "application/json; charset=utf-8")
+	c := &http.Client{}
+	r, err := c.Do(refreshReq)
 	if err != nil {
 		return "", err
 	}
