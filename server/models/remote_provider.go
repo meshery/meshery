@@ -103,6 +103,9 @@ type RemoteProvider struct {
 	mostRecentTokenMut    sync.RWMutex
 	saveConnectionTimeout time.Duration
 
+	// keysMu guards Keys.
+	keysMu sync.RWMutex
+
 	// propertiesMu guards full-struct writes to the embedded
 	// ProviderProperties (Initialize / SetProviderProperties /
 	// VerifyAvailability) so the boot-time concurrent verification path and
