@@ -18,6 +18,7 @@ import (
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -809,6 +810,40 @@ func TestReplaceMeshsyncResourceMetadata(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Key != "app" || rows[0].Value != "v2" {
 		t.Fatalf("unexpected metadata: %+v", rows)
+	}
+}
+
+func TestReplaceMeshsyncResourceConfigMapContent(t *testing.T) {
+	db := newMeshSyncTestDB(t)
+	handler := &MeshsyncDataHandler{dbHandler: *db}
+	obj := &meshsyncmodel.KubernetesResource{
+		APIVersion: "v1", Kind: "ConfigMap", ClusterID: "cluster",
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			Name: "settings", Namespace: "default", ResourceVersion: "1",
+		},
+		Data: `{"mode":"red"}`, BinaryData: `{"logo":"AQ=="}`,
+	}
+	require.NoError(t, db.Create(obj).Error)
+
+	for _, update := range []struct {
+		version, data, binaryData string
+	}{
+		{"2", `{"mode":"blue"}`, `{"logo":"Ag=="}`},
+		{"3", "", `{"logo":"Ag=="}`},
+		{"4", `{"mode":"green"}`, ""},
+		{"5", "", `{"logo":"Aw=="}`},
+		{"6", "", ""},
+	} {
+		obj.Data, obj.BinaryData = update.data, update.binaryData
+		obj.KubernetesResourceMeta.ResourceVersion = update.version
+		require.NoError(t, handler.replaceMeshsyncResource(obj))
+
+		var stored meshsyncmodel.KubernetesResource
+		require.NoError(t, db.Preload("KubernetesResourceMeta").First(&stored, "id = ?", obj.ID).Error)
+		assert.Equal(t, update.data, stored.Data, "data at version %s", update.version)
+		assert.Equal(t, update.binaryData, stored.BinaryData, "binaryData at version %s", update.version)
+		require.NotNil(t, stored.KubernetesResourceMeta)
+		assert.Equal(t, update.version, stored.KubernetesResourceMeta.ResourceVersion)
 	}
 }
 

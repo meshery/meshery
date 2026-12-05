@@ -331,6 +331,14 @@ func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.Kubern
 		if err := tx.Where("id = ?", obj.ID).Delete(&meshsyncmodel.KubernetesKeyValue{}).Error; err != nil {
 			return err
 		}
+		// ConfigMap watch updates are snapshots. Struct updates skip empty
+		// strings, so explicitly persist the contents when a field is cleared.
+		if obj.APIVersion == "v1" && obj.Kind == "ConfigMap" && (obj.Data == "" || obj.BinaryData == "") {
+			if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", obj.ID).
+				Updates(map[string]any{"data": obj.Data, "binary_data": obj.BinaryData}).Error; err != nil {
+				return err
+			}
+		}
 		return tx.Session(&gorm.Session{FullSaveAssociations: true}).Updates(obj).Error
 	})
 }
