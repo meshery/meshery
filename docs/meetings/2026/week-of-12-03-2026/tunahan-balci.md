@@ -7,7 +7,7 @@ My areas of interest are in DevOps, Cloud Native infrastructure and backend deve
 I have experience with the following technologies:
 - Kubernetes (on-prem: kubeadm, K3S; GPU Computing with Nvidia Operator)
 - Kubernetes Autoscaling (KEDA Autoscaler, HPA)
-- GitOps tools (HadoLint, Semgrep SAST, Trivy, Harbor)
+- Security and supply-chain tools (Hadolint, Semgrep SAST, Trivy, Harbor)
 - DevSecOps tools (Kyverno, Calico, Vault, Sealed Secrets)
 - Observability tools & libraries (Prometheus, Grafana, Alertmanager, Alloy, Loki, Open Telemetry)
 - CI/CD pipelines (GitHub Actions, GitLab CI; on-prem runner setups)
