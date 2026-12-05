@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -762,6 +763,12 @@ func TestRemoteProviderSyncPreferencesRestartsAfterConcurrentStop(t *testing.T) 
 
 	oldDone := make(chan struct{})
 	oldStop := make(chan struct{})
+	doneClosed := false
+	defer func() {
+		if !doneClosed {
+			close(oldDone)
+		}
+	}()
 
 	provider.syncMu.Lock()
 	provider.syncActive = true
@@ -796,6 +803,7 @@ func TestRemoteProviderSyncPreferencesRestartsAfterConcurrentStop(t *testing.T) 
 	}
 
 	close(oldDone)
+	doneClosed = true
 
 	select {
 	case <-stopReturned:
@@ -934,6 +942,100 @@ func TestRemoteProviderCapabilityRemovalSupersedesPendingPreferenceRestart(t *te
 	}
 	if restartPending {
 		t.Fatal("expected no pending restart after capability removal")
+	}
+}
+
+// Accepted preference updates must survive cancellation when SyncPrefs is
+// removed and restored while an earlier request is in flight.
+func TestRemoteProviderPreferenceQueueSurvivesCapabilityFlap(t *testing.T) {
+	firstRequestStarted := make(chan struct{}, 1)
+	delivered := make(chan string, 2)
+	var firstAttempts atomic.Int64
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("failed to read preference request: %v", err)
+			return
+		}
+
+		switch {
+		case strings.Contains(string(body), "org-flap-first"):
+			attempt := firstAttempts.Add(1)
+			if attempt == 1 {
+				firstRequestStarted <- struct{}{}
+				<-r.Context().Done()
+				return
+			}
+			delivered <- "first"
+			w.WriteHeader(http.StatusCreated)
+
+		case strings.Contains(string(body), "org-flap-second"):
+			delivered <- "second"
+			w.WriteHeader(http.StatusCreated)
+
+		default:
+			t.Errorf("unexpected preference request body: %s", body)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+	t.Cleanup(provider.StopSyncPreferences)
+
+	syncProps := ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	}
+	noSyncProps := ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+	}
+
+	provider.SetProviderProperties(syncProps)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+	first := NewDefaultPreference()
+	first.SelectedOrganizationID = "org-flap-first"
+	if err := provider.RecordPreferences(req, "user-flap-first", first); err != nil {
+		t.Fatalf("failed to queue first preference: %v", err)
+	}
+
+	select {
+	case <-firstRequestStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first preference request did not start")
+	}
+
+	second := NewDefaultPreference()
+	second.SelectedOrganizationID = "org-flap-second"
+	if err := provider.RecordPreferences(req, "user-flap-second", second); err != nil {
+		t.Fatalf("failed to queue second preference: %v", err)
+	}
+
+	provider.setProviderPropertiesAndReconcile(noSyncProps)
+	provider.setProviderPropertiesAndReconcile(syncProps)
+
+	for _, expected := range []string{"first", "second"} {
+		select {
+		case got := <-delivered:
+			if got != expected {
+				t.Fatalf("delivery order: got %q, want %q", got, expected)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %q preference delivery", expected)
+		}
+	}
+
+	if got := firstAttempts.Load(); got < 2 {
+		t.Fatalf("first preference was not retried after cancellation; attempts=%d", got)
 	}
 }
 
@@ -1096,6 +1198,12 @@ func TestRemoteProviderRecordPreferencesWaitsForStoppingWorker(t *testing.T) {
 	oldCancel()
 
 	oldDone := make(chan struct{})
+	doneClosed := false
+	defer func() {
+		if !doneClosed {
+			close(oldDone)
+		}
+	}()
 
 	provider.syncMu.Lock()
 	provider.syncActive = true
@@ -1136,6 +1244,7 @@ func TestRemoteProviderRecordPreferencesWaitsForStoppingWorker(t *testing.T) {
 	}
 
 	close(oldDone)
+	doneClosed = true
 
 	select {
 	case err := <-result:

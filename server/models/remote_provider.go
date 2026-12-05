@@ -116,15 +116,16 @@ type RemoteProvider struct {
 	// provider and token cookie expiry bound
 	CookieDuration time.Duration
 
-	syncStopChan       chan struct{}
-	syncChan           chan *userSession
-	syncMu             sync.Mutex
-	syncActive         bool
-	syncCtx            context.Context
-	syncCancel         context.CancelFunc
-	syncDone           chan struct{}
-	syncStopping       bool
-	syncRestartPending bool
+	syncStopChan        chan struct{}
+	syncChan            chan *userSession
+	pendingSyncSessions []*userSession
+	syncMu              sync.Mutex
+	syncActive          bool
+	syncCtx             context.Context
+	syncCancel          context.CancelFunc
+	syncDone            chan struct{}
+	syncStopping        bool
+	syncRestartPending  bool
 
 	// correlatesConditions records whether the remote provider was last seen
 	// applying condition correlation: the answer to the most recent create
@@ -588,19 +589,69 @@ func (l *RemoteProvider) startSyncPreferencesLocked() {
 	l.syncStopping = false
 
 	go func() {
-		defer close(done)
+		var inFlight *userSession
+
+		defer func() {
+			if ctx.Err() != nil {
+				// Preserve the interrupted request first, then the channel's
+				// buffered entries, then anything already waiting in the FIFO.
+				l.syncMu.Lock()
+				pending := make([]*userSession, 0,
+					len(l.pendingSyncSessions)+len(syncChan)+1)
+
+				if inFlight != nil {
+					pending = append(pending, inFlight)
+				}
+
+				for {
+					select {
+					case queued := <-syncChan:
+						if queued != nil {
+							pending = append(pending, queued)
+						}
+					default:
+						pending = append(pending, l.pendingSyncSessions...)
+						l.pendingSyncSessions = pending
+						l.syncMu.Unlock()
+						close(done)
+						return
+					}
+				}
+			}
+
+			close(done)
+		}()
+
 		for {
+			// Refill the worker channel without blocking while holding syncMu.
+			l.syncMu.Lock()
+			for len(l.pendingSyncSessions) > 0 && len(syncChan) < cap(syncChan) {
+				syncChan <- l.pendingSyncSessions[0]
+				l.pendingSyncSessions = l.pendingSyncSessions[1:]
+			}
+			l.syncMu.Unlock()
+
 			select {
 			case <-ctx.Done():
 				return
 			case uSess := <-syncChan:
-				if ctx.Err() != nil {
-					return
-				}
 				if uSess == nil {
 					continue
 				}
+
+				inFlight = uSess
+				if ctx.Err() != nil {
+					return
+				}
+
 				l.executePrefSync(ctx, uSess.token, uSess.session)
+				if ctx.Err() != nil {
+					return
+				}
+
+				// Preserve existing behavior for ordinary remote failures.
+				// Only cancellation causes the in-flight item to be replayed.
+				inFlight = nil
 			}
 		}
 	}()
@@ -779,7 +830,11 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
-	providerURL, _ := url.Parse(providerProperties.ProviderURL)
+	providerURLValue := providerProperties.ProviderURL
+	if providerURLValue == "" {
+		providerURLValue = l.RemoteProviderURL
+	}
+	providerURL, _ := url.Parse(providerURLValue)
 	errorUI := "/error"
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
@@ -4454,6 +4509,20 @@ func (l *RemoteProvider) DeleteSchedule(req *http.Request, scheduleID string) ([
 	return nil, ErrDelete(fmt.Errorf("could not retrieve schedule from remote provider"), string(bdr), resp.StatusCode)
 }
 
+// PreferenceSavedButRemoteSyncNotQueuedError indicates that preferences
+// were persisted locally, but remote synchronization could not be queued.
+type PreferenceSavedButRemoteSyncNotQueuedError struct {
+	Err error
+}
+
+func (e *PreferenceSavedButRemoteSyncNotQueuedError) Error() string {
+	return fmt.Sprintf("preference saved locally but remote synchronization was not queued: %v", e.Err)
+}
+
+func (e *PreferenceSavedButRemoteSyncNotQueuedError) Unwrap() error {
+	return e.Err
+}
+
 // RecordPreferences persists preferences locally and queues remote
 // synchronization without blocking on a full queue.
 func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, data *Preference) error {
@@ -4467,7 +4536,7 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 
 	tokenVal, err := l.GetToken(req)
 	if err != nil {
-		return fmt.Errorf("preference saved locally but remote synchronization was not queued: %w", err)
+		return &PreferenceSavedButRemoteSyncNotQueuedError{Err: err}
 	}
 
 	session := &userSession{
@@ -4480,10 +4549,7 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 
 		if !l.supportsFeature(SyncPrefs) {
 			l.syncMu.Unlock()
-			return fmt.Errorf(
-				"preference saved locally but remote synchronization was not queued: %w",
-				ErrInvalidCapability("SyncPrefs", l.Name()),
-			)
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: ErrInvalidCapability("SyncPrefs", l.Name())}
 		}
 
 		if !l.syncActive {
@@ -4496,7 +4562,7 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 			l.syncMu.Unlock()
 
 			if done == nil {
-				return fmt.Errorf("preference saved locally but remote synchronization worker is stopping without a completion signal")
+				return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization worker is stopping without a completion signal")}
 			}
 
 			<-done
@@ -4506,7 +4572,18 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 
 		if l.syncChan == nil || l.syncCtx == nil || l.syncCtx.Err() != nil {
 			l.syncMu.Unlock()
-			return fmt.Errorf("preference saved locally but remote synchronization worker is not accepting updates")
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization worker is not accepting updates")}
+		}
+
+		if len(l.pendingSyncSessions)+len(l.syncChan) >= cap(l.syncChan) {
+			l.syncMu.Unlock()
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization queue is full")}
+		}
+
+		if len(l.pendingSyncSessions) > 0 {
+			l.pendingSyncSessions = append(l.pendingSyncSessions, session)
+			l.syncMu.Unlock()
+			return nil
 		}
 
 		select {
@@ -4515,7 +4592,7 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 			return nil
 		default:
 			l.syncMu.Unlock()
-			return fmt.Errorf("preference saved locally but remote synchronization queue is full")
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization queue is full")}
 		}
 	}
 }

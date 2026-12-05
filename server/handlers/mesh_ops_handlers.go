@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -117,6 +118,7 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		meshAdapters = []*models.Adapter{}
 	}
 	var err error
+	var deletedAdapter *models.Adapter
 
 	switch req.Method {
 	case http.MethodPost:
@@ -135,9 +137,40 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 			return // error is handled appropriately in the relevant method
 		}
 	case http.MethodDelete:
-		meshAdapters, err = h.deleteAdapter(meshAdapters, w, req)
-		if err != nil {
-			return // error is handled appropriately in the relevant method
+		adapterLoc := req.URL.Query().Get("adapter")
+		for _, adapter := range meshAdapters {
+			if adapter.Location == adapterLoc {
+				adapterCopy := *adapter
+				deletedAdapter = &adapterCopy
+				break
+			}
+		}
+
+		// A deletion may already be persisted even though a previous
+		// request failed before updating the runtime tracker.
+		if deletedAdapter == nil && h.config != nil && h.config.AdapterTracker != nil {
+			for _, adapter := range h.config.AdapterTracker.GetAdapters(req.Context()) {
+				if adapter.Location == adapterLoc {
+					adapterCopy := adapter
+					deletedAdapter = &adapterCopy
+					break
+				}
+			}
+		}
+
+		if deletedAdapter == nil {
+			// Preserve the existing 400 response for unknown adapters.
+			_, err = h.deleteAdapter(meshAdapters, w, req)
+			return
+		}
+
+		// If the adapter is already absent from preferences, this is a
+		// retry of persistence/synchronization, not another slice deletion.
+		if deletedAdapterInPreferences(meshAdapters, adapterLoc) {
+			meshAdapters, err = h.deleteAdapter(meshAdapters, w, req)
+			if err != nil {
+				return
+			}
 		}
 	default:
 		// Correct status is 405 (Method Not Allowed), not 404 — the
@@ -149,9 +182,23 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 	prefObj.MeshAdapters = meshAdapters
 	err = provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil {
+		// A typed error means local persistence succeeded, but remote
+		// synchronization could not be queued.
+		var savedSyncErr *models.PreferenceSavedButRemoteSyncNotQueuedError
+		if deletedAdapter != nil &&
+			h.config != nil &&
+			h.config.AdapterTracker != nil &&
+			errors.As(err, &savedSyncErr) {
+			h.config.AdapterTracker.RemoveAdapter(req.Context(), *deletedAdapter)
+		}
+
 		h.log.Error(ErrRecordPreferences(err))
 		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
 		return
+	}
+
+	if deletedAdapter != nil && h.config != nil && h.config.AdapterTracker != nil {
+		h.config.AdapterTracker.RemoveAdapter(req.Context(), *deletedAdapter)
 	}
 
 	err = json.NewEncoder(w).Encode(meshAdapters)
@@ -225,6 +272,15 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 	return meshAdapters, nil
 }
 
+func deletedAdapterInPreferences(meshAdapters []*models.Adapter, location string) bool {
+	for _, adapter := range meshAdapters {
+		if adapter.Location == location {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseWriter, req *http.Request) ([]*models.Adapter, error) {
 	adapterLoc := req.URL.Query().Get("adapter")
 	h.log.Debug("URL of adapter to be removed: ", adapterLoc)
@@ -241,10 +297,6 @@ func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseW
 		h.log.Error(ErrValidAdapter)
 		writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
 		return meshAdapters, ErrValidAdapter
-	}
-
-	if h.config != nil && h.config.AdapterTracker != nil {
-		h.config.AdapterTracker.RemoveAdapter(req.Context(), *meshAdapters[aID])
 	}
 
 	newMeshAdapters := []*models.Adapter{}
