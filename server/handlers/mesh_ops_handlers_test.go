@@ -67,9 +67,9 @@ func (m *mockAdaptersTracker) UndeployAdapter(_ context.Context, _ models.Adapte
 	return nil
 }
 
-// TestDeleteAdapterRemovesFromAdapterTracker verifies that deleteAdapter removes the adapter
-// from both the preference slice and the runtime AdapterTracker to prevent resurrection on session sync.
-func TestDeleteAdapterRemovesFromAdapterTracker(t *testing.T) {
+// TestDeleteAdapterOnlyUpdatesPreferenceSlice verifies that deleteAdapter
+// calculates the preference update without mutating the runtime tracker.
+func TestDeleteAdapterOnlyUpdatesPreferenceSlice(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
 		t.Fatalf("failed to create logger: %v", err)
@@ -83,54 +83,177 @@ func TestDeleteAdapterRemovesFromAdapterTracker(t *testing.T) {
 		Location: "meshery-linkerd:10001",
 		Name:     "meshery-linkerd",
 	}
-
 	tracker := newMockAdaptersTracker(*adapterA, *adapterB)
 
 	h := &Handler{
-		config: &models.HandlerConfig{
-			AdapterTracker: tracker,
-		},
-		log: log,
+		config: &models.HandlerConfig{AdapterTracker: tracker},
+		log:    log,
 	}
 
-	meshAdapters := []*models.Adapter{adapterA, adapterB}
-
-	// Delete adapterA via DELETE request
-	req := httptest.NewRequest(http.MethodDelete, "/api/system/adapter/manage?adapter=meshery-istio:10000", nil)
+	req := httptest.NewRequest(http.MethodDelete,
+		"/api/system/adapter/manage?adapter=meshery-istio:10000", nil)
 	rec := httptest.NewRecorder()
 
-	updatedAdapters, err := h.deleteAdapter(meshAdapters, rec, req)
+	updatedAdapters, err := h.deleteAdapter([]*models.Adapter{adapterA, adapterB}, rec, req)
 	if err != nil {
 		t.Fatalf("deleteAdapter failed unexpectedly: %v", err)
 	}
-
-	// Verify slice removal
-	if len(updatedAdapters) != 1 {
-		t.Fatalf("expected 1 remaining adapter in slice, got %d", len(updatedAdapters))
-	}
-	if updatedAdapters[0].Location != "meshery-linkerd:10001" {
-		t.Errorf("expected remaining adapter to be meshery-linkerd:10001, got %q", updatedAdapters[0].Location)
+	if len(updatedAdapters) != 1 || updatedAdapters[0].Location != adapterB.Location {
+		t.Fatalf("unexpected updated preference adapters: %#v", updatedAdapters)
 	}
 
-	// Verify removal from AdapterTracker
-	remainingInTracker := tracker.GetAdapters(context.Background())
-	if len(remainingInTracker) != 1 {
-		t.Fatalf("expected 1 remaining adapter in tracker, got %d", len(remainingInTracker))
-	}
-	if remainingInTracker[0].Location != "meshery-linkerd:10001" {
-		t.Errorf("expected adapter in tracker to be meshery-linkerd:10001, got %q", remainingInTracker[0].Location)
+	// Tracker mutation is intentionally deferred until RecordPreferences succeeds
+	// or returns the typed local-save/remote-queue failure.
+	tracked := tracker.GetAdapters(context.Background())
+	if len(tracked) != 2 {
+		t.Fatalf("deleteAdapter changed tracker; expected 2 entries, got %d", len(tracked))
 	}
 
-	// Verify non-existent adapter returns error and does not mutate tracker
-	reqNonExistent := httptest.NewRequest(http.MethodDelete, "/api/system/adapter/manage?adapter=non-existent:9999", nil)
-	recNonExistent := httptest.NewRecorder()
+	reqMissing := httptest.NewRequest(http.MethodDelete,
+		"/api/system/adapter/manage?adapter=non-existent:9999", nil)
+	recMissing := httptest.NewRecorder()
 
-	_, err = h.deleteAdapter(updatedAdapters, recNonExistent, reqNonExistent)
+	_, err = h.deleteAdapter(updatedAdapters, recMissing, reqMissing)
 	if err != ErrValidAdapter {
-		t.Errorf("expected ErrValidAdapter for non-existent adapter, got %v", err)
+		t.Errorf("expected ErrValidAdapter for missing adapter, got %v", err)
 	}
-	if recNonExistent.Code != http.StatusBadRequest {
-		t.Errorf("expected status %d for non-existent adapter, got %d", http.StatusBadRequest, recNonExistent.Code)
+	if recMissing.Code != http.StatusBadRequest {
+		t.Errorf("expected status %d for missing adapter, got %d", http.StatusBadRequest, recMissing.Code)
+	}
+	if got := len(tracker.GetAdapters(context.Background())); got != 2 {
+		t.Errorf("missing-adapter request changed tracker; expected 2 entries, got %d", got)
+	}
+}
+
+type meshAdapterRecordPreferencesProvider struct {
+	models.Provider
+	recordErr        error
+	recordCalls      int
+	recordedAdapters []*models.Adapter
+}
+
+func (p *meshAdapterRecordPreferencesProvider) RecordPreferences(
+	_ *http.Request,
+	_ string,
+	data *models.Preference,
+) error {
+	p.recordCalls++
+	p.recordedAdapters = append([]*models.Adapter(nil), data.MeshAdapters...)
+	return p.recordErr
+}
+
+// TestMeshAdapterConfigHandlerTrackerReconciliation verifies tracker changes
+// happen only after successful local persistence, including typed partial success.
+func TestMeshAdapterConfigHandlerTrackerReconciliation(t *testing.T) {
+	tests := []struct {
+		name                 string
+		preferenceHasAdapter bool
+		trackerHasAdapter    bool
+		recordErr            error
+		wantStatus           int
+		wantTracked          bool
+		wantRecordCalls      int
+	}{
+		{
+			name:                 "successful deletion",
+			preferenceHasAdapter: true,
+			trackerHasAdapter:    true,
+			wantStatus:           http.StatusOK,
+			wantTracked:          false,
+			wantRecordCalls:      1,
+		},
+		{
+			name:                 "local persistence failure keeps tracker entry",
+			preferenceHasAdapter: true,
+			trackerHasAdapter:    true,
+			recordErr:            fmt.Errorf("local persistence failed"),
+			wantStatus:           http.StatusInternalServerError,
+			wantTracked:          true,
+			wantRecordCalls:      1,
+		},
+		{
+			name:                 "remote queue failure after local save removes tracker entry",
+			preferenceHasAdapter: true,
+			trackerHasAdapter:    true,
+			recordErr: &models.PreferenceSavedButRemoteSyncNotQueuedError{
+				Err: fmt.Errorf("remote queue full"),
+			},
+			wantStatus:      http.StatusInternalServerError,
+			wantTracked:     false,
+			wantRecordCalls: 1,
+		},
+		{
+			name:                 "retry after preference deletion was already saved",
+			preferenceHasAdapter: false,
+			trackerHasAdapter:    true,
+			wantStatus:           http.StatusOK,
+			wantTracked:          false,
+			wantRecordCalls:      1,
+		},
+		{
+			name:                 "unknown adapter is rejected",
+			preferenceHasAdapter: false,
+			trackerHasAdapter:    false,
+			wantStatus:           http.StatusBadRequest,
+			wantTracked:          false,
+			wantRecordCalls:      0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			log, err := logger.New("test", logger.Options{})
+			if err != nil {
+				t.Fatalf("failed to create logger: %v", err)
+			}
+
+			adapter := &models.Adapter{
+				Location: "meshery-istio:10000",
+				Name:     "meshery-istio",
+			}
+
+			var preferenceAdapters []*models.Adapter
+			if tt.preferenceHasAdapter {
+				preferenceAdapters = []*models.Adapter{adapter}
+			}
+
+			var initialTracked []models.Adapter
+			if tt.trackerHasAdapter {
+				initialTracked = append(initialTracked, *adapter)
+			}
+			tracker := newMockAdaptersTracker(initialTracked...)
+
+			provider := &meshAdapterRecordPreferencesProvider{
+				recordErr: tt.recordErr,
+			}
+
+			h := &Handler{
+				config: &models.HandlerConfig{AdapterTracker: tracker},
+				log:    log,
+			}
+
+			prefObj := &models.Preference{MeshAdapters: preferenceAdapters}
+			user := &models.User{}
+			req := httptest.NewRequest(http.MethodDelete,
+				"/api/system/adapter/manage?adapter="+adapter.Location, nil)
+			rec := httptest.NewRecorder()
+
+			h.MeshAdapterConfigHandler(rec, req, prefObj, user, provider)
+
+			if rec.Code != tt.wantStatus {
+				t.Errorf("status = %d, want %d; body = %q", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			if got := len(tracker.GetAdapters(context.Background())) > 0; got != tt.wantTracked {
+				t.Errorf("adapter tracked = %t, want %t", got, tt.wantTracked)
+			}
+			if provider.recordCalls != tt.wantRecordCalls {
+				t.Errorf("RecordPreferences calls = %d, want %d", provider.recordCalls, tt.wantRecordCalls)
+			}
+			if tt.wantRecordCalls > 0 && len(provider.recordedAdapters) != 0 {
+				t.Errorf("RecordPreferences received %d adapters, want deletion reflected as an empty slice",
+					len(provider.recordedAdapters))
+			}
+		})
 	}
 }
 
