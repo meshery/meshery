@@ -22,7 +22,7 @@ func (h *Handler) ProviderHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "handler configuration not initialized", http.StatusInternalServerError)
 		return
 	}
-	if r == nil {
+	if r == nil || r.URL == nil {
 		writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
 		return
 	}
@@ -79,9 +79,13 @@ func (h *Handler) ProviderHandler(w http.ResponseWriter, r *http.Request) {
 // ProviderProperties shape they expect. Clients that want live updates as
 // remotes settle should subscribe to /api/providers/stream instead of
 // polling this endpoint.
-func (h *Handler) ProvidersHandler(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) ProvidersHandler(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.config == nil {
 		writeJSONError(w, "handler configuration not initialized", http.StatusInternalServerError)
+		return
+	}
+	if r == nil {
+		writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
 		return
 	}
 	// Key the response by the registration map key - that is the value a
@@ -236,7 +240,7 @@ func (h *Handler) ProviderUIHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "handler configuration not initialized", http.StatusInternalServerError)
 		return
 	}
-	if r == nil {
+	if r == nil || r.URL == nil {
 		writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
 		return
 	}
@@ -289,6 +293,10 @@ func (h *Handler) ProviderCapabilityHandler(
 	// change it to use fethc from the meshery server cache
 	providerCapabilities, err := provider.ReadCapabilitiesForUser(user.ID.String())
 	if err != nil {
+		if r == nil {
+			writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
+			return
+		}
 		if h != nil && h.log != nil {
 			h.log.Debugf("User capabilities not found in server store for user_id: %s, trying to fetch capabilities from the remote provider", user.ID.String())
 		}
@@ -314,8 +322,15 @@ func (h *Handler) ProviderComponentsHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
-	if r == nil {
+	if h == nil || h.config == nil {
+		writeJSONError(w, "handler configuration not initialized", http.StatusInternalServerError)
+		return
+	}
+	if r == nil || r.URL == nil {
 		writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
+		return
+	}
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	uiReqBasePath := "/api/provider/extension"
