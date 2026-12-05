@@ -276,3 +276,99 @@ func TestB2OperatorChartVersionFromControllersConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveControllersConfigBrokerTypeOverrideDropsLoadBalancerFields(t *testing.T) {
+	lb := controllersconfig.LoadBalancer
+	clusterIP := controllersconfig.ClusterIP
+	nodePort := controllersconfig.NodePort
+
+	serverDefault := &controllersconfig.MesheryControllersConfig{
+		Broker: &controllersconfig.MesheryBrokerConfig{
+			Service: &controllersconfig.MesheryBrokerServiceConfig{
+				Type:                     &lb,
+				LoadBalancerClass:        strPtr("metallb"),
+				LoadBalancerSourceRanges: []string{"10.0.0.0/8"},
+				Annotations:              map[string]string{"service.beta.kubernetes.io/aws-load-balancer-internal": "true"},
+				ExternalEndpointOverride: strPtr("broker.example.com"),
+			},
+		},
+	}
+
+	for _, targetType := range []controllersconfig.MesheryBrokerServiceConfigType{clusterIP, nodePort} {
+		t.Run(string(targetType), func(t *testing.T) {
+			overrideType := targetType
+			override := &controllersconfig.MesheryControllersConfig{
+				Broker: &controllersconfig.MesheryBrokerConfig{
+					Service: &controllersconfig.MesheryBrokerServiceConfig{
+						Type: &overrideType,
+					},
+				},
+			}
+
+			merged, effective := ResolveControllersConfig(override, serverDefault)
+			if err := ValidateControllersConfig(merged); err != nil {
+				t.Fatalf("expected merged config to be valid, got: %v", err)
+			}
+			if err := ValidateControllersConfig(effective); err != nil {
+				t.Fatalf("expected effective config to be valid, got: %v", err)
+			}
+
+			for name, doc := range map[string]*controllersconfig.MesheryControllersConfig{
+				"merged":    merged,
+				"effective": effective,
+			} {
+				svc := doc.Broker.Service
+				if svc.Type == nil || *svc.Type != targetType {
+					t.Fatalf("%s: expected broker.service.type=%s, got %v", name, targetType, svc.Type)
+				}
+				if svc.LoadBalancerClass != nil {
+					t.Fatalf("%s: expected loadBalancerClass dropped, got %q", name, *svc.LoadBalancerClass)
+				}
+				if len(svc.LoadBalancerSourceRanges) != 0 {
+					t.Fatalf("%s: expected loadBalancerSourceRanges dropped, got %v", name, svc.LoadBalancerSourceRanges)
+				}
+				if svc.Annotations["service.beta.kubernetes.io/aws-load-balancer-internal"] != "true" {
+					t.Fatalf("%s: expected annotations preserved, got %v", name, svc.Annotations)
+				}
+				if svc.ExternalEndpointOverride == nil || *svc.ExternalEndpointOverride != "broker.example.com" {
+					t.Fatalf("%s: expected externalEndpointOverride preserved, got %v", name, svc.ExternalEndpointOverride)
+				}
+			}
+		})
+	}
+
+	t.Run("non-type override preserves LoadBalancer fields", func(t *testing.T) {
+		override := &controllersconfig.MesheryControllersConfig{
+			Broker: &controllersconfig.MesheryBrokerConfig{
+				Service: &controllersconfig.MesheryBrokerServiceConfig{
+					Annotations: map[string]string{"custom": "val"},
+				},
+			},
+		}
+		merged, effective := ResolveControllersConfig(override, serverDefault)
+		if err := ValidateControllersConfig(merged); err != nil {
+			t.Fatalf("expected valid merged config, got: %v", err)
+		}
+		if merged.Broker.Service.LoadBalancerClass == nil || *merged.Broker.Service.LoadBalancerClass != "metallb" {
+			t.Fatalf("expected loadBalancerClass preserved when override leaves type unset")
+		}
+		if len(effective.Broker.Service.LoadBalancerSourceRanges) != 1 {
+			t.Fatalf("expected loadBalancerSourceRanges preserved in effective config")
+		}
+	})
+
+	t.Run("invalid override LoadBalancerClass with non-LB type still fails validation", func(t *testing.T) {
+		override := &controllersconfig.MesheryControllersConfig{
+			Broker: &controllersconfig.MesheryBrokerConfig{
+				Service: &controllersconfig.MesheryBrokerServiceConfig{
+					Type:              &clusterIP,
+					LoadBalancerClass: strPtr("override-lb"),
+				},
+			},
+		}
+		merged, _ := ResolveControllersConfig(override, serverDefault)
+		if err := ValidateControllersConfig(merged); err == nil {
+			t.Fatalf("expected validation error when override itself specifies conflicting loadBalancerClass")
+		}
+	})
+}
