@@ -2,12 +2,9 @@
 title: Installation
 linkTitle: "🗺️ Overview & Installation"
 description: Choose where to run Meshery, on Kubernetes or a Docker host, and find the installation guide for your platform.
-aliases: 
-- /platforms
+aliases:
 - /platforms/
-- /installation/platforms
 - /installation/platforms/
-- /installation/
 weight: 1
 ---
 

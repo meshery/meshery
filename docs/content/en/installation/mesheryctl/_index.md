@@ -2,8 +2,7 @@
 title: Install using mesheryctl
 categories: [mesheryctl]
 aliases:
-- /installation/mesheryctl/
-- /installation/platforms/mesheryctl
+- /installation/platforms/mesheryctl/
 suggested-reading: false
 description: Use Meshery CLI to install Meshery on supported platforms.
 weight: 5
