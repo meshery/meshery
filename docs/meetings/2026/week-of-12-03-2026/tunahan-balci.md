@@ -15,12 +15,12 @@ I have experience with the following technologies:
 - Infrastructure automation (Ansible, VirtualBox, shell scripting)
 - Go (mainly networking libraries)
 - Python (FastAPI)
-- Javascript (Express, Node, React)
+- JavaScript (Express, Node, React)
 - .NET Core, ASP.NET Core
 - Java (Spring Boot)
 
 I look forward to working with and learning from everyone!
 
 Contacts:
-- Linkedın: https://www.linkedin.com/in/tunahan-balci-584320318/
+- LinkedIn: https://www.linkedin.com/in/tunahan-balci-584320318/
 - Portfolio Website: https://tunahanbalci.dev
