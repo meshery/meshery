@@ -343,7 +343,7 @@ export function createPatternsActions(deps) {
     const jsonPatterns = JSON.stringify(patterns);
 
     updateProgress({ showProgress: true });
-    deletePattern({
+    return deletePattern({
       deleteBody: jsonPatterns,
     })
       .unwrap()

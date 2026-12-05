@@ -353,4 +353,19 @@ describe('createPatternsActions', () => {
       event_type: 'error',
     });
   });
+
+  it('deletePatterns returns a thenable promise from the delete mutation', async () => {
+    const deps = baseDeps();
+    deps.deletePattern.mockReturnValue({ unwrap: () => Promise.resolve({}) });
+    const actions = createPatternsActions(deps);
+
+    const result = actions.deletePatterns({ patterns: [{ id: 'p1', name: 'Design 1' }] });
+
+    expect(result).toBeDefined();
+    expect(typeof result?.then).toBe('function');
+    await result;
+    expect(deps.deletePattern).toHaveBeenCalledWith({
+      deleteBody: JSON.stringify({ patterns: [{ id: 'p1', name: 'Design 1' }] }),
+    });
+  });
 });
