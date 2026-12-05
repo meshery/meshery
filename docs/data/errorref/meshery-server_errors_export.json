@@ -4426,6 +4426,24 @@
         "short_description": "Error discover action",
         "probable_cause": "Failed to perform discover action for the kubernetes machine",
         "suggested_remediation": "Check if provider is passed to machine from golang context correctly\nCheck if connection data is available for this kubernetes machine"
+      },
+      "1504": {
+        "name": "ErrInvalidWorkspaceCode",
+        "code": "1504",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid workspace",
+        "probable_cause": "The workspace object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil workspace or payload is provided"
+      },
+      "1505": {
+        "name": "ErrInvalidEnvironmentCode",
+        "code": "1505",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid environment",
+        "probable_cause": "The environment object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil environment or payload is provided"
       }
     }
   }
