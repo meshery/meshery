@@ -76,3 +76,52 @@ func TestMakeRequest_Failures(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateErrorReferenceDetails(t *testing.T) {
+	tests := []struct {
+		name              string
+		referenceCodeName string
+		code              string
+		expected          string
+	}{
+		{
+			name:              "standard hyphenated error code",
+			referenceCodeName: "ErrFailRequestCode",
+			code:              "mesheryctl-1090",
+			expected:          "\nFor additional details see https://docs.meshery.io/reference/error-codes#ErrFailRequestCode-1090",
+		},
+		{
+			name:              "multi-segment prefix extracts final numeric suffix",
+			referenceCodeName: "ErrFailRequestCode",
+			code:              "meshkit-errors-1090",
+			expected:          "\nFor additional details see https://docs.meshery.io/reference/error-codes#ErrFailRequestCode-1090",
+		},
+		{
+			name:              "hyphenless error code does not panic",
+			referenceCodeName: "ErrFailRequestCode",
+			code:              "1090",
+			expected:          "\nFor additional details see https://docs.meshery.io/reference/error-codes#ErrFailRequestCode-1090",
+		},
+		{
+			name:              "empty error code omits trailing hyphen",
+			referenceCodeName: "ErrFailRequestCode",
+			code:              "",
+			expected:          "\nFor additional details see https://docs.meshery.io/reference/error-codes#ErrFailRequestCode",
+		},
+		{
+			name:              "trailing hyphen falls back to original code",
+			referenceCodeName: "ErrFailRequestCode",
+			code:              "mesheryctl-",
+			expected:          "\nFor additional details see https://docs.meshery.io/reference/error-codes#ErrFailRequestCode-mesheryctl-",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := generateErrorReferenceDetails(tc.referenceCodeName, tc.code)
+			if got != tc.expected {
+				t.Fatalf("generateErrorReferenceDetails(%q, %q) = %q, want %q", tc.referenceCodeName, tc.code, got, tc.expected)
+			}
+		})
+	}
+}
