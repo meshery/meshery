@@ -41,10 +41,54 @@ vi.mock('../../public/static/img/drawer-icons/configuration_hover_svg', () => ({
 
 import PatternServiceForm from './PatternServiceForm';
 
-const configMapPath = path.resolve(
-  __dirname,
-  '../../../models/kubernetes/v1.35.0/v1.0.0/components/ConfigMap.json',
-);
+// The seeded model catalog carries one directory per Kubernetes release, and the
+// newest one moves whenever the models are re-seeded. Resolve the fixture at run
+// time instead of pinning a version, so a version bump cannot fail this test for
+// a reason unrelated to field clearing.
+function compareVersions(a: string, b: string): number {
+  // Drop any prerelease suffix first: `Number('0-alpha')` is NaN, which would
+  // make the comparison below unstable if a prerelease were ever the only match.
+  const parse = (version: string) =>
+    version
+      .replace(/^v/, '')
+      .split('-')[0]
+      .split('.')
+      .map((part) => Number(part) || 0);
+  const left = parse(a);
+  const right = parse(b);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const diff = (left[i] ?? 0) - (right[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function resolveConfigMapPath(): string {
+  const modelsDir = path.resolve(__dirname, '../../../models/kubernetes');
+  const expected = 'models/kubernetes/<version>/v1.0.0/components/ConfigMap.json';
+
+  const versions = fs
+    .readdirSync(modelsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .filter((version) =>
+      fs.existsSync(path.join(modelsDir, version, 'v1.0.0', 'components', 'ConfigMap.json')),
+    );
+
+  if (versions.length === 0) {
+    throw new Error(`No Kubernetes model fixture found under ${modelsDir}. Expected ${expected}.`);
+  }
+
+  // Prefer a stable release over an alpha/beta/rc one, then take the highest
+  // version, so the fixture stays deterministic across re-seeds.
+  const stable = versions.filter((version) => !version.includes('-'));
+  const candidates = stable.length > 0 ? stable : versions;
+  const newest = candidates.sort(compareVersions)[candidates.length - 1];
+
+  return path.join(modelsDir, newest, 'v1.0.0', 'components', 'ConfigMap.json');
+}
+
+const configMapPath = resolveConfigMapPath();
 const rawConfigMap = JSON.parse(fs.readFileSync(configMapPath, 'utf8'));
 const configMapSchema =
   typeof rawConfigMap.component.schema === 'string'
@@ -144,8 +188,6 @@ describe('clearing a component settings field', () => {
       onSettingsChange,
     );
 
-    const ids = Array.from(document.querySelectorAll('input')).map((i) => i.id);
-    console.log('NUMERIC INPUT IDS:', JSON.stringify(ids));
     const input = document.querySelector('input[id$="_replicas"]') as HTMLInputElement;
     expect(input.value).toBe('4096');
 
@@ -160,6 +202,34 @@ describe('clearing a component settings field', () => {
       () => expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ replicas: 99 }),
       { timeout: 5000 },
     );
+  });
+
+  it('clears a numeric field and leaves it empty', async () => {
+    const user = userEvent.setup();
+    const onSettingsChange = vi.fn();
+    await mountForm(
+      { type: 'object', properties: { replicas: { type: 'integer', default: 4096 } } },
+      onSettingsChange,
+    );
+
+    const input = document.querySelector('input[id$="_replicas"]') as HTMLInputElement;
+    expect(input.value).toBe('4096');
+
+    await clearField(user, input);
+    expect(input.value).toBe('');
+
+    await user.tab();
+    await waitFor(() => expect(onSettingsChange.mock.calls.length).toBeGreaterThan(0), {
+      timeout: 5000,
+    });
+
+    // The input clears, but the emitted settings still carry the schema default.
+    // `ui:emptyValue: ''` only reaches the widget: RJSF's NumberField runs the
+    // value through `asNumber`, which maps '' to undefined, so the key is unset
+    // and `getDefaultFormState` re-seeds it from `default`. Pinning the current
+    // behaviour here keeps the display/payload divergence visible; a real fix
+    // needs a custom NumberField that preserves '' in form state.
+    expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ replicas: 4096 });
   });
 
   it('still clears a field that has no default', async () => {
