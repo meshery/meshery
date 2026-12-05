@@ -324,6 +324,15 @@ Click a Kubernetes connection's row in the Connections table to open its detail 
 
 The same data is available at `GET /api/system/controllers/diagnostics?connectionId=<id>`.
 
+To save a shareable JSON report for one Kubernetes connection, run:
+
+```sh
+mesheryctl connection view <name-or-id> --diagnostics --output-format json --save
+```
+
+The command prints the report and saves a copy under `~/.meshery/` with a generated filename. The report contains available Operator, MeshSync, and Broker statuses and versions, along with recognized diagnostic codes and predefined next steps. Connection names, IDs, endpoints, credentials, kubeconfig contents, Kubernetes Secrets, environment variables, raw logs, and raw errors are excluded.
+
+
 ## Inspecting MeshSync Directly
 
 When the CLI and UI clients don't explain *why* data is missing or stale, inspect the MeshSync pod directly.

@@ -35,6 +35,7 @@ import (
 type connectionViewFlags struct {
 	outputFormat string
 	save         bool
+	diagnostics  bool
 }
 
 var connectionViewFlagsProvided connectionViewFlags
@@ -43,6 +44,8 @@ var viewConnectionCmd = &cobra.Command{
 	Use:   "view",
 	Short: "View a connection",
 	Long: `View a connection by its ID or name.
+Use --diagnostics to print a shareable JSON report for one Kubernetes connection.
+With --save, a copy is written to ~/.meshery/connection-diagnostics-*.json.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/view`,
 	Example: `
 // View details of a specific connection in default format (yaml)
@@ -53,8 +56,11 @@ mesheryctl connection view [connection-name|connection-id] --output-format json
 
 // View details of a specific connection in json format and save it to a file
 mesheryctl connection view [connection-name|connection-id] --output-format json --save
+
+// Export a shareable diagnostics report for a Kubernetes connection
+mesheryctl connection view [connection-name|connection-id] --diagnostics --output-format json --save
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg))
 		}
@@ -65,6 +71,13 @@ mesheryctl connection view [connection-name|connection-id] --output-format json 
 
 		if strings.TrimSpace(args[0]) == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg))
+		}
+
+		if connectionViewFlagsProvided.diagnostics {
+			if cmd.Flags().Changed("output-format") && !strings.EqualFold(connectionViewFlagsProvided.outputFormat, "json") {
+				return utils.ErrInvalidArgument(errors.New("diagnostics output format must be JSON"))
+			}
+			return nil
 		}
 
 		return display.ValidateOutputFormat(connectionViewFlagsProvided.outputFormat)
@@ -91,8 +104,18 @@ mesheryctl connection view [connection-name|connection-id] --output-format json 
 		}
 
 		if selectedConnection == nil || selectedConnection.ID == uuid.Nil {
+			if connectionViewFlagsProvided.diagnostics {
+				return utils.ErrInvalidArgument(errors.New("no matching Kubernetes connection found"))
+			}
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No connection(s) found for the given name or ID:", connectionNameOrID)
 			return err
+		}
+
+		if connectionViewFlagsProvided.diagnostics {
+			if !strings.EqualFold(selectedConnection.Kind, "kubernetes") {
+				return utils.ErrInvalidArgument(errors.New("diagnostics require a Kubernetes connection"))
+			}
+			return runConnectionDiagnostics(cmd, selectedConnection.ID, connectionViewFlagsProvided.save)
 		}
 
 		savePath := ""
@@ -213,6 +236,7 @@ func fetchConnectionByName(connectionName string) (*connection.Connection, error
 }
 
 func init() {
+	viewConnectionCmd.Flags().BoolVar(&connectionViewFlagsProvided.diagnostics, "diagnostics", false, "Export a shareable JSON diagnostics report for one Kubernetes connection")
 	viewConnectionCmd.Flags().StringVarP(&connectionViewFlagsProvided.outputFormat, "output-format", "o", "yaml", "(optional) format to display in [json|yaml]")
 	viewConnectionCmd.Flags().BoolVarP(&connectionViewFlagsProvided.save, "save", "s", false, "(optional) save output as a JSON/YAML file")
 }
