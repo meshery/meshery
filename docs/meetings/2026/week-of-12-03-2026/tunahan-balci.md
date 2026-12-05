@@ -10,7 +10,7 @@ I have experience with the following technologies:
 - GitOps tools (HadoLint, Semgrep SAST, Trivy, Harbor)
 - DevSecOps tools (Kyverno, Calico, Vault, Sealed Secrets)
 - Observability tools & libraries (Prometheus, Grafana, Alertmanager, Alloy, Loki, Open Telemetry)
-- CI/CD pipelines (Github Actions, GitLab CI; on-prem runner setups)
+- CI/CD pipelines (GitHub Actions, GitLab CI; on-prem runner setups)
 - Linux (mainly Debian)
 - Infrastructure automation (Ansible, VirtualBox, shell scripting)
 - Go (mainly networking libraries)
