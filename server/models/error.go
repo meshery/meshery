@@ -444,12 +444,16 @@ func ErrInvalidPerformanceProfile(err error) error {
 
 // ErrInvalidWorkspace constructs a MeshKit error for nil or invalid workspace inputs.
 func ErrInvalidWorkspace(err error) error {
+	detail := "workspace cannot be nil"
+	if err != nil {
+		detail = err.Error()
+	}
 	return httputil.WithProviderStatus(
 		errors.New(
 			ErrInvalidWorkspaceCode,
 			errors.Alert,
 			[]string{"Invalid workspace"},
-			[]string{err.Error()},
+			[]string{detail},
 			[]string{"The workspace object or payload is nil or invalid"},
 			[]string{"Ensure a valid, non-nil workspace or payload is provided"},
 		),
@@ -459,12 +463,16 @@ func ErrInvalidWorkspace(err error) error {
 
 // ErrInvalidEnvironment constructs a MeshKit error for nil or invalid environment inputs.
 func ErrInvalidEnvironment(err error) error {
+	detail := "environment cannot be nil"
+	if err != nil {
+		detail = err.Error()
+	}
 	return httputil.WithProviderStatus(
 		errors.New(
 			ErrInvalidEnvironmentCode,
 			errors.Alert,
 			[]string{"Invalid environment"},
-			[]string{err.Error()},
+			[]string{detail},
 			[]string{"The environment object or payload is nil or invalid"},
 			[]string{"Ensure a valid, non-nil environment or payload is provided"},
 		),
