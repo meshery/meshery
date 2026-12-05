@@ -485,6 +485,7 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 	})
 
 	t.Run("RunE rejects blank input and trims padded valid provider", func(t *testing.T) {
+		utils.SetupMeshkitLoggerTesting(t, false)
 		setupContextTestEnv(t)
 		t.Cleanup(BreakupFunc)
 
@@ -596,6 +597,7 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 			{name: "confirmed via --yes persists tab and newline trimmed provider", arg: "\tLocal\n", silent: true, wantPrompt: false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				utils.SetupMeshkitLoggerTesting(t, false)
 				setupContextTestEnv(t)
 				t.Cleanup(BreakupFunc)
 
