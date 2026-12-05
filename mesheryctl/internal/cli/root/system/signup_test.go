@@ -41,6 +41,8 @@ import (
 	meshkitErrors "github.com/meshery/meshkit/errors"
 	signupmodel "github.com/meshery/schemas/models/v1beta3/account_signup"
 	openapi_types "github.com/oapi-codegen/runtime/types"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 const (
@@ -1703,40 +1705,77 @@ func TestSignupMockRejectsUnknownSignupID(t *testing.T) {
 	}
 }
 
+func resetSignupSubcommandFlags() {
+	for _, cmd := range []*cobra.Command{signupCmd, signupStartCmd, signupVerifyCmd, signupResendCmd} {
+		cmd.Flags().VisitAll(func(f *pflag.Flag) {
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		})
+	}
+}
+
+func executeSignupCmdIO(t *testing.T, stdin io.Reader, args ...string) (stdout, stderr, logs string, err error) {
+	t.Helper()
+	origFlags := systemSignupFlags
+	origStartFlags := systemSignupStartFlags
+	origVerifyFlags := systemSignupVerifyFlags
+	origResendFlags := systemSignupResendFlags
+	origInteractive := utils.IsInteractiveTerminal
+	origPrompter := newSignupPrompter
+	t.Cleanup(func() {
+		BreakupFunc()
+		resetSignupSubcommandFlags()
+		systemSignupFlags = origFlags
+		systemSignupStartFlags = origStartFlags
+		systemSignupVerifyFlags = origVerifyFlags
+		systemSignupResendFlags = origResendFlags
+		utils.IsInteractiveTerminal = origInteractive
+		newSignupPrompter = origPrompter
+		SystemCmd.SetArgs(nil)
+		SystemCmd.SetIn(nil)
+		SystemCmd.SetOut(nil)
+		SystemCmd.SetErr(nil)
+		SystemCmd.SetContext(context.TODO())
+		for _, c := range []*cobra.Command{signupCmd, signupStartCmd, signupVerifyCmd, signupResendCmd} {
+			c.SetIn(nil)
+			c.SetContext(context.TODO())
+		}
+		SystemCmd.SilenceUsage = false
+		SystemCmd.SilenceErrors = false
+	})
+	BreakupFunc()
+	resetSignupSubcommandFlags()
+	systemSignupFlags = cmdSystemSignupFlags{}
+	systemSignupStartFlags = cmdSystemSignupStartFlags{}
+	systemSignupVerifyFlags = cmdSystemSignupVerifyFlags{}
+	systemSignupResendFlags = cmdSystemSignupResendFlags{}
+	logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+	utils.IsInteractiveTerminal = func() bool { return false }
+	SystemCmd.SilenceUsage = true
+	SystemCmd.SilenceErrors = true
+	var outBuf, errBuf bytes.Buffer
+	SystemCmd.SetOut(&outBuf)
+	SystemCmd.SetErr(&errBuf)
+	SystemCmd.SetIn(stdin)
+	// The root command installs the flag validator in the command context;
+	// PreRunE reads it from there. Set it on the signup commands too: an
+	// earlier test may have left an explicit context on them, which cobra
+	// would keep instead of inheriting the parent's.
+	for _, c := range []*cobra.Command{SystemCmd, signupCmd, signupStartCmd, signupVerifyCmd, signupResendCmd} {
+		mesheryctlflags.InitValidators(c)
+	}
+	SystemCmd.SetArgs(append([]string{"signup"}, args...))
+	err = SystemCmd.Execute()
+	return outBuf.String(), errBuf.String(), logBuf.String(), err
+}
+
 // executeSignupCmd runs the real Cobra command (flag parsing, PreRunE, RunE)
 // through the system command tree, and restores the command and flag state
 // afterwards.
 func executeSignupCmd(t *testing.T, args ...string) error {
 	t.Helper()
-	origFlags := systemSignupFlags
-	origInteractive := utils.IsInteractiveTerminal
-	t.Cleanup(func() {
-		BreakupFunc()
-		systemSignupFlags = origFlags
-		utils.IsInteractiveTerminal = origInteractive
-		SystemCmd.SetArgs(nil)
-		SystemCmd.SetOut(nil)
-		SystemCmd.SetErr(nil)
-		SystemCmd.SetContext(context.TODO())
-		signupCmd.SetContext(context.TODO())
-		SystemCmd.SilenceUsage = false
-		SystemCmd.SilenceErrors = false
-	})
-	BreakupFunc()
-	utils.SetupMeshkitLoggerTesting(t, false)
-	utils.IsInteractiveTerminal = func() bool { return false }
-	SystemCmd.SilenceUsage = true
-	SystemCmd.SilenceErrors = true
-	SystemCmd.SetOut(&bytes.Buffer{})
-	SystemCmd.SetErr(&bytes.Buffer{})
-	// The root command installs the flag validator in the command context;
-	// PreRunE reads it from there. Set it on the signup command too: an
-	// earlier test may have left an explicit context on it, which cobra
-	// would keep instead of inheriting the parent's.
-	mesheryctlflags.InitValidators(SystemCmd)
-	mesheryctlflags.InitValidators(signupCmd)
-	SystemCmd.SetArgs(append([]string{"signup"}, args...))
-	return SystemCmd.Execute()
+	_, _, _, err := executeSignupCmdIO(t, nil, args...)
+	return err
 }
 
 func TestSignupCmdRejectsInvalidEmailFlag(t *testing.T) {
@@ -1857,5 +1896,631 @@ func TestSignupBodyReadFailurePreservesRetryAfter(t *testing.T) {
 	}
 	if len(slept) != 1 || slept[0] != 5*time.Second {
 		t.Errorf("slept = %v, want one 5s rate-limit wait", slept)
+	}
+}
+
+func setupSignupTestConfig(t *testing.T, cloudURL string) (dir, tokenPath string) {
+	t.Helper()
+	dir = t.TempDir()
+	tokenPath = filepath.Join(dir, "auth.json")
+	meshery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/system/version":
+			w.WriteHeader(http.StatusOK)
+		case "/api/providers":
+			writeJSON(w, 200, map[string]utils.Provider{
+				"cloud-key": {ProviderName: "Meshery Cloud", ProviderURL: cloudURL},
+				"None":      {ProviderName: "Local"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(meshery.Close)
+
+	cfg := filepath.Join(dir, "config.yaml")
+	yaml := fmt.Sprintf("contexts:\n  local:\n    endpoint: %s\n    token: default\n    platform: docker\n    components: []\n    channel: stable\n    version: latest\ncurrent-context: local\ntokens:\n  - location: %s\n    name: default\n", meshery.URL, tokenPath)
+	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	utils.SetupCustomContextEnv(t, cfg)
+	return dir, tokenPath
+}
+
+func assertNoSecretLeak(t *testing.T, label, text string, secrets ...string) {
+	t.Helper()
+	for _, s := range secrets {
+		if s != "" && strings.Contains(text, s) {
+			t.Errorf("%s leaked secret %q: %s", label, s, text)
+		}
+	}
+}
+
+func assertMode0600(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("%s mode = %v, want 0600", path, fi.Mode().Perm())
+	}
+}
+
+func TestSignupSubcommandsRegistered(t *testing.T) {
+	subcmds := map[string]*cobra.Command{}
+	for _, c := range signupCmd.Commands() {
+		subcmds[c.Name()] = c
+	}
+	for _, name := range []string{"start", "verify", "resend"} {
+		if subcmds[name] == nil {
+			t.Fatalf("subcommand %q not registered on signup", name)
+		}
+	}
+	if signupStartCmd.Flags().Lookup("password") != nil {
+		t.Error("start must not expose a --password value flag")
+	}
+	for _, f := range []string{"provider", "email", "first-name", "last-name", "password-file", "password-stdin", "output-format"} {
+		if signupStartCmd.Flags().Lookup(f) == nil {
+			t.Errorf("start missing flag --%s", f)
+		}
+	}
+	for _, f := range []string{"signup-id", "code", "output-format"} {
+		if signupVerifyCmd.Flags().Lookup(f) == nil {
+			t.Errorf("verify missing flag --%s", f)
+		}
+	}
+	for _, f := range []string{"signup-id", "output-format"} {
+		if signupResendCmd.Flags().Lookup(f) == nil {
+			t.Errorf("resend missing flag --%s", f)
+		}
+	}
+
+	_, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", "pw.txt", "--password-stdin")
+	if meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+		t.Fatalf("both password flags: err = %v, want %s", err, ErrSignupInvalidInputCode)
+	}
+
+	_, _, _, err = executeSignupCmdIO(t, nil, "start", "--output-format", "xml")
+	if err == nil || !strings.Contains(err.Error(), "output-format") {
+		t.Fatalf("invalid output format: err = %v", err)
+	}
+}
+
+func TestSignupStartAndVerifyWithPasswordFile(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+	pw := "correct horse battery"
+	pwFile := filepath.Join(dir, "pw.txt")
+	if err := os.WriteFile(pwFile, []byte(pw+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, logs, err := executeSignupCmdIO(t, nil,
+		"start", "-p", "cloud-key", "--email", "jane@example.com",
+		"--first-name", "Jane", "--last-name", "Doe",
+		"--password-file", pwFile, "-o", "json",
+	)
+	if err != nil {
+		t.Fatalf("start: %v (stderr=%s logs=%s)", err, stderr, logs)
+	}
+
+	var startOut signupStepOutput
+	if err := json.Unmarshal([]byte(stdout), &startOut); err != nil {
+		t.Fatalf("start JSON %q: %v", stdout, err)
+	}
+	if startOut.Status != signupStatusCodeSent || startOut.SignupID != cloud.id.String() || startOut.Email != "jane@example.com" || startOut.RetryAfterSeconds != 0 {
+		t.Fatalf("startOut = %+v", startOut)
+	}
+
+	statePath := filepath.Join(dir, "signup", startOut.SignupID+".json")
+	assertMode0600(t, statePath)
+	rawState, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if strings.Contains(string(rawState), pw) {
+		t.Error("pending state file must never store the password")
+	}
+	var st pendingSignupState
+	if err := json.Unmarshal(rawState, &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if st.SignupID != cloud.id.String() || st.ProviderKey != "cloud-key" || st.ProviderURL != cloud.srv.URL || len(st.CodeVerifier) != 43 {
+		t.Fatalf("state = %+v", st)
+	}
+	assertNoSecretLeak(t, "start output", stdout+stderr+logs, pw, st.CodeVerifier)
+
+	vStdout, vStderr, vLogs, err := executeSignupCmdIO(t, nil,
+		"verify", "--signup-id", startOut.SignupID, "--code", "123456", "--output-format", "json",
+	)
+	if err != nil {
+		t.Fatalf("verify: %v (stderr=%s logs=%s)", err, vStderr, vLogs)
+	}
+	var verifyOut signupStepOutput
+	if err := json.Unmarshal([]byte(vStdout), &verifyOut); err != nil {
+		t.Fatalf("verify JSON %q: %v", vStdout, err)
+	}
+	if verifyOut.Status != signupStatusVerified || verifyOut.SignupID != startOut.SignupID || verifyOut.Email != "jane@example.com" {
+		t.Fatalf("verifyOut = %+v", verifyOut)
+	}
+
+	assertMode0600(t, tokenPath)
+	tokData, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatalf("read auth.json: %v", err)
+	}
+	var gotTok map[string]string
+	if err := json.Unmarshal(tokData, &gotTok); err != nil {
+		t.Fatal(err)
+	}
+	if gotTok["meshery-provider"] != "cloud-key" || gotTok["token"] != testAccessTok {
+		t.Errorf("auth.json = %v", gotTok)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Errorf("pending state file %s was not deleted after 201", statePath)
+	}
+	assertNoSecretLeak(t, "verify output", vStdout+vStderr+vLogs, pw, st.CodeVerifier, testAccessTok)
+}
+
+func TestSignupStartAndVerifyWithPasswordStdinAndImplicitSignupID(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+	pw := "correct horse battery"
+
+	stdout, stderr, logs, err := executeSignupCmdIO(t, strings.NewReader(pw+"\r\n"),
+		"start", "-p", "cloud-key", "--email", "jane@example.com",
+		"--first-name", "Jane", "--last-name", "Doe",
+		"--password-stdin", "-o", "json",
+	)
+	if err != nil {
+		t.Fatalf("start stdin: %v (stderr=%s logs=%s)", err, stderr, logs)
+	}
+	var startOut signupStepOutput
+	if err := json.Unmarshal([]byte(stdout), &startOut); err != nil {
+		t.Fatalf("start JSON %q: %v", stdout, err)
+	}
+
+	statePath := filepath.Join(dir, "signup", startOut.SignupID+".json")
+	rawState, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st pendingSignupState
+	_ = json.Unmarshal(rawState, &st)
+
+	// Omit --signup-id when only one pending sign-up exists.
+	vStdout, vStderr, vLogs, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if err != nil {
+		t.Fatalf("verify implicit id: %v (stderr=%s logs=%s)", err, vStderr, vLogs)
+	}
+	var verifyOut signupStepOutput
+	if err := json.Unmarshal([]byte(vStdout), &verifyOut); err != nil {
+		t.Fatalf("verify JSON %q: %v", vStdout, err)
+	}
+	if verifyOut.Status != signupStatusVerified || verifyOut.SignupID != startOut.SignupID {
+		t.Fatalf("verifyOut = %+v", verifyOut)
+	}
+	if _, err := os.Stat(tokenPath); err != nil {
+		t.Fatalf("auth.json missing: %v", err)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Errorf("state file still exists: %v", err)
+	}
+	assertNoSecretLeak(t, "stdin flow", stdout+stderr+logs+vStdout+vStderr+vLogs, pw, st.CodeVerifier, testAccessTok)
+}
+
+func TestSignupVerifyRejectsAmbiguousMultiplePending(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	if err := os.WriteFile(pwFile, []byte("correct horse battery"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	otherID := uuid.Must(uuid.NewV4()).String()
+	if _, err := savePendingSignupState(filepath.Join(dir, "signup"), pendingSignupState{
+		SignupID: otherID, Email: "other@example.com", ProviderKey: "cloud-key", ProviderURL: cloud.srv.URL, CodeVerifier: strings.Repeat("a", 43),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+		t.Fatalf("ambiguous verify err = %v", err)
+	}
+
+	// Explicit --signup-id still resolves and completes the intended sign-up.
+	if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--signup-id", cloud.id.String(), "--code", "123456", "-o", "json"); err != nil {
+		t.Fatalf("explicit verify failed: %v", err)
+	}
+}
+
+func TestSignupResendCooldownAndLimit(t *testing.T) {
+	// 1. Active cooldown blocks locally without calling POST /resend-code.
+	cloud1 := newMockCloud(t)
+	cloud1.resendAllowed = time.Now().Add(time.Hour)
+	dir1, _ := setupSignupTestConfig(t, cloud1.srv.URL)
+	pw1 := filepath.Join(dir1, "pw.txt")
+	_ = os.WriteFile(pw1, []byte("correct horse battery"), 0o600)
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pw1, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	rOut1, _, _, err := executeSignupCmdIO(t, nil, "resend", "--signup-id", cloud1.id.String(), "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode {
+		t.Fatalf("cooldown resend err = %v", err)
+	}
+	var rlOut signupStepOutput
+	if err := json.Unmarshal([]byte(rOut1), &rlOut); err != nil {
+		t.Fatalf("cooldown JSON %q: %v", rOut1, err)
+	}
+	if rlOut.RetryAfterSeconds <= 0 || cloud1.callCount("resend") != 0 {
+		t.Fatalf("cooldown out=%+v calls=%d", rlOut, cloud1.callCount("resend"))
+	}
+
+	// 2. Expired cooldown resends once (resendsLeft=1 -> 0), updates state, and next resend is blocked locally.
+	cloud2 := newMockCloud(t)
+	cloud2.resendAllowed = time.Now().Add(-5 * time.Second)
+	cloud2.resendsLeft = 1
+	dir2, tokenPath2 := setupSignupTestConfig(t, cloud2.srv.URL)
+	pw2 := filepath.Join(dir2, "pw.txt")
+	_ = os.WriteFile(pw2, []byte("correct horse battery"), 0o600)
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pw2, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	rOut2, _, _, err := executeSignupCmdIO(t, nil, "resend", "--signup-id", cloud2.id.String(), "-o", "json")
+	if err != nil {
+		t.Fatalf("resend: %v", err)
+	}
+	var sentOut signupStepOutput
+	if err := json.Unmarshal([]byte(rOut2), &sentOut); err != nil {
+		t.Fatalf("resend JSON %q: %v", rOut2, err)
+	}
+	if sentOut.Status != signupStatusCodeSent || cloud2.resendCount() != 1 {
+		t.Fatalf("sentOut=%+v resends=%d", sentOut, cloud2.resendCount())
+	}
+	rawState, err := os.ReadFile(filepath.Join(dir2, "signup", cloud2.id.String()+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updated pendingSignupState
+	if err := json.Unmarshal(rawState, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.ResendsRemaining != 0 {
+		t.Fatalf("updated ResendsRemaining = %d, want 0", updated.ResendsRemaining)
+	}
+
+	_, _, _, err = executeSignupCmdIO(t, nil, "resend", "--signup-id", cloud2.id.String(), "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRefusedCode || cloud2.callCount("resend") != 1 {
+		t.Fatalf("exhausted resend err=%v calls=%d", err, cloud2.callCount("resend"))
+	}
+
+	// Verify with the newly issued code "654321" still completes.
+	if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--signup-id", cloud2.id.String(), "--code", "654321", "-o", "json"); err != nil {
+		t.Fatalf("verify after resend: %v", err)
+	}
+	if _, err := os.Stat(tokenPath2); err != nil {
+		t.Fatalf("auth.json missing after resend+verify: %v", err)
+	}
+}
+
+func TestSignupVerifyProvisioning202AndInProgressReturnJSONWithoutBlocking(t *testing.T) {
+	cloud := newMockCloud(t)
+	cloud.inProgress = 1
+	cloud.provisioningPoll = 1
+	cloud.retryAfter = "5"
+	dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(dir, "signup", cloud.id.String()+".json")
+
+	// 1st verify hits 409 signup_in_progress -> returns provisioning JSON (2s) immediately.
+	startTime := time.Now()
+	out1, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if err != nil || time.Since(startTime) > time.Second {
+		t.Fatalf("in_progress verify err=%v elapsed=%v", err, time.Since(startTime))
+	}
+	var res1 signupStepOutput
+	if err := json.Unmarshal([]byte(out1), &res1); err != nil || res1.Status != signupStatusProvisioning || res1.RetryAfterSeconds != 2 {
+		t.Fatalf("res1 = %+v (raw=%q err=%v)", res1, out1, err)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state must be preserved after signup_in_progress: %v", err)
+	}
+
+	// 2nd verify hits 202 provisioning with Retry-After: 5 -> returns immediately without sleeping 5s.
+	startTime = time.Now()
+	out2, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if err != nil || time.Since(startTime) > time.Second {
+		t.Fatalf("202 verify err=%v elapsed=%v", err, time.Since(startTime))
+	}
+	var res2 signupStepOutput
+	if err := json.Unmarshal([]byte(out2), &res2); err != nil || res2.Status != signupStatusProvisioning || res2.RetryAfterSeconds != 5 {
+		t.Fatalf("res2 = %+v (raw=%q err=%v)", res2, out2, err)
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state must be preserved after 202 provisioning: %v", err)
+	}
+
+	// 3rd verify hits 201 -> finishes and deletes state file.
+	out3, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if err != nil {
+		t.Fatalf("final verify: %v", err)
+	}
+	var res3 signupStepOutput
+	if err := json.Unmarshal([]byte(out3), &res3); err != nil || res3.Status != signupStatusVerified {
+		t.Fatalf("res3 = %+v (raw=%q)", res3, out3)
+	}
+	if _, err := os.Stat(tokenPath); err != nil {
+		t.Fatalf("auth.json missing: %v", err)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Fatalf("state file still exists after 201")
+	}
+}
+
+func TestSignupSplitStep429ReturnsJSONWithoutBlocking(t *testing.T) {
+	cloud := newMockCloud(t)
+	cloud.create429 = 1
+	cloud.rlRetryAfter = "7"
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+	// 429 on start must not sleep 7s and must return JSON with retryAfterSeconds.
+	t0 := time.Now()
+	sOut, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode || time.Since(t0) > time.Second {
+		t.Fatalf("start 429 err=%v elapsed=%v", err, time.Since(t0))
+	}
+	var startRL signupStepOutput
+	if err := json.Unmarshal([]byte(sOut), &startRL); err != nil || startRL.RetryAfterSeconds != 7 {
+		t.Fatalf("start 429 JSON=%q parsed=%+v err=%v", sOut, startRL, err)
+	}
+
+	// Retry start succeeds and creates pending state.
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatalf("retry start: %v", err)
+	}
+	statePath := filepath.Join(dir, "signup", cloud.id.String()+".json")
+	rawBefore, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 429 on verify returns JSON with retryAfterSeconds=7 and preserves codeVerifier.
+	cloud.verifyRateLimit = 1
+	t0 = time.Now()
+	vOut, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode || time.Since(t0) > time.Second {
+		t.Fatalf("verify 429 err=%v elapsed=%v", err, time.Since(t0))
+	}
+	var verifyRL signupStepOutput
+	if err := json.Unmarshal([]byte(vOut), &verifyRL); err != nil || verifyRL.RetryAfterSeconds != 7 || verifyRL.SignupID != cloud.id.String() {
+		t.Fatalf("verify 429 JSON=%q parsed=%+v err=%v", vOut, verifyRL, err)
+	}
+	rawAfter, err := os.ReadFile(statePath)
+	if err != nil || !bytes.Equal(rawBefore, rawAfter) {
+		t.Fatalf("verify 429 modified or deleted pending state")
+	}
+
+	// 429 on resend returns JSON with retryAfterSeconds=7 and preserves codeVerifier.
+	cloud.resend429 = 1
+	t0 = time.Now()
+	rOut, _, _, err := executeSignupCmdIO(t, nil, "resend", "--signup-id", cloud.id.String(), "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode || time.Since(t0) > time.Second {
+		t.Fatalf("resend 429 err=%v elapsed=%v", err, time.Since(t0))
+	}
+	var resendRL signupStepOutput
+	if err := json.Unmarshal([]byte(rOut), &resendRL); err != nil || resendRL.RetryAfterSeconds != 7 {
+		t.Fatalf("resend 429 JSON=%q parsed=%+v err=%v", rOut, resendRL, err)
+	}
+	rawAfterResend, err := os.ReadFile(statePath)
+	if err != nil || !bytes.Equal(rawBefore, rawAfterResend) {
+		t.Fatalf("resend 429 modified or deleted pending state")
+	}
+
+	// Retrying verify afterwards completes sign-up with the preserved codeVerifier.
+	if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json"); err != nil {
+		t.Fatalf("verify after 429: %v", err)
+	}
+}
+
+func TestSignupStartLoopbackAndNonLoopbackHTTP(t *testing.T) {
+	t.Run("rejects_non_loopback_http", func(t *testing.T) {
+		dir, _ := setupSignupTestConfig(t, "http://cloud.example.com")
+		pwFile := filepath.Join(dir, "pw.txt")
+		_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+		_, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json")
+		if meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Fatalf("non-loopback http err = %v, want %s", err, ErrSignupInvalidInputCode)
+		}
+
+		// Tampered state file with non-loopback http:// must also be rejected on verify/resend.
+		tamperedID := uuid.Must(uuid.NewV4()).String()
+		if _, err := savePendingSignupState(filepath.Join(dir, "signup"), pendingSignupState{
+			SignupID: tamperedID, Email: "jane@example.com", ProviderKey: "cloud-key", ProviderURL: "http://cloud.example.com", CodeVerifier: strings.Repeat("a", 43), ResendsRemaining: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--signup-id", tamperedID, "--code", "123456"); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Fatalf("tampered verify err = %v", err)
+		}
+		if _, _, _, err := executeSignupCmdIO(t, nil, "resend", "--signup-id", tamperedID); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Fatalf("tampered resend err = %v", err)
+		}
+	})
+
+	t.Run("allows_loopback_http", func(t *testing.T) {
+		cloud := newMockCloud(t)
+		if !strings.HasPrefix(cloud.srv.URL, "http://127.0.0.1:") {
+			t.Skipf("httptest server not on 127.0.0.1: %s", cloud.srv.URL)
+		}
+		dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+		pwFile := filepath.Join(dir, "pw.txt")
+		_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+		if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+			t.Fatalf("loopback start: %v", err)
+		}
+		vOut, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+		if err != nil {
+			t.Fatalf("loopback verify: %v", err)
+		}
+		var verifyOut signupStepOutput
+		if err := json.Unmarshal([]byte(vOut), &verifyOut); err != nil || verifyOut.Status != signupStatusVerified {
+			t.Fatalf("loopback verifyOut = %q (err=%v)", vOut, err)
+		}
+		if _, err := os.Stat(tokenPath); err != nil {
+			t.Fatalf("auth.json missing: %v", err)
+		}
+	})
+}
+
+func TestSignupSplitStepSecretsNeverLeakedOnRefusals(t *testing.T) {
+	cloud := newMockCloud(t)
+	cloud.rejectAllPasswords = true
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pw := "secret-passphrase-123"
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte(pw), 0o600)
+
+	stdout, stderr, logs, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRefusedCode {
+		t.Fatalf("password rejected err = %v", err)
+	}
+	assertNoSecretLeak(t, "password_rejected", stdout+stderr+logs+fmt.Sprint(err)+meshkitErrors.GetLDescription(err), pw)
+}
+
+func TestSignupStartRejectsMissingInputsNonInteractive(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+	cases := [][]string{
+		{"start", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile},
+		{"start", "-p", "cloud-key", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile},
+		{"start", "-p", "cloud-key", "--email", "jane@example.com", "--last-name", "Doe", "--password-file", pwFile},
+		{"start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--password-file", pwFile},
+		{"start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe"},
+	}
+	for _, args := range cases {
+		if _, _, _, err := executeSignupCmdIO(t, nil, args...); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Errorf("args %v: err = %v, want %s", args, err, ErrSignupInvalidInputCode)
+		}
+	}
+}
+
+func TestSignupResendServerLimitUpdatesState(t *testing.T) {
+	cloud := newMockCloud(t)
+	cloud.resendAllowed = time.Now().Add(-5 * time.Second)
+	cloud.resendFailCode = signupmodel.AccountSignupErrorCodeResendLimitReached
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := executeSignupCmdIO(t, nil, "resend", "-o", "json"); meshkitErrors.GetCode(err) != ErrSignupRefusedCode {
+		t.Fatalf("server resend_limit_reached err = %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "signup", cloud.id.String()+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st pendingSignupState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.ResendsRemaining != 0 {
+		t.Errorf("ResendsRemaining = %d, want 0 after server resend_limit_reached", st.ResendsRemaining)
+	}
+}
+
+func TestSignupVerifyInvalidCodeAndBadFlags(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(dir, "signup", cloud.id.String()+".json")
+
+	// Bad --code formats and invalid UUID --signup-id fail locally before HTTP.
+	for _, bad := range [][]string{
+		{"verify", "--code", "12345"},
+		{"verify", "--code", "abcdef"},
+		{"verify", "--signup-id", "../../escape", "--code", "123456"},
+	} {
+		if _, _, _, err := executeSignupCmdIO(t, nil, bad...); err == nil {
+			t.Errorf("args %v expected error, got nil", bad)
+		}
+	}
+
+	// Wrong 6-digit code preserves state and returns clear attempt count, then right code completes.
+	_, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "000000", "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRefusedCode || !strings.Contains(meshkitErrors.GetLDescription(err), "4 attempt(s)") {
+		t.Fatalf("wrong code err = %v (desc=%q)", err, meshkitErrors.GetLDescription(err))
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state file missing after wrong code: %v", err)
+	}
+
+	if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json"); err != nil {
+		t.Fatalf("verify after wrong code: %v", err)
+	}
+	if _, err := os.Stat(tokenPath); err != nil {
+		t.Fatalf("auth.json missing: %v", err)
+	}
+}
+
+func TestSignupStartPasswordFileErrorsAndTextMode(t *testing.T) {
+	cloud := newMockCloud(t)
+	cloud.resendAllowed = time.Now().Add(-5 * time.Second)
+	dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+
+	// Missing password file fails locally.
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", filepath.Join(dir, "missing.txt")); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+		t.Fatalf("missing pw file err = %v", err)
+	}
+	// Short password fails locally without leaking password.
+	shortPw := "short1"
+	shortFile := filepath.Join(dir, "short.txt")
+	_ = os.WriteFile(shortFile, []byte(shortPw), 0o600)
+	stdout, stderr, logs, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", shortFile)
+	if meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+		t.Fatalf("short pw err = %v", err)
+	}
+	assertNoSecretLeak(t, "short pw", stdout+stderr+logs+fmt.Sprint(err), shortPw)
+
+	// Text mode (no -o json) works end-to-end across start -> resend -> verify without TTY.
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+	sOut, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile)
+	if err != nil || !strings.Contains(sOut, cloud.id.String()) {
+		t.Fatalf("text start err=%v out=%q", err, sOut)
+	}
+	rOut, _, _, err := executeSignupCmdIO(t, nil, "resend")
+	if err != nil || !strings.Contains(rOut, "new verification code") {
+		t.Fatalf("text resend err=%v out=%q", err, rOut)
+	}
+	if _, _, logs, err := executeSignupCmdIO(t, nil, "verify", "--code", "654321"); err != nil || !strings.Contains(logs, "signed in") {
+		t.Fatalf("text verify err=%v logs=%q", err, logs)
+	}
+	if _, err := os.Stat(tokenPath); err != nil {
+		t.Fatalf("auth.json missing: %v", err)
 	}
 }

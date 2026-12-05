@@ -101,6 +101,16 @@ func (e *signupAPIError) Error() string {
 	return fmt.Sprintf("sign-up refused (HTTP %d, %s): %s", e.Status, e.Code, e.Message)
 }
 
+// signupRateLimitError wraps ErrSignupRateLimited with the parsed Retry-After
+// delay in seconds so split-step JSON output can report retryAfterSeconds.
+type signupRateLimitError struct {
+	err               error
+	retryAfterSeconds int
+}
+
+func (e *signupRateLimitError) Error() string { return e.err.Error() }
+func (e *signupRateLimitError) Unwrap() error { return e.err }
+
 // signupContractCodes are the AccountSignupError codes the contract defines.
 // A body whose code is anything else (for example the "meshery-cloud-NNNN"
 // code of a MeshKit 500 body) is not a sign-up refusal.
@@ -137,6 +147,8 @@ type signupAPI struct {
 	userAgent          string
 	// notice reports to the user that a request is being waited out.
 	notice func(string)
+	// noRateLimitWait makes 429 return immediately instead of sleeping/retrying.
+	noRateLimitWait bool
 }
 
 // sleepFunc waits for d, or returns early with the context's error.
@@ -254,19 +266,24 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 			// Nothing has been spent before a challenge or a create is
 			// accepted, so a short Retry-After is waited out (bounded in
 			// length, count and total) instead of ending the command.
-			if wait, ok := rateLimitWait(retryAfter); ok && (op == opCreateSignup || op == opCreateChallenge) &&
-				rateLimitRetries < signupRateLimitRetries && rateLimitWaited+wait <= signupRateLimitBudget {
-				rateLimitRetries++
-				rateLimitWaited += wait
-				if a.notice != nil {
-					a.notice(fmt.Sprintf("The provider is rate limiting requests. Waiting %d second(s) before trying again...", int(wait.Seconds())))
+			if !a.noRateLimitWait {
+				if wait, ok := rateLimitWait(retryAfter); ok && (op == opCreateSignup || op == opCreateChallenge) &&
+					rateLimitRetries < signupRateLimitRetries && rateLimitWaited+wait <= signupRateLimitBudget {
+					rateLimitRetries++
+					rateLimitWaited += wait
+					if a.notice != nil {
+						a.notice(fmt.Sprintf("The provider is rate limiting requests. Waiting %d second(s) before trying again...", int(wait.Seconds())))
+					}
+					if serr := a.sleep(ctx, wait); serr != nil {
+						return nil, ErrSignupRequest(op, serr)
+					}
+					continue
 				}
-				if serr := a.sleep(ctx, wait); serr != nil {
-					return nil, ErrSignupRequest(op, serr)
-				}
-				continue
 			}
-			return nil, ErrSignupRateLimited(retryAfter)
+			return nil, &signupRateLimitError{
+				err:               ErrSignupRateLimited(retryAfter),
+				retryAfterSeconds: ceilSeconds(parseRetryAfter(retryAfter)),
+			}
 		}
 		var apiErr signupmodel.AccountSignupError
 		if resp.Status == http.StatusInternalServerError || json.Unmarshal(resp.Body, &apiErr) != nil || !signupContractCodes[apiErr.Code] {
@@ -596,28 +613,44 @@ type signupFlow struct {
 	resendAt time.Time
 }
 
+func ceilSeconds(d time.Duration) int {
+	if d <= 0 {
+		return 0
+	}
+	return int((d + time.Second - 1) / time.Second)
+}
+
+func computeResendAvailableAt(resendAt, serverNow, localNow time.Time) time.Time {
+	if resendAt.IsZero() {
+		return time.Time{}
+	}
+	if serverNow.IsZero() {
+		return resendAt
+	}
+	return localNow.Add(resendAt.Sub(serverNow))
+}
+
 // setState records the verification state a response carried. The server's
 // resendAvailableAt is turned into a remaining duration with the server's own
 // clock (the response Date) and counted down locally, so a skewed local wall
 // clock neither blocks a resend the server would accept nor allows an early one.
 func (f *signupFlow) setState(v signupmodel.AccountSignupVerificationState, serverNow time.Time) {
 	f.state = v
-	if serverNow.IsZero() {
-		serverNow = f.now()
-	}
-	f.resendAt = f.now().Add(v.ResendAvailableAt.Sub(serverNow))
+	f.resendAt = computeResendAvailableAt(v.ResendAvailableAt, serverNow, f.now())
 }
 
 func (f *signupFlow) say(format string, args ...any) {
 	_, _ = fmt.Fprintf(f.out, format+"\n", args...)
 }
 
-// run performs the whole sign-up and returns the minted API token.
-func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
+// createAccount generates a PKCE pair and creates the remote sign-up, mapping
+// contract refusals and uncertain-outcome guidance uniformly for interactive and
+// split-step flows.
+func (f *signupFlow) createAccount(ctx context.Context, in signupInput) (signupmodel.AccountSignup, string, time.Time, error) {
 	f.api.notice = func(msg string) { f.say("%s", msg) }
 	verifier, challenge, err := newPKCEPair(f.rand)
 	if err != nil {
-		return "", ErrSignupRequest("pkce", err)
+		return signupmodel.AccountSignup{}, "", time.Time{}, ErrSignupRequest("pkce", err)
 	}
 
 	su, serverNow, err := f.create(ctx, &in, challenge)
@@ -628,7 +661,16 @@ func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
 			// email_in_use.
 			f.say("If the sign-up was accepted before this failure, the account exists: look for the verification email and finish through its link, then run `mesheryctl system login`.")
 		}
-		return "", toSignupError(err, false, f.api.createMaybeApplied)
+		return signupmodel.AccountSignup{}, "", time.Time{}, toSignupError(err, false, f.api.createMaybeApplied)
+	}
+	return su, verifier, serverNow, nil
+}
+
+// run performs the whole sign-up and returns the minted API token.
+func (f *signupFlow) run(ctx context.Context, in signupInput) (string, error) {
+	su, verifier, serverNow, err := f.createAccount(ctx, in)
+	if err != nil {
+		return "", err
 	}
 	f.setState(su.Verification, serverNow)
 	f.say("A six-digit verification code was sent to %s.", truncateForDisplay(string(su.Email)))
@@ -679,6 +721,9 @@ func (f *signupFlow) create(ctx context.Context, in *signupInput, codeChallenge 
 		}
 		switch apiErr.Code {
 		case signupmodel.AccountSignupErrorCodePasswordRejected:
+			if f.prompt == nil {
+				return signupmodel.AccountSignup{}, time.Time{}, err
+			}
 			f.say("The password was rejected:")
 			if apiErr.Reasons != nil {
 				for _, r := range *apiErr.Reasons {
@@ -1009,6 +1054,16 @@ func describeSignupRefusal(e *signupAPIError, created, uncertain bool) (message,
 		return "Account sign-up is disabled or not configured on this provider.", "Sign up through the provider's website instead."
 	case signupmodel.AccountSignupErrorCodeProofOfWorkInvalid, signupmodel.AccountSignupErrorCodeProofOfWorkExpired, signupmodel.AccountSignupErrorCodeProofOfWorkReused:
 		return "The provider did not accept the proof-of-work solution.", retry
+	case signupmodel.AccountSignupErrorCodeVerificationCodeInvalid:
+		msg := "That verification code is not correct."
+		if e.AttemptsRemaining != nil {
+			msg = fmt.Sprintf("That verification code is not correct (%d attempt(s) remaining).", *e.AttemptsRemaining)
+		}
+		return msg, "Check the code and run `mesheryctl system signup verify` again, or run `mesheryctl system signup resend` to request a new code."
+	case signupmodel.AccountSignupErrorCodeVerificationCodeExpired:
+		return "That verification code has expired.", "Run `mesheryctl system signup resend` to request a new code, or finish through the link in the verification email."
+	case signupmodel.AccountSignupErrorCodeVerificationLocked:
+		return "Too many wrong verification codes were entered.", "Run `mesheryctl system signup resend` to send a new code (which resets attempts), or finish through the link in the verification email."
 	}
 	return describeAPIError(e), retry
 }
