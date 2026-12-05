@@ -7781,12 +7781,63 @@
     },
     {
       "code": "meshery-server-1504",
-      "moniker": "ErrMarkAllReadCode",
+      "moniker": "ErrInvalidWorkspaceCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1504",
+      "severity": "alert",
+      "shortDescription": "Invalid workspace",
+      "probableCause": [
+        "The workspace object or payload is nil or invalid"
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid, non-nil workspace or payload is provided"
+      ]
+    },
+    {
+      "code": "meshery-server-1505",
+      "moniker": "ErrInvalidEnvironmentCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1505",
+      "severity": "alert",
+      "shortDescription": "Invalid environment",
+      "probableCause": [
+        "The environment object or payload is nil or invalid"
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid, non-nil environment or payload is provided"
+      ]
+    },
+    {
+      "code": "meshery-server-1506",
+      "moniker": "ErrInvalidBoolQueryParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1506",
+      "severity": "alert",
+      "shortDescription": "Invalid boolean query parameter",
+      "probableCause": [
+        "The value is not a recognized boolean literal"
+      ],
+      "suggestedRemediation": [
+        "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
+      ]
+    },
+    {
+      "code": "meshery-server-1507",
+      "moniker": "ErrMarkAllReadCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1507",
       "severity": "alert",
       "shortDescription": "Could not mark all notifications as read.",
       "probableCause": [

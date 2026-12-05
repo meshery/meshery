@@ -136,7 +136,7 @@ const (
 	ErrUnsupportedEventStatusCode          = "meshery-server-1121"
 	ErrBulkUpdateEventCode                 = "meshery-server-1122"
 	ErrBulkDeleteEventCode                 = "meshery-server-1123"
-	ErrMarkAllReadCode                     = "meshery-server-1504"
+	ErrMarkAllReadCode                     = "meshery-server-1507"
 	ErrFetchMeshSyncResourcesCode          = "meshery-server-1124"
 	ErrDesignSourceContentCode             = "meshery-server-1125"
 	ErrGetConnectionsCode                  = "meshery-server-1126"
@@ -249,6 +249,7 @@ const (
 	ErrInvalidClientEventCode    = "meshery-server-1489"
 	ErrNilProviderCode           = "meshery-server-1492"
 	ErrRequestTooLargeCode       = "meshery-server-1494"
+	ErrInvalidBoolQueryParamCode = "meshery-server-1506"
 )
 
 var (
@@ -1331,5 +1332,18 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+// ErrInvalidBoolQueryParam is returned when a boolean query parameter is present
+// but its value is not a valid boolean.
+func ErrInvalidBoolQueryParam(param, value string) error {
+	return errors.New(
+		ErrInvalidBoolQueryParamCode,
+		errors.Alert,
+		[]string{"Invalid boolean query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
+		[]string{"The value is not a recognized boolean literal"},
+		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
 	)
 }

@@ -4428,8 +4428,35 @@
         "suggested_remediation": "Check if provider is passed to machine from golang context correctly\nCheck if connection data is available for this kubernetes machine"
       },
       "1504": {
-        "name": "ErrMarkAllReadCode",
+        "name": "ErrInvalidWorkspaceCode",
         "code": "1504",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid workspace",
+        "probable_cause": "The workspace object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil workspace or payload is provided"
+      },
+      "1505": {
+        "name": "ErrInvalidEnvironmentCode",
+        "code": "1505",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid environment",
+        "probable_cause": "The environment object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil environment or payload is provided"
+      },
+      "1506": {
+        "name": "ErrInvalidBoolQueryParamCode",
+        "code": "1506",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid boolean query parameter",
+        "probable_cause": "The value is not a recognized boolean literal",
+        "suggested_remediation": "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
+      },
+      "1507": {
+        "name": "ErrMarkAllReadCode",
+        "code": "1507",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Could not mark all notifications as read.",
