@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	apiCorev1 "k8s.io/api/core/v1"
@@ -164,15 +165,23 @@ func TestStreamPodLogsCancelPropagates(t *testing.T) {
 	buf := utils.SetupMeshkitLoggerTesting(t, false)
 
 	serverSawCancel := make(chan struct{})
+	release := make(chan struct{})
 	client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query().Get("follow"); got != "true" {
 			t.Errorf("follow = %q, want %q", got, "true")
 		}
 		_, _ = io.WriteString(w, "first line\n")
 		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-		close(serverSawCancel)
+		select {
+		case <-r.Context().Done():
+			close(serverSawCancel)
+		case <-release:
+		}
 	})
+	// Free the handler even if cancellation never reaches it, so the server's
+	// Close, which waits for in-flight requests, cannot hang the test. Cleanups
+	// run last-in first-out, so this runs before the server shuts down.
+	t.Cleanup(func() { close(release) })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
