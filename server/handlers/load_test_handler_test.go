@@ -760,6 +760,7 @@ func TestLoadTestHandler_NilProvider(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500 for nil provider; body: %s", rec.Code, rec.Body.String())
 	}
+	assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 }
 
 func TestLoadTestUsingSMPHandler_NilProvider(t *testing.T) {
@@ -773,6 +774,7 @@ func TestLoadTestUsingSMPHandler_NilProvider(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500 for nil provider; body: %s", rec.Code, rec.Body.String())
 	}
+	assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
 }
 
 func TestLoadTestHandler_NilLogger_DoesNotPanic(t *testing.T) {
@@ -818,6 +820,7 @@ func TestGetSMPServiceMeshes_NilRegistryManager(t *testing.T) {
 		h.GetSMPServiceMeshes(rec, req, nil, nil, nil)
 	})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
 }
 
 func TestGetSMPServiceMeshes_NilReceiverAndLogger_DoesNotPanic(t *testing.T) {
@@ -834,5 +837,6 @@ func TestGetSMPServiceMeshes_NilReceiverAndLogger_DoesNotPanic(t *testing.T) {
 			tc.GetSMPServiceMeshes(rec, req, nil, nil, nil)
 		})
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
 	}
 }
