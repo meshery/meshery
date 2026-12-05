@@ -76,6 +76,23 @@ describe('formatMeshkitErrorMarkdown', () => {
     expect(md).toBe('**Malformed remediation**');
   });
 
+  it('ignores remediation entries whose getters throw', () => {
+    const suggestedRemediation = ['Unreadable', 'Retry the operation'];
+    Object.defineProperty(suggestedRemediation, '0', {
+      get() {
+        throw new Error('remediation unavailable');
+      },
+    });
+
+    const meshkit = { message: 'Readable message', suggestedRemediation };
+    expect(formatMeshkitErrorMarkdown(meshkit)).toBe(
+      '**Readable message**\n\n*Try:*\n- Retry the operation',
+    );
+    expect(formatApiError({ meshkit }, 'Fallback title').message).toBe(
+      '**Readable message**\n\n*Try:*\n- Retry the operation',
+    );
+  });
+
   it('keeps the readable message when optional detail getters throw', () => {
     const meshkit = { message: 'Readable message' };
     Object.defineProperty(meshkit, 'suggestedRemediation', {
