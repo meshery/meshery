@@ -102,6 +102,12 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 }
 
 func (ep *EnvironmentPersister) SaveEnvironment(environment *environment.Environment) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if environment == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment cannot be nil"))
+	}
 	if environment.ID == uuid.Nil {
 		id, err := uuid.NewV4()
 		if err != nil {
@@ -124,6 +130,12 @@ func (ep *EnvironmentPersister) SaveEnvironment(environment *environment.Environ
 
 // DeleteEnvironment deletes an environment and cleans up its connection and workspace mappings.
 func (ep *EnvironmentPersister) DeleteEnvironment(env *environment.Environment) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if env == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment cannot be nil"))
+	}
 	var existing environment.Environment
 	err := ep.DB.Where("id = ?", env.ID).First(&existing).Error
 	if err != nil {
@@ -162,6 +174,12 @@ func (ep *EnvironmentPersister) DeleteEnvironment(env *environment.Environment) 
 }
 
 func (ep *EnvironmentPersister) UpdateEnvironmentByID(env *environment.Environment) (*environment.Environment, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if env == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment cannot be nil"))
+	}
 	err := ep.DB.Save(env).Error
 	if err != nil {
 		return nil, ErrDBPut(err)
@@ -206,6 +224,12 @@ func (ep *EnvironmentPersister) GetEnvironmentByID(environmentID core.Uuid) ([]b
 
 // UpdateEnvironment updates an environment's fields from the given payload and persists the change
 func (ep *EnvironmentPersister) UpdateEnvironment(environmentID core.Uuid, payload *environment.EnvironmentPayload) (*environment.Environment, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if payload == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment update payload cannot be nil"))
+	}
 	env, err := ep.GetEnvironment(environmentID)
 	if err != nil {
 		return nil, err

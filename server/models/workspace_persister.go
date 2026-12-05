@@ -133,6 +133,12 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 }
 
 func (wp *WorkspacePersister) SaveWorkspace(workspace *workspace.Workspace) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if workspace == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace cannot be nil"))
+	}
 	if workspace.ID == uuid.Nil {
 		id, err := uuid.NewV4()
 		if err != nil {
@@ -156,6 +162,12 @@ func (wp *WorkspacePersister) SaveWorkspace(workspace *workspace.Workspace) ([]b
 // DeleteWorkspace deletes a workspace and cascades the removal to its associated
 // environment, design, view, and team mapping tables in a transaction.
 func (wp *WorkspacePersister) DeleteWorkspace(ws *workspace.Workspace) ([]byte, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if ws == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace cannot be nil"))
+	}
 	var existing workspace.Workspace
 	err := wp.DB.Where("id = ?", ws.ID).First(&existing).Error
 	if err != nil {
@@ -205,6 +217,12 @@ func (wp *WorkspacePersister) DeleteWorkspace(ws *workspace.Workspace) ([]byte, 
 }
 
 func (wp *WorkspacePersister) UpdateWorkspaceByID(selectedWorkspace *workspace.Workspace) (*workspace.Workspace, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if selectedWorkspace == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace cannot be nil"))
+	}
 	err := wp.DB.Save(selectedWorkspace).Error
 	if err != nil {
 		return nil, ErrDBPut(err)
@@ -248,6 +266,12 @@ func (wp *WorkspacePersister) GetWorkspaceByID(workspaceID core.Uuid) ([]byte, e
 
 // UpdateWorkspace updates a workspace's fields from the given payload and persists the change
 func (wp *WorkspacePersister) UpdateWorkspace(workspaceID core.Uuid, payload *workspace.WorkspaceUpdatePayload) (*workspace.Workspace, error) {
+	if wp == nil || wp.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if payload == nil {
+		return nil, ErrInvalidWorkspace(errors.New("workspace update payload cannot be nil"))
+	}
 	ws, err := wp.GetWorkspace(workspaceID)
 	if err != nil {
 		return nil, err
