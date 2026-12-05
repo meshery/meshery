@@ -214,7 +214,7 @@ func stop() error {
 				return err
 			}
 			// Wait for the namespace to be deleted
-			deleted, err := utils.CheckMesheryNsDelete()
+			deleted, err := utils.CheckNamespaceDeletedWithClient(client.KubeClient, utils.MesheryNamespace)
 			if err != nil || !deleted {
 				utils.Log.Info("Meshery is taking too long to stop.\nPlease check the status of the pods by executing “mesheryctl system status”.")
 			} else {
