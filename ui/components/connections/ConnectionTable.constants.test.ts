@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatConnectionListSummary,
+  formatConnectionSummary,
   getTransitionDescription,
   toServerSortOrder,
   toUiSortOrder,
@@ -86,5 +88,45 @@ describe('toUiSortOrder', () => {
     expect(toServerSortOrder('created_at desc')).toBe('created_at desc');
     // ...and resolves to a real column for the active-sort indicator.
     expect(toUiSortOrder('created_at desc')).toBe('createdAt desc');
+  });
+});
+
+describe('formatConnectionSummary & formatConnectionListSummary', () => {
+  it('prefers server-returned connection details over fallback', () => {
+    expect(
+      formatConnectionSummary(
+        { id: 'conn-1', name: 'meshery-prod', kind: 'meshery' },
+        { id: 'conn-1', name: 'stale-name', kind: 'kubernetes' },
+      ),
+    ).toBe('meshery-prod (meshery, conn-1)');
+  });
+
+  it('falls back to metadata.name, fallback fields, and id when server payload is partial', () => {
+    expect(
+      formatConnectionSummary(
+        { metadata: { name: 'cluster-meta' } },
+        { id: 'conn-2', kind: 'kubernetes' },
+      ),
+    ).toBe('cluster-meta (kubernetes, conn-2)');
+    expect(formatConnectionSummary(undefined, { id: 'conn-3' })).toBe('conn-3');
+    expect(formatConnectionSummary(undefined, undefined)).toBe('connection');
+  });
+
+  it('formats lists up to 3 entries and summarizes the remainder', () => {
+    expect(
+      formatConnectionListSummary([
+        { connection: { id: '1', name: 'a', kind: 'meshery' } },
+        { connection: { id: '2', name: 'b', kind: 'kubernetes' } },
+      ]),
+    ).toBe('a (meshery, 1), b (kubernetes, 2)');
+
+    expect(
+      formatConnectionListSummary([
+        { connection: { id: '1', name: 'a', kind: 'meshery' } },
+        { connection: { id: '2', name: 'b', kind: 'kubernetes' } },
+        { connection: { id: '3', name: 'c', kind: 'grafana' } },
+        { connection: { id: '4', name: 'd', kind: 'prometheus' } },
+      ]),
+    ).toBe('a (meshery, 1), b (kubernetes, 2), c (grafana, 3), and 1 more');
   });
 });

@@ -126,6 +126,62 @@ export const toServerSortOrder = (sortOrder: string): string => {
 // bookmarked snake_case param (created_at desc) has to be mapped back to the
 // camelCase column before it reaches the table, or the indicator matches
 // nothing and silently disappears.
+export interface ConnectionNotificationTarget {
+  id?: string;
+  name?: string;
+  kind?: string;
+  status?: string;
+  metadata?: Record<string, unknown> | null;
+}
+
+const MAX_DETAILED_CONNECTIONS = 3;
+
+export const formatConnectionSummary = (
+  connection?: ConnectionNotificationTarget | null,
+  fallback?: ConnectionNotificationTarget | null,
+): string => {
+  const metaName =
+    typeof connection?.metadata?.name === 'string'
+      ? connection.metadata.name
+      : typeof fallback?.metadata?.name === 'string'
+        ? fallback.metadata.name
+        : '';
+  const name = (connection?.name || metaName || fallback?.name || '').trim();
+  const kind = (connection?.kind || fallback?.kind || '').trim();
+  const id = (connection?.id || fallback?.id || '').trim();
+
+  const qualifiers = [kind, id].filter(Boolean);
+  if (name && qualifiers.length > 0) {
+    return `${name} (${qualifiers.join(', ')})`;
+  }
+  if (name) {
+    return name;
+  }
+  if (qualifiers.length > 0) {
+    return qualifiers.join(', ');
+  }
+  return 'connection';
+};
+
+export const formatConnectionListSummary = (
+  items: Array<{
+    connection?: ConnectionNotificationTarget | null;
+    fallback?: ConnectionNotificationTarget | null;
+  }>,
+): string => {
+  if (items.length === 0) {
+    return '';
+  }
+  const listed = items
+    .slice(0, MAX_DETAILED_CONNECTIONS)
+    .map(({ connection, fallback }) => formatConnectionSummary(connection, fallback));
+  const remainder = items.length - listed.length;
+  if (remainder > 0) {
+    return `${listed.join(', ')}, and ${remainder} more`;
+  }
+  return listed.join(', ');
+};
+
 export const toUiSortOrder = (sortOrder: string): string => {
   const trimmed = sortOrder.trim();
   if (!trimmed) return 'createdAt desc';

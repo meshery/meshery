@@ -69,14 +69,31 @@ func (f *flushFakeProvider) GetK8sContext(string, string) (K8sContext, error) {
 func TestFlushMeshSyncDataEmptyUserIDAndNilMesheryInstanceID(t *testing.T) {
 	k8sCtx := K8sContext{ID: "ctx-1", Name: "cluster-a", Server: "https://k8s.example.com"}
 
-	t.Run("empty context list and empty user ID persists event without owner", func(t *testing.T) {
+	t.Run("unspecified context with empty context list and empty user ID persists event without owner", func(t *testing.T) {
 		fp := &flushFakeProvider{}
-		FlushMeshSyncData(context.Background(), k8sCtx, fp, nil, "", nil, nil)
+		FlushMeshSyncData(context.Background(), K8sContext{}, fp, nil, "", nil, nil)
 		if len(fp.persistedEvents) != 1 {
 			t.Fatalf("expected 1 persisted event, got %d", len(fp.persistedEvents))
 		}
 		if fp.persistedEvents[0].Category != "meshsync" || fp.persistedEvents[0].Action != "flush" {
 			t.Errorf("unexpected event category/action: %s/%s", fp.persistedEvents[0].Category, fp.persistedEvents[0].Action)
+		}
+	})
+
+	t.Run("specified context without KubernetesServerID does not emit no-context-specified error when context list is empty", func(t *testing.T) {
+		fp := &flushFakeProvider{}
+		FlushMeshSyncData(context.Background(), k8sCtx, fp, nil, "", nil, nil)
+		if len(fp.persistedEvents) != 0 {
+			t.Fatalf("expected 0 persisted events when deleting context without server ID, got %d (%+v)", len(fp.persistedEvents), fp.persistedEvents)
+		}
+	})
+
+	t.Run("connection without KubernetesServerID and empty context ID does not emit no-context-specified error", func(t *testing.T) {
+		fp := &flushFakeProvider{}
+		connCtx := K8sContext{ConnectionID: uuid.Must(uuid.NewV4()).String(), Name: "cluster-no-id"}
+		FlushMeshSyncData(context.Background(), connCtx, fp, nil, "", nil, nil)
+		if len(fp.persistedEvents) != 0 {
+			t.Fatalf("expected 0 persisted events when ConnectionID is set, got %d (%+v)", len(fp.persistedEvents), fp.persistedEvents)
 		}
 	})
 
