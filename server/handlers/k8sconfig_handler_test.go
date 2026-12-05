@@ -829,7 +829,7 @@ users:
 			h.ConnectionToStateMachineInstanceTracker.Add(conn.ID, &machines.StateMachine{
 				ID: conn.ID, Name: "kubernetes", InitialState: machines.InitialState, CurrentState: machines.CONNECTED,
 				ConnectionCreatedAt: &conn.CreatedAt,
-				Log: h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: *k8sContext},
+				Log:                 h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: *k8sContext},
 				ConditionComponent: models.KubernetesConnectionConditionComponent,
 				States:             healthyDiscoveryStates(probe),
 			})

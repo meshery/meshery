@@ -108,13 +108,13 @@ func (e *EventsPersister) getCountBySeverity(userID core.Uuid, eventStatus event
 // or it was resolved. The event is the server's own: one that names no source
 // is recorded with source EventSourceServer.
 func (e *EventsPersister) PersistEvent(event events.Event, token string) (PersistedEvent, error) {
-	return e.persist(withServerSource(event), nil)
+	return e.persist(withServerSource(event))
 }
 
 // PersistClientEvent records an event a client sent as PersistEvent does, but
 // with its source as sent: one that names no source is recorded without one.
 func (e *EventsPersister) PersistClientEvent(event events.Event, token string) (PersistedEvent, error) {
-	return e.persist(event, nil)
+	return e.persist(event)
 }
 
 // CorrelatesConditions is always true: the local database applies the
@@ -123,11 +123,17 @@ func (e *EventsPersister) CorrelatesConditions() bool {
 	return true
 }
 
+// PersistKubernetesConnectionFailure records a failed probe while the same
+// local connection is still marked NOTFOUND.
 func (e *EventsPersister) PersistKubernetesConnectionFailure(event events.Event, createdAt time.Time) (PersistedEvent, error) {
-	return e.persist(withServerSource(event), &createdAt)
+	return e.persistForConnectionInstance(withServerSource(event), &createdAt)
 }
 
-func (e *EventsPersister) persist(event events.Event, outageInstance *time.Time) (PersistedEvent, error) {
+func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
+	return e.persistForConnectionInstance(event, nil)
+}
+
+func (e *EventsPersister) persistForConnectionInstance(event events.Event, outageInstance *time.Time) (PersistedEvent, error) {
 	event = PrepareEventForPersistence(event, e.Log)
 	// Replay runs first: a create carrying an idempotencyKey its caller
 	// already used records nothing and is answered with the bound event. A

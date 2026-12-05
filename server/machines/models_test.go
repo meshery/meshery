@@ -1002,6 +1002,62 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 	}
 }
 
+func TestLocalRegisterCannotWriteAfterConnectionIsReplaced(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "connections.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(&connections.Connection{}, &models.K8sContext{}); err != nil {
+		t.Fatal(err)
+	}
+	provider := &models.DefaultLocalProvider{ConnectionPersister: &models.ConnectionPersister{DB: &db}}
+	sm := newTestMachine(t, provider, &stubAction{})
+	sm.Name = "kubernetes"
+	original, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		ID: sm.ID, Name: "original", Kind: "kubernetes", Status: connections.DISCOVERED, CreatedAt: time.Now().Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sm.ConnectionCreatedAt = &original.CreatedAt
+	action := &stubAction{execNext: NoOp}
+	sm.States[InitialState] = State{Events: Events{Register: REGISTERED}}
+	sm.States[REGISTERED] = State{Action: action}
+	if _, err := sm.SendEvent(newTestContext(t), Register, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := provider.ConnectionPersister.GetConnection(sm.ID, "")
+	if err != nil || stored.Status != connections.REGISTERED || action.execCount != 1 {
+		t.Fatalf("current registration stored %+v, error %v, action calls %d", stored, err, action.execCount)
+	}
+	sm.ResetState()
+	replaced := false
+	if err := db.Callback().Query().After("gorm:query").Register("test:replace_after_register_lookup", func(tx *gorm.DB) {
+		if replaced || tx.Statement.Table != "connections" {
+			return
+		}
+		replaced = true
+		if _, err := provider.DeleteConnection(nil, sm.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+			ID: sm.ID, Name: "replacement", Kind: "kubernetes", Status: connections.DISCOVERED,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sm.SendEvent(newTestContext(t), Register, nil); err == nil {
+		t.Fatal("registration succeeded after its connection was replaced")
+	}
+	stored, err = provider.ConnectionPersister.GetConnection(sm.ID, "")
+	if err != nil || stored.Status != connections.DISCOVERED || stored.Name != "replacement" {
+		t.Fatalf("stale registration stored %+v, error %v, want untouched replacement", stored, err)
+	}
+}
+
 // The happy path is unchanged: a Discovery that completes while the
 // connection is still NOTFOUND writes its state back and resolves the
 // unreachable condition, as before.

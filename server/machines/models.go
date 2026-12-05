@@ -273,20 +273,28 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 	originalEventType := eventType
 	localProvider, local := sm.Provider.(*models.DefaultLocalProvider)
 	localDiscovery := local && originalEventType == Discovery
+	localKubernetes := local && (sm.Name == "kubernetes" || localDiscovery)
 	var connection *connections.Connection
-	if expectedStatus != nil || localDiscovery {
+	if persistStatus && (expectedStatus != nil || (localKubernetes && originalEventType != Exit)) {
 		var statusCode int
 		var err error
 		connection, statusCode, err = sm.Provider.GetConnectionByID(token, sm.ID)
 		if statusCode == http.StatusNotFound {
+			if expectedStatus == nil && !localDiscovery {
+				return statusReadFailure(err)
+			}
 			return nil, nil
 		}
 		if err != nil {
 			return statusReadFailure(err)
 		}
 		if connection == nil ||
+			(localKubernetes && connection.Status == connections.DELETED) ||
 			(expectedStatus != nil && connection.Status != *expectedStatus) ||
 			(sm.ConnectionCreatedAt != nil && !connection.CreatedAt.Equal(*sm.ConnectionCreatedAt)) {
+			if expectedStatus == nil && !localDiscovery {
+				return statusReadFailure(ErrConnectionNotFound(sm.ID.String()))
+			}
 			return nil, nil
 		}
 		if localDiscovery {
@@ -356,8 +364,7 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
-	queuedDiscovery := expectedStatus != nil && localDiscovery
-	if queuedDiscovery {
+	if localDiscovery {
 		sm.CurrentState = InitialState
 	}
 	startState := sm.CurrentState
@@ -461,7 +468,7 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		sm.PreviousState = sm.CurrentState
 		sm.CurrentState = nextState
 	}
-	if queuedDiscovery && haltedWithoutTransition {
+	if localDiscovery && haltedWithoutTransition {
 		sm.CurrentState = initialState
 		sm.PreviousState = initialPreviousState
 	}
@@ -553,10 +560,12 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		// DISCONNECTED with CONNECTED and resolve the unreachable
 		// condition for a connection the user just disconnected
 		// (issue #23248).
-		if expectedStatus != nil || originalEventType == Discovery {
+		if expectedStatus != nil || originalEventType == Discovery || localKubernetes {
 			fromStatuses := discoveryManagedStatuses
 			if expectedStatus != nil {
 				fromStatuses = []connections.ConnectionStatus{*expectedStatus}
+			} else if originalEventType != Discovery {
+				fromStatuses = []connections.ConnectionStatus{connection.Status}
 			}
 			var applied bool
 			var updated *connections.Connection
@@ -591,6 +600,9 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 				// built for a connection this send did not move and the
 				// reporting path drops a nil event.
 				rollback()
+				if expectedStatus == nil && originalEventType != Discovery {
+					return statusReadFailure(ErrConnectionNotFound(sm.ID.String()))
+				}
 				return nil, nil
 			} else {
 				connection = updated
@@ -658,6 +670,9 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		if originalEventType == Discovery {
 			if sm.CurrentState == NOTFOUND && (statusChanged || persistedStatusKnown) {
 				if key := sm.conditionKey(models.ConditionUnreachable); key != "" {
+					if localDiscovery {
+						failureEvent.ActedUpon = sm.ID
+					}
 					failureEvent.CorrelationKey = &key
 					if failureEvent.LastSeenAt == nil {
 						failureEvent.LastSeenAt = &failureObservedAt

@@ -192,7 +192,7 @@ func InitializeMachineWithContext(
 	defer releaseInitLock(ID, mu)
 
 	var current *connections.Connection
-	if localKubernetes && smInstanceTracker != nil {
+	if localKubernetes {
 		token, _ := ctx.Value(models.TokenCtxKey).(string)
 		var err error
 		current, _, err = localProvider.GetConnectionByID(token, ID)
@@ -206,18 +206,27 @@ func InitializeMachineWithContext(
 			if current == nil || inst.ConnectionCreatedAt == nil || current.CreatedAt.Equal(*inst.ConnectionCreatedAt) {
 				return inst, nil
 			}
+			stopRetiredControllers(ctx, inst)
 			smInstanceTracker.CompareAndDelete(ID, inst)
 		}
 	}
 
 	inst, err := newMachineWithContext(machineCtx, ctx, ID, userID, log, provider, initialState, mtype, initFunc)
-	if err == nil && smInstanceTracker != nil {
+	if err == nil {
 		if current != nil {
 			inst.ConnectionCreatedAt = &current.CreatedAt
 		}
-		smInstanceTracker.Add(ID, inst)
+		if smInstanceTracker != nil {
+			smInstanceTracker.Add(ID, inst)
+		}
 	}
 	return inst, err
+}
+
+func stopRetiredControllers(ctx context.Context, inst *machines.StateMachine) {
+	if machineCtx, ok := inst.GetContext().(*kubernetes.MachineCtx); ok && machineCtx != nil {
+		machineCtx.StopControllers(ctx)
+	}
 }
 
 func newMachineWithContext(
@@ -266,14 +275,15 @@ func TeardownKubernetesConnection(
 				return nil, nil
 			}
 			replaced := current != nil && !current.CreatedAt.Equal(retired.CreatedAt)
-			if retirementStillCurrent || (replaced && tracked.ConnectionCreatedAt != nil) {
+			if replaced && tracked.ConnectionCreatedAt != nil {
+				stopRetiredControllers(ctx, tracked)
+				tracker.CompareAndDelete(id, tracked)
+			} else if retirementStillCurrent {
 				defer tracker.CompareAndDelete(id, tracked)
 				inst = tracked
 			}
 		}
 	}
-	// Evict the retired instance even if a replacement row has arrived, but
-	// leave cluster resources alone for the replacement.
 	if !retirementStillCurrent {
 		return nil, nil
 	}
