@@ -90,9 +90,7 @@ describe('formatMeshkitErrorMarkdown', () => {
     });
 
     expect(formatMeshkitErrorMarkdown(meshkit)).toBe('**Readable message**');
-    expect(
-      formatApiError({ meshkit }, 'Fallback title').message,
-    ).toBe('**Readable message**');
+    expect(formatApiError({ meshkit }, 'Fallback title').message).toBe('**Readable message**');
   });
 
   it('uses the supplied fallback when the message getter throws', () => {
@@ -103,9 +101,7 @@ describe('formatMeshkitErrorMarkdown', () => {
       },
     });
 
-    expect(formatMeshkitErrorMarkdown(meshkit, 'Fallback title')).toBe(
-      '**Fallback title**',
-    );
+    expect(formatMeshkitErrorMarkdown(meshkit, 'Fallback title')).toBe('**Fallback title**');
   });
 
   it('omits whitespace-only or non-string meshkit.code values', () => {

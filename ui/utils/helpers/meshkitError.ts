@@ -77,9 +77,7 @@ export const formatMeshkitErrorMarkdown = (
   lines.push(`**${title}**`);
 
   const suggestedRemediation = readProperty(meshkit, 'suggestedRemediation');
-  const rawRemediations = Array.isArray(suggestedRemediation)
-    ? suggestedRemediation
-    : [];
+  const rawRemediations = Array.isArray(suggestedRemediation) ? suggestedRemediation : [];
   const remediations = rawRemediations.filter(
     (line): line is string => typeof line === 'string' && line.trim().length > 0,
   );
@@ -117,8 +115,7 @@ const extractFallbackMessage = (error: unknown): string | undefined => {
   if (dataMessage) return dataMessage;
   if (data && typeof data === 'object') {
     const nestedMessage =
-      nonEmptyString(readProperty(data, 'error')) ??
-      nonEmptyString(readProperty(data, 'message'));
+      nonEmptyString(readProperty(data, 'error')) ?? nonEmptyString(readProperty(data, 'message'));
     if (nestedMessage) return nestedMessage;
   }
 
