@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,13 +54,14 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 		pages                                       []string
 		wantError, target                           string
 		idStatus, lastPageCount                     int
+		operatorStatus, idBody                      string
 	}{
 		{
-			name: "healthy exact name on a later page", findings: "[" + networking + "]",
+			name: "healthy exact name", findings: "[" + networking + "]",
 			brokerStatus: "Connected private.example:4222", brokerVersion: "v2.11.0",
 			wantBroker: `{"status":"CONNECTED","version":"v2.11.0"}`, wantDiagnostics: "[" + networkingStep + "]",
 			save: true, healthy: true,
-			pages: []string{strings.Join(partials, ","), nonKubernetes + "," + exact},
+			pages: []string{partial + "," + nonKubernetes + "," + exact},
 		},
 		{
 			name: "unreachable", findings: "[" + unreachable + "," + networking + "]",
@@ -74,8 +76,8 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 		},
 		{name: "partial match", pages: []string{partial}, wantError: "no matching Kubernetes connection"},
 		{
-			name: "duplicate exact names across pages", wantError: "use the connection UUID",
-			pages: []string{strings.Join(partials[:99], ",") + "," + exact, duplicate},
+			name: "duplicate exact names", wantError: "use the connection UUID",
+			pages: []string{exact + "," + duplicate},
 		},
 		{
 			name: "UUID miss falls through to exact name", target: uuidName, idStatus: http.StatusNotFound,
@@ -87,12 +89,29 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			idStatus: http.StatusInternalServerError, wantError: "could not look up the Kubernetes connection",
 		},
 		{
-			name: "listing count changes", wantError: "use the connection UUID", lastPageCount: 102,
+			name: "multiple pages require UUID", wantError: "use the connection UUID",
 			pages: []string{strings.Join(partials, ","), exact},
 		},
 		{
-			name: "listing repeats a candidate", wantError: "use the connection UUID",
-			pages: []string{strings.Join(partials[:99], ",") + "," + exact, partials[0]},
+			name: "inconsistent count requires UUID", wantError: "use the connection UUID", lastPageCount: 2,
+			pages: []string{exact},
+		},
+		{
+			name: "trailing space is part of the exact name", target: "private-connection ",
+			pages:    []string{duplicate + "," + strings.Replace(exact, "private-connection", "private-connection ", 1)},
+			findings: "[]", wantDiagnostics: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
+		},
+		{
+			name: "UUID of another kind falls through to Kubernetes name", target: uuidName, idStatus: http.StatusOK,
+			idBody:   `{"id":"` + uuidName + `","name":"other","kind":"prometheus"}`,
+			pages:    []string{`{"id":"` + connectionId + `","name":"` + uuidName + `","kind":"kubernetes"}`},
+			findings: "[]", wantDiagnostics: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
+		},
+		{
+			name: "inactive controllers preserve unknown status", operatorStatus: "UNKOWN",
+			findings:        `[{"code":"connection_inactive"}]`,
+			wantDiagnostics: `[{"code":"connection_inactive","nextStep":"Reconnect the Kubernetes connection and check controller status again."}]`,
+			brokerStatus:    "Unknown", wantBroker: `{"status":"UNKNOWN"}`,
 		},
 	}
 	for _, tt := range tests {
@@ -116,7 +135,9 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			target := connectionId
 			if tt.target != "" {
 				target = tt.target
-				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/"+connectionApiPath+"/"+target, httpmock.NewStringResponder(tt.idStatus, ""))
+				if tt.idStatus != 0 {
+					httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/"+connectionApiPath+"/"+target, httpmock.NewStringResponder(tt.idStatus, tt.idBody))
+				}
 			} else if len(tt.pages) == 0 {
 				register(connectionApiPath+"/"+connectionId, fmt.Sprintf(`{"id":%q,"name":"private-connection","kind":"kubernetes","metadata":{"environment":"fake-environment","kubeconfig":"fake-kubeconfig"}}`, connectionId))
 			}
@@ -126,7 +147,7 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 				}
 				total := (len(tt.pages)-1)*100 + strings.Count(tt.pages[len(tt.pages)-1], `"id":`)
 				for page, records := range tt.pages {
-					listPath := fmt.Sprintf("%s?kind=kubernetes&order=createdAt+asc&page=%d&pageSize=100&search=%s", connectionApiPath, page, target)
+					listPath := fmt.Sprintf("%s?kind=kubernetes&page=%d&pageSize=100&search=%s", connectionApiPath, page, url.QueryEscape(target))
 					if page == len(tt.pages)-1 && tt.lastPageCount != 0 {
 						total = tt.lastPageCount
 					}
@@ -134,12 +155,22 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 				}
 			}
 			query := "?connectionId=" + connectionId
-			register(controllersAPI+"operator/status"+query, fmt.Sprintf(`{"status":"DEPLOYED","version":"v1.2.3","connectionId":%q}`, connectionId))
+			operatorStatus := "DEPLOYED"
+			operatorVersion := "v1.2.3"
+			if tt.operatorStatus != "" {
+				operatorStatus = tt.operatorStatus
+				operatorVersion = ""
+			}
+			register(controllersAPI+"operator/status"+query, fmt.Sprintf(`{"status":%q,"version":%q,"connectionId":%q}`, operatorStatus, operatorVersion, connectionId))
 			meshSyncStatus, wantMeshSyncStatus := "Connected private.example:4222", "CONNECTED"
 			if tt.name == "unreachable" {
 				meshSyncStatus, wantMeshSyncStatus = "Running", "RUNNING"
 			}
-			register(controllersAPI+"meshsync/status"+query, fmt.Sprintf(`{"status":%q,"version":"1.0.1"}`, meshSyncStatus))
+			meshSyncVersion := "1.0.1"
+			if tt.operatorStatus != "" {
+				meshSyncStatus, wantMeshSyncStatus, meshSyncVersion = "Unknown", "UNKNOWN", ""
+			}
+			register(controllersAPI+"meshsync/status"+query, fmt.Sprintf(`{"status":%q,"version":%q}`, meshSyncStatus, meshSyncVersion))
 			register(controllersAPI+"broker/status"+query, fmt.Sprintf(`{"status":%q,"version":%q,"name":"private-connection"}`, tt.brokerStatus, tt.brokerVersion))
 			register(controllersAPI+"diagnostics"+query, fmt.Sprintf(`{"connectionId":%q,"healthy":%t,"diagnostics":%s}`, connectionId, tt.healthy, tt.findings))
 
@@ -167,7 +198,12 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			want := fmt.Sprintf(`{"components":{"broker":%s,"meshSync":{"status":%q,"version":"1.0.1"},"operator":{"status":"DEPLOYED","version":"v1.2.3"}},"diagnostics":%s}`, tt.wantBroker, wantMeshSyncStatus, tt.wantDiagnostics)
+			wantOperator := `{"status":"DEPLOYED","version":"v1.2.3"}`
+			wantMeshSync := fmt.Sprintf(`{"status":%q,"version":"1.0.1"}`, wantMeshSyncStatus)
+			if tt.operatorStatus != "" {
+				wantOperator, wantMeshSync = `{"status":"UNKNOWN"}`, `{"status":"UNKNOWN"}`
+			}
+			want := fmt.Sprintf(`{"components":{"broker":%s,"meshSync":%s,"operator":%s},"diagnostics":%s}`, tt.wantBroker, wantMeshSync, wantOperator, tt.wantDiagnostics)
 			assertDiagnosticJSON(t, stdout.Bytes(), want)
 			if tt.save {
 				files, err := filepath.Glob(filepath.Join(mesheryDir, "connection-diagnostics-*.json"))
