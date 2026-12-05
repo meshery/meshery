@@ -59,10 +59,13 @@ var completionCmd = &cobra.Command{
 	Short:   "Generate shell completion scripts",
 	Long:    "Output shell completion code",
 	Example: example,
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		const errMsg = `Usage: mesheryctl completion [bash|zsh|fish]`
 		if len(args) == 0 {
 			return fmt.Errorf("shell type not provided, please provide the required type from [bash|zsh|fish].\n\n%s", errMsg)
+		}
+		if len(args) > 1 {
+			return fmt.Errorf("too many arguments, expected exactly one shell type from [bash|zsh|fish], got %d.\n\n%s", len(args), errMsg)
 		}
 		return nil
 	},
