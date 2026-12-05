@@ -246,9 +246,15 @@ export function parseCpu(value) {
   // non-finite number that is not a CPU quantity either.
   if (!Number.isFinite(number)) return 0;
   if (value.endsWith('n')) return number;
-  if (value.endsWith('u')) return number * 1000;
-  if (value.endsWith('m')) return number * 1000 * 1000;
-  return number * 1000 * 1000 * 1000;
+  const multiplier = value.endsWith('u')
+    ? 1000
+    : value.endsWith('m')
+      ? 1000 * 1000
+      : 1000 * 1000 * 1000;
+  // Check the converted result too: "1e300m" is finite before the unit
+  // conversion but overflows to Infinity after it.
+  const result = number * multiplier;
+  return Number.isFinite(result) ? result : 0;
 }
 
 export function unparseCpu(value) {
