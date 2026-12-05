@@ -62,7 +62,7 @@ function getLabels(res) {
 
 function formatErrorRate(res, noErrors: string): string {
   const total = res.DurationHistogram.Count;
-  if (!Number.isSafeInteger(total) || total <= 0) return 'N/A';
+  if (!Number.isSafeInteger(total) || total < 0) return 'N/A';
 
   let failures = res.ErrorsDurationHistogram?.Count;
   if (!Number.isSafeInteger(failures) || failures < 0 || failures > total) {

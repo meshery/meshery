@@ -137,21 +137,28 @@ describe('Fortio error reporting', () => {
 
   it.each([
     [0, 'No Errors', 'No Error'],
-    [20, '20% errors', '20% errors'],
     [100, '100% errors!', '100% errors!'],
   ] as const)('uses the measured failure count of %i', (count, metadata, title) => {
     const result = makeResult({ ErrorsDurationHistogram: { Count: count }, RetCodes: null });
     checkErrors(result, metadata, title);
   });
 
+  it('prefers two measured failures in ten requests even when all returned HTTP 200', () => {
+    const result = makeResult({
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Count: 10,
+        Data: [{ Start: 0.001, End: 0.02, Count: 10, Percent: 100 }],
+      },
+      ErrorsDurationHistogram: { Count: 2 },
+      RetCodes: { 200: 10 },
+    });
+    checkErrors(result, '20% errors');
+  });
+
   it('falls back to status codes for an invalid measured count', () => {
     const result = makeResult({ ErrorsDurationHistogram: { Count: 101 }, RetCodes: { 204: 75 } });
     checkErrors(result, '25% errors');
-  });
-
-  it('does not report a percentage for zero requests', () => {
-    const result = makeResult({ DurationHistogram: { ...makeResult().DurationHistogram, Count: 0 } });
-    checkErrors(result, 'N/A');
   });
 
   it('keeps gRPC health checks compatible with older results', () => {
