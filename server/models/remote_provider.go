@@ -90,10 +90,10 @@ type RemoteProvider struct {
 	SessionName   string
 	RefCookieName string
 
-	TokenStore     map[string]string
-	TokenStoreMut  sync.Mutex
-	tokenRefreshes map[string]*tokenRefreshCall
-	Keys           []map[string]string
+	TokenStore    map[string]string
+	TokenStoreMut sync.Mutex
+	refreshCalls  map[string]*tokenRefreshCall
+	Keys          []map[string]string
 
 	// mostRecentToken caches the last valid user token observed during the
 	// session so it can be reused at server shutdown to authenticate the
@@ -115,10 +115,15 @@ type RemoteProvider struct {
 	// provider and token cookie expiry bound
 	CookieDuration time.Duration
 
-	syncStopChan chan struct{}
-	syncChan     chan *userSession
-	syncMu       sync.Mutex
-	syncActive   bool
+	syncStopChan       chan struct{}
+	syncChan           chan *userSession
+	syncMu             sync.Mutex
+	syncActive         bool
+	syncCtx            context.Context
+	syncCancel         context.CancelFunc
+	syncDone           chan struct{}
+	syncStopping       bool
+	syncRestartPending bool
 
 	// correlatesConditions records whether the remote provider was last seen
 	// applying condition correlation: the answer to the most recent create
@@ -199,7 +204,7 @@ func (l *RemoteProvider) VerifyAvailability(ctx context.Context) (ProviderProper
 	if err != nil {
 		return ProviderProperties{}, err
 	}
-	l.SetProviderProperties(props)
+	l.setProviderPropertiesAndReconcile(props)
 	return cloneProviderProperties(props), nil
 }
 
@@ -543,34 +548,96 @@ func (l *RemoteProvider) endpointForFeature(feature Feature) (string, bool) {
 	return l.Capabilities.GetEndpointForFeature(feature)
 }
 
-// SyncPreferences - used to sync preferences with the remote provider
+// SyncPreferences starts the remote preference synchronization worker when
+// the provider advertises the SyncPrefs capability.
 func (l *RemoteProvider) SyncPreferences() {
-	if !l.supportsFeature(SyncPrefs) {
-		return
-	}
-
 	l.syncMu.Lock()
-	if l.syncActive {
+	if !l.supportsFeature(SyncPrefs) {
 		l.syncMu.Unlock()
 		return
 	}
+
+	if l.syncActive {
+		// A capability update can request a restart while the previous
+		// worker is still shutting down. Preserve that request.
+		if l.syncStopping {
+			l.syncRestartPending = true
+		}
+		l.syncMu.Unlock()
+		return
+	}
+
+	l.startSyncPreferencesLocked()
+	l.syncMu.Unlock()
+}
+
+// startSyncPreferencesLocked starts a worker. The caller must hold syncMu.
+func (l *RemoteProvider) startSyncPreferencesLocked() {
+	ctx, cancel := context.WithCancel(context.Background())
 	stopChan := make(chan struct{})
 	syncChan := make(chan *userSession, 100)
+	done := make(chan struct{})
+
+	l.syncCtx = ctx
+	l.syncCancel = cancel
 	l.syncStopChan = stopChan
 	l.syncChan = syncChan
+	l.syncDone = done
 	l.syncActive = true
-	l.syncMu.Unlock()
+	l.syncStopping = false
 
 	go func() {
+		defer close(done)
 		for {
 			select {
-			case uSess := <-syncChan:
-				l.executePrefSync(uSess.token, uSess.session)
-			case <-stopChan:
+			case <-ctx.Done():
 				return
+			case uSess := <-syncChan:
+				if ctx.Err() != nil {
+					return
+				}
+				if uSess == nil {
+					continue
+				}
+				l.executePrefSync(ctx, uSess.token, uSess.session)
 			}
 		}
 	}()
+}
+
+// setProviderPropertiesAndReconcile publishes a capability snapshot and
+// reconciles the preference worker as one serialized lifecycle operation.
+// The caller never waits for worker shutdown while holding syncMu.
+func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderProperties) {
+	l.syncMu.Lock()
+	l.SetProviderProperties(props)
+
+	if l.supportsFeature(SyncPrefs) {
+		if l.syncActive {
+			if l.syncStopping {
+				l.syncRestartPending = true
+			}
+		} else {
+			l.startSyncPreferencesLocked()
+		}
+		l.syncMu.Unlock()
+		return
+	}
+
+	done := l.stopSyncPreferencesLocked()
+	l.syncMu.Unlock()
+
+	l.waitForSyncPreferencesStop(done)
+}
+
+// reconcilePreferenceSync applies the current provider capability state to
+// the preference synchronization worker.
+func (l *RemoteProvider) reconcilePreferenceSync() {
+	if l.supportsFeature(SyncPrefs) {
+		l.SyncPreferences()
+		return
+	}
+	l.StopSyncPreferences()
 }
 
 // GetProviderCapabilities returns all of the provider properties
@@ -604,24 +671,68 @@ func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *htt
 	}
 }
 
-// StopSyncPreferences - used to stop sync preferences
-//
-// Safe to call when SyncPreferences was never activated or when provider
-// capabilities have changed since the sync loop started.
-func (l *RemoteProvider) StopSyncPreferences() {
-	l.syncMu.Lock()
+// stopSyncPreferencesLocked initiates worker shutdown. The caller must hold
+// syncMu. A stop request supersedes any previously pending restart.
+func (l *RemoteProvider) stopSyncPreferencesLocked() chan struct{} {
 	if !l.syncActive {
-		l.syncMu.Unlock()
-		return
+		return nil
 	}
-	l.syncActive = false
-	close(l.syncStopChan)
-	l.syncStopChan = nil
-	l.syncChan = nil
+
+	l.syncRestartPending = false
+	if !l.syncStopping {
+		l.syncStopping = true
+
+		if l.syncStopChan != nil {
+			close(l.syncStopChan)
+			l.syncStopChan = nil
+		}
+		if l.syncCancel != nil {
+			l.syncCancel()
+		}
+	}
+
+	return l.syncDone
+}
+
+// waitForSyncPreferencesStop waits for worker exit and finalizes its state.
+// It must be called without holding syncMu.
+func (l *RemoteProvider) waitForSyncPreferencesStop(done chan struct{}) {
+	if done != nil {
+		<-done
+	}
+
+	l.syncMu.Lock()
+	if l.syncDone == done && l.syncStopping {
+		shouldRestart := l.syncRestartPending &&
+			l.supportsFeature(SyncPrefs)
+
+		l.syncActive = false
+		l.syncCtx = nil
+		l.syncCancel = nil
+		l.syncDone = nil
+		l.syncChan = nil
+		l.syncStopChan = nil
+		l.syncStopping = false
+		l.syncRestartPending = false
+
+		if shouldRestart {
+			l.startSyncPreferencesLocked()
+		}
+	}
 	l.syncMu.Unlock()
 }
 
-func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
+// StopSyncPreferences cancels the worker and waits for its in-flight request
+// to finish before allowing another worker to start.
+func (l *RemoteProvider) StopSyncPreferences() {
+	l.syncMu.Lock()
+	done := l.stopSyncPreferencesLocked()
+	l.syncMu.Unlock()
+
+	l.waitForSyncPreferencesStop(done)
+}
+
+func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string, sess *Preference) {
 	ep, exists := l.endpointForFeature(SyncPrefs)
 	if !exists {
 		l.Log.Warn(ErrInvalidCapability("SyncPrefs", l.Name()))
@@ -634,8 +745,21 @@ func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
 		return
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	req, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bytes.NewReader(bd))
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		l.Log.Error(ErrUnreachableRemoteProvider(err))
+		return
+	}
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPut,
+		remoteProviderURL.String(),
+		bytes.NewReader(bd),
+	)
+	if err != nil {
+		l.Log.Error(err)
+		return
+	}
 
 	// tokenString, err := l.GetToken(req)
 	// if err != nil {
@@ -643,6 +767,11 @@ func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
 	// 	return nil, err
 	// }
 	resp, err := l.DoRequest(req, tokenString)
+	if resp != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			l.Log.Error(ErrUnreachableRemoteProvider(err))
@@ -1034,7 +1163,12 @@ func (l *RemoteProvider) GetUsersKeys(token, page, pageSize, search, order, filt
 		return []byte{}, ErrInvalidCapability("UsersKeys", providerProperties.ProviderName)
 	}
 
-	ep, _ := providerProperties.Capabilities.GetEndpointForFeature(PersistOrganizations)
+	ep, hasCapability := providerProperties.Capabilities.GetEndpointForFeature(PersistOrganizations)
+	if !hasCapability {
+		err := ErrInvalidCapability("PersistOrganizations", providerProperties.ProviderName)
+		l.Log.Warn(err)
+		return []byte{}, err
+	}
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + orgID + "/users/keys")
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -4371,7 +4505,8 @@ func (l *RemoteProvider) DeleteSchedule(req *http.Request, scheduleID string) ([
 	return nil, ErrDelete(fmt.Errorf("could not retrieve schedule from remote provider"), string(bdr), resp.StatusCode)
 }
 
-// RecordPreferences - records the user preference
+// RecordPreferences persists preferences locally and queues remote
+// synchronization without blocking on a full queue.
 func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, data *Preference) error {
 	if !l.supportsFeature(SyncPrefs) {
 		l.Log.Error(ErrOperationNotAvailable)
@@ -4380,24 +4515,60 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 	if err := l.WriteToPersister(userID, data); err != nil {
 		return err
 	}
-	tokenVal, _ := l.GetToken(req)
-	l.syncMu.Lock()
-	syncChan := l.syncChan
-	active := l.syncActive
-	stopChan := l.syncStopChan
-	l.syncMu.Unlock()
-	if !active || syncChan == nil {
-		return nil
+
+	tokenVal, err := l.GetToken(req)
+	if err != nil {
+		return fmt.Errorf("preference saved locally but remote synchronization was not queued: %w", err)
 	}
+
 	session := &userSession{
 		token:   tokenVal,
 		session: data,
 	}
-	select {
-	case syncChan <- session:
-	case <-stopChan:
+
+	for {
+		l.syncMu.Lock()
+
+		if !l.supportsFeature(SyncPrefs) {
+			l.syncMu.Unlock()
+			return fmt.Errorf(
+				"preference saved locally but remote synchronization was not queued: %w",
+				ErrInvalidCapability("SyncPrefs", l.Name()),
+			)
+		}
+
+		if !l.syncActive {
+			l.startSyncPreferencesLocked()
+		}
+
+		if l.syncStopping {
+			done := l.syncDone
+			l.syncRestartPending = true
+			l.syncMu.Unlock()
+
+			if done == nil {
+				return fmt.Errorf("preference saved locally but remote synchronization worker is stopping without a completion signal")
+			}
+
+			<-done
+			l.waitForSyncPreferencesStop(done)
+			continue
+		}
+
+		if l.syncChan == nil || l.syncCtx == nil || l.syncCtx.Err() != nil {
+			l.syncMu.Unlock()
+			return fmt.Errorf("preference saved locally but remote synchronization worker is not accepting updates")
+		}
+
+		select {
+		case l.syncChan <- session:
+			l.syncMu.Unlock()
+			return nil
+		default:
+			l.syncMu.Unlock()
+			return fmt.Errorf("preference saved locally but remote synchronization queue is full")
+		}
 	}
-	return nil
 }
 
 // TokenHandler - specific to remote auth
@@ -4430,7 +4601,7 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
-	l.SetProviderProperties(providerProperties)
+	l.setProviderPropertiesAndReconcile(providerProperties)
 
 	// Download the package for the user only if they have extension capability
 	if len(providerProperties.Extensions.Navigator) > 0 {
