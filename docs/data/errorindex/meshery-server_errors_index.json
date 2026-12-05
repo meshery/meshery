@@ -7760,6 +7760,58 @@
       "suggestedRemediation": [
         "Ensure a valid, non-nil performance profile is provided"
       ]
+    },
+    {
+      "code": "meshery-server-1503",
+      "moniker": "ErrDiscoverActionCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1503",
+      "severity": "critical",
+      "shortDescription": "Error discover action",
+      "probableCause": [
+        "Failed to perform discover action for the kubernetes machine"
+      ],
+      "suggestedRemediation": [
+        "Check if provider is passed to machine from golang context correctly",
+        "Check if connection data is available for this kubernetes machine"
+      ]
+    },
+    {
+      "code": "meshery-server-1504",
+      "moniker": "ErrInvalidWorkspaceCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1504",
+      "severity": "alert",
+      "shortDescription": "Invalid workspace",
+      "probableCause": [
+        "The workspace object or payload is nil or invalid"
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid, non-nil workspace or payload is provided"
+      ]
+    },
+    {
+      "code": "meshery-server-1505",
+      "moniker": "ErrInvalidEnvironmentCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1505",
+      "severity": "alert",
+      "shortDescription": "Invalid environment",
+      "probableCause": [
+        "The environment object or payload is nil or invalid"
+      ],
+      "suggestedRemediation": [
+        "Ensure a valid, non-nil environment or payload is provided"
+      ]
     }
   ],
   "schemaVersion": 2
