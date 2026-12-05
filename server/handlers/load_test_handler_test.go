@@ -820,17 +820,19 @@ func TestGetSMPServiceMeshes_NilRegistryManager(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
-func TestGetSMPServiceMeshes_NilLogger_DoesNotPanic(t *testing.T) {
+func TestGetSMPServiceMeshes_NilReceiverAndLogger_DoesNotPanic(t *testing.T) {
+	var nilH *Handler
 	h := &Handler{
 		log:             nil,
 		registryManager: nil,
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/perf/service-mesh", nil)
-	rec := httptest.NewRecorder()
-
-	require.NotPanics(t, func() {
-		h.GetSMPServiceMeshes(rec, req, nil, nil, nil)
-	})
-	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	for _, tc := range []*Handler{nilH, h} {
+		rec := httptest.NewRecorder()
+		require.NotPanics(t, func() {
+			tc.GetSMPServiceMeshes(rec, req, nil, nil, nil)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	}
 }

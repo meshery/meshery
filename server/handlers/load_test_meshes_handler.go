@@ -20,9 +20,19 @@ type SMPMeshes struct {
 // technologies are sourced from the Meshery Registry's model names rather than
 // the legacy, fixed service-mesh enum, so users can target any registered
 // model and are not constrained to service-mesh technologies.
-func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, _ *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
+func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
+	if req != nil && req.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeMeshkitError(w, ErrMethodNotAllowed(req.Method), http.StatusMethodNotAllowed)
+		return
+	}
+
 	if h == nil || h.registryManager == nil {
-		writeMeshkitError(w, ErrRetrieveData(fmt.Errorf("registry manager not initialized")), http.StatusInternalServerError)
+		err := fmt.Errorf("registry manager not initialized")
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRetrieveData(err))
+		}
+		writeMeshkitError(w, ErrRetrieveData(err), http.StatusInternalServerError)
 		return
 	}
 
@@ -59,6 +69,7 @@ func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, _ *http.Request, _ 
 	}
 	sort.Strings(meshes.AvailableMeshes)
 
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if err := json.NewEncoder(w).Encode(meshes); err != nil {
 		// Response body has already started streaming via json.Encoder —
 		// a partial JSON envelope is on the wire and a fresh error
