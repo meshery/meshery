@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,10 +67,15 @@ type DefaultLocalProvider struct {
 
 	MeshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode
 
-	// mu guards concurrent access to Extensions: InstallExtension and
-	// RemoveExtension take the write lock to mutate it, while readers such as
-	// GetProviderCapabilities/GetProviderProperties take the read lock.
+	// mu guards concurrent access to ProviderProperties/Extensions and propsVersion:
+	// InstallExtension, RemoveExtension, SetProviderProperties, and Initialize take
+	// the write lock to mutate it, while readers such as GetProviderCapabilities,
+	// GetProviderProperties, and PersistCapabilitiesForUser take the read lock.
 	mu sync.RWMutex
+	// propsVersion increments under mu on every mutation to ProviderProperties so
+	// PersistCapabilitiesForUser can detect overlapping writes and re-persist the
+	// latest snapshot.
+	propsVersion uint64
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
 	downloadMu sync.Mutex
@@ -126,6 +132,7 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 
 		l.mu.Lock()
 		l.Extensions.Navigator = upsertNavigatorExtension(l.Extensions.Navigator, parsed)
+		l.propsVersion++
 		l.mu.Unlock()
 
 	case "account":
@@ -145,6 +152,7 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 
 		l.mu.Lock()
 		l.Extensions.Account = upsertAccountExtension(l.Extensions.Account, parsed)
+		l.propsVersion++
 		l.mu.Unlock()
 
 	default:
@@ -212,6 +220,7 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 			return fmt.Errorf("RemoveExtension: navigator extension %q not found", title)
 		}
 		l.Extensions.Navigator = filtered
+		l.propsVersion++
 	case "account":
 		filtered := make(AccountExtensions, 0, len(l.Extensions.Account))
 		removed := false
@@ -226,6 +235,7 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 			return fmt.Errorf("RemoveExtension: account extension %q not found", title)
 		}
 		l.Extensions.Account = filtered
+		l.propsVersion++
 	default:
 		return fmt.Errorf("RemoveExtension: unsupported extension type %q (supported types: navigator, account)", extType)
 	}
@@ -235,6 +245,9 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 
 // Initialize will initialize the local provider
 func (l *DefaultLocalProvider) Initialize() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
 	l.ProviderName = LocalProviderName
 	l.ProviderDescription = []string{
 		"Built-in - no external services required",
@@ -252,6 +265,7 @@ func (l *DefaultLocalProvider) Initialize() {
 		{Feature: PersistMesheryFilters},
 		{Feature: PersistCredentials},
 	}
+	l.propsVersion++
 }
 
 // Name - Returns Provider's friendly name
@@ -316,15 +330,119 @@ func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUr
 	return nil
 }
 
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	copied := *v
+	return &copied
+}
+
+func cloneNavigatorExtensions(exts NavigatorExtensions) NavigatorExtensions {
+	if exts == nil {
+		return nil
+	}
+	cloned := make(NavigatorExtensions, len(exts))
+	for i, ext := range exts {
+		ext.Link = cloneBoolPtr(ext.Link)
+		ext.Show = cloneBoolPtr(ext.Show)
+		ext.IsBeta = cloneBoolPtr(ext.IsBeta)
+		ext.Href.External = cloneBoolPtr(ext.Href.External)
+		ext.Children = cloneNavigatorExtensions(ext.Children)
+		cloned[i] = ext
+	}
+	return cloned
+}
+
+func cloneAccountExtensions(exts AccountExtensions) AccountExtensions {
+	if exts == nil {
+		return nil
+	}
+	cloned := make(AccountExtensions, len(exts))
+	for i, ext := range exts {
+		ext.Link = cloneBoolPtr(ext.Link)
+		ext.Show = cloneBoolPtr(ext.Show)
+		ext.Href.External = cloneBoolPtr(ext.Href.External)
+		ext.Children = cloneAccountExtensions(ext.Children)
+		cloned[i] = ext
+	}
+	return cloned
+}
+
+func cloneProviderProperties(p ProviderProperties) ProviderProperties {
+	p.ProviderDescription = slices.Clone(p.ProviderDescription)
+	p.Extensions.Navigator = cloneNavigatorExtensions(p.Extensions.Navigator)
+	p.Extensions.UserPrefs = slices.Clone(p.Extensions.UserPrefs)
+	p.Extensions.GraphQL = slices.Clone(p.Extensions.GraphQL)
+	p.Extensions.Account = cloneAccountExtensions(p.Extensions.Account)
+	p.Extensions.Collaborator = slices.Clone(p.Extensions.Collaborator)
+	p.Capabilities = slices.Clone(p.Capabilities)
+	p.Redirects = maps.Clone(p.Redirects)
+	return p
+}
+
 func (l *DefaultLocalProvider) SetProviderProperties(providerProperties ProviderProperties) {
-	l.ProviderProperties = providerProperties
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ProviderProperties = cloneProviderProperties(providerProperties)
+	l.propsVersion++
 }
 
 // GetProviderProperties - Returns all the provider properties required
 func (l *DefaultLocalProvider) GetProviderProperties() ProviderProperties {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.ProviderProperties
+	return cloneProviderProperties(l.ProviderProperties)
+}
+
+// WriteCapabilitiesForUser snapshots data under the provider's read lock before
+// delegating to UserCapabilitiesPersister so callers passing &l.ProviderProperties
+// cannot race with concurrent extension mutations.
+func (l *DefaultLocalProvider) WriteCapabilitiesForUser(userID string, data *ProviderProperties) error {
+	if l == nil {
+		return ErrDBConnection
+	}
+	if data == nil {
+		return ErrNilConfigData
+	}
+	l.mu.RLock()
+	snapshot := cloneProviderProperties(*data)
+	l.mu.RUnlock()
+	return l.UserCapabilitiesPersister.WriteCapabilitiesForUser(userID, &snapshot)
+}
+
+// PersistCapabilitiesForUser safely snapshots ProviderProperties under the
+// provider's read lock and persists it for userID. If concurrent mutations
+// advance ProviderProperties while the database write is in flight, it
+// re-snapshots and persists the latest state so an older overlapping request
+// cannot leave stale capabilities in storage.
+//
+// We intentionally reconcile via propsVersion instead of holding a persist mutex
+// across the database write so slow or blocked DB writes cannot stall or deadlock
+// subsequent extension operations; since extension mutations only occur on explicit
+// admin install/remove calls (never tight background loops), bursts settle and the
+// loop converges once propsVersion stabilizes.
+func (l *DefaultLocalProvider) PersistCapabilitiesForUser(userID string) error {
+	if l == nil {
+		return ErrDBConnection
+	}
+	for {
+		l.mu.RLock()
+		snapshot := cloneProviderProperties(l.ProviderProperties)
+		version := l.propsVersion
+		l.mu.RUnlock()
+
+		if err := l.UserCapabilitiesPersister.WriteCapabilitiesForUser(userID, &snapshot); err != nil {
+			return err
+		}
+
+		l.mu.RLock()
+		upToDate := l.propsVersion == version
+		l.mu.RUnlock()
+		if upToDate {
+			return nil
+		}
+	}
 }
 
 // PackageLocation returns the location of where the package for the current

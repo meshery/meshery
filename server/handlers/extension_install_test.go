@@ -2,15 +2,23 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // newTestLocalProvider returns an initialized DefaultLocalProvider with
@@ -415,4 +423,166 @@ func TestPersistLocalProviderCapabilitiesForUser_NilSafety(t *testing.T) {
 	if err := persistLocalProviderCapabilitiesForUser(nilUser, nil); err != nil {
 		t.Fatalf("expected nil error for zero-UUID user, got %v", err)
 	}
+	lp := newTestLocalProvider()
+	if err := persistLocalProviderCapabilitiesForUser(nilUser, lp); err != nil {
+		t.Fatalf("expected nil error for zero-UUID user with non-nil provider, got %v", err)
+	}
+}
+
+func newTestLocalProviderWithCapabilitiesStore(t *testing.T) (*models.DefaultLocalProvider, *database.Handler) {
+	t.Helper()
+
+	db, err := database.New(database.Options{
+		Engine:   database.SQLITE,
+		Filename: filepath.Join(t.TempDir(), "capabilities.db"),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	require.NoError(t, db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;").Error)
+	require.NoError(t, db.AutoMigrate(&models.UserCapabilities{}))
+
+	lp := &models.DefaultLocalProvider{
+		UserCapabilitiesPersister: &models.UserCapabilitiesPersister{DB: &db},
+	}
+	lp.Initialize()
+	return lp, &db
+}
+
+func sortedAccountTitles(exts models.AccountExtensions) []string {
+	titles := make([]string, len(exts))
+	for i, ext := range exts {
+		titles[i] = ext.Title
+	}
+	sort.Strings(titles)
+	return titles
+}
+
+// TestExtensionHandlers_ConcurrentInstallAndRemoveKeepStoredCapabilitiesInSync
+// reproduces issue #24105 across HTTP handlers: concurrent InstallExtensionHandler
+// and RemoveExtensionHandler calls must leave persisted user capabilities in sync
+// with the provider's final in-memory state and free of data races.
+func TestExtensionHandlers_ConcurrentInstallAndRemoveKeepStoredCapabilitiesInSync(t *testing.T) {
+	lp, _ := newTestLocalProviderWithCapabilitiesStore(t)
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	const count = 8
+	for i := 0; i < count; i++ {
+		require.NoError(t, lp.InstallExtension("account", "", map[string]interface{}{
+			"title": fmt.Sprintf("old-%d", i),
+		}))
+	}
+	require.NoError(t, persistLocalProviderCapabilitiesForUser(user, lp))
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	installStatuses := make([]int, count)
+	removeStatuses := make([]int, count)
+
+	for i := 0; i < count; i++ {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			payload := fmt.Sprintf(`{"extType":"account","extensionMetadata":{"title":"new-%d"}}`, idx)
+			req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(payload))
+			rec := httptest.NewRecorder()
+			h.InstallExtensionHandler(rec, req, nil, user, lp)
+			installStatuses[idx] = rec.Code
+		}(i)
+
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			payload := fmt.Sprintf(`{"extType":"account","title":"old-%d"}`, idx)
+			req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/delete", strings.NewReader(payload))
+			rec := httptest.NewRecorder()
+			h.RemoveExtensionHandler(rec, req, nil, user, lp)
+			removeStatuses[idx] = rec.Code
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+
+	for i := 0; i < count; i++ {
+		assert.Equal(t, http.StatusOK, installStatuses[i], "install new-%d status", i)
+		assert.Equal(t, http.StatusOK, removeStatuses[i], "remove old-%d status", i)
+	}
+
+	capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+	capRec := httptest.NewRecorder()
+	h.ProviderCapabilityHandler(capRec, capReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, capRec.Code)
+
+	var props models.ProviderProperties
+	require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &props))
+
+	want := []string{"new-0", "new-1", "new-2", "new-3", "new-4", "new-5", "new-6", "new-7"}
+	assert.Equal(t, want, sortedAccountTitles(props.Extensions.Account))
+	assert.Equal(t, want, sortedAccountTitles(lp.GetProviderProperties().Extensions.Account))
+
+	stored, err := lp.ReadCapabilitiesForUser(user.ID.String())
+	require.NoError(t, err)
+	assert.Equal(t, want, sortedAccountTitles(stored.Extensions.Account))
+}
+
+// TestExtensionHandlers_HeldFirstDBWriteDoesNotLoseSecondInstall deterministically
+// reproduces overlapping persistence: holding the first install's DB write while
+// a second install finishes and then releasing the first write must preserve both
+// extensions in the stored capabilities.
+func TestExtensionHandlers_HeldFirstDBWriteDoesNotLoseSecondInstall(t *testing.T) {
+	lp, db := newTestLocalProviderWithCapabilitiesStore(t)
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	firstWriteStarted := make(chan struct{})
+	releaseFirstWrite := make(chan struct{})
+	var writes atomic.Int32
+
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:hold_first_handler_cap_write", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "user_capabilities" {
+			if writes.Add(1) == 1 {
+				close(firstWriteStarted)
+				<-releaseFirstWrite
+			}
+		}
+	}))
+
+	firstCode := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(`{"extType":"account","extensionMetadata":{"title":"first"}}`))
+		rec := httptest.NewRecorder()
+		h.InstallExtensionHandler(rec, req, nil, user, lp)
+		firstCode <- rec.Code
+	}()
+
+	<-firstWriteStarted
+
+	secondReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(`{"extType":"account","extensionMetadata":{"title":"second"}}`))
+	secondRec := httptest.NewRecorder()
+	h.InstallExtensionHandler(secondRec, secondReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, secondRec.Code)
+
+	close(releaseFirstWrite)
+	require.Equal(t, http.StatusOK, <-firstCode)
+
+	capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+	capRec := httptest.NewRecorder()
+	h.ProviderCapabilityHandler(capRec, capReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, capRec.Code)
+
+	var props models.ProviderProperties
+	require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &props))
+
+	want := []string{"first", "second"}
+	assert.Equal(t, want, sortedAccountTitles(props.Extensions.Account))
+
+	stored, err := lp.ReadCapabilitiesForUser(user.ID.String())
+	require.NoError(t, err)
+	assert.Equal(t, want, sortedAccountTitles(stored.Extensions.Account))
 }
