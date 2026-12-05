@@ -128,6 +128,13 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 			writeMeshkitError(w, ErrAddAdapter, http.StatusBadRequest)
 			return
 		}
+		// addAdapter skips an address it already has and reports success. When a
+		// user connects that address again, say so instead of returning a success
+		// that changed nothing.
+		if adapterLocationTracked(meshAdapters, meshLocationURL) {
+			writeMeshkitError(w, ErrAdapterExists(meshLocationURL), http.StatusConflict)
+			return
+		}
 		meshAdapters, err = h.addAdapter(req.Context(), meshAdapters, prefObj, meshLocationURL, provider)
 		if err != nil {
 			h.log.Error(ErrRetrieveData(err))
@@ -167,16 +174,18 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 	}
 }
 
-func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter, _ *models.Preference, meshLocationURL string, _ models.Provider) ([]*models.Adapter, error) {
-	alreadyConfigured := false
+// adapterLocationTracked reports whether an adapter at the given location is already in the list.
+func adapterLocationTracked(meshAdapters []*models.Adapter, location string) bool {
 	for _, adapter := range meshAdapters {
-		if adapter.Location == meshLocationURL {
-			alreadyConfigured = true
-			break
+		if adapter != nil && adapter.Location == location {
+			return true
 		}
 	}
+	return false
+}
 
-	if alreadyConfigured {
+func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter, _ *models.Preference, meshLocationURL string, _ models.Provider) ([]*models.Adapter, error) {
+	if adapterLocationTracked(meshAdapters, meshLocationURL) {
 		h.log.Debug("Adapter already configured...")
 		return meshAdapters, nil
 	}

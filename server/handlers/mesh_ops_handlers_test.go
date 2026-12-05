@@ -190,3 +190,59 @@ func TestMeshOpsHandlerFailsGracefullyOnInvalidKubeConfig(t *testing.T) {
 		t.Errorf("expected error body to reference context or kube config error, got %q", body)
 	}
 }
+
+// TestMeshAdapterConfigHandlerRejectsAlreadyConnectedAdapter verifies that connecting an
+// address that is already connected returns a conflict instead of a success that changed nothing.
+func TestMeshAdapterConfigHandlerRejectsAlreadyConnectedAdapter(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	existing := &models.Adapter{Location: "localhost:10000", Name: "meshery-istio"}
+	tracker := newMockAdaptersTracker(*existing)
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: tracker}, log: log}
+	prefObj := &models.Preference{MeshAdapters: []*models.Adapter{existing}}
+
+	form := url.Values{"meshLocationURL": {"localhost:10000"}}
+	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+
+	// Provider and user are not needed: the request must be rejected before
+	// the adapter is dialed or preferences are recorded.
+	h.MeshAdapterConfigHandler(rec, req, prefObj, nil, nil)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected status %d, got %d (body: %s)", http.StatusConflict, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), ErrAdapterExistsCode) {
+		t.Errorf("expected body to carry %s, got %s", ErrAdapterExistsCode, rec.Body.String())
+	}
+	if len(prefObj.MeshAdapters) != 1 || prefObj.MeshAdapters[0] != existing {
+		t.Errorf("expected preferences to be unchanged, got %+v", prefObj.MeshAdapters)
+	}
+	if got := tracker.GetAdapters(context.Background()); len(got) != 1 {
+		t.Errorf("expected tracker to be unchanged, got %+v", got)
+	}
+}
+
+// TestAddAdapterSkipsAlreadyConnectedAdapter verifies that addAdapter, which session sync also
+// calls, still treats an address it already has as a no-op without dialing the adapter.
+func TestAddAdapterSkipsAlreadyConnectedAdapter(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	existing := &models.Adapter{Location: "localhost:10000", Name: "meshery-istio"}
+	h := &Handler{config: &models.HandlerConfig{AdapterTracker: newMockAdaptersTracker()}, log: log}
+
+	got, err := h.addAdapter(context.Background(), []*models.Adapter{existing}, nil, "localhost:10000", nil)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if len(got) != 1 || got[0] != existing {
+		t.Errorf("expected the list to be unchanged, got %+v", got)
+	}
+}

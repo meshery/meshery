@@ -248,6 +248,7 @@ const (
 	ErrInvalidClientEventCode    = "meshery-server-1489"
 	ErrNilProviderCode           = "meshery-server-1492"
 	ErrRequestTooLargeCode       = "meshery-server-1494"
+	ErrAdapterExistsCode         = "meshery-server-1504"
 )
 
 var (
@@ -1326,5 +1327,16 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+func ErrAdapterExists(location string) error {
+	return errors.New(
+		ErrAdapterExistsCode,
+		errors.Alert,
+		[]string{"Adapter is already connected"},
+		[]string{fmt.Sprintf("An adapter at %s is already connected, so nothing was added", location)},
+		[]string{"The same host and port was submitted again, for example by connecting an adapter that is already connected"},
+		[]string{"Use the adapter that is already connected, or connect an adapter at a different host or port"},
 	)
 }
