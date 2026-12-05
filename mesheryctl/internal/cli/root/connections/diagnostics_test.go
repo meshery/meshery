@@ -41,19 +41,25 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 	const partial = `{"id":"22222222-2222-2222-2222-222222222222","name":"private-connection-backup","kind":"kubernetes"}`
 	const duplicate = `{"id":"33333333-3333-3333-3333-333333333333","name":"private-connection","kind":"kubernetes"}`
 	const nonKubernetes = `{"id":"44444444-4444-4444-4444-444444444444","name":"private-connection","kind":"prometheus"}`
+	const uuidName = "22222222-2222-2222-2222-222222222222"
+	partials := make([]string, 100)
+	for i := range partials {
+		partials[i] = fmt.Sprintf(`{"id":"f0000000-0000-0000-0000-%012d","name":"private-connection-backup","kind":"kubernetes"}`, i)
+	}
 	tests := []struct {
 		name, findings, brokerStatus, brokerVersion string
 		wantBroker, wantDiagnostics                 string
 		save, healthy                               bool
 		pages                                       []string
-		wantError                                   string
+		wantError, target                           string
+		idStatus, lastPageCount                     int
 	}{
 		{
 			name: "healthy exact name on a later page", findings: "[" + networking + "]",
 			brokerStatus: "Connected private.example:4222", brokerVersion: "v2.11.0",
 			wantBroker: `{"status":"CONNECTED","version":"v2.11.0"}`, wantDiagnostics: "[" + networkingStep + "]",
 			save: true, healthy: true,
-			pages: []string{strings.Repeat(partial+",", 99) + partial, nonKubernetes + "," + exact},
+			pages: []string{strings.Join(partials, ","), nonKubernetes + "," + exact},
 		},
 		{
 			name: "unreachable", findings: "[" + unreachable + "," + networking + "]",
@@ -69,7 +75,24 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 		{name: "partial match", pages: []string{partial}, wantError: "no matching Kubernetes connection"},
 		{
 			name: "duplicate exact names across pages", wantError: "use the connection UUID",
-			pages: []string{strings.Repeat(partial+",", 99) + exact, duplicate},
+			pages: []string{strings.Join(partials[:99], ",") + "," + exact, duplicate},
+		},
+		{
+			name: "UUID miss falls through to exact name", target: uuidName, idStatus: http.StatusNotFound,
+			pages:           []string{`{"id":"` + connectionId + `","name":"` + uuidName + `","kind":"kubernetes"}`},
+			wantDiagnostics: "[]", findings: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
+		},
+		{
+			name: "UUID lookup failure does not fall through", target: uuidName,
+			idStatus: http.StatusInternalServerError, wantError: "could not look up the Kubernetes connection",
+		},
+		{
+			name: "listing count changes", wantError: "use the connection UUID", lastPageCount: 102,
+			pages: []string{strings.Join(partials, ","), exact},
+		},
+		{
+			name: "listing repeats a candidate", wantError: "use the connection UUID",
+			pages: []string{strings.Join(partials[:99], ",") + "," + exact, partials[0]},
 		},
 	}
 	for _, tt := range tests {
@@ -91,13 +114,22 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/"+path, httpmock.NewStringResponder(http.StatusOK, body))
 			}
 			target := connectionId
-			if len(tt.pages) == 0 {
+			if tt.target != "" {
+				target = tt.target
+				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/"+connectionApiPath+"/"+target, httpmock.NewStringResponder(tt.idStatus, ""))
+			} else if len(tt.pages) == 0 {
 				register(connectionApiPath+"/"+connectionId, fmt.Sprintf(`{"id":%q,"name":"private-connection","kind":"kubernetes","metadata":{"environment":"fake-environment","kubeconfig":"fake-kubeconfig"}}`, connectionId))
-			} else {
-				target = "private-connection"
+			}
+			if len(tt.pages) > 0 {
+				if tt.target == "" {
+					target = "private-connection"
+				}
 				total := (len(tt.pages)-1)*100 + strings.Count(tt.pages[len(tt.pages)-1], `"id":`)
 				for page, records := range tt.pages {
-					listPath := fmt.Sprintf("%s?kind=kubernetes&page=%d&pageSize=100&search=private-connection", connectionApiPath, page)
+					listPath := fmt.Sprintf("%s?kind=kubernetes&order=createdAt+asc&page=%d&pageSize=100&search=%s", connectionApiPath, page, target)
+					if page == len(tt.pages)-1 && tt.lastPageCount != 0 {
+						total = tt.lastPageCount
+					}
 					register(listPath, fmt.Sprintf(`{"totalCount":%d,"connections":[%s]}`, total, records))
 				}
 			}
