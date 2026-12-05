@@ -608,9 +608,9 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	// before either socket is opened.
 	gMux.Handle("/api/integrations/connections/{connectionId}/console/capabilities", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetConsoleCapabilities), models.ProviderAuth))).
 		Methods("GET")
-	gMux.Handle("/api/integrations/connections/{connectionId}/console/terminal", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.TerminalConsoleHandler), models.ProviderAuth))).
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/terminal", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.TerminalConsoleHandler), models.ProviderAuth)))).
 		Methods("GET")
-	gMux.Handle("/api/integrations/connections/{connectionId}/console/logs", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.LogConsoleHandler), models.ProviderAuth))).
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/logs", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.LogConsoleHandler), models.ProviderAuth)))).
 		Methods("GET")
 
 	gMux.HandleFunc("/auth/redirect", func(w http.ResponseWriter, r *http.Request) {
