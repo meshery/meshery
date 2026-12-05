@@ -21,6 +21,7 @@ type ControlPlaneBatchLoader struct {
 	queue          map[string][]chan batchResult
 	timer          *time.Timer
 	batchWait      time.Duration
+	beforeDispatch func()
 }
 
 type batchResult struct {
@@ -128,6 +129,13 @@ func (l *ControlPlaneBatchLoader) LoadMany(clusterIDs []string, selectors []mode
 
 // dispatch processes all queued cluster IDs by executing a batched query for all mesh types.
 func (l *ControlPlaneBatchLoader) dispatch() {
+	l.mu.Lock()
+	before := l.beforeDispatch
+	l.mu.Unlock()
+	if before != nil {
+		before()
+	}
+
 	l.mu.Lock()
 	queue := l.queue
 	l.queue = make(map[string][]chan batchResult)

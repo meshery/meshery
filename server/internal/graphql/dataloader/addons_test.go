@@ -372,7 +372,7 @@ func TestAddonDataLoader_InFlightCoalescing(t *testing.T) {
 		results <- res
 	}()
 
-	time.Sleep(15 * time.Millisecond)
+	require.True(t, dataloader.WaitForAddonInFlight(loader.AddonLoader, "cluster-addon-inflight", 2), "second caller must register in inFlight before releasing provider")
 	close(release)
 	wg.Wait()
 	close(errs)
@@ -407,6 +407,11 @@ func TestAddonDataLoader_ConcurrentBatchAndCache(t *testing.T) {
 	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		loader = dataloader.For(r.Context())
 	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	bothQueued := make(chan struct{})
+	dataloader.SetAddonBeforeDispatch(loader.AddonLoader, func() {
+		<-bothQueued
+	})
 
 	atomic.StoreInt64(queryCount, 0)
 	const workers = 6
@@ -445,6 +450,8 @@ func TestAddonDataLoader_ConcurrentBatchAndCache(t *testing.T) {
 
 	ready.Wait()
 	close(start)
+	require.True(t, dataloader.WaitForAddonQueued(loader.AddonLoader, "conc-a1", "conc-a2"), "both keys must be queued before dispatch runs")
+	close(bothQueued)
 	wg.Wait()
 	close(errs)
 	for err := range errs {

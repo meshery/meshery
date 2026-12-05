@@ -431,7 +431,7 @@ func TestControlPlaneDataLoader_InFlightCoalescing(t *testing.T) {
 		results <- res
 	}()
 
-	time.Sleep(15 * time.Millisecond)
+	require.True(t, dataloader.WaitForControlPlaneInFlight(loader.ControlPlaneLoader, "cluster-cp-inflight", 2), "second caller must register in inFlight before releasing provider")
 	close(release)
 	wg.Wait()
 	close(errs)
@@ -468,6 +468,11 @@ func TestControlPlaneDataLoader_ConcurrentBatchAndCache(t *testing.T) {
 	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		loader = dataloader.For(r.Context())
 	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	bothQueued := make(chan struct{})
+	dataloader.SetControlPlaneBeforeDispatch(loader.ControlPlaneLoader, func() {
+		<-bothQueued
+	})
 
 	atomic.StoreInt64(queryCount, 0)
 	const workers = 6
@@ -506,6 +511,8 @@ func TestControlPlaneDataLoader_ConcurrentBatchAndCache(t *testing.T) {
 
 	ready.Wait()
 	close(start)
+	require.True(t, dataloader.WaitForControlPlaneQueued(loader.ControlPlaneLoader, "conc-c1", "conc-c2"), "both keys must be queued before dispatch runs")
+	close(bothQueued)
 	wg.Wait()
 	close(errs)
 	for err := range errs {
@@ -552,6 +559,11 @@ func TestControlPlaneDataLoader_ConcurrentClusterScopedDecodeErrorAndRetry(t *te
 		loader = dataloader.For(r.Context())
 	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
 
+	bothQueued := make(chan struct{})
+	dataloader.SetControlPlaneBeforeDispatch(loader.ControlPlaneLoader, func() {
+		<-bothQueued
+	})
+
 	var wg sync.WaitGroup
 	var badErr, goodErr error
 	var goodRes []*model.ControlPlane
@@ -565,6 +577,9 @@ func TestControlPlaneDataLoader_ConcurrentClusterScopedDecodeErrorAndRetry(t *te
 		defer wg.Done()
 		goodRes, goodErr = loader.ControlPlaneLoader.Load("cluster-conc-good", []model.MeshType{model.MeshTypeIstio})
 	}()
+	require.True(t, dataloader.WaitForControlPlaneQueued(loader.ControlPlaneLoader, "cluster-conc-bad", "cluster-conc-good"), "both clusters must be queued in the same dispatch")
+	close(bothQueued)
+	dataloader.SetControlPlaneBeforeDispatch(loader.ControlPlaneLoader, nil)
 	wg.Wait()
 
 	require.Error(t, badErr)

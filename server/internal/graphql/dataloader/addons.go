@@ -21,6 +21,7 @@ type AddonBatchLoader struct {
 	queue          map[string][]chan addonBatchResult
 	timer          *time.Timer
 	batchWait      time.Duration
+	beforeDispatch func()
 }
 
 type addonBatchResult struct {
@@ -128,6 +129,13 @@ func (l *AddonBatchLoader) LoadMany(clusterIDs []string, selectors []model.MeshT
 
 // dispatch processes all queued cluster IDs by executing a batched query for all mesh types.
 func (l *AddonBatchLoader) dispatch() {
+	l.mu.Lock()
+	before := l.beforeDispatch
+	l.mu.Unlock()
+	if before != nil {
+		before()
+	}
+
 	l.mu.Lock()
 	queue := l.queue
 	l.queue = make(map[string][]chan addonBatchResult)
