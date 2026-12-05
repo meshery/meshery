@@ -13,6 +13,75 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container, error) {
+	objspec := corev1.PodSpec{}
+	objstatus := corev1.PodStatus{}
+
+	// unmarshal resource_specs
+	if err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec); err != nil {
+		return nil, err
+	}
+
+	// unmarshal resource_statuses
+	if err := encoding.Unmarshal([]byte(obj.Status.Attribute), &objstatus); err != nil {
+		return nil, err
+	}
+
+	var proxies []*Container
+	containers := objspec.Containers
+	statuses := objstatus.ContainerStatuses
+	// check if the length of containers and its statuses is the same
+	if len(containers) != len(statuses) {
+		return proxies, nil
+	}
+
+	for i := range statuses {
+		var container corev1.Container
+		status := statuses[i]
+		// filter based on Name/Image since the GORM query matches any container in the pod
+		if !strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") {
+			continue
+		}
+		for j := range containers {
+			if containers[j].Name == status.Name {
+				container = containers[j]
+				break
+			}
+		}
+		// Started is nil until the kubelet reports startup-probe status; treat unknown as not started.
+		started := status.Started != nil && *status.Started
+		proxyStatus := &ContainerStatus{
+			ContainerStatusName: status.Name,
+			State:               status.State,
+			LastState:           status.LastTerminationState,
+			Started:             started,
+			Ready:               status.Ready,
+			RestartCount:        status.RestartCount,
+			ImageID:             status.ImageID,
+			Image:               status.Image,
+			ContainerID:         status.ContainerID,
+		}
+		proxyPorts := make([]*ContainerPort, 0, len(container.Ports))
+		for _, port := range container.Ports {
+			portName := port.Name
+			proxyPorts = append(proxyPorts, &ContainerPort{
+				Name:          &portName,
+				ContainerPort: int(port.ContainerPort),
+				Protocol:      reflect.ValueOf(port.Protocol).String(),
+			})
+		}
+		proxies = append(proxies, &Container{
+			ContainerName:          container.Name,
+			Image:                  container.Image,
+			Ports:                  proxyPorts,
+			Status:                 proxyStatus,
+			ControlPlaneMemberName: obj.KubernetesResourceMeta.Name,
+			Resources:              container.Resources,
+		})
+	}
+	return proxies, nil
+}
+
 func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*DataPlane, error) {
 	object := []meshsyncmodel.KubernetesResource{}
 	dataPlaneList := make([]*DataPlane, 0)
@@ -45,74 +114,11 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 				continue
 			}
 			if meshsyncmodel.IsObject(obj) {
-				objspec := corev1.PodSpec{}
-				objstatus := corev1.PodStatus{}
-
-				// unmarshal resource_specs
-				err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec)
+				podProxies, err := extractProxyContainers(obj)
 				if err != nil {
 					return nil, err
 				}
-
-				// unmarshal resource_statuses
-				err = encoding.Unmarshal([]byte(obj.Status.Attribute), &objstatus)
-				if err != nil {
-					return nil, err
-				}
-
-				// make initial list of proxy containers
-				containers := objspec.Containers
-				statuses := objstatus.ContainerStatuses
-				// check if the length of containers and its statuses is the same
-				if len(containers) == len(statuses) {
-					for i := range statuses {
-						var container corev1.Container
-						status := statuses[i]
-						// filter based on Name
-						// since apparently the GORM query gets all the child images on the pods
-						// and not all child images are proxies
-						if strings.Contains(status.Name, "proxy") || strings.Contains(status.Image, "proxy") {
-							// Name of the container specified as a DNS_LABEL.
-							// Each container in a pod must have a unique name (DNS_LABEL).
-							for i := range containers {
-								if containers[i].Name == status.Name {
-									// Found!
-									container = containers[i]
-									break
-								}
-							}
-							// Started is nil until the kubelet reports startup-probe status; treat unknown as not started.
-							started := status.Started != nil && *status.Started
-							proxyStatus := &ContainerStatus{
-								ContainerStatusName: status.Name,
-								State:               status.State,
-								LastState:           status.LastTerminationState,
-								Started:             started,
-								Ready:               status.Ready,
-								RestartCount:        status.RestartCount,
-								ImageID:             status.ImageID,
-								Image:               status.Image,
-								ContainerID:         status.ContainerID,
-							}
-							proxyPorts := make([]*ContainerPort, 0)
-							for _, port := range container.Ports {
-								proxyPorts = append(proxyPorts, &ContainerPort{
-									Name:          &port.Name,
-									ContainerPort: int(port.ContainerPort),
-									Protocol:      reflect.ValueOf(port.Protocol).String(),
-								})
-							}
-							proxies = append(proxies, &Container{
-								ContainerName:          container.Name,
-								Image:                  container.Image,
-								Ports:                  proxyPorts,
-								Status:                 proxyStatus,
-								ControlPlaneMemberName: obj.KubernetesResourceMeta.Name,
-								Resources:              container.Resources,
-							})
-						}
-					}
-				}
+				proxies = append(proxies, podProxies...)
 			}
 			dataPlaneList = append(dataPlaneList, &DataPlane{
 				Name:    strings.ToLower(selector.String()),
@@ -120,5 +126,106 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 			})
 		}
 	}
+
 	return dataPlaneList, nil
+}
+
+// BatchGetDataPlaneState fetches data-plane proxy containers for multiple clusters
+// and mesh selectors in a single batched SQL query with cluster_id pushdown,
+// grouping results by clusterID.
+func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*DataPlane, error) {
+	if len(clusterIDs) > 0 {
+		seen := make(map[string]struct{}, len(clusterIDs))
+		uniq := make([]string, 0, len(clusterIDs))
+		for _, c := range clusterIDs {
+			if c == "" {
+				continue
+			}
+			if _, ok := seen[c]; !ok {
+				seen[c] = struct{}{}
+				uniq = append(uniq, c)
+			}
+		}
+		clusterIDs = uniq
+	}
+
+	resultMap := make(map[string][]*DataPlane, len(clusterIDs))
+	for _, cid := range clusterIDs {
+		resultMap[cid] = make([]*DataPlane, 0, len(selectors))
+	}
+
+	if provider == nil || provider.GetGenericPersister() == nil || len(clusterIDs) == 0 || len(selectors) == 0 {
+		return resultMap, nil
+	}
+
+	nsSeen := make(map[string]struct{})
+	allNamespaces := make([]string, 0)
+	nsToMeshTypes := make(map[string][]MeshType)
+	for _, selector := range selectors {
+		for _, ns := range controlPlaneNamespace[selector] {
+			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
+			if _, ok := nsSeen[ns]; !ok {
+				nsSeen[ns] = struct{}{}
+				allNamespaces = append(allNamespaces, ns)
+			}
+		}
+	}
+
+	proxiesByCluster := make(map[string]map[MeshType][]*Container, len(clusterIDs))
+	for _, cid := range clusterIDs {
+		proxiesByCluster[cid] = make(map[MeshType][]*Container, len(selectors))
+	}
+
+	if len(allNamespaces) > 0 {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		var object []meshsyncmodel.KubernetesResource
+		result := provider.GetGenericPersister().WithContext(ctx).Model(&meshsyncmodel.KubernetesResource{}).
+			Preload("KubernetesResourceMeta", "namespace IN ?", allNamespaces).
+			Preload("Status").
+			Preload("Spec").
+			Where("cluster_id IN (?)", clusterIDs).
+			Where("EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.attribute LIKE ? AND rsp.id = kubernetes_resources.id)", `%proxy%`).
+			Where("EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.attribute LIKE ? AND rst.id = kubernetes_resources.id)", `%proxy%`).
+			Find(&object, "kind = ?", "Pod")
+		if result.Error != nil {
+			return nil, ErrQuery(result.Error)
+		}
+
+		for _, obj := range object {
+			if !meshsyncmodel.IsObject(obj) {
+				continue
+			}
+			podProxies, err := extractProxyContainers(obj)
+			if err != nil {
+				return nil, err
+			}
+			if len(podProxies) == 0 {
+				continue
+			}
+			clusterBuckets, ok := proxiesByCluster[obj.ClusterID]
+			if !ok {
+				continue
+			}
+			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
+				clusterBuckets[meshType] = append(clusterBuckets[meshType], podProxies...)
+			}
+		}
+	}
+
+	for _, cid := range clusterIDs {
+		for _, selector := range selectors {
+			proxies := proxiesByCluster[cid][selector]
+			if proxies == nil {
+				proxies = make([]*Container, 0)
+			}
+			resultMap[cid] = append(resultMap[cid], &DataPlane{
+				Name:    strings.ToLower(selector.String()),
+				Proxies: proxies,
+			})
+		}
+	}
+
+	return resultMap, nil
 }
