@@ -128,18 +128,21 @@ const extractFallbackMessage = (error: unknown): string | undefined => {
  *                       wire payload doesn't carry a usable message.
  */
 export const formatApiError = (error: unknown, fallbackTitle?: string): FormattedApiError => {
-  if (hasMeshkitError(error)) {
-    const { meshkit } = error;
-    const messageFallback = extractFallbackMessage(error) ?? fallbackTitle;
-    return {
-      message: formatMeshkitErrorMarkdown(meshkit, messageFallback),
-      meshkit,
-    };
-  }
+  const defaultFallback = nonEmptyString(fallbackTitle) ?? 'An unexpected error occurred';
 
-  const fallback =
-    extractFallbackMessage(error) ??
-    nonEmptyString(fallbackTitle) ??
-    'An unexpected error occurred';
-  return { message: fallback };
+  try {
+    if (hasMeshkitError(error)) {
+      const { meshkit } = error;
+      const messageFallback = extractFallbackMessage(error) ?? fallbackTitle;
+      return {
+        message: formatMeshkitErrorMarkdown(meshkit, messageFallback),
+        meshkit,
+      };
+    }
+
+    const fallback = extractFallbackMessage(error) ?? defaultFallback;
+    return { message: fallback };
+  } catch {
+    return { message: defaultFallback };
+  }
 };

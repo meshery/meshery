@@ -186,4 +186,40 @@ describe('formatApiError', () => {
     expect(formatApiError(new Error('   '), 'Operation failed').message).toBe('Operation failed');
     expect(formatApiError('   ', '   ').message).toBe('An unexpected error occurred');
   });
+
+  it('fails closed when error getters throw', () => {
+    const throwingMeshkit = {};
+    Object.defineProperty(throwingMeshkit, 'meshkit', {
+      get() {
+        throw new Error('meshkit getter failed');
+      },
+    });
+
+    const throwingData = {};
+    Object.defineProperty(throwingData, 'data', {
+      get() {
+        throw new Error('data getter failed');
+      },
+    });
+
+    const throwingMessage = {};
+    Object.defineProperty(throwingMessage, 'message', {
+      get() {
+        throw new Error('message getter failed');
+      },
+    });
+
+    expect(formatApiError(throwingMeshkit, 'Failed to save')).toEqual({
+      message: 'Failed to save',
+    });
+    expect(formatApiError(throwingMeshkit)).toEqual({
+      message: 'An unexpected error occurred',
+    });
+    expect(formatApiError(throwingData, 'Custom fallback')).toEqual({
+      message: 'Custom fallback',
+    });
+    expect(formatApiError(throwingMessage, '   ')).toEqual({
+      message: 'An unexpected error occurred',
+    });
+  });
 });
