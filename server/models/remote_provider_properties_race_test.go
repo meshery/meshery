@@ -4,11 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -462,6 +464,77 @@ func TestRemoteProviderSyncPreferencesLifecycle(t *testing.T) {
 	}
 }
 
+func TestRemoteProviderStopSyncPreferencesCancelsInFlightRequest(t *testing.T) {
+	requestStarted := make(chan struct{})
+	allowHandlerExit := make(chan struct{})
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requestStarted)
+		<-allowHandlerExit
+	}))
+	t.Cleanup(func() {
+		close(allowHandlerExit)
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Cancellation Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	})
+
+	provider.SyncPreferences()
+
+	provider.syncMu.Lock()
+	syncChan := provider.syncChan
+	workerContextDone := provider.syncCtx.Done()
+	provider.syncMu.Unlock()
+
+	if syncChan == nil {
+		t.Fatal("expected sync queue to be initialized")
+	}
+
+	syncChan <- &userSession{
+		token:   "test-token",
+		session: NewDefaultPreference(),
+	}
+
+	select {
+	case <-requestStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("preference request did not start")
+	}
+
+	stopReturned := make(chan struct{})
+	go func() {
+		provider.StopSyncPreferences()
+		close(stopReturned)
+	}()
+
+	select {
+	case <-workerContextDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker context was not canceled")
+	}
+
+	select {
+	case <-stopReturned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("StopSyncPreferences did not wait for the canceled request and worker to exit")
+	}
+
+	provider.syncMu.Lock()
+	active := provider.syncActive
+	provider.syncMu.Unlock()
+
+	if active {
+		t.Fatal("expected worker to be inactive after StopSyncPreferences returns")
+	}
+}
+
 func TestRemoteProviderStopSyncPreferencesIsIdempotent(t *testing.T) {
 	provider := newTestRemoteProvider(t, "https://remote.example.com")
 
@@ -644,4 +717,447 @@ func TestRemoteProviderRecordPreferencesConcurrentWithStopSyncPreferences(t *tes
 	}()
 
 	wg.Wait()
+}
+
+func TestRemoteProviderGetUsersKeysRequiresPersistOrganizationsEndpoint(t *testing.T) {
+	var hits atomic.Int64
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Keys Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: UsersKeys, Endpoint: "/api/identity/users/keys"},
+		},
+	})
+
+	_, err := provider.GetUsersKeys("test-token", "1", "10", "", "", "", "test-org")
+	if err == nil {
+		t.Fatal("expected missing PersistOrganizations endpoint to return an error")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected no request when PersistOrganizations endpoint is missing; got %d", hits.Load())
+	}
+}
+
+func TestRemoteProviderSyncPreferencesRestartsAfterConcurrentStop(t *testing.T) {
+	provider := newTestRemoteProvider(t, "https://remote.example.com")
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Restart Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	})
+	t.Cleanup(provider.StopSyncPreferences)
+
+	oldCtx, oldCancel := context.WithCancel(context.Background())
+	defer oldCancel()
+
+	oldDone := make(chan struct{})
+	oldStop := make(chan struct{})
+
+	provider.syncMu.Lock()
+	provider.syncActive = true
+	provider.syncCtx = oldCtx
+	provider.syncCancel = oldCancel
+	provider.syncDone = oldDone
+	provider.syncStopChan = oldStop
+	provider.syncChan = make(chan *userSession, 100)
+	provider.syncMu.Unlock()
+
+	stopReturned := make(chan struct{})
+	go func() {
+		provider.StopSyncPreferences()
+		close(stopReturned)
+	}()
+
+	select {
+	case <-oldCtx.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("stop did not cancel the existing worker")
+	}
+
+	// Simulate a capability update restoring SyncPrefs while the old
+	// worker is still shutting down. Publish and reconcile atomically.
+	provider.setProviderPropertiesAndReconcile(provider.GetProviderProperties())
+
+	provider.syncMu.Lock()
+	pending := provider.syncRestartPending
+	provider.syncMu.Unlock()
+	if !pending {
+		t.Fatal("expected restart request to be retained during shutdown")
+	}
+
+	close(oldDone)
+
+	select {
+	case <-stopReturned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stop did not finish after the old worker exited")
+	}
+
+	provider.syncMu.Lock()
+	restarted := provider.syncActive &&
+		!provider.syncStopping &&
+		provider.syncCtx != nil &&
+		provider.syncCtx.Err() == nil &&
+		provider.syncDone != nil &&
+		provider.syncDone != oldDone
+	provider.syncMu.Unlock()
+
+	if !restarted {
+		t.Fatal("expected a new preference worker after concurrent restart request")
+	}
+}
+
+func TestRemoteProviderCapabilityRemovalSupersedesPendingPreferenceRestart(t *testing.T) {
+	provider := newTestRemoteProvider(t, "https://remote.example.com")
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Restart Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	})
+	t.Cleanup(provider.StopSyncPreferences)
+
+	oldCtx, oldCancel := context.WithCancel(context.Background())
+	defer oldCancel()
+
+	oldDone := make(chan struct{})
+	doneClosed := false
+	defer func() {
+		if !doneClosed {
+			close(oldDone)
+		}
+	}()
+
+	provider.syncMu.Lock()
+	provider.syncActive = true
+	provider.syncCtx = oldCtx
+	provider.syncCancel = oldCancel
+	provider.syncDone = oldDone
+	provider.syncStopChan = make(chan struct{})
+	provider.syncChan = make(chan *userSession, 100)
+	provider.syncMu.Unlock()
+
+	stopReturned := make(chan struct{})
+	go func() {
+		provider.StopSyncPreferences()
+		close(stopReturned)
+	}()
+
+	select {
+	case <-oldCtx.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("stop did not cancel the existing worker")
+	}
+
+	// Restore SyncPrefs while the old worker is stopping. This must queue
+	// a restart until the old worker exits.
+	restored := provider.GetProviderProperties()
+	provider.setProviderPropertiesAndReconcile(restored)
+
+	provider.syncMu.Lock()
+	pending := provider.syncRestartPending
+	provider.syncMu.Unlock()
+	if !pending {
+		t.Fatal("expected capability restoration to queue a restart")
+	}
+
+	// A newer capability snapshot removes SyncPrefs before the old worker
+	// exits. This newer state must supersede the queued restart.
+	removed := provider.GetProviderProperties()
+	removed.Capabilities = nil
+
+	removalReturned := make(chan struct{})
+	go func() {
+		provider.setProviderPropertiesAndReconcile(removed)
+		close(removalReturned)
+	}()
+
+	// Wait until the new capability snapshot is published. Then acquiring
+	// syncMu ensures its reconciliation has also completed.
+	deadline := time.After(3 * time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+
+	for provider.supportsFeature(SyncPrefs) {
+		select {
+		case <-deadline:
+			t.Fatal("capability removal was not published")
+		case <-ticker.C:
+		}
+	}
+
+	provider.syncMu.Lock()
+	pending = provider.syncRestartPending
+	stopping := provider.syncStopping
+	provider.syncMu.Unlock()
+
+	if pending {
+		t.Fatal("capability removal must clear the pending restart")
+	}
+	if !stopping {
+		t.Fatal("expected the old worker to remain in its stopping state")
+	}
+
+	// Let both stop callers finish. Neither may start a replacement worker.
+	close(oldDone)
+	doneClosed = true
+
+	for label, ch := range map[string]<-chan struct{}{
+		"explicit stop":             stopReturned,
+		"capability reconciliation": removalReturned,
+	} {
+		select {
+		case <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s did not finish after the old worker exited", label)
+		}
+	}
+
+	provider.syncMu.Lock()
+	active := provider.syncActive
+	restartPending := provider.syncRestartPending
+	provider.syncMu.Unlock()
+
+	if active {
+		t.Fatal("expected no preference worker after the latest capability update removed SyncPrefs")
+	}
+	if restartPending {
+		t.Fatal("expected no pending restart after capability removal")
+	}
+}
+
+// RecordPreferences starts an inactive worker and queues the persisted update.
+func TestRemoteProviderRecordPreferencesStartsInactiveWorker(t *testing.T) {
+	received := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/preferences" {
+			t.Errorf("unexpected remote request: %s %s", r.Method, r.URL.Path)
+		}
+		received <- struct{}{}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	})
+	t.Cleanup(provider.StopSyncPreferences)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+	pref := NewDefaultPreference()
+	pref.SelectedOrganizationID = "org-inactive-worker"
+
+	if err := provider.RecordPreferences(req, "user-inactive", pref); err != nil {
+		t.Fatalf("RecordPreferences returned error: %v", err)
+	}
+
+	select {
+	case <-received:
+	case <-time.After(3 * time.Second):
+		t.Fatal("inactive worker did not send the queued preference")
+	}
+
+	persisted, err := provider.ReadFromPersister("user-inactive")
+	if err != nil {
+		t.Fatalf("failed to read locally persisted preference: %v", err)
+	}
+	if persisted.SelectedOrganizationID != pref.SelectedOrganizationID {
+		t.Fatalf("persisted organization = %q, want %q",
+			persisted.SelectedOrganizationID, pref.SelectedOrganizationID)
+	}
+}
+
+// A full remote queue must return an error without losing the local save.
+func TestRemoteProviderRecordPreferencesReportsFullQueue(t *testing.T) {
+	requestStarted := make(chan struct{}, 1)
+	releaseRequest := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case requestStarted <- struct{}{}:
+		default:
+		}
+
+		select {
+		case <-r.Context().Done():
+		case <-releaseRequest:
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	})
+	t.Cleanup(provider.StopSyncPreferences)
+	t.Cleanup(func() {
+		close(releaseRequest)
+	})
+
+	provider.SyncPreferences()
+
+	// Occupy the worker with an in-flight request so it cannot drain the queue.
+	provider.syncMu.Lock()
+	provider.syncChan <- &userSession{
+		token:   "test-token",
+		session: NewDefaultPreference(),
+	}
+	provider.syncMu.Unlock()
+
+	select {
+	case <-requestStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker did not begin the blocking request")
+	}
+
+	// Fill the queue while the worker is blocked in the HTTP request.
+	provider.syncMu.Lock()
+	for i := 0; i < cap(provider.syncChan); i++ {
+		provider.syncChan <- &userSession{
+			token:   "test-token",
+			session: NewDefaultPreference(),
+		}
+	}
+	provider.syncMu.Unlock()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+	pref := NewDefaultPreference()
+	pref.SelectedOrganizationID = "org-full-queue"
+
+	err := provider.RecordPreferences(req, "user-full-queue", pref)
+	if err == nil {
+		t.Fatal("expected an error when the remote synchronization queue is full")
+	}
+	if !strings.Contains(err.Error(), "queue is full") {
+		t.Fatalf("error = %v, want queue-full error", err)
+	}
+
+	persisted, readErr := provider.ReadFromPersister("user-full-queue")
+	if readErr != nil {
+		t.Fatalf("failed to read locally persisted preference: %v", readErr)
+	}
+	if persisted.SelectedOrganizationID != pref.SelectedOrganizationID {
+		t.Fatalf("local preference was not persisted: got %q, want %q",
+			persisted.SelectedOrganizationID, pref.SelectedOrganizationID)
+	}
+}
+
+// A preference update arriving during shutdown must wait for the old worker
+// to exit and then enqueue on the replacement worker.
+func TestRemoteProviderRecordPreferencesWaitsForStoppingWorker(t *testing.T) {
+	received := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/preferences" {
+			t.Errorf("unexpected remote request: %s %s", r.Method, r.URL.Path)
+		}
+		received <- struct{}{}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	})
+	t.Cleanup(provider.StopSyncPreferences)
+
+	oldCtx, oldCancel := context.WithCancel(context.Background())
+	oldCancel()
+
+	oldDone := make(chan struct{})
+
+	provider.syncMu.Lock()
+	provider.syncActive = true
+	provider.syncStopping = true
+	provider.syncRestartPending = false
+	provider.syncCtx = oldCtx
+	provider.syncCancel = oldCancel
+	provider.syncDone = oldDone
+	provider.syncStopChan = make(chan struct{})
+	provider.syncChan = make(chan *userSession, 100)
+	provider.syncMu.Unlock()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+	pref := NewDefaultPreference()
+	pref.SelectedOrganizationID = "org-restarted-worker"
+
+	result := make(chan error, 1)
+	go func() {
+		result <- provider.RecordPreferences(req, "user-restarted-worker", pref)
+	}()
+
+	// Wait until RecordPreferences has registered its restart request.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		provider.syncMu.Lock()
+		pending := provider.syncRestartPending
+		provider.syncMu.Unlock()
+
+		if pending {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("RecordPreferences did not request a worker restart")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	close(oldDone)
+
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("RecordPreferences failed after worker restart: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("RecordPreferences did not finish after the old worker exited")
+	}
+
+	select {
+	case <-received:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement worker did not send the queued preference")
+	}
+
+	persisted, err := provider.ReadFromPersister("user-restarted-worker")
+	if err != nil {
+		t.Fatalf("failed to read locally persisted preference: %v", err)
+	}
+	if persisted.SelectedOrganizationID != pref.SelectedOrganizationID {
+		t.Fatalf("persisted organization = %q, want %q",
+			persisted.SelectedOrganizationID, pref.SelectedOrganizationID)
+	}
 }
