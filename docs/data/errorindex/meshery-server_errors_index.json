@@ -7829,6 +7829,26 @@
       "suggestedRemediation": [
         "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
       ]
+    },
+    {
+      "code": "meshery-server-1507",
+      "moniker": "ErrMarkAllReadCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1507",
+      "severity": "alert",
+      "shortDescription": "Could not mark all notifications as read.",
+      "probableCause": [
+        "The database is unavailable.",
+        "The remote provider is unreachable or rejected the request.",
+        "The current provider does not support event persistence."
+      ],
+      "suggestedRemediation": [
+        "Retry the request.",
+        "Verify the configured provider is reachable and supports event persistence."
+      ]
     }
   ],
   "schemaVersion": 2

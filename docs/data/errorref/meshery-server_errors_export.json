@@ -4453,6 +4453,15 @@
         "short_description": "Invalid boolean query parameter",
         "probable_cause": "The value is not a recognized boolean literal",
         "suggested_remediation": "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
+      },
+      "1507": {
+        "name": "ErrMarkAllReadCode",
+        "code": "1507",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Could not mark all notifications as read.",
+        "probable_cause": "The database is unavailable.\nThe remote provider is unreachable or rejected the request.\nThe current provider does not support event persistence.",
+        "suggested_remediation": "Retry the request.\nVerify the configured provider is reachable and supports event persistence."
       }
     }
   }
