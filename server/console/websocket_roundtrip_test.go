@@ -95,7 +95,9 @@ func TestSocketRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer client.Close()
+	defer func() {
+		_ = client.Close()
+	}()
 
 	// 1. The ready frame arrives first, carrying resolved capabilities.
 	messageType, payload, err := client.ReadMessage()
@@ -178,7 +180,7 @@ func TestSocketStdinEOFOnClientDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	client.Close()
+	_ = client.Close()
 
 	select {
 	case err := <-stdinClosed:
@@ -212,7 +214,7 @@ func TestSocketContextCancelledOnDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	client.Close()
+	_ = client.Close()
 
 	select {
 	case <-cancelled:
@@ -266,5 +268,5 @@ func TestUpgradeAcceptsSameOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-origin dial failed: %v", err)
 	}
-	client.Close()
+	_ = client.Close()
 }
