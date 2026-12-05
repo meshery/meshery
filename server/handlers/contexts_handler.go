@@ -189,6 +189,15 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 
 	smInstanceTracker := h.ConnectionToStateMachineInstanceTracker
 	k8scontext, err := provider.GetK8sContext(token, contextID)
+	localProvider, local := provider.(*models.DefaultLocalProvider)
+	connectionUUID := contextUUID
+	var observed *connections.Connection
+	if local && err == nil {
+		if linkedID := uuid.FromStringOrNil(k8scontext.ConnectionID); linkedID != uuid.Nil {
+			connectionUUID = linkedID
+		}
+		observed, err = localProvider.KubernetesConnectionForContext(connectionUUID, k8scontext, nil, false)
+	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
 			notFoundErr := models.ErrResultNotFound(err)
@@ -243,20 +252,8 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		RegistryManager:    h.registryManager,
 	}
 
-	connectionUUID := contextUUID
-	localProvider, local := provider.(*models.DefaultLocalProvider)
-	if local {
-		if linkedID := uuid.FromStringOrNil(k8scontext.ConnectionID); linkedID != uuid.Nil {
-			connectionUUID = linkedID
-		}
-	}
-
-	var observed *connections.Connection
-	if local {
-		observed, _, err = localProvider.GetConnectionByID(token, connectionUUID)
-	}
 	var inst *machines.StateMachine
-	if err == nil {
+	if !local {
 		inst, err = mhelpers.InitializeMachineWithContext(
 			machineCtx,
 			req.Context(),
@@ -268,9 +265,9 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 			machines.InitialState,
 			"kubernetes",
 			kubernetes.AssignInitialCtx,
+			nil,
 		)
-	}
-	if err == nil && local {
+	} else {
 		deletion := newEvent().ActedUpon(connectionUUID).Build()
 		var retired *connections.Connection
 		var retirementEvents []events.Event

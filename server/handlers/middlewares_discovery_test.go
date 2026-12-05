@@ -250,8 +250,8 @@ func TestReportBackgroundDiscoveryResolvesSharedConnection(t *testing.T) {
 	defer stopSecond()
 	recovery := events.NewEvent().FromOwner(observer).ActedUpon(saved.ID).WithCategory("connection").WithAction("update").
 		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).
-		WithSeverity(events.Success).WithDescription("connection reachable").Resolves(key, time.Now().UTC()).Build()
-	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, &saved.CreatedAt)
+		WithSeverity(events.Informational).WithDescription("connection discovery completed").Build()
+	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, saved)
 
 	for _, owner := range []struct {
 		before *events.Event
@@ -262,9 +262,9 @@ func TestReportBackgroundDiscoveryResolvesSharedConnection(t *testing.T) {
 	} {
 		got := receiveEvent(t, owner.stream)
 		if got.ID != owner.before.ID || got.Owner == nil || *got.Owner != *owner.before.Owner ||
-			got.ResolvedAt == nil || !got.ResolvedAt.Equal(*recovery.ResolvedAt) ||
+			got.ResolvedAt == nil || !got.ResolvedAt.Equal(recovery.CreatedAt) ||
 			got.OccurrenceCount == nil || *got.OccurrenceCount != *owner.before.OccurrenceCount ||
-			got.Severity != recovery.Severity || got.Description != recovery.Description {
+			got.Severity != events.Success || got.Description != "kubernetes connection is reachable again" {
 			t.Errorf("published event %+v does not match the resolved condition %+v", got, owner.before)
 		}
 		var stored events.Event
@@ -276,7 +276,7 @@ func TestReportBackgroundDiscoveryResolvesSharedConnection(t *testing.T) {
 		}
 	}
 
-	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, &saved.CreatedAt)
+	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, saved)
 	for _, stream := range []chan interface{}{firstEvents, secondEvents, observerEvents} {
 		select {
 		case unexpected := <-stream:
@@ -319,11 +319,11 @@ func TestReportDiscoveryOutcomeDropsSupersededReconnect(t *testing.T) {
 
 	recovery := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").WithAction("update").
 		WithMetadata(map[string]interface{}{"currentStatus": string(machines.CONNECTED)}).
-		WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
+		WithSeverity(events.Informational).Build()
 	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.DISCONNECTED); err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
-	h.reportDiscoveryOutcome(provider, "", observer, recovery, nil, &conn.CreatedAt, true)
+	h.reportDiscoveryOutcome(provider, "", observer, recovery, nil, conn, true)
 	select {
 	case got := <-stream:
 		t.Fatalf("stale reconnect published %+v", got)
@@ -333,10 +333,17 @@ func TestReportDiscoveryOutcomeDropsSupersededReconnect(t *testing.T) {
 	if err := provider.EventsPersister.DB.Where("id = ?", opened.Event.ID).Take(&stored).Error; err != nil || stored.ResolvedAt != nil {
 		t.Fatalf("condition after disconnect = %+v, error = %v, want open", stored, err)
 	}
-	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED); err != nil {
+	current, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED)
+	if err != nil {
 		t.Fatalf("reconnect: %v", err)
 	}
-	h.reportDiscoveryOutcome(provider, "", observer, recovery, nil, &conn.CreatedAt, true)
+	h.reportDiscoveryOutcome(provider, "", observer, recovery, nil, conn, true)
+	select {
+	case got := <-stream:
+		t.Fatalf("superseded reconnect published %+v after status cycled", got)
+	default:
+	}
+	h.reportDiscoveryOutcome(provider, "", observer, recovery, nil, current, true)
 	if got := receiveEvent(t, stream); got.ID != opened.Event.ID || got.ResolvedAt == nil {
 		t.Fatalf("current reconnect published %+v, want the resolved condition", got)
 	}
@@ -401,7 +408,7 @@ func TestManualDiscoveryKeepsCompletionWithoutOpenCondition(t *testing.T) {
 	completed := events.NewEvent().FromOwner(owner).ActedUpon(connection.ID).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Informational).WithDescription("Discovery completed").
 		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).Build()
-	h.reportDiscoveryOutcome(provider, "", owner, completed, nil, &connection.CreatedAt, true)
+	h.reportDiscoveryOutcome(provider, "", owner, completed, nil, connection, true)
 	if got := receiveEvent(t, stream); got.ID != completed.ID || got.ResolvedAt != nil || got.Description != completed.Description {
 		t.Fatalf("manual discovery published %+v, want its ordinary completion event", got)
 	}
@@ -410,10 +417,12 @@ func TestManualDiscoveryKeepsCompletionWithoutOpenCondition(t *testing.T) {
 	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(connection.ID, connections.DISCONNECTED); err != nil {
 		t.Fatal(err)
 	}
-	h.reportDiscoveryOutcome(provider, "", owner, &superseded, nil, &connection.CreatedAt, true)
-	if _, err := provider.ConnectionPersister.UpdateConnectionStatusByID(connection.ID, connections.CONNECTED); err != nil {
+	h.reportDiscoveryOutcome(provider, "", owner, &superseded, nil, connection, true)
+	current, err := provider.ConnectionPersister.UpdateConnectionStatusByID(connection.ID, connections.CONNECTED)
+	if err != nil {
 		t.Fatal(err)
 	}
+	h.reportDiscoveryOutcome(provider, "", owner, &superseded, nil, connection, true)
 	if err := provider.EventsPersister.DB.Callback().Query().Before("gorm:query").Register("test:fail_open_lookup", func(tx *gorm.DB) {
 		if tx.Statement.Table == "events" {
 			_ = tx.AddError(errors.New("open condition lookup failed"))
@@ -421,7 +430,7 @@ func TestManualDiscoveryKeepsCompletionWithoutOpenCondition(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h.reportDiscoveryOutcome(provider, "", owner, &superseded, nil, &connection.CreatedAt, true)
+	h.reportDiscoveryOutcome(provider, "", owner, &superseded, nil, current, true)
 	if err := provider.EventsPersister.DB.Callback().Query().Remove("test:fail_open_lookup"); err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +446,7 @@ func TestManualDiscoveryKeepsCompletionWithoutOpenCondition(t *testing.T) {
 }
 
 func TestDiscoveryFailureOnlyRecordsForCurrentOutage(t *testing.T) {
-	for _, state := range []string{"current", "recovered", "soft deleted", "hard deleted", "replaced"} {
+	for _, state := range []string{"current", "recovered", "new outage", "soft deleted", "hard deleted", "replaced"} {
 		t.Run(state, func(t *testing.T) {
 			h, provider := newDeleteConnectionFixture(t)
 			owner := uuid.Must(uuid.NewV4())
@@ -449,8 +458,11 @@ func TestDiscoveryFailureOnlyRecordsForCurrentOutage(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch state {
-			case "recovered":
+			case "recovered", "new outage":
 				_, err = provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED)
+				if err == nil && state == "new outage" {
+					_, err = provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.NOTFOUND)
+				}
 			case "soft deleted":
 				deletion := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").WithAction("delete").Build()
 				_, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, &connections.ConnectionPayload{})
@@ -474,8 +486,8 @@ func TestDiscoveryFailureOnlyRecordsForCurrentOutage(t *testing.T) {
 			stream, stop := h.config.EventBroadcaster.Subscribe(owner)
 			defer stop()
 			first := newFailure()
-			h.reportBackgroundDiscovery(provider, "", owner, first, errors.New("unreachable"), &conn.CreatedAt)
-			h.reportBackgroundDiscovery(provider, "", owner, newFailure(), nil, &conn.CreatedAt)
+			h.reportBackgroundDiscovery(provider, "", owner, first, errors.New("unreachable"), conn)
+			h.reportBackgroundDiscovery(provider, "", owner, newFailure(), nil, conn)
 
 			var open []events.Event
 			if err := provider.EventsPersister.DB.Where("owner = ? AND correlation_key = ? AND resolved_at IS NULL", owner, key).Find(&open).Error; err != nil {
@@ -521,12 +533,12 @@ func TestHealthyDiscoveryRetriesUnresolvedCondition(t *testing.T) {
 	healthy := events.NewEvent().FromOwner(observer).ActedUpon(saved.ID).WithCategory("connection").
 		WithAction("update").WithSeverity(events.Informational).
 		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).Build()
-	h.reportBackgroundDiscovery(provider, "", observer, healthy, nil, &saved.CreatedAt)
+	h.reportBackgroundDiscovery(provider, "", observer, healthy, nil, saved)
 	got := receiveEvent(t, stream)
 	if got.ID != opened.Event.ID || got.ResolvedAt == nil {
 		t.Fatalf("healthy discovery published %+v", got)
 	}
-	h.reportBackgroundDiscovery(provider, "", observer, healthy, nil, &saved.CreatedAt)
+	h.reportBackgroundDiscovery(provider, "", observer, healthy, nil, saved)
 	select {
 	case duplicate := <-stream:
 		t.Errorf("repeated recovery published %+v", duplicate)
@@ -548,13 +560,12 @@ func TestReportBackgroundDiscoveryRecoveryWithoutOpenConditionIsANoOp(t *testing
 	if err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
-	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	recovery := events.NewEvent().FromOwner(observer).ActedUpon(saved.ID).WithCategory("connection").WithAction("update").
 		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).
-		WithSeverity(events.Success).WithDescription("connection reachable").Resolves(key, time.Now().UTC()).Build()
+		WithSeverity(events.Informational).WithDescription("connection discovery completed").Build()
 
-	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, &saved.CreatedAt)
-	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, &saved.CreatedAt)
+	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, saved)
+	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, saved)
 
 	select {
 	case unexpected := <-stream:

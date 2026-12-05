@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -176,37 +178,27 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 	}
 
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
-		existingConnection := connections.Connection{}
-
-		// A kubernetes context's connection ID is deterministic, so re-importing
-		// the same cluster collides here. Preserve the existing connection (its
-		// current status and metadata) and return *that* record, rather than
-		// leaving the caller's transient payload — which previously surfaced a
-		// stale/empty status on re-import.
-		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err == nil {
-			// Safety net: if the persisted row is missing identity fields (e.g. a
-			// kind wiped by an earlier partial update), heal them from the incoming
-			// payload so a re-import can repair an otherwise permanently malformed
-			// row. Live status/metadata are still preserved.
-			if repairMissingConnectionFields(&existingConnection, connection) {
-				if err := tx.Save(&existingConnection).Error; err != nil {
-					return err
-				}
-			}
-			*connection = existingConnection
-			return nil
-		}
-
-		if err := tx.Save(connection).Error; err != nil {
-			return err
-		}
-		if strings.EqualFold(connection.Kind, "kubernetes") {
-			return tx.First(connection, "id = ?", connection.ID).Error
-		}
-		return nil
+		var err error
+		*connection, err = saveConnectionIfMissing(tx, connection)
+		return err
 	})
-
 	return connection, err
+}
+
+func saveConnectionIfMissing(tx *gorm.DB, defaults *connections.Connection) (connections.Connection, error) {
+	stored, err := connectionForUpdate(tx, defaults.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(defaults).Error; err != nil {
+			return stored, err
+		}
+		stored, err = connectionForUpdate(tx, defaults.ID)
+	}
+	if err != nil || !repairMissingConnectionFields(&stored, defaults) {
+		return stored, err
+	}
+	stored.UpdatedAt = nextConnectionUpdate(stored.UpdatedAt)
+	err = tx.Model(&stored).Select("Kind", "Name", "ConnectionType", "SubType", "Status", "Metadata", "UpdatedAt").UpdateColumns(&stored).Error
+	return stored, err
 }
 
 // DeleteConnectionById deletes a connection by its ID.
@@ -260,6 +252,57 @@ func connectionForUpdate(tx *gorm.DB, id core.Uuid) (connections.Connection, err
 	return connection, err
 }
 
+func SameConnectionTransition(current, observed *connections.Connection) bool {
+	return current.ID == observed.ID && current.CreatedAt.Equal(observed.CreatedAt) &&
+		current.Status == observed.Status && current.UpdatedAt.Equal(observed.UpdatedAt)
+}
+
+func (l *DefaultLocalProvider) KubernetesConnectionForContext(id core.Uuid, context K8sContext, expected *connections.Connection, link bool) (*connections.Connection, error) {
+	var connection connections.Connection
+	err := l.ConnectionPersister.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		connection, err = connectionForUpdate(tx, id)
+		if err != nil {
+			return err
+		}
+		if (expected != nil && !SameConnectionTransition(&connection, expected)) ||
+			(connection.Kind != "" && !strings.EqualFold(connection.Kind, "kubernetes")) {
+			return gorm.ErrRecordNotFound
+		}
+		var persisted K8sContext
+		if err := tx.Take(&persisted, "id = ?", context.ID).Error; err != nil {
+			return err
+		}
+		if (persisted.CreatedAt == nil) != (context.CreatedAt == nil) ||
+			(persisted.CreatedAt != nil && !persisted.CreatedAt.Equal(*context.CreatedAt)) ||
+			(context.ConnectionID != "" && uuid.FromStringOrNil(context.ConnectionID) != id) {
+			return gorm.ErrRecordNotFound
+		}
+		if persisted.ConnectionID == "" && link && connection.Status != connections.DELETED {
+			return tx.Model(&persisted).Update("connection_id", id.String()).Error
+		}
+		if persisted.ConnectionID == "" && uuid.FromStringOrNil(persisted.ID) == id {
+			return nil
+		}
+		if uuid.FromStringOrNil(persisted.ConnectionID) != id {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &connection, nil
+}
+
+func nextConnectionUpdate(previous time.Time) time.Time {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if !now.After(previous) {
+		return previous.UTC().Truncate(time.Microsecond).Add(time.Microsecond)
+	}
+	return now
+}
+
 func repairMissingConnectionFields(connection, defaults *connections.Connection) bool {
 	healed := false
 	if connection.Kind == "" && defaults.Kind != "" {
@@ -292,12 +335,12 @@ func repairMissingConnectionFields(connection, defaults *connections.Connection)
 func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(observed *connections.Connection, k8sContext K8sContext) error {
 	payload := l.k8sConnectionPayload(k8sContext, nil)
 	defaults := connectionFromPayload(&payload, nil)
-	return l.ConnectionPersister.DB.Transaction(func(tx *gorm.DB) error {
+	return connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		connection, err := connectionForUpdate(tx, observed.ID)
 		if err != nil {
 			return err
 		}
-		if !connection.CreatedAt.Equal(observed.CreatedAt) ||
+		if !SameConnectionTransition(&connection, observed) ||
 			(connection.Kind != "" && !strings.EqualFold(connection.Kind, "kubernetes")) ||
 			(connection.Status != "" && !connections.ShouldConnectionBeManaged(connection)) {
 			return gorm.ErrRecordNotFound
@@ -311,7 +354,7 @@ func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(observed *connectio
 		if !healed {
 			return nil
 		}
-		return tx.Model(&connection).Select("Kind", "Name", "ConnectionType", "SubType", "Status", "Metadata").Updates(&connection).Error
+		return tx.Model(&connection).Select("Kind", "Name", "ConnectionType", "SubType", "Metadata").UpdateColumns(&connection).Error
 	})
 }
 
@@ -320,65 +363,48 @@ func (cp *ConnectionPersister) fetchUserDetails() *User {
 }
 
 func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, error) {
-	err := cp.DB.Model(&connections.Connection{}).Where("id = ?", connectionID).UpdateColumn("status", connectionStatus).Error
-	if err != nil {
-		return nil, fmt.Errorf("error updating connection status: %v", err)
-	}
-
-	updatedConnection := connections.Connection{}
-	err = cp.DB.Model(&updatedConnection).Where("id = ?", connectionID).First(&updatedConnection).Error
-	if err != nil {
-		return nil, fmt.Errorf("error retrieving updated connection: %v", err)
-	}
-
-	return &updatedConnection, nil
+	_, updated, err := cp.updateConnectionStatus(connectionID, nil, nil, connectionStatus)
+	return updated, err
 }
 
-// UpdateConnectionStatusIf updates a connection's status to newStatus only
-// when its stored status is one of fromStatuses, and reports whether the
-// write applied. The condition and the write are a single UPDATE ... WHERE
-// status IN (...) statement, so no concurrent status change can slip
-// between the check and the write: a background Discovery uses it to
-// refuse to move a connection the user has since disconnected, deleted or
-// ignored back to connected (issue #23248). Zero rows affected means the
-// stored status had already left the expected set, and nothing was
-// written.
 func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
-	res := cp.DB.Model(&connections.Connection{}).Where("id = ? AND status IN ?", connectionID, fromStatuses).UpdateColumn("status", newStatus)
-	if res.Error != nil {
-		return false, nil, ErrDBPut(res.Error)
-	}
-	if res.RowsAffected == 0 {
+	if len(fromStatuses) == 0 {
 		return false, nil, nil
 	}
-
-	updatedConnection := connections.Connection{}
-	err := cp.DB.Model(&updatedConnection).Where("id = ?", connectionID).First(&updatedConnection).Error
-	if err != nil {
-		return false, nil, ErrDBRead(err)
-	}
-
-	return true, &updatedConnection, nil
+	return cp.updateConnectionStatus(connectionID, nil, fromStatuses, newStatus)
 }
 
 // UpdateConnectionInstanceStatusIf only updates the row originally observed by
 // a local state machine. The read-back shares the write transaction.
-func (cp *ConnectionPersister) UpdateConnectionInstanceStatusIf(observed *connections.Connection, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+func (cp *ConnectionPersister) UpdateConnectionInstanceStatusIf(observed *connections.Connection, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	return cp.updateConnectionStatus(observed.ID, observed, nil, newStatus)
+}
+
+func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *connections.Connection, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	var updated connections.Connection
 	var applied bool
-	err := cp.DB.Transaction(func(tx *gorm.DB) error {
-		query := tx.Model(&connections.Connection{}).Where("id = ? AND status IN ?", observed.ID, fromStatuses)
-		if observed.CreatedAt.IsZero() {
-			query = query.Where("(created_at IS NULL OR created_at = ?)", observed.CreatedAt)
-		} else {
-			query = query.Where("created_at = ?", observed.CreatedAt)
+	err := connectionConditionTransaction(cp.DB.DB, func(tx *gorm.DB) error {
+		var err error
+		updated, err = connectionForUpdate(tx, id)
+		if errors.Is(err, gorm.ErrRecordNotFound) && (observed != nil || fromStatuses != nil) {
+			return nil
 		}
-		result := query.UpdateColumn("status", newStatus)
-		if result.Error != nil || result.RowsAffected == 0 {
-			return result.Error
+		if err != nil {
+			return err
+		}
+		if (fromStatuses != nil && !slices.Contains(fromStatuses, updated.Status)) ||
+			(observed != nil && !SameConnectionTransition(&updated, observed)) {
+			return nil
 		}
 		applied = true
-		return tx.First(&updated, "id = ?", observed.ID).Error
+		if observed != nil && updated.Status == newStatus {
+			return nil
+		}
+		version := nextConnectionUpdate(updated.UpdatedAt)
+		if err := tx.Model(&updated).UpdateColumns(map[string]any{"status": newStatus, "updated_at": version}).Error; err != nil {
+			return err
+		}
+		return tx.Take(&updated, "id = ?", id).Error
 	})
 	if err != nil || !applied {
 		return false, nil, err

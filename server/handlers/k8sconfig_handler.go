@@ -297,7 +297,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 		}
 
 		importedCount++
-		connection, err := provider.SaveK8sContext(token, *ctx, k8sContextsMetadata)
+		connection, err := saveK8sContext(provider, token, ctx, k8sContextsMetadata)
 		if err != nil {
 			ctx.ImportError = err.Error()
 			saveK8sContextResponse.ErroredContexts = append(saveK8sContextResponse.ErroredContexts, *ctx)
@@ -318,7 +318,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				var corrected *connections.Connection
 				var uerr error
 				if local {
-					_, corrected, uerr = localProvider.ConnectionPersister.UpdateConnectionInstanceStatusIf(&connection, []connections.ConnectionStatus{""}, status)
+					_, corrected, uerr = localProvider.ConnectionPersister.UpdateConnectionInstanceStatusIf(&connection, status)
 				} else {
 					corrected, _, uerr = provider.UpdateConnectionStatusByID(token, connection.ID, status)
 				}
@@ -379,6 +379,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				machines.DefaultState,
 				"kubernetes",
 				kubernetes.AssignInitialCtx,
+				&connection,
 			)
 			if err != nil {
 				log.Error(err)
@@ -390,9 +391,6 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			// if the machine previously failed initial startup with a nil Context,
 			// its Context is properly initialized.
 			var refreshErr error
-			if inst != nil && local && (inst.ConnectionCreatedAt == nil || !inst.ConnectionCreatedAt.Equal(connection.CreatedAt)) {
-				inst = nil
-			}
 			if inst != nil {
 				inst.UpdateContext(func(oldCtx interface{}) interface{} {
 					if oldCtx == nil {
@@ -442,14 +440,15 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 						return
 					}
 					eventType := mhelpers.StatusToEvent(status)
-					if local && status == connections.NOTFOUND {
+					if local && ((ctx.Reachable && connections.ShouldConnectionBeManaged(connection)) || status == connections.NOTFOUND) {
 						eventType = machines.Discovery
 					}
-					event, err := inst.SendQueuedEvent(transitionCtx, eventType, status)
 					if local && eventType == machines.Discovery {
-						h.reportBackgroundDiscovery(provider, token, userID, event, err, inst.ConnectionCreatedAt)
+						event, observed, err := inst.SendDiscovery(transitionCtx, &connection)
+						h.reportBackgroundDiscovery(provider, token, userID, event, err, observed)
 						return
 					}
+					event, err := inst.SendQueuedEvent(transitionCtx, eventType, &connection)
 					if err != nil || machines.IsRecurrence(event, err) {
 						h.reportMachineOutcome(provider, token, userID, event, err)
 					}
@@ -777,7 +776,7 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 			return contexts, nilContextErr
 		}
 		cc.DeploymentType = "in_cluster"
-		conn, err := prov.SaveK8sContext(token, *cc, nil)
+		conn, err := saveK8sContext(prov, token, cc, nil)
 		if err != nil {
 			metadata["description"] = fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", cc.Name, cc.Server)
 			metadata["error"] = err
@@ -811,7 +810,7 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 		metadata["description"] = fmt.Sprintf("K8S context \"%s\" discovered with cluster at %s", ctx.Name, ctx.Server)
 		metadata["description"] = fmt.Sprintf("Connection established with context \"%s\" at %s", ctx.Name, ctx.Server)
 		ctx.DeploymentType = "out_of_cluster"
-		conn, err := prov.SaveK8sContext(token, *ctx, nil)
+		conn, err := saveK8sContext(prov, token, ctx, nil)
 		if err != nil {
 			log.Warn(ErrFailToSaveContext(err))
 			metadata["description"] = fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", ctx.Name, ctx.Server)
@@ -825,6 +824,13 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 		}
 	}
 	return contexts, nil
+}
+
+func saveK8sContext(provider models.Provider, token string, ctx *models.K8sContext, metadata map[string]any) (connections.Connection, error) {
+	if local, ok := provider.(*models.DefaultLocalProvider); ok {
+		return local.SaveLocalK8sContext(ctx, metadata)
+	}
+	return provider.SaveK8sContext(token, *ctx, metadata)
 }
 
 func readK8sConfigFromBody(req *http.Request) (*[]byte, error) {

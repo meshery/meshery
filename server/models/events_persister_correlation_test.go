@@ -209,7 +209,7 @@ func TestResolveConnectionConditionRollsBackOnUpdateFailure(t *testing.T) {
 		t.Fatalf("register update callback: %v", err)
 	}
 	recovery := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
-	resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED, connection.CreatedAt, nil)
+	resolved, err := provider.ResolveConnectionCondition(*recovery, &connection, nil)
 	if err == nil || len(resolved) != 0 || updates != 2 {
 		t.Fatalf("got %d resolved rows, %d updates and error %v, want failure on second update", len(resolved), updates, err)
 	}
@@ -226,6 +226,7 @@ func saveRecoveryTestConnection(t *testing.T, persister *EventsPersister) connec
 	conn := connections.Connection{
 		ID: mustUUID(t), Kind: "kubernetes", Name: "shared", ConnectionType: "platform", Status: connections.CONNECTED,
 		CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
+		UpdatedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
 	if err := persister.DB.Create(&conn).Error; err != nil {
 		t.Fatalf("create connection: %v", err)
@@ -246,14 +247,14 @@ func TestResolveConnectionConditionRequiresCurrentStatus(t *testing.T) {
 	key := ConditionKey("k8s-connection", conn.ID.String(), "unreachable")
 	opened := mustPersist(t, persister, conditionEvent(owner, key, "unreachable").Build())
 	recovery := events.NewEvent().ActedUpon(conn.ID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
-	if resolved, err := provider.ResolveConnectionCondition(*recovery, "", conn.CreatedAt, nil); err != nil || len(resolved) != 0 {
+	if resolved, err := provider.ResolveConnectionCondition(*recovery, nil, nil); err != nil || len(resolved) != 0 {
 		t.Fatalf("recovery without an expected status resolved %d conditions, error %v", len(resolved), err)
 	}
 	connectionPersister := &ConnectionPersister{DB: persister.DB}
 	if _, err := connectionPersister.UpdateConnectionStatusByID(conn.ID, connections.DISCONNECTED); err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
-	resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED, conn.CreatedAt, nil)
+	resolved, err := provider.ResolveConnectionCondition(*recovery, &conn, nil)
 	if err != nil || len(resolved) != 0 {
 		t.Fatalf("stale discovery resolved %d conditions, error %v", len(resolved), err)
 	}
@@ -261,11 +262,12 @@ func TestResolveConnectionConditionRequiresCurrentStatus(t *testing.T) {
 	if len(rows) != 1 || rows[0].ResolvedAt != nil {
 		t.Fatalf("disconnected owner should still have one open condition, got %+v", rows)
 	}
-	if _, err := connectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED); err != nil {
+	current, err := connectionPersister.UpdateConnectionStatusByID(conn.ID, connections.CONNECTED)
+	if err != nil {
 		t.Fatalf("reconnect: %v", err)
 	}
 	recovery = events.NewEvent().ActedUpon(conn.ID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
-	resolved, err = provider.ResolveConnectionCondition(*recovery, connections.CONNECTED, conn.CreatedAt, nil)
+	resolved, err = provider.ResolveConnectionCondition(*recovery, current, nil)
 	if err != nil || len(resolved) != 1 || resolved[0].ID != opened.Event.ID || resolved[0].ResolvedAt == nil {
 		t.Fatalf("current discovery resolved %+v, error %v", resolved, err)
 	}
@@ -306,7 +308,7 @@ func TestResolveConnectionConditionSkipsLaterObservations(t *testing.T) {
 			if c.lastSeen != nil {
 				recovery = recovery.WithLastSeenAt(*c.lastSeen)
 			}
-			resolved, err := provider.ResolveConnectionCondition(*recovery.Build(), connections.CONNECTED, connection.CreatedAt, nil)
+			resolved, err := provider.ResolveConnectionCondition(*recovery.Build(), &connection, nil)
 			if err != nil {
 				t.Fatalf("ResolveConnectionCondition: %v", err)
 			}
@@ -597,7 +599,7 @@ func TestResolveConnectionConditionPostgresPreservesConcurrentFailure(t *testing
 	done := make(chan result, 1)
 	recovery := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).Resolves(key, base.Add(time.Minute)).Build()
 	go func() {
-		resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED, connection.CreatedAt, nil)
+		resolved, err := provider.ResolveConnectionCondition(*recovery, &connection, nil)
 		done <- result{resolved: resolved, err: err}
 	}()
 
@@ -647,14 +649,14 @@ func TestPersistKubernetesConnectionFailurePostgresWaitsForRecovery(t *testing.T
 	if err := tx.Raw("SELECT pg_backend_pid()").Scan(&backendPID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Model(&conn).UpdateColumn("status", connections.CONNECTED).Error; err != nil {
+	if err := tx.Model(&connections.Connection{}).Where("id = ?", conn.ID).UpdateColumn("status", connections.CONNECTED).Error; err != nil {
 		t.Fatal(err)
 	}
 	owner := mustUUID(t)
 	failure := conditionEvent(owner, KubernetesUnreachableConditionKey(conn.ID), "unreachable").ActedUpon(conn.ID).Build()
 	done := make(chan postgresPersistResult, 1)
 	go func() {
-		persisted, err := p.PersistKubernetesConnectionFailure(*failure, conn.CreatedAt)
+		persisted, err := p.PersistKubernetesConnectionFailure(*failure, &conn)
 		done <- postgresPersistResult{persisted: persisted, err: err}
 	}()
 	waitErr := waitForPostgresBlockedWriter(p, applicationName, backendPID, 5*time.Second)
@@ -696,7 +698,7 @@ func TestResolveConnectionConditionPostgresWaitsForDisconnect(t *testing.T) {
 	if err := tx.Raw("SELECT pg_backend_pid()").Scan(&backendPID).Error; err != nil {
 		t.Fatalf("get disconnect backend PID: %v", err)
 	}
-	if err := tx.Model(&connection).UpdateColumn("status", connections.DISCONNECTED).Error; err != nil {
+	if err := tx.Model(&connections.Connection{}).Where("id = ?", connection.ID).UpdateColumn("status", connections.DISCONNECTED).Error; err != nil {
 		t.Fatalf("stage disconnect: %v", err)
 	}
 
@@ -704,7 +706,7 @@ func TestResolveConnectionConditionPostgresWaitsForDisconnect(t *testing.T) {
 	recovery := events.NewEvent().ActedUpon(connection.ID).WithSeverity(events.Success).Resolves(key, time.Now().UTC()).Build()
 	go func() {
 		provider := &DefaultLocalProvider{EventsPersister: p}
-		resolved, err := provider.ResolveConnectionCondition(*recovery, connections.CONNECTED, connection.CreatedAt, nil)
+		resolved, err := provider.ResolveConnectionCondition(*recovery, &connection, nil)
 		if err == nil && len(resolved) != 0 {
 			err = fmt.Errorf("resolved %d conditions after disconnect", len(resolved))
 		}

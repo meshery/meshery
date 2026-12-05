@@ -413,6 +413,10 @@ func TestDeleteConnectionRecordsDeletingUserWhenAnotherOwnerHadTheCondition(t *t
 }
 
 func TestDeleteContextResolvesTheLinkedConnectionCondition(t *testing.T) {
+	synctest.Test(t, testDeleteContextResolvesTheLinkedConnectionCondition)
+}
+
+func testDeleteContextResolvesTheLinkedConnectionCondition(t *testing.T) {
 	h, provider := newDeleteConnectionFixture(t)
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 	owner := uuid.Must(uuid.NewV4())
@@ -429,19 +433,10 @@ func TestDeleteContextResolvesTheLinkedConnectionCondition(t *testing.T) {
 	}
 	key := models.KubernetesUnreachableConditionKey(saved.ID)
 	opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
-		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
+		WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).WithLastSeenAt(time.Now().Add(time.Hour)).Build(), "")
 	if err != nil {
 		t.Fatalf("open condition: %v", err)
 	}
-	h.ConnectionToStateMachineInstanceTracker.Add(saved.ID, &machines.StateMachine{
-		ID: saved.ID, Name: "kubernetes", InitialState: machines.InitialState, CurrentState: machines.CONNECTED,
-		Log: h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: k8sContext},
-		ConditionComponent: "k8s-connection",
-		States: machines.States{
-			machines.CONNECTED: {Events: machines.Events{machines.Delete: machines.DELETED}},
-			machines.DELETED:   {Action: &recordingDeleteAction{}},
-		},
-	})
 	ownerEvents, stopOwner := h.config.EventBroadcaster.Subscribe(owner)
 	defer stopOwner()
 	userEvents, stopUser := h.config.EventBroadcaster.Subscribe(user.ID)
@@ -916,6 +911,11 @@ func TestDeleteConnectionTearsDownMachineTrackedDuringRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	k8sContext, err = provider.GetK8sContext("", k8sContext.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	retiring := make(chan struct{})
 	proceed := make(chan struct{}, 1)
 	if err := provider.ConnectionPersister.DB.Callback().Delete().Before("gorm:delete").Register("test:await_machine", func(tx *gorm.DB) {
@@ -945,7 +945,7 @@ func TestDeleteConnectionTearsDownMachineTrackedDuringRetirement(t *testing.T) {
 	assign := func(_ context.Context, ctx interface{}, _ logger.Handler) (interface{}, *events.Event, error) {
 		return ctx, nil, nil
 	}
-	inst, err := helpers.InitializeMachineWithContext(machineCtx, context.Background(), conn.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign)
+	inst, err := helpers.InitializeMachineWithContext(machineCtx, context.Background(), conn.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign, nil)
 	if err != nil {
 		t.Fatalf("initialize live machine during retirement: %v", err)
 	}
@@ -970,7 +970,7 @@ func TestDeleteConnectionTearsDownMachineTrackedDuringRetirement(t *testing.T) {
 		_, tracked := tracker.Get(conn.ID)
 		return !tracked
 	}, 5*time.Second, 10*time.Millisecond, "deletion left the live machine tracked")
-	if inst, err := helpers.InitializeMachineWithContext(machineCtx, context.Background(), conn.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign); inst != nil || !errors.Is(err, gorm.ErrRecordNotFound) {
+	if inst, err := helpers.InitializeMachineWithContext(machineCtx, context.Background(), conn.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign, nil); inst != nil || !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("stale initialization returned machine %v, error %v, want missing connection", inst, err)
 	}
 }
@@ -1002,9 +1002,10 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			}
 			newRunningMachineContext := func(connectionID uuid.UUID) (*kubernetes.MachineCtx, <-chan struct{}) {
 				t.Helper()
-				kube := k8sContext
-				kube.ID = connectionID.String()
-				kube.ConnectionID = connectionID.String()
+				kube, err := provider.GetK8sContext("", connectionID.String())
+				if err != nil {
+					t.Fatal(err)
+				}
 				ctrls := models.NewMesheryControllersHelper(h.log, models.NewOperatorDeploymentConfig(nil), provider.GetGenericPersister(), nil, provider, h.SystemID)
 				ctrls.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).AddMeshsyncDataHandlers(ctx, kube, uuid.Nil, *h.SystemID, provider)
 				handler := ctrls.GetMeshSyncDataHandlersForEachContext()
@@ -1055,7 +1056,7 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 					t.Fatal("the machine for the original connection survived hard deletion")
 				}
 			}
-			live, err := helpers.InitializeMachineWithContext(machineCtx, ctx, current.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign)
+			live, err := helpers.InitializeMachineWithContext(machineCtx, ctx, current.ID, uuid.Nil, tracker, h.log, provider, machines.InitialState, "kubernetes", assign, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

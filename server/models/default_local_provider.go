@@ -506,27 +506,57 @@ func (l *DefaultLocalProvider) HandleUnAuthenticated(w http.ResponseWriter, req 
 }
 
 func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
-	var connID core.Uuid
-	id, err := K8sContextGenerateID(k8sContext)
-	if err == nil {
-		connID = uuid.FromStringOrNil(id)
-	}
-	conn := l.k8sConnectionPayload(k8sContext, additionalMetadata)
-	conn.ID = connID
-	connectionCreated, err := l.SaveConnection(&conn, "", true)
+	return l.SaveLocalK8sContext(&k8sContext, additionalMetadata)
+}
+
+func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	id, err := K8sContextGenerateID(*k8sContext)
 	if err != nil {
-		return connections.Connection{}, fmt.Errorf("error in saving k8s context %v", err)
+		return connections.Connection{}, err
 	}
-	if connectionCreated == nil {
-		return connections.Connection{}, ErrPersistConnection(fmt.Errorf("error in saving k8s context: nil connection returned"))
+	payload := l.k8sConnectionPayload(*k8sContext, additionalMetadata)
+	payload.ID = uuid.FromStringOrNil(id)
+	defaults := connectionFromPayload(&payload, nil)
+	defaults.Owner = &uuid.Nil
+	defaults.CredentialID = connectionCredentialID(defaults.CredentialID)
+	storedContext := *k8sContext
+	if storedContext.ID == "" {
+		storedContext.ID = id
 	}
+	storedContext.ConnectionID = defaults.ID.String()
+	storedContext.CreatedAt, storedContext.UpdatedAt = nil, nil
 
-	k8sContext.ConnectionID = connID.String()
-
-	if l.MesheryK8sContextPersister != nil {
-		_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
+	var stored connections.Connection
+	err = connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
+		var err error
+		stored, err = saveConnectionIfMissing(tx, &defaults)
+		if err != nil {
+			return err
+		}
+		if err := saveK8sContextIfMissing(tx, &storedContext); err != nil && !errors.Is(err, ErrContextAlreadyPersisted) {
+			return err
+		}
+		var linked K8sContext
+		if err := tx.Take(&linked, "id = ?", storedContext.ID).Error; err != nil {
+			return err
+		}
+		if linked.ConnectionID == "" {
+			if err := tx.Model(&linked).Update("connection_id", storedContext.ConnectionID).Error; err != nil {
+				return err
+			}
+			linked.ConnectionID = storedContext.ConnectionID
+		} else if linked.ConnectionID != storedContext.ConnectionID {
+			return fmt.Errorf("Kubernetes context %s belongs to another connection", linked.ID)
+		}
+		storedContext = linked
+		return nil
+	})
+	if err != nil {
+		return connections.Connection{}, ErrPersistConnection(err)
 	}
-	return *connectionCreated, nil
+	k8sContext.ID, k8sContext.ConnectionID = storedContext.ID, storedContext.ConnectionID
+	k8sContext.CreatedAt = storedContext.CreatedAt
+	return stored, nil
 }
 
 func (l *DefaultLocalProvider) k8sConnectionPayload(k8sContext K8sContext, additionalMetadata map[string]any) connections.ConnectionPayload {
@@ -1473,11 +1503,6 @@ func (l *DefaultLocalProvider) UpdateConnectionStatusByID(token string, connecti
 	return updatedConnection, http.StatusOK, nil
 }
 
-// UpdateConnectionStatusIf updates a connection's status to newStatus only
-// when its stored status is one of fromStatuses, and reports whether the
-// write applied. The check and the write are a single UPDATE ... WHERE
-// status IN (...) statement in the local store, so no concurrent status
-// change can slip between them (issue #23248).
 func (l *DefaultLocalProvider) UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	applied, updatedConnection, err := l.ConnectionPersister.UpdateConnectionStatusIf(connectionID, fromStatuses, newStatus)
 	if err != nil {
@@ -1521,7 +1546,7 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload) (*connections.Connection, connections.ConnectionStatus, error) {
 	var updated connections.Connection
 	var prior connections.ConnectionStatus
-	err := l.ConnectionPersister.DB.Transaction(func(tx *gorm.DB) error {
+	err := connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		current, err := connectionForUpdate(tx, observed.ID)
 		if err != nil {
 			return err
@@ -1535,7 +1560,8 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 		prior = current.Status
 		updated = connectionFromPayload(&payload, &current)
 		updated.CreatedAt = current.CreatedAt
-		if err := tx.Model(&current).Select("*").Omit("created_at").Updates(&updated).Error; err != nil {
+		updated.UpdatedAt = nextConnectionUpdate(current.UpdatedAt)
+		if err := tx.Model(&current).Select("*").Omit("created_at").UpdateColumns(&updated).Error; err != nil {
 			return err
 		}
 		return tx.Take(&updated, "id = ?", observed.ID).Error

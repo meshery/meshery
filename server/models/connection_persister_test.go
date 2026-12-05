@@ -1,11 +1,91 @@
 package models
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/meshery/meshery/server/models/connections"
+	"gorm.io/gorm"
 )
+
+func TestDiscoveryRepairRejectsSupersededTransition(t *testing.T) {
+	persister := &ConnectionPersister{DB: newMigratedDB(t)}
+	provider := &DefaultLocalProvider{ConnectionPersister: persister}
+	observed, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []connections.ConnectionStatus{connections.DISCOVERED, connections.CONNECTED} {
+		_, err := persister.UpdateConnectionStatusByID(observed.ID, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serverID := mustUUID(t)
+		if err := provider.UpdateDiscoveredK8sConnection(observed, K8sContext{Name: "stale name", KubernetesServerID: &serverID}); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("stale repair after %q returned %v", status, err)
+		}
+		applied, _, err := persister.UpdateConnectionInstanceStatusIf(observed, connections.NOTFOUND)
+		if err != nil || applied {
+			t.Fatalf("stale status write after %q applied=%t, error %v", status, applied, err)
+		}
+		stored, err := persister.GetConnection(observed.ID, "")
+		if err != nil || stored.Status != status || stored.Name != "" || stored.Metadata["kubernetesServerId"] != nil {
+			t.Fatalf("newer transition was changed: %+v, error %v", stored, err)
+		}
+	}
+}
+
+func TestLocalKubeconfigImportRollsBackConnectionOnContextFailure(t *testing.T) {
+	db := newMigratedDB(t)
+	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: db}}
+	if err := db.AutoMigrate(&K8sContext{}); err != nil {
+		t.Fatal(err)
+	}
+	writeFailure := errors.New("context write failed")
+	if err := db.Callback().Create().Before("gorm:create").Register("test:fail_context_insert", func(tx *gorm.DB) {
+		if tx.Statement.Table == "k8s_contexts" {
+			_ = tx.AddError(writeFailure)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := K8sContext{Name: "local"}
+	if _, err := provider.SaveLocalK8sContext(&ctx, nil); err == nil {
+		t.Fatal("import succeeded despite the context write failure")
+	}
+	var count int64
+	if err := db.Model(&connections.Connection{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("failed import stored %d connections, error %v", count, err)
+	}
+}
+
+func TestKubernetesContextRejectsReplacementConnection(t *testing.T) {
+	db := newMigratedDB(t)
+	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: db}}
+	if err := db.AutoMigrate(&K8sContext{}); err != nil {
+		t.Fatal(err)
+	}
+	original := K8sContext{Name: "local"}
+	conn, err := provider.SaveLocalK8sContext(&original, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ConnectionPersister.DeleteConnectionById(conn.ID); err != nil {
+		t.Fatal(err)
+	}
+	reimported := K8sContext{Name: original.Name}
+	replacement, err := provider.SaveLocalK8sContext(&reimported, nil)
+	if err != nil || replacement.ID != conn.ID {
+		t.Fatalf("repeat import returned %+v, error %v", replacement, err)
+	}
+	if _, err := provider.KubernetesConnectionForContext(conn.ID, original, nil, false); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("stale context bound to the replacement, error %v", err)
+	}
+	if _, err := provider.KubernetesConnectionForContext(conn.ID, reimported, &replacement, false); err != nil {
+		t.Fatalf("current context could not bind to the replacement: %v", err)
+	}
+}
 
 func TestDiscoveryRepairSkipsIneligibleConnections(t *testing.T) {
 	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: newMigratedDB(t)}}

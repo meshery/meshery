@@ -577,6 +577,7 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 			machines.DefaultState,
 			"kubernetes",
 			kubernetes.AssignInitialCtx,
+			nil,
 		)
 		if err != nil && h.log != nil {
 			h.log.Error(err)
@@ -595,8 +596,8 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 			// Discovery outlives the request but must not wait indefinitely on Kubernetes.
 			discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 			defer cancel()
-			event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)
-			h.reportBackgroundDiscovery(provider, token, userUUID, event, err, inst.ConnectionCreatedAt)
+			event, observed, err := inst.SendDiscovery(discoveryCtx, nil)
+			h.reportBackgroundDiscovery(provider, token, userUUID, event, err, observed)
 		}(inst)
 	}
 	return ctx, nil
@@ -609,22 +610,22 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 // Recurrence: it is counted on the open condition without notifying anyone. A
 // routine successful Discovery retries unresolved local conditions without
 // creating a new event when no condition remains open.
-func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, createdAt *time.Time) {
-	h.reportDiscoveryOutcome(provider, token, userUUID, event, err, createdAt, false)
+func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, observed *connections.Connection) {
+	h.reportDiscoveryOutcome(provider, token, userUUID, event, err, observed, false)
 }
 
-func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, createdAt *time.Time, manual bool) {
+func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, observed *connections.Connection, manual bool) {
 	if provider == nil || event == nil {
 		return
 	}
 	recurrence := machines.IsRecurrence(event, err)
 	if local, ok := provider.(*models.DefaultLocalProvider); ok {
 		key := models.KubernetesUnreachableConditionKey(event.ActedUpon)
-		if event.ResolvedAt == nil && event.CorrelationKey != nil && *event.CorrelationKey == key {
-			if createdAt == nil {
-				return
-			}
-			persisted, persistErr := local.PersistKubernetesConnectionFailure(*event, *createdAt)
+		if event.ResolvedAt != nil {
+			return
+		}
+		if event.CorrelationKey != nil && *event.CorrelationKey == key {
+			persisted, persistErr := local.PersistKubernetesConnectionFailure(*event, observed)
 			if persistErr != nil {
 				if h.log != nil {
 					h.log.Error(persistErr)
@@ -637,25 +638,22 @@ func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string,
 		}
 
 		if err == nil && !recurrence {
-			settled, ok := eventCurrentStatus(event)
-			if createdAt == nil || !ok || settled != machines.CONNECTED {
+			if observed == nil || observed.Status != connections.CONNECTED || event.CreatedAt.IsZero() {
 				return
 			}
 			recovery := *event
+			observedAt := recovery.CreatedAt
+			recovery.CorrelationKey = &key
+			recovery.ResolvedAt = &observedAt
+			recovery.Severity = events.Success
+			recovery.Description = "kubernetes connection is reachable again"
 			var completion *events.Event
-			if recovery.ResolvedAt == nil {
-				observedAt := recovery.CreatedAt
-				recovery.CorrelationKey = &key
-				recovery.ResolvedAt = &observedAt
-				recovery.Severity = events.Success
-				recovery.Description = "kubernetes connection is reachable again"
-				if manual {
-					completed := *event
-					completed.Owner = &userUUID
-					completion = &completed
-				}
+			if manual {
+				completed := *event
+				completed.Owner = &userUUID
+				completion = &completed
 			}
-			stored, persistErr := local.ResolveConnectionCondition(recovery, connections.ConnectionStatus(settled), *createdAt, completion)
+			stored, persistErr := local.ResolveConnectionCondition(recovery, observed, completion)
 			if persistErr != nil {
 				if h.log != nil {
 					h.log.Error(persistErr)
@@ -971,6 +969,7 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 		machines.DefaultState,
 		"kubernetes",
 		kubernetes.AssignInitialCtx,
+		nil,
 	)
 	if err != nil && h.log != nil {
 		h.log.Error(err)
@@ -1017,8 +1016,8 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 	go func(inst *machines.StateMachine) {
 		discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 		defer cancel()
-		event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)
-		h.reportBackgroundDiscovery(provider, token, userUUID, event, err, inst.ConnectionCreatedAt)
+		event, observed, err := inst.SendDiscovery(discoveryCtx, nil)
+		h.reportBackgroundDiscovery(provider, token, userUUID, event, err, observed)
 		if afterProbe != nil {
 			afterProbe(event, err)
 		}

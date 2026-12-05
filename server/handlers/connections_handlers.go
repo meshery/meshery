@@ -92,8 +92,20 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 		if inst == nil {
 			var machineCtx any
 			var initFunc connections.InitFunc
+			var observed *connections.Connection
 
 			if strings.EqualFold(connectionRegisterPayload.Kind, "kubernetes") {
+				local, isLocal := provider.(*models.DefaultLocalProvider)
+				if isLocal {
+					var err error
+					observed, _, err = local.GetConnectionByID(token, connectionRegisterPayload.ID)
+					if err != nil {
+						_err := ErrGetK8sContexts(err)
+						h.log.Error(_err)
+						writeMeshkitError(w, _err, http.StatusInternalServerError)
+						return
+					}
+				}
 				contextID := connectionRegisterPayload.ID.String()
 				if provider.GetProviderType() != models.RemoteProviderType && connectionRegisterPayload.MetaData != nil {
 					for _, key := range []string{"contextId", "context_id", "k8sContextId", "k8s_context_id"} {
@@ -113,10 +125,17 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 				}
 
 				if k8scontext.ConnectionID == "" {
-					k8scontext.ConnectionID = connectionRegisterPayload.ID.String()
-					if persister := provider.GetGenericPersister(); persister != nil {
-						_ = persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = '')", k8scontext.ID).Update("connection_id", k8scontext.ConnectionID).Error
+					if isLocal {
+						if _, err := local.KubernetesConnectionForContext(connectionRegisterPayload.ID, k8scontext, observed, true); err != nil {
+							_err := ErrGetK8sContexts(err)
+							h.log.Error(_err)
+							writeMeshkitError(w, _err, http.StatusInternalServerError)
+							return
+						}
+					} else if persister := provider.GetGenericPersister(); persister != nil {
+						_ = persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = '')", k8scontext.ID).Update("connection_id", connectionRegisterPayload.ID.String()).Error
 					}
+					k8scontext.ConnectionID = connectionRegisterPayload.ID.String()
 				}
 
 				var operatorTracker *models.OperatorTracker
@@ -152,6 +171,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 				machines.DISCOVERED,
 				strings.ToLower(connectionRegisterPayload.Kind),
 				initFunc,
+				observed,
 			)
 			if err != nil {
 				wrappedErr := ErrInitializeMachine(err)
@@ -730,7 +750,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		}
 	}
 	if notifyStatus {
-		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, kind, updatedConnection.CreatedAt, retired)
+		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, kind, updatedConnection, retired)
 		if notifyErr != nil {
 			// The new status is already saved, so the response stays 200, but the
 			// failure must not vanish: log it as well as persisting the event.
@@ -745,7 +765,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string, createdAt time.Time, retired *connections.Connection) (events.Event, error) {
+func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string, updated, retired *connections.Connection) (events.Event, error) {
 	connectionID := connection.ID
 
 	systemID := uuid.Nil
@@ -816,6 +836,7 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 			machines.InitialState,
 			"kubernetes",
 			kubernetes.AssignInitialCtx,
+			updated,
 		)
 
 		// A connection being deleted must not leave a tracker entry behind,
@@ -846,10 +867,6 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 			h.log.Debug(fmt.Sprintf("machine instance for connection %s has no context assigned, skipping the %q event", connectionID, connection.Status))
 			return *eventBuilder.Build(), nil
 		}
-		if local && (inst.ConnectionCreatedAt == nil || !inst.ConnectionCreatedAt.Equal(createdAt)) {
-			return *eventBuilder.Build(), nil
-		}
-
 		// detach from the http request lifecycle so that the goroutine isn't cancelled when
 		// the handler returns, while preserving context values and enforcing a bounded execution deadline.
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFSMTransitionTimeout)
@@ -859,11 +876,12 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 			if prior, _ := machines.PriorStatusFrom(detachedCtx); local && eventType == machines.Connect && prior == connections.NOTFOUND {
 				eventType = machines.Discovery
 			}
-			event, err := inst.SendQueuedEvent(detachedCtx, eventType, status)
 			if local && eventType == machines.Discovery {
-				h.reportDiscoveryOutcome(provider, token, userID, event, err, inst.ConnectionCreatedAt, true)
+				event, observed, err := inst.SendDiscovery(detachedCtx, updated)
+				h.reportDiscoveryOutcome(provider, token, userID, event, err, observed, true)
 				return
 			}
+			event, err := inst.SendQueuedEvent(detachedCtx, eventType, updated)
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
@@ -974,7 +992,7 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		var initErr error
 		inst, initErr = helpers.InitializeMachineWithContext(
 			teardownContext, req.Context(), connectionID, userID, tracker, h.log, provider,
-			machines.InitialState, "kubernetes", kubernetes.AssignInitialCtx,
+			machines.InitialState, "kubernetes", kubernetes.AssignInitialCtx, nil,
 		)
 		if initErr != nil {
 			h.log.Warnf("failed to initialize Kubernetes machine for connection %s during teardown: %v", connectionID, initErr)

@@ -99,19 +99,18 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 		mkc.ID = id
 	}
 
-	// Perform the operation in a transaction
-	err := mkcp.DB.Transaction(func(tx *gorm.DB) error {
-		var mesheryK8sContext K8sContext
+	return conn, saveK8sContextIfMissing(mkcp.DB.DB, &mkc)
+}
 
-		// Check if there is already an entry for this context
-		if err := tx.First(&mesheryK8sContext, "id = ?", mkc.ID).Error; err == nil {
-			return ErrContextAlreadyPersisted
-		}
-
-		return tx.Save(&mkc).Error
-	})
-
-	return conn, err
+func saveK8sContextIfMissing(tx *gorm.DB, context *K8sContext) error {
+	result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(context)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrContextAlreadyPersisted
+	}
+	return nil
 }
 
 // GetMesheryK8sContext returns the context matching the given ID, or falling back

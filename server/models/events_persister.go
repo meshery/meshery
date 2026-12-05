@@ -125,15 +125,18 @@ func (e *EventsPersister) CorrelatesConditions() bool {
 
 // PersistKubernetesConnectionFailure records a failed probe while the same
 // local connection is still marked NOTFOUND.
-func (e *EventsPersister) PersistKubernetesConnectionFailure(event events.Event, createdAt time.Time) (PersistedEvent, error) {
-	return e.persistForConnectionInstance(withServerSource(event), &createdAt)
+func (e *EventsPersister) PersistKubernetesConnectionFailure(event events.Event, observed *connections.Connection) (PersistedEvent, error) {
+	if observed == nil || observed.Status != connections.NOTFOUND {
+		return PersistedEvent{}, nil
+	}
+	return e.persistForConnectionInstance(withServerSource(event), observed)
 }
 
 func (e *EventsPersister) persist(event events.Event) (PersistedEvent, error) {
 	return e.persistForConnectionInstance(event, nil)
 }
 
-func (e *EventsPersister) persistForConnectionInstance(event events.Event, outageInstance *time.Time) (PersistedEvent, error) {
+func (e *EventsPersister) persistForConnectionInstance(event events.Event, outageInstance *connections.Connection) (PersistedEvent, error) {
 	event = PrepareEventForPersistence(event, e.Log)
 	// Replay runs first: a create carrying an idempotencyKey its caller
 	// already used records nothing and is answered with the bound event. A
@@ -318,8 +321,8 @@ func connectionConditionTransaction(db *gorm.DB, work func(*gorm.DB) error) erro
 // A row observed after the resolution stays open, so a delayed recovery cannot
 // close a newer failure. The remote provider uses its owner-scoped event API
 // instead.
-func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, expectedStatus connections.ConnectionStatus, createdAt time.Time, completion *events.Event) ([]events.Event, error) {
-	if expectedStatus == "" || event.ActedUpon.IsNil() || event.CorrelationKey == nil || *event.CorrelationKey == "" || event.ResolvedAt == nil {
+func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, observed *connections.Connection, completion *events.Event) ([]events.Event, error) {
+	if observed == nil || observed.Status != connections.CONNECTED || event.ActedUpon.IsNil() || event.CorrelationKey == nil || *event.CorrelationKey == "" || event.ResolvedAt == nil {
 		return nil, nil
 	}
 
@@ -332,10 +335,10 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ex
 		if err != nil {
 			return err
 		}
-		if connection.Status != expectedStatus || !connection.CreatedAt.Equal(createdAt) {
+		if !SameConnectionTransition(&connection, observed) {
 			return nil
 		}
-		resolved, empty, err := resolveConnectionConditions(tx, event)
+		resolved, empty, err := resolveConnectionConditions(tx, event, resolutionObservedAt(event))
 		if err != nil {
 			return err
 		}
@@ -355,8 +358,7 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ex
 	return stored, nil
 }
 
-func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Event, bool, error) {
-	observedAt := resolutionObservedAt(event)
+func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Time) ([]events.Event, bool, error) {
 	query := tx.Where(openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?",
 		*event.CorrelationKey, uuid.Nil)
 	if tx.Name() == "postgres" {
@@ -371,7 +373,7 @@ func resolveConnectionConditions(tx *gorm.DB, event events.Event) ([]events.Even
 	var resolved []events.Event
 	now := time.Now().UTC()
 	for i := range open {
-		if seen, ok := conditionObservedAt(open[i]); ok && seen.After(observedAt) {
+		if seen, ok := conditionObservedAt(open[i]); !cutoff.IsZero() && ok && seen.After(cutoff) {
 			continue
 		}
 		var persisted PersistedEvent
@@ -435,9 +437,11 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 			payload.ID = connection.ID
 			payload.Status = connections.DELETED
 			createdAt := connection.CreatedAt
+			updatedAt := nextConnectionUpdate(connection.UpdatedAt)
 			connection = connectionFromPayload(&payload, &connection)
 			connection.CreatedAt = createdAt
-			if err := tx.Model(&connection).Select("*").Omit("created_at").Updates(&connection).Error; err != nil {
+			connection.UpdatedAt = updatedAt
+			if err := tx.Model(&connection).Select("*").Omit("created_at").UpdateColumns(&connection).Error; err != nil {
 				return err
 			}
 		}
@@ -452,7 +456,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 			name = connection.ID.String()
 		}
 		event.Description = fmt.Sprintf("Connection %s deleted.", name)
-		stored, _, err = resolveConnectionConditions(tx, event)
+		stored, _, err = resolveConnectionConditions(tx, event, time.Time{})
 		if err != nil {
 			return err
 		}
@@ -478,7 +482,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 // persistCorrelatedEvent applies the createEvent correlation steps to an event
 // for which correlatesEvent holds, in one transaction, and returns the event as
 // stored.
-func (e *EventsPersister) persistCorrelatedEvent(event events.Event, outageInstance *time.Time) (PersistedEvent, error) {
+func (e *EventsPersister) persistCorrelatedEvent(event events.Event, outageInstance *connections.Connection) (PersistedEvent, error) {
 	var persisted PersistedEvent
 	err := connectionConditionTransaction(e.DB.DB, func(tx *gorm.DB) error {
 		if outageInstance != nil {
@@ -489,7 +493,7 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event, outageInsta
 			if err != nil {
 				return err
 			}
-			if connection.Status != connections.NOTFOUND || !connection.CreatedAt.Equal(*outageInstance) {
+			if !SameConnectionTransition(&connection, outageInstance) {
 				return nil
 			}
 			if !correlatesEvent(event) {

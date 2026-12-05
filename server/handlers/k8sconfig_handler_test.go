@@ -796,7 +796,7 @@ users:
   user:
     token: token
 `, cluster.URL))
-	for _, initialStatus := range []connections.ConnectionStatus{connections.NOTFOUND, connections.DISCOVERED} {
+	for _, initialStatus := range []connections.ConnectionStatus{connections.NOTFOUND, connections.DISCOVERED, connections.REGISTERED, connections.CONNECTED} {
 		t.Run(string(initialStatus), func(t *testing.T) {
 			h, provider := newDeleteConnectionFixture(t)
 			db, err := provider.EventsPersister.DB.DB.DB()
