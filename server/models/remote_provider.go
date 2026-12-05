@@ -102,9 +102,10 @@ type RemoteProvider struct {
 
 	mostRecentToken    string
 	mostRecentTokenMut sync.RWMutex
+	saveConnectionTimeout time.Duration
+
 	// keysMu guards Keys.
 	keysMu sync.RWMutex
-	saveConnectionTimeout time.Duration
 
 	// propertiesMu guards full-struct writes to the embedded
 	// ProviderProperties (Initialize / SetProviderProperties /
