@@ -309,6 +309,7 @@ const WorkspaceContent = ({ workspace }) => {
               totalCount={designsData?.totalCount}
               workspace={workspace}
               refetch={refetch}
+              onRetry={refetchDesigns}
               isMultiSelectMode={true}
             />
           )}
@@ -326,6 +327,7 @@ const WorkspaceContent = ({ workspace }) => {
               totalCount={viewsData?.totalCount}
               workspace={workspace}
               refetch={refetch}
+              onRetry={refetchViews}
               isMultiSelectMode={true}
             />
           )}

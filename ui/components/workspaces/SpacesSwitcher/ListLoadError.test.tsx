@@ -99,6 +99,7 @@ describe.each([
 ])('Spaces switcher %s list', (noun, List: any, itemsProp, emptyMessage) => {
   const renderList = (props: Record<string, unknown>) => {
     const refetch = vi.fn();
+    const onRetry = vi.fn();
     render(
       <List
         page={0}
@@ -108,11 +109,12 @@ describe.each([
         isError={false}
         hasMore={false}
         refetch={refetch}
+        onRetry={onRetry}
         {...{ [itemsProp]: undefined }}
         {...props}
       />,
     );
-    return refetch;
+    return { refetch, onRetry };
   };
 
   beforeEach(() => {
@@ -120,12 +122,20 @@ describe.each([
   });
 
   it('shows an error with a retry action when the request fails', async () => {
-    const refetch = renderList({ isError: true });
+    const { refetch, onRetry } = renderList({ isError: true });
 
     expect(screen.getByRole('alert')).toHaveTextContent(`Unable to load ${noun}.`);
     expect(screen.queryByText(emptyMessage)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries the failed page instead of resetting the list', async () => {
+    const { refetch, onRetry } = renderList({ isError: true, page: 2, totalCount: 40 });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(refetch).not.toHaveBeenCalled();
   });
 
   it('does not report a failed request as an empty list', () => {
@@ -142,10 +152,11 @@ describe.each([
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('hides the error while a retry is in flight', () => {
+  it('shows the loading state instead of the error while a retry is in flight', () => {
     renderList({ isError: true, isFetching: true });
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(0);
   });
 
   it('stops loading further pages after a failure', () => {

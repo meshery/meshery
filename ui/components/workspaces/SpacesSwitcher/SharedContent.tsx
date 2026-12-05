@@ -238,6 +238,7 @@ const SharedContent = () => {
               hasMore={designsData?.totalCount > (filters.designsPage + 1) * designsData?.pageSize}
               totalCount={designsData?.totalCount}
               refetch={refetch}
+              onRetry={refetchDesigns}
             />
           )}
           {filters.type == RESOURCE_TYPE.VIEW && (
@@ -252,6 +253,7 @@ const SharedContent = () => {
               hasMore={viewsData?.totalCount > viewsData?.pageSize * (viewsData?.page + 1)}
               totalCount={viewsData?.totalCount}
               refetch={refetch}
+              onRetry={refetchViews}
             />
           )}
         </>

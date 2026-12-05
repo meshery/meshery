@@ -62,6 +62,7 @@ const MainDesignsContent = ({
   totalCount,
   workspace,
   refetch,
+  onRetry,
   isMultiSelectMode,
   showWorkspaceName = true,
   showOrganizationName = true,
@@ -353,7 +354,7 @@ const MainDesignsContent = ({
           )}
         </LoadingContainer>
 
-        {hasLoadError && <ListLoadError message="Unable to load designs." onRetry={refetch} />}
+        {hasLoadError && <ListLoadError message="Unable to load designs." onRetry={onRetry} />}
 
         {!isLoading && !isError && isEmpty && (
           <ListItem>

@@ -167,6 +167,7 @@ const MyDesignsContent = () => {
         setPage={setPage}
         hasMore={hasMore}
         refetch={refetch}
+        onRetry={refetchDesigns}
         isMultiSelectMode={true}
         totalCount={totalCount}
       />

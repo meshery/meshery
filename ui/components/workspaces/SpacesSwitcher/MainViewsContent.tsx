@@ -52,6 +52,7 @@ const MainViewsContent = ({
   totalCount,
   workspace,
   refetch,
+  onRetry,
   isMultiSelectMode,
   showWorkspaceName = true,
   showOrganizationName = true,
@@ -285,7 +286,7 @@ const MainViewsContent = ({
           )}
         </LoadingContainer>
 
-        {hasLoadError && <ListLoadError message="Unable to load views." onRetry={refetch} />}
+        {hasLoadError && <ListLoadError message="Unable to load views." onRetry={onRetry} />}
 
         {!isLoading && !isError && isEmpty && (
           <ListItem>

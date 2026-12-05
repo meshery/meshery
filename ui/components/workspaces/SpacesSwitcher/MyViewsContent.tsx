@@ -148,6 +148,7 @@ const MyViewsContent = () => {
         views={views}
         totalCount={totalCount}
         refetch={refetch}
+        onRetry={refetchViews}
         isMultiSelectMode={true}
       />
       <PromptComponent ref={modalRef} />
