@@ -3,7 +3,6 @@
 Computer Science and Engineering undergraduate at the Institute of Technology, Nirma University (Minor in Financial Technology), based in Ahmedabad, India. I focus on full-stack web engineering (TypeScript, Next.js, React, Node.js), Python/Django backend performance, PostgreSQL optimization, and cloud-native security tooling.
 
 - **GitHub:** [Jaimin2687](https://github.com/Jaimin2687)
-- **Portfolio:** [jaimin.tech](https://jaimin.tech)
 
 ## Open-Source Contributions
 
