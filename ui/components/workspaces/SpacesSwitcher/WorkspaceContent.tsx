@@ -11,7 +11,7 @@ import {
   WorkspaceContentMoveModal,
   useHasPermission,
 } from '@sistent/sistent';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { StyledSearchBar } from '@sistent/sistent';
 import MainDesignsContent from './MainDesignsContent';
 import MainViewsContent from './MainViewsContent';
@@ -30,7 +30,12 @@ import {
   useAssignDesignToWorkspaceMutation,
   useAssignViewToWorkspaceMutation,
 } from '@/rtk-query/workspace';
-import { getDefaultFilterType, useContentDelete, useContentDownload } from './hooks';
+import {
+  getDefaultFilterType,
+  getVisibleFilterType,
+  useContentDelete,
+  useContentDownload,
+} from './hooks';
 import ExportDesignModal from '../../designs/export/ExportDesignModal';
 import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProvider';
 import { useRouter } from 'next/router';
@@ -55,6 +60,21 @@ const WorkspaceContent = ({ workspace }) => {
     designsPage: 0,
     viewsPage: 0,
   });
+  // Never VIEW without the KanvasViewViews permission, so views are neither
+  // fetched nor rendered and the type <Select> keeps a value it offers.
+  const filterType = getVisibleFilterType(filters.type, isViewVisible);
+
+  // Selected items belong to the type they were selected under. Clear them when
+  // the shown type changes, whether the user switched type or the permission
+  // loaded or was revoked, so the toolbar never applies design actions to views
+  // or view actions to designs.
+  const { setMultiSelectedContent } = useContext(WorkspaceModalContext);
+  const previousFilterType = useRef(filterType);
+  useEffect(() => {
+    if (previousFilterType.current === filterType) return;
+    previousFilterType.current = filterType;
+    setMultiSelectedContent([]);
+  }, [filterType, setMultiSelectedContent]);
 
   const handleTypeChange = useCallback((event) => {
     setFilters((prev) => ({
@@ -123,7 +143,7 @@ const WorkspaceContent = ({ workspace }) => {
       visibility: filters.visibility,
     },
     {
-      skip: filters.type !== RESOURCE_TYPE.DESIGN || !workspace?.id,
+      skip: filterType !== RESOURCE_TYPE.DESIGN || !workspace?.id,
     },
   );
 
@@ -143,7 +163,7 @@ const WorkspaceContent = ({ workspace }) => {
       order: filters.sortBy,
     },
     {
-      skip: filters.type !== RESOURCE_TYPE.VIEW || !workspace?.id,
+      skip: filterType !== RESOURCE_TYPE.VIEW || !workspace?.id,
     },
   );
 
@@ -171,14 +191,14 @@ const WorkspaceContent = ({ workspace }) => {
   const { handleDesignDownload, handleViewDownload } = useContentDownload();
 
   const refetch = useCallback(() => {
-    if (filters.type === RESOURCE_TYPE.DESIGN) {
+    if (filterType === RESOURCE_TYPE.DESIGN) {
       if (filters.designsPage > 0) setDesignsPage(0);
       else refetchDesigns();
     } else {
       if (filters.viewsPage > 0) setViewsPage(0);
       else refetchViews();
     }
-  }, [filters.type, filters.designsPage, filters.viewsPage, refetchDesigns, refetchViews]);
+  }, [filterType, filters.designsPage, filters.viewsPage, refetchDesigns, refetchViews]);
   const [assignDesignToWorkspace] = useAssignDesignToWorkspaceMutation();
   const [assignViewToWorkspace] = useAssignViewToWorkspaceMutation();
   const router = useRouter();
@@ -193,13 +213,11 @@ const WorkspaceContent = ({ workspace }) => {
             <StyledSearchBar
               sx={{ backgroundColor: 'transparent' }}
               width="auto"
-              placeholder={
-                filters.type === RESOURCE_TYPE.DESIGN ? 'Search Designs' : 'Search Views'
-              }
+              placeholder={filterType === RESOURCE_TYPE.DESIGN ? 'Search Designs' : 'Search Views'}
               value={filters.searchQuery}
               onChange={onSearchChange}
               endAdornment={
-                filters.type === RESOURCE_TYPE.DESIGN ? (
+                filterType === RESOURCE_TYPE.DESIGN ? (
                   <p style={{ color: theme.palette.text.default, paddingLeft: '0.25rem' }}>
                     Total: {designsData?.totalCount ?? 0}
                   </p>
@@ -217,7 +235,7 @@ const WorkspaceContent = ({ workspace }) => {
             <FormControl fullWidth>
               <InputLabel>Type</InputLabel>
               <Select
-                value={filters.type}
+                value={filterType}
                 label="Type"
                 onChange={handleTypeChange}
                 sx={{
@@ -247,7 +265,7 @@ const WorkspaceContent = ({ workspace }) => {
           </Grid2>
 
           <Grid2 size={{ xs: 3, md: 1 }}>
-            {filters.type == RESOURCE_TYPE.DESIGN && (
+            {filterType == RESOURCE_TYPE.DESIGN && (
               <ImportButton
                 refetch={refetch}
                 workspaceId={workspace?.id}
@@ -259,7 +277,7 @@ const WorkspaceContent = ({ workspace }) => {
 
         <>
           <MultiContentSelectToolbar
-            type={filters.type}
+            type={filterType}
             handleDelete={handleDelete}
             handleDownload={handleDownloadModalOpen}
             handleViewDownload={handleViewDownload}
@@ -270,7 +288,7 @@ const WorkspaceContent = ({ workspace }) => {
             workspaceContentMoveModal={workspaceContentMoveModal}
             setWorkspaceContentMoveModal={setWorkspaceContentMoveModal}
             currentWorkspace={workspace}
-            type={filters.type}
+            type={filterType}
             refetch={refetch}
             useGetWorkspacesQuery={useGetWorkspacesQuery}
             WorkspaceModalContext={WorkspaceModalContext}
@@ -285,15 +303,13 @@ const WorkspaceContent = ({ workspace }) => {
           />
 
           <TableListHeader
-            content={
-              RESOURCE_TYPE.DESIGN === filters.type ? designsData?.designs : viewsData?.views
-            }
+            content={RESOURCE_TYPE.DESIGN === filterType ? designsData?.designs : viewsData?.views}
             isMultiSelectMode={true}
             showOrganizationName={false}
             showWorkspaceName={false}
           />
 
-          {filters.type == RESOURCE_TYPE.DESIGN && (
+          {filterType == RESOURCE_TYPE.DESIGN && (
             <MainDesignsContent
               showWorkspaceName={false}
               showOrganizationName={false}
@@ -309,7 +325,7 @@ const WorkspaceContent = ({ workspace }) => {
               isMultiSelectMode={true}
             />
           )}
-          {filters.type == RESOURCE_TYPE.VIEW && (
+          {filterType == RESOURCE_TYPE.VIEW && (
             <MainViewsContent
               showWorkspaceName={false}
               showOrganizationName={false}

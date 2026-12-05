@@ -64,6 +64,7 @@ import useInfiniteScroll, {
   handleUpdatePatternVisibility,
   handleUpdateViewVisibility,
   getDefaultFilterType,
+  getVisibleFilterType,
   useGetIconBasedOnMode,
   useContentDelete,
   useContentDownload,
@@ -183,6 +184,21 @@ describe('getDefaultFilterType', () => {
   it('returns DESIGN otherwise', () => {
     isInOperatorMode.mockReturnValue(false);
     expect(getDefaultFilterType()).toBe('design');
+  });
+});
+
+describe('getVisibleFilterType', () => {
+  it('keeps VIEW when the user can see views', () => {
+    expect(getVisibleFilterType('view', true)).toBe('view');
+  });
+
+  it('falls back to DESIGN for VIEW when the user cannot see views', () => {
+    expect(getVisibleFilterType('view', false)).toBe('design');
+  });
+
+  it('leaves DESIGN unchanged with or without the permission', () => {
+    expect(getVisibleFilterType('design', true)).toBe('design');
+    expect(getVisibleFilterType('design', false)).toBe('design');
   });
 });
 
