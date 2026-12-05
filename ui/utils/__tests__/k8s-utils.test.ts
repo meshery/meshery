@@ -297,6 +297,13 @@ describe('parseCpu', () => {
     expect(parseCpu('-Infinity')).toBe(0);
     expect(parseCpu('1e400')).toBe(0);
   });
+
+  it('returns 0 when the unit conversion overflows', () => {
+    // Each is finite as parsed but exceeds Number.MAX_VALUE (~1.8e308) once
+    // converted to nanocores: 1e303 * 1e6 and 1e300 * 1e9 are both 1e309.
+    expect(parseCpu('1e303m')).toBe(0);
+    expect(parseCpu('1e300')).toBe(0);
+  });
 });
 
 describe('unparseCpu', () => {
