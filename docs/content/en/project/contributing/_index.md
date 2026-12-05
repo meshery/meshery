@@ -58,22 +58,30 @@ Or you may configure your IDE, for example, VSCode to automatically sign-off com
 </li>
 
 <li>
-Should an unsigned commit slip through anyway, the repository's <code>commit-msg</code> hook
-(installed with the UI dependencies, see <code>ui/.husky/</code>) rejects it locally rather than
-letting the DCO check fail in CI. The hook applies the same rules the DCO check does, so a
-message it accepts is one CI accepts: merge commits are exempt, and at least one
-<code>Signed-off-by</code> trailer has to name the author or the committer. When it rejects a
-commit, nothing was committed - your message is waiting in <code>.git/COMMIT_EDITMSG</code>, so
-re-run the commit with <code>-s</code>.
+The repository's <code>commit-msg</code> hook in <code>ui/.husky/</code> rejects
+unsigned commits locally when installed. In a Git checkout, both <code>make ui-setup</code>
+and running <code>npm install</code> or <code>npm ci</code> directly in <code>ui/</code>
+can attempt to install the hook through npm's <code>prepare</code> script. Hook setup is
+optional; set <code>HUSKY=0</code> before installing to skip it.
 </li>
 
 <li>
-Treat that hook as a safety net rather than a guarantee. Git runs whichever hooks
-<code>core.hooksPath</code> resolves to, so a clone where <code>make ui-setup</code> was never
-run has no hook at all, and any tool that repoints <code>core.hooksPath</code> at a directory of
-its own - other hook managers, and worktree-based automation that commits on your behalf -
-replaces it without a warning. Commit with <code>-s</code> rather than relying on the hook to
-notice.
+The hook applies the same rules as the DCO check: merge commits are exempt, and at least
+one <code>Signed-off-by</code> trailer must name the author or committer. If the hook
+rejects a commit, nothing was committed. Run <code>git rev-parse --git-path COMMIT_EDITMSG</code>
+to find the saved message in a regular checkout or linked worktree. Use the path Git returns
+rather than the hook's <code>.git/COMMIT_EDITMSG</code> hint, which can be wrong for linked
+worktrees. Before retrying, copy the draft to a
+separate file outside the working tree. Keep only the intended commit message, removing
+any Git-generated comments and verbose diff. Then run
+<code>git commit -s -F "path/to/copied-message"</code>, substituting the path to your copy.
+</li>
+
+<li>
+Treat the hook as a safety net rather than a guarantee. Git runs the hooks selected by
+<code>core.hooksPath</code>; another tool can redirect that setting to a directory that
+does not include this hook. Always commit with <code>-s</code> rather than relying on
+the hook to notice.
 </li>
 
 <li>
