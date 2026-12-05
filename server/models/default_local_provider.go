@@ -1544,8 +1544,10 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 }
 
 func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload) (*connections.Connection, connections.ConnectionStatus, error) {
+	defer LockConnectionTransition(observed.ID)()
 	var updated connections.Connection
 	var prior connections.ConnectionStatus
+	var metadataOnly bool
 	err := connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		current, err := connectionForUpdate(tx, observed.ID)
 		if err != nil {
@@ -1558,16 +1560,27 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 		payload := *update
 		payload.ID = observed.ID
 		prior = current.Status
+		before := current
 		updated = connectionFromPayload(&payload, &current)
 		updated.CreatedAt = current.CreatedAt
 		updated.UpdatedAt = nextConnectionUpdate(current.UpdatedAt)
 		if err := tx.Model(&current).Select("*").Omit("created_at").UpdateColumns(&updated).Error; err != nil {
 			return err
 		}
-		return tx.Take(&updated, "id = ?", observed.ID).Error
+		if err := tx.Take(&updated, "id = ?", observed.ID).Error; err != nil {
+			return err
+		}
+		metadataOnly = update.Status == "" && before.Kind == updated.Kind
+		if metadataOnly {
+			recordConnectionMetadataEdit(&before, &updated)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, "", err
+	}
+	if !metadataOnly {
+		connectionMetadataEdits.Delete(observed.ID)
 	}
 	return &updated, prior, nil
 }

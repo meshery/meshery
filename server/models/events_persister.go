@@ -321,12 +321,13 @@ func connectionConditionTransaction(db *gorm.DB, work func(*gorm.DB) error) erro
 // A row observed after the resolution stays open, so a delayed recovery cannot
 // close a newer failure. The remote provider uses its owner-scoped event API
 // instead.
-func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, observed *connections.Connection, completion *events.Event) ([]events.Event, error) {
+func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, observed *connections.Connection, completion *events.Event) ([]events.Event, bool, error) {
 	if observed == nil || observed.Status != connections.CONNECTED || event.ActedUpon.IsNil() || event.CorrelationKey == nil || *event.CorrelationKey == "" || event.ResolvedAt == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	var stored []events.Event
+	var verified bool
 	err := connectionConditionTransaction(l.EventsPersister.DB.DB, func(tx *gorm.DB) error {
 		connection, err := connectionForUpdate(tx, event.ActedUpon)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -350,12 +351,13 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ob
 			resolved = append(resolved, completed)
 		}
 		stored = resolved
+		verified = true
 		return nil
 	})
 	if err != nil {
-		return nil, ErrPersistEvent(err)
+		return nil, false, ErrPersistEvent(err)
 	}
-	return stored, nil
+	return stored, verified, nil
 }
 
 func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Time) ([]events.Event, bool, error) {
@@ -399,15 +401,17 @@ func isPersistedKubernetesConnection(tx *gorm.DB, connection *connections.Connec
 	if connection.Kind != "" {
 		return strings.EqualFold(connection.Kind, "kubernetes"), nil
 	}
-	result := tx.Select("id").Where("connection_id = ?", connection.ID.String()).Take(&K8sContext{})
+	result := kubernetesContextsForConnection(tx, connection.ID).Select("id").Take(&K8sContext{})
 	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
 	return result.Error == nil, result.Error
 }
 
-func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt time.Time, update *connections.ConnectionPayload) (*connections.Connection, []events.Event, error) {
+func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt time.Time, update *connections.ConnectionPayload, observedContext *K8sContext) (*connections.Connection, *K8sContext, []events.Event, error) {
+	defer LockConnectionTransition(event.ActedUpon)()
 	var connection connections.Connection
+	var teardownContext *K8sContext
 	var stored []events.Event
 	err := connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		var err error
@@ -427,6 +431,22 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		}
 		if !kubernetes {
 			return fmt.Errorf("connection %s is no longer Kubernetes", connection.ID)
+		}
+		var linked K8sContext
+		contexts := kubernetesContextsForConnection(tx, connection.ID)
+		if observedContext != nil {
+			contexts = contexts.Where("id = ?", observedContext.ID)
+		}
+		if err := contexts.Order("id").Take(&linked).Error; err == nil {
+			if observedContext != nil && !sameKubernetesContext(&linked, observedContext) {
+				return ErrResultNotFound(gorm.ErrRecordNotFound)
+			}
+			linked.ConnectionID = connection.ID.String()
+			teardownContext = &linked
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		} else if observedContext != nil {
+			return ErrResultNotFound(err)
 		}
 		if update == nil {
 			if err := deleteConnection(tx, &connection, kubernetes); err != nil {
@@ -474,9 +494,10 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return &connection, stored, nil
+	connectionMetadataEdits.Delete(connection.ID)
+	return &connection, teardownContext, stored, nil
 }
 
 // persistCorrelatedEvent applies the createEvent correlation steps to an event

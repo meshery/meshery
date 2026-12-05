@@ -653,12 +653,15 @@ func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string,
 				completed.Owner = &userUUID
 				completion = &completed
 			}
-			stored, persistErr := local.ResolveConnectionCondition(recovery, observed, completion)
+			stored, verified, persistErr := local.ResolveConnectionCondition(recovery, observed, completion)
 			if persistErr != nil {
 				if h.log != nil {
 					h.log.Error(persistErr)
 				}
 				return
+			}
+			if verified {
+				h.notFoundProbeThrottleOrDefault().forget(event.ActedUpon)
 			}
 			h.publishConnectionEvents(stored)
 			return

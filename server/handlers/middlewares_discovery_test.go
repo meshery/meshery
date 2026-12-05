@@ -465,10 +465,10 @@ func TestDiscoveryFailureOnlyRecordsForCurrentOutage(t *testing.T) {
 				}
 			case "soft deleted":
 				deletion := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").WithAction("delete").Build()
-				_, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, &connections.ConnectionPayload{})
+				_, _, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, &connections.ConnectionPayload{}, nil)
 			case "hard deleted", "replaced":
 				deletion := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").WithAction("delete").Build()
-				_, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, nil)
+				_, _, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, nil, nil)
 				if err == nil && state == "replaced" {
 					_, err = provider.ConnectionPersister.SaveConnection(&connections.Connection{
 						ID: conn.ID, Kind: "kubernetes", Status: connections.NOTFOUND,
@@ -564,7 +564,14 @@ func TestReportBackgroundDiscoveryRecoveryWithoutOpenConditionIsANoOp(t *testing
 		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).
 		WithSeverity(events.Informational).WithDescription("connection discovery completed").Build()
 
+	throttle := h.notFoundProbeThrottleOrDefault()
+	if !throttle.allowProbe(saved.ID) || throttle.allowProbe(saved.ID) {
+		t.Fatal("expected a live NOTFOUND throttle entry")
+	}
 	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, saved)
+	if !throttle.allowProbe(saved.ID) {
+		t.Fatal("verified local recovery left the next outage throttled")
+	}
 	h.reportBackgroundDiscovery(provider, "", observer, recovery, nil, saved)
 
 	select {

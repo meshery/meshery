@@ -270,12 +270,13 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 	} else {
 		deletion := newEvent().ActedUpon(connectionUUID).Build()
 		var retired *connections.Connection
+		var retiredContext *models.K8sContext
 		var retirementEvents []events.Event
-		retired, retirementEvents, err = localProvider.RetireConnection(*deletion, observed.CreatedAt, &connections.ConnectionPayload{})
+		retired, retiredContext, retirementEvents, err = localProvider.RetireConnection(*deletion, observed.CreatedAt, &connections.ConnectionPayload{}, &k8scontext)
 		if err == nil {
 			h.publishConnectionEvents(retirementEvents)
 			teardownCtx := context.WithValue(req.Context(), models.AllKubeClusterKey, contexts)
-			h.queueLocalKubernetesTeardown(teardownCtx, machineCtx, retired, false, userID, token, localProvider)
+			h.queueLocalKubernetesTeardown(teardownCtx, retiredContext, retired, false, userID, token, localProvider)
 		}
 	}
 	// A machine that never initialized has no FSM state to unwind and no

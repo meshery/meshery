@@ -31,6 +31,20 @@ type stubAction struct {
 	execCount int
 }
 
+type supersedingDiscoveryAction struct {
+	stubAction
+	supersede func()
+	effect    func(*connections.Connection)
+}
+
+func (a *supersedingDiscoveryAction) Execute(ctx context.Context, machineCtx interface{}, payload interface{}) (EventType, *events.Event, error) {
+	if a.effect != nil {
+		AfterConnectionTransition(ctx, a.effect)
+	}
+	a.supersede()
+	return a.stubAction.Execute(ctx, machineCtx, payload)
+}
+
 func (a *stubAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (EventType, *events.Event, error) {
 	return NoOp, nil, nil
 }
@@ -746,7 +760,7 @@ func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 	if err == nil || event == nil {
 		t.Fatalf("got event %v, err %v; want the failure", event, err)
 	}
-	want := models.ConditionKey("k8s-connection", sm.ID.String(), models.ConditionUnreachable)
+	want := "meshery-server/k8s-connection/" + sm.ID.String() + "/unreachable"
 	if event.CorrelationKey == nil || *event.CorrelationKey != want {
 		t.Fatalf("correlationKey = %v, want %q", event.CorrelationKey, want)
 	}
@@ -832,7 +846,7 @@ func TestSendEvent_DeleteFromNotFoundResolvesTheCondition(t *testing.T) {
 	if err != nil || event == nil {
 		t.Fatalf("got event %v, err %v; want the resolution", event, err)
 	}
-	want := models.ConditionKey("k8s-connection", sm.ID.String(), models.ConditionUnreachable)
+	want := "meshery-server/k8s-connection/" + sm.ID.String() + "/unreachable"
 	if event.CorrelationKey == nil || *event.CorrelationKey != want || event.ResolvedAt == nil {
 		t.Fatalf("got key %v resolvedAt %v; want a resolution of %q", event.CorrelationKey, event.ResolvedAt, want)
 	}
@@ -902,6 +916,62 @@ func TestSendEvent_DiscoveryDoesNotMoveDisconnectedConnection(t *testing.T) {
 	}
 }
 
+func TestLocalDiscoveryCannotChangeSupersedingManagedTransition(t *testing.T) {
+	for _, next := range []EventType{Register, NotFound, Connect} {
+		t.Run(string(next), func(t *testing.T) {
+			db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "connections.db")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.DBClose() })
+			if err := db.AutoMigrate(&connections.Connection{}); err != nil {
+				t.Fatal(err)
+			}
+			persister := &models.ConnectionPersister{DB: &db}
+			provider := &models.DefaultLocalProvider{ConnectionPersister: persister}
+			action := &supersedingDiscoveryAction{
+				stubAction: stubAction{execNext: next},
+			}
+			if next == NotFound {
+				action.execErr = errors.New("Kubernetes unreachable")
+			}
+			sm := newTestMachine(t, provider, action)
+			if _, err := persister.SaveConnection(&connections.Connection{ID: sm.ID, Kind: "kubernetes", Status: connections.CONNECTED}); err != nil {
+				t.Fatal(err)
+			}
+			supersede := func() {
+				if _, err := persister.UpdateConnectionStatusByID(sm.ID, connections.DISCOVERED); err != nil {
+					t.Fatal(err)
+				}
+			}
+			register := &stubAction{execNext: NoOp}
+			sm.States[InitialState] = State{Events: Events{Discovery: DISCOVERED}}
+			sm.States[DISCOVERED] = State{Events: Events{Register: REGISTERED, NotFound: NOTFOUND, Connect: CONNECTED}, Action: action}
+			sm.States[REGISTERED] = State{Action: register}
+			sm.States[NOTFOUND] = State{Action: &stubAction{execNext: NoOp}}
+			effects := 0
+			action.effect = func(*connections.Connection) { effects++ }
+			action.supersede = supersede
+			if next == Connect {
+				action.supersede = func() {}
+				sm.States[CONNECTED] = State{Action: &supersedingDiscoveryAction{
+					stubAction: stubAction{execNext: NoOp},
+					supersede:  supersede,
+					effect:     action.effect,
+				}}
+			}
+			event, observed, err := sm.SendDiscovery(newTestContext(t), nil)
+			if err != nil || event != nil || observed != nil || register.execCount != 0 || effects != 0 || sm.CurrentState != InitialState {
+				t.Fatalf("superseded probe returned event %v, observation %v, error %v, ran %d registration actions and %d effects, state %q", event, observed, err, register.execCount, effects, sm.CurrentState)
+			}
+			stored, err := persister.GetConnection(sm.ID, "")
+			if err != nil || stored.Status != connections.DISCOVERED {
+				t.Fatalf("superseded probe changed stored transition: %+v, error %v", stored, err)
+			}
+		})
+	}
+}
+
 func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -909,10 +979,12 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 		concurrent  connections.ConnectionStatus
 		hardDelete  bool
 		replace     bool
+		rename      bool
 		wantStatus  connections.ConnectionStatus
 		wantActions int
 	}{
 		{name: "current connection", initial: connections.CONNECTED, wantStatus: connections.CONNECTED, wantActions: 1},
+		{name: "renamed after scheduling", initial: connections.CONNECTED, rename: true, wantStatus: connections.CONNECTED, wantActions: 1},
 		{name: "missing before execution"},
 		{name: "retired before execution", initial: connections.DELETED, wantStatus: connections.DELETED},
 		{name: "disconnected during execution", initial: connections.CONNECTED, concurrent: connections.DISCONNECTED, wantStatus: connections.DISCONNECTED, wantActions: 1},
@@ -934,8 +1006,9 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 				MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
 			}
 			sm := newTestMachine(t, provider, &stubAction{})
+			expected := &connections.Connection{ID: sm.ID, Status: connections.CONNECTED}
 			if tc.initial != "" {
-				if _, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+				if expected, err = provider.ConnectionPersister.SaveConnection(&connections.Connection{
 					ID: sm.ID, Name: "shared", Kind: "kubernetes", Status: tc.initial, CreatedAt: time.Now().Add(-time.Minute),
 				}); err != nil {
 					t.Fatal(err)
@@ -971,13 +1044,19 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.rename {
+				renamed, _, err := provider.UpdateKubernetesConnection(expected, &connections.ConnectionPayload{Name: "renamed"})
+				if err != nil || renamed.Name != "renamed" || !renamed.UpdatedAt.After(expected.UpdatedAt) {
+					t.Fatalf("rename returned %v, error %v", renamed, err)
+				}
+			}
 			action := &stubAction{execNext: NoOp}
 			sm.States[InitialState] = State{Events: Events{Connect: CONNECTED}}
 			sm.States[CONNECTED] = State{Action: action}
 
 			sm.ConditionComponent = models.KubernetesConnectionConditionComponent
 			ctx := WithPriorStatus(newTestContext(t), connections.NOTFOUND)
-			event, err := sm.SendQueuedEvent(ctx, Connect, connections.CONNECTED)
+			event, err := sm.SendQueuedEvent(ctx, Connect, expected)
 			if err != nil || (event != nil) != (tc.wantStatus == connections.CONNECTED && !tc.replace) {
 				t.Fatalf("queued Connect returned event %+v, error %v", event, err)
 			}
@@ -1070,7 +1149,7 @@ func TestSendEvent_DiscoveryResolvesNotFoundConnection(t *testing.T) {
 	if err != nil || event == nil {
 		t.Fatalf("got event %v, err %v; want the resolution", event, err)
 	}
-	want := models.ConditionKey("k8s-connection", sm.ID.String(), models.ConditionUnreachable)
+	want := "meshery-server/k8s-connection/" + sm.ID.String() + "/unreachable"
 	if event.CorrelationKey == nil || *event.CorrelationKey != want || event.ResolvedAt == nil {
 		t.Fatalf("got key %v resolvedAt %v; want a resolution of %q", event.CorrelationKey, event.ResolvedAt, want)
 	}

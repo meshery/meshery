@@ -477,7 +477,7 @@ func TestLocalKubernetesDeletionRollsBackOnEventFailure(t *testing.T) {
 					t.Fatalf("save connection: %v", err)
 				}
 				deleted := make(chan struct{}, 1)
-				k8sContext := models.K8sContext{ID: saved.ID.String(), ConnectionID: saved.ID.String(), Name: saved.Name}
+				k8sContext := models.K8sContext{ID: strings.ReplaceAll(saved.ID.String(), "-", ""), Name: saved.Name}
 				if _, err := provider.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil {
 					t.Fatalf("save context: %v", err)
 				}
@@ -1033,7 +1033,7 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			if !tc.hardDelete {
 				update = &connections.ConnectionPayload{Status: connections.DELETED}
 			}
-			retired, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update)
+			retired, _, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

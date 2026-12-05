@@ -16,6 +16,7 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
 )
 
 func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
@@ -178,6 +179,7 @@ func InitializeMachineWithContext(
 	initialState machines.StateType,
 	mtype string,
 	initFunc connections.InitFunc,
+	observed *connections.Connection,
 ) (*machines.StateMachine, error) {
 	localProvider, local := provider.(*models.DefaultLocalProvider)
 	localKubernetes := local && mtype == "kubernetes"
@@ -193,17 +195,24 @@ func InitializeMachineWithContext(
 
 	var current *connections.Connection
 	if localKubernetes {
-		token, _ := ctx.Value(models.TokenCtxKey).(string)
+		kube, ok := machineCtx.(*kubernetes.MachineCtx)
+		if !ok || kube == nil {
+			return nil, gorm.ErrRecordNotFound
+		}
 		var err error
-		current, _, err = localProvider.GetConnectionByID(token, ID)
+		current, err = localProvider.KubernetesConnectionForContext(ID, kube.K8sContextSnapshot(), observed, false)
 		if err != nil {
 			return nil, err
 		}
+		if current.Status == connections.DELETED {
+			return nil, gorm.ErrRecordNotFound
+		}
+		kube.K8sContext.ConnectionID = ID.String()
 	}
 	// Double-check under the lock and replace a machine for an older row.
 	if smInstanceTracker != nil {
 		if inst, ok := smInstanceTracker.Get(ID); ok {
-			if current == nil || inst.ConnectionCreatedAt == nil || current.CreatedAt.Equal(*inst.ConnectionCreatedAt) {
+			if current == nil || (inst.ConnectionCreatedAt != nil && current.CreatedAt.Equal(*inst.ConnectionCreatedAt)) {
 				return inst, nil
 			}
 			stopRetiredControllers(ctx, inst)

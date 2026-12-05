@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshery/schemas/models/core"
@@ -224,6 +225,7 @@ func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*co
 		return nil, ErrDBDelete(err, cp.fetchUserDetails().ID.String())
 	}
 
+	connectionMetadataEdits.Delete(connectionID)
 	return &connection, nil
 }
 
@@ -239,7 +241,13 @@ func deleteConnection(tx *gorm.DB, connection *connections.Connection, kubernete
 	if !kubernetes {
 		return nil
 	}
-	return tx.Where("connection_id = ?", connection.ID.String()).Delete(&K8sContext{}).Error
+	return kubernetesContextsForConnection(tx, connection.ID).Delete(&K8sContext{}).Error
+}
+
+func kubernetesContextsForConnection(tx *gorm.DB, id core.Uuid) *gorm.DB {
+	normalized := strings.ReplaceAll(id.String(), "-", "")
+	return tx.Where("(LOWER(connection_id) IN ? OR ((connection_id IS NULL OR connection_id = '') AND LOWER(id) IN ?))",
+		[]string{id.String(), normalized}, []string{id.String(), normalized})
 }
 
 func connectionForUpdate(tx *gorm.DB, id core.Uuid) (connections.Connection, error) {
@@ -253,8 +261,46 @@ func connectionForUpdate(tx *gorm.DB, id core.Uuid) (connections.Connection, err
 }
 
 func SameConnectionTransition(current, observed *connections.Connection) bool {
-	return current.ID == observed.ID && current.CreatedAt.Equal(observed.CreatedAt) &&
-		current.Status == observed.Status && current.UpdatedAt.Equal(observed.UpdatedAt)
+	if current.ID != observed.ID || !current.CreatedAt.Equal(observed.CreatedAt) || current.Status != observed.Status {
+		return false
+	}
+	if current.UpdatedAt.Equal(observed.UpdatedAt) {
+		return true
+	}
+	value, ok := connectionMetadataEdits.Load(current.ID)
+	if !ok {
+		return false
+	}
+	edit := value.(connectionMetadataEdit)
+	return edit.createdAt.Equal(current.CreatedAt) && edit.status == current.Status &&
+		!observed.UpdatedAt.Before(edit.first) && !observed.UpdatedAt.After(current.UpdatedAt) &&
+		!current.UpdatedAt.After(edit.last)
+}
+
+type connectionMetadataEdit struct {
+	createdAt   time.Time
+	status      connections.ConnectionStatus
+	first, last time.Time
+}
+
+var connectionMetadataEdits sync.Map
+var connectionTransitionLocks [64]sync.Mutex
+
+func LockConnectionTransition(id core.Uuid) func() {
+	lock := &connectionTransitionLocks[int(id[0])%len(connectionTransitionLocks)]
+	lock.Lock()
+	return lock.Unlock
+}
+
+func recordConnectionMetadataEdit(before, after *connections.Connection) {
+	edit := connectionMetadataEdit{createdAt: before.CreatedAt, status: before.Status, first: before.UpdatedAt, last: after.UpdatedAt}
+	if value, ok := connectionMetadataEdits.Load(before.ID); ok {
+		previous := value.(connectionMetadataEdit)
+		if previous.createdAt.Equal(edit.createdAt) && previous.status == edit.status && previous.last.Equal(edit.first) {
+			edit.first = previous.first
+		}
+	}
+	connectionMetadataEdits.Store(before.ID, edit)
 }
 
 func (l *DefaultLocalProvider) KubernetesConnectionForContext(id core.Uuid, context K8sContext, expected *connections.Connection, link bool) (*connections.Connection, error) {
@@ -273,26 +319,25 @@ func (l *DefaultLocalProvider) KubernetesConnectionForContext(id core.Uuid, cont
 		if err := tx.Take(&persisted, "id = ?", context.ID).Error; err != nil {
 			return err
 		}
-		if (persisted.CreatedAt == nil) != (context.CreatedAt == nil) ||
-			(persisted.CreatedAt != nil && !persisted.CreatedAt.Equal(*context.CreatedAt)) ||
+		if !sameKubernetesContext(&persisted, &context) ||
 			(context.ConnectionID != "" && uuid.FromStringOrNil(context.ConnectionID) != id) {
 			return gorm.ErrRecordNotFound
 		}
 		if persisted.ConnectionID == "" && link && connection.Status != connections.DELETED {
 			return tx.Model(&persisted).Update("connection_id", id.String()).Error
 		}
-		if persisted.ConnectionID == "" && uuid.FromStringOrNil(persisted.ID) == id {
-			return nil
-		}
-		if uuid.FromStringOrNil(persisted.ConnectionID) != id {
-			return gorm.ErrRecordNotFound
-		}
-		return nil
+		return kubernetesContextsForConnection(tx, id).Select("id").Take(&K8sContext{}, "id = ?", persisted.ID).Error
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &connection, nil
+}
+
+func sameKubernetesContext(current, observed *K8sContext) bool {
+	return current.ID == observed.ID &&
+		((current.CreatedAt == nil && observed.CreatedAt == nil) ||
+			(current.CreatedAt != nil && observed.CreatedAt != nil && current.CreatedAt.Equal(*observed.CreatedAt)))
 }
 
 func nextConnectionUpdate(previous time.Time) time.Time {
@@ -332,20 +377,15 @@ func repairMissingConnectionFields(connection, defaults *connections.Connection)
 	return healed
 }
 
-func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(observed *connections.Connection, k8sContext K8sContext) error {
+func (l *DefaultLocalProvider) CommitDiscoveredK8sConnection(observed *connections.Connection, status connections.ConnectionStatus, k8sContext K8sContext) (bool, *connections.Connection, error) {
 	payload := l.k8sConnectionPayload(k8sContext, nil)
 	defaults := connectionFromPayload(&payload, nil)
-	return connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
-		connection, err := connectionForUpdate(tx, observed.ID)
-		if err != nil {
-			return err
-		}
-		if !SameConnectionTransition(&connection, observed) ||
-			(connection.Kind != "" && !strings.EqualFold(connection.Kind, "kubernetes")) ||
-			(connection.Status != "" && !connections.ShouldConnectionBeManaged(connection)) {
+	repair := func(tx *gorm.DB, connection *connections.Connection) error {
+		if (connection.Kind != "" && !strings.EqualFold(connection.Kind, "kubernetes")) ||
+			(connection.Status != "" && !connections.ShouldConnectionBeManaged(*connection)) {
 			return gorm.ErrRecordNotFound
 		}
-		healed := repairMissingConnectionFields(&connection, &defaults)
+		healed := repairMissingConnectionFields(connection, &defaults)
 		serverID := k8sContext.KubernetesServerID
 		if serverID != nil && !serverID.IsNil() && connection.Metadata["kubernetesServerId"] != serverID.String() {
 			connection.Metadata["kubernetesServerId"] = serverID.String()
@@ -354,8 +394,9 @@ func (l *DefaultLocalProvider) UpdateDiscoveredK8sConnection(observed *connectio
 		if !healed {
 			return nil
 		}
-		return tx.Model(&connection).Select("Kind", "Name", "ConnectionType", "SubType", "Metadata").UpdateColumns(&connection).Error
-	})
+		return tx.Model(connection).Select("Kind", "Name", "ConnectionType", "SubType", "Metadata").UpdateColumns(connection).Error
+	}
+	return l.ConnectionPersister.updateConnectionStatus(observed.ID, observed, nil, status, repair)
 }
 
 func (cp *ConnectionPersister) fetchUserDetails() *User {
@@ -363,7 +404,8 @@ func (cp *ConnectionPersister) fetchUserDetails() *User {
 }
 
 func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, error) {
-	_, updated, err := cp.updateConnectionStatus(connectionID, nil, nil, connectionStatus)
+	defer LockConnectionTransition(connectionID)()
+	_, updated, err := cp.updateConnectionStatus(connectionID, nil, nil, connectionStatus, nil)
 	return updated, err
 }
 
@@ -371,18 +413,19 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 	if len(fromStatuses) == 0 {
 		return false, nil, nil
 	}
-	return cp.updateConnectionStatus(connectionID, nil, fromStatuses, newStatus)
+	defer LockConnectionTransition(connectionID)()
+	return cp.updateConnectionStatus(connectionID, nil, fromStatuses, newStatus, nil)
 }
 
 // UpdateConnectionInstanceStatusIf only updates the row originally observed by
 // a local state machine. The read-back shares the write transaction.
 func (cp *ConnectionPersister) UpdateConnectionInstanceStatusIf(observed *connections.Connection, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
-	return cp.updateConnectionStatus(observed.ID, observed, nil, newStatus)
+	return cp.updateConnectionStatus(observed.ID, observed, nil, newStatus, nil)
 }
 
-func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *connections.Connection, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *connections.Connection, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus, repair func(*gorm.DB, *connections.Connection) error) (bool, *connections.Connection, error) {
 	var updated connections.Connection
-	var applied bool
+	var applied, advanced bool
 	err := connectionConditionTransaction(cp.DB.DB, func(tx *gorm.DB) error {
 		var err error
 		updated, err = connectionForUpdate(tx, id)
@@ -396,18 +439,29 @@ func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *co
 			(observed != nil && !SameConnectionTransition(&updated, observed)) {
 			return nil
 		}
+		priorStatus := updated.Status
+		if repair != nil {
+			if err := repair(tx, &updated); err != nil {
+				return err
+			}
+		}
 		applied = true
-		if observed != nil && updated.Status == newStatus {
+		if observed != nil && priorStatus == newStatus {
+			updated.Status = priorStatus
 			return nil
 		}
 		version := nextConnectionUpdate(updated.UpdatedAt)
 		if err := tx.Model(&updated).UpdateColumns(map[string]any{"status": newStatus, "updated_at": version}).Error; err != nil {
 			return err
 		}
+		advanced = true
 		return tx.Take(&updated, "id = ?", id).Error
 	})
 	if err != nil || !applied {
 		return false, nil, err
+	}
+	if advanced {
+		connectionMetadataEdits.Delete(id)
 	}
 	return true, &updated, nil
 }

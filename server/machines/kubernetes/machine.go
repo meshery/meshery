@@ -10,6 +10,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -123,6 +124,7 @@ type MachineCtx struct {
 	setupLock           sync.Mutex
 	lifecycleLock       sync.Mutex
 	setupInProgress     bool
+	setupConnection     *connections.Connection
 	retryPending        bool
 	disconnected        bool
 	lifecycleCtx        context.Context

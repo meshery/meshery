@@ -238,29 +238,65 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
 func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payload interface{}) (*events.Event, error) {
-	return sm.sendEvent(ctx, eventType, payload, true, nil)
+	return sm.sendEvent(ctx, eventType, payload, true, nil, nil)
 }
 
-func (sm *StateMachine) SendQueuedEvent(ctx context.Context, eventType EventType, expectedStatus connections.ConnectionStatus) (*events.Event, error) {
+func (sm *StateMachine) SendQueuedEvent(ctx context.Context, eventType EventType, expected *connections.Connection) (*events.Event, error) {
 	if _, local := sm.Provider.(*models.DefaultLocalProvider); local {
-		return sm.sendEvent(ctx, eventType, nil, true, &expectedStatus)
+		return sm.sendEvent(ctx, eventType, nil, true, expected, nil)
 	}
 	return sm.SendEvent(ctx, eventType, nil)
 }
 
+func (sm *StateMachine) SendDiscovery(ctx context.Context, expected *connections.Connection) (*events.Event, *connections.Connection, error) {
+	var committed *connections.Connection
+	event, err := sm.sendEvent(ctx, Discovery, nil, true, expected, &committed)
+	return event, committed, err
+}
+
 func (sm *StateMachine) RunDeleteTeardown(ctx context.Context) (*events.Event, error) {
-	return sm.sendEvent(ctx, Delete, nil, false, nil)
+	return sm.sendEvent(ctx, Delete, nil, false, nil, nil)
 }
 
-type discoveryConnectionKey struct{}
+type connectionTransitionKey struct{}
 
-// DiscoveryConnection returns the persisted row observed before a local probe.
-func DiscoveryConnection(ctx context.Context) *connections.Connection {
-	connection, _ := ctx.Value(discoveryConnectionKey{}).(*connections.Connection)
-	return connection
+type LocalConnectionTransition struct {
+	Observed   *connections.Connection
+	K8sContext *models.K8sContext
+	effects    []func(*connections.Connection)
 }
 
-func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool, expectedStatus *connections.ConnectionStatus) (*events.Event, error) {
+func ConnectionTransition(ctx context.Context) *LocalConnectionTransition {
+	transition, _ := ctx.Value(connectionTransitionKey{}).(*LocalConnectionTransition)
+	return transition
+}
+
+func AfterConnectionTransition(ctx context.Context, effect func(*connections.Connection)) {
+	if transition := ConnectionTransition(ctx); transition != nil {
+		transition.effects = append(transition.effects, effect)
+		return
+	}
+	effect(nil)
+}
+
+func CheckConnectionTransition(ctx context.Context) error {
+	transition := ConnectionTransition(ctx)
+	if transition == nil {
+		return nil
+	}
+	observed := transition.Observed
+	provider := ctx.Value(models.ProviderCtxKey).(*models.DefaultLocalProvider)
+	current, err := provider.ConnectionPersister.GetConnection(observed.ID, "")
+	if err != nil {
+		return err
+	}
+	if !models.SameConnectionTransition(current, observed) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool, expected *connections.Connection, discoveryResult **connections.Connection) (*events.Event, error) {
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
 	ctx = context.WithValue(ctx, models.ProviderCtxKey, sm.Provider)
 	sm.mx.Lock()
@@ -275,12 +311,13 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 	localDiscovery := local && originalEventType == Discovery
 	localKubernetes := local && (sm.Name == "kubernetes" || localDiscovery)
 	var connection *connections.Connection
-	if persistStatus && (expectedStatus != nil || (localKubernetes && originalEventType != Exit)) {
+	var transition *LocalConnectionTransition
+	if persistStatus && local && (expected != nil || (localKubernetes && originalEventType != Exit)) {
 		var statusCode int
 		var err error
 		connection, statusCode, err = sm.Provider.GetConnectionByID(token, sm.ID)
 		if statusCode == http.StatusNotFound {
-			if expectedStatus == nil && !localDiscovery {
+			if expected == nil && !localDiscovery {
 				return statusReadFailure(err)
 			}
 			return nil, nil
@@ -290,15 +327,17 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		}
 		if connection == nil ||
 			(localKubernetes && connection.Status == connections.DELETED) ||
-			(expectedStatus != nil && connection.Status != *expectedStatus) ||
+			(localDiscovery && connection.Status != "" && !connections.ShouldConnectionBeManaged(*connection)) ||
+			(expected != nil && !models.SameConnectionTransition(connection, expected)) ||
 			(sm.ConnectionCreatedAt != nil && !connection.CreatedAt.Equal(*sm.ConnectionCreatedAt)) {
-			if expectedStatus == nil && !localDiscovery {
+			if expected == nil && !localDiscovery {
 				return statusReadFailure(ErrConnectionNotFound(sm.ID.String()))
 			}
 			return nil, nil
 		}
-		if localDiscovery {
-			ctx = context.WithValue(ctx, discoveryConnectionKey{}, connection)
+		if localKubernetes {
+			transition = &LocalConnectionTransition{Observed: connection}
+			ctx = context.WithValue(ctx, connectionTransitionKey{}, transition)
 		}
 	}
 
@@ -368,8 +407,16 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		sm.CurrentState = InitialState
 	}
 	startState := sm.CurrentState
+	var discoveryObservedAt time.Time
 
 	for eventType != NoOp {
+		if localDiscovery && (eventType == Register || eventType == Connect) {
+			if err := CheckConnectionTransition(ctx); err != nil {
+				recordFailure(err, invalidTransitionEvent(eventType, err))
+				haltedWithoutTransition = true
+				break
+			}
+		}
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
 			event = invalidTransitionEvent(eventType, err)
@@ -450,6 +497,9 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 				}
 			} else {
 				eventType, event, err = state.Action.Execute(ctx, sm.Context, payload)
+				if localDiscovery && nextState == DISCOVERED && err == nil {
+					discoveryObservedAt = time.Now().UTC()
+				}
 
 				sm.Log.Debugf("%s: inside action executed, event emitted %v", sm.Name, eventType)
 				if err != nil {
@@ -477,11 +527,6 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 		sm.PreviousState = initialPreviousState
 		return nil, nil
 	}
-	var discoveryObservedAt time.Time
-	if localDiscovery {
-		discoveryObservedAt = time.Now().UTC()
-	}
-
 	// statusChanged tracks whether this send actually moves the persisted
 	// connection status. K8sFSMMiddleware re-runs discovery on EVERY request for
 	// each connected context, so once failures propagate to callers a cluster
@@ -543,38 +588,25 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 
 		targetState := sm.CurrentState
 
-		// A background Discovery writes its state back only while the
-		// stored status is still one of the statuses a background
-		// Discovery may manage. The check is part of the write itself
-		// (UpdateConnectionStatusIf evaluates it atomically in the store),
-		// not a separate read: a user disconnect, delete or ignore
-		// landing any time before the write leaves the stored status
-		// outside that set, so the write applies to zero rows instead of
-		// moving the connection back to connected. A remote provider has
-		// no conditional-update API, so there the read and the PUT are
-		// separate calls and a disconnect landing between them can still
-		// slip through; see UpdateConnectionStatusIf. Without this, the
-		// disconnect's save and this send's write race freely — the
-		// disconnect saves first and then drives its own SendEvent in a
-		// detached goroutine, so an in-flight Discovery can overwrite
-		// DISCONNECTED with CONNECTED and resolve the unreachable
-		// condition for a connection the user just disconnected
-		// (issue #23248).
-		if expectedStatus != nil || originalEventType == Discovery || localKubernetes {
-			fromStatuses := discoveryManagedStatuses
-			if expectedStatus != nil {
-				fromStatuses = []connections.ConnectionStatus{*expectedStatus}
-			} else if originalEventType != Discovery {
-				fromStatuses = []connections.ConnectionStatus{connection.Status}
+		if (local && expected != nil) || originalEventType == Discovery || localKubernetes {
+			if local {
+				defer models.LockConnectionTransition(sm.ID)()
 			}
 			var applied bool
 			var updated *connections.Connection
 			var uerr error
-			if local {
+			if localDiscovery && transition.K8sContext != nil {
+				applied, updated, uerr = localProvider.CommitDiscoveredK8sConnection(
+					connection, connections.ConnectionStatus(targetState), *transition.K8sContext)
+			} else if local {
 				applied, updated, uerr = localProvider.ConnectionPersister.UpdateConnectionInstanceStatusIf(
-					connection, fromStatuses, connections.ConnectionStatus(targetState))
+					connection, connections.ConnectionStatus(targetState))
 			} else {
-				applied, updated, uerr = sm.Provider.UpdateConnectionStatusIf(token, sm.ID, fromStatuses, connections.ConnectionStatus(targetState))
+				applied, updated, uerr = sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
+			}
+			if localDiscovery && errors.Is(uerr, gorm.ErrRecordNotFound) {
+				rollback()
+				return nil, nil
 			}
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
@@ -583,29 +615,36 @@ func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payl
 				// rolling back in-memory state, as below: if the database
 				// already reflects targetState, keep in-memory state
 				// aligned with the database rather than rolling back.
-				if reconciled, _, getErr := sm.Provider.GetConnectionByID(token, sm.ID); getErr == nil && reconciled != nil &&
-					(!local || reconciled.CreatedAt.Equal(connection.CreatedAt)) && reconciled.Status == connections.ConnectionStatus(targetState) {
-					sm.Log.Debugf("%s: update reported error (%v) but database persisted target state %s", sm.Name, uerr, targetState)
-					connection = reconciled
-				} else {
+				var reconciled *connections.Connection
+				if !local {
+					var getErr error
+					reconciled, _, getErr = sm.Provider.GetConnectionByID(token, sm.ID)
+					if getErr != nil {
+						reconciled = nil
+					}
+				}
+				if reconciled == nil || reconciled.Status != connections.ConnectionStatus(targetState) {
 					rollback()
 					return events.NewEvent().WithDescription(fmt.Sprintf("Operation succeeded but failed to update the status of the connection to %s.", targetState)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": uerr}).FromSystem(systemID).FromOwner(userUUID).ActedUpon(sm.ID).WithCategory("connection").WithAction("update").Build(), uerr
 				}
+				sm.Log.Debugf("%s: update reported error (%v) but database persisted target state %s", sm.Name, uerr, targetState)
+				connection = reconciled
 			} else if !applied {
-				// The stored status left the managed set after this send
-				// read it — the user disconnected, deleted or ignored the
-				// connection, or it was deleted, while this Discovery was
-				// in flight. Do not overwrite that change: roll back
-				// in-memory state and report nothing, so no resolution is
-				// built for a connection this send did not move and the
-				// reporting path drops a nil event.
 				rollback()
-				if expectedStatus == nil && originalEventType != Discovery {
+				if expected == nil && originalEventType != Discovery {
 					return statusReadFailure(ErrConnectionNotFound(sm.ID.String()))
 				}
 				return nil, nil
 			} else {
 				connection = updated
+				if transition != nil {
+					for _, effect := range transition.effects {
+						effect(updated)
+					}
+				}
+				if localDiscovery && discoveryResult != nil {
+					*discoveryResult = updated
+				}
 			}
 		} else {
 			connectionPayload := &connections.ConnectionPayload{

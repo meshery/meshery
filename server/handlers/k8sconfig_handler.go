@@ -436,9 +436,6 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				transitionCtx, cancel := backgroundDiscoveryContext(req.Context())
 				go func(inst *machines.StateMachine) {
 					defer cancel()
-					if local && status == connections.DELETED {
-						return
-					}
 					eventType := mhelpers.StatusToEvent(status)
 					if local && ((ctx.Reachable && connections.ShouldConnectionBeManaged(connection)) || status == connections.NOTFOUND) {
 						eventType = machines.Discovery

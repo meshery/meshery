@@ -200,6 +200,7 @@ func TestInitializeMachineWithContext_DoesNotCacheOnStartError(t *testing.T) {
 		machines.InitialState,
 		"kubernetes",
 		failingInit,
+		nil,
 	)
 	if err == nil {
 		t.Fatal("expected InitializeMachineWithContext to fail, got nil")
@@ -229,6 +230,7 @@ func TestInitializeMachineWithContext_DoesNotCacheOnStartError(t *testing.T) {
 		machines.InitialState,
 		"kubernetes",
 		successfulInit,
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("expected InitializeMachineWithContext to succeed on retry, got %v", err)
@@ -288,6 +290,7 @@ func TestInitializeMachineWithContext_SerializesConcurrentCalls(t *testing.T) {
 				machines.InitialState,
 				"kubernetes",
 				initFunc,
+				nil,
 			)
 			if err != nil {
 				t.Errorf("goroutine %d failed: %v", idx, err)

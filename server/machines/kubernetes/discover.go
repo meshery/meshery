@@ -8,6 +8,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 	"gorm.io/gorm"
 )
@@ -34,15 +35,15 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	k8sContext := machinectx.K8sContext
-	localProvider, local := provider.(*models.DefaultLocalProvider)
+	k8sContext := machinectx.K8sContextSnapshot()
+	_, local := provider.(*models.DefaultLocalProvider)
 	connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID)
-	observed := machines.DiscoveryConnection(ctx)
+	transition := machines.ConnectionTransition(ctx)
 	if local {
-		if observed == nil {
+		if transition == nil {
 			return machines.NoOp, nil, gorm.ErrRecordNotFound
 		}
-		connectionID = observed.ID
+		connectionID = transition.Observed.ID
 	}
 	// The event is about the connection, so it names the connection once the
 	// machine context says which one it is.
@@ -87,10 +88,18 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	}
 
 	if local {
-		err = localProvider.UpdateDiscoveredK8sConnection(observed, k8sContext)
-	} else {
-		_, err = provider.SaveK8sContext(token, k8sContext, nil)
+		k8sContext.ConnectionID = connectionID.String()
+		transition.K8sContext = &k8sContext
+		machines.AfterConnectionTransition(ctx, func(*connections.Connection) {
+			machinectx.setupLock.Lock()
+			machinectx.K8sContext.ConnectionID = k8sContext.ConnectionID
+			machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
+			machinectx.K8sContext.Version = k8sContext.Version
+			machinectx.setupLock.Unlock()
+		})
+		return machines.Register, nil, nil
 	}
+	_, err = provider.SaveK8sContext(token, k8sContext, nil)
 	if errors.Is(err, models.ErrContextAlreadyPersisted) {
 		machinectx.log.Info(fmt.Sprintf("context already persisted (\"%s\" at %s)", k8sContext.Name, k8sContext.Server))
 		// The connection already exists, but its persisted kubernetesServerId can
@@ -112,9 +121,6 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	}
 
 	machinectx.setupLock.Lock()
-	if local {
-		machinectx.K8sContext.ConnectionID = connectionID.String()
-	}
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
 	machinectx.setupLock.Unlock()

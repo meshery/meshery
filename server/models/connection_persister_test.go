@@ -2,10 +2,12 @@ package models
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/models/events"
 	"gorm.io/gorm"
 )
 
@@ -22,7 +24,7 @@ func TestDiscoveryRepairRejectsSupersededTransition(t *testing.T) {
 			t.Fatal(err)
 		}
 		serverID := mustUUID(t)
-		if err := provider.UpdateDiscoveredK8sConnection(observed, K8sContext{Name: "stale name", KubernetesServerID: &serverID}); !errors.Is(err, gorm.ErrRecordNotFound) {
+		if applied, _, err := provider.CommitDiscoveredK8sConnection(observed, connections.CONNECTED, K8sContext{Name: "stale name", KubernetesServerID: &serverID}); err != nil || applied {
 			t.Fatalf("stale repair after %q returned %v", status, err)
 		}
 		applied, _, err := persister.UpdateConnectionInstanceStatusIf(observed, connections.NOTFOUND)
@@ -33,6 +35,38 @@ func TestDiscoveryRepairRejectsSupersededTransition(t *testing.T) {
 		if err != nil || stored.Status != status || stored.Name != "" || stored.Metadata["kubernetesServerId"] != nil {
 			t.Fatalf("newer transition was changed: %+v, error %v", stored, err)
 		}
+	}
+}
+
+func TestLocalKubernetesRetirementCapturesOnlyLinkedContext(t *testing.T) {
+	db := newMigratedDB(t)
+	if err := db.AutoMigrate(&K8sContext{}); err != nil {
+		t.Fatal(err)
+	}
+	persister := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: persister}
+	conn, err := persister.SaveConnection(&connections.Connection{Status: connections.CONNECTED})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated := K8sContext{ID: conn.ID.String(), ConnectionID: mustUUID(t).String()}
+	if err := db.Create(&unrelated).Error; err != nil {
+		t.Fatal(err)
+	}
+	implicit := K8sContext{ID: strings.ReplaceAll(conn.ID.String(), "-", "")}
+	if err := db.Create(&implicit).Error; err != nil {
+		t.Fatal(err)
+	}
+	deletion := events.NewEvent().ActedUpon(conn.ID).FromOwner(mustUUID(t)).Build()
+	_, ctx, _, err := provider.RetireConnection(*deletion, conn.CreatedAt, nil, nil)
+	if err != nil || ctx == nil || ctx.ID != implicit.ID || ctx.ConnectionID != conn.ID.String() {
+		t.Fatalf("retirement captured context %+v, error %v", ctx, err)
+	}
+	if err := db.Take(&K8sContext{}, "id = ?", implicit.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("implicitly linked context survived deletion: %v", err)
+	}
+	if err := db.Take(&K8sContext{}, "id = ?", unrelated.ID).Error; err != nil {
+		t.Fatalf("retirement removed another connection's context: %v", err)
 	}
 }
 
@@ -101,8 +135,8 @@ func TestDiscoveryRepairSkipsIneligibleConnections(t *testing.T) {
 				t.Fatal(err)
 			}
 			serverID := mustUUID(t)
-			err = provider.UpdateDiscoveredK8sConnection(original, K8sContext{Name: "cluster", KubernetesServerID: &serverID})
-			if err == nil {
+			applied, _, err := provider.CommitDiscoveredK8sConnection(original, connections.CONNECTED, K8sContext{Name: "cluster", KubernetesServerID: &serverID})
+			if err == nil || applied {
 				t.Fatal("discovery accepted an ineligible connection")
 			}
 			stored, err := provider.ConnectionPersister.GetConnection(original.ID, "")
@@ -133,7 +167,7 @@ func TestDiscoveryRepairSkipsReplacementWithSameID(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverID := mustUUID(t)
-	if err := provider.UpdateDiscoveredK8sConnection(original, K8sContext{KubernetesServerID: &serverID}); err == nil {
+	if applied, _, err := provider.CommitDiscoveredK8sConnection(original, connections.CONNECTED, K8sContext{KubernetesServerID: &serverID}); err != nil || applied {
 		t.Fatal("discovery accepted a replacement connection")
 	}
 	stored, err := persister.GetConnection(id, "")
