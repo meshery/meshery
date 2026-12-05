@@ -116,9 +116,32 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 	return controlplanelist, nil
 }
 
+// ControlPlaneClusterResult holds per-cluster control planes and any cluster-scoped Pod decode error.
+type ControlPlaneClusterResult struct {
+	Data []*ControlPlane
+	Err  error
+}
+
 // BatchGetControlPlaneState fetches control plane data for multiple clusters and mesh selectors
 // in a single batched SQL query with cluster_id and namespace pushdown, grouping results by clusterID.
 func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*ControlPlane, error) {
+	detailed, err := BatchGetControlPlaneStateDetailed(ctx, selectors, provider, clusterIDs)
+	if err != nil {
+		return nil, err
+	}
+	resultMap := make(map[string][]*ControlPlane, len(detailed))
+	for cid, clusterRes := range detailed {
+		if clusterRes.Err != nil {
+			return nil, clusterRes.Err
+		}
+		resultMap[cid] = clusterRes.Data
+	}
+	return resultMap, nil
+}
+
+// BatchGetControlPlaneStateDetailed fetches control plane data for multiple clusters and mesh selectors
+// in a single batched SQL query, scoping Pod spec decode errors to the cluster that produced them.
+func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string]*ControlPlaneClusterResult, error) {
 	if len(clusterIDs) > 0 {
 		seen := make(map[string]struct{}, len(clusterIDs))
 		uniq := make([]string, 0, len(clusterIDs))
@@ -145,9 +168,11 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 		selectors = uniqSel
 	}
 
-	resultMap := make(map[string][]*ControlPlane, len(clusterIDs))
+	resultMap := make(map[string]*ControlPlaneClusterResult, len(clusterIDs))
 	for _, cid := range clusterIDs {
-		resultMap[cid] = make([]*ControlPlane, 0, len(selectors))
+		resultMap[cid] = &ControlPlaneClusterResult{
+			Data: make([]*ControlPlane, 0, len(selectors)),
+		}
 	}
 
 	if provider == nil || provider.GetGenericPersister() == nil || len(clusterIDs) == 0 || len(selectors) == 0 {
@@ -197,7 +222,10 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 			}
 			objspec := corev1.PodSpec{}
 			if err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec); err != nil {
-				return nil, err
+				if clusterRes := resultMap[obj.ClusterID]; clusterRes != nil && clusterRes.Err == nil {
+					clusterRes.Err = err
+				}
+				continue
 			}
 			imageOrgs := make(map[string]bool)
 			for _, c := range objspec.Containers {
@@ -211,17 +239,18 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 					version = imgParts[1]
 				}
 			}
-			member := &ControlPlaneMember{
-				Name:      obj.KubernetesResourceMeta.Name,
-				Component: strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0],
-				Version:   strings.Split(version, "@")[0],
-				Namespace: obj.KubernetesResourceMeta.Namespace,
-			}
+			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]
+			trimmedVersion := strings.Split(version, "@")[0]
 			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
 				if len(controlPlaneImageOrgs[meshType]) != 0 && !haveCommonElements(controlPlaneImageOrgs[meshType], imageOrgs) {
 					continue
 				}
-				clusterBuckets[meshType] = append(clusterBuckets[meshType], member)
+				clusterBuckets[meshType] = append(clusterBuckets[meshType], &ControlPlaneMember{
+					Name:      obj.KubernetesResourceMeta.Name,
+					Component: component,
+					Version:   trimmedVersion,
+					Namespace: obj.KubernetesResourceMeta.Namespace,
+				})
 			}
 		}
 	}
@@ -232,7 +261,7 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 			if members == nil {
 				members = make([]*ControlPlaneMember, 0)
 			}
-			resultMap[cid] = append(resultMap[cid], &ControlPlane{
+			resultMap[cid].Data = append(resultMap[cid].Data, &ControlPlane{
 				Name:    strings.ToLower(selector.String()),
 				Members: members,
 			})

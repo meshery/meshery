@@ -56,7 +56,9 @@ func (l *ControlPlaneBatchLoader) Load(clusterID string, selectors []model.MeshT
 }
 
 // LoadMany loads control planes for multiple cluster IDs, leveraging batching, in-memory cache,
-// and atomic enqueueing under a single lock.
+// and atomic enqueueing under a single lock. Like Load, it ignores selectors and returns all mesh
+// types for each cluster (leaving selector filtering to the resolver), unlike DataPlaneBatchLoader.LoadMany
+// which filters internally.
 func (l *ControlPlaneBatchLoader) LoadMany(clusterIDs []string, selectors []model.MeshType) (map[string][]*model.ControlPlane, error) {
 	if len(clusterIDs) == 0 {
 		return make(map[string][]*model.ControlPlane), nil
@@ -141,7 +143,7 @@ func (l *ControlPlaneBatchLoader) dispatch() {
 	}
 	l.mu.Unlock()
 
-	var resultsByCluster map[string][]*model.ControlPlane
+	var resultsByCluster map[string]*model.ControlPlaneClusterResult
 	var err error
 	if ctxErr := l.ctx.Err(); ctxErr != nil {
 		err = ctxErr
@@ -160,8 +162,14 @@ func (l *ControlPlaneBatchLoader) dispatch() {
 		var res batchResult
 		if err != nil {
 			res = batchResult{err: err}
+		} else if clusterRes := resultsByCluster[cid]; clusterRes != nil && clusterRes.Err != nil {
+			// Keep Pod decode errors scoped to the affected cluster without caching the error.
+			res = batchResult{err: clusterRes.Err}
 		} else {
-			data := resultsByCluster[cid]
+			var data []*model.ControlPlane
+			if clusterRes != nil {
+				data = clusterRes.Data
+			}
 			l.cache[cid] = data
 			res = batchResult{data: data}
 		}
@@ -171,9 +179,9 @@ func (l *ControlPlaneBatchLoader) dispatch() {
 	}
 }
 
-// safeBatch wraps provider resolution and BatchGetControlPlaneState with panic recovery
+// safeBatch wraps provider resolution and BatchGetControlPlaneStateDetailed with panic recovery
 // to protect the timer goroutine.
-func (l *ControlPlaneBatchLoader) safeBatch(selectors []model.MeshType, clusterIDs []string) (res map[string][]*model.ControlPlane, err error) {
+func (l *ControlPlaneBatchLoader) safeBatch(selectors []model.MeshType, clusterIDs []string) (res map[string]*model.ControlPlaneClusterResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("control plane batch loader panic: %v", r)
@@ -183,5 +191,5 @@ func (l *ControlPlaneBatchLoader) safeBatch(selectors []model.MeshType, clusterI
 	if l.providerGetter != nil {
 		provider = l.providerGetter(l.ctx)
 	}
-	return model.BatchGetControlPlaneState(l.ctx, selectors, provider, clusterIDs)
+	return model.BatchGetControlPlaneStateDetailed(l.ctx, selectors, provider, clusterIDs)
 }

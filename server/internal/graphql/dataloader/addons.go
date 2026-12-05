@@ -56,7 +56,9 @@ func (l *AddonBatchLoader) Load(clusterID string, selectors []model.MeshType) ([
 }
 
 // LoadMany loads addons for multiple cluster IDs, leveraging batching, in-memory cache,
-// and atomic enqueueing under a single lock.
+// and atomic enqueueing under a single lock. Like Load, it ignores selectors and returns all mesh
+// types for each cluster (leaving selector filtering to the resolver), unlike DataPlaneBatchLoader.LoadMany
+// which filters internally.
 func (l *AddonBatchLoader) LoadMany(clusterIDs []string, selectors []model.MeshType) (map[string][]*model.AddonList, error) {
 	if len(clusterIDs) == 0 {
 		return make(map[string][]*model.AddonList), nil

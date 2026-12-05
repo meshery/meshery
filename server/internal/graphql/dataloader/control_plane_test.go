@@ -299,3 +299,54 @@ func TestBatchGetControlPlaneState_MissingSpecSkippedSafely(t *testing.T) {
 	require.Len(t, resultMap["cluster-cp-nil"], 1)
 	assert.Empty(t, resultMap["cluster-cp-nil"][0].Members)
 }
+
+func TestControlPlaneDataLoader_ClusterScopedDecodeError(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+
+	// Seed cluster-bad with a corrupt PodSpec JSON and cluster-good with a healthy Istio pod.
+	require.NoError(t, dbHandler.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "pod-cp-bad",
+		ClusterID: "cluster-cp-bad",
+		Kind:      "Pod",
+	}).Error)
+	require.NoError(t, dbHandler.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:        "pod-cp-bad",
+		ClusterID: "cluster-cp-bad",
+		Name:      "istiod-bad",
+		Namespace: "istio-system",
+		UID:       "uid-pod-cp-bad",
+	}).Error)
+	require.NoError(t, dbHandler.Create(&meshsyncmodel.KubernetesResourceSpec{
+		ID:        "pod-cp-bad",
+		Attribute: `{"containers":"invalid"}`,
+	}).Error)
+
+	seedPod(t, dbHandler, "pod-cp-good", "cluster-cp-good", "istiod-good", "istio-system", "docker.io/istio/pilot:1.20.0")
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	middleware := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return prov
+	})
+	var loader *dataloader.Loaders
+	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	// A batch containing both cluster-cp-bad and cluster-cp-good fails LoadMany for the caller requesting both,
+	// while caching cluster-cp-good's healthy result so a cluster-cp-good-only caller succeeds without failing.
+	_, err := loader.ControlPlaneLoader.LoadMany([]string{"cluster-cp-bad", "cluster-cp-good"}, []model.MeshType{model.MeshTypeIstio})
+	require.Error(t, err)
+
+	goodRes, err := loader.ControlPlaneLoader.Load("cluster-cp-good", []model.MeshType{model.MeshTypeIstio})
+	require.NoError(t, err)
+	var istioCp *model.ControlPlane
+	for _, cp := range goodRes {
+		if cp.Name == "istio" {
+			istioCp = cp
+			break
+		}
+	}
+	require.NotNil(t, istioCp)
+	require.Len(t, istioCp.Members, 1)
+	assert.Equal(t, "istiod-good", istioCp.Members[0].Name)
+}
