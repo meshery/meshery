@@ -3,9 +3,13 @@ package resolver
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 )
 
 func getAdapterInformationByName(adapterName string) *models.Adapter {
@@ -22,7 +26,7 @@ func getAdapterInformationByName(adapterName string) *models.Adapter {
 
 // changeAdapterStatus deploys or undeploys an adapter given its name and port.
 // It verifies adapter parameters, tracker availability, and guards logger invocations.
-func (r *Resolver) changeAdapterStatus(ctx context.Context, _ models.Provider, targetStatus model.Status, adapterName, targetPort string) (model.Status, error) {
+func (r *Resolver) changeAdapterStatus(ctx context.Context, provider models.Provider, targetStatus model.Status, adapterName, targetPort string) (model.Status, error) {
 	// not able to perform any operation when the name is not there
 	if adapterName == "" && targetPort == "" {
 		return model.StatusUnknown, ErrAdapterInsufficientInformation(fmt.Errorf("adapter name or targetport or both are missing"))
@@ -77,6 +81,7 @@ func (r *Resolver) changeAdapterStatus(ctx context.Context, _ models.Provider, t
 			r.Log.Info("Failed to " + operation + " adapter")
 			r.Log.Error(err)
 		}
+		r.publishAdapterFailure(ctx, provider, operation, adapter.Location, err)
 		return model.StatusUnknown, err
 	}
 
@@ -85,4 +90,39 @@ func (r *Resolver) changeAdapterStatus(ctx context.Context, _ models.Provider, t
 	}
 
 	return model.StatusProcessing, nil
+}
+
+// publishAdapterFailure records a failed deploy or undeploy as an error event,
+// so it reaches the user's notification center instead of only the GraphQL
+// response. It needs the user and token that SessionInjectorMiddleware puts in
+// the request context, and records nothing without them.
+func (r *Resolver) publishAdapterFailure(ctx context.Context, provider models.Provider, operation, location string, err error) {
+	if provider == nil {
+		return
+	}
+	user, ok := ctx.Value(models.UserCtxKey).(*models.User)
+	if !ok || user == nil {
+		return
+	}
+	token, ok := ctx.Value(models.TokenCtxKey).(string)
+	if !ok {
+		return
+	}
+	systemID := uuid.Nil
+	if sysID, ok := ctx.Value(models.SystemIDKey).(*core.Uuid); ok && sysID != nil {
+		systemID = *sysID
+	}
+	event := models.AttachEventError(events.NewEvent().
+		ActedUpon(user.ID).
+		FromOwner(user.ID).
+		FromSystem(systemID).
+		WithCategory("adapter").
+		WithAction(strings.ToLower(operation)).
+		WithSeverity(events.Error).
+		WithDescription(fmt.Sprintf("Unable to %s the adapter at %s", strings.ToLower(operation), location)), err, r.Log).Build()
+	var broadcaster *models.Broadcast
+	if r.Config != nil {
+		broadcaster = r.Config.EventBroadcaster
+	}
+	models.PersistAndPublishEvent(r.Log, provider, token, broadcaster, user.ID, event)
 }

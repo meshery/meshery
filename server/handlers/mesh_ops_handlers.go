@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/gob"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/spf13/viper"
 )
 
@@ -130,13 +132,18 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		}
 		meshAdapters, err = h.addAdapter(req.Context(), meshAdapters, prefObj, meshLocationURL, provider)
 		if err != nil {
-			h.log.Error(ErrRetrieveData(err))
-			writeMeshkitError(w, ErrRetrieveData(err), http.StatusInternalServerError)
+			// The event gets the same MeshKit error as the response: a raw gRPC
+			// status error serializes to an empty object and loses the reason.
+			retrieveErr := ErrRetrieveData(err)
+			h.publishAdapterFailure(req, provider, user, "connect", fmt.Sprintf("Unable to connect the adapter at %s", meshLocationURL), retrieveErr)
+			h.log.Error(retrieveErr)
+			writeMeshkitError(w, retrieveErr, http.StatusInternalServerError)
 			return // error is handled appropriately in the relevant method
 		}
 	case http.MethodDelete:
 		meshAdapters, err = h.deleteAdapter(meshAdapters, w, req)
 		if err != nil {
+			h.publishAdapterFailure(req, provider, user, "disconnect", fmt.Sprintf("Unable to disconnect the adapter at %s", req.URL.Query().Get("adapter")), err)
 			return // error is handled appropriately in the relevant method
 		}
 	default:
@@ -149,8 +156,16 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 	prefObj.MeshAdapters = meshAdapters
 	err = provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil {
-		h.log.Error(ErrRecordPreferences(err))
-		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
+		recordErr := ErrRecordPreferences(err)
+		// The adapter was already added to or removed from the tracker, but the
+		// request still fails, so it is recorded like any other failed action.
+		if req.Method == http.MethodPost {
+			h.publishAdapterFailure(req, provider, user, "connect", fmt.Sprintf("Unable to save the adapter at %s", req.FormValue("meshLocationURL")), recordErr)
+		} else {
+			h.publishAdapterFailure(req, provider, user, "disconnect", fmt.Sprintf("Unable to save the removal of the adapter at %s", req.URL.Query().Get("adapter")), recordErr)
+		}
+		h.log.Error(recordErr)
+		writeMeshkitError(w, recordErr, http.StatusInternalServerError)
 		return
 	}
 
@@ -165,6 +180,32 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		}
 		return
 	}
+}
+
+// publishAdapterFailure records a failed adapter action as an error event, so it
+// reaches the user's notification center instead of only the HTTP response.
+func (h *Handler) publishAdapterFailure(req *http.Request, provider models.Provider, user *models.User, action, description string, err error) {
+	if provider == nil || user == nil {
+		return
+	}
+	token, tokenErr := provider.GetProviderToken(req)
+	if tokenErr != nil {
+		h.log.Debugf("not recording adapter %s failure: %v", action, tokenErr)
+		return
+	}
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	event := models.AttachEventError(events.NewEvent().
+		ActedUpon(user.ID).
+		FromOwner(user.ID).
+		FromSystem(systemID).
+		WithCategory("adapter").
+		WithAction(action).
+		WithSeverity(events.Error).
+		WithDescription(description), err, h.log).Build()
+	h.persistAndPublish(provider, token, user.ID, event)
 }
 
 func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter, _ *models.Preference, meshLocationURL string, _ models.Provider) ([]*models.Adapter, error) {
