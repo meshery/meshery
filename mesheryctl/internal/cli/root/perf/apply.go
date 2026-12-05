@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -262,6 +263,16 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		if err != nil {
 			return err
 		}
+		// A content type set by flag must be a valid media type, so it is
+		// rejected here rather than sent as given. A saved profile's value is
+		// left as the server stored it.
+		if contentType != "" {
+			// ParseMediaType accepts a bare token such as "application", so the
+			// type/subtype slash is required separately.
+			if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || !strings.Contains(mediaType, "/") {
+				return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --content-type %q: a media type needs a type and a subtype, such as application/json", contentType))
+			}
+		}
 
 		// Validate SMP configuration file early if provided
 		if filePath != "" {
@@ -451,7 +462,12 @@ func flagValuesToJSON(flag, separator string, flagValues []string) (string, erro
 			return "", utils.ErrFlagsInvalid(fmt.Errorf("duplicate value for --%s: %q", flag, name))
 		}
 		seen[key] = struct{}{}
-		encoded[name] = strings.TrimSpace(value)
+
+		value = strings.TrimSpace(value)
+		if err := validateFlagValue(flag, name, value); err != nil {
+			return "", err
+		}
+		encoded[name] = value
 	}
 
 	data, err := json.Marshal(encoded)
@@ -460,6 +476,50 @@ func flagValuesToJSON(flag, separator string, flagValues []string) (string, erro
 	}
 
 	return string(data), nil
+}
+
+// validateFlagValue rejects a header or cookie value the server could not send as
+// given. A header value may not contain control characters such as CR or LF, and
+// a cookie value may not contain a space, comma, semicolon, backslash, double
+// quote or control character. An embedded separator, such as the ":" in
+// "Bearer a:b" or the "=" in "abc=def", is part of the value and kept.
+func validateFlagValue(flag, name, value string) error {
+	switch flag {
+	case "header":
+		if !httpguts.ValidHeaderFieldValue(value) {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --header %q: a header value may not contain control characters such as CR or LF", name))
+		}
+	case "cookie":
+		if !isValidCookieValue(value) {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --cookie %q: a cookie value may not contain spaces, commas, semicolons, backslashes, double quotes or control characters", name))
+		}
+	}
+	return nil
+}
+
+// isValidCookieValue reports whether v is a valid RFC 6265 cookie value: a run of
+// cookie-octets, optionally wrapped in a single pair of double quotes. "abc=def"
+// is valid; a value with a space, comma, semicolon, backslash or control
+// character is not.
+func isValidCookieValue(v string) bool {
+	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+		v = v[1 : len(v)-1]
+	}
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		// cookie-octet = %x21 / %x23-2B / %x2D-3A / %x3C-5B / %x5D-7E
+		switch {
+		case b == 0x21,
+			b >= 0x23 && b <= 0x2B,
+			b >= 0x2D && b <= 0x3A,
+			b >= 0x3C && b <= 0x5B,
+			b >= 0x5D && b <= 0x7E:
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // createPerformanceProfile creates a new performance profile on the Meshery server
