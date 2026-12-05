@@ -357,10 +357,12 @@ export function createPatternsActions(deps) {
           getPatterns();
           resetSelectedRowData()();
         }, 1200);
+        return true;
       })
       .catch((error) => {
         updateProgress({ showProgress: false });
         handleError(ACTION_TYPES.DELETE_PATTERN)(error);
+        return false;
       });
   }
 

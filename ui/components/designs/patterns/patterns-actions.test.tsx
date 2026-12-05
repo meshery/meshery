@@ -354,7 +354,7 @@ describe('createPatternsActions', () => {
     });
   });
 
-  it('deletePatterns returns a thenable promise from the delete mutation', async () => {
+  it('deletePatterns returns a thenable promise that resolves true on success', async () => {
     const deps = baseDeps();
     deps.deletePattern.mockReturnValue({ unwrap: () => Promise.resolve({}) });
     const actions = createPatternsActions(deps);
@@ -363,9 +363,26 @@ describe('createPatternsActions', () => {
 
     expect(result).toBeDefined();
     expect(typeof result?.then).toBe('function');
-    await result;
+    await expect(result).resolves.toBe(true);
     expect(deps.deletePattern).toHaveBeenCalledWith({
       deleteBody: JSON.stringify({ patterns: [{ id: 'p1', name: 'Design 1' }] }),
     });
+  });
+
+  it('deletePatterns reports the error and resolves false when deletePattern rejects', async () => {
+    const deps = baseDeps();
+    deps.deletePattern.mockReturnValue({ unwrap: () => Promise.reject('delete failed') });
+    const actions = createPatternsActions(deps);
+
+    const result = actions.deletePatterns({ patterns: [{ id: 'p1', name: 'Design 1' }] });
+
+    await expect(result).resolves.toBe(false);
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to delete design file: delete failed',
+      event_type: 'error',
+    });
+    expect(deps.getPatterns).not.toHaveBeenCalled();
+    expect(deps.setSelectedRowData).not.toHaveBeenCalled();
   });
 });

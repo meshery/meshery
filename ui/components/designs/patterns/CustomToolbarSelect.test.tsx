@@ -95,10 +95,10 @@ describe('CustomToolbarSelect', () => {
     expect(setSelectedRows).not.toHaveBeenCalled();
   });
 
-  it('forwards delete on "DELETE" and clears selection after the returned promise resolves', async () => {
+  it('forwards delete on "DELETE" and clears selection after the returned promise resolves with true', async () => {
     const showModal = vi.fn().mockResolvedValue('DELETE');
-    let resolveDelete!: () => void;
-    const deletePromise = new Promise<void>((resolve) => {
+    let resolveDelete!: (ok: boolean) => void;
+    const deletePromise = new Promise<boolean>((resolve) => {
       resolveDelete = resolve;
     });
     const deletePatterns = vi.fn().mockReturnValue(deletePromise);
@@ -128,7 +128,35 @@ describe('CustomToolbarSelect', () => {
     });
     expect(setSelectedRows).not.toHaveBeenCalled();
 
-    resolveDelete();
+    resolveDelete(true);
     await waitFor(() => expect(setSelectedRows).toHaveBeenCalledWith([]));
+  });
+
+  it('preserves selection when deletePatterns resolves with false after a failed delete', async () => {
+    const showModal = vi.fn().mockResolvedValue('DELETE');
+    let resolveDelete!: (ok: boolean) => void;
+    const deletePromise = new Promise<boolean>((resolve) => {
+      resolveDelete = resolve;
+    });
+    const deletePatterns = vi.fn().mockReturnValue(deletePromise);
+    const setSelectedRows = vi.fn();
+
+    render(
+      <CustomToolbarSelect
+        selectedRows={{ data: [{ index: 0 }] }}
+        patterns={[{ id: 'a', name: 'Design A' }]}
+        showModal={showModal}
+        deletePatterns={deletePatterns}
+        setSelectedRows={setSelectedRows}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => expect(deletePatterns).toHaveBeenCalled());
+
+    resolveDelete(false);
+    await deletePromise;
+    await Promise.resolve();
+    expect(setSelectedRows).not.toHaveBeenCalled();
   });
 });
