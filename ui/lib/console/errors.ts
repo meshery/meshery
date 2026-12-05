@@ -44,7 +44,7 @@ export const describeConsoleError = (
   const queryError = (error ?? {}) as QueryErrorLike;
   const meshkit = queryError.meshkit;
 
-  if (queryError.status === 404) {
+  if (queryError.status === 404 && meshkit?.code === 'meshery-server-1509') {
     const subject = targetName ? `"${targetName}"` : 'This resource';
     return {
       message: `${subject} no longer exists in the cluster.`,
