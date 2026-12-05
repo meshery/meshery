@@ -7,7 +7,13 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { ResizableCell } from '../../../../utils/utils';
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
+import { getPodRestarts } from './pod-restarts';
 import { FormatId } from '@/components/data-formatter';
+
+const toPodTableRow = (row) => ({
+  ...row,
+  podRestarts: getPodRestarts(row.status?.attribute, row.spec?.attribute),
+});
 
 export const buildPodColumns = ({
   switchView,
@@ -18,13 +24,14 @@ export const buildPodColumns = ({
   ping,
 }) => ({
   name: 'Pod',
+  toTableRow: toPodTableRow,
   colViews: [
     ['id', 'na'],
     ['metadata.name', 'xs'],
     ['apiVersion', 'na'],
     ['status.attribute', 's'],
     ['status.attribute', 's'],
-    ['status.attribute', 'm'],
+    ['podRestarts', 'm'],
     ['metadata.namespace', 'm'],
     ['spec.attribute', 'm'],
     ['cluster_id', 'xs'],
@@ -117,20 +124,12 @@ export const buildPodColumns = ({
       },
     },
     {
-      name: 'status.attribute',
+      name: 'podRestarts',
       label: 'Restarts',
       options: {
         sort: false,
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
-        },
-        customBodyRender: function CustomBody(value) {
-          const parsedStatus = JSON.parse(value);
-          const totalRestarts = parsedStatus?.containerStatuses?.reduce(
-            (sum, container) => sum + (container.restartCount || 0),
-            0,
-          );
-          return <>{totalRestarts || 0}</>;
         },
       },
     },
