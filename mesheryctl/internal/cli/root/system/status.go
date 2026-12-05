@@ -80,7 +80,7 @@ mesheryctl system status --verbose
 			return ErrHealthCheckFailed(err)
 		}
 		// execute healthchecks
-		err = hc.RunPreflightHealthChecks()
+		err = hc.RunPreflightHealthChecks(cmd.Context())
 		if err != nil {
 			cmd.SilenceUsage = true
 		}
@@ -150,7 +150,7 @@ mesheryctl system status --verbose
 			if err != nil {
 				return ErrHealthCheckFailed(err)
 			}
-			if err = hc.Run(); err != nil && systemStatusFlags.Verbose {
+			if err = hc.Run(cmd.Context()); err != nil && systemStatusFlags.Verbose {
 				utils.Log.Warnf("Health check reported an issue: %v", err)
 			}
 

@@ -82,7 +82,7 @@ mesheryctl system stop --force
 		if err != nil {
 			return ErrHealthCheckFailed(err)
 		}
-		return hc.RunPreflightHealthChecks()
+		return hc.RunPreflightHealthChecks(cmd.Context())
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := stopContext(cmd.Context()); err != nil {
