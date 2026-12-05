@@ -231,10 +231,7 @@ func setupLogger() {
 	}
 
 	utils.Log = mesheryctllogger.GetMeshkitLogger(logLevel)
-	utils.Log.SetLevel(logLevel)
-	output := os.Stdout
 	if connections.DiagnosticsRequested() {
-		output = os.Stderr
+		utils.Log.UpdateLogOutput(os.Stderr)
 	}
-	utils.Log.UpdateLogOutput(output)
 }

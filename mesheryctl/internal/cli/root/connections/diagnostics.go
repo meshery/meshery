@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
@@ -141,14 +142,17 @@ func resolveDiagnosticConnection(target string) (uuid.UUID, error) {
 	}
 
 	const pageSize = 100
-	query := url.Values{"kind": {"kubernetes"}, "search": {target}, "page": {"0"}, "pageSize": {strconv.Itoa(pageSize)}}
+	query := url.Values{"kind": {"kubernetes"}, "page": {"0"}, "pageSize": {strconv.Itoa(pageSize)}}
+	if strings.IndexFunc(target, func(r rune) bool { return r > unicode.MaxASCII }) == -1 {
+		query.Set("search", target)
+	}
 	result, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?" + query.Encode())
 	if err != nil {
 		return uuid.Nil, lookupFailed
 	}
 	// Offset pages are not a consistent snapshot. Use a UUID if a single
 	// response cannot establish that the exact name is unique.
-	if result.TotalCount > pageSize || result.TotalCount != len(result.Connections) {
+	if result.TotalCount >= pageSize || result.TotalCount != len(result.Connections) {
 		return uuid.Nil, utils.ErrInvalidArgument(errors.New("could not verify the connection name in one page; use the connection UUID"))
 	}
 	var id uuid.UUID
@@ -194,9 +198,7 @@ func runConnectionDiagnostics(cmd *cobra.Command, target string, save bool) erro
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Diagnostics saved to", path); err != nil {
-			return err
-		}
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Diagnostics saved to", path)
 	}
 	_, err = cmd.OutOrStdout().Write(data)
 	return err

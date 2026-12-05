@@ -53,6 +53,7 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 		save, healthy                               bool
 		pages                                       []string
 		wantError, target                           string
+		unfiltered                                  bool
 		idStatus, lastPageCount                     int
 		operatorStatus, idBody                      string
 	}{
@@ -93,12 +94,26 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			pages: []string{strings.Join(partials, ","), exact},
 		},
 		{
+			name: "full page with matching count requires UUID", wantError: "use the connection UUID",
+			pages: []string{strings.Join(partials[:99], ",") + "," + exact},
+		},
+		{
 			name: "inconsistent count requires UUID", wantError: "use the connection UUID", lastPageCount: 2,
 			pages: []string{exact},
 		},
 		{
 			name: "trailing space is part of the exact name", target: "private-connection ",
 			pages:    []string{duplicate + "," + strings.Replace(exact, "private-connection", "private-connection ", 1)},
+			findings: "[]", wantDiagnostics: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
+		},
+		{
+			name: "whitespace-only exact name", target: " ",
+			pages:    []string{strings.Replace(exact, "private-connection", " ", 1)},
+			findings: "[]", wantDiagnostics: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
+		},
+		{
+			name: "SQLite Unicode exact name", target: "Ålesund", unfiltered: true,
+			pages:    []string{strings.Replace(exact, "private-connection", "Ålesund", 1)},
 			findings: "[]", wantDiagnostics: "[]", brokerStatus: "Running", wantBroker: `{"status":"RUNNING"}`,
 		},
 		{
@@ -147,7 +162,10 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 				}
 				total := (len(tt.pages)-1)*100 + strings.Count(tt.pages[len(tt.pages)-1], `"id":`)
 				for page, records := range tt.pages {
-					listPath := fmt.Sprintf("%s?kind=kubernetes&page=%d&pageSize=100&search=%s", connectionApiPath, page, url.QueryEscape(target))
+					listPath := fmt.Sprintf("%s?kind=kubernetes&page=%d&pageSize=100", connectionApiPath, page)
+					if !tt.unfiltered {
+						listPath += "&search=" + url.QueryEscape(target)
+					}
 					if page == len(tt.pages)-1 && tt.lastPageCount != 0 {
 						total = tt.lastPageCount
 					}
@@ -205,11 +223,18 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			}
 			want := fmt.Sprintf(`{"components":{"broker":%s,"meshSync":%s,"operator":%s},"diagnostics":%s}`, tt.wantBroker, wantMeshSync, wantOperator, tt.wantDiagnostics)
 			assertDiagnosticJSON(t, stdout.Bytes(), want)
+			files, err := filepath.Glob(filepath.Join(mesheryDir, "connection-diagnostics-*.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantFiles := 0
 			if tt.save {
-				files, err := filepath.Glob(filepath.Join(mesheryDir, "connection-diagnostics-*.json"))
-				if err != nil || len(files) != 1 {
-					t.Fatalf("expected one diagnostics file, got %v (%v)", files, err)
-				}
+				wantFiles = 1
+			}
+			if len(files) != wantFiles {
+				t.Fatalf("expected %d diagnostics files, got %v", wantFiles, files)
+			}
+			if tt.save {
 				saved, err := os.ReadFile(files[0])
 				if err != nil {
 					t.Fatal(err)
