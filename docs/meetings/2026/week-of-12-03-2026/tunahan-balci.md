@@ -1,7 +1,7 @@
 Hello, I'm Tunahan Balcı.
 
-I'm a Senior Year Software Engineering Student at TED University, Türkiye. 
-Also, I'm currently working as a Long Term DevOps Engineer Intern at TURKSAT, Türkiye's leading satellite communications & software company. 
+I'm a Senior Year Software Engineering Student at TED University, Türkiye.
+Also, I'm currently working as a Long Term DevOps Engineer Intern at TURKSAT, Türkiye's leading satellite communications & software company.
 My areas of interest are in DevOps, Cloud Native infrastructure and backend development fields.
 
 I have experience with the following technologies:
