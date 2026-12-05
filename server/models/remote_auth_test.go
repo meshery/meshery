@@ -857,3 +857,63 @@ func TestRemoteProviderRefreshTokenOwnerCancellationPropagatesToWaiter(t *testin
 		t.Error("in-flight refresh entry was not cleaned up after cancellation")
 	}
 }
+
+func TestRemoteProviderGetJWKConcurrentAccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/keys" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"keys":[{"kid":"kid-1","n":"abc","e":"AQAB"}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	const workers = 16
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*2)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			jwk, err := provider.GetJWK("kid-1")
+			if err != nil {
+				errs <- err
+				return
+			}
+			// Mutating the returned map must not affect provider state or race.
+			jwk["n"] = "mutated"
+		}()
+	}
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := provider.UpdateJWKs(); err != nil {
+				errs <- err
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("unexpected error during concurrent GetJWK/UpdateJWKs: %v", err)
+	}
+
+	jwk, err := provider.GetJWK("kid-1")
+	if err != nil {
+		t.Fatalf("GetJWK after concurrent updates failed: %v", err)
+	}
+	if jwk["n"] != "abc" {
+		t.Fatalf("returned JWK was mutated through caller copy: n=%q, want %q", jwk["n"], "abc")
+	}
+}
