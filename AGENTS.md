@@ -8,7 +8,7 @@ no-mistakes axi run --intent "<goal>"
 git push no-mistakes <branch>
 ```
 
-A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). At most three pipeline runs per pull request; if the change is not green after three, stop and ask a maintainer. Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
+A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
 
 # Project Overview
 
@@ -505,7 +505,7 @@ touching any of them.
   another branch), work there, and release it with `treehouse return <path>` once the change
   has merged. `treehouse status` lists the pool. Never make one with `git worktree add` or a
   second clone.
-- **Land every change through no-mistakes, at most three runs per pull request.** Commit in
+- **Land every change through no-mistakes.** Commit in
   the worktree, then run `no-mistakes axi run --intent "<goal>"` (a clone without a
   `no-mistakes` remote needs `no-mistakes init` once). `no-mistakes axi status` shows the step
   and its findings, and `no-mistakes axi respond` answers a review gate. The pipeline reviews,
