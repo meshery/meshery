@@ -191,10 +191,23 @@ func TestStreamPodLogsCancelPropagates(t *testing.T) {
 		streamErr <- printLogStream(&notifyingReader{r: logs, onData: func() { close(firstLine) }}, "meshery-abc")
 	}()
 
-	<-firstLine
+	select {
+	case <-firstLine:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the first log line")
+	}
 	cancel()
-	<-serverSawCancel
-	if err := <-streamErr; !errors.Is(err, context.Canceled) {
+	select {
+	case <-serverSawCancel:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the server to see the cancellation")
+	}
+	select {
+	case err = <-streamErr:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for printLogStream to return")
+	}
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("printLogStream() error = %v, want context.Canceled", err)
 	}
 	if got := buf.String(); !strings.Contains(got, "meshery-abc\t|\tfirst line") {
