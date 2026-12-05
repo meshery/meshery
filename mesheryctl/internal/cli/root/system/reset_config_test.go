@@ -304,7 +304,7 @@ tokens:
 	utils.SilentFlag = true
 	utils.PlatformFlag = ""
 	tempContext = ""
-	providerFlag = ""
+	providerFlag = "Meshery"
 
 	fetchManifestsFunc = func(cfg *config.MesheryCtlConfig) error {
 		return nil
@@ -327,6 +327,9 @@ tokens:
 	if gotCtx.GetPlatform() != "docker" {
 		t.Errorf("expected platform docker, got %q", gotCtx.GetPlatform())
 	}
+	if gotCtx.GetProvider() != "Meshery" {
+		t.Errorf("expected provider %q, got %q", "Meshery", gotCtx.GetProvider())
+	}
 	if imageVersion != utils.TemplateContext.Version {
 		t.Errorf("expected image version %q, got %q", utils.TemplateContext.Version, imageVersion)
 	}
@@ -337,5 +340,8 @@ tokens:
 	}
 	if cfgCtx.GetVersion() != utils.TemplateContext.Version {
 		t.Errorf("expected returned config version %q, got %q", utils.TemplateContext.Version, cfgCtx.GetVersion())
+	}
+	if cfgCtx.GetProvider() != "Meshery" {
+		t.Errorf("expected returned config provider %q, got %q", "Meshery", cfgCtx.GetProvider())
 	}
 }

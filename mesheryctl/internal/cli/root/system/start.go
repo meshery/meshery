@@ -241,6 +241,9 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 		if err != nil {
 			return nil, nil, "", "", "", errors.Wrap(err, "failed to get current context after reset")
 		}
+		if providerFlag != "" {
+			currCtx.SetProvider(providerFlag)
+		}
 	}
 
 	callbackURL := viper.GetString(pkgconstants.CallbackURLENV)
