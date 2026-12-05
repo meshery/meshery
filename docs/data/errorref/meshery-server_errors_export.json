@@ -4444,6 +4444,15 @@
         "short_description": "Invalid environment",
         "probable_cause": "The environment object or payload is nil or invalid",
         "suggested_remediation": "Ensure a valid, non-nil environment or payload is provided"
+      },
+      "1506": {
+        "name": "ErrInvalidEnvironmentPurposeCode",
+        "code": "1506",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid environment purpose",
+        "probable_cause": "The environment payload specified a `purpose` value other than `user`, which clients are not permitted to set.",
+        "suggested_remediation": "Set `purpose` to `user` or omit the field from the request body, then retry."
       }
     }
   }

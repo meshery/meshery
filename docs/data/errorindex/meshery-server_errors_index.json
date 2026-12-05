@@ -7812,6 +7812,23 @@
       "suggestedRemediation": [
         "Ensure a valid, non-nil environment or payload is provided"
       ]
+    },
+    {
+      "code": "meshery-server-1506",
+      "moniker": "ErrInvalidEnvironmentPurposeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1506",
+      "severity": "alert",
+      "shortDescription": "Invalid environment purpose",
+      "probableCause": [
+        "The environment payload specified a `purpose` value other than `user`, which clients are not permitted to set."
+      ],
+      "suggestedRemediation": [
+        "Set `purpose` to `user` or omit the field from the request body, then retry."
+      ]
     }
   ],
   "schemaVersion": 2
