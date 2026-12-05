@@ -16,6 +16,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -36,13 +37,13 @@ mesheryctl model delete [model-id]
 mesheryctl model delete [model-name]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) != 1 {
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 			return utils.ErrInvalidArgument(errors.New(errDeleteInvalidArg))
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		modelArg := args[0]
+		modelArg := strings.TrimSpace(args[0])
 
 		// Delete model by ID
 		if utils.IsUUID(modelArg) {
