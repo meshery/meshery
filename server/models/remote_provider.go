@@ -99,8 +99,8 @@ type RemoteProvider struct {
 	// deregistration call (DeleteMesheryConnection) and the subsequent token
 	// revocation. The anonymous global token is rejected by the remote
 	// provider for these privileged operations.
-	mostRecentToken    string
-	mostRecentTokenMut sync.RWMutex
+	mostRecentToken       string
+	mostRecentTokenMut    sync.RWMutex
 	saveConnectionTimeout time.Duration
 
 	// keysMu guards Keys.
