@@ -336,7 +336,7 @@ func TestUninstallNamespace(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
 
 	// stubNamespaceWait replaces the real 300s wait and restores it afterwards.
-	stubNamespaceWait := func(t *testing.T, fn func() (bool, error)) {
+	stubNamespaceWait := func(t *testing.T, fn func(kubernetes.Interface, string) (bool, error)) {
 		t.Helper()
 		previous := waitForMesheryNamespaceDeletion
 		waitForMesheryNamespaceDeletion = fn
@@ -354,7 +354,7 @@ func TestUninstallNamespace(t *testing.T) {
 	t.Run("keeps the namespace when requested", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.MesheryNamespace}})
 		waited := false
-		stubNamespaceWait(t, func() (bool, error) {
+		stubNamespaceWait(t, func(kubernetes.Interface, string) (bool, error) {
 			waited = true
 			return true, nil
 		})
@@ -374,7 +374,7 @@ func TestUninstallNamespace(t *testing.T) {
 				action.(k8stesting.DeleteAction).GetName(), errors.New("namespace deletion is forbidden"))
 		})
 		waited := false
-		stubNamespaceWait(t, func() (bool, error) {
+		stubNamespaceWait(t, func(kubernetes.Interface, string) (bool, error) {
 			waited = true
 			return true, nil
 		})
@@ -385,7 +385,7 @@ func TestUninstallNamespace(t *testing.T) {
 
 	t.Run("fails when the namespace does not disappear within the timeout", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.MesheryNamespace}})
-		stubNamespaceWait(t, func() (bool, error) {
+		stubNamespaceWait(t, func(kubernetes.Interface, string) (bool, error) {
 			return false, errors.New("timed out waiting for the condition")
 		})
 
@@ -394,16 +394,33 @@ func TestUninstallNamespace(t *testing.T) {
 
 	t.Run("fails when the namespace is reported still present", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.MesheryNamespace}})
-		stubNamespaceWait(t, func() (bool, error) {
+		stubNamespaceWait(t, func(kubernetes.Interface, string) (bool, error) {
 			return false, nil
 		})
 
 		assertUninstallError(t, uninstallNamespace(false, utils.MesheryNamespace, client))
 	})
 
+	// The wait must go through the client the namespace was deleted with. A
+	// freshly loaded kubeconfig could name another cluster after a context
+	// switch during the uninstall.
+	t.Run("waits through the client that deleted the namespace", func(t *testing.T) {
+		client := k8sfake.NewSimpleClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.MesheryNamespace}})
+		var gotClient kubernetes.Interface
+		var gotNamespace string
+		stubNamespaceWait(t, func(kube kubernetes.Interface, ns string) (bool, error) {
+			gotClient, gotNamespace = kube, ns
+			return true, nil
+		})
+
+		require.NoError(t, uninstallNamespace(false, utils.MesheryNamespace, client))
+		assert.Same(t, client, gotClient, "the namespace wait must use the resolved client")
+		assert.Equal(t, utils.MesheryNamespace, gotNamespace)
+	})
+
 	t.Run("succeeds when the namespace disappears", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.MesheryNamespace}})
-		stubNamespaceWait(t, func() (bool, error) {
+		stubNamespaceWait(t, func(kubernetes.Interface, string) (bool, error) {
 			return true, nil
 		})
 
