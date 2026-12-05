@@ -3,6 +3,11 @@ export function getPodRestarts(
   specAttribute?: string | null,
 ): number {
   const status = JSON.parse(statusAttribute ?? 'null');
+  const apps: { restartCount: number }[] = status?.containerStatuses ?? [];
+  const appRestarts = apps.reduce((sum, container) => sum + container.restartCount, 0);
+  const initStatuses = status?.initContainerStatuses ?? [];
+  if (initStatuses.length === 0) return appRestarts;
+
   const initContainers: { name: string; restartPolicy?: string }[] =
     JSON.parse(specAttribute ?? 'null')?.initContainers ?? [];
   const sidecars = new Set(
@@ -16,7 +21,7 @@ export function getPodRestarts(
   );
   let initRestarts = 0;
   let sidecarRestarts = 0;
-  for (const container of status?.initContainerStatuses ?? []) {
+  for (const container of initStatuses) {
     initRestarts += container.restartCount;
     const sidecar = sidecars.has(container.name);
     if (sidecar) sidecarRestarts += container.restartCount;
@@ -26,6 +31,5 @@ export function getPodRestarts(
     if (!initialized) return initRestarts;
     break;
   }
-  const apps: { restartCount: number }[] = status?.containerStatuses ?? [];
-  return apps.reduce((sum, container) => sum + container.restartCount, sidecarRestarts);
+  return appRestarts + sidecarRestarts;
 }
