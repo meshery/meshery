@@ -672,3 +672,42 @@ func TestParseDryRunFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestPatternFileHandler_RejectsInvalidBoolQueryParams verifies that a present
+// but non-boolean flag value makes /api/pattern/deploy answer 400 before the
+// handler does any design processing. Without this, a malformed dryRun was read
+// as false and the request ran the provisioning pipeline instead of a dry run.
+func TestPatternFileHandler_RejectsInvalidBoolQueryParams(t *testing.T) {
+	log, err := logger.New("design-engine-flags-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	// SystemID is deliberately left nil. PatternFileHandler dereferences it as
+	// soon as it starts processing the design, so if the flag validation did not
+	// stop the request first, this test would panic instead of passing.
+	h := &Handler{log: log}
+
+	for _, flag := range []string{"dryRun", "skipCRD", "verify", "upgrade"} {
+		t.Run(flag, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy?"+flag+"=yes", bytes.NewReader([]byte(`{}`)))
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rw := httptest.NewRecorder()
+
+			h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+			if rw.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+			}
+			var resp struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rw.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v; body: %s", err, rw.Body.String())
+			}
+			if resp.Code != ErrInvalidBoolQueryParamCode {
+				t.Errorf("error code = %q, want %q", resp.Code, ErrInvalidBoolQueryParamCode)
+			}
+		})
+	}
+}
