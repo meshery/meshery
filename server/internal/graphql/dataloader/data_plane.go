@@ -106,9 +106,14 @@ func filterDataPlanesBySelectors(all []*model.DataPlane, selectors []model.MeshT
 }
 
 // LoadMany loads data planes for multiple cluster IDs, leveraging batching and in-memory cache.
+// All uncached cluster IDs are enqueued atomically under a single lock before the batch timer fires,
+// guaranteeing they are dispatched in one SQL batch without goroutine scheduling races.
 func (l *DataPlaneBatchLoader) LoadMany(clusterIDs []string, selectors []model.MeshType) (map[string][]*model.DataPlane, error) {
 	if len(clusterIDs) == 0 {
 		return make(map[string][]*model.DataPlane), nil
+	}
+	if err := l.ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	seen := make(map[string]struct{}, len(clusterIDs))
@@ -126,33 +131,36 @@ func (l *DataPlaneBatchLoader) LoadMany(clusterIDs []string, selectors []model.M
 		return make(map[string][]*model.DataPlane), nil
 	}
 
-	type indexedResult struct {
-		cid  string
-		data []*model.DataPlane
-		err  error
-	}
-
-	resultsChan := make(chan indexedResult, len(uniq))
-	var wg sync.WaitGroup
-
-	for _, cid := range uniq {
-		wg.Add(1)
-		go func(id string) {
-			defer wg.Done()
-			dps, err := l.Load(id, selectors)
-			resultsChan <- indexedResult{cid: id, data: dps, err: err}
-		}(cid)
-	}
-
-	wg.Wait()
-	close(resultsChan)
-
 	resultMap := make(map[string][]*model.DataPlane, len(uniq))
-	for res := range resultsChan {
-		if res.err != nil {
-			return nil, res.err
+	pending := make(map[string]chan dataPlaneBatchResult)
+
+	l.mu.Lock()
+	for _, cid := range uniq {
+		if cached, ok := l.cache[cid]; ok {
+			resultMap[cid] = filterDataPlanesBySelectors(cached, selectors)
+			continue
 		}
-		resultMap[res.cid] = res.data
+		ch := make(chan dataPlaneBatchResult, 1)
+		l.queue[cid] = append(l.queue[cid], ch)
+		pending[cid] = ch
+	}
+	if len(pending) > 0 && l.timer == nil {
+		l.timer = time.AfterFunc(l.batchWait, func() {
+			l.dispatch()
+		})
+	}
+	l.mu.Unlock()
+
+	for cid, ch := range pending {
+		select {
+		case res := <-ch:
+			if res.err != nil {
+				return nil, res.err
+			}
+			resultMap[cid] = filterDataPlanesBySelectors(res.data, selectors)
+		case <-l.ctx.Done():
+			return nil, l.ctx.Err()
+		}
 	}
 
 	return resultMap, nil
