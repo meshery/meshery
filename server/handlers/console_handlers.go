@@ -96,7 +96,9 @@ func (h *Handler) LogConsoleHandler(w http.ResponseWriter, req *http.Request, _ 
 		if err != nil {
 			return err
 		}
-		defer stream.Close()
+		defer func() {
+			_ = stream.Close()
+		}()
 
 		// io.CopyBuffer, not io.Copy: the log stream implements WriteTo, which
 		// io.Copy would prefer, handing our writer whatever chunk size the
