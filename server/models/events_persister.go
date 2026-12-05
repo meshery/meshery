@@ -339,11 +339,11 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ob
 		if !SameConnectionTransition(&connection, observed) {
 			return nil
 		}
-		resolved, empty, err := resolveConnectionConditions(tx, event, resolutionObservedAt(event))
+		resolved, err := resolveConnectionConditions(tx, event, resolutionObservedAt(event))
 		if err != nil {
 			return err
 		}
-		if empty && completion != nil {
+		if len(resolved) == 0 && completion != nil {
 			completed := PrepareEventForPersistence(withServerSource(*completion), l.Log)
 			if err := tx.Create(&completed).Error; err != nil {
 				return err
@@ -360,7 +360,7 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ob
 	return stored, verified, nil
 }
 
-func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Time) ([]events.Event, bool, error) {
+func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Time) ([]events.Event, error) {
 	query := tx.Where(openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?",
 		*event.CorrelationKey, uuid.Nil)
 	if tx.Name() == "postgres" {
@@ -370,7 +370,7 @@ func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Ti
 	}
 	var open []events.Event
 	if err := query.Find(&open).Error; err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	var resolved []events.Event
 	now := time.Now().UTC()
@@ -381,11 +381,11 @@ func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Ti
 		var persisted PersistedEvent
 		updates := resolutionUpdates(&open[i], event, now)
 		if err := updateOpenEvent(tx, &open[i], updates, EventResolved, &persisted); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		resolved = append(resolved, *persisted.Event)
 	}
-	return resolved, len(open) == 0, nil
+	return resolved, nil
 }
 
 // IsKubernetesConnection also recognizes older rows that only have a persisted
@@ -476,7 +476,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 			name = connection.ID.String()
 		}
 		event.Description = fmt.Sprintf("Connection %s deleted.", name)
-		stored, _, err = resolveConnectionConditions(tx, event, time.Time{})
+		stored, err = resolveConnectionConditions(tx, event, time.Time{})
 		if err != nil {
 			return err
 		}

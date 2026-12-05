@@ -51,17 +51,20 @@ type names struct {
 	Kind string `json:"kind"`
 }
 
-func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context, config []byte, ctxID string, connectionID string, userID string, mesheryInstanceID core.Uuid, reg *registry.RegistryManager, ec *models.Broadcast, log logger.Handler, ctxName string) (err error) {
+func RegisterK8sMeshModelComponents(provider *models.Provider, workCtx context.Context, config []byte, ctxID string, connectionID string, userID string, mesheryInstanceID core.Uuid, reg *registry.RegistryManager, ec *models.Broadcast, log logger.Handler, ctxName string) (err error) {
 	connectionUUID := uuid.FromStringOrNil(connectionID)
 	userUUID := uuid.FromStringOrNil(userID)
 
-	man, err := GetK8sMeshModelComponents(config)
+	man, err := getK8sMeshModelComponents(workCtx, config)
+	if workCtx.Err() != nil {
+		return workCtx.Err()
+	}
 	genErr := err
 	eventMetadata := make(map[string]interface{}, 0)
 	// config belongs to a context Meshery already registered: uploads lost
 	// their exec and auth-provider contexts at discovery, and
 	// GetK8sMeshModelComponents above has already built a client from it.
-	ctx := models.K8sContextsFromKubeconfigWithOptions(*provider, userID, ec, config, &mesheryInstanceID, eventMetadata, log, models.KubeconfigDiscoveryOptions{Source: models.KubeconfigFromServer})
+	ctx := models.K8sContextsFromKubeconfigWithContext(workCtx, *provider, userID, ec, config, &mesheryInstanceID, eventMetadata, log, models.KubeconfigDiscoveryOptions{Source: models.KubeconfigFromServer})
 	if genErr != nil {
 		if len(man) == 0 {
 			return ErrCreatingKubernetesComponents(genErr, ctxID)
@@ -79,6 +82,9 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context
 	}
 	count := 0
 	for _, c := range man {
+		if workCtx.Err() != nil {
+			return workCtx.Err()
+		}
 		var isRegistranError bool
 		var isModelError bool
 		writeK8sMetadata(&c, reg)
@@ -163,7 +169,7 @@ type apiResult struct {
 // in the /openapi/v3 index. A group that cannot be fetched does not discard the
 // others: the documents that were fetched are returned together with an error
 // naming every group that failed.
-func mergeAllAPIResults(content []byte, cli *kubernetes.Client) ([]apiResult, error) {
+func mergeAllAPIResults(ctx context.Context, content []byte, cli *kubernetes.Client) ([]apiResult, error) {
 	var res OpenAPIV3Response
 	if err := json.Unmarshal(content, &res); err != nil {
 		return nil, fmt.Errorf("failed to decode Kubernetes OpenAPI v3 index: %w", err)
@@ -179,7 +185,10 @@ func mergeAllAPIResults(content []byte, cli *kubernetes.Client) ([]apiResult, er
 			apiPath = k
 		}
 		req := cli.KubeClient.RESTClient().Get().RequestURI(path.URL)
-		res := req.Do(context.Background())
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		res := req.Do(ctx)
 		content, err := res.Raw()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to fetch OpenAPI document for API group %s: %w", apiPath, err))
@@ -220,6 +229,13 @@ func extractCRDsFromManifests(contents []apiResult, arrAPIResources []string) ([
 // When only some API groups fail OpenAPI fetch or discovery, the components of the healthy groups
 // are returned together with the joined error; it fails with no components only when nothing is usable.
 func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefinition, error) {
+	return getK8sMeshModelComponents(context.Background(), kubeconfig)
+}
+
+func getK8sMeshModelComponents(ctx context.Context, kubeconfig []byte) ([]component.ComponentDefinition, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	cli, err := kubernetes.New(kubeconfig)
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
@@ -230,7 +246,7 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
 	var customResources = make(map[string]bool)
-	crdresult, err := cli.KubeClient.RESTClient().Get().RequestURI("/apis/apiextensions.k8s.io/v1/customresourcedefinitions").Do(context.Background()).Raw()
+	crdresult, err := cli.KubeClient.RESTClient().Get().RequestURI("/apis/apiextensions.k8s.io/v1/customresourcedefinitions").Do(ctx).Raw()
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
@@ -243,12 +259,12 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	for _, item := range xcrd.Items {
 		customResources[item.Spec.Names.Kind] = true
 	}
-	res := req.Do(context.Background())
+	res := req.Do(ctx)
 	content, err := res.Raw()
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
-	contents, fetchErr := mergeAllAPIResults(content, cli)
+	contents, fetchErr := mergeAllAPIResults(ctx, content, cli)
 	if len(contents) == 0 {
 		if fetchErr == nil {
 			fetchErr = errors.New("the Kubernetes OpenAPI v3 index lists no API group documents")

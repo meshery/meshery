@@ -254,8 +254,15 @@ func (sm *StateMachine) SendDiscovery(ctx context.Context, expected *connections
 	return event, committed, err
 }
 
-func (sm *StateMachine) RunDeleteTeardown(ctx context.Context) (*events.Event, error) {
-	return sm.sendEvent(ctx, Delete, nil, false, nil, nil)
+func (sm *StateMachine) RunDeleteTeardown(ctx context.Context, retirementCurrent func() (bool, error)) (*events.Event, bool, error) {
+	sm.mx.Lock()
+	defer sm.mx.Unlock()
+	defer models.LockConnectionTransition(sm.ID)()
+	if current, err := retirementCurrent(); err != nil || !current {
+		return nil, false, err
+	}
+	event, err := sm.sendEventLocked(ctx, Delete, nil, false, nil, nil)
+	return event, true, err
 }
 
 type connectionTransitionKey struct{}
@@ -297,10 +304,14 @@ func CheckConnectionTransition(ctx context.Context) error {
 }
 
 func (sm *StateMachine) sendEvent(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool, expected *connections.Connection, discoveryResult **connections.Connection) (*events.Event, error) {
-	userUUID, systemID := ResolveUserAndSystemID(ctx)
-	ctx = context.WithValue(ctx, models.ProviderCtxKey, sm.Provider)
 	sm.mx.Lock()
 	defer sm.mx.Unlock()
+	return sm.sendEventLocked(ctx, eventType, payload, persistStatus, expected, discoveryResult)
+}
+
+func (sm *StateMachine) sendEventLocked(ctx context.Context, eventType EventType, payload interface{}, persistStatus bool, expected *connections.Connection, discoveryResult **connections.Connection) (*events.Event, error) {
+	userUUID, systemID := ResolveUserAndSystemID(ctx)
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, sm.Provider)
 	var event *events.Event
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 	statusReadFailure := func(err error) (*events.Event, error) {

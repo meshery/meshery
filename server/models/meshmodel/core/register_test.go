@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -378,7 +379,7 @@ func TestMergeAllAPIResults_PartialSuccess(t *testing.T) {
 	})
 	index := openAPIIndex(t, "apis/good.example.com/v1", "apis/metrics.k8s.io/v1beta1")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error for the unavailable API group, got nil")
@@ -410,7 +411,7 @@ func TestMergeAllAPIResults_AllSuccess(t *testing.T) {
 	// fake server fails the test if one is requested.
 	index := openAPIIndex(t, "api/v1", "apis/apps/v1", "apis/networking.k8s.io/v1", "openid/v1/jwks")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -439,7 +440,7 @@ func TestMergeAllAPIResults_MultipleFailures(t *testing.T) {
 	})
 	index := openAPIIndex(t, "api/v1", "apis/metrics.k8s.io/v1beta1", "apis/broken.example.com/v1")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error for the failing API groups, got nil")
@@ -466,7 +467,7 @@ func TestMergeAllAPIResults_AllFailures(t *testing.T) {
 	})
 	index := openAPIIndex(t, "apis/a.example.com/v1", "apis/b.example.com/v1")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when every API group fails, got nil")
@@ -483,7 +484,7 @@ func TestMergeAllAPIResults_MalformedIndex(t *testing.T) {
 	// No handlers: decoding must fail before any API group is requested.
 	srv := newFakeAPIServer(t, map[string]http.HandlerFunc{})
 
-	results, err := mergeAllAPIResults([]byte(`{"paths": {not-json`), newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), []byte(`{"paths": {not-json`), newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error for a malformed index, got nil")
@@ -509,7 +510,7 @@ func TestMergeAllAPIResults_EmptyIndex(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := newFakeAPIServer(t, map[string]http.HandlerFunc{})
 
-			results, err := mergeAllAPIResults([]byte(index), newTestKubeClient(t, srv.URL))
+			results, err := mergeAllAPIResults(context.Background(), []byte(index), newTestKubeClient(t, srv.URL))
 
 			if err != nil {
 				t.Fatalf("expected no error for an empty index, got: %v", err)

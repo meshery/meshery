@@ -1088,6 +1088,82 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 	}
 }
 
+func TestKubernetesTeardownSerializesReplacementWrites(t *testing.T) {
+	for _, mode := range []string{"hard delete and import", "soft delete and reactivate"} {
+		t.Run(mode, func(t *testing.T) {
+			h, provider := newDeleteConnectionFixture(t)
+			kube := models.K8sContext{Name: "cluster"}
+			original, err := provider.SaveLocalK8sContext(&kube, nil)
+			require.NoError(t, err)
+			hard := mode == "hard delete and import"
+			var update *connections.ConnectionPayload
+			if !hard {
+				update = &connections.ConnectionPayload{Status: connections.DELETED}
+			}
+			deletion := events.NewEvent().ActedUpon(original.ID).FromOwner(uuid.Must(uuid.NewV4())).Build()
+			retired, _, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update, nil)
+			require.NoError(t, err)
+			ctx := context.Background()
+			tracker := h.ConnectionToStateMachineInstanceTracker
+			machineCtx := &kubernetes.MachineCtx{K8sContext: kube}
+			inst, err := kubernetes.New(original.ID.String(), uuid.Nil, h.log)
+			require.NoError(t, err)
+			inst.Provider = provider
+			inst.Context = machineCtx
+			inst.ConnectionCreatedAt = &original.CreatedAt
+			started, release := make(chan struct{}), make(chan struct{})
+			finish := sync.OnceFunc(func() { close(release) })
+			defer finish()
+			inst.States[machines.DELETED] = machines.State{Action: &recordingDeleteAction{onDelete: func() {
+				close(started)
+				<-release
+			}}}
+			tracker.Add(original.ID, inst)
+			teardownDone := make(chan error, 1)
+			go func() {
+				_, err := helpers.TeardownKubernetesConnection(ctx, machineCtx, retired, hard, uuid.Nil, tracker, h.log, provider)
+				teardownDone <- err
+			}()
+			select {
+			case <-started:
+			case err := <-teardownDone:
+				t.Fatalf("teardown returned before starting cleanup: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("teardown did not start")
+			}
+
+			writerStarted, writeDone := make(chan struct{}), make(chan error, 1)
+			go func() {
+				close(writerStarted)
+				if hard {
+					replacement := models.K8sContext{Name: kube.Name}
+					_, err := provider.SaveLocalK8sContext(&replacement, nil)
+					writeDone <- err
+					return
+				}
+				_, _, err := provider.UpdateKubernetesConnection(retired, &connections.ConnectionPayload{Status: connections.CONNECTED})
+				writeDone <- err
+			}()
+			<-writerStarted
+			select {
+			case err := <-writeDone:
+				t.Fatalf("replacement write crossed retired cleanup: %v", err)
+			case <-time.After(200 * time.Millisecond):
+			}
+			finish()
+			require.NoError(t, <-teardownDone)
+			require.NoError(t, <-writeDone)
+			current, err := provider.ConnectionPersister.GetConnection(original.ID, "")
+			require.NoError(t, err)
+			if hard {
+				require.False(t, current.CreatedAt.Equal(original.CreatedAt))
+			} else {
+				require.Equal(t, connections.CONNECTED, current.Status)
+			}
+		})
+	}
+}
+
 // TestDeleteConnection_NonKubernetesKindSkipsTeardown verifies that deleting a non-Kubernetes
 // connection does not dispatch cluster teardown events, even if a state machine exists in tracker.
 func TestDeleteConnection_NonKubernetesKindSkipsTeardown(t *testing.T) {

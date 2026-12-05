@@ -54,9 +54,22 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NotFound, eventBuilder.Build(), err
 	}
 
-	machines.AfterConnectionTransition(ctx, func(*connections.Connection) {
+	machines.AfterConnectionTransition(ctx, func(accepted *connections.Connection) {
 		contexts := []*models.K8sContext{&k8sContext}
-		machinectx.K8sCompRegHelper.UpdateContexts(contexts).RegisterComponents(contexts, []models.K8sRegistrationFunction{meshmodelcore.RegisterK8sMeshModelComponents}, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true)
+		helper := machinectx.K8sCompRegHelper.UpdateContexts(contexts)
+		register := []models.K8sRegistrationFunction{meshmodelcore.RegisterK8sMeshModelComponents}
+		if accepted == nil {
+			helper.RegisterComponents(contexts, register, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true)
+			return
+		}
+		helper.RegisterComponentsWithStart(contexts, register, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true, func() context.Context {
+			unlock, current := lockCurrentConnectionTransition(provider, accepted)
+			if !current {
+				return nil
+			}
+			defer unlock()
+			return machinectx.LifecycleContext()
+		})
 	})
 
 	return machines.Connect, nil, nil

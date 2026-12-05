@@ -129,6 +129,10 @@ type K8sRegistrationFunction func(provider *Provider, ctxt context.Context, conf
 
 // RegisterComponents starts registration of components for the contexts
 func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, regFunc []K8sRegistrationFunction, reg *meshmodel.RegistryManager, eventsBrodcaster *Broadcast, provider Provider, userID string, skip bool) {
+	cg.RegisterComponentsWithStart(ctxs, regFunc, reg, eventsBrodcaster, provider, userID, skip, context.Background)
+}
+
+func (cg *ComponentsRegistrationHelper) RegisterComponentsWithStart(ctxs []*K8sContext, regFunc []K8sRegistrationFunction, reg *meshmodel.RegistryManager, eventsBrodcaster *Broadcast, provider Provider, userID string, skip bool, start func() context.Context) {
 	/* If flag "SKIP_COMP_GEN" is set but the registration is invoked in form of API request explicitly,
 	then flag should not be respected and to control this behaviour skip is introduced.
 	In case of API requests "skip" is set to false, otherise true and behaviour is controlled by "SKIP_COMP_GEN".
@@ -185,12 +189,18 @@ func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, r
 			var regErr error
 			var isPartial bool
 			var partialErr error
+			workCtx := start()
 			defer func() {
 				cg.mx.Lock()
 				// Only update status and emit events if context was not removed
 				// and this registration generation is still current.
 				currentToken, exists := cg.ctxRegTokenMap[ctxID]
 				if !exists || currentToken != regToken {
+					cg.mx.Unlock()
+					return
+				}
+				if workCtx == nil || workCtx.Err() != nil {
+					cg.ctxRegStatusMap[ctxID] = NotRegistered
 					cg.mx.Unlock()
 					return
 				}
@@ -225,7 +235,9 @@ func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, r
 				}
 			}()
 
-			// start registration
+			if workCtx == nil || workCtx.Err() != nil {
+				return
+			}
 			cfg, err := ctx.GenerateKubeConfig()
 			if err != nil {
 				regErr = err
@@ -233,7 +245,10 @@ func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, r
 				return
 			}
 			for _, f := range regFunc {
-				err = f(&provider, context.Background(), cfg, ctxID, ctx.ConnectionID, userID, mesheryInstanceID, reg, eventsBrodcaster, cg.log, ctxName)
+				if workCtx.Err() != nil {
+					return
+				}
+				err = f(&provider, workCtx, cfg, ctxID, ctx.ConnectionID, userID, mesheryInstanceID, reg, eventsBrodcaster, cg.log, ctxName)
 				if err != nil {
 					var pErr *ErrPartialRegistration
 					if errors.As(err, &pErr) {

@@ -127,6 +127,54 @@ func TestKubernetesContextRejectsReplacementConnection(t *testing.T) {
 	}
 }
 
+func TestLocalKubeconfigImportRenewsOrphanedBinding(t *testing.T) {
+	for _, link := range []string{"implicit", "explicit"} {
+		t.Run(link, func(t *testing.T) {
+			db := newMigratedDB(t)
+			if err := db.AutoMigrate(&K8sContext{}); err != nil {
+				t.Fatal(err)
+			}
+			provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: db}}
+			orphan := K8sContext{Name: "orphan"}
+			id, err := K8sContextGenerateID(orphan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			orphan.ID = id
+			if link == "explicit" {
+				orphan.ConnectionID = id
+			}
+			future := time.Now().UTC().Add(time.Minute).Truncate(time.Microsecond)
+			orphan.CreatedAt = &future
+			if err := db.Create(&orphan).Error; err != nil {
+				t.Fatal(err)
+			}
+			imported := K8sContext{Name: orphan.Name}
+			current, err := provider.SaveLocalK8sContext(&imported, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if imported.CreatedAt == nil || !imported.CreatedAt.After(*orphan.CreatedAt) {
+				t.Fatalf("import kept orphan identity %v, imported %v", orphan.CreatedAt, imported.CreatedAt)
+			}
+			if _, err := provider.KubernetesConnectionForContext(current.ID, orphan, nil, false); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("stale orphan bound to new connection, error %v", err)
+			}
+			reimported := K8sContext{Name: orphan.Name}
+			repeated, err := provider.SaveLocalK8sContext(&reimported, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !repeated.CreatedAt.Equal(current.CreatedAt) || reimported.CreatedAt == nil || !reimported.CreatedAt.Equal(*imported.CreatedAt) {
+				t.Fatal("routine re-import changed the live connection or context identity")
+			}
+			if _, err := provider.KubernetesConnectionForContext(current.ID, imported, &repeated, false); err != nil {
+				t.Fatalf("current context failed to bind after re-import: %v", err)
+			}
+		})
+	}
+}
+
 func TestDiscoveryRepairSkipsIneligibleConnections(t *testing.T) {
 	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: newMigratedDB(t)}}
 	for _, c := range []connections.Connection{

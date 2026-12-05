@@ -2,6 +2,7 @@ package helpers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 
@@ -270,14 +271,22 @@ func TeardownKubernetesConnection(
 	defer releaseInitLock(id, mu)
 
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
-	current, status, err := provider.GetConnectionByID(token, id)
-	if status != http.StatusNotFound && err != nil {
+	readRetirement := func() (*connections.Connection, bool, error) {
+		current, status, err := provider.GetConnectionByID(token, id)
+		if status != http.StatusNotFound && err != nil {
+			return nil, false, err
+		}
+		stillCurrent := hardDelete && status == http.StatusNotFound ||
+			!hardDelete && current != nil && models.SameConnectionTransition(current, retired)
+		return current, stillCurrent, nil
+	}
+	current, retirementStillCurrent, err := readRetirement()
+	if err != nil {
 		return nil, err
 	}
-	retirementStillCurrent := hardDelete && status == http.StatusNotFound ||
-		!hardDelete && current != nil && current.Status == connections.DELETED && current.CreatedAt.Equal(retired.CreatedAt)
 
 	var inst *machines.StateMachine
+	var trackedInstance *machines.StateMachine
 	if tracker != nil {
 		if tracked, ok := tracker.Get(id); ok {
 			if tracked.ConnectionCreatedAt != nil && !retired.CreatedAt.Equal(*tracked.ConnectionCreatedAt) {
@@ -288,23 +297,41 @@ func TeardownKubernetesConnection(
 				stopRetiredControllers(ctx, tracked)
 				tracker.CompareAndDelete(id, tracked)
 			} else if retirementStillCurrent {
-				defer tracker.CompareAndDelete(id, tracked)
 				inst = tracked
+				trackedInstance = tracked
 			}
 		}
 	}
 	if !retirementStillCurrent {
 		return nil, nil
 	}
+	evictIfRetired := func() error {
+		if trackedInstance == nil {
+			return nil
+		}
+		defer models.LockConnectionTransition(id)()
+		_, current, err := readRetirement()
+		if current {
+			tracker.CompareAndDelete(id, trackedInstance)
+		}
+		return err
+	}
 	if !HasMachineContext(inst) {
 		if machineCtx == nil {
-			return nil, nil
+			return nil, evictIfRetired()
 		}
 		var err error
 		inst, err = newMachineWithContext(machineCtx, ctx, id, userID, log, provider, machines.InitialState, "kubernetes", kubernetes.AssignInitialCtx)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(err, evictIfRetired())
 		}
 	}
-	return inst.RunDeleteTeardown(ctx)
+	event, ran, err := inst.RunDeleteTeardown(ctx, func() (bool, error) {
+		_, current, err := readRetirement()
+		return current, err
+	})
+	if ran && trackedInstance != nil {
+		tracker.CompareAndDelete(id, trackedInstance)
+	}
+	return event, err
 }

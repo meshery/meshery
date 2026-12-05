@@ -10,10 +10,24 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
 
 type ConnectAction struct{}
+
+func lockCurrentConnectionTransition(provider models.Provider, expected *connections.Connection) (func(), bool) {
+	if expected == nil {
+		return func() {}, true
+	}
+	unlock := models.LockConnectionTransition(expected.ID)
+	current, _, err := provider.GetConnectionByID("", expected.ID)
+	if err != nil || current == nil || !models.SameConnectionTransition(current, expected) {
+		unlock()
+		return nil, false
+	}
+	return unlock, true
+}
 
 // ExecuteOnEntry is a no-op; ConnectAction performs all of its work in Execute.
 //
@@ -93,30 +107,33 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	// defaults. The merged document is stashed on the controllers helper so
 	// the embedded meshsync run picks up its knobs, and is applied to the
 	// cluster after the operator machinery attaches (operator mode).
-	mergedControllersConfig, _, errResolve := machinectx.MesheryCtrlsHelper.ResolveControllersConfigForConnection(connection.Metadata)
-	controllersConfigResolved := errResolve == nil
-	if errResolve != nil {
-		// The defaults store failed (a malformed override alone degrades
-		// inside the resolver and still yields the Settings defaults):
-		// connect with layer-free defaults and skip the cluster apply
-		// below, since the intended configuration is unknown.
-		machinectx.log.Error(errResolve)
-		mergedControllersConfig = nil
-	}
+	resolveConfig := func(connection *connections.Connection) (*controllersconfig.MesheryControllersConfig, connections.MeshsyncDeploymentMode, bool) {
+		mergedControllersConfig, _, errResolve := machinectx.MesheryCtrlsHelper.ResolveControllersConfigForConnection(connection.Metadata)
+		if errResolve != nil {
+			// The defaults store failed (a malformed override alone degrades
+			// inside the resolver and still yields the Settings defaults):
+			// connect with layer-free defaults and skip the cluster apply
+			// below, since the intended configuration is unknown.
+			machinectx.log.Error(errResolve)
+			mergedControllersConfig = nil
+		}
 
-	// The layered document (per-connection override over the server-wide
-	// default) outranks the materialized meshsync_deployment_mode cache, so a
-	// connection that inherits its mode picks up a changed server-wide default
-	// on reconnect instead of replaying the mode it last ran in.
-	//
-	// TODO:
-	// maybe not call to viper here and propagate default value from above,
-	// f.e. when machine is created
-	meshsyncDeploymentMode := connections.ResolveDeploymentMode(
-		mergedControllersConfig,
-		connection.Metadata,
-		connections.MeshsyncDeploymentModeFromString(viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE")),
-	).Mode
+		// The layered document (per-connection override over the server-wide
+		// default) outranks the materialized meshsync_deployment_mode cache, so a
+		// connection that inherits its mode picks up a changed server-wide default
+		// on reconnect instead of replaying the mode it last ran in.
+		//
+		// TODO:
+		// maybe not call to viper here and propagate default value from above,
+		// f.e. when machine is created
+		mode := connections.ResolveDeploymentMode(
+			mergedControllersConfig,
+			connection.Metadata,
+			connections.MeshsyncDeploymentModeFromString(viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE")),
+		).Mode
+		return mergedControllersConfig, mode, errResolve == nil
+	}
+	mergedControllersConfig, meshsyncDeploymentMode, controllersConfigResolved := resolveConfig(connection)
 
 	machines.AfterConnectionTransition(ctx, func(accepted *connections.Connection) {
 		machinectx.lifecycleLock.Lock()
@@ -152,12 +169,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 			for {
 				machinectx.setupLock.Lock()
-				var superseded bool
-				if expected := machinectx.setupConnection; expected != nil {
-					current, _, err := provider.GetConnectionByID(token, connectionID)
-					superseded = err != nil || !isConnectionMeantToBeConnected(current) || !models.SameConnectionTransition(current, expected)
-				}
-				if machinectx.disconnected || superseded {
+				if machinectx.disconnected {
 					machinectx.retryPending = false
 					machinectx.setupInProgress = false
 					workerExitedCleanly = true
@@ -171,19 +183,60 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				// instead of re-reading a field that may change mid-setup.
 				k8sCtx := machinectx.K8sContext
 				lifecycleCtx := machinectx.lifecycleContextLocked()
-
-				// SetControllersConfig first: AddCtxControllerHandlers constructs the
-				// operator controller handler with the Helm chart version this document
-				// resolves to (operator.version), and captures it there.
-				ctrlHelper := machinectx.MesheryCtrlsHelper.
-					SetControllersConfig(mergedControllersConfig).
-					SetMeshsyncDeploymentMode(meshsyncDeploymentMode).
-					AddCtxControllerHandlers(k8sCtx).
-					UpdateOperatorsStatusMap(machinectx.OperatorTracker).
-					DeployUndeployedOperators(machinectx.OperatorTracker, k8sCtx)
-
-				ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userUUID, systemID, provider)
+				expected := machinectx.setupConnection
 				machinectx.setupLock.Unlock()
+
+				cfg, mode, resolved := mergedControllersConfig, meshsyncDeploymentMode, controllersConfigResolved
+				if expected != nil && expected != accepted {
+					cfg, mode, resolved = resolveConfig(expected)
+				}
+				beginSetup := func() (func(), bool) {
+					unlock, current := lockCurrentConnectionTransition(provider, expected)
+					if !current {
+						return nil, false
+					}
+					machinectx.setupLock.Lock()
+					if machinectx.disconnected ||
+						lifecycleCtx.Err() != nil || (expected != nil && !isConnectionMeantToBeConnected(expected)) {
+						machinectx.setupLock.Unlock()
+						unlock()
+						return nil, false
+					}
+					return unlock, true
+				}
+				runSetup := func(work func()) bool {
+					unlock, current := beginSetup()
+					if !current {
+						return false
+					}
+					defer machinectx.setupLock.Unlock()
+					unlock()
+					work()
+					return true
+				}
+				ctrlHelper := machinectx.MesheryCtrlsHelper
+				prepare := func() {
+					ctrlHelper.SetControllersConfig(cfg).
+						SetMeshsyncDeploymentMode(mode).
+						AddCtxControllerHandlers(k8sCtx).
+						UpdateOperatorsStatusMap(machinectx.OperatorTracker)
+				}
+				deploy := func() { ctrlHelper.DeployUndeployedOperators(machinectx.OperatorTracker, k8sCtx) }
+				attach := func() { ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userUUID, systemID, provider) }
+				var attached bool
+				if expected == nil {
+					attached = runSetup(func() {
+						prepare()
+						deploy()
+						attach()
+					})
+				} else {
+					attached = runSetup(prepare)
+					if attached && mode == connections.MeshsyncDeploymentModeOperator {
+						attached = ctrlHelper.DeployUndeployedOperatorsForSetup(machinectx.OperatorTracker, k8sCtx, runSetup)
+					}
+					attached = attached && runSetup(attach)
+				}
 
 				// Operator mode: best-effort apply of the explicitly-set
 				// configuration onto the cluster's MeshSync/Broker custom resources
@@ -192,15 +245,16 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				// while the connection was down) and heals drift. Targets that do
 				// not exist yet (the operator is still coming up) are skipped and
 				// re-applied on the next connect or configuration change.
-				if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
-					kubeClient, errClient := k8sCtx.GenerateKubeHandler()
-					if errClient != nil {
+				if attached && mode == connections.MeshsyncDeploymentModeOperator && resolved && lifecycleCtx.Err() == nil {
+					if kubeClient, errClient := k8sCtx.GenerateKubeHandler(); errClient != nil {
 						machinectx.log.Error(ErrConnectAction(errClient))
-					} else if lifecycleCtx.Err() == nil {
+					} else if unlock, current := beginSetup(); current {
 						// Derive from the connection's lifecycle context so Disconnect/Delete
 						// cancels in-flight cluster applies without tying them to the HTTP request.
 						applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
-						if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
+						machinectx.setupLock.Unlock()
+						unlock()
+						if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, cfg); errApply != nil {
 							machinectx.log.Error(errApply)
 						}
 						cancelApply()

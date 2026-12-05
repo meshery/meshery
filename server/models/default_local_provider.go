@@ -539,30 +539,46 @@ func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, addit
 	}
 	storedContext.ConnectionID = defaults.ID.String()
 
+	defer LockConnectionTransition(defaults.ID)()
 	var stored connections.Connection
 	err = connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		createdAt := nextLocalKubeconfigCreationTime(tx.NowFunc())
 		defaults.CreatedAt, defaults.UpdatedAt = createdAt, createdAt
 		storedContext.CreatedAt, storedContext.UpdatedAt = &createdAt, &createdAt
+		var created bool
 		var err error
-		stored, err = saveConnectionIfMissing(tx, &defaults)
+		stored, created, err = saveConnectionIfMissing(tx, &defaults)
 		if err != nil {
 			return err
 		}
-		if err := saveK8sContextIfMissing(tx, &storedContext); err != nil && !errors.Is(err, ErrContextAlreadyPersisted) {
-			return err
+		contextErr := saveK8sContextIfMissing(tx, &storedContext)
+		if contextErr != nil && !errors.Is(contextErr, ErrContextAlreadyPersisted) {
+			return contextErr
 		}
 		var linked K8sContext
 		if err := tx.Take(&linked, "id = ?", storedContext.ID).Error; err != nil {
 			return err
 		}
-		if linked.ConnectionID == "" {
-			if err := tx.Model(&linked).Update("connection_id", storedContext.ConnectionID).Error; err != nil {
+		if linked.ConnectionID != "" && uuid.FromStringOrNil(linked.ConnectionID) != defaults.ID {
+			return fmt.Errorf("Kubernetes context %s belongs to another connection", linked.ID)
+		}
+		updates := map[string]any{}
+		if created && contextErr != nil {
+			if linked.CreatedAt != nil && !createdAt.After(*linked.CreatedAt) {
+				createdAt = nextLocalKubeconfigCreationTime(nextConnectionTimestamp(createdAt, *linked.CreatedAt))
+			}
+			linked.CreatedAt = &createdAt
+			updates["created_at"] = createdAt
+			updates["updated_at"] = createdAt
+		}
+		if linked.ConnectionID != storedContext.ConnectionID {
+			linked.ConnectionID = storedContext.ConnectionID
+			updates["connection_id"] = linked.ConnectionID
+		}
+		if len(updates) != 0 {
+			if err := tx.Model(&linked).Updates(updates).Error; err != nil {
 				return err
 			}
-			linked.ConnectionID = storedContext.ConnectionID
-		} else if linked.ConnectionID != storedContext.ConnectionID {
-			return fmt.Errorf("Kubernetes context %s belongs to another connection", linked.ID)
 		}
 		storedContext = linked
 		return nil

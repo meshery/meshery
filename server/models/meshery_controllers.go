@@ -1451,6 +1451,25 @@ func (mch *MesheryControllersHelper) uninstallOperator(ot *OperatorTracker, k8sc
 // the operator meanwhile. Without that, two connections connecting together
 // both saw NotDeployed and both ran helm install for the one release.
 func (mch *MesheryControllersHelper) DeployUndeployedOperators(ot *OperatorTracker, k8sctx K8sContext) *MesheryControllersHelper {
+	return mch.deployUndeployedOperators(ot, k8sctx, func(deploy func()) {
+		ot.withOperatorClusterLock(k8sctx, deploy)
+	})
+}
+
+func (mch *MesheryControllersHelper) DeployUndeployedOperatorsForSetup(ot *OperatorTracker, k8sctx K8sContext, runSetup func(func()) bool) bool {
+	if ot.DisableOperator || mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
+		return true
+	}
+	var started bool
+	ot.withOperatorClusterLock(k8sctx, func() {
+		started = runSetup(func() {
+			mch.deployUndeployedOperators(ot, k8sctx, func(deploy func()) { deploy() })
+		})
+	})
+	return started
+}
+
+func (mch *MesheryControllersHelper) deployUndeployedOperators(ot *OperatorTracker, k8sctx K8sContext, deployInCluster func(func())) *MesheryControllersHelper {
 	if ot.DisableOperator { //Return true everytime so that operators stay in undeployed state across all contexts
 		return mch
 	}
@@ -1483,7 +1502,7 @@ func (mch *MesheryControllersHelper) DeployUndeployedOperators(ot *OperatorTrack
 	var status controllers.MesheryControllerStatus
 	var present bool
 	var deployErr error
-	ot.withOperatorClusterLock(k8sctx, func() {
+	deployInCluster(func() {
 		status = operatorHandler.GetStatus()
 		present = status == controllers.Deployed || status == controllers.Deploying
 		if !present {

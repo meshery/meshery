@@ -180,26 +180,29 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
-		*connection, err = saveConnectionIfMissing(tx, connection)
+		*connection, _, err = saveConnectionIfMissing(tx, connection)
 		return err
 	})
 	return connection, err
 }
 
-func saveConnectionIfMissing(tx *gorm.DB, defaults *connections.Connection) (connections.Connection, error) {
+func saveConnectionIfMissing(tx *gorm.DB, defaults *connections.Connection) (connections.Connection, bool, error) {
 	stored, err := connectionForUpdate(tx, defaults.ID)
+	created := false
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(defaults).Error; err != nil {
-			return stored, err
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(defaults)
+		if result.Error != nil {
+			return stored, false, result.Error
 		}
+		created = result.RowsAffected != 0
 		stored, err = connectionForUpdate(tx, defaults.ID)
 	}
 	if err != nil || !repairMissingConnectionFields(&stored, defaults) {
-		return stored, err
+		return stored, created, err
 	}
 	stored.UpdatedAt = nextConnectionUpdate(stored.UpdatedAt)
 	err = tx.Model(&stored).Select("Kind", "Name", "ConnectionType", "SubType", "Status", "Metadata", "UpdatedAt").UpdateColumns(&stored).Error
-	return stored, err
+	return stored, created, err
 }
 
 // DeleteConnectionById deletes a connection by its ID.

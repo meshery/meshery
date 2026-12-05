@@ -445,6 +445,43 @@ func TestManualDiscoveryKeepsCompletionWithoutOpenCondition(t *testing.T) {
 	}
 }
 
+func TestManualDiscoveryKeepsCompletionAlongsideNewerCondition(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	observer, owner := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+	connection, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Kind: "kubernetes", Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := events.NewEvent().FromOwner(observer).ActedUpon(connection.ID).
+		WithCategory("connection").WithAction("update").WithSeverity(events.Informational).
+		WithDescription("Discovery completed").
+		WithMetadata(map[string]interface{}{"currentStatus": machines.CONNECTED}).Build()
+	later := completed.CreatedAt.Add(time.Minute)
+	failure := events.NewEvent().FromOwner(owner).ActedUpon(connection.ID).
+		WithCategory("connection").WithAction("update").WithSeverity(events.Error).
+		WithCorrelationKey(models.KubernetesUnreachableConditionKey(connection.ID)).Build()
+	failure.LastSeenAt = &later
+	persisted, err := provider.PersistEvent(*failure, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, stop := h.config.EventBroadcaster.Subscribe(observer)
+	defer stop()
+	h.reportDiscoveryOutcome(provider, "", observer, completed, nil, connection, true)
+	if got := receiveEvent(t, stream); got.ID != completed.ID || got.ResolvedAt != nil {
+		t.Fatalf("manual discovery published %+v, want ordinary completion %s", got, completed.ID)
+	}
+	var stored events.Event
+	if err := provider.EventsPersister.DB.Take(&stored, "id = ?", persisted.Event.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.ResolvedAt != nil || stored.LastSeenAt == nil || !stored.LastSeenAt.Equal(later) {
+		t.Fatalf("manual discovery changed a newer condition: %+v", stored)
+	}
+}
+
 func TestDiscoveryFailureOnlyRecordsForCurrentOutage(t *testing.T) {
 	for _, state := range []string{"current", "recovered", "new outage", "soft deleted", "hard deleted", "replaced"} {
 		t.Run(state, func(t *testing.T) {
