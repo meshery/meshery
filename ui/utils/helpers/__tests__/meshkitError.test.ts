@@ -93,6 +93,23 @@ describe('formatMeshkitErrorMarkdown', () => {
     );
   });
 
+  it('keeps the readable message when remediation array proxies throw', () => {
+    const lengthTrapping = new Proxy<string[]>([], {
+      get(target, property, receiver) {
+        if (property === 'length') throw new Error('remediation length unavailable');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const revoked = Proxy.revocable<string[]>([], {});
+    revoked.revoke();
+
+    for (const suggestedRemediation of [lengthTrapping, revoked.proxy]) {
+      const meshkit = { message: 'Readable message', suggestedRemediation };
+      expect(formatMeshkitErrorMarkdown(meshkit)).toBe('**Readable message**');
+      expect(formatApiError({ meshkit }, 'Fallback title').message).toBe('**Readable message**');
+    }
+  });
+
   it('keeps the readable message when optional detail getters throw', () => {
     const meshkit = { message: 'Readable message' };
     Object.defineProperty(meshkit, 'suggestedRemediation', {
