@@ -146,7 +146,7 @@ mesheryctl system login
 mesheryctl system context view
 ```
 
-The token file is separate so signing in does not overwrite the token your other contexts use. `mesheryctl system login` opens your browser to sign in; finish there and return to the terminal. The token is a credential: `mesheryctl` v1.0.78 and later write it readable only by you. On v1.0.77 or earlier, which write it world-readable, also run `chmod 600 ~/.meshery/playground-auth.json`. Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
+The token file is separate so signing in does not overwrite the token your other contexts use. `mesheryctl system login` opens your browser to sign in; finish there and return to the terminal. The token is a credential, so `mesheryctl` restricts the file to you each time it writes a token into it: v1.0.78 and later on macOS and Linux, and v1.0.80 and later on Windows, where it replaces the file's ACL (`chmod` does not restrict access on Windows). `mesheryctl system login` writes the token, so a file left by an older release is tightened here too. On macOS or Linux with v1.0.77 or earlier, which write it world-readable, also run `chmod 600 ~/.meshery/playground-auth.json`. On Windows, use v1.0.80 or later. Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
 
 ### Import the manifest as a design
 
@@ -287,7 +287,7 @@ mesheryctl system login
 mesheryctl system context view
 ```
 
-On `mesheryctl` v1.0.77 or earlier, also run `chmod 600 ~/.meshery/playground-auth.json` (see Lab 1). Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
+On macOS or Linux with `mesheryctl` v1.0.77 or earlier, also run `chmod 600 ~/.meshery/playground-auth.json`; on Windows, use v1.0.80 or later (see Lab 1). Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
 
 ### Scaffold, edit, package and import
 
