@@ -35,12 +35,18 @@ Find more information at: https://docs.meshery.io/reference/mesheryctl/environme
 mesheryctl environment delete [environmentId]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+		if len(args) == 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
 		}
+
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", deleteUsageMsg))
 		}
+
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+		}
+
 		if !utils.IsUUID(args[0]) {
 			return utils.ErrInvalidUUID(fmt.Errorf("invalid environment ID: %s", args[0]))
 		}
