@@ -10,11 +10,6 @@ import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { getPodRestarts } from './pod-restarts';
 import { FormatId } from '@/components/data-formatter';
 
-const toPodTableRow = (row) => ({
-  ...row,
-  podRestarts: getPodRestarts(row.status?.attribute, row.spec?.attribute),
-});
-
 export const buildPodColumns = ({
   switchView,
   meshSyncResources,
@@ -22,24 +17,8 @@ export const buildPodColumns = ({
   connectionMetadataState,
   workloadType,
   ping,
-}) => ({
-  name: 'Pod',
-  toTableRow: toPodTableRow,
-  colViews: [
-    ['id', 'na'],
-    ['metadata.name', 'xs'],
-    ['apiVersion', 'na'],
-    ['status.attribute', 's'],
-    ['status.attribute', 's'],
-    ['podRestarts', 'm'],
-    ['metadata.namespace', 'm'],
-    ['spec.attribute', 'm'],
-    ['cluster_id', 'xs'],
-    ['metadata.creationTimestamp', 'l'],
-    ['status.attribute', 'm'],
-    ['spec.attribute', 'm'],
-  ],
-  columns: [
+}) => {
+  const columns = [
     {
       name: 'id',
       label: 'ID',
@@ -124,12 +103,15 @@ export const buildPodColumns = ({
       },
     },
     {
-      name: 'podRestarts',
+      name: 'status.attribute',
       label: 'Restarts',
       options: {
         sort: false,
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(value, tableMeta): number {
+          return getPodRestarts(value, tableMeta.rowData[specColumnIndex]);
         },
       },
     },
@@ -215,5 +197,25 @@ export const buildPodColumns = ({
         },
       },
     },
-  ],
-});
+  ];
+  const specColumnIndex = columns.findIndex((column) => column.name === 'spec.attribute');
+
+  return {
+    name: 'Pod',
+    colViews: [
+      ['id', 'na'],
+      ['metadata.name', 'xs'],
+      ['apiVersion', 'na'],
+      ['status.attribute', 's'],
+      ['status.attribute', 's'],
+      ['status.attribute', 'm'],
+      ['metadata.namespace', 'm'],
+      ['spec.attribute', 'm'],
+      ['cluster_id', 'xs'],
+      ['metadata.creationTimestamp', 'l'],
+      ['status.attribute', 'm'],
+      ['spec.attribute', 'm'],
+    ],
+    columns,
+  };
+};
