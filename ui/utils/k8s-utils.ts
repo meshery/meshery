@@ -184,31 +184,43 @@ export function parseRam(value) {
   return parseUnitsOfBytes(value);
 }
 
+// A Kubernetes quantity: a decimal number (which may have a fractional part,
+// e.g. "1.5Gi"), then an exponent ("1.5e9"), a binary or decimal suffix
+// ("Ki", "k", "M"), or the milli suffix ("m").
+const QUANTITY_PATTERN = /^(\d+(?:\.\d*)?|\.\d+)(?:([eE][+-]?\d+)|([BKMGTPEk])(i)?|(m))?$/;
+
 function parseUnitsOfBytes(value) {
   if (!value) return 0;
 
-  const groups = value.match(/(\d+)([BKMGTPEek])?(i)?(\d+)?/) || [];
-  const number = parseInt(groups[1], 10);
+  const groups = String(value).trim().match(QUANTITY_PATTERN);
+  if (!groups) return 0;
+
+  const [, rawNumber, exponent, unit, binary, milli] = groups;
+  const number = parseFloat(rawNumber);
+
+  // number with exponent ex. 1e3, 1.5e9
+  if (exponent !== undefined) {
+    return parseFloat(rawNumber + exponent);
+  }
+
+  // milli ex. 500m
+  if (milli !== undefined) {
+    return number / 1000;
+  }
 
   // number ex. 1000
-  if (groups[2] === undefined) {
+  if (unit === undefined) {
     return number;
   }
 
-  // number with exponent ex. 1e3
-  if (groups[4] !== undefined) {
-    return number * 10 ** parseInt(groups[4], 10);
-  }
+  const unitIndex = _.indexOf(UNITS, unit === 'k' ? 'K' : unit);
 
-  const rawUnit = groups[2] === 'k' ? 'K' : groups[2];
-  const unitIndex = _.indexOf(UNITS, rawUnit);
-
-  // Unit + i ex. 1Ki
-  if (groups[3] !== undefined) {
+  // Unit + i ex. 1Ki, 1.5Gi
+  if (binary !== undefined) {
     return number * 1024 ** unitIndex;
   }
 
-  // Unit ex. 1K
+  // Unit ex. 1K, 1.5G
   return number * 1000 ** unitIndex;
 }
 
@@ -228,7 +240,9 @@ export function unparseRam(value) {
 export function parseCpu(value) {
   if (!value) return 0;
 
-  const number = parseInt(value, 10);
+  // parseFloat, not parseInt: "0.5" (half a core) is a valid CPU quantity.
+  const number = parseFloat(value);
+  if (Number.isNaN(number)) return 0;
   if (value.endsWith('n')) return number;
   if (value.endsWith('u')) return number * 1000;
   if (value.endsWith('m')) return number * 1000 * 1000;
