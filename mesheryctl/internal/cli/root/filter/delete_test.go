@@ -75,16 +75,76 @@ func TestDeleteCmd(t *testing.T) {
 					Response:     "filter.list.empty.api.response.golden",
 					ResponseCode: 200,
 				},
-				// GetName, used for name lookup, still requests page_size.
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/filter?page_size=10000",
-					Response:     "filter.list.api.response.golden",
-					ResponseCode: 200,
-				},
 			},
 			ExpectedResponse: "delete.rollout.output.golden",
 			ExpectError:      false,
+		}, {
+			Name: "Delete exact name that is also a prefix of another name",
+			Args: []string{"delete", "envoy"},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/filter/1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+					Response:     "delete.envoy.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.prefix.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.envoy.output.golden",
+			ExpectError:      false,
+		}, {
+			Name: "Delete with a name prefix shared by more than one filter",
+			Args: []string{"delete", "env"},
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.prefix.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidNameOrID(utils.ErrAmbiguousName("env", "filter", []string{"envoy", "envoy-wasm"})),
+		}, {
+			Name: "Delete with a name shared by more than one filter",
+			Args: []string{"delete", "envoy"},
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.duplicate.name.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: true,
+			ExpectedError: utils.ErrInvalidNameOrID(utils.ErrAmbiguousName("envoy", "filter", []string{
+				"1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+				"9c1f6a2e-3b4d-4e5f-8a6b-7c8d9e0f1a2b",
+			})),
+		}, {
+			Name: "Delete with a name prefix whose second match is on a later page",
+			Args: []string{"delete", "env"},
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.paged.prefix.page0.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000&page=1",
+					Response:     "delete.paged.prefix.page1.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidNameOrID(utils.ErrAmbiguousName("env", "filter", []string{"envoy", "envoy-wasm"})),
 		},
 	}
 
