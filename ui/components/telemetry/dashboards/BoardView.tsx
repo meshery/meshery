@@ -99,6 +99,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
     { skip: !connectionID || !board.uid },
   );
   const fullBoard = data as Board | undefined;
+  const panels = useMemo(() => fullBoard?.panels ?? [], [fullBoard?.panels]);
 
   // Datasources resolve `$datasource` variables and datasource names to concrete
   // UIDs; cached per connection by RTK Query. Wait for them before querying so
@@ -115,7 +116,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
     if (!fullBoard) return [];
     const varValues = buildVarValues(fullBoard.templateVars);
     const out: ResolvedQuery[] = [];
-    for (const panel of fullBoard.panels) {
+    for (const panel of panels) {
       (panel.targets ?? []).forEach((t, idx) => {
         if (!t.expr || t.expr.trim() === '') return;
         out.push({
@@ -128,7 +129,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
       });
     }
     return out;
-  }, [fullBoard, datasources, timeWindow]);
+  }, [fullBoard, panels, datasources, timeWindow]);
 
   const batchArg = useMemo(
     () => ({
@@ -146,7 +147,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
     isFetching: batchFetching,
     isError: batchError,
   } = useQueryGrafanaRangeBatchQuery(batchArg, {
-    skip: datasourcesLoading || resolved.length === 0,
+    skip: datasourcesLoading || Boolean(datasourcesError) || resolved.length === 0,
   });
 
   // Index batch results by query id for distribution to panels.
@@ -160,7 +161,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
   const panelStates = useMemo(() => {
     const states = new Map<number, PanelState>();
     if (!fullBoard) return states;
-    for (const panel of fullBoard.panels) {
+    for (const panel of panels) {
       const targets = resolved.filter((q) => q.panelId === panel.id);
       if (targets.length === 0) {
         states.set(panel.id, { series: [], loading: false, error: null });
@@ -180,7 +181,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
       states.set(panel.id, { series, loading: batchFetching, error });
     }
     return states;
-  }, [fullBoard, resolved, resultsById, batchFetching, batchError]);
+  }, [fullBoard, panels, resolved, resultsById, batchFetching, batchError]);
 
   return (
     <Section>
@@ -214,14 +215,6 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
       </Header>
 
       <Collapse in={open} unmountOnExit>
-        {!isError && fullBoard && datasourcesError && (
-          <Box sx={{ p: 2 }}>
-            <TelemetryError
-              error={datasourcesError}
-              fallback="Could not load Grafana datasources"
-            />
-          </Box>
-        )}
         {isError ? (
           <Box sx={{ p: 3 }}>
             <TelemetryError
@@ -233,13 +226,20 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
           <Box sx={{ p: 4, display: 'flex', justifyContent: 'center' }}>
             <CircularProgress size={26} />
           </Box>
-        ) : fullBoard.panels.length === 0 ? (
+        ) : datasourcesError ? (
+          <Box sx={{ p: 2 }}>
+            <TelemetryError
+              error={datasourcesError}
+              fallback="Could not load Grafana datasources"
+            />
+          </Box>
+        ) : panels.length === 0 ? (
           <Box sx={{ p: 3 }}>
             <Typography color="textSecondary">This dashboard has no renderable panels.</Typography>
           </Box>
         ) : (
           <PanelGrid>
-            {fullBoard.panels.map((panel) => {
+            {panels.map((panel) => {
               const state = panelStates.get(panel.id) ?? {
                 series: [],
                 loading: batchFetching,
