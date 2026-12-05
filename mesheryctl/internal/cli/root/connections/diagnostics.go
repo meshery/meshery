@@ -22,12 +22,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/schemas/models/v1beta1/system"
+	"github.com/meshery/schemas/models/v1beta3/connection"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
@@ -116,7 +119,62 @@ func collectConnectionDiagnostics(id uuid.UUID) (connectionDiagnosticsReport, er
 	return report, nil
 }
 
-func runConnectionDiagnostics(cmd *cobra.Command, id uuid.UUID, save bool) error {
+func resolveDiagnosticConnection(target string) (uuid.UUID, error) {
+	noMatch := utils.ErrInvalidArgument(errors.New("no matching Kubernetes connection found"))
+	lookupFailed := utils.ErrFailRequest(errors.New("could not look up the Kubernetes connection"))
+
+	if id, err := uuid.FromString(target); err == nil {
+		conn, err := fetchConnectionByID(id.String())
+		if err != nil {
+			return uuid.Nil, lookupFailed
+		}
+		if conn == nil || id == uuid.Nil || conn.ID != id {
+			return uuid.Nil, noMatch
+		}
+		if !strings.EqualFold(conn.Kind, "kubernetes") {
+			return uuid.Nil, utils.ErrInvalidArgument(errors.New("diagnostics require a Kubernetes connection"))
+		}
+		return id, nil
+	}
+
+	const pageSize = 100
+	query := url.Values{"kind": {"kubernetes"}, "search": {target}, "pageSize": {strconv.Itoa(pageSize)}}
+	var id uuid.UUID
+	for page := 0; ; page++ {
+		query.Set("page", strconv.Itoa(page))
+		result, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?" + query.Encode())
+		if err != nil {
+			return uuid.Nil, lookupFailed
+		}
+		for _, conn := range result.Connections {
+			if conn != nil && conn.ID != uuid.Nil && conn.Name == target && strings.EqualFold(conn.Kind, "kubernetes") {
+				if id != uuid.Nil && id != conn.ID {
+					return uuid.Nil, utils.ErrInvalidArgument(errors.New("multiple Kubernetes connections have that name; use the connection UUID"))
+				}
+				id = conn.ID
+			}
+		}
+		if (page+1)*pageSize >= result.TotalCount {
+			break
+		}
+	}
+	if id == uuid.Nil {
+		return uuid.Nil, noMatch
+	}
+	return id, nil
+}
+
+func runConnectionDiagnostics(cmd *cobra.Command, target string, save bool) error {
+	level := utils.Log.GetLevel()
+	if level > logrus.InfoLevel {
+		utils.Log.SetLevel(logrus.InfoLevel)
+		defer utils.Log.SetLevel(level)
+	}
+
+	id, err := resolveDiagnosticConnection(target)
+	if err != nil {
+		return err
+	}
 	report, err := collectConnectionDiagnostics(id)
 	if err != nil {
 		return err

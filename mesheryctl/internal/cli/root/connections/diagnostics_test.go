@@ -29,55 +29,113 @@ import (
 )
 
 func TestConnectionDiagnosticsExport(t *testing.T) {
-	const brokerFinding = `{"code":"broker_unreachable","summary":"raw-error","description":"fake-token","endpoint":"private.example:4222","remediation":["fake-kubeconfig"]}`
-	const brokerStep = `"code": "broker_unreachable",
-      "nextStep": "Check that the Broker is running and reachable from Meshery Server."`
+	silenceUsage := ConnectionsCmd.SilenceUsage
+	ConnectionsCmd.SilenceUsage = true
+	t.Cleanup(func() { ConnectionsCmd.SilenceUsage = silenceUsage })
+
+	const unreachable = `{"code":"broker_unreachable","severity":"warning","summary":"raw-error","description":"fake-token","endpoint":"private.example:4222","remediation":["fake-kubeconfig"]}`
+	const networking = `{"code":"broker_networking","severity":"info","summary":"Broker networking: Direct endpoint","endpoint":"private.example:4222"}`
+	const unreachableStep = `{"code":"broker_unreachable","nextStep":"Check that the Broker is running and reachable from Meshery Server."}`
+	const networkingStep = `{"code":"broker_networking","nextStep":"Review the Broker transport in the connection details."}`
+	const exact = `{"id":"` + connectionId + `","name":"private-connection","kind":"kubernetes"}`
+	const partial = `{"id":"22222222-2222-2222-2222-222222222222","name":"private-connection-backup","kind":"kubernetes"}`
+	const duplicate = `{"id":"33333333-3333-3333-3333-333333333333","name":"private-connection","kind":"kubernetes"}`
+	const nonKubernetes = `{"id":"44444444-4444-4444-4444-444444444444","name":"private-connection","kind":"prometheus"}`
 	tests := []struct {
 		name, findings, brokerStatus, brokerVersion string
 		wantBroker, wantDiagnostics                 string
-		save                                        bool
+		save, healthy                               bool
+		pages                                       []string
+		wantError                                   string
 	}{
-		{"healthy", "[]", "Connected", "v2.11.0", `{"status":"CONNECTED","version":"v2.11.0"}`, "[]", false},
-		{"unreachable", "[" + brokerFinding + "]", "Running", "v2.11.0", `{"status":"RUNNING","version":"v2.11.0"}`, "[{" + brokerStep + "}]", false},
-		{"sensitive values", "[" + brokerFinding + `,{"code":"fake-secret","summary":"fake-environment"}]`, "Connected private.example:4222", "v2.11.0+fake-credential", `{"status":"CONNECTED"}`, "[{" + brokerStep + "}]", true},
+		{
+			name: "healthy exact name on a later page", findings: "[" + networking + "]",
+			brokerStatus: "Connected private.example:4222", brokerVersion: "v2.11.0",
+			wantBroker: `{"status":"CONNECTED","version":"v2.11.0"}`, wantDiagnostics: "[" + networkingStep + "]",
+			save: true, healthy: true,
+			pages: []string{strings.Repeat(partial+",", 99) + partial, nonKubernetes + "," + exact},
+		},
+		{
+			name: "unreachable", findings: "[" + unreachable + "," + networking + "]",
+			brokerStatus: "Running", brokerVersion: "v2.11.0",
+			wantBroker: `{"status":"RUNNING","version":"v2.11.0"}`, wantDiagnostics: "[" + unreachableStep + "," + networkingStep + "]",
+			save: true,
+		},
+		{
+			name: "sensitive values on stdout", findings: "[" + networking + `,{"code":"fake-secret","summary":"fake-environment"}]`,
+			brokerStatus: "Connected private.example:4222", brokerVersion: "v2.11.0+fake-credential",
+			wantBroker: `{"status":"CONNECTED"}`, wantDiagnostics: "[" + networkingStep + "]", healthy: true,
+		},
+		{name: "partial match", pages: []string{partial}, wantError: "no matching Kubernetes connection"},
+		{
+			name: "duplicate exact names across pages", wantError: "use the connection UUID",
+			pages: []string{strings.Repeat(partial+",", 99) + exact, duplicate},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			testContext := utils.InitTestEnvironment(t)
 			t.Cleanup(func() { utils.StopMockery(t) })
 			t.Cleanup(func() { utils.ResetCommandFlags(ConnectionsCmd, t) })
-			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			stdout := utils.SetupMeshkitLoggerTesting(t, true)
+			runPrompt := runSelectPrompt
+			runSelectPrompt = func(string, []string) (int, error) {
+				t.Fatal("diagnostics invoked the connection picker")
+				return 0, nil
+			}
+			t.Cleanup(func() { runSelectPrompt = runPrompt })
 			utils.TokenFlag = utils.GetToken(t)
 			mesheryDir := utils.IsolateMesheryHome(t)
 
 			register := func(path, body string) {
 				httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/"+path, httpmock.NewStringResponder(http.StatusOK, body))
 			}
-			register(connectionApiPath+"/"+connectionId, fmt.Sprintf(`{"id":%q,"name":"private-connection","kind":"kubernetes","metadata":{"environment":"fake-environment","kubeconfig":"fake-kubeconfig"}}`, connectionId))
+			target := connectionId
+			if len(tt.pages) == 0 {
+				register(connectionApiPath+"/"+connectionId, fmt.Sprintf(`{"id":%q,"name":"private-connection","kind":"kubernetes","metadata":{"environment":"fake-environment","kubeconfig":"fake-kubeconfig"}}`, connectionId))
+			} else {
+				target = "private-connection"
+				total := (len(tt.pages)-1)*100 + strings.Count(tt.pages[len(tt.pages)-1], `"id":`)
+				for page, records := range tt.pages {
+					listPath := fmt.Sprintf("%s?kind=kubernetes&page=%d&pageSize=100&search=private-connection", connectionApiPath, page)
+					register(listPath, fmt.Sprintf(`{"totalCount":%d,"connections":[%s]}`, total, records))
+				}
+			}
 			query := "?connectionId=" + connectionId
 			register(controllersAPI+"operator/status"+query, fmt.Sprintf(`{"status":"DEPLOYED","version":"v1.2.3","connectionId":%q}`, connectionId))
-			register(controllersAPI+"meshsync/status"+query, `{"status":"Connected","version":"1.0.1"}`)
+			meshSyncStatus, wantMeshSyncStatus := "Connected private.example:4222", "CONNECTED"
+			if tt.name == "unreachable" {
+				meshSyncStatus, wantMeshSyncStatus = "Running", "RUNNING"
+			}
+			register(controllersAPI+"meshsync/status"+query, fmt.Sprintf(`{"status":%q,"version":"1.0.1"}`, meshSyncStatus))
 			register(controllersAPI+"broker/status"+query, fmt.Sprintf(`{"status":%q,"version":%q,"name":"private-connection"}`, tt.brokerStatus, tt.brokerVersion))
-			register(controllersAPI+"diagnostics"+query, fmt.Sprintf(`{"connectionId":%q,"healthy":true,"diagnostics":%s}`, connectionId, tt.findings))
+			register(controllersAPI+"diagnostics"+query, fmt.Sprintf(`{"connectionId":%q,"healthy":%t,"diagnostics":%s}`, connectionId, tt.healthy, tt.findings))
 
-			var stdout, stderr bytes.Buffer
-			ConnectionsCmd.SetOut(&stdout)
+			var stderr bytes.Buffer
+			ConnectionsCmd.SetOut(stdout)
 			ConnectionsCmd.SetErr(&stderr)
 			t.Cleanup(func() {
 				ConnectionsCmd.SetOut(nil)
 				ConnectionsCmd.SetErr(nil)
 			})
 
-			args := []string{"view", connectionId, "--diagnostics"}
+			args := []string{"view", target, "--diagnostics"}
 			if tt.save {
 				args = append(args, "--output-format", "json", "--save")
 			}
 			ConnectionsCmd.SetArgs(args)
-			if err := ConnectionsCmd.Execute(); err != nil {
+			err := ConnectionsCmd.Execute()
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) || stdout.Len() != 0 {
+					t.Fatalf("expected %q and empty stdout, got error %v and stdout %q", tt.wantError, err, stdout)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 
-			want := fmt.Sprintf(`{"components":{"broker":%s,"meshSync":{"status":"CONNECTED","version":"1.0.1"},"operator":{"status":"DEPLOYED","version":"v1.2.3"}},"diagnostics":%s}`, tt.wantBroker, tt.wantDiagnostics)
+			want := fmt.Sprintf(`{"components":{"broker":%s,"meshSync":{"status":%q,"version":"1.0.1"},"operator":{"status":"DEPLOYED","version":"v1.2.3"}},"diagnostics":%s}`, tt.wantBroker, wantMeshSyncStatus, tt.wantDiagnostics)
 			assertDiagnosticJSON(t, stdout.Bytes(), want)
 			if tt.save {
 				files, err := filepath.Glob(filepath.Join(mesheryDir, "connection-diagnostics-*.json"))

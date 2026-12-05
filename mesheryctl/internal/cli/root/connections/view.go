@@ -86,6 +86,10 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 	RunE: func(cmd *cobra.Command, args []string) error {
 		connectionNameOrID := strings.TrimSpace(args[0])
 
+		if connectionViewFlagsProvided.diagnostics {
+			return runConnectionDiagnostics(cmd, connectionNameOrID, connectionViewFlagsProvided.save)
+		}
+
 		var selectedConnection *connection.Connection
 
 		if isArgumentUUID(connectionNameOrID) {
@@ -104,18 +108,8 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 		}
 
 		if selectedConnection == nil || selectedConnection.ID == uuid.Nil {
-			if connectionViewFlagsProvided.diagnostics {
-				return utils.ErrInvalidArgument(errors.New("no matching Kubernetes connection found"))
-			}
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No connection(s) found for the given name or ID:", connectionNameOrID)
 			return err
-		}
-
-		if connectionViewFlagsProvided.diagnostics {
-			if !strings.EqualFold(selectedConnection.Kind, "kubernetes") {
-				return utils.ErrInvalidArgument(errors.New("diagnostics require a Kubernetes connection"))
-			}
-			return runConnectionDiagnostics(cmd, selectedConnection.ID, connectionViewFlagsProvided.save)
 		}
 
 		savePath := ""
@@ -233,6 +227,10 @@ func fetchConnectionByName(connectionName string) (*connection.Connection, error
 	default:
 		return selectConnectionPrompt(validConnections)
 	}
+}
+
+func DiagnosticsRequested() bool {
+	return connectionViewFlagsProvided.diagnostics
 }
 
 func init() {
