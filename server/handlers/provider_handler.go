@@ -287,17 +287,23 @@ func (h *Handler) ProviderCapabilityHandler(
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if h == nil || h.config == nil {
+		writeJSONError(w, "handler configuration not initialized", http.StatusInternalServerError)
+		return
+	}
+	// Reject a nil request up front so the response does not depend on
+	// whether the user's capabilities happen to be cached.
+	if r == nil {
+		writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
+		return
+	}
 	if !h.requireProvider(w, provider) {
 		return
 	}
 	// change it to use fethc from the meshery server cache
 	providerCapabilities, err := provider.ReadCapabilitiesForUser(user.ID.String())
 	if err != nil {
-		if r == nil {
-			writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
-			return
-		}
-		if h != nil && h.log != nil {
+		if h.log != nil {
 			h.log.Debugf("User capabilities not found in server store for user_id: %s, trying to fetch capabilities from the remote provider", user.ID.String())
 		}
 		provider.GetProviderCapabilities(w, r, user.ID.String())
