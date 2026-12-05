@@ -14,6 +14,15 @@ export interface FormattedApiError {
   meshkit?: MeshkitError;
 }
 
+const readProperty = (value: unknown, key: string): unknown => {
+  if (!value || typeof value !== 'object') return undefined;
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Type-guard that narrows an unknown RTK Query error to one carrying a
  * MeshKit envelope. The schemas package's `withMeshkitErrorTransform`
@@ -29,11 +38,11 @@ export const hasMeshkitError = (
   error: unknown,
 ): error is MeshkitFetchBaseQueryError & { meshkit: MeshkitError } => {
   if (!error || typeof error !== 'object') return false;
-  const candidate = (error as { meshkit?: unknown }).meshkit;
+  const candidate = readProperty(error, 'meshkit');
   return (
     !!candidate &&
     typeof candidate === 'object' &&
-    typeof (candidate as MeshkitError).message === 'string'
+    typeof readProperty(candidate, 'message') === 'string'
   );
 };
 
@@ -62,11 +71,14 @@ export const formatMeshkitErrorMarkdown = (
 ): string => {
   const lines: string[] = [];
   const title =
-    nonEmptyString(meshkit?.message) ?? nonEmptyString(fallbackMessage) ?? 'Request failed';
+    nonEmptyString(readProperty(meshkit, 'message')) ??
+    nonEmptyString(fallbackMessage) ??
+    'Request failed';
   lines.push(`**${title}**`);
 
-  const rawRemediations = Array.isArray(meshkit?.suggestedRemediation)
-    ? meshkit.suggestedRemediation
+  const suggestedRemediation = readProperty(meshkit, 'suggestedRemediation');
+  const rawRemediations = Array.isArray(suggestedRemediation)
+    ? suggestedRemediation
     : [];
   const remediations = rawRemediations.filter(
     (line): line is string => typeof line === 'string' && line.trim().length > 0,
@@ -79,7 +91,7 @@ export const formatMeshkitErrorMarkdown = (
     }
   }
 
-  const code = nonEmptyString(meshkit?.code);
+  const code = nonEmptyString(readProperty(meshkit, 'code'));
   if (code) {
     lines.push('');
     lines.push(`\`${code}\``);
@@ -99,19 +111,21 @@ const extractFallbackMessage = (error: unknown): string | undefined => {
   if (direct) return direct;
   if (!error || typeof error !== 'object') return undefined;
 
-  const obj = error as Record<string, unknown>;
-
   // RTK FetchBaseQueryError shape: { status, data }
-  const dataMessage = nonEmptyString(obj.data);
+  const data = readProperty(error, 'data');
+  const dataMessage = nonEmptyString(data);
   if (dataMessage) return dataMessage;
-  if (obj.data && typeof obj.data === 'object') {
-    const nested = obj.data as Record<string, unknown>;
-    const nestedMessage = nonEmptyString(nested.error) ?? nonEmptyString(nested.message);
+  if (data && typeof data === 'object') {
+    const nestedMessage =
+      nonEmptyString(readProperty(data, 'error')) ??
+      nonEmptyString(readProperty(data, 'message'));
     if (nestedMessage) return nestedMessage;
   }
 
   // SerializedError / generic Error shape: { message }
-  return nonEmptyString(obj.message) ?? nonEmptyString(obj.error);
+  return (
+    nonEmptyString(readProperty(error, 'message')) ?? nonEmptyString(readProperty(error, 'error'))
+  );
 };
 
 /**
@@ -133,9 +147,8 @@ export const formatApiError = (error: unknown, fallbackTitle?: string): Formatte
   try {
     if (hasMeshkitError(error)) {
       const { meshkit } = error;
-      const messageFallback = extractFallbackMessage(error) ?? defaultFallback;
       return {
-        message: formatMeshkitErrorMarkdown(meshkit, messageFallback),
+        message: formatMeshkitErrorMarkdown(meshkit, defaultFallback),
         meshkit,
       };
     }
