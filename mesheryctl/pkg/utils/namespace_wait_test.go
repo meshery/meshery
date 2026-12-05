@@ -67,7 +67,7 @@ func TestPollForNamespaceDeletedWithClientHonorsTimeoutContext(t *testing.T) {
 		requestStarted <- struct{}{}
 		select {
 		case <-r.Context().Done():
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -78,11 +78,11 @@ func TestPollForNamespaceDeletedWithClientHonorsTimeoutContext(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	err = pollForNamespaceDeletedWithClient(kube, MesheryNamespace, 50*time.Millisecond)
+	err = pollForNamespaceDeletedWithClient(kube, MesheryNamespace, 2*time.Second)
 	if err == nil {
 		t.Fatal("expected the polling timeout to be returned")
 	}
-	if elapsed := time.Since(startedAt); elapsed > 500*time.Millisecond {
+	if elapsed := time.Since(startedAt); elapsed > 3*time.Second {
 		t.Fatalf("namespace poll did not stop at its timeout; elapsed %v", elapsed)
 	}
 
