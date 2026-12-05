@@ -18,6 +18,10 @@ Currently the Rego policies are invoked from the Go code in Meshery Server. This
 
 The Meshery Policy Engine is invoked by calling the [evaluation endpoint]({{< ref "reference/rest-apis/_index.md" >}}). This endpoint is passed a Meshery Design in JSON which it passes to the Meshery Policy Engine for validation.
 
+By default, the evaluation endpoint uses the Rego engine. Setting the [`USE_GO_POLICY_ENGINE`]({{< ref "installation/advanced/environment-variables.md" >}}) environment variable to `true` switches it to the Go engine in `server/policies`. `make server` sets it to `true`, so your Rego edits are not exercised there unless you set it to `false`:
+
+{{< code code="USE_GO_POLICY_ENGINE=false make server" >}}
+
 ## Working with Meshery Policy Engine
 
 Working with the Meshery Policy Engine can feel complex because of the large number of different relationships a Meshery Design might contain. Contributors must then be careful to test any changes thoroughly to avoid unexpected results. When working with the Rego policies themselves it makes testing and development easier to be able to test the policies directly without running the entire Meshery Server. When working on the policies keep the following in mind:
