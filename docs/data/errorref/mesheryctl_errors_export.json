@@ -2315,6 +2315,15 @@
         "short_description": "Unable to scaffold the model source",
         "probable_cause": "An invalid model name, flag value or source URL was provided\nA model-source.yaml already exists for this model\nThe target directory cannot be written",
         "suggested_remediation": "Check the model name and flag values against `mesheryctl registry init --help`\nPass --force to overwrite an existing model-source.yaml\nEnsure the target directory is writable"
+      },
+      "1280": {
+        "name": "ErrDesignValidationFailedCode",
+        "code": "1280",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not deploy the design",
+        "probable_cause": "Meshery Server rejected the design during validation, or hit an internal error while deploying it",
+        "suggested_remediation": "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation\nCheck `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
       }
     }
   }
