@@ -122,7 +122,14 @@ export const consoles: ConsoleContextValue = {
 
 /** Identifies a console, so re-requesting the same one focuses it rather than duplicating it. */
 const consoleId = ({ connectionId, target, kind }: OpenConsoleRequest): string =>
-  [kind, connectionId, target.namespace ?? '', target.name, target.container ?? ''].join('/');
+  [
+    kind,
+    connectionId,
+    target.resource,
+    target.namespace ?? '',
+    target.name,
+    target.container ?? '',
+  ].join('/');
 
 /**
  * The tab's label. Just the resource — the kind is carried by the tab's icon,
