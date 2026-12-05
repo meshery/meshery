@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -352,4 +353,248 @@ func TestControlPlaneDataLoader_ClusterScopedDecodeError(t *testing.T) {
 	require.NotNil(t, istioCp)
 	require.Len(t, istioCp.Members, 1)
 	assert.Equal(t, "istiod-good", istioCp.Members[0].Name)
+}
+
+func TestBatchGetControlPlaneState_FreshMemberInstancesPerMeshType(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+	seedPod(t, dbHandler, "pod-fresh", "cluster-fresh", "istiod-fresh", "istio-system", "docker.io/istio/pilot:1.20.0")
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	resultMap, err := model.BatchGetControlPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeAllMesh, model.MeshTypeIstio},
+		prov,
+		[]string{"cluster-fresh"},
+	)
+	require.NoError(t, err)
+	cps := resultMap["cluster-fresh"]
+	require.Len(t, cps, 2)
+
+	var allMeshMember, istioMember *model.ControlPlaneMember
+	for _, cp := range cps {
+		require.Len(t, cp.Members, 1)
+		switch cp.Name {
+		case "all_mesh":
+			allMeshMember = cp.Members[0]
+		case "istio":
+			istioMember = cp.Members[0]
+		}
+	}
+	require.NotNil(t, allMeshMember)
+	require.NotNil(t, istioMember)
+	assert.NotSame(t, allMeshMember, istioMember, "each mesh type must receive a freshly allocated ControlPlaneMember instance")
+
+	allMeshMember.Version = "mutated"
+	assert.Equal(t, "1.20.0", istioMember.Version, "mutating one mesh type's member must not affect another mesh type")
+}
+
+func TestControlPlaneDataLoader_InFlightCoalescing(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+	seedPod(t, dbHandler, "pod-cp-inflight", "cluster-cp-inflight", "istiod-inflight", "istio-system", "docker.io/istio/pilot:1.20.0")
+	prov := &mockProvider{dbHandler: dbHandler}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var dispatchCalls int64
+
+	middleware := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		if atomic.AddInt64(&dispatchCalls, 1) == 1 {
+			close(entered)
+			<-release
+		}
+		return prov
+	})
+
+	var loader *dataloader.Loaders
+	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	var wg sync.WaitGroup
+	results := make(chan []*model.ControlPlane, 2)
+	errs := make(chan error, 2)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := loader.ControlPlaneLoader.Load("cluster-cp-inflight", []model.MeshType{model.MeshTypeIstio})
+		errs <- err
+		results <- res
+	}()
+
+	<-entered
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := loader.ControlPlaneLoader.Load("cluster-cp-inflight", []model.MeshType{model.MeshTypeIstio})
+		errs <- err
+		results <- res
+	}()
+
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	close(results)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, int64(1), atomic.LoadInt64(&dispatchCalls), "concurrent Load during in-flight dispatch must coalesce onto the single active batch")
+	for res := range results {
+		var istioCp *model.ControlPlane
+		for _, cp := range res {
+			if cp.Name == "istio" {
+				istioCp = cp
+				break
+			}
+		}
+		require.NotNil(t, istioCp)
+		require.Len(t, istioCp.Members, 1)
+		assert.Equal(t, "istiod-inflight", istioCp.Members[0].Name)
+	}
+}
+
+func TestControlPlaneDataLoader_ConcurrentBatchAndCache(t *testing.T) {
+	dbHandler, queryCount := setupTestDB(t)
+	seedPod(t, dbHandler, "pod-conc-c1-istio", "conc-c1", "istiod-c1", "istio-system", "docker.io/istio/pilot:1.20.0")
+	seedPod(t, dbHandler, "pod-conc-c2-linkerd", "conc-c2", "linkerd-c2", "linkerd-system", "docker.io/linkerd/controller:2.14.0")
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	middleware := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return prov
+	})
+	var loader *dataloader.Loaders
+	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	atomic.StoreInt64(queryCount, 0)
+	const workers = 6
+	var ready, wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan error, workers*2)
+
+	for i := 0; i < workers; i++ {
+		ready.Add(2)
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			res, err := loader.ControlPlaneLoader.LoadMany([]string{"conc-c1", "conc-c2"}, []model.MeshType{model.MeshTypeIstio})
+			if err != nil {
+				errs <- err
+				return
+			}
+			assert.Len(t, res, 2)
+		}()
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			res, err := loader.ControlPlaneLoader.Load("conc-c2", []model.MeshType{model.MeshTypeLinkerd})
+			if err != nil {
+				errs <- err
+				return
+			}
+			assert.NotEmpty(t, res)
+		}()
+	}
+
+	ready.Wait()
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	queriesAfterBurst := atomic.LoadInt64(queryCount)
+	assert.LessOrEqual(t, queriesAfterBurst, int64(3), "concurrent Load/LoadMany burst must coalesce into O(1) SQL queries")
+
+	atomic.StoreInt64(queryCount, 0)
+	_, err := loader.ControlPlaneLoader.LoadMany([]string{"conc-c1", "conc-c2"}, model.AllMeshType)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), atomic.LoadInt64(queryCount), "cached reads after concurrent burst must issue 0 DB queries")
+}
+
+func TestControlPlaneDataLoader_ConcurrentClusterScopedDecodeErrorAndRetry(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+
+	require.NoError(t, dbHandler.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "pod-conc-bad",
+		ClusterID: "cluster-conc-bad",
+		Kind:      "Pod",
+	}).Error)
+	require.NoError(t, dbHandler.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:        "pod-conc-bad",
+		ClusterID: "cluster-conc-bad",
+		Name:      "istiod-conc-bad",
+		Namespace: "istio-system",
+		UID:       "uid-pod-conc-bad",
+	}).Error)
+	require.NoError(t, dbHandler.Create(&meshsyncmodel.KubernetesResourceSpec{
+		ID:        "pod-conc-bad",
+		Attribute: `{"containers":"invalid"}`,
+	}).Error)
+
+	seedPod(t, dbHandler, "pod-conc-good", "cluster-conc-good", "istiod-conc-good", "istio-system", "docker.io/istio/pilot:1.20.0")
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	middleware := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return prov
+	})
+	var loader *dataloader.Loaders
+	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	var wg sync.WaitGroup
+	var badErr, goodErr error
+	var goodRes []*model.ControlPlane
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, badErr = loader.ControlPlaneLoader.Load("cluster-conc-bad", []model.MeshType{model.MeshTypeIstio})
+	}()
+	go func() {
+		defer wg.Done()
+		goodRes, goodErr = loader.ControlPlaneLoader.Load("cluster-conc-good", []model.MeshType{model.MeshTypeIstio})
+	}()
+	wg.Wait()
+
+	require.Error(t, badErr)
+	require.NoError(t, goodErr, "healthy cluster in same batch must succeed despite sibling cluster decode error")
+	var istioCp *model.ControlPlane
+	for _, cp := range goodRes {
+		if cp.Name == "istio" {
+			istioCp = cp
+			break
+		}
+	}
+	require.NotNil(t, istioCp)
+	require.Len(t, istioCp.Members, 1)
+	assert.Equal(t, "istiod-conc-good", istioCp.Members[0].Name)
+
+	// Fix the corrupt PodSpec in DB and verify decode error was not cached on cluster-conc-bad.
+	require.NoError(t, dbHandler.Model(&meshsyncmodel.KubernetesResourceSpec{}).
+		Where("id = ?", "pod-conc-bad").
+		Update("attribute", `{"containers":[{"name":"istiod","image":"docker.io/istio/pilot:1.20.0"}]}`).Error)
+
+	recoveredRes, err := loader.ControlPlaneLoader.Load("cluster-conc-bad", []model.MeshType{model.MeshTypeIstio})
+	require.NoError(t, err, "cluster-scoped decode error must not be cached once fixed")
+	var recoveredIstio *model.ControlPlane
+	for _, cp := range recoveredRes {
+		if cp.Name == "istio" {
+			recoveredIstio = cp
+			break
+		}
+	}
+	require.NotNil(t, recoveredIstio)
+	require.Len(t, recoveredIstio.Members, 1)
+	assert.Equal(t, "istiod-conc-bad", recoveredIstio.Members[0].Name)
 }

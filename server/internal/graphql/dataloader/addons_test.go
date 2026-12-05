@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -326,4 +327,135 @@ func TestBatchGetAddonsState_NamespacePushdownAndDuplicateSelectors(t *testing.T
 	require.Len(t, addons, 1, "duplicate selectors must be deduplicated")
 	assert.Equal(t, "grafana", addons[0].Name)
 	assert.Equal(t, model.MeshTypeIstio.String(), addons[0].Owner)
+}
+
+func TestAddonDataLoader_InFlightCoalescing(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+	seedService(t, dbHandler, "svc-addon-inflight", "cluster-addon-inflight", "grafana", "istio-system")
+	prov := &mockProvider{dbHandler: dbHandler}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var dispatchCalls int64
+
+	middleware := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		if atomic.AddInt64(&dispatchCalls, 1) == 1 {
+			close(entered)
+			<-release
+		}
+		return prov
+	})
+
+	var loader *dataloader.Loaders
+	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	var wg sync.WaitGroup
+	results := make(chan []*model.AddonList, 2)
+	errs := make(chan error, 2)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := loader.AddonLoader.Load("cluster-addon-inflight", []model.MeshType{model.MeshTypeIstio})
+		errs <- err
+		results <- res
+	}()
+
+	<-entered
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := loader.AddonLoader.Load("cluster-addon-inflight", []model.MeshType{model.MeshTypeIstio})
+		errs <- err
+		results <- res
+	}()
+
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	close(results)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, int64(1), atomic.LoadInt64(&dispatchCalls), "concurrent Load during in-flight dispatch must coalesce onto the single active batch")
+	for res := range results {
+		var found bool
+		for _, a := range res {
+			if a.Name == "grafana" && a.Owner == model.MeshTypeIstio.String() {
+				found = true
+				break
+			}
+		}
+		assert.True(t, found, "expected grafana addon owned by ISTIO")
+	}
+}
+
+func TestAddonDataLoader_ConcurrentBatchAndCache(t *testing.T) {
+	dbHandler, queryCount := setupTestDB(t)
+	seedService(t, dbHandler, "svc-conc-c1", "conc-a1", "grafana", "istio-system")
+	seedService(t, dbHandler, "svc-conc-c2", "conc-a2", "prometheus", "linkerd-system")
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	middleware := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return prov
+	})
+	var loader *dataloader.Loaders
+	middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/graphql", nil))
+
+	atomic.StoreInt64(queryCount, 0)
+	const workers = 6
+	var ready, wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan error, workers*2)
+
+	for i := 0; i < workers; i++ {
+		ready.Add(2)
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			res, err := loader.AddonLoader.LoadMany([]string{"conc-a1", "conc-a2"}, []model.MeshType{model.MeshTypeIstio})
+			if err != nil {
+				errs <- err
+				return
+			}
+			assert.Len(t, res, 2)
+		}()
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			res, err := loader.AddonLoader.Load("conc-a2", []model.MeshType{model.MeshTypeLinkerd})
+			if err != nil {
+				errs <- err
+				return
+			}
+			assert.NotEmpty(t, res)
+		}()
+	}
+
+	ready.Wait()
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	queriesAfterBurst := atomic.LoadInt64(queryCount)
+	assert.LessOrEqual(t, queriesAfterBurst, int64(2), "concurrent Load/LoadMany burst must coalesce into O(1) SQL queries")
+
+	atomic.StoreInt64(queryCount, 0)
+	_, err := loader.AddonLoader.LoadMany([]string{"conc-a1", "conc-a2"}, model.AllMeshType)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), atomic.LoadInt64(queryCount), "cached reads after concurrent burst must issue 0 DB queries")
 }
