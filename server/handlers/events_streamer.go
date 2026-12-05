@@ -371,10 +371,14 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	// Send the headers now: a client doesn't see the response until they
 	// arrive, and no event may come for a long time.
+	responseController := http.NewResponseController(w)
+	_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	notify := req.Context()
+	streamCtx, cancelStream := context.WithCancel(req.Context())
+	defer cancelStream()
+	notify := streamCtx
 
 	var err error
 
@@ -389,15 +393,15 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 		for mClient := range newAdaptersChan {
 			h.log.Debug("received a new mesh client, listening for events")
 			go func(mClient *meshes.MeshClient) {
-				listenForAdapterEvents(req.Context(), mClient, respChan, h.log, p, h.config.EventBroadcaster, *h.SystemID, user.ID.String(), h.adapterOperations)
+				listenForAdapterEvents(streamCtx, mClient, respChan, h.log, p, h.config.EventBroadcaster, *h.SystemID, user.ID.String(), h.adapterOperations)
 				_ = mClient.Close()
 			}(mClient)
 		}
 
 		h.log.Debug("new adapters channel closed")
 	}()
-	go listenForCoreEvents(req.Context(), h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
-	go writeEventStream(req.Context(), w, respChan, h.log, flusher)
+	go listenForCoreEvents(streamCtx, h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
+	go writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
 
 	defer func() {
 		closeAdapterConnections(localMeshAdaptersLock, localMeshAdapters)
@@ -426,13 +430,13 @@ STOP:
 				for _, ma := range meshAdapters {
 					mClient, ok := localMeshAdapters[ma.Location]
 					if !ok {
-						mClient, err = meshes.CreateClient(req.Context(), ma.Location)
+						mClient, err = meshes.CreateClient(streamCtx, ma.Location)
 						if err == nil {
 							localMeshAdapters[ma.Location] = mClient
 						}
 					}
 					if mClient != nil {
-						_, err = mClient.MClient.MeshName(req.Context(), &meshes.MeshNameRequest{})
+						_, err = mClient.MClient.MeshName(streamCtx, &meshes.MeshNameRequest{})
 						if err != nil {
 							_ = mClient.Close()
 							delete(localMeshAdapters, ma.Location)
@@ -449,7 +453,7 @@ STOP:
 
 		// Yield to the scheduler without going unresponsive to client
 		// disconnection: a bare time.Sleep would leave the handler pinned
-		// for up to 5 seconds after the request context is cancelled.
+		// for up to 5 seconds after the stream context is cancelled.
 		select {
 		case <-notify.Done():
 		case <-time.After(5 * time.Second):
@@ -457,7 +461,10 @@ STOP:
 	}
 }
 
-func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher) {
+func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher, cancel context.CancelFunc) {
+	if cancel != nil {
+		defer cancel()
+	}
 	// responseController bounds each frame write with a deadline so a client
 	// that stops reading cannot wedge this goroutine on the write.
 	// SetWriteDeadline reports ErrNotSupported for writers that don't

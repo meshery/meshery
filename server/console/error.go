@@ -7,15 +7,15 @@ import (
 )
 
 const (
-	ErrNoDriverCode           = "meshery-server-1443"
-	ErrUnsupportedConsoleCode = "meshery-server-1444"
-	ErrTargetNotFoundCode     = "meshery-server-1445"
-	ErrInvalidTargetCode      = "meshery-server-1446"
-	ErrOpenConsoleCode        = "meshery-server-1447"
-	ErrConsoleLimitCode       = "meshery-server-1448"
-	ErrUpgradeCode            = "meshery-server-1449"
-	ErrDriverInitCode         = "meshery-server-1450"
-	ErrSlowConsumerCode       = "meshery-server-1451"
+	ErrNoDriverCode           = "meshery-server-1507"
+	ErrUnsupportedConsoleCode = "meshery-server-1508"
+	ErrTargetNotFoundCode     = "meshery-server-1509"
+	ErrInvalidTargetCode      = "meshery-server-1510"
+	ErrOpenConsoleCode        = "meshery-server-1511"
+	ErrConsoleLimitCode       = "meshery-server-1512"
+	ErrUpgradeCode            = "meshery-server-1513"
+	ErrDriverInitCode         = "meshery-server-1514"
+	ErrSlowConsumerCode       = "meshery-server-1515"
 )
 
 // ErrSlowConsumer is returned when a client stops draining its socket and the

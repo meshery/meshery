@@ -11,7 +11,7 @@ Please do! Thanks for your help! 🎈 Meshery is community-built and welcomes co
 
 ## General Contribution Flow
 
-Meshery and it's various architectural components are written in different languages, including Golang, Javascript (React.js and Next.js) To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in the every repository. These `make` targets are what you will use to build, run, test, and document.
+Meshery and its various architectural components are written in different languages, including Golang, JavaScript (React.js and Next.js). To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in every repository. These `make` targets are what you will use to build, run, test, and document.
 
 To contribute to Meshery, please follow this basic fork-and-pull request [gitflow]({{< ref "project/contributing/contributing-gitflow.md" >}}).
 
@@ -43,7 +43,7 @@ address (sorry, no pseudonyms or anonymous contributions). An example of signing
 </li>
 
 <li>
-To ensure all your commits are signed, you may choose to add this alias to your global <code>.gitconfig</code>:
+To sign off without typing <code>-s</code> each time, you may add these aliases to your global <code>.gitconfig</code> and use <code>git cm</code> and <code>git amend</code>. Git ignores an alias that has the same name as a built-in command, so a plain <code>git commit</code> cannot be made to sign off this way:
 
 ~/.gitconfig
 
@@ -51,7 +51,6 @@ To ensure all your commits are signed, you may choose to add this alias to your 
 [alias]
   amend = commit -s --amend
   cm = commit -s -m
-  commit = commit -s
 </code></pre>
 
 Or you may configure your IDE, for example, VSCode to automatically sign-off commits for you:<a href="https://user-images.githubusercontent.com/7570704/64490167-98906400-d25a-11e9-8b8a-5f465b854d49.png" ><img src="https://user-images.githubusercontent.com/7570704/64490167-98906400-d25a-11e9-8b8a-5f465b854d49.png" width="50%"/></a>
@@ -83,7 +82,28 @@ To sign off a commit you have already written but have <em>not</em> pushed:
 <pre><code>$ git commit --amend -s --no-edit</code></pre>
 
 Once the branch is pushed, amending reaches only its tip, and a DCO failure usually names more
-than one commit. Sign off every commit the pull request carries and replace the pushed branch:
+than one commit. Meshery accepts individual DCO remediation commits, so the preferred repair
+rewrites nothing: the author of each unsigned commit adds one more commit, signed off with
+<code>git commit -s</code>, whose message has a line per unsigned commit. If there is nothing
+to stage, create the empty commit with <code>git commit --allow-empty -s</code> instead - a
+plain <code>git commit -s</code> refuses an empty commit - then push it:
+
+<pre><code>I, Jane Smith &lt;jane.smith@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;</code></pre>
+
+A rebase gives every replayed commit a new SHA, so a remediation commit that names the old
+SHA no longer covers the unsigned commit. Create the remediation commit only after the branch
+reaches its final base, name the full SHA as it appears on the branch, and recreate the
+remediation commit after any later rebase.
+
+Only a commit's own author can sign for it; a remediation commit from someone else is not
+accepted. Use the unsigned commit's own name and email, both as the remediation commit's
+author and in the sign-off line: if your Git identity has changed since the unsigned commit,
+the DCO check will not match a remediation signed with the new identity.
+</li>
+
+<li>
+Alternatively, when the branch is yours alone, sign off every commit the pull request carries
+and replace the pushed branch:
 
 <pre><code>$ git rebase &lt;base-branch&gt; --signoff
 $ git push --force-with-lease</code></pre>
@@ -177,7 +197,21 @@ The automated pipeline executes 9 structured stages:
 <ul>
 <li><strong>Attestation Matching:</strong> The CI check <code>PR must be raised via no-mistakes</code> verifies that the pull request description contains a valid attestation matching the current <code>head_sha</code> and that <code>review</code>, <code>test</code>, and <code>document</code> steps are marked <code>completed</code>. After pushing new commits, re-run the gate so the attestation covers the new head; an attestation for an older commit fails the check. Before a follow-up commit, run <code>no-mistakes axi status</code> and follow its <code>branch_sync.next_action</code>: when it says <code>sync</code>, run <code>no-mistakes axi sync</code> first, since the gate may have advanced the published branch past your local copy.</li>
 <li><strong>Separate DCO Check:</strong> All commits must include a sign-off trailer (<code>git commit -s</code>) to satisfy GitHub's independent <code>DCO</code> status check.</li>
-<li><strong>Exempt Paths:</strong> Pull requests whose changed paths are strictly documentation (<code>docs/**</code>, <code>CNAME</code>) or CI workflows (<code>.github/workflows/**</code>) are automatically exempt from the pipeline requirement.</li>
+<li><strong>Exempt Paths:</strong> Pull requests are automatically exempt from the pipeline requirement only when every changed path is documentation or the docs website (<code>docs/**</code>, root <code>CNAME</code>, and markdown files outside <code>server/</code>, <code>ui/</code>, <code>provider-ui/</code>, <code>mesheryctl/</code>, <code>install/</code>, and <code>models/</code>) or CI (<code>.github/workflows/**</code>, <code>.github/actions/**</code>, <code>.github/scripts/**</code>, and CI config files directly under <code>.github/</code>).</li>
+</ul>
+
+<h4>7. Troubleshooting Common Pitfalls</h4>
+<ul>
+<li><strong>Sparse / Partial &amp; Shallow Clones:</strong> Shallow clones fail when pushing to the local gate repository with <code>shallow update not allowed</code>. Unshallow history first (<code>git fetch --unshallow</code>), and note that blobless partial clones (<code>--filter=blob:none</code>) trigger large promisor fetches when pushing to an empty local gate bare repository.</li>
+<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run.</li>
+<li><strong>GitHub Codespaces <code>HTTP 403</code> in <code>step pr</code>:</strong> Fork Codespaces inject an ambient <code>GITHUB_TOKEN</code> that overrides <code>gh auth login</code>, causing <code>step pr</code> to fail with <code>gh: Resource not accessible by integration (HTTP 403)</code>. Unset <code>GITHUB_TOKEN</code> and export your authenticated CLI token before running the gate:
+<pre><code>unset GITHUB_TOKEN
+export GH_TOKEN="$(gh auth token)"</code></pre>
+If the daemon was already running, restart it so it picks up the new environment (<code>no-mistakes daemon restart</code>); wait until no runs are pending or running first, or use <code>--when-idle</code> to schedule the restart, and do not force it while runs are active.
+</li>
+<li><strong>Pipeline Commits &amp; DCO Sign-off:</strong> Commits generated automatically by pipeline steps (such as <code>no-mistakes(document)</code>) do not include a <code>Signed-off-by</code> trailer and can trigger a <code>DCO</code> check failure. Sync the branch (<code>no-mistakes axi sync</code>) and add a signed-off DCO remediation commit before re-running the gate, following the sign-off instructions above: use the unsigned commit's own name and email, and its full SHA:
+<pre><code>git commit --allow-empty -s -m "DCO Remediation Commit for Your Name &lt;you@example.com&gt;" -m "I, Your Name &lt;you@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;"</code></pre>
+</li>
 </ul>
 
 <p>

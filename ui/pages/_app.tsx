@@ -81,7 +81,7 @@ import { useThemePreference } from '@/theme/hooks';
 import { CssBaseline, NoSsr, SistentThemeProvider } from '@/theme';
 import { ErrorBoundary } from '@sistent/sistent';
 import { LoadSessionGuard } from '@/rtk-query/ability';
-import { useGetLoggedInUserQuery } from '@/rtk-query/user';
+import { useGetLoggedInUserQuery, useGetSelectedOrganization } from '@/rtk-query/user';
 import CustomErrorFallback from '@/components/shared/ErrorBoundary/ErrorBoundary';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import {
@@ -150,33 +150,33 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   });
 
   // ── PermissionProvider: CASL adapter ──────────────────────
-  // Sistent permission checks are delegated to the existing CASL `ability` instance here.
-  // If CASL is replaced later, only this adapter should need to change.
+  // Sistent permission checks delegate to the existing CASL ability here.
+  // Replacing this adapter does not require changes in Sistent.
   const userHasPermission = useCallback(
     (key) => ability.can(key.id, _.lowerCase(key.function)),
     // `ability` is a module-level singleton; the reference never changes.
     // Re-creating this callback is intentionally avoided.
-
     [],
   );
 
   const { data: loggedInUser } = useGetLoggedInUserQuery({});
+  const { selectedOrganization } = useGetSelectedOrganization();
 
   const permissionUserContext = useMemo(() => {
     const firstName = loggedInUser?.firstName || loggedInUser?.first_name || '';
     const lastName = loggedInUser?.lastName || loggedInUser?.last_name || '';
     const userName = `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
 
-    // Show the provider/registration org (e.g. "Meshery Cloud", "Exoscale")
-    // identity regardless of which org they've switched to.
-    const orgName = providerCapabilities?.providerName || '';
+    // Prefer the provider/registration org (e.g. "Meshery Cloud", "Exoscale").
+    // Fall back to the selected organization when no provider identity exists.
+    const orgName = providerCapabilities?.providerName || selectedOrganization?.name || '';
 
     return {
       userName,
       orgName,
       roleNames: loggedInUser?.roleNames || [],
     };
-  }, [loggedInUser, providerCapabilities?.providerName]);
+  }, [loggedInUser, providerCapabilities?.providerName, selectedOrganization]);
 
   // Holds the live controller-status SSE subscription ({ dispose }) so
   // initSubscriptions can tear down the previous stream and the bootstrap
@@ -427,7 +427,10 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     }
 
     try {
-      const result = await fetchOrganizations({}).unwrap();
+      // Every organization, so a session org past the server's default first
+      // page is found instead of being replaced by organizations[0]. This is the
+      // generated endpoint, so the key is camelCase pageSize.
+      const result = await fetchOrganizations({ pageSize: 'all' }).unwrap();
       let organizationToSet;
       const sessionOrg = currentOrg ? JSON.parse(currentOrg) : null;
 

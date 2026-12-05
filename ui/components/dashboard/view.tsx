@@ -85,10 +85,65 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
   const ping = useKubernetesHook();
   const { getResourceCleanData } = useResourceCleanData();
   const router = useRouter();
-  const cleanData = useMemo(
-    () => getResourceCleanData({ resource, router }),
-    [getResourceCleanData, resource, router],
-  );
+  const cleanData = useMemo(() => {
+    let conditions: { type: string; status: string; reason?: string; message?: string }[] = [];
+    let safeResource = resource;
+    if (
+      (resource?.kind === 'Node' || resource?.component?.kind === 'Node') &&
+      typeof resource?.status?.attribute === 'string'
+    ) {
+      try {
+        const parsed = JSON.parse(resource.status.attribute);
+        if (Array.isArray(parsed?.conditions)) {
+          conditions = parsed.conditions.filter(
+            (entry): entry is { type: string; status: string; reason?: string; message?: string } =>
+              typeof entry?.type === 'string' && typeof entry?.status === 'string',
+          );
+          if (conditions.length !== parsed.conditions.length) {
+            safeResource = {
+              ...resource,
+              status: {
+                ...resource.status,
+                attribute: JSON.stringify({ ...parsed, conditions }),
+              },
+            };
+          }
+        } else if (parsed && typeof parsed === 'object') {
+          safeResource = {
+            ...resource,
+            status: {
+              ...resource.status,
+              attribute: JSON.stringify({ ...parsed, conditions: [] }),
+            },
+          };
+        } else {
+          safeResource = {
+            ...resource,
+            status: { ...resource.status, attribute: '{}' },
+          };
+        }
+      } catch {
+        safeResource = {
+          ...resource,
+          status: { ...resource.status, attribute: '{}' },
+        };
+      }
+    }
+
+    const data = getResourceCleanData({ resource: safeResource, router });
+    if (data.kind !== 'Node') return data;
+
+    const readiness = conditions.find(({ type }) => type === 'Ready')?.status;
+    const status = readiness === 'True' ? 'Ready' : readiness === 'False' ? 'NotReady' : 'Unknown';
+
+    return {
+      ...data,
+      status,
+      conditions: conditions.map(({ type, status, reason, message }) =>
+        [`${type}: ${status}`, reason, message].filter(Boolean).join(' - '),
+      ),
+    };
+  }, [getResourceCleanData, resource, router]);
 
   const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
 
