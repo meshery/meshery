@@ -53,7 +53,7 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `RELEASEDRAFTER_PAT`: Personal access token for Release Drafter, used for release notes generation
 - `REMOTE_PROVIDER_TEST_USER_TOKEN`: Maintained session token for the purpose-built remote-provider CI test user. This is the token the E2E workflow (`test-e2e.yml`, as `PROVIDER_TOKEN`) and the mesheryctl BATS suite (`mesheryctl-e2e.yaml`, as `MESHERY_PROVIDER_TOKEN`) authenticate with.
 - `REMOTE_PROVIDER_USER_EMAIL`: Email used for authentication in Playwright tests
-- `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.js` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
+- `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.ts` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
 
 The Docker Hub user, `mesheryci`, belongs to the "ciusers" team in Docker Hub and acts as the service account under which these automated builds are being pushed. Every time a new Docker Hub repository is created we have to grant “Admin” (in order to update the README in the Docker Hub repository) permissions to the ciusers team.
 
@@ -545,7 +545,7 @@ The Meshery documentation site is built with [Hugo](https://gohugo.io/) using th
 
 When a new major version is cut:
 
-1. Update the version metadata in `docs/config.toml` (or the corresponding Hugo `params` block) so the site footer and version selector reflect the new release line.
+1. Update the version metadata in `docs/hugo.toml` (or the corresponding Hugo `params` block) so the site footer and version selector reflect the new release line.
 1. Add or update the release notes file at `docs/content/en/project/releases/<version>.md` (one file per release; the [release-flow workflow](https://github.com/meshery/meshery/actions) drafts these for maintainer review).
 1. If deprecating a docs section, mark the affected page with `aliases:` / `expiryDate:` in its front matter so Hugo emits redirects rather than 404s.
 1. To preview locally, install Hugo (extended) and run `make docs` from the repo root — the Makefile target wraps `hugo server` with the project's content path.
