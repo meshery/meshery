@@ -344,7 +344,7 @@ rename fails loudly. Detail and regression test:
 - Setup: `make test-setup-ui`
 
 Five E2E invariants. Each one's reasoning, evidence, run IDs and history live in
-`docs/content/en/project/contributing/ui/tests.md` - read it before changing the workflow
+`docs/content/en/project/contributing/ui/tests/index.md` - read it before changing the workflow
 or the setup projects.
 
 - **The job gates on the Playwright verdict.** The final step of
@@ -443,7 +443,7 @@ Remote Components loaded via `@paciolan/remote-component`. Two rules:
   `ui/utils/eventBus.ts` typed as `EventBus<MesheryExtensionEvent>` — a bare
   `new EventBus()` disables publish-site checking entirely.
 
-Detail: [UI Extensions](./docs/content/en/project/contributing/ui/ui.md).
+Detail: [UI Extensions](./docs/content/en/project/contributing/ui/ui/index.md).
 
 ### GraphQL
 
@@ -547,7 +547,7 @@ worked detail behind them — open the one that matches what you are working on.
 |---|---|
 | A schema, an API contract, or a consumer of one | [Contributing to Meshery Schemas](./docs/content/en/project/contributing/contributing-schemas.md) |
 | RTK Query, generated hooks, cache tags | [Schema-Driven UI Development](./docs/content/en/project/contributing/ui/schemas.md) |
-| Playwright E2E, the E2E CI job, its credentials | [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests.md) |
+| Playwright E2E, the E2E CI job, its credentials | [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests/index.md) |
 | A build that fails for an unrelated-looking reason | [Build Environment Gotchas](./docs/content/en/project/contributing/contributing-build-environment.md) |
 | MeshKit error codes | [How to write MeshKit compatible errors](./docs/content/en/project/contributing/contributing-error.md) |
 | A Go lint rule firing, or adding one | [Go Lint Rules](./docs/content/en/project/contributing/contributing-lint.md) |
@@ -557,7 +557,7 @@ worked detail behind them — open the one that matches what you are working on.
 | Connections and credential secrets | [Connections](./docs/content/en/project/contributing/models/connections.md) |
 | A permission-gated page, control or key | [Extensibility: Authorization](./docs/content/en/reference/extensibility/authorization/index.md) |
 | Providers, `PROVIDER` enforcement, boot-time seeding | [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md) |
-| UI extensions, Remote Components | [Contributing to Meshery UI](./docs/content/en/project/contributing/ui/ui.md) |
+| UI extensions, Remote Components | [Contributing to Meshery UI](./docs/content/en/project/contributing/ui/ui/index.md) |
 | `mesheryctl`, golden files | [Contributing to Meshery CLI](./docs/content/en/project/contributing/cli/cli.md) |
 | A docs page, its assets or shortcodes | [Contributing to Meshery Docs](./docs/content/en/project/contributing/contributing-docs/docs.md) |
 | Agent definitions, skills, hooks | [.agents/README.md](./.agents/README.md) |
