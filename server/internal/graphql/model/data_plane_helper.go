@@ -42,11 +42,16 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 		if !strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") {
 			continue
 		}
+		found := false
 		for j := range containers {
 			if containers[j].Name == status.Name {
 				container = containers[j]
+				found = true
 				break
 			}
+		}
+		if !found {
+			continue
 		}
 		// Started is nil until the kubelet reports startup-probe status; treat unknown as not started.
 		started := status.Started != nil && *status.Started
@@ -131,7 +136,7 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 }
 
 // BatchGetDataPlaneState fetches data-plane proxy containers for multiple clusters
-// and mesh selectors in a single batched SQL query with cluster_id pushdown,
+// and mesh selectors in a single batched SQL query with cluster_id and namespace pushdown,
 // grouping results by clusterID.
 func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*DataPlane, error) {
 	if len(clusterIDs) > 0 {
@@ -147,6 +152,17 @@ func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider 
 			}
 		}
 		clusterIDs = uniq
+	}
+	if len(selectors) > 0 {
+		seenSel := make(map[MeshType]struct{}, len(selectors))
+		uniqSel := make([]MeshType, 0, len(selectors))
+		for _, s := range selectors {
+			if _, ok := seenSel[s]; !ok {
+				seenSel[s] = struct{}{}
+				uniqSel = append(uniqSel, s)
+			}
+		}
+		selectors = uniqSel
 	}
 
 	resultMap := make(map[string][]*DataPlane, len(clusterIDs))
@@ -186,6 +202,7 @@ func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider 
 			Preload("Status").
 			Preload("Spec").
 			Where("cluster_id IN (?)", clusterIDs).
+			Where("EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)", allNamespaces).
 			Where("EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.attribute LIKE ? AND rsp.id = kubernetes_resources.id)", `%proxy%`).
 			Where("EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.attribute LIKE ? AND rst.id = kubernetes_resources.id)", `%proxy%`).
 			Find(&object, "kind = ?", "Pod")

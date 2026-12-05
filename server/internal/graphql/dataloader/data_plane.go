@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +43,8 @@ func newDataPlaneBatchLoader(ctx context.Context, providerGetter func(ctx contex
 }
 
 // Load loads data planes for a single cluster ID, batching concurrent requests within the batch window.
+// Internally it fetches and caches all mesh types per cluster, and filters the returned slice to the
+// requested selectors (or returns all cached mesh types if selectors is empty).
 func (l *DataPlaneBatchLoader) Load(clusterID string, selectors []model.MeshType) ([]*model.DataPlane, error) {
 	if clusterID == "" {
 		return nil, nil
@@ -53,7 +56,7 @@ func (l *DataPlaneBatchLoader) Load(clusterID string, selectors []model.MeshType
 	l.mu.Lock()
 	if cached, ok := l.cache[clusterID]; ok {
 		l.mu.Unlock()
-		return slices.Clone(cached), nil
+		return filterDataPlanesBySelectors(cached, selectors), nil
 	}
 
 	resultChan := make(chan dataPlaneBatchResult, 1)
@@ -68,10 +71,38 @@ func (l *DataPlaneBatchLoader) Load(clusterID string, selectors []model.MeshType
 
 	select {
 	case res := <-resultChan:
-		return res.data, res.err
+		if res.err != nil {
+			return nil, res.err
+		}
+		return filterDataPlanesBySelectors(res.data, selectors), nil
 	case <-l.ctx.Done():
 		return nil, l.ctx.Err()
 	}
+}
+
+func filterDataPlanesBySelectors(all []*model.DataPlane, selectors []model.MeshType) []*model.DataPlane {
+	if len(selectors) == 0 {
+		return slices.Clone(all)
+	}
+	byName := make(map[string]*model.DataPlane, len(all))
+	for _, dp := range all {
+		if dp != nil {
+			byName[dp.Name] = dp
+		}
+	}
+	seen := make(map[string]struct{}, len(selectors))
+	filtered := make([]*model.DataPlane, 0, len(selectors))
+	for _, s := range selectors {
+		name := strings.ToLower(s.String())
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		if dp, ok := byName[name]; ok {
+			filtered = append(filtered, dp)
+		}
+	}
+	return filtered
 }
 
 // LoadMany loads data planes for multiple cluster IDs, leveraging batching and in-memory cache.

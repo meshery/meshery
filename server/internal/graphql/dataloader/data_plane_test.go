@@ -103,6 +103,8 @@ func TestDataPlaneDataLoader_BatchingAndQueryReduction(t *testing.T) {
 	queriesWithLoader := atomic.LoadInt64(queryCount)
 
 	assert.Less(t, queriesWithLoader, queriesWithoutLoader, "DataPlaneLoader should reduce query count from O(N*M) to O(1)")
+	// 1 Pod query + 3 GORM Preload queries (KubernetesResourceMeta, Status, Spec) = 4 queries regardless of cluster count.
+	assert.LessOrEqual(t, queriesWithLoader, int64(4), "DataPlaneLoader should issue O(1) batched SQL queries")
 	assert.Len(t, results, len(clusters))
 	for _, cid := range clusters {
 		var istioProxies []*model.Container
@@ -139,8 +141,17 @@ func TestDataPlaneDataLoader_SelectorIsolation(t *testing.T) {
 	res2, err := loader.DataPlaneLoader.Load("cluster-iso", []model.MeshType{model.MeshTypeLinkerd})
 	require.NoError(t, err)
 
-	// Second Load hits request-scoped cache without issuing another DB query.
-	assert.Equal(t, res1, res2)
+	// Load filters the cached all-mesh result to the requested selectors while hitting the cache on the second call.
+	require.Len(t, res1, 1)
+	assert.Equal(t, "istio", res1[0].Name)
+	require.Len(t, res1[0].Proxies, 1)
+	assert.Equal(t, "gw-istio", res1[0].Proxies[0].ControlPlaneMemberName)
+
+	require.Len(t, res2, 1)
+	assert.Equal(t, "linkerd", res2[0].Name)
+	require.Len(t, res2[0].Proxies, 1)
+	assert.Equal(t, "web-linkerd", res2[0].Proxies[0].ControlPlaneMemberName)
+
 	queriesAfterBoth := atomic.LoadInt64(queryCount)
 
 	res3, err := loader.DataPlaneLoader.Load("cluster-iso", []model.MeshType{model.MeshTypeIstio})
@@ -189,4 +200,106 @@ func TestDataPlaneDataLoader_PanicRecovery(t *testing.T) {
 	_, err := loader.DataPlaneLoader.Load("cluster-panic", model.AllMeshType)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "panic")
+}
+
+func TestBatchGetDataPlaneState_DuplicateSelectors(t *testing.T) {
+	db, _ := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	seedDataPlanePod(t, db, "pod-dup", "cluster-dup", "gw-dup", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	provider := &mockProvider{dbHandler: db}
+
+	resultMap, err := model.BatchGetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio, model.MeshTypeIstio},
+		provider,
+		[]string{"cluster-dup"},
+	)
+	require.NoError(t, err)
+	dps := resultMap["cluster-dup"]
+	require.Len(t, dps, 1)
+	assert.Equal(t, "istio", dps[0].Name)
+	require.Len(t, dps[0].Proxies, 1)
+	assert.Equal(t, "gw-dup", dps[0].Proxies[0].ControlPlaneMemberName)
+}
+
+func TestBatchGetDataPlaneState_NamespacePushdownExcludesNonMatching(t *testing.T) {
+	db, _ := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	seedDataPlanePod(t, db, "pod-match", "cluster-ns", "gw-match", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedDataPlanePod(t, db, "pod-nonmatch", "cluster-ns", "app-default", "default", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	provider := &mockProvider{dbHandler: db}
+
+	resultMap, err := model.BatchGetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio},
+		provider,
+		[]string{"cluster-ns"},
+	)
+	require.NoError(t, err)
+	dps := resultMap["cluster-ns"]
+	require.Len(t, dps, 1)
+	assert.Equal(t, "istio", dps[0].Name)
+	require.Len(t, dps[0].Proxies, 1)
+	assert.Equal(t, "gw-match", dps[0].Proxies[0].ControlPlaneMemberName)
+}
+
+func TestBatchGetDataPlaneState_MismatchedSpecAndStatusSkipped(t *testing.T) {
+	db, _ := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	id := "pod-mismatch"
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        id,
+		ClusterID: "cluster-mismatch",
+		Kind:      "Pod",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:        id,
+		ClusterID: "cluster-mismatch",
+		Name:      "gw-mismatch",
+		Namespace: "istio-system",
+		UID:       "uid-mismatch",
+	}).Error)
+
+	specBytes, err := encoding.Marshal(corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "sidecar-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceSpec{
+		ID:        id,
+		Attribute: string(specBytes),
+	}).Error)
+
+	started := true
+	statusBytes, err := encoding.Marshal(corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{
+				Name:    "different-proxy",
+				Image:   "docker.io/istio/proxyv2:1.20.0",
+				Started: &started,
+				Ready:   true,
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceStatus{
+		ID:        id,
+		Attribute: string(statusBytes),
+	}).Error)
+
+	provider := &mockProvider{dbHandler: db}
+	resultMap, err := model.BatchGetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio},
+		provider,
+		[]string{"cluster-mismatch"},
+	)
+	require.NoError(t, err)
+	dps := resultMap["cluster-mismatch"]
+	require.Len(t, dps, 1)
+	assert.Empty(t, dps[0].Proxies, "mismatched spec/status names must not append a nameless proxy entry")
 }
