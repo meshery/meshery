@@ -289,10 +289,12 @@ export function makeTitle(rawdata, res) {
     title.push('Nodes:');
     res.kubernetes?.nodes?.forEach((node, ind) => {
       title.push(`Node ${ind + 1} - \nHostname: ${node.hostname} \nCPU: ${
-        node.allocatable_cpu
-      } \nMemory: ${node.allocatable_memory} \nArch: ${node.architecture} \nOS: ${node.os_image}
-                    \nKubelet version: ${node.kubelet_version} \nContainer runtime: ${
-                      node.container_runtime_version
+        node.allocatableCpu ?? node.allocatable_cpu
+      } \nMemory: ${node.allocatableMemory ?? node.allocatable_memory} \nArch: ${node.architecture} \nOS: ${
+        node.osImage ?? node.os_image
+      }
+                    \nKubelet version: ${node.kubeletVersion ?? node.kubelet_version} \nContainer runtime: ${
+                      node.containerRuntimeVersion ?? node.container_runtime_version
                     }`);
     });
   }
