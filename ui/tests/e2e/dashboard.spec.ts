@@ -13,9 +13,21 @@ const CATEGORY_TABS = [
   'CRDS',
 ] as const;
 
-function dashboardTab(page: Page, label: string) {
+// Tabs and LayoutActionButton wrap visible labels in <CustomTooltip>, which
+// sets aria-label to the tooltip description on hover and overrides the
+// control's accessible name (e.g. clicking Edit leaves the pointer over Cancel).
+// Match by exact rendered label text instead of accessible name.
+function dashboardControl(page: Page, role: 'tab' | 'button', label: string) {
   const labelText = `:text-is(${JSON.stringify(label)})`;
-  return page.getByRole('tab').and(page.locator(`${labelText}, :has(${labelText})`));
+  return page.getByRole(role).and(page.locator(`${labelText}, :has(${labelText})`));
+}
+
+function dashboardTab(page: Page, label: string) {
+  return dashboardControl(page, 'tab', label);
+}
+
+function dashboardActionButton(page: Page, label: string) {
+  return dashboardControl(page, 'button', label);
 }
 
 function hasSingleQueryValue(name: string, value: string) {
@@ -60,7 +72,7 @@ test.describe('Dashboard', () => {
     }
 
     await expect(dashboardTab(page, 'Overview')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(dashboardActionButton(page, 'Edit')).toBeVisible();
   });
 
   test('Node and Namespace tabs show search and a Name column', async ({ page }) => {
@@ -106,15 +118,15 @@ test.describe('Dashboard', () => {
     });
 
     const widgetsHeading = page.getByRole('heading', { name: 'Widgets', exact: true });
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save and Close', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+    await dashboardActionButton(page, 'Edit').click();
+    await expect(dashboardActionButton(page, 'Cancel')).toBeVisible();
+    await expect(dashboardActionButton(page, 'Save')).toBeVisible();
+    await expect(dashboardActionButton(page, 'Save and Close')).toBeVisible();
+    await expect(dashboardActionButton(page, 'Reset')).toBeVisible();
     await expect(widgetsHeading).toBeVisible();
 
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await dashboardActionButton(page, 'Cancel').click();
+    await expect(dashboardActionButton(page, 'Edit')).toBeVisible();
     await expect(widgetsHeading).toBeHidden();
     expect(preferenceWrites).toEqual([]);
   });
