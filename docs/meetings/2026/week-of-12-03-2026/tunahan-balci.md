@@ -19,7 +19,7 @@ I have experience with the following technologies:
 - .NET Core, ASP.NET Core
 - Java (Spring Boot)
 
-I look forward to work with and learn from everyone!
+I look forward to working with and learning from everyone!
 
 Contacts:
 - Linkedın: https://www.linkedin.com/in/tunahan-balci-584320318/
