@@ -7,7 +7,7 @@
 // $defs and dependentSchemas are treated as names, not keywords, so a property
 // called "nullable" is not counted as the nullable keyword.
 //
-// Usage, from the repository root: go run ./server/tools/schemasurvey -models models [-json out.json]
+// Usage, from server/tools (its own Go module): go run ./schemasurvey -models ../../models [-json out.json]
 package main
 
 import (
@@ -214,7 +214,7 @@ func record(occ, files counter, features counter, st *Stats, model, rel, prefix 
 }
 
 func main() {
-	modelsDir := flag.String("models", "models", "path to meshery/models")
+	modelsDir := flag.String("models", "../../models", "path to meshery/models")
 	jsonOut := flag.String("json", "", "optional path to write the raw counts as JSON")
 	flag.Parse()
 

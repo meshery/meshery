@@ -8,6 +8,8 @@ on:
       - "**.golden"
       - ".github/workflows/go-testing-ci.yml"
       - ".github/.golangci.yml"
+      - "go.mod"
+      - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
   pull_request:
@@ -18,6 +20,8 @@ on:
       - "**.golden"
       - ".github/workflows/go-testing-ci.yml"
       - ".github/.golangci.yml"
+      - "go.mod"
+      - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
   workflow_dispatch:

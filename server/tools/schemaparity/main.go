@@ -11,10 +11,10 @@
 //	          validate each with both, and report every disagreement
 //	latency   load / validate timings for the component files given as args
 //
-// Usage, from the repository root:
+// Usage, from server/tools (its own Go module):
 //
-//	go run ./server/tools/schemaparity -phase parity -models models -out parity.json
-//	go run ./server/tools/schemaparity -phase latency models/kubedb-crds/2026.11.15/v1.0.0/components/Milvus.json
+//	go run ./schemaparity -phase parity -models ../../models -out parity.json
+//	go run ./schemaparity -phase latency ../../models/kubedb-crds/2026.11.15/v1.0.0/components/Milvus.json
 package main
 
 import (
@@ -233,7 +233,7 @@ func writeJSON(path string, v interface{}) error {
 }
 
 func main() {
-	modelsDir := flag.String("models", "models", "path to the models/ directory")
+	modelsDir := flag.String("models", "../../models", "path to the models/ directory")
 	out := flag.String("out", "", "optional path for the raw results as JSON")
 	phase := flag.String("phase", "parity", "load | nullable | parity | latency (component files as args)")
 	runs := flag.Int("runs", 15, "latency: runs per measurement (the median is reported)")
