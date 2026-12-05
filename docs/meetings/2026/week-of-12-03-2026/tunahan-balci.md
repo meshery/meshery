@@ -1,11 +1,26 @@
 Hello, I'm Tunahan Balcı.
 
-I'm a Senior Year Software Engineering Student at TED University, Turkiye.
-I'm particularly interested in DevOps, Cloud Native infrastructure and backend development fields.
+I'm a Senior Year Software Engineering Student at TED University, Türkiye. 
+Also, I'm currently working as a Long Term DevOps Engineer Intern at TURKSAT, Türkiye's leading satellite communications & software company. 
+My areas of interest are in DevOps, Cloud Native infrastructure and backend development fields.
+
+I have experience with the following technologies:
+- Kubernetes (on-prem: kubeadm, K3S; GPU Computing with Nvidia Operator)
+- Kubernetes Autoscaling (KEDA Autoscaler, HPA)
+- GitOps tools (HadoLint, Semgrep SAST, Trivy, Harbor)
+- DevSecOps tools (Kyverno, Calico, Vault, Sealed Secrets)
+- Observability tools & libraries (Prometheus, Grafana, Alertmanager, Alloy, Loki, Open Telemetry)
+- CI/CD pipelines (Github Actions, GitLab CI; on-prem runner setups)
+- Linux (mainly Debian)
+- Infrastructure automation (Ansible, VirtualBox, shell scripting)
+- Go (mainly networking libraries)
+- Python (FastAPI)
+- Javascript (Express, Node, React)
+- .NET Core, ASP.NET Core
+- Java (Spring Boot)
 
 I look forward to work with and learn from everyone!
 
 Contacts:
 - Linkedın: https://www.linkedin.com/in/tunahan-balci-584320318/
-- Github: https://github.com/TunahanBalci
 - Portfolio Website: https://tunahanbalci.dev
