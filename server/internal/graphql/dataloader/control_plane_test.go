@@ -157,8 +157,9 @@ func TestControlPlaneDataLoader_BatchingAndQueryReduction(t *testing.T) {
 	t.Logf("Query count without DataLoader (N=5): %d", queriesWithoutLoader)
 	t.Logf("Query count with DataLoader (N=5): %d", queriesWithLoader)
 
-	// DataLoader should execute significantly fewer queries (1 batched query vs 5 separate queries)
+	// DataLoader should execute O(1) batched SQL queries (1 Pod query + 2 Preloads: KubernetesResourceMeta, Spec)
 	assert.Less(t, queriesWithLoader, queriesWithoutLoader, "DataLoader should reduce query count from O(N) to O(1)")
+	assert.LessOrEqual(t, queriesWithLoader, int64(3), "ControlPlaneLoader should issue at most 3 SQL queries regardless of cluster/selector count")
 
 	// 3. Cache Test: Loading the same clusters again in the same request should result in 0 new queries
 	atomic.StoreInt64(queryCount, 0)
@@ -245,4 +246,56 @@ func TestControlPlane_DuplicateClusterIDs(t *testing.T) {
 	// Duplicate cluster IDs must not duplicate the control plane members
 	assert.Len(t, res[0].Members, 1)
 	assert.Equal(t, "istiod-dup", res[0].Members[0].Name)
+}
+
+func TestBatchGetControlPlaneState_NamespacePushdownAndDuplicateSelectors(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+
+	seedPod(t, dbHandler, "pod-cp-match", "cluster-cp-ns", "istiod-match", "istio-system", "docker.io/istio/pilot:1.20.0")
+	seedPod(t, dbHandler, "pod-cp-nonmatch", "cluster-cp-ns", "app-default", "default", "docker.io/istio/pilot:1.20.0")
+	seedPod(t, dbHandler, "pod-cp-other-cluster", "cluster-cp-other", "istiod-other", "istio-system", "docker.io/istio/pilot:1.20.0")
+
+	var sqlFetchedIDs []string
+	require.NoError(t, dbHandler.Callback().Query().After("gorm:query").Register("test:cp_capture_pushdown", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "kubernetes_resources" {
+			if rows, ok := tx.Statement.Dest.(*[]meshsyncmodel.KubernetesResource); ok {
+				for _, r := range *rows {
+					sqlFetchedIDs = append(sqlFetchedIDs, r.ID)
+				}
+			}
+		}
+	}))
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	resultMap, err := model.BatchGetControlPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio, model.MeshTypeIstio},
+		prov,
+		[]string{"cluster-cp-ns", "cluster-cp-ns", ""},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pod-cp-match"}, sqlFetchedIDs, "SQL cluster_id and EXISTS namespace pushdown must exclude non-matching clusters and namespaces")
+	cps := resultMap["cluster-cp-ns"]
+	require.Len(t, cps, 1, "duplicate selectors must be deduplicated")
+	assert.Equal(t, "istio", cps[0].Name)
+	require.Len(t, cps[0].Members, 1)
+	assert.Equal(t, "istiod-match", cps[0].Members[0].Name)
+}
+
+func TestBatchGetControlPlaneState_MissingSpecSkippedSafely(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+
+	seedPod(t, dbHandler, "pod-cp-nil-spec", "cluster-cp-nil", "istiod-nil", "istio-system", "docker.io/istio/pilot:1.20.0")
+	require.NoError(t, dbHandler.Exec("DELETE FROM kubernetes_resource_specs WHERE id = ?", "pod-cp-nil-spec").Error)
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	resultMap, err := model.BatchGetControlPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio},
+		prov,
+		[]string{"cluster-cp-nil"},
+	)
+	require.NoError(t, err)
+	require.Len(t, resultMap["cluster-cp-nil"], 1)
+	assert.Empty(t, resultMap["cluster-cp-nil"][0].Members)
 }

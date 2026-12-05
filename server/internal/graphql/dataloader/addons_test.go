@@ -15,6 +15,7 @@ import (
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func seedService(t *testing.T, db *database.Handler, id, clusterID, name, namespace string) {
@@ -109,8 +110,9 @@ func TestAddonDataLoader_BatchingAndQueryReduction(t *testing.T) {
 	t.Logf("Addons Query count without DataLoader (N=5): %d", queriesWithoutLoader)
 	t.Logf("Addons Query count with DataLoader (N=5): %d", queriesWithLoader)
 
-	// DataLoader should execute significantly fewer queries
+	// DataLoader should execute O(1) batched SQL queries (1 Service query + 1 KubernetesResourceMeta Preload)
 	assert.Less(t, queriesWithLoader, queriesWithoutLoader, "DataLoader should reduce query count from O(N) to O(1)")
+	assert.LessOrEqual(t, queriesWithLoader, int64(2), "AddonLoader should issue at most 2 SQL queries regardless of cluster/selector count")
 
 	// 3. Cache Test: Loading the same clusters again in the same request should result in 0 new queries
 	atomic.StoreInt64(queryCount, 0)
@@ -291,4 +293,37 @@ func TestAddonDataLoader_PanicRecovery(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "addon batch loader panic")
 	assert.Nil(t, res)
+}
+
+func TestBatchGetAddonsState_NamespacePushdownAndDuplicateSelectors(t *testing.T) {
+	dbHandler, _ := setupTestDB(t)
+
+	seedService(t, dbHandler, "svc-addon-match", "cluster-addon-ns", "grafana", "istio-system")
+	seedService(t, dbHandler, "svc-addon-nonmatch", "cluster-addon-ns", "grafana", "default")
+	seedService(t, dbHandler, "svc-addon-other", "cluster-addon-other", "grafana", "istio-system")
+
+	var sqlFetchedIDs []string
+	require.NoError(t, dbHandler.Callback().Query().After("gorm:query").Register("test:addons_capture_pushdown", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "kubernetes_resources" {
+			if rows, ok := tx.Statement.Dest.(*[]meshsyncmodel.KubernetesResource); ok {
+				for _, r := range *rows {
+					sqlFetchedIDs = append(sqlFetchedIDs, r.ID)
+				}
+			}
+		}
+	}))
+
+	prov := &mockProvider{dbHandler: dbHandler}
+	resultMap, err := model.BatchGetAddonsState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio, model.MeshTypeIstio},
+		prov,
+		[]string{"cluster-addon-ns", "cluster-addon-ns", ""},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"svc-addon-match"}, sqlFetchedIDs, "SQL cluster_id and EXISTS namespace pushdown must exclude non-matching clusters and namespaces")
+	addons := resultMap["cluster-addon-ns"]
+	require.Len(t, addons, 1, "duplicate selectors must be deduplicated")
+	assert.Equal(t, "grafana", addons[0].Name)
+	assert.Equal(t, model.MeshTypeIstio.String(), addons[0].Owner)
 }
