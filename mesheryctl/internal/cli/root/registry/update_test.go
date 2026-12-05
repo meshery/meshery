@@ -2,10 +2,12 @@ package registry
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -64,4 +66,26 @@ func TestErrUpdateRegistry_WithNon200Status(t *testing.T) {
 	registryErr := ErrUpdateRegistry(err, "./models")
 	assert.NotNil(t, registryErr)
 	assert.Contains(t, registryErr.Error(), "404")
+}
+
+func TestUpdateCmd_UnexpectedArgs(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origLogDirPath := logDirPath
+	tempLogDir := filepath.Join(t.TempDir(), "logs", "registry")
+	logDirPath = tempLogDir
+	t.Cleanup(func() {
+		logDirPath = origLogDirPath
+		RegistryCmd.SetArgs(nil)
+	})
+
+	RegistryCmd.SetArgs([]string{"update", "unexpected-arg"})
+	err := RegistryCmd.Execute()
+	assert.Error(t, err)
+	assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "too many arguments specified")
+	assert.Contains(t, err.Error(), "Usage: mesheryctl registry update [flags]\nRun 'mesheryctl registry update --help' to see detailed help message")
+
+	_, statErr := os.Stat(tempLogDir)
+	assert.True(t, os.IsNotExist(statErr), "PreRunE must not create log directory when positional args are rejected")
 }
