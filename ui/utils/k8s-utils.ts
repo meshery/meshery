@@ -251,7 +251,7 @@ export function parseCpu(value) {
     : value.endsWith('m')
       ? 1000 * 1000
       : 1000 * 1000 * 1000;
-  // Check the converted result too: "1e300m" is finite before the unit
+  // Check the converted result too: "1e303m" is finite before the unit
   // conversion but overflows to Infinity after it.
   const result = number * multiplier;
   return Number.isFinite(result) ? result : 0;
