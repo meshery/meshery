@@ -79,7 +79,7 @@ func TestValidateMesh(t *testing.T) {
 	composeIstioAdapter := adapterLocationFromFixture(t, filepath.Join(fixturesDir, "sync.compose.golden"), "ISTIO")
 
 	syncURL := testContext.BaseURL + "/api/system/sync"
-	operationURL := testContext.BaseURL + "/api/system/adapter/operation"
+	operationURL := testContext.BaseURL + "/api/system/adapter/operation?contexts=all"
 
 	tests := []struct {
 		Name             string
