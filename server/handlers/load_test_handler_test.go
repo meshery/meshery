@@ -70,6 +70,66 @@ func TestLoadTestBlankName(t *testing.T) {
 	}
 }
 
+// TestLoadTestMalformedInputIsBadRequest verifies that unparseable load test input returns 400.
+func TestLoadTestMalformedInputIsBadRequest(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	tests := []struct {
+		name        string
+		req         func() *http.Request
+		code        string
+		errContains string
+	}{
+		{
+			name: "truncated JSON config",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString(`{"test": {"name": "x", `))
+				r.Header.Set("Content-Type", "application/json")
+				return r
+			},
+			code: models.ErrUnmarshalCode,
+		},
+		{
+			name: "badly indented YAML config",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString("test:\n  name: x\n   duration: 30s\n"))
+			},
+			code:        models.ErrUnmarshalCode,
+			errContains: "yaml:",
+		},
+		{
+			name: "query string with an invalid escape",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=http://example.com&headers=%zz", nil)
+			},
+			code: ErrParseBoolCode,
+		},
+		{
+			name: "duration too long to represent",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=http://example.com&t=3000000&dur=h", nil)
+			},
+			code: ErrParseBoolCode,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.LoadTestHandler(rec, tc.req(), nil, nil, provider)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			var body struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+			assert.Equal(t, tc.code, body.Code)
+			if tc.errContains != "" {
+				assert.Contains(t, rec.Body.String(), tc.errContains)
+			}
+		})
+	}
+}
+
 // TestLoadTestHandlerInvalidURL verifies that LoadTestHandler returns HTTP 400 with
 // ErrInvalidLTURLCode when supplied with a schemeless or relative URL, without panicking.
 func TestLoadTestHandlerInvalidURL(t *testing.T) {
