@@ -129,6 +129,35 @@ describe('globalEnvironmentContext slice', () => {
       );
       expect(state.selectedEnvs[env1.id].selectedConnections).toEqual([]);
     });
+
+    it('does not throw and is a no-op when the environment does not exist in selectedEnvs', () => {
+      const initial = globalEnvironmentContextReducer(undefined, { type: 'init' } as any);
+      expect(() =>
+        globalEnvironmentContextReducer(
+          initial,
+          unselectConnection({ envId: 'missing-env', connectionId: k8sConn.id }),
+        ),
+      ).not.toThrow();
+      const state = globalEnvironmentContextReducer(
+        initial,
+        unselectConnection({ envId: 'missing-env', connectionId: k8sConn.id }),
+      );
+      expect(state.selectedEnvs).toEqual({});
+    });
+
+    it('does not throw when selectedConnections on the env is not an array', () => {
+      const stateWithBadConnections = {
+        selectedEnvs: {
+          [env1.id]: { ...env1, selectedConnections: null as any },
+        },
+      };
+      expect(() =>
+        globalEnvironmentContextReducer(
+          stateWithBadConnections as any,
+          unselectConnection({ envId: env1.id, connectionId: k8sConn.id }),
+        ),
+      ).not.toThrow();
+    });
   });
 
   describe('toggleConnection thunk', () => {
@@ -311,5 +340,149 @@ describe('globalEnvironmentContext slice', () => {
     expect(unselectConnection({ envId: 'x', connectionId: 'y' }).type).toBe(
       'globalEnvironmentContext/unselectConnection',
     );
+  });
+
+  describe('defensive guards for nullish and malformed payloads', () => {
+    const initial = globalEnvironmentContextReducer(undefined, { type: 'init' } as any);
+
+    it('selectEnv ignores nullish, non-plain-object, and missing id payloads', () => {
+      expect(globalEnvironmentContextReducer(initial, selectEnv(undefined as never))).toBe(initial);
+      expect(globalEnvironmentContextReducer(initial, selectEnv(null as never))).toBe(initial);
+      expect(globalEnvironmentContextReducer(initial, selectEnv([] as never))).toBe(initial);
+      expect(
+        globalEnvironmentContextReducer(initial, selectEnv({ environment: null } as never)),
+      ).toBe(initial);
+      expect(
+        globalEnvironmentContextReducer(initial, selectEnv({ environment: {} } as never)),
+      ).toBe(initial);
+    });
+
+    it('unselectEnv ignores nullish, non-plain-object, and missing envId payloads', () => {
+      expect(globalEnvironmentContextReducer(initial, unselectEnv(undefined as never))).toBe(
+        initial,
+      );
+      expect(globalEnvironmentContextReducer(initial, unselectEnv(null as never))).toBe(initial);
+      expect(globalEnvironmentContextReducer(initial, unselectEnv({} as never))).toBe(initial);
+      expect(globalEnvironmentContextReducer(initial, unselectEnv({ envId: '' } as never))).toBe(
+        initial,
+      );
+    });
+
+    it('selectConnection ignores nullish and malformed payloads', () => {
+      expect(globalEnvironmentContextReducer(initial, selectConnection(undefined as never))).toBe(
+        initial,
+      );
+      expect(globalEnvironmentContextReducer(initial, selectConnection(null as never))).toBe(
+        initial,
+      );
+      expect(
+        globalEnvironmentContextReducer(
+          initial,
+          selectConnection({ env: null, connection: k8sConn } as never),
+        ),
+      ).toBe(initial);
+      expect(
+        globalEnvironmentContextReducer(
+          initial,
+          selectConnection({ env: env1, connection: null } as never),
+        ),
+      ).toBe(initial);
+    });
+
+    it('unselectConnection ignores nullish and malformed payloads', () => {
+      expect(globalEnvironmentContextReducer(initial, unselectConnection(undefined as never))).toBe(
+        initial,
+      );
+      expect(globalEnvironmentContextReducer(initial, unselectConnection(null as never))).toBe(
+        initial,
+      );
+      expect(globalEnvironmentContextReducer(initial, unselectConnection({} as never))).toBe(
+        initial,
+      );
+      expect(
+        globalEnvironmentContextReducer(initial, unselectConnection({ envId: env1.id } as never)),
+      ).toBe(initial);
+      expect(
+        globalEnvironmentContextReducer(
+          initial,
+          unselectConnection({ connectionId: k8sConn.id } as never),
+        ),
+      ).toBe(initial);
+
+      // Verify populated state with null entry is left untouched when connectionId is missing
+      const stateWithNullEntry = {
+        selectedEnvs: {
+          [env1.id]: {
+            ...env1,
+            selectedConnections: [null as any, k8sConn],
+          },
+        },
+      };
+      const res = globalEnvironmentContextReducer(
+        stateWithNullEntry as any,
+        unselectConnection({ envId: env1.id } as never),
+      );
+      expect(res.selectedEnvs[env1.id].selectedConnections).toEqual([null, k8sConn]);
+    });
+
+    it('selectSelectedEnvs and selectors fall back safely when selectedEnvs is missing or malformed', () => {
+      const stateWithoutEnvs = {
+        globalEnvironmentContext: {},
+      } as any;
+      const stateWithNullEnvs = {
+        globalEnvironmentContext: { selectedEnvs: null },
+      } as any;
+      expect(selectSelectedEnvs(stateWithoutEnvs)).toEqual({});
+      expect(selectSelectedEnvs(stateWithNullEnvs)).toEqual({});
+      expect(selectIsEnvSelected(stateWithoutEnvs, env1.id)).toBe(false);
+      expect(selectIsEnvSelected(stateWithNullEnvs, env1.id)).toBe(false);
+      expect(selectSelectedConnections(stateWithoutEnvs, env1.id)).toEqual([]);
+      expect(selectSelectedConnections(stateWithNullEnvs, env1.id)).toEqual([]);
+      expect(selectAllSelectedConnections(stateWithoutEnvs)).toEqual([]);
+      expect(selectAllSelectedConnections(stateWithNullEnvs)).toEqual([]);
+    });
+
+    it('selectAllSelectedConnections handles environments with missing, null, or non-array selectedConnections', () => {
+      const state = {
+        globalEnvironmentContext: {
+          selectedEnvs: {
+            [env1.id]: { id: env1.id, name: 'Env Without Conns' },
+            [env2.id]: {
+              id: env2.id,
+              name: 'Env Bad Conns',
+              selectedConnections: 'not-array' as any,
+            },
+            'env-null': {
+              id: 'env-null',
+              name: 'Env Null Conns',
+              selectedConnections: null as any,
+            },
+            'env-valid': {
+              id: 'env-valid',
+              name: 'Env Valid Conns',
+              selectedConnections: [k8sConn],
+            },
+          },
+        },
+      } as any;
+      expect(() => selectAllSelectedConnections(state)).not.toThrow();
+      expect(selectAllSelectedConnections(state)).toEqual([k8sConn]);
+    });
+
+    it('toggleConnection thunk safely no-ops on nullish env or connection', () => {
+      const dispatch = vi.fn();
+      const getState = () => ({ globalEnvironmentContext: { selectedEnvs: {} } }) as any;
+      toggleConnection(null, null)(dispatch, getState);
+      toggleConnection(env1, null)(dispatch, getState);
+      toggleConnection(null, k8sConn)(dispatch, getState);
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    it('toggleEnvSelection thunk safely no-ops on nullish environment', () => {
+      const dispatch = vi.fn();
+      const getState = () => ({ globalEnvironmentContext: { selectedEnvs: {} } }) as any;
+      toggleEnvSelection(null, [])(dispatch, getState);
+      expect(dispatch).not.toHaveBeenCalled();
+    });
   });
 });
