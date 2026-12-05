@@ -184,10 +184,10 @@ export function parseRam(value) {
   return parseUnitsOfBytes(value);
 }
 
-// A Kubernetes quantity: a decimal number (which may have a fractional part,
-// e.g. "1.5Gi"), then an exponent ("1.5e9"), a binary or decimal suffix
+// A Kubernetes quantity: an optionally signed decimal number (which may have a
+// fractional part, e.g. "1.5Gi" or "+1Gi"), then an exponent ("1.5e9"), a binary or decimal suffix
 // ("Ki", "k", "M"), or the milli suffix ("m").
-const QUANTITY_PATTERN = /^(\d+(?:\.\d*)?|\.\d+)(?:([eE][+-]?\d+)|([BKMGTPEk])(i)?|(m))?$/;
+const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([BKMGTPEk])(i)?|(m))?$/;
 
 function parseUnitsOfBytes(value) {
   if (!value) return 0;
@@ -242,7 +242,9 @@ export function parseCpu(value) {
 
   // parseFloat, not parseInt: "0.5" (half a core) is a valid CPU quantity.
   const number = parseFloat(value);
-  if (Number.isNaN(number)) return 0;
+  // isFinite, not isNaN: "Infinity" (or an overflowing "1e400") parses to a
+  // non-finite number that is not a CPU quantity either.
+  if (!Number.isFinite(number)) return 0;
   if (value.endsWith('n')) return number;
   if (value.endsWith('u')) return number * 1000;
   if (value.endsWith('m')) return number * 1000 * 1000;

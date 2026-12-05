@@ -236,6 +236,12 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
     expect(parseRam('1500m')).toBe(1.5);
   });
 
+  it('accepts a leading sign, as the Kubernetes quantity grammar allows', () => {
+    expect(parseRam('+1Gi')).toBe(1024 ** 3);
+    expect(parseRam('+1.5G')).toBe(1_500_000_000);
+    expect(parseRam('-1Ki')).toBe(-1024);
+  });
+
   it('returns 0 for input that is not a quantity', () => {
     expect(parseRam('not-a-quantity')).toBe(0);
     expect(parseRam('1Xi')).toBe(0);
@@ -284,6 +290,12 @@ describe('parseCpu', () => {
 
   it('returns 0 for input that is not a quantity', () => {
     expect(parseCpu('abc')).toBe(0);
+  });
+
+  it('returns 0 for non-finite input', () => {
+    expect(parseCpu('Infinity')).toBe(0);
+    expect(parseCpu('-Infinity')).toBe(0);
+    expect(parseCpu('1e400')).toBe(0);
   });
 });
 
