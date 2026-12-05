@@ -84,7 +84,7 @@ func TestUpdateCmd_UnexpectedArgs(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
 	assert.Contains(t, err.Error(), "too many arguments specified")
-	assert.Contains(t, err.Error(), updateUsageMsg)
+	assert.Contains(t, err.Error(), "Usage: mesheryctl registry update [flags]\nRun 'mesheryctl registry update --help' to see detailed help message")
 
 	_, statErr := os.Stat(tempLogDir)
 	assert.True(t, os.IsNotExist(statErr), "PreRunE must not create log directory when positional args are rejected")
