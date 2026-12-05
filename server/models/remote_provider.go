@@ -94,6 +94,7 @@ type RemoteProvider struct {
 	TokenStoreMut sync.Mutex
 	refreshCalls  map[string]*tokenRefreshCall
 	Keys          []map[string]string
+	keysMu        sync.RWMutex
 
 	// mostRecentToken caches the last valid user token observed during the
 	// session so it can be reused at server shutdown to authenticate the
