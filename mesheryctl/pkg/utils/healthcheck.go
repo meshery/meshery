@@ -374,36 +374,25 @@ func WaitForPodRunning(c *meshkitkube.Client, desiredPod, namespace string, time
 	return pollForPodRunning(c, namespace, desiredPodName, time.Duration(timeout)*time.Second)
 }
 
-// Returns condition function to indicate that the `namespace` does not exist anymore.
-func isNamespaceDeleted(c *meshkitkube.Client, namespace string) wait.ConditionFunc {
-	return isNamespaceDeletedWithClient(c.KubeClient, namespace)
-}
-
-// isNamespaceDeletedWithClient is isNamespaceDeleted for a bare clientset.
-func isNamespaceDeletedWithClient(kube kubernetes.Interface, namespace string) wait.ConditionFunc {
-	return func() (bool, error) {
-		namespaces, err := kube.CoreV1().Namespaces().List(context.TODO(), metav1.ListOptions{})
-		if err != nil {
-			return false, err
-		}
-
-		// Check if namespace exists in namespaces list
-		for _, ns := range namespaces.Items {
-			if ns.Name == namespace {
-				return false, nil
-			}
-		}
-
-		return true, nil
+func namespaceDeleted(ctx context.Context, kube kubernetes.Interface, namespace string) (bool, error) {
+	namespaces, err := kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false, err
 	}
+
+	for _, ns := range namespaces.Items {
+		if ns.Name == namespace {
+			return false, nil
+		}
+	}
+
+	return true, nil
 }
 
 // Poll up to timeout seconds every 5 seconds until the namespace no more exists.
 func pollForNamespaceDeleted(c *meshkitkube.Client, namespace string, timeout time.Duration) error {
-	// return wait.Poll(5*time.Second, timeout, isNamespaceDeleted(c, namespace))
 	return wait.PollUntilContextTimeout(context.Background(), time.Second, timeout, false, func(ctx context.Context) (done bool, err error) {
-		conditionFunc := isNamespaceDeleted(c, namespace)
-		return conditionFunc()
+		return namespaceDeleted(ctx, c.KubeClient, namespace)
 	})
 }
 
@@ -411,7 +400,7 @@ func pollForNamespaceDeleted(c *meshkitkube.Client, namespace string, timeout ti
 // namespace no longer exists in the cluster kube talks to.
 func pollForNamespaceDeletedWithClient(kube kubernetes.Interface, namespace string, timeout time.Duration) error {
 	return wait.PollUntilContextTimeout(context.Background(), time.Second, timeout, false, func(ctx context.Context) (bool, error) {
-		return isNamespaceDeletedWithClient(kube, namespace)()
+		return namespaceDeleted(ctx, kube, namespace)
 	})
 }
 
