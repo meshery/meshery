@@ -503,6 +503,44 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 		}
 		assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
 
+		captureSwitchCall := func(t *testing.T, stdinInput string, provideStdin bool, arg string) (string, error) {
+			t.Helper()
+			if provideStdin {
+				inR, inW, err := os.Pipe()
+				require.NoError(t, err)
+				_, err = inW.WriteString(stdinInput)
+				require.NoError(t, err)
+				require.NoError(t, inW.Close())
+				origStdin := os.Stdin
+				os.Stdin = inR
+				t.Cleanup(func() {
+					os.Stdin = origStdin
+					_ = inR.Close()
+				})
+			}
+
+			outR, outW, err := os.Pipe()
+			require.NoError(t, err)
+			origStdout := os.Stdout
+			os.Stdout = outW
+			outCh := make(chan string, 1)
+			go func() {
+				var buf bytes.Buffer
+				_, _ = io.Copy(&buf, outR)
+				outCh <- buf.String()
+			}()
+			t.Cleanup(func() {
+				os.Stdout = origStdout
+				_ = outW.Close()
+				_ = outR.Close()
+			})
+
+			runErr := switchProviderCmd.RunE(switchProviderCmd, []string{arg})
+			_ = outW.Close()
+			os.Stdout = origStdout
+			return <-outCh, runErr
+		}
+
 		for _, tc := range []struct {
 			name string
 			arg  string
@@ -515,38 +553,7 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
 					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
 
-				inR, inW, err := os.Pipe()
-				require.NoError(t, err)
-				_, err = inW.WriteString("n\n")
-				require.NoError(t, err)
-				require.NoError(t, inW.Close())
-				origStdin := os.Stdin
-				os.Stdin = inR
-				t.Cleanup(func() {
-					os.Stdin = origStdin
-					_ = inR.Close()
-				})
-
-				outR, outW, err := os.Pipe()
-				require.NoError(t, err)
-				origStdout := os.Stdout
-				os.Stdout = outW
-				outCh := make(chan string, 1)
-				go func() {
-					var buf bytes.Buffer
-					_, _ = io.Copy(&buf, outR)
-					outCh <- buf.String()
-				}()
-				t.Cleanup(func() {
-					os.Stdout = origStdout
-					_ = outW.Close()
-					_ = outR.Close()
-				})
-
-				err = switchProviderCmd.RunE(switchProviderCmd, []string{tc.arg})
-				_ = outW.Close()
-				os.Stdout = origStdout
-				promptOut := <-outCh
+				promptOut, err := captureSwitchCall(t, "n\n", true, tc.arg)
 
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "provider switch aborted")
@@ -554,6 +561,80 @@ func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
 				assert.NotContains(t, promptOut, tc.arg)
 				assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
 				assertSavedContextProvider(t, "local", initialProvider)
+			})
+		}
+
+		for _, tc := range []struct {
+			name string
+			arg  string
+		}{
+			{name: "padded unknown with spaces", arg: "  bogus  "},
+			{name: "padded unknown with tabs and newlines", arg: "\tbogus\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				httpmock.Reset()
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				promptOut, err := captureSwitchCall(t, "y\n", true, tc.arg)
+
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "Invalid provider")
+				assert.Empty(t, promptOut)
+				assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", initialProvider)
+			})
+		}
+
+		for _, tc := range []struct {
+			name       string
+			arg        string
+			silent     bool
+			wantPrompt bool
+		}{
+			{name: "confirmed via stdin persists trimmed provider", arg: " Local ", silent: false, wantPrompt: true},
+			{name: "confirmed via --yes persists tab and newline trimmed provider", arg: "\tLocal\n", silent: true, wantPrompt: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				setupContextTestEnv(t)
+				t.Cleanup(BreakupFunc)
+
+				viper.Set("contexts.local.provider", "None")
+				require.NoError(t, viper.WriteConfig())
+				assertSavedContextProvider(t, "local", "None")
+
+				origRestart := runSwitchRestart
+				restartCalled := false
+				runSwitchRestart = func(_ *cobra.Command) error {
+					restartCalled = true
+					return nil
+				}
+				t.Cleanup(func() {
+					runSwitchRestart = origRestart
+				})
+
+				origSilent := utils.SilentFlag
+				utils.SilentFlag = tc.silent
+				t.Cleanup(func() {
+					utils.SilentFlag = origSilent
+				})
+
+				httpmock.Reset()
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				promptOut, err := captureSwitchCall(t, "y\n", !tc.silent, tc.arg)
+
+				require.NoError(t, err)
+				assert.True(t, restartCalled)
+				if tc.wantPrompt {
+					assert.Contains(t, promptOut, "with provider set to 'Local'.")
+					assert.NotContains(t, promptOut, tc.arg)
+				} else {
+					assert.Empty(t, promptOut)
+				}
+				assert.Equal(t, 2, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", "Local")
 			})
 		}
 	})

@@ -253,6 +253,10 @@ mesheryctl system provider set [provider]
 	},
 }
 
+var runSwitchRestart = func(cmd *cobra.Command) error {
+	return restartCmd.RunE(cmd, nil)
+}
+
 var switchProviderCmd = &cobra.Command{
 	Use:   "switch [provider]",
 	Short: "Switch provider and redeploy",
@@ -323,7 +327,7 @@ mesheryctl system provider switch [provider]
 		if err != nil {
 			return err
 		}
-		err = restartCmd.RunE(cmd, []string{provider})
+		err = runSwitchRestart(cmd)
 		if err != nil {
 			return err
 		}
