@@ -51,6 +51,9 @@ var uninstallCmd = &cobra.Command{
 Stop and remove all Meshery containers (Docker) or delete all Meshery resources
 from the cluster, including custom resource instances, custom resource
 definitions, the Helm release and the Meshery namespace (Kubernetes).
+When Kubernetes namespace deletion begins, uninstall waits on the namespace
+through the resolved cluster client, keeping the wait on the cluster from which
+Meshery was uninstalled.
 
 For Docker installations, containers are always removed forcefully, so --force
 has no effect. For Kubernetes installations, --force skips the Helm release
