@@ -62,7 +62,7 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string            Path to design file
+  -f, --file string            Path or URL to design file
   -h, --help                   help for evaluate
   -o, --output string          Path to save the evaluated design
       --output-format string   Output format for the evaluated design [json|yaml] (default "yaml")

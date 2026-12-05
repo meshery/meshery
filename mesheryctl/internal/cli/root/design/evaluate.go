@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -65,12 +66,19 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 	`,
 	Args: cobra.MaximumNArgs(1),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		if err := mesheryctlflags.ValidateCmdFlags(cmd, evaluateFlags); err != nil {
+		evaluateFlags.File = strings.TrimSpace(evaluateFlags.File)
+
+		flagsToValidate := *evaluateFlags
+		if utils.IsValidUrl(flagsToValidate.File) || hasExplicitURLScheme(flagsToValidate.File) {
+			flagsToValidate.File = ""
+		}
+
+		if err := mesheryctlflags.ValidateCmdFlags(cmd, &flagsToValidate); err != nil {
 			return err
 		}
 
 		// Require exactly one of -f or positional ID
-		if evaluateFlags.File == "" && len(args) == 0 {
+		if evaluateFlags.File == "" && (len(args) == 0 || strings.TrimSpace(args[0]) == "") {
 			return ErrEvaluateDesign()
 		}
 		if evaluateFlags.File != "" && len(args) > 0 {
@@ -92,10 +100,11 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 		if evaluateFlags.File != "" {
 			designPayload, err = readDesignFromFile(evaluateFlags.File)
 			if err != nil {
+				utils.Log.Error(err)
 				return err
 			}
 		} else {
-			designPayload, err = fetchDesignByID(baseURL, args[0])
+			designPayload, err = fetchDesignByID(baseURL, strings.TrimSpace(args[0]))
 			if err != nil {
 				return err
 			}
@@ -116,10 +125,30 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 	},
 }
 
+func hasExplicitURLScheme(raw string) bool {
+	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
+		return false
+	}
+	if _, err := os.Stat(raw); err == nil {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme != ""
+}
+
 func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		return pattern.PatternFile{}, utils.ErrFileRead(err)
+	var content []byte
+	var err error
+	if utils.IsValidUrl(filePath) || hasExplicitURLScheme(filePath) {
+		content, err = fetchDesignFile(filePath)
+		if err != nil {
+			return pattern.PatternFile{}, err
+		}
+	} else {
+		content, err = os.ReadFile(filePath)
+		if err != nil {
+			return pattern.PatternFile{}, utils.ErrFileRead(err)
+		}
 	}
 
 	pf, err := core.NewPatternFile(content)
@@ -463,7 +492,7 @@ func init() {
 		return pflag.NormalizedName(strings.ToLower(name))
 	})
 
-	evaluateCmd.Flags().StringVarP(&evaluateFlags.File, "file", "f", "", "Path to design file")
+	evaluateCmd.Flags().StringVarP(&evaluateFlags.File, "file", "f", "", "Path or URL to design file")
 	evaluateCmd.Flags().StringVarP(&evaluateFlags.OutputFile, "output", "o", "", "Path to save the evaluated design")
 	evaluateCmd.Flags().StringVar(&evaluateFlags.OutputFormat, "output-format", "yaml", "Output format for the evaluated design [json|yaml]")
 }
