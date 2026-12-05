@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -131,6 +132,9 @@ func TestApplyRejectsMalformedRequestFlags(t *testing.T) {
 		{name: "cookie without a name", flag: "cookie", value: "=value"},
 		{name: "header name with a space", flag: "header", value: "X Trace: 1"},
 		{name: "cookie name with a semicolon", flag: "cookie", value: "a;b=c"},
+		{name: "header value with a line break", flag: "header", value: "X-Test: a\r\nb"},
+		{name: "cookie value with a semicolon", flag: "cookie", value: "session=a;b"},
+		{name: "cookie value with a space", flag: "cookie", value: "session=a b"},
 	}
 
 	for _, tc := range tests {
@@ -195,4 +199,61 @@ func TestFlagValuesToJSONKeepsCookieNamesCaseSensitive(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"session":"abc","Session":"def"}`, encoded)
+}
+
+// TestApplyRejectsInvalidContentType verifies that a --content-type that is not a
+// valid media type stops the command before it sends anything.
+func TestApplyRejectsInvalidContentType(t *testing.T) {
+	_ = utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	resetVariables()
+	defer resetVariables()
+	require.NoError(t, applyCmd.Flags().Set("content-type", "application"))
+
+	err := applyCmd.RunE(applyCmd, []string{"existing"})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--content-type")
+	assert.Zero(t, httpmock.GetTotalCallCount(), "nothing may be sent for an invalid content type")
+}
+
+// TestApplyRequestFlagsSentWithSMPFile verifies that the request flags are still
+// sent on the run request when the test is driven from an SMP config file (-f).
+func TestApplyRequestFlagsSentWithSMPFile(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	calls := mockRequestFlagServer(t, testContext.BaseURL, `{"profiles":[],"totalCount":0}`)
+
+	resetVariables()
+	defer resetVariables()
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	defer func() { utils.SilentFlag = origSilent }()
+
+	smpFile := filepath.Join(t.TempDir(), "smp.yaml")
+	smpYAML := `
+test:
+  name: smp-with-flags
+  duration: 30s
+  clients:
+    - endpointUrls:
+        - https://meshery.io
+      rps: 10
+      connections: 1
+      loadGenerator: fortio
+`
+	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
+	require.NoError(t, applyCmd.Flags().Set("file", smpFile))
+	setRequestFlags(t)
+
+	require.NoError(t, applyCmd.RunE(applyCmd, []string{"smp-with-flags"}))
+
+	require.NotNil(t, calls.run, "the run request was never sent")
+	assert.JSONEq(t, `{"Authorization":"Bearer a:b","X-Trace":"1"}`, calls.run.Get("headers"))
+	assert.JSONEq(t, `{"session":"abc=def"}`, calls.run.Get("cookies"))
+	assert.Equal(t, "application/json", calls.run.Get("contentType"))
 }
