@@ -65,6 +65,21 @@ export const hasMeshkitError = (
 const nonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
+const getRemediations = (suggestedRemediation: unknown): string[] => {
+  const remediations: string[] = [];
+  try {
+    if (Array.isArray(suggestedRemediation)) {
+      for (let index = 0; index < suggestedRemediation.length; index += 1) {
+        const remediation = nonEmptyString(readProperty(suggestedRemediation, String(index)));
+        if (remediation) remediations.push(remediation);
+      }
+    }
+  } catch {
+    return remediations;
+  }
+  return remediations;
+};
+
 export const formatMeshkitErrorMarkdown = (
   meshkit: MeshkitError,
   fallbackMessage?: string,
@@ -76,13 +91,7 @@ export const formatMeshkitErrorMarkdown = (
     'Request failed';
   lines.push(`**${title}**`);
 
-  const suggestedRemediation = readProperty(meshkit, 'suggestedRemediation');
-  const rawRemediations = Array.isArray(suggestedRemediation) ? suggestedRemediation : [];
-  const remediations: string[] = [];
-  for (let index = 0; index < rawRemediations.length; index += 1) {
-    const remediation = nonEmptyString(readProperty(rawRemediations, String(index)));
-    if (remediation) remediations.push(remediation);
-  }
+  const remediations = getRemediations(readProperty(meshkit, 'suggestedRemediation'));
   if (remediations.length > 0) {
     lines.push('');
     lines.push('*Try:*');
