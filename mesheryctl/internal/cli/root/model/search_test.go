@@ -79,6 +79,34 @@ func TestSearchModel(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrInvalidArgument(goerrors.New(errInvalidArg)),
 		},
+		{
+			Name:             "given whitespace-only query when running mesheryctl model search then an error message is displayed",
+			Args:             []string{"search", "   "},
+			URL:              "",
+			Fixture:          "empty.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(goerrors.New(errSearchModelName)),
+		},
+		{
+			Name:             "given mixed-whitespace query when running mesheryctl model search then an error message is displayed",
+			Args:             []string{"search", " \t\n "},
+			URL:              "",
+			Fixture:          "empty.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(goerrors.New(errSearchModelName)),
+		},
+		{
+			Name:             "given padded query when running mesheryctl model search then query is trimmed",
+			Args:             []string{"search", "  model test  "},
+			URL:              fmt.Sprintf("/%s?search=%s&page=0&pagesize=10", modelsApiPath, url.QueryEscape("model test")),
+			Fixture:          "search.model.api.response.golden",
+			ExpectedResponse: "search.model.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(ModelCmd)
