@@ -161,6 +161,22 @@ describe('Fortio error reporting', () => {
     checkErrors(result, '25% errors');
   });
 
+  it.each([-1, 100.5])('reports N/A for an invalid request total of %s', (total) => {
+    const result = makeResult({
+      DurationHistogram: { ...makeResult().DurationHistogram, Count: total },
+      ErrorsDurationHistogram: { Count: 0 },
+    });
+    checkErrors(result, 'N/A');
+  });
+
+  it('reports N/A when successful status counts add up to more than the request total', () => {
+    checkErrors(makeResult({ RetCodes: { 200: 60, 204: 41 } }), 'N/A');
+  });
+
+  it.each([-1, 0.5])('reports N/A for an invalid successful status count of %s', (count) => {
+    checkErrors(makeResult({ RetCodes: { 204: count } }), 'N/A');
+  });
+
   it('keeps gRPC health checks compatible with older results', () => {
     checkErrors(makeResult({ RetCodes: { SERVING: 75, NOT_SERVING: 25 } }), '25% errors');
   });
