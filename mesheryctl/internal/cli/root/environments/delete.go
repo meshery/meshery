@@ -16,10 +16,10 @@ package environments
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-
 	"github.com/spf13/cobra"
 )
 
@@ -35,7 +35,7 @@ Find more information at: https://docs.meshery.io/reference/mesheryctl/environme
 mesheryctl environment delete [environmentId]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) == 0 {
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
 		}
 		if len(args) > 1 {
