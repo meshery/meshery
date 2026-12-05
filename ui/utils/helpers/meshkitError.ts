@@ -78,9 +78,11 @@ export const formatMeshkitErrorMarkdown = (
 
   const suggestedRemediation = readProperty(meshkit, 'suggestedRemediation');
   const rawRemediations = Array.isArray(suggestedRemediation) ? suggestedRemediation : [];
-  const remediations = rawRemediations.filter(
-    (line): line is string => typeof line === 'string' && line.trim().length > 0,
-  );
+  const remediations: string[] = [];
+  for (let index = 0; index < rawRemediations.length; index += 1) {
+    const remediation = nonEmptyString(readProperty(rawRemediations, String(index)));
+    if (remediation) remediations.push(remediation);
+  }
   if (remediations.length > 0) {
     lines.push('');
     lines.push('*Try:*');
