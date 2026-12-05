@@ -223,13 +223,12 @@ describe('clearing a component settings field', () => {
       timeout: 5000,
     });
 
-    // The input clears, but the emitted settings still carry the schema default.
-    // `ui:emptyValue: ''` only reaches the widget: RJSF's NumberField runs the
-    // value through `asNumber`, which maps '' to undefined, so the key is unset
-    // and `getDefaultFormState` re-seeds it from `default`. Pinning the current
-    // behaviour here keeps the display/payload divergence visible; a real fix
-    // needs a custom NumberField that preserves '' in form state.
-    expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ replicas: 4096 });
+    // The cleared value must survive into the emitted settings, not just the
+    // input. RJSF's stock NumberField maps '' to undefined through `asNumber`,
+    // which unsets the key so `getDefaultFormState` re-seeds it from `default` —
+    // the field looks empty while the design still carries 4096. CustomNumberField
+    // keeps '' in form state so the cleared value is what gets saved.
+    expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ replicas: '' });
   });
 
   it('still clears a field that has no default', async () => {

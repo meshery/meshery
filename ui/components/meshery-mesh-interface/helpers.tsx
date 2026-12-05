@@ -140,9 +140,10 @@ function jsonSchemaBuilder(schema, uiSchema) {
   // omitted key into `field: ""` in the design. Select widgets resolve their own
   // empty value (see CustomSelectWidget), so leave enums alone.
   //
-  // Numbers need this too: RJSF's NumberField maps '' to undefined via
-  // `asNumber`, but `ui:emptyValue` is applied by the widget before that, so the
-  // cleared value still survives. Verified against integer fields with defaults.
+  // Numbers need this too, but `ui:emptyValue` alone is not enough: RJSF's stock
+  // NumberField maps '' to undefined via `asNumber`, which unsets the key so the
+  // schema default is re-applied. CustomNumberField keeps '' in form state so the
+  // cleared value reaches the saved settings (see RJSFCustomComponents).
   if (
     (schema.type === 'string' || schema.type === 'number' || schema.type === 'integer') &&
     schema.default !== undefined &&
