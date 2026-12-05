@@ -918,7 +918,7 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 // processComponentDefinitions processes a list of entities and extracts component definitions,
 // it also sets the ModelReference field for each component definition.
 func processComponentDefinitions(entities []entity.Entity) []component.ComponentDefinition {
-	var comps []component.ComponentDefinition
+	comps := make([]component.ComponentDefinition, 0, len(entities))
 	for _, r := range entities {
 		comp, ok := r.(*component.ComponentDefinition)
 		if ok {

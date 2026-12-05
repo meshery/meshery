@@ -133,11 +133,27 @@ func parseKubectlShortVersion(version string) ([3]int, error) {
 
 // IsMesheryRunning checks if the meshery server of the given context is up and running
 func IsMesheryRunning(currCtx *config.Context) (bool, error) {
+	return IsMesheryRunningContext(context.Background(), currCtx)
+}
+
+// IsMesheryRunningContext is IsMesheryRunning with a caller-supplied context
+// bounding the version request, which also carries its own timeout so an
+// endpoint that accepts a connection but never answers cannot hang the check.
+func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool, error) {
 	currPlatform := currCtx.GetPlatform()
 	urlTest := currCtx.GetEndpoint() + "/api/system/version"
 
 	// Checking if Meshery is running with the URL obtained
-	resp, err := http.Get(urlTest)
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, urlTest, nil)
+	var resp *http.Response
+	var err error
+	if reqErr != nil {
+		err = reqErr
+	} else {
+		client := *http.DefaultClient
+		client.Timeout = providerInfoTimeout
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		Log.Infof("Meshery endpoint from current context is not reachable using the URL: %s\n", urlTest)
 		Log.Debugf("Error while reaching Meshery endpoint: %v\n", err)

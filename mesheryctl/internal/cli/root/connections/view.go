@@ -63,11 +63,15 @@ mesheryctl connection view [connection-name|connection-id] --output-format json 
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errMultiArgMsg, viewUsageMsg))
 		}
 
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg))
+		}
+
 		return display.ValidateOutputFormat(connectionViewFlagsProvided.outputFormat)
 	},
 
 	RunE: func(cmd *cobra.Command, args []string) error {
-		connectionNameOrID := args[0]
+		connectionNameOrID := strings.TrimSpace(args[0])
 
 		var selectedConnection *connection.Connection
 
