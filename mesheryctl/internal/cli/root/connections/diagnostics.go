@@ -68,6 +68,8 @@ func newDiagnosticComponent(status, version string) diagnosticComponent {
 	switch normalized := strings.ToUpper(strings.TrimSpace(status)); normalized {
 	case "DEPLOYED", "DEPLOYING", "UNDEPLOYED", "ENABLED", "RUNNING", "CONNECTED":
 		component.Status = normalized
+	case "UNKOWN", "UNKNOWN":
+		component.Status = "UNKNOWN"
 	case "NOT DEPLOYED", "NOTDEPLOYED":
 		component.Status = "NOTDEPLOYED"
 	default:
@@ -132,48 +134,33 @@ func resolveDiagnosticConnection(target string) (uuid.UUID, error) {
 			if conn.ID != id {
 				return uuid.Nil, lookupFailed
 			}
-			if !strings.EqualFold(conn.Kind, "kubernetes") {
-				return uuid.Nil, utils.ErrInvalidArgument(errors.New("diagnostics require a Kubernetes connection"))
+			if strings.EqualFold(conn.Kind, "kubernetes") {
+				return id, nil
 			}
-			return id, nil
 		}
 	}
 
 	const pageSize = 100
-	query := url.Values{"kind": {"kubernetes"}, "search": {target}, "pageSize": {strconv.Itoa(pageSize)}, "order": {"createdAt asc"}}
-	inconsistent := utils.ErrInvalidArgument(errors.New("could not verify the connection listing; use the connection UUID"))
-	seen := make(map[uuid.UUID]struct{})
+	query := url.Values{"kind": {"kubernetes"}, "search": {target}, "page": {"0"}, "pageSize": {strconv.Itoa(pageSize)}}
+	result, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?" + query.Encode())
+	if err != nil {
+		return uuid.Nil, lookupFailed
+	}
+	// Offset pages are not a consistent snapshot. Use a UUID if a single
+	// response cannot establish that the exact name is unique.
+	if result.TotalCount > pageSize || result.TotalCount != len(result.Connections) {
+		return uuid.Nil, utils.ErrInvalidArgument(errors.New("could not verify the connection name in one page; use the connection UUID"))
+	}
 	var id uuid.UUID
-	var total int
-	for page := 0; ; page++ {
-		query.Set("page", strconv.Itoa(page))
-		result, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?" + query.Encode())
-		if err != nil {
+	for _, conn := range result.Connections {
+		if conn == nil || conn.ID == uuid.Nil {
 			return uuid.Nil, lookupFailed
 		}
-		if page == 0 {
-			total = result.TotalCount
-		}
-		if result.TotalCount != total || len(result.Connections) != min(pageSize, total-len(seen)) {
-			return uuid.Nil, inconsistent
-		}
-		for _, conn := range result.Connections {
-			if conn == nil || conn.ID == uuid.Nil {
-				return uuid.Nil, inconsistent
+		if conn.Name == target && strings.EqualFold(conn.Kind, "kubernetes") {
+			if id != uuid.Nil && id != conn.ID {
+				return uuid.Nil, utils.ErrInvalidArgument(errors.New("multiple Kubernetes connections have that name; use the connection UUID"))
 			}
-			if _, exists := seen[conn.ID]; exists {
-				return uuid.Nil, inconsistent
-			}
-			seen[conn.ID] = struct{}{}
-			if conn.Name == target && strings.EqualFold(conn.Kind, "kubernetes") {
-				if id != uuid.Nil {
-					return uuid.Nil, utils.ErrInvalidArgument(errors.New("multiple Kubernetes connections have that name; use the connection UUID"))
-				}
-				id = conn.ID
-			}
-		}
-		if len(seen) == total {
-			break
+			id = conn.ID
 		}
 	}
 	if id == uuid.Nil {

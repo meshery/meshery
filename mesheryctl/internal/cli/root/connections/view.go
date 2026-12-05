@@ -74,7 +74,7 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 		}
 
 		if connectionViewFlagsProvided.diagnostics {
-			if cmd.Flags().Changed("output-format") && !strings.EqualFold(connectionViewFlagsProvided.outputFormat, "json") {
+			if cmd.Flags().Changed("output-format") && connectionViewFlagsProvided.outputFormat != "json" {
 				return utils.ErrInvalidArgument(errors.New("diagnostics output format must be JSON"))
 			}
 			return nil
@@ -84,11 +84,11 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 	},
 
 	RunE: func(cmd *cobra.Command, args []string) error {
-		connectionNameOrID := strings.TrimSpace(args[0])
-
 		if connectionViewFlagsProvided.diagnostics {
-			return runConnectionDiagnostics(cmd, connectionNameOrID, connectionViewFlagsProvided.save)
+			return runConnectionDiagnostics(cmd, args[0], connectionViewFlagsProvided.save)
 		}
+
+		connectionNameOrID := strings.TrimSpace(args[0])
 
 		var selectedConnection *connection.Connection
 
