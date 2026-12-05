@@ -77,11 +77,13 @@ Once build is complete:
 ```
 docker extension install meshery/docker-extension-meshery:edge-latest
 ```
+
 Or reinstall with:
 
 ```
 docker extension update meshery/docker-extension-meshery:edge-latest
 ```
+
 <p style="text-align:center; width:100%;" align="center">
 <a href ="https://meshery.io/community"><img alt="MeshMates" src="https://docs.meshery.io/assets/img/readme/community.svg" style="margin-right:10px; margin-bottom:7px;" width="28%" align="center" /></a>
 </p>
