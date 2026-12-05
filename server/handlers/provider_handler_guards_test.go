@@ -127,10 +127,23 @@ func TestProviderComponentsHandler_NilProviderReturns500(t *testing.T) {
 	assertJSONErrorResponse(t, rec, http.StatusInternalServerError, "", ErrNilProviderCode)
 }
 
+type cachedCapabilitiesProvider struct {
+	models.DefaultLocalProvider
+	props *models.ProviderProperties
+}
+
+func (c *cachedCapabilitiesProvider) ReadCapabilitiesForUser(string) (*models.ProviderProperties, error) {
+	return c.props, nil
+}
+
 func TestProviderCapabilityHandler_NilUserAndProviderAndLogger(t *testing.T) {
-	h := &Handler{} // nil log
+	h := &Handler{config: &models.HandlerConfig{}} // nil log
 	var nilHandler *Handler
+	emptyHandler := &Handler{} // nil config
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	cachedProvider := &cachedCapabilitiesProvider{
+		props: &models.ProviderProperties{ProviderName: "Cached"},
+	}
 
 	t.Run("nil user returns 401", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -139,17 +152,39 @@ func TestProviderCapabilityHandler_NilUserAndProviderAndLogger(t *testing.T) {
 		assertJSONErrorResponse(t, rec, http.StatusUnauthorized, "user unauthorized", "")
 	})
 
+	t.Run("nil handler on cached capabilities returns 500", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+		nilHandler.ProviderCapabilityHandler(rec, req, nil, user, cachedProvider)
+		assertJSONErrorResponse(t, rec, http.StatusInternalServerError, "handler configuration not initialized", "")
+	})
+
+	t.Run("nil config on cached capabilities returns 500", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+		emptyHandler.ProviderCapabilityHandler(rec, req, nil, user, cachedProvider)
+		assertJSONErrorResponse(t, rec, http.StatusInternalServerError, "handler configuration not initialized", "")
+	})
+
+	t.Run("nil request on cached capabilities returns 400", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h.ProviderCapabilityHandler(rec, nil, nil, user, cachedProvider)
+		assertJSONErrorResponse(t, rec, http.StatusBadRequest, "request cannot be nil", "")
+	})
+
+	t.Run("valid request on cached capabilities returns 200", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+		h.ProviderCapabilityHandler(rec, req, nil, user, cachedProvider)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+	})
+
 	t.Run("nil provider returns 500", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
 		h.ProviderCapabilityHandler(rec, req, nil, user, nil)
-		assertJSONErrorResponse(t, rec, http.StatusInternalServerError, "", ErrNilProviderCode)
-	})
-
-	t.Run("nil receiver with nil provider returns 500", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
-		nilHandler.ProviderCapabilityHandler(rec, req, nil, user, nil)
 		assertJSONErrorResponse(t, rec, http.StatusInternalServerError, "", ErrNilProviderCode)
 	})
 
