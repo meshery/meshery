@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -42,6 +43,12 @@ const (
 
 // JWK - a type respresting the JSON web Key
 type JWK map[string]string
+
+type tokenRefreshCall struct {
+	done  chan struct{}
+	token string
+	err   error
+}
 
 // SafeClose is a helper function help to close the io
 func SafeClose(co io.Closer, log logger.Handler) {
@@ -88,22 +95,85 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 	return resp, err
 }
 
-// refreshToken - takes a tokenString and returns a new tokenString
+// refreshToken - takes a context and tokenString and returns a new tokenString
 func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (string, error) {
+	return l.refreshTokenWithContext(ctx, tokenString)
+}
+
+// refreshTokenWithContext refreshes a token without holding TokenStoreMut
+// during network I/O. Concurrent refreshes for the same token share one
+// in-flight request under a detached bounded context, and every caller can
+// independently cancel its own wait.
+func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenString string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
+
 	l.TokenStoreMut.Lock()
-	defer l.TokenStoreMut.Unlock()
-	newTokenString := strings.TrimSpace(l.TokenStore[tokenString])
-	if newTokenString != "" {
-		return newTokenString, nil
+
+	if cached := strings.TrimSpace(l.TokenStore[tokenString]); cached != "" {
+		l.TokenStoreMut.Unlock()
+		return cached, nil
 	}
+
+	call := l.refreshCalls[tokenString]
+	if call == nil {
+		if l.refreshCalls == nil {
+			l.refreshCalls = make(map[string]*tokenRefreshCall)
+		}
+
+		call = &tokenRefreshCall{done: make(chan struct{})}
+		l.refreshCalls[tokenString] = call
+
+		refreshCtx := context.WithoutCancel(ctx)
+		go l.runTokenRefresh(refreshCtx, tokenString, call)
+	}
+	l.TokenStoreMut.Unlock()
+
+	select {
+	case <-call.done:
+		return call.token, call.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string, call *tokenRefreshCall) {
+	newToken, err := l.performTokenRefresh(ctx, tokenString)
+
+	l.TokenStoreMut.Lock()
+	if err == nil {
+		if l.TokenStore == nil {
+			l.TokenStore = make(map[string]string)
+		}
+		l.TokenStore[tokenString] = newToken
+	}
+	call.token = newToken
+	call.err = err
+	delete(l.refreshCalls, tokenString)
+	close(call.done)
+	l.TokenStoreMut.Unlock()
+
+	if err == nil {
+		time.AfterFunc(time.Hour, func() {
+			l.TokenStoreMut.Lock()
+			if l.TokenStore[tokenString] == newToken {
+				delete(l.TokenStore, tokenString)
+			}
+			l.TokenStoreMut.Unlock()
+		})
+	}
+}
+
+func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	bd := map[string]string{
 		TokenCookieName: tokenString,
 	}
@@ -111,41 +181,48 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 	if err != nil {
 		return "", ErrMarshal(err, "refreshing token")
 	}
-	refreshReq, err := http.NewRequestWithContext(ctx, http.MethodPost, l.RemoteProviderURL+"/refresh", bytes.NewReader(jsonString))
-	if err != nil {
-		return "", err
-	}
-	refreshReq.Header.Set("Content-Type", "application/json; charset=utf-8")
-	c := &http.Client{}
-	r, err := c.Do(refreshReq)
-	if err != nil {
-		return "", err
-	}
 
-	defer SafeClose(r.Body, l.Log)
-	if r.StatusCode != http.StatusOK {
-		body, readErr := io.ReadAll(r.Body)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		l.RemoteProviderURL+"/refresh",
+		bytes.NewReader(jsonString),
+	)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+
+	c := &http.Client{}
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer SafeClose(resp.Body, l.Log)
+
+	if resp.StatusCode != http.StatusOK {
+		body, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
-			return "", fmt.Errorf("failed to refresh token. status code %d", r.StatusCode)
+			return "", fmt.Errorf("failed to refresh token. status code %d", resp.StatusCode)
 		}
-		return "", fmt.Errorf("failed to refresh token. status code %d: %s", r.StatusCode, strings.TrimSpace(string(body)))
+		return "", fmt.Errorf(
+			"failed to refresh token. status code %d: %s",
+			resp.StatusCode,
+			strings.TrimSpace(string(body)),
+		)
 	}
 
 	var target map[string]string
-	err = json.NewDecoder(r.Body).Decode(&target)
-	if err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&target); err != nil {
 		return "", err
 	}
-	newTokenString = strings.TrimSpace(target[TokenCookieName])
-	if newTokenString == "" {
+
+	newToken := strings.TrimSpace(target[TokenCookieName])
+	if newToken == "" {
 		return "", fmt.Errorf("failed to refresh token. response missing %q", TokenCookieName)
 	}
-	l.TokenStore[tokenString] = newTokenString
-	time.AfterFunc(1*time.Hour, func() {
-		l.Log.Info("deleting old token string")
-		delete(l.TokenStore, tokenString)
-	})
-	return newTokenString, nil
+
+	return newToken, nil
 }
 
 func (l *RemoteProvider) canRefreshToken(tokenString string) bool {
@@ -249,26 +326,36 @@ func (l *RemoteProvider) UpdateJWKs() error {
 		return ErrNilJWKs
 	}
 
+	l.keysMu.Lock()
 	l.Keys = jwks
+	l.keysMu.Unlock()
 
 	return nil
 }
 
-// GetJWK - Takes a keyId and returns the JWK
-func (l *RemoteProvider) GetJWK(kid string) (JWK, error) {
+func (l *RemoteProvider) findJWK(kid string) (JWK, bool) {
+	l.keysMu.RLock()
+	defer l.keysMu.RUnlock()
+
 	for _, key := range l.Keys {
 		if key["kid"] == kid {
-			return key, nil
+			return maps.Clone(key), true
 		}
+	}
+	return nil, false
+}
+
+// GetJWK - Takes a keyId and returns the JWK
+func (l *RemoteProvider) GetJWK(kid string) (JWK, error) {
+	if key, ok := l.findJWK(kid); ok {
+		return key, nil
 	}
 	err := l.UpdateJWKs()
 	if err != nil {
 		return nil, err
 	}
-	for _, key := range l.Keys {
-		if key["kid"] == kid {
-			return key, nil
-		}
+	if key, ok := l.findJWK(kid); ok {
+		return key, nil
 	}
 	return nil, ErrNilKeys
 }
