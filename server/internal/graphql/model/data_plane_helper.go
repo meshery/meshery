@@ -14,6 +14,10 @@ import (
 )
 
 func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container, error) {
+	if obj.Spec == nil || obj.Status == nil || obj.KubernetesResourceMeta == nil {
+		return nil, nil
+	}
+
 	objspec := corev1.PodSpec{}
 	objstatus := corev1.PodStatus{}
 

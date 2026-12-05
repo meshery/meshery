@@ -49,35 +49,11 @@ func (l *DataPlaneBatchLoader) Load(clusterID string, selectors []model.MeshType
 	if clusterID == "" {
 		return nil, nil
 	}
-	if err := l.ctx.Err(); err != nil {
+	res, err := l.LoadMany([]string{clusterID}, selectors)
+	if err != nil {
 		return nil, err
 	}
-
-	l.mu.Lock()
-	if cached, ok := l.cache[clusterID]; ok {
-		l.mu.Unlock()
-		return filterDataPlanesBySelectors(cached, selectors), nil
-	}
-
-	resultChan := make(chan dataPlaneBatchResult, 1)
-	l.queue[clusterID] = append(l.queue[clusterID], resultChan)
-
-	if l.timer == nil {
-		l.timer = time.AfterFunc(l.batchWait, func() {
-			l.dispatch()
-		})
-	}
-	l.mu.Unlock()
-
-	select {
-	case res := <-resultChan:
-		if res.err != nil {
-			return nil, res.err
-		}
-		return filterDataPlanesBySelectors(res.data, selectors), nil
-	case <-l.ctx.Done():
-		return nil, l.ctx.Err()
-	}
+	return res[clusterID], nil
 }
 
 func filterDataPlanesBySelectors(all []*model.DataPlane, selectors []model.MeshType) []*model.DataPlane {

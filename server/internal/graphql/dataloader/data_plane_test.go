@@ -4,8 +4,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/server/internal/graphql/dataloader"
 	"github.com/meshery/meshery/server/internal/graphql/model"
@@ -15,6 +17,7 @@ import (
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -302,4 +305,232 @@ func TestBatchGetDataPlaneState_MismatchedSpecAndStatusSkipped(t *testing.T) {
 	dps := resultMap["cluster-mismatch"]
 	require.Len(t, dps, 1)
 	assert.Empty(t, dps[0].Proxies, "mismatched spec/status names must not append a nameless proxy entry")
+}
+
+func TestDataPlaneDataLoader_ConcurrentBatchAndCache(t *testing.T) {
+	db, queryCount := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	seedDataPlanePod(t, db, "pod-conc-c1-istio", "conc-c1", "gw-c1-istio", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedDataPlanePod(t, db, "pod-conc-c1-linkerd", "conc-c1", "web-c1-linkerd", "linkerd-system", "linkerd-proxy", "cr.l5d.io/linkerd/proxy:stable-2.14")
+	seedDataPlanePod(t, db, "pod-conc-c2-istio", "conc-c2", "gw-c2-istio", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+
+	provider := &mockProvider{dbHandler: db}
+	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return provider
+	})
+	var loader *dataloader.Loaders
+	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", nil))
+
+	atomic.StoreInt64(queryCount, 0)
+
+	const workersPerKind = 5
+	var ready sync.WaitGroup
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan error, workersPerKind*4)
+
+	for i := 0; i < workersPerKind; i++ {
+		ready.Add(4)
+		wg.Add(4)
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			dps, err := loader.DataPlaneLoader.Load("conc-c1", []model.MeshType{model.MeshTypeIstio})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if assert.Len(t, dps, 1) {
+				assert.Equal(t, "istio", dps[0].Name)
+				if assert.Len(t, dps[0].Proxies, 1) {
+					assert.Equal(t, "gw-c1-istio", dps[0].Proxies[0].ControlPlaneMemberName)
+				}
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			dps, err := loader.DataPlaneLoader.Load("conc-c1", []model.MeshType{model.MeshTypeLinkerd})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if assert.Len(t, dps, 1) {
+				assert.Equal(t, "linkerd", dps[0].Name)
+				if assert.Len(t, dps[0].Proxies, 1) {
+					assert.Equal(t, "web-c1-linkerd", dps[0].Proxies[0].ControlPlaneMemberName)
+				}
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			dps, err := loader.DataPlaneLoader.Load("conc-c2", []model.MeshType{model.MeshTypeIstio})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if assert.Len(t, dps, 1) {
+				assert.Equal(t, "istio", dps[0].Name)
+				if assert.Len(t, dps[0].Proxies, 1) {
+					assert.Equal(t, "gw-c2-istio", dps[0].Proxies[0].ControlPlaneMemberName)
+				}
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			resMap, err := loader.DataPlaneLoader.LoadMany([]string{"conc-c1", "conc-c2"}, []model.MeshType{model.MeshTypeIstio, model.MeshTypeLinkerd})
+			if err != nil {
+				errs <- err
+				return
+			}
+			assert.Len(t, resMap, 2)
+			if assert.Len(t, resMap["conc-c1"], 2) && assert.Len(t, resMap["conc-c2"], 2) {
+				assert.Equal(t, "istio", resMap["conc-c1"][0].Name)
+				assert.Equal(t, "linkerd", resMap["conc-c1"][1].Name)
+				assert.Len(t, resMap["conc-c1"][0].Proxies, 1)
+				assert.Len(t, resMap["conc-c1"][1].Proxies, 1)
+				assert.Len(t, resMap["conc-c2"][0].Proxies, 1)
+				assert.Empty(t, resMap["conc-c2"][1].Proxies)
+			}
+		}()
+	}
+
+	ready.Wait()
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	queriesAfterBatch := atomic.LoadInt64(queryCount)
+	assert.Positive(t, queriesAfterBatch)
+
+	var cacheWg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		cacheWg.Add(1)
+		go func(idx int) {
+			defer cacheWg.Done()
+			if idx%2 == 0 {
+				dps, err := loader.DataPlaneLoader.Load("conc-c1", []model.MeshType{model.MeshTypeLinkerd})
+				assert.NoError(t, err)
+				if assert.Len(t, dps, 1) {
+					assert.Equal(t, "linkerd", dps[0].Name)
+				}
+			} else {
+				resMap, err := loader.DataPlaneLoader.LoadMany([]string{"conc-c1", "conc-c2"}, nil)
+				assert.NoError(t, err)
+				assert.Len(t, resMap, 2)
+			}
+		}(i)
+	}
+	cacheWg.Wait()
+	assert.Equal(t, queriesAfterBatch, atomic.LoadInt64(queryCount), "concurrent cached lookups must not issue additional SQL queries")
+}
+
+func TestDataPlaneDataLoader_ConcurrentContextCancellationMidBatch(t *testing.T) {
+	db, _ := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	seedDataPlanePod(t, db, "pod-midcancel", "cluster-midcancel", "gw-midcancel", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	provider := &mockProvider{dbHandler: db}
+
+	enteredDispatch := make(chan struct{})
+	releaseDispatch := make(chan struct{})
+	var once sync.Once
+
+	ctx, cancel := context.WithCancel(context.Background())
+	mw := dataloader.Middleware(func(c context.Context) models.GenericPersisterGetter {
+		once.Do(func() {
+			close(enteredDispatch)
+		})
+		<-releaseDispatch
+		return provider
+	})
+	var loader *dataloader.Loaders
+	req := httptest.NewRequest(http.MethodPost, "/graphql", nil).WithContext(ctx)
+	mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loader = dataloader.For(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), req)
+
+	const callers = 4
+	errCh := make(chan error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			if idx%2 == 0 {
+				_, err := loader.DataPlaneLoader.Load("cluster-midcancel", []model.MeshType{model.MeshTypeIstio})
+				errCh <- err
+			} else {
+				_, err := loader.DataPlaneLoader.LoadMany([]string{"cluster-midcancel"}, []model.MeshType{model.MeshTypeLinkerd})
+				errCh <- err
+			}
+		}(i)
+	}
+
+	<-enteredDispatch
+	cancel()
+	close(releaseDispatch)
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		assert.ErrorIs(t, err, context.Canceled)
+	}
+
+	time.Sleep(10 * time.Millisecond)
+}
+
+func TestBatchAndGetDataPlaneState_MissingSpecOrStatusSkippedSafely(t *testing.T) {
+	db, _ := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+
+	seedDataPlanePod(t, db, "pod-deleted-status", "cluster-nil-assoc", "gw-deleted-status", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedDataPlanePod(t, db, "pod-deleted-spec", "cluster-nil-assoc", "gw-deleted-spec", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedDataPlanePod(t, db, "pod-deleted-status-legacy", "cluster-nil-legacy", "gw-deleted-status-legacy", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedDataPlanePod(t, db, "pod-deleted-spec-legacy", "cluster-nil-legacy", "gw-deleted-spec-legacy", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+
+	require.NoError(t, db.Callback().Query().Before("gorm:preload").Register("test:delete_assoc_before_preload", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "kubernetes_resources" {
+			_ = db.Exec("DELETE FROM kubernetes_resource_statuses WHERE id IN (?, ?)", "pod-deleted-status", "pod-deleted-status-legacy").Error
+			_ = db.Exec("DELETE FROM kubernetes_resource_specs WHERE id IN (?, ?)", "pod-deleted-spec", "pod-deleted-spec-legacy").Error
+		}
+	}))
+
+	provider := &mockProvider{dbHandler: db}
+	resultMap, err := model.BatchGetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio},
+		provider,
+		[]string{"cluster-nil-assoc"},
+	)
+	require.NoError(t, err)
+	require.Len(t, resultMap["cluster-nil-assoc"], 1)
+	assert.Empty(t, resultMap["cluster-nil-assoc"][0].Proxies)
+
+	legacyRes, err := model.GetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio},
+		provider,
+		[]string{"cluster-nil-legacy"},
+	)
+	require.NoError(t, err)
+	for _, dp := range legacyRes {
+		assert.Empty(t, dp.Proxies)
+	}
 }
