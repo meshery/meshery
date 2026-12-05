@@ -77,11 +77,15 @@ describe('formatMeshkitErrorMarkdown', () => {
   });
 
   it('omits whitespace-only or non-string meshkit.code values', () => {
-    const md = formatMeshkitErrorMarkdown({
-      message: 'Blank code',
-      code: '   ',
-    });
-    expect(md).toBe('**Blank code**');
+    expect(formatMeshkitErrorMarkdown({ message: 'Blank code', code: '   ' })).toBe(
+      '**Blank code**',
+    );
+    expect(
+      formatMeshkitErrorMarkdown({
+        message: 'Numeric code',
+        code: 1234 as unknown as string,
+      }),
+    ).toBe('**Numeric code**');
   });
 });
 
