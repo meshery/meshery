@@ -133,7 +133,7 @@ export const formatApiError = (error: unknown, fallbackTitle?: string): Formatte
   try {
     if (hasMeshkitError(error)) {
       const { meshkit } = error;
-      const messageFallback = extractFallbackMessage(error) ?? fallbackTitle;
+      const messageFallback = extractFallbackMessage(error) ?? defaultFallback;
       return {
         message: formatMeshkitErrorMarkdown(meshkit, messageFallback),
         meshkit,

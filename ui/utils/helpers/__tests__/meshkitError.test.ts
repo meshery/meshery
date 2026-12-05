@@ -226,4 +226,16 @@ describe('formatApiError', () => {
       message: 'An unexpected error occurred',
     });
   });
+
+  it('uses the normalized default fallback when meshkit.message is blank', () => {
+    expect(formatApiError({ meshkit: { message: '   ' } }).message).toBe(
+      '**An unexpected error occurred**',
+    );
+    expect(formatApiError({ meshkit: { message: '   ' } }, '   ').message).toBe(
+      '**An unexpected error occurred**',
+    );
+    expect(formatApiError({ meshkit: { message: '   ' } }, 'Failed to save').message).toBe(
+      '**Failed to save**',
+    );
+  });
 });
