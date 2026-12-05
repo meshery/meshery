@@ -1,13 +1,16 @@
 package mesheryctlflags
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestValidateSemver(t *testing.T) {
@@ -655,4 +658,31 @@ func TestValidateAbsolutePath(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestInitValidatorsPreservesCallerContext(t *testing.T) {
+	type callerKey struct{}
+	caller, cancel := context.WithCancel(context.WithValue(context.Background(), callerKey{}, "caller"))
+	defer cancel()
+
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetContext(caller)
+
+	InitValidators(cmd)
+
+	require.Equal(t, "caller", cmd.Context().Value(callerKey{}))
+	_, ok := cmd.Context().Value(FlagValidatorKey).(*FlagValidator)
+	require.True(t, ok, "validator must still be attached to the context")
+
+	cancel()
+	require.ErrorIs(t, cmd.Context().Err(), context.Canceled)
+}
+
+func TestInitValidatorsWithoutCallerContext(t *testing.T) {
+	cmd := &cobra.Command{Use: "test"}
+
+	InitValidators(cmd)
+
+	_, ok := cmd.Context().Value(FlagValidatorKey).(*FlagValidator)
+	require.True(t, ok)
 }
