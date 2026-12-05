@@ -218,6 +218,34 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
   it('parses exponent notation', () => {
     expect(parseRam('5e3')).toBe(5000);
   });
+
+  it('keeps the fractional part of a quantity', () => {
+    expect(parseRam('1.5Gi')).toBe(1.5 * 1024 ** 3);
+    expect(parseRam('0.5Mi')).toBe(512 * 1024);
+    expect(parseRam('1.5G')).toBe(1_500_000_000);
+    expect(parseRam('1.5e9')).toBe(1_500_000_000);
+    expect(parseRam('.5Ki')).toBe(512);
+  });
+
+  it('distinguishes the exa suffix from an exponent', () => {
+    expect(parseRam('1E')).toBe(1000 ** 6);
+    expect(parseRam('1E3')).toBe(1000);
+  });
+
+  it('parses the milli suffix', () => {
+    expect(parseRam('1500m')).toBe(1.5);
+  });
+
+  it('accepts a leading sign, as the Kubernetes quantity grammar allows', () => {
+    expect(parseRam('+1Gi')).toBe(1024 ** 3);
+    expect(parseRam('+1.5G')).toBe(1_500_000_000);
+    expect(parseRam('-1Ki')).toBe(-1024);
+  });
+
+  it('returns 0 for input that is not a quantity', () => {
+    expect(parseRam('not-a-quantity')).toBe(0);
+    expect(parseRam('1Xi')).toBe(0);
+  });
 });
 
 describe('unparseRam', () => {
@@ -254,6 +282,28 @@ describe('parseCpu', () => {
     expect(parseCpu('500u')).toBe(500 * 1000);
     expect(parseCpu('500m')).toBe(500 * 1_000_000);
   });
+
+  it('keeps the fractional part of whole-core values', () => {
+    expect(parseCpu('0.5')).toBe(500_000_000);
+    expect(parseCpu('1.5')).toBe(1_500_000_000);
+  });
+
+  it('returns 0 for input that is not a quantity', () => {
+    expect(parseCpu('abc')).toBe(0);
+  });
+
+  it('returns 0 for non-finite input', () => {
+    expect(parseCpu('Infinity')).toBe(0);
+    expect(parseCpu('-Infinity')).toBe(0);
+    expect(parseCpu('1e400')).toBe(0);
+  });
+
+  it('returns 0 when the unit conversion overflows', () => {
+    // Each is finite as parsed but exceeds Number.MAX_VALUE (~1.8e308) once
+    // converted to nanocores: 1e303 * 1e6 and 1e300 * 1e9 are both 1e309.
+    expect(parseCpu('1e303m')).toBe(0);
+    expect(parseCpu('1e300')).toBe(0);
+  });
 });
 
 describe('unparseCpu', () => {
@@ -275,6 +325,12 @@ describe('resourceParsers / getResourceStr', () => {
 
   it('formats memory via unparseRam', () => {
     expect(getResourceStr(1024, 'memory')).toBe('1Ki');
+  });
+
+  // The Nodes table renders capacity.memory this way.
+  it('formats a fractional memory quantity without losing its unit', () => {
+    expect(getResourceStr(resourceParsers.memory('1.5Gi'), 'memory')).toBe('1.5Gi');
+    expect(getResourceStr(resourceParsers.memory('16384256Ki'), 'memory')).toBe('15.6Gi');
   });
 });
 
