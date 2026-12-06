@@ -40,6 +40,7 @@ describe('getMostRecentVersion', () => {
       'networking.k8s.io/v1',
     );
     expect(getMostRecentVersion(['batch/v1beta1', 'batch/v1'])).toBe('batch/v1');
+    expect(getMostRecentVersion(['autoscaling/v2', 'autoscaling/v10'])).toBe('autoscaling/v10');
   });
 
   it('orders pre-release numbers numerically, not as strings', () => {

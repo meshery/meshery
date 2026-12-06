@@ -21,7 +21,9 @@ function preReleaseComparatorFn(a: string, b: string): number {
   const matchA = KUBE_VERSION.exec(verA);
   const matchB = KUBE_VERSION.exec(verB);
   if (matchA && matchB) {
-    return Number(matchA[1]) - Number(matchB[1]) || Number(matchA[3]) - Number(matchB[3]);
+    return (
+      Number(matchA[1]) - Number(matchB[1]) || (Number(matchA[3]) || 0) - (Number(matchB[3]) || 0)
+    );
   }
   if (matchA) return 1;
   if (matchB) return -1;
