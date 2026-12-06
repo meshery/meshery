@@ -34,7 +34,7 @@ func TestSaveEvaluatedDesignKeepsAdditionalProperties(t *testing.T) {
 				},
 			},
 			Styles: &core.ComponentStyles{
-				AdditionalProperties: map[string]interface{}{"x": 8.5, "y": 7.5},
+				AdditionalProperties: map[string]interface{}{"x": 8.5, "y": 7.5, "label": "a\u0085b"},
 			},
 		}},
 	}
