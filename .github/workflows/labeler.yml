@@ -11,6 +11,21 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/labeler@v6
+      id: labeler
       with:
         repo-token: "${{ secrets.GITHUB_TOKEN }}"
-        
+
+    # A label added by this workflow's GITHUB_TOKEN does not start the Label
+    # Commenter workflow, so the reminder is posted from here. `new-labels` only
+    # lists labels added by this run, so the comment is posted once per PR.
+    - name: Remind about API changes
+      if: contains(steps.labeler.outputs.new-labels, 'component/api')
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BODY: |
+          This PR has been labeled with 'component/api'. It changes Meshery Server API handlers or the REST API reference, so please check whether it changes what the UI sends or receives (request fields, query parameters, response shape).
+
+          - A new or changed HTTP API is defined in `meshery/schemas` first, and the UI consumes the generated RTK Query client (`@meshery/schemas/mesheryApi`) instead of hand-written endpoints in `ui/rtk-query/`. See [Consuming schemas from meshery/meshery](https://docs.meshery.io/project/contributing/contributing-schemas) and [Schema-Driven UI Development](https://docs.meshery.io/project/contributing/ui/schemas).
+          - Reviewers: check that the schema, the handler and the UI callers change together, and that no existing UI caller breaks.
+      run: gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$BODY"
