@@ -32,6 +32,10 @@ func migrateConnectionTypeColumn(db *database.Handler) error {
 	return copyLegacyConnectionType(db, connectionTypeColumn())
 }
 
+// copyLegacyConnectionType fills only empty target values. Once the struct
+// reads the new column, that column is authoritative and connection_type is a
+// stale pre-upgrade snapshot, so overwriting differing values on every start
+// would undo post-upgrade writes.
 func copyLegacyConnectionType(db *database.Handler, typeColumn string) error {
 	if typeColumn == legacyConnectionTypeColumn || !db.Migrator().HasColumn("connections", legacyConnectionTypeColumn) {
 		return nil
