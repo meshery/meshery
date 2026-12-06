@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/database"
 	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
+	"github.com/stretchr/testify/require"
 )
 
 // newMigratedDB returns an in-memory database carrying exactly the schema boot
@@ -114,6 +116,38 @@ func TestGetPerformanceProfileReadsMigratedColumns(t *testing.T) {
 	if got.Owner != owner {
 		t.Errorf("owner = %q, want %q; the owner column is not being selected", got.Owner, owner)
 	}
+}
+
+func TestGetPerformanceProfileRunHistory(t *testing.T) {
+	db := newMigratedDB(t)
+	persister := &PerformanceProfilePersister{DB: db}
+	profile := PerformanceProfile{ID: mustUUID(t), Owner: mustUUID(t), Name: "target"}
+	other := PerformanceProfile{ID: mustUUID(t), Owner: mustUUID(t), Name: "other"}
+	require.NoError(t, persister.SavePerformanceProfile(profile.ID, &profile))
+	require.NoError(t, persister.SavePerformanceProfile(other.ID, &other))
+
+	latest := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	addResult := func(id core.Uuid, start time.Time) {
+		t.Helper()
+		result := localMesheryResultDBRepresentation{
+			ID: mustUUID(t), Name: "run", PerformanceProfile: &id, TestStartTime: &start,
+		}
+		require.NoError(t, db.Table("meshery_results").Create(&result).Error)
+	}
+	addResult(other.ID, latest.Add(time.Hour))
+
+	got, err := persister.GetPerformanceProfile(profile.ID)
+	require.NoError(t, err)
+	require.Zero(t, got.TotalResults)
+	require.False(t, got.LastRun.Valid)
+
+	addResult(profile.ID, latest)
+	addResult(profile.ID, latest.Add(-time.Hour))
+	got, err = persister.GetPerformanceProfile(profile.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, got.TotalResults)
+	require.True(t, got.LastRun.Valid)
+	require.True(t, latest.Equal(got.LastRun.Time), "last run = %v, want %v", got.LastRun.Time, latest)
 }
 
 // TestGetPerformanceProfilesPropagatesQueryError pins the second half of the
