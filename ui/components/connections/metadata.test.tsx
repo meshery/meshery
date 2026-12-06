@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FormatConnectionMetadata from './metadata';
 
@@ -8,6 +8,8 @@ const pingMesheryOperator = vi.fn();
 const pingMeshSync = vi.fn();
 const pingNats = vi.fn();
 const getControllerStatesByConnectionID = vi.fn();
+const openConsole = vi.fn();
+const probeCapabilities = vi.fn();
 
 vi.mock('@sistent/sistent', () => {
   const styled = (Component) => () => {
@@ -29,6 +31,13 @@ vi.mock('@sistent/sistent', () => {
       </div>
     ),
     InfoIcon: () => <svg data-testid="info-icon" />,
+    ArticleIcon: () => <svg />,
+    IconButton: ({ children, onClick, disabled, ...props }) => (
+      <button type="button" aria-label={props['aria-label']} disabled={disabled} onClick={onClick}>
+        {children}
+      </button>
+    ),
+    Tooltip: ({ children }) => <>{children}</>,
     EventBus: class {
       publish() {}
       subscribe() {}
@@ -94,6 +103,14 @@ vi.mock('@/rtk-query/connection', () => ({
   }),
 }));
 
+vi.mock('@/components/console/ConsoleProvider', () => ({
+  useConsole: () => ({ openConsole }),
+}));
+
+vi.mock('@meshery/schemas/mesheryApi', () => ({
+  useLazyGetConsoleCapabilitiesQuery: () => [probeCapabilities],
+}));
+
 vi.mock('./ConnectionChip', () => ({
   TooltipWrappedConnectionChip: ({ title, handlePing, disabled }) => (
     <button disabled={disabled} onClick={handlePing} type="button">
@@ -116,6 +133,9 @@ describe('FormatConnectionMetadata', () => {
     pingMeshSync.mockReset();
     pingNats.mockReset();
     getControllerStatesByConnectionID.mockReset();
+    openConsole.mockReset();
+    probeCapabilities.mockReset();
+    probeCapabilities.mockResolvedValue({ data: { logs: true } });
     getControllerStatesByConnectionID.mockReturnValue({
       operatorState: 'DEPLOYED',
       meshSyncState: 'CONNECTED',
@@ -156,6 +176,90 @@ describe('FormatConnectionMetadata', () => {
     expect(pingMesheryOperator).toHaveBeenCalledWith({ connectionID: 'connection-1' });
     expect(pingMeshSync).toHaveBeenCalledWith({ connectionID: 'connection-1' });
     expect(pingNats).toHaveBeenCalledWith({ connectionID: 'connection-1' });
+  });
+
+  const kubernetesConnection = (mode = 'operator') => ({
+    id: 'connection-1',
+    kind: 'kubernetes',
+    status: 'connected',
+    metadata: {
+      name: 'cluster-a',
+      server: 'https://cluster-a.local',
+      meshsync_deployment_mode: mode,
+    },
+  });
+
+  it('opens a log console on the operator and MeshSync workloads', async () => {
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'View Operator logs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View MeshSync logs' }));
+
+    await waitFor(() => expect(openConsole).toHaveBeenCalledTimes(2));
+    expect(openConsole).toHaveBeenCalledWith({
+      connectionId: 'connection-1',
+      kind: 'logs',
+      target: { resource: 'deployment', namespace: 'meshery', name: 'meshery-operator' },
+    });
+    expect(openConsole).toHaveBeenCalledWith({
+      connectionId: 'connection-1',
+      kind: 'logs',
+      target: { resource: 'deployment', namespace: 'meshery', name: 'meshery-meshsync' },
+    });
+    // Single-named workloads need no probe; the panel resolves their capabilities.
+    expect(probeCapabilities).not.toHaveBeenCalled();
+  });
+
+  it('opens broker logs on the legacy StatefulSet when meshery-nats does not exist', async () => {
+    probeCapabilities
+      .mockResolvedValueOnce({ error: { status: 404 } })
+      .mockResolvedValueOnce({ data: { logs: true } });
+
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'View Broker logs' }));
+
+    await waitFor(() => expect(openConsole).toHaveBeenCalledTimes(1));
+    expect(probeCapabilities).toHaveBeenNthCalledWith(1, {
+      connectionId: 'connection-1',
+      resource: 'statefulset',
+      namespace: 'meshery',
+      name: 'meshery-nats',
+    });
+    expect(openConsole).toHaveBeenCalledWith({
+      connectionId: 'connection-1',
+      kind: 'logs',
+      target: { resource: 'statefulset', namespace: 'meshery', name: 'meshery-broker' },
+    });
+  });
+
+  it('offers no controller logs for a controller that is not deployed', () => {
+    getControllerStatesByConnectionID.mockReturnValue({
+      operatorState: 'UNDEPLOYED',
+      meshSyncState: 'DISABLED',
+      natsState: 'RUNNING',
+    });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'View Operator logs' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'View MeshSync logs' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'View Broker logs' })).toBeInTheDocument();
+  });
+
+  it('offers no controller logs in embedded MeshSync mode', () => {
+    render(
+      <FormatConnectionMetadata
+        meshsyncControllerState={{}}
+        connection={kubernetesConnection('embedded')}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /logs$/ })).toBeNull();
   });
 
   it('renders the well-known meshery server fields as labeled key-values', () => {
