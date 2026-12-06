@@ -22,7 +22,7 @@ function RJSFWrapper(props) {
   } = props;
   const errorHandler = HandleError();
 
-  const [data, setData] = React.useState(() => formData ?? {});
+  const [data, setData] = React.useState(() => ({ ...(formData ?? {}) }));
   const [schema, setSchema] = React.useState({ rjsfSchema: {}, uiSchema: {} });
   const [isLoading, setIsLoading] = React.useState(true);
   const prevFormDataRef = React.useRef(formData);
@@ -35,7 +35,7 @@ function RJSFWrapper(props) {
   React.useEffect(() => {
     if (!_.isEqual(prevFormDataRef.current, formData)) {
       prevFormDataRef.current = formData;
-      setData(formData ?? {});
+      setData({ ...(formData ?? {}) });
     }
   }, [formData]);
 

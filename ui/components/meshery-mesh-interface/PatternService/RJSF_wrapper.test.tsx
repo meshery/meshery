@@ -155,6 +155,7 @@ describe('RJSFWrapper', () => {
 
   it('clears the schema-loading timeout on unmount', async () => {
     vi.useFakeTimers();
+    const setSpy = vi.spyOn(globalThis, 'setTimeout');
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
 
     try {
@@ -166,14 +167,19 @@ describe('RJSFWrapper', () => {
         />,
       );
 
+      const schemaCallIndex = setSpy.mock.calls.findIndex(([, delay]) => delay === 300);
+      expect(schemaCallIndex).toBeGreaterThanOrEqual(0);
+      const schemaTimerId = setSpy.mock.results[schemaCallIndex]?.value;
+
       clearSpy.mockClear();
       unmount();
 
-      expect(clearSpy).toHaveBeenCalled();
+      expect(clearSpy).toHaveBeenCalledWith(schemaTimerId);
       await act(async () => {
         vi.advanceTimersByTime(400);
       });
     } finally {
+      setSpy.mockRestore();
       clearSpy.mockRestore();
       vi.useRealTimers();
     }
