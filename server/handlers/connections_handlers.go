@@ -1044,8 +1044,6 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		if h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
 		}
-		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
-		return
 	}
 }
 
