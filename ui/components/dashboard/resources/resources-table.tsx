@@ -172,9 +172,8 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
         updateProgress?.({ showProgress: false });
         // unwrap() rejects with an RTK Query error object ({ status, data }),
         // which reads "[object Object]" when interpolated into a string.
-        // formatApiError can throw on a malformed MeshKit envelope and can
-        // return an empty string for `data: { message: '' }`; use the action
-        // message in both cases so the toast never goes missing or blank.
+        // Keep the toast resilient to error objects whose property access throws;
+        // use the action message if formatting cannot read the error.
         const fallback = ACTION_TYPES.FETCH_MESHSYNC_RESOURCES.error_msg;
         let message: string;
         try {
