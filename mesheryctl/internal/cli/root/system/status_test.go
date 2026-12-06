@@ -25,7 +25,7 @@ import (
 // with a structured utils.ErrInvalidArgument and usage guidance.
 func TestStatusCmdArgs(t *testing.T) {
 	expectedUsage := "Usage: mesheryctl system status [flags]\nRun 'mesheryctl system status --help' to see detailed help message"
-	expectedErr := utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s)\n\n%s", expectedUsage))
+	expectedErr := utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", expectedUsage))
 
 	tests := []struct {
 		name      string

@@ -40,7 +40,7 @@ const (
 	ErrDesignInvalidApiResponseCode   = "mesheryctl-1199"
 	ErrEvaluateDesignCode             = "mesheryctl-1247"
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
-	ErrDesignInvalidSelectionCode     = "mesheryctl-1268"
+	ErrDesignInvalidSelectionCode     = "mesheryctl-1278"
 )
 
 const (

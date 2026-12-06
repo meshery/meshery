@@ -391,12 +391,12 @@ Control image display in documentation pages using the following methods.
 
 Using the Markdown image syntax:
 
-{{< code code="[![Image Title](../../../assets/img/your-image.png)](../../../assets/img/your-image.png)" >}}
+{{< code code="[![Image Title](./images/your-image.png)](./images/your-image.png)" >}}
 
 This renders as:
 
-{{< code code=`<a href=\"/assets/img/your-image.png\">
-    <img src=\"/assets/img/your-image.png\" alt=\"Image Title\">
+{{< code code=`<a href="./images/your-image.png">
+    <img src="./images/your-image.png" alt="Image Title">
 </a>` >}}
 
 **Effect:**
@@ -408,8 +408,8 @@ This renders as:
 
 If you need to specify dimensions, use:
 
-{{< code code=`<a href=\"/assets/img/your-image.png\">
-    <img src=\"/assets/img/your-image.png\" style=\"width:500px; height:auto;\" alt=\"Image Title\">
+{{< code code=`<a href="./images/your-image.png">
+    <img src="./images/your-image.png" style="width:500px; height:auto;" alt="Image Title">
 </a>` >}}
 
 **Effect:**

@@ -55,32 +55,38 @@ var linkDocPatternView = map[string]string{
 	"caption": "Usage of mesheryctl design view",
 }
 
+var designViewUsageMsg = `Usage: mesheryctl design view [design-name | ID] [flags]
+Run 'mesheryctl design view --help' to see detailed help message`
+
 var viewCmd = &cobra.Command{
 	Use:   "view [design-name | ID]",
 	Short: "Display design content",
 	Long: `Display the content of a specific design based on name or id.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/view`,
-	Args: cobra.MaximumNArgs(1),
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args[1:], designViewUsageMsg))
+		}
+		if len(args) > 0 && designViewFlagsProvided.All {
+			return utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified"))
+		}
+		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !designViewFlagsProvided.All {
+			return ErrDesignNameOrIDNotSpecified()
+		}
+		return nil
+	},
 	Example: `
 // view a design
 mesheryctl design view [design-name | ID]
 	`,
 	Annotations: linkDocPatternView,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) > 0 && designViewFlagsProvided.All {
-			return utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified"))
-		}
-
-		if len(args) == 0 && !designViewFlagsProvided.All {
-			return ErrDesignNameOrIDNotSpecified()
-		}
-
-		// Reject the format before any request, so a name shared by several
-		// designs does not prompt for a design that cannot be displayed.
+		// Args has already validated the arguments. Reject the format before
+		// any request, so a name shared by several designs does not prompt for
+		// a design that cannot be displayed.
 		if _, err := (&display.OutputFormatterFactory[interface{}]{}).New(designViewFlagsProvided.OutputFormat, nil); err != nil {
 			return err
 		}
-
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {

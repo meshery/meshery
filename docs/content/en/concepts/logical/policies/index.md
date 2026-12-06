@@ -42,10 +42,16 @@ The same Go codebase is built for two targets: the native server binary that shi
 
 In any given Meshery deployment, you can reference and search the full set of registered policies (in Meshery's internal registry) using either of Meshery's client interfaces.
 
-{{% alert color="info" title="Viewing All Registered Relationships" %}}
-You can view all registered relationships in the Meshery UI.
+{{% alert color="info" title="Viewing Relationships and Policies" %}}
+Policies are evaluated for registered relationships rather than listed as
+standalone entries. You can view the relationships and their policy definitions
+in either client interface:
 
-- **Using Meshery UI**: Navigate to *Settings*, then to *Registry*
+- **Using Meshery UI**: Navigate to *Settings*, then to *Registry*, and select
+  the *Relationships* tab.
+- **Using Meshery CLI**: Run `mesheryctl relationship list` to list registered
+  relationships. To view a model's relationship definitions, run
+  `mesheryctl relationship view <model-name>`.
 {{% /alert %}}
 
 <!-- There are different points in time in which policy evaluations are invoked

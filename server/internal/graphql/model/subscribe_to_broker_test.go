@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,13 +24,20 @@ import (
 // subjects it sees. It is just enough of the protocol for nats.Connect to
 // succeed and for the client to publish.
 type fakeNATS struct {
-	ln   net.Listener
-	mu   sync.Mutex
-	subs []string
-	pubs []string
+	ln         net.Listener
+	maxPayload int
+	mu         sync.Mutex
+	subs       []string
+	pubs       []string
+	openConns  atomic.Int32
 }
 
 func newFakeNATS(t *testing.T) *fakeNATS {
+	t.Helper()
+	return newFakeNATSWithMaxPayload(t, 1048576)
+}
+
+func newFakeNATSWithMaxPayload(t *testing.T, maxPayload int) *fakeNATS {
 	t.Helper()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -37,7 +45,7 @@ func newFakeNATS(t *testing.T) *fakeNATS {
 		t.Fatalf("listen: %v", err)
 	}
 
-	f := &fakeNATS{ln: ln}
+	f := &fakeNATS{ln: ln, maxPayload: maxPayload}
 	t.Cleanup(func() { _ = ln.Close() })
 
 	go func() {
@@ -56,10 +64,16 @@ func newFakeNATS(t *testing.T) *fakeNATS {
 func (f *fakeNATS) addr() string { return f.ln.Addr().String() }
 
 func (f *fakeNATS) serve(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
+	isNatsClient := false
+	defer func() {
+		_ = conn.Close()
+		if isNatsClient {
+			f.openConns.Add(-1)
+		}
+	}()
 
 	port := f.ln.Addr().(*net.TCPAddr).Port
-	_, _ = fmt.Fprintf(conn, "INFO {\"server_id\":\"fake\",\"version\":\"2.10.0\",\"host\":\"127.0.0.1\",\"port\":%d,\"max_payload\":1048576,\"proto\":1}\r\n", port)
+	_, _ = fmt.Fprintf(conn, "INFO {\"server_id\":\"fake\",\"version\":\"2.10.0\",\"host\":\"127.0.0.1\",\"port\":%d,\"max_payload\":%d,\"proto\":1}\r\n", port, f.maxPayload)
 
 	r := bufio.NewReader(conn)
 	for {
@@ -74,6 +88,11 @@ func (f *fakeNATS) serve(conn net.Conn) {
 		}
 
 		switch strings.ToUpper(fields[0]) {
+		case "CONNECT":
+			if !isNatsClient {
+				isNatsClient = true
+				f.openConns.Add(1)
+			}
 		case "PING":
 			_, _ = conn.Write([]byte("PONG\r\n"))
 		case "SUB":
@@ -157,5 +176,257 @@ func TestSubscribeToBroker_RequestsResyncWithoutSubscribing(t *testing.T) {
 	}
 	if len(subs) != 0 {
 		t.Errorf("expected no subscriptions, got %v", subs)
+	}
+}
+
+func waitForOpenConns(f *fakeNATS, want int32, timeout time.Duration) int32 {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if got := f.openConns.Load(); got == want {
+			return got
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return f.openConns.Load()
+}
+
+// Reproduces Bug 1: concurrent SubscribeToBroker calls on a shared brokerConn
+// race on conn.DeepCopyInto(brokerConn) and brokerConn.Publish.
+func TestSubscribeToBroker_ConcurrentCallsNoDataRace(t *testing.T) {
+	natsA := newFakeNATS(t)
+	natsB := newFakeNATS(t)
+	apiA := fakeBrokerAPI(t, natsA.addr())
+	apiB := fakeBrokerAPI(t, natsB.addr())
+
+	kubeA := &mesherykube.Client{RestConfig: rest.Config{Host: apiA.URL}}
+	kubeB := &mesherykube.Client{RestConfig: rest.Config{Host: apiB.URL}}
+	brokerConn := &nats.Nats{}
+	t.Cleanup(brokerConn.CloseConnection)
+	ct := model.NewK8sConnctionTracker()
+
+	start := make(chan struct{})
+	errCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		_, err := model.SubscribeToBroker(nil, kubeA, brokerConn, ct)
+		errCh <- err
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		_, err := model.SubscribeToBroker(nil, kubeB, brokerConn, ct)
+		errCh <- err
+	}()
+
+	close(start)
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatalf("SubscribeToBroker failed: %v", err)
+		}
+	}
+}
+
+// Reproduces Bug 2: overwriting brokerConn via DeepCopyInto without closing the
+// prior connection permanently leaks the previous NATS TCP connection.
+func TestSubscribeToBroker_ClosesPreviousConnectionOnReplace(t *testing.T) {
+	natsSrv := newFakeNATS(t)
+	api := fakeBrokerAPI(t, natsSrv.addr())
+
+	kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+	brokerConn := &nats.Nats{}
+	t.Cleanup(brokerConn.CloseConnection)
+	ct := model.NewK8sConnctionTracker()
+
+	if _, err := model.SubscribeToBroker(nil, kubeClient, brokerConn, ct); err != nil {
+		t.Fatalf("first SubscribeToBroker failed: %v", err)
+	}
+	if got := waitForOpenConns(natsSrv, 1, 2*time.Second); got != 1 {
+		t.Fatalf("after first connect: openConns = %d, want 1", got)
+	}
+
+	if _, err := model.SubscribeToBroker(nil, kubeClient, brokerConn, ct); err != nil {
+		t.Fatalf("second SubscribeToBroker failed: %v", err)
+	}
+	if got := waitForOpenConns(natsSrv, 1, 2*time.Second); got != 1 {
+		t.Errorf("after second connect: openConns = %d, want 1 (prior NATS connection leaked)", got)
+	}
+}
+
+// Reproduces Bug 3: snapshotting ct.ListBrokerEndpoints() before dialing and
+// calling ct.ResetEndpoints() in defer silently evicts a cluster registered
+// concurrently while another cluster's broker lookup is in flight.
+func TestSubscribeToBroker_ConcurrentMultiClusterPreservesTrackedEndpoints(t *testing.T) {
+	natsA := newFakeNATS(t)
+	natsB := newFakeNATS(t)
+	apiA := fakeBrokerAPI(t, natsA.addr())
+
+	bInFlight := make(chan struct{})
+	releaseB := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseB) }) }
+	apiB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/meshery.io/v1alpha1/namespaces/meshery/brokers/meshery-broker" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-bInFlight:
+		default:
+			close(bInFlight)
+		}
+		select {
+		case <-releaseB:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"apiVersion":"meshery.io/v1alpha1","kind":"Broker","metadata":{"name":"meshery-broker","namespace":"meshery"},"status":{"endpoint":{"internal":%q,"external":%q}}}`, natsB.addr(), natsB.addr())
+	}))
+	t.Cleanup(apiB.Close)
+	t.Cleanup(release)
+
+	kubeA := &mesherykube.Client{RestConfig: rest.Config{Host: apiA.URL}}
+	kubeB := &mesherykube.Client{RestConfig: rest.Config{Host: apiB.URL}}
+	brokerConn := &nats.Nats{}
+	t.Cleanup(brokerConn.CloseConnection)
+	ct := model.NewK8sConnctionTracker()
+
+	errCh := make(chan error, 1)
+	bDone := make(chan struct{})
+	go func() {
+		defer close(bDone)
+		epB, err := model.SubscribeToBroker(nil, kubeB, brokerConn, ct)
+		if err == nil {
+			ct.Set("ctx-B", epB)
+		}
+		errCh <- err
+	}()
+	t.Cleanup(func() {
+		release()
+		<-bDone
+	})
+
+	// Wait until B has passed the entry point and is waiting on K8s API lookup.
+	<-bInFlight
+
+	// Meanwhile A completes its SubscribeToBroker and registers ctx-A.
+	epA, err := model.SubscribeToBroker(nil, kubeA, brokerConn, ct)
+	if err != nil {
+		t.Fatalf("SubscribeToBroker(A) failed: %v", err)
+	}
+	ct.Set("ctx-A", epA)
+
+	// Now let B finish.
+	release()
+	if err := <-errCh; err != nil {
+		t.Fatalf("SubscribeToBroker(B) failed: %v", err)
+	}
+
+	if got := ct.Get("ctx-A"); got != natsA.addr() {
+		t.Errorf("ctx-A was evicted from K8sConnectionTracker: got %q, want %q", got, natsA.addr())
+	}
+	if got := ct.Get("ctx-B"); got != natsB.addr() {
+		t.Errorf("ctx-B missing from K8sConnectionTracker: got %q, want %q", got, natsB.addr())
+	}
+}
+
+// Reproduces Bug 4: SubscribeToBroker checks `if ct != nil` at entry but panics
+// in its defer calling ct.ResetEndpoints when ct is nil.
+func TestSubscribeToBroker_NilConnectionTrackerDoesNotPanic(t *testing.T) {
+	natsSrv := newFakeNATS(t)
+	api := fakeBrokerAPI(t, natsSrv.addr())
+
+	kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+	brokerConn := &nats.Nats{}
+	t.Cleanup(brokerConn.CloseConnection)
+
+	endpoint, err := model.SubscribeToBroker(nil, kubeClient, brokerConn, nil)
+	if err != nil {
+		t.Fatalf("SubscribeToBroker with nil tracker returned error: %v", err)
+	}
+	if endpoint != natsSrv.addr() {
+		t.Fatalf("endpoint = %q, want %q", endpoint, natsSrv.addr())
+	}
+}
+
+// Verifies that concurrent SubscribeToBrokerForContext calls for two clusters
+// atomically register both contexts without evicting either and leave only one
+// active NATS client connection open.
+func TestSubscribeToBrokerForContext_ConcurrentMultiClusterAtomicRegistration(t *testing.T) {
+	natsA := newFakeNATS(t)
+	natsB := newFakeNATS(t)
+	apiA := fakeBrokerAPI(t, natsA.addr())
+	apiB := fakeBrokerAPI(t, natsB.addr())
+
+	kubeA := &mesherykube.Client{RestConfig: rest.Config{Host: apiA.URL}}
+	kubeB := &mesherykube.Client{RestConfig: rest.Config{Host: apiB.URL}}
+	brokerConn := &nats.Nats{}
+	t.Cleanup(brokerConn.CloseConnection)
+	ct := model.NewK8sConnctionTracker()
+
+	start := make(chan struct{})
+	errCh := make(chan error, 2)
+	go func() {
+		<-start
+		_, err := model.SubscribeToBrokerForContext(nil, kubeA, brokerConn, ct, "ctx-A")
+		errCh <- err
+	}()
+	go func() {
+		<-start
+		_, err := model.SubscribeToBrokerForContext(nil, kubeB, brokerConn, ct, "ctx-B")
+		errCh <- err
+	}()
+
+	close(start)
+	var firstErr error
+	for i := 0; i < 2; i++ {
+		if err := <-errCh; err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		t.Fatalf("SubscribeToBrokerForContext failed: %v", firstErr)
+	}
+
+	if got := ct.Get("ctx-A"); got != natsA.addr() {
+		t.Errorf("ctx-A = %q, want %q", got, natsA.addr())
+	}
+	if got := ct.Get("ctx-B"); got != natsB.addr() {
+		t.Errorf("ctx-B = %q, want %q", got, natsB.addr())
+	}
+
+	// Wait briefly for the replaced NATS connection to finish closing.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if natsA.openConns.Load()+natsB.openConns.Load() == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if total := natsA.openConns.Load() + natsB.openConns.Load(); total != 1 {
+		t.Errorf("total live NATS client connections = %d, want 1", total)
+	}
+}
+
+func TestSubscribeToBrokerForContext_DoesNotTrackContextOnPublishError(t *testing.T) {
+	natsSrv := newFakeNATSWithMaxPayload(t, 1)
+	api := fakeBrokerAPI(t, natsSrv.addr())
+
+	kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+	brokerConn := &nats.Nats{}
+	t.Cleanup(brokerConn.CloseConnection)
+	ct := model.NewK8sConnctionTracker()
+
+	_, err := model.SubscribeToBrokerForContext(nil, kubeClient, brokerConn, ct, "ctx-publish-fail")
+	if err == nil {
+		t.Fatal("expected publish error when broker rejects payload exceeding max_payload, got nil")
+	}
+	if got := ct.Get("ctx-publish-fail"); got != "" {
+		t.Errorf("ctx-publish-fail tracked despite publish error: got %q, want empty", got)
 	}
 }

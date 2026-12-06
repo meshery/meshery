@@ -70,6 +70,12 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	}
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 
+	if provider == nil {
+		errProvider := ErrDiscoverAction(fmt.Errorf("failed to retrieve provider from context"))
+		eventBuilder.WithMetadata(map[string]interface{}{"error": errProvider})
+		return machines.NoOp, eventBuilder.Build(), errProvider
+	}
+
 	// Persist the freshly-resolved context (k8sContext, which now carries the
 	// server ID and version assigned above) rather than the machine's original
 	// copy, so a brand-new connection is created with its server ID already set.

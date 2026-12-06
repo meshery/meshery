@@ -3,7 +3,7 @@
 html {
   font-size: 100%;
   box-sizing: border-box;
-  scrollbar-color: var(--scrollbar-color) var(--background-light);
+  scrollbar-color: var(--scrollbar-color) var(--color-primary-light);
   scrollbar-width: auto;
 
   @media (max-width: 75em) {
@@ -20,7 +20,7 @@ html {
 }
 
 body {
-  scrollbar-color: var(--scrollbar-color) var(--background-light);
+  scrollbar-color: var(--scrollbar-color) var(--color-primary-light);
   scrollbar-width: auto;
 }
 

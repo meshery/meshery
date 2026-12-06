@@ -1,3 +1,25 @@
+import { VISIBILITY } from '../../utils/Enum';
+
+export type FilterCatalogAction = 'publish' | 'unpublish' | null;
+
+/**
+ * Returns the catalog visibility action ('publish' | 'unpublish' | null) available
+ * for a filter in both Table (`Filters.columns`) and Grid (`FiltersCard`) views.
+ */
+export const getFilterCatalogAction = ({
+  canPublishFilter,
+  visibility,
+}: {
+  canPublishFilter?: boolean;
+  visibility?: string;
+}): FilterCatalogAction => {
+  if (!canPublishFilter) {
+    return null;
+  }
+
+  return visibility === VISIBILITY.PUBLISHED ? 'unpublish' : 'publish';
+};
+
 /**
  * Returns the configuration stored with a filter, or '' when it has none.
  *
