@@ -219,16 +219,20 @@ describe('clearing a component settings field', () => {
     expect(input.value).toBe('');
 
     await user.tab();
-    await waitFor(() => expect(onSettingsChange.mock.calls.length).toBeGreaterThan(0), {
-      timeout: 5000,
-    });
 
     // The cleared value must survive into the emitted settings, not just the
     // input. RJSF's stock NumberField maps '' to undefined through `asNumber`,
     // which unsets the key so `getDefaultFormState` re-seeds it from `default` —
     // the field looks empty while the design still carries 4096. CustomNumberField
     // keeps '' in form state so the cleared value is what gets saved.
-    expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ replicas: '' });
+    //
+    // Poll for the settled payload rather than for any call: RJSFWrapper debounces
+    // onChange and may emit intermediate states, so waiting on call count alone
+    // could read a value that has not settled yet.
+    await waitFor(
+      () => expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ replicas: '' }),
+      { timeout: 5000 },
+    );
   });
 
   it('still clears a field that has no default', async () => {
