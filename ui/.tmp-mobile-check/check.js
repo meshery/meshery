@@ -1,5 +1,4 @@
-const { chromium } = require('playwright');
-const fs = require('fs');
+﻿const { chromium } = require('playwright');
 const path = require('path');
 
 (async () => {
@@ -22,12 +21,20 @@ const path = require('path');
     const screenshot = path.resolve('.tmp-mobile-check/drawer-' + state + '.png');
     await page.screenshot({ path: screenshot, fullPage: true });
     results.push({
-      state, vw, scrollWidth, horizontalOverflow: scrollWidth > vw,
+      state,
+      vw,
+      scrollWidth,
+      horizontalOverflow: scrollWidth > vw,
       paper: box,
-      sideList: slBox, details: dBox, menu: mBox,
+      sideList: slBox,
+      details: dBox,
+      menu: mBox,
       screenshot,
     });
   }
   await browser.close();
   console.log(JSON.stringify(results, null, 2));
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
