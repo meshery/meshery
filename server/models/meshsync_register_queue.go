@@ -23,9 +23,12 @@ const DefaultQueueCapacity = 100
 // (meshsync.registerconnection.queue?); Meshery Server subscribes and performs the
 // necessary action.
 type MeshSyncRegistrationQueue struct {
-	RegChan chan MeshSyncRegistrationData
-	log     logger.Handler
-	dropped int64
+	RegChan   chan MeshSyncRegistrationData
+	log       logger.Handler
+	dropped   int64
+	mu        sync.RWMutex
+	closed    bool
+	closeOnce sync.Once
 }
 
 type MeshSyncRegistrationData struct {
@@ -77,33 +80,68 @@ func initQueue() {
 	})
 }
 
+// Close marks the registration queue as closed and closes RegChan exactly once.
+// Concurrent Send calls observe the closed state and return false without panicking.
+func (mrq *MeshSyncRegistrationQueue) Close() {
+	if mrq == nil {
+		return
+	}
+	mrq.closeOnce.Do(func() {
+		mrq.mu.Lock()
+		mrq.closed = true
+		if mrq.RegChan != nil {
+			close(mrq.RegChan)
+		}
+		mrq.mu.Unlock()
+	})
+}
+
+// IsClosed reports whether the registration queue has been closed.
+func (mrq *MeshSyncRegistrationQueue) IsClosed() bool {
+	if mrq == nil {
+		return true
+	}
+	mrq.mu.RLock()
+	defer mrq.mu.RUnlock()
+	return mrq.closed
+}
+
 // Send enqueues data into RegChan in a non-blocking manner.
-// If mrq is nil, RegChan is nil, or the channel buffer is full, Send drops
-// the item immediately and returns false to prevent unbounded goroutine leaks.
-// When dropping an item due to a full buffer, a warning is logged and the dropped counter is incremented.
+// If mrq is nil, closed, RegChan is nil, or the channel buffer is full, Send returns false
+// immediately (incrementing the dropped counter when full) to prevent panics or unbounded goroutine leaks.
 func (mrq *MeshSyncRegistrationQueue) Send(data MeshSyncRegistrationData) bool {
 	if mrq == nil || mrq.RegChan == nil {
 		return false
 	}
-	select {
-	case mrq.RegChan <- data:
-		return true
-	default:
-		atomic.AddInt64(&mrq.dropped, 1)
-		var resName, resNamespace string
-		if data.Obj.KubernetesResourceMeta != nil {
-			resName = data.Obj.KubernetesResourceMeta.Name
-			resNamespace = data.Obj.KubernetesResourceMeta.Namespace
-		}
-		resKind := data.Obj.Kind
-		if resKind == "" {
-			resKind = "resource"
-		}
-		if data.MeshsyncDataHandler.log != nil {
-			data.MeshsyncDataHandler.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
-		} else if mrq.log != nil {
-			mrq.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
-		}
+	mrq.mu.RLock()
+	if mrq.closed {
+		mrq.mu.RUnlock()
 		return false
 	}
+	var sent bool
+	select {
+	case mrq.RegChan <- data:
+		sent = true
+	default:
+	}
+	mrq.mu.RUnlock()
+	if sent {
+		return true
+	}
+	atomic.AddInt64(&mrq.dropped, 1)
+	var resName, resNamespace string
+	if data.Obj.KubernetesResourceMeta != nil {
+		resName = data.Obj.KubernetesResourceMeta.Name
+		resNamespace = data.Obj.KubernetesResourceMeta.Namespace
+	}
+	resKind := data.Obj.Kind
+	if resKind == "" {
+		resKind = "resource"
+	}
+	if data.MeshsyncDataHandler.log != nil {
+		data.MeshsyncDataHandler.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
+	} else if mrq.log != nil {
+		mrq.log.Warnf("MeshSync registration queue is full (capacity %d); dropping registration event for %s %s/%s", cap(mrq.RegChan), resKind, resNamespace, resName)
+	}
+	return false
 }

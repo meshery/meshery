@@ -125,8 +125,16 @@ test.describe('Dashboard', () => {
     await expect(dashboardActionButton(page, 'Reset')).toBeVisible();
     await expect(widgetsHeading).toBeVisible();
 
-    await dashboardActionButton(page, 'Cancel').click();
-    await expect(dashboardActionButton(page, 'Edit')).toBeVisible();
+    // Cancel renders where Edit was, under the pointer. Open its tooltip first so
+    // the click runs against the hovered state every time: an open tooltip used
+    // to rename the button to its description, stalling this click.
+    const cancelButton = page.getByRole('button', { name: 'Cancel', exact: true });
+    await cancelButton.hover();
+    await expect(
+      page.getByRole('tooltip').filter({ hasText: 'Stop editing and discard any unsaved changes' }),
+    ).toBeVisible();
+    await cancelButton.click();
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
     await expect(widgetsHeading).toBeHidden();
     expect(preferenceWrites).toEqual([]);
   });
