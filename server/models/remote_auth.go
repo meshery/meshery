@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -15,8 +16,10 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -48,6 +51,12 @@ const (
 type JWK map[string]string
 
 var errTokenRefreshOutcomeUnknown = errors.New("token refresh failed after it may have reached the provider; outcome is unknown")
+
+const tokenRefreshTombstoneRetention = time.Hour
+
+func tokenRefreshKey(tokenString string) [32]byte {
+	return sha256.Sum256([]byte(tokenString))
+}
 
 type tokenRefreshCall struct {
 	done           chan struct{}
@@ -122,27 +131,34 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 
 	l.TokenStoreMut.Lock()
 
+	// The caller may have been canceled while waiting for TokenStoreMut.
+	// Do not start a detached refresh on behalf of an already-canceled caller.
+	if err := ctx.Err(); err != nil {
+		l.TokenStoreMut.Unlock()
+		return "", err
+	}
+
 	if cached := strings.TrimSpace(l.TokenStore[tokenString]); cached != "" {
 		l.TokenStoreMut.Unlock()
 		return cached, nil
 	}
 
-	call := l.refreshCalls[tokenString]
+	refreshKey := tokenRefreshKey(tokenString)
+	call := l.refreshCalls[refreshKey]
 	if call != nil && call.outcomeUnknown {
-		previousErr := call.err
 		l.TokenStoreMut.Unlock()
-		return "", fmt.Errorf("%w: %v", errTokenRefreshOutcomeUnknown, previousErr)
+		return "", errTokenRefreshOutcomeUnknown
 	}
 	if call == nil {
 		if l.refreshCalls == nil {
-			l.refreshCalls = make(map[string]*tokenRefreshCall)
+			l.refreshCalls = make(map[[32]byte]*tokenRefreshCall)
 		}
 
 		call = &tokenRefreshCall{done: make(chan struct{})}
-		l.refreshCalls[tokenString] = call
+		l.refreshCalls[refreshKey] = call
 
 		refreshCtx := context.WithoutCancel(ctx)
-		go l.runTokenRefresh(refreshCtx, tokenString, call)
+		go l.runTokenRefresh(refreshCtx, tokenString, refreshKey, call)
 	}
 	l.TokenStoreMut.Unlock()
 
@@ -154,7 +170,7 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 	}
 }
 
-func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string, call *tokenRefreshCall) {
+func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string, refreshKey [32]byte, call *tokenRefreshCall) {
 	newToken, err := l.performTokenRefresh(ctx, tokenString)
 
 	l.TokenStoreMut.Lock()
@@ -165,17 +181,31 @@ func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string
 		l.TokenStore[tokenString] = newToken
 	}
 	call.token = newToken
-	call.err = err
-	// A dial/DNS failure is known to have happened before the request could
-	// reach the provider, so a later caller may safely try again. All other
-	// failures are conservatively ambiguous: retain the completed call as a
-	// tombstone so the same refresh token is never replayed blindly.
+	// Do not retain provider response bodies in the refresh-call map. An
+	// ambiguous outcome needs only a replay-blocking marker for its lifetime.
 	call.outcomeUnknown = err != nil && !isSafeTokenRefreshDialError(err)
-	if !call.outcomeUnknown && l.refreshCalls[tokenString] == call {
-		delete(l.refreshCalls, tokenString)
+	// Preserve the original error for callers waiting on this refresh.
+	// Later callers see only the tombstone sentinel, not a retained response body.
+	call.err = err
+	if !call.outcomeUnknown && l.refreshCalls[refreshKey] == call {
+		delete(l.refreshCalls, refreshKey)
 	}
 	close(call.done)
 	l.TokenStoreMut.Unlock()
+
+	if call.outcomeUnknown {
+		retention := l.refreshTombstoneDuration
+		if retention <= 0 {
+			retention = tokenRefreshTombstoneRetention
+		}
+		time.AfterFunc(retention, func() {
+			l.TokenStoreMut.Lock()
+			if l.refreshCalls[refreshKey] == call {
+				delete(l.refreshCalls, refreshKey)
+			}
+			l.TokenStoreMut.Unlock()
+		})
+	}
 
 	if err == nil {
 		time.AfterFunc(time.Hour, func() {
@@ -194,6 +224,7 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+
 	bd := map[string]string{
 		TokenCookieName: tokenString,
 	}
@@ -202,44 +233,70 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 		return "", ErrMarshal(err, "refreshing token")
 	}
 
-	req, err := http.NewRequestWithContext(
-		ctx,
-		http.MethodPost,
-		l.RemoteProviderURL+"/refresh",
-		bytes.NewReader(jsonString),
-	)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-
 	client := l.refreshHTTPClient
 	if client == nil {
 		client = &http.Client{}
 	}
+	// Do not mutate a client that may be shared by other provider requests.
+	clientCopy := *client
+	clientCopy.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 
-	resp, err := client.Do(req)
-	if err != nil && isSafeTokenRefreshDialError(err) {
-		// A dial failure proves the request was not forwarded to the provider.
-		// Retry once within the same 30-second context; all callers still
-		// observe one coalesced refresh operation.
+	doAttempt := func() (*http.Response, error, bool) {
+		var gotConn atomic.Bool
+		var wroteRequest atomic.Bool
+
+		attemptCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) {
+				gotConn.Store(true)
+			},
+			WroteRequest: func(httptrace.WroteRequestInfo) {
+				// Conservatively treat the request as possibly sent even if
+				// the transport reports an error while writing it.
+				wroteRequest.Store(true)
+			},
+		})
+
 		req, reqErr := http.NewRequestWithContext(
-			ctx,
+			attemptCtx,
 			http.MethodPost,
 			l.RemoteProviderURL+"/refresh",
 			bytes.NewReader(jsonString),
 		)
 		if reqErr != nil {
-			return "", reqErr
+			return nil, reqErr, false
 		}
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
-		resp, err = client.Do(req)
+
+		resp, requestErr := clientCopy.Do(req)
+		safeToRetry := requestErr != nil &&
+			isSafeTokenRefreshDialError(requestErr) &&
+			!gotConn.Load() &&
+			!wroteRequest.Load()
+
+		return resp, requestErr, safeToRetry
+	}
+
+	resp, err, safeToRetry := doAttempt()
+	if safeToRetry {
+		resp, err, safeToRetry = doAttempt()
 	}
 	if err != nil {
+		// Preserve the trace-based distinction: a dial-shaped error after
+		// connection acquisition is ambiguous and must not permit replay.
+		if isSafeTokenRefreshDialError(err) && !safeToRetry {
+			return "", fmt.Errorf("%w: %v", errTokenRefreshOutcomeUnknown, err)
+		}
 		return "", err
 	}
 	defer SafeClose(resp.Body, l.Log)
 
+	if resp.StatusCode >= http.StatusInternalServerError {
+		// A server error may occur after the provider has rotated the token.
+		// Treat the result as ambiguous and do not retain its response body.
+		return "", fmt.Errorf("%w: refresh provider returned status code %d", errTokenRefreshOutcomeUnknown, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		body, readErr := io.ReadAll(resp.Body)
 		var refreshErr error
@@ -318,8 +375,11 @@ func cloneRequestForRetry(req *http.Request) (*http.Request, error) {
 }
 
 func (l *RemoteProvider) doRequestHelper(req *http.Request, token string) (*http.Response, error) {
-	c := &http.Client{
-		Transport: tracing.NewTransport(http.DefaultTransport), // Create tracing transport to pass tracing context
+	c := l.requestHTTPClient
+	if c == nil {
+		c = &http.Client{
+			Transport: tracing.NewTransport(http.DefaultTransport), // Create tracing transport to pass tracing context
+		}
 	}
 	req.Header.Set("Authorization", fmt.Sprintf("bearer %s", token))
 	if token == GlobalTokenForAnonymousResults {

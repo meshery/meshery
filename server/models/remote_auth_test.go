@@ -598,6 +598,19 @@ func TestRemoteProviderInitiateLogin_RefCookieCarriesOnlyThisAttemptsDestination
 	}
 }
 
+// initialErrObservedContext signals when the refresh caller performs its
+// initial cancellation check, before it attempts to acquire TokenStoreMut.
+type initialErrObservedContext struct {
+	context.Context
+	checked chan struct{}
+	once    sync.Once
+}
+
+func (c *initialErrObservedContext) Err() error {
+	c.once.Do(func() { close(c.checked) })
+	return c.Context.Err()
+}
+
 // doneObservedContext signals when the caller begins waiting on an existing
 // refresh operation. It makes waiter-cancellation tests deterministic.
 type doneObservedContext struct {
@@ -926,7 +939,7 @@ func TestRemoteProviderRefreshTokenInitiatingCallerCancelDoesNotCancelSharedRefr
 	}
 
 	provider.TokenStoreMut.Lock()
-	_, callStillPresent := provider.refreshCalls["original-token"]
+	_, callStillPresent := provider.refreshCalls[tokenRefreshKey("original-token")]
 	cachedToken := provider.TokenStore["original-token"]
 	provider.TokenStoreMut.Unlock()
 	if callStillPresent {
@@ -1102,7 +1115,7 @@ func TestRemoteProviderRefreshTokenAllCallersCanCancelIndependently(t *testing.T
 	}
 
 	provider.TokenStoreMut.Lock()
-	call := provider.refreshCalls["original-token"]
+	call := provider.refreshCalls[tokenRefreshKey("original-token")]
 	provider.TokenStoreMut.Unlock()
 	if call == nil {
 		t.Fatal("expected in-flight refresh entry to be registered")
@@ -1137,7 +1150,7 @@ func TestRemoteProviderRefreshTokenAllCallersCanCancelIndependently(t *testing.T
 	}
 
 	provider.TokenStoreMut.Lock()
-	_, callStillPresent := provider.refreshCalls["original-token"]
+	_, callStillPresent := provider.refreshCalls[tokenRefreshKey("original-token")]
 	cachedToken := provider.TokenStore["original-token"]
 	provider.TokenStoreMut.Unlock()
 	if callStillPresent {
@@ -1148,6 +1161,72 @@ func TestRemoteProviderRefreshTokenAllCallersCanCancelIndependently(t *testing.T
 	}
 	if got := atomic.LoadInt32(&refreshCalls); got != 1 {
 		t.Errorf("expected exactly one HTTP refresh request, got %d", got)
+	}
+}
+
+func TestRemoteProviderRefreshTokenCanceledWhileWaitingForMutexSkipsRefresh(t *testing.T) {
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"unexpected-token"}`)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	// Hold the mutex so the refresh caller cannot pass its second check
+	// until after cancellation.
+	provider.TokenStoreMut.Lock()
+
+	baseCtx, cancel := context.WithCancel(context.Background())
+	ctx := &initialErrObservedContext{
+		Context: baseCtx,
+		checked: make(chan struct{}),
+	}
+
+	type result struct {
+		token string
+		err   error
+	}
+	resultCh := make(chan result, 1)
+	go func() {
+		token, err := provider.refreshTokenWithContext(ctx, "original-token")
+		resultCh <- result{token: token, err: err}
+	}()
+
+	select {
+	case <-ctx.checked:
+	case <-time.After(3 * time.Second):
+		cancel()
+		provider.TokenStoreMut.Unlock()
+		t.Fatal("refresh caller did not perform its initial cancellation check")
+	}
+
+	cancel()
+	provider.TokenStoreMut.Unlock()
+
+	select {
+	case got := <-resultCh:
+		if !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("refresh error = %v, want context.Canceled", got.err)
+		}
+		if got.token != "" {
+			t.Fatalf("refresh returned token %q, want empty token", got.token)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled refresh caller did not return")
+	}
+
+	if got := refreshCalls.Load(); got != 0 {
+		t.Fatalf("HTTP refresh requests = %d, want 0", got)
+	}
+
+	provider.TokenStoreMut.Lock()
+	call := provider.refreshCalls[tokenRefreshKey("original-token")]
+	provider.TokenStoreMut.Unlock()
+	if call != nil {
+		t.Fatal("canceled caller unexpectedly created a refresh operation")
 	}
 }
 
@@ -1375,6 +1454,75 @@ func TestRemoteProviderRefreshDoesNotRetryAmbiguousHTTPFailure(t *testing.T) {
 	}
 }
 
+func TestRemoteProviderRefreshDoesNotRetryDialErrorAfterConnectionAcquired(t *testing.T) {
+	var attempts atomic.Int32
+
+	provider := newTestRemoteProvider(t, "https://remote.example.com")
+	provider.refreshHTTPClient = &http.Client{
+		Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			attempts.Add(1)
+			trace := httptrace.ContextClientTrace(req.Context())
+			if trace != nil && trace.GotConn != nil {
+				trace.GotConn(httptrace.GotConnInfo{})
+			}
+			return nil, &url.Error{
+				Op:  http.MethodPost,
+				URL: req.URL.String(),
+				Err: &net.OpError{
+					Op:  "dial",
+					Net: "tcp",
+					Err: errors.New("dial-shaped error after connection acquisition"),
+				},
+			}
+		}),
+	}
+
+	_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if err == nil {
+		t.Fatal("expected refresh to fail")
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts = %d, want exactly 1 after connection acquisition", got)
+	}
+
+	_, secondErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if !errors.Is(secondErr, errTokenRefreshOutcomeUnknown) {
+		t.Fatalf("second refresh error = %v, want unknown-outcome error", secondErr)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts after second caller = %d, want exactly 1", got)
+	}
+}
+
+func TestRemoteProviderRefreshDoesNotFollowRedirects(t *testing.T) {
+	var destinationRequests atomic.Int32
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		destinationRequests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"unexpected-token"}`)
+	}))
+	defer destination.Close()
+
+	var sourceRequests atomic.Int32
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sourceRequests.Add(1)
+		http.Redirect(w, r, destination.URL, http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+
+	provider := newTestRemoteProvider(t, source.URL)
+	_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if err == nil {
+		t.Fatal("expected refresh to fail on redirect response")
+	}
+	if got := sourceRequests.Load(); got != 1 {
+		t.Fatalf("source requests = %d, want exactly 1", got)
+	}
+	if got := destinationRequests.Load(); got != 0 {
+		t.Fatalf("redirect destination requests = %d, want 0", got)
+	}
+}
+
 func TestRemoteProviderRefreshAbandonedCallDoesNotStartDuplicateRequest(t *testing.T) {
 	requestStarted := make(chan struct{})
 	release := make(chan struct{})
@@ -1439,7 +1587,7 @@ func TestRemoteProviderRefreshAbandonedCallDoesNotStartDuplicateRequest(t *testi
 		t.Fatalf("HTTP attempts = %d, want 1; duplicate refresh must not be sent", got)
 	}
 	provider.TokenStoreMut.Lock()
-	call := provider.refreshCalls["original-token"]
+	call := provider.refreshCalls[tokenRefreshKey("original-token")]
 	provider.TokenStoreMut.Unlock()
 	if call == nil {
 		t.Fatal("abandoned refresh must remain registered until its outcome is known")
@@ -1538,5 +1686,67 @@ func TestRemoteProviderGetJWKConcurrentAccess(t *testing.T) {
 	}
 	if again["n"] != "abc" {
 		t.Fatalf("mutating returned JWK changed provider state: n=%q, want %q", again["n"], "abc")
+	}
+}
+
+func TestRemoteProviderRefreshOutcomeUnknownTombstoneExpires(t *testing.T) {
+	var attempts atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "gateway response must not be retained")
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.refreshTombstoneDuration = 40 * time.Millisecond
+
+	_, firstErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if !errors.Is(firstErr, errTokenRefreshOutcomeUnknown) {
+		t.Fatalf("first refresh error = %v, want unknown-outcome error", firstErr)
+	}
+
+	key := tokenRefreshKey("original-token")
+	provider.TokenStoreMut.Lock()
+	firstCall := provider.refreshCalls[key]
+	provider.TokenStoreMut.Unlock()
+	if firstCall == nil || !firstCall.outcomeUnknown {
+		t.Fatal("expected an ambiguous refresh tombstone")
+	}
+
+	_, secondErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if !errors.Is(secondErr, errTokenRefreshOutcomeUnknown) {
+		t.Fatalf("second refresh error = %v, want replay-blocking error", secondErr)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts inside retention window = %d, want 1", got)
+	}
+
+	deadline := time.After(3 * time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		provider.TokenStoreMut.Lock()
+		currentCall := provider.refreshCalls[key]
+		provider.TokenStoreMut.Unlock()
+
+		if currentCall == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("ambiguous refresh tombstone was not removed after its retention window")
+		case <-ticker.C:
+		}
+	}
+
+	_, thirdErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if !errors.Is(thirdErr, errTokenRefreshOutcomeUnknown) {
+		t.Fatalf("third refresh error = %v, want unknown-outcome error", thirdErr)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("HTTP attempts after tombstone expiry = %d, want 2", got)
 	}
 }

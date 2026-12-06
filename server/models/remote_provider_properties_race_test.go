@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -248,9 +250,18 @@ func makeProviderPackageArchive(name string) []byte {
 	return archive.Bytes()
 }
 
+func setTestHome(t *testing.T, home string) {
+	t.Helper()
+	drive := filepath.VolumeName(home)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOMEDRIVE", drive)
+	t.Setenv("HOMEPATH", strings.TrimPrefix(home, drive))
+}
+
 func TestRemoteProviderPackageSnapshotRemainsConsistent(t *testing.T) {
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setTestHome(t, homeDir)
 	provider := newTestRemoteProvider(t, "https://remote.example.com")
 	origSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
 	defer viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, origSkip)
@@ -581,14 +592,14 @@ func TestRemoteProviderPackageLocationUsesRuntimeHome(t *testing.T) {
 	})
 
 	firstHome := t.TempDir()
-	t.Setenv("HOME", firstHome)
+	setTestHome(t, firstHome)
 	wantFirst := filepath.Join(firstHome, ".meshery", "provider", "Runtime Home Provider", "1.2.3")
 	if got := provider.PackageLocation(); got != wantFirst {
 		t.Fatalf("first PackageLocation() = %q, want %q", got, wantFirst)
 	}
 
 	secondHome := t.TempDir()
-	t.Setenv("HOME", secondHome)
+	setTestHome(t, secondHome)
 	wantSecond := filepath.Join(secondHome, ".meshery", "provider", "Runtime Home Provider", "1.2.3")
 	if got := provider.PackageLocation(); got != wantSecond {
 		t.Fatalf("second PackageLocation() = %q, want %q", got, wantSecond)
@@ -1040,6 +1051,121 @@ func TestRemoteProviderPreferenceQueueSurvivesCapabilityFlap(t *testing.T) {
 }
 
 // RecordPreferences starts an inactive worker and queues the persisted update.
+type preferenceTestRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f preferenceTestRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type cancelOnClosePreferenceBody struct {
+	io.Reader
+	cancel context.CancelFunc
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *cancelOnClosePreferenceBody) Close() error {
+	b.once.Do(func() {
+		b.cancel()
+		close(b.closed)
+	})
+	return nil
+}
+
+// An acknowledged preference must not be replayed when cancellation happens
+// while executePrefSync closes the successful response body.
+func TestRemoteProviderPreferenceQueueDoesNotReplayAcknowledgedItemOnCancellation(t *testing.T) {
+	firstAcknowledged := make(chan struct{})
+	secondDelivered := make(chan struct{}, 1)
+	var firstAttempts atomic.Int32
+	var cancelWorker context.CancelFunc
+
+	provider := newTestRemoteProvider(t, "https://remote.example.com")
+	provider.requestHTTPClient = &http.Client{
+		Transport: preferenceTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+
+			switch {
+			case strings.Contains(string(body), "org-acknowledged"):
+				firstAttempts.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusCreated,
+					Header:     make(http.Header),
+					Body: &cancelOnClosePreferenceBody{
+						Reader: strings.NewReader(""),
+						cancel: cancelWorker,
+						closed: firstAcknowledged,
+					},
+					Request: req,
+				}, nil
+
+			case strings.Contains(string(body), "org-unacknowledged"):
+				secondDelivered <- struct{}{}
+				return &http.Response{
+					StatusCode: http.StatusCreated,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    req,
+				}, nil
+
+			default:
+				return nil, fmt.Errorf("unexpected preference request body: %s", body)
+			}
+		}),
+	}
+	t.Cleanup(provider.StopSyncPreferences)
+
+	provider.SetProviderProperties(ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{
+			{Feature: SyncPrefs, Endpoint: "/preferences"},
+		},
+	})
+	provider.SyncPreferences()
+
+	provider.syncMu.Lock()
+	cancelWorker = provider.syncCancel
+	queue := provider.syncChan
+	if cancelWorker == nil || queue == nil {
+		provider.syncMu.Unlock()
+		t.Fatal("preference worker was not initialized")
+	}
+	queue <- &userSession{
+		token:   "test-token",
+		session: &Preference{SelectedOrganizationID: "org-acknowledged"},
+	}
+	queue <- &userSession{
+		token:   "test-token",
+		session: &Preference{SelectedOrganizationID: "org-unacknowledged"},
+	}
+	provider.syncMu.Unlock()
+
+	select {
+	case <-firstAcknowledged:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first preference was not acknowledged and canceled")
+	}
+
+	// Cancellation was triggered by closing the successful 201 response.
+	// Wait for cleanup before restarting the worker.
+	provider.StopSyncPreferences()
+	provider.SyncPreferences()
+
+	select {
+	case <-secondDelivered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("unacknowledged preference was not replayed after restart")
+	}
+
+	if got := firstAttempts.Load(); got != 1 {
+		t.Fatalf("acknowledged preference attempts = %d, want 1", got)
+	}
+}
+
 func TestRemoteProviderRecordPreferencesStartsInactiveWorker(t *testing.T) {
 	received := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1092,15 +1218,40 @@ func TestRemoteProviderRecordPreferencesStartsInactiveWorker(t *testing.T) {
 // makes executePrefSync skip its dequeued item. The canceled worker then
 // replays that item for a later capability restoration.
 func TestRemoteProviderCapabilityRemovalCancelsBeforePublishingSnapshot(t *testing.T) {
-	var delivered atomic.Int32
+	delivered := make(chan string, 4)
+	var firstDeliveries atomic.Int32
+	releaseHandler := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseHandler) }) }
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		delivered.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var pref Preference
+		if err := json.Unmarshal(body, &pref); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if pref.SelectedOrganizationID == "replayed-first" {
+			firstDeliveries.Add(1)
+		}
+		delivered <- pref.SelectedOrganizationID
+
+		select {
+		case <-r.Context().Done():
+		case <-releaseHandler:
+		}
 		w.WriteHeader(http.StatusCreated)
 	}))
 	t.Cleanup(server.Close)
 
 	provider := newTestRemoteProvider(t, server.URL)
 	t.Cleanup(provider.StopSyncPreferences)
+	// Release the HTTP handler before StopSyncPreferences waits for the worker.
+	t.Cleanup(release)
 
 	syncProps := ProviderProperties{
 		ProviderName: "Sync Provider",
@@ -1114,8 +1265,6 @@ func TestRemoteProviderCapabilityRemovalCancelsBeforePublishingSnapshot(t *testi
 	provider.SetProviderProperties(syncProps)
 	provider.SyncPreferences()
 
-	// Hold the properties read lock so the worker pauses after dequeueing but
-	// before it can inspect the capability snapshot.
 	provider.propertiesMu.Lock()
 	provider.syncMu.Lock()
 	workerCtx := provider.syncCtx
@@ -1126,25 +1275,29 @@ func TestRemoteProviderCapabilityRemovalCancelsBeforePublishingSnapshot(t *testi
 		provider.propertiesMu.Unlock()
 		t.Fatal("preference worker was not initialized")
 	}
-	workerQueue <- &userSession{token: "test-token", session: NewDefaultPreference()}
+
+	first := NewDefaultPreference()
+	first.SelectedOrganizationID = "replayed-first"
+	second := NewDefaultPreference()
+	second.SelectedOrganizationID = "follow-up-second"
+	workerQueue <- &userSession{token: "test-token", session: first}
+	workerQueue <- &userSession{token: "test-token", session: second}
 	provider.syncMu.Unlock()
 
-	// Wait until the worker has removed the item from its channel. Because
-	// propertiesMu is still held, it cannot pass endpointForFeature yet.
+	// The worker must dequeue the first item and pause on propertiesMu,
+	// leaving the distinct follow-up item queued.
 	drainDeadline := time.After(3 * time.Second)
 	drainTicker := time.NewTicker(time.Millisecond)
 	defer drainTicker.Stop()
-	for len(workerQueue) != 0 {
+	for len(workerQueue) != 1 {
 		select {
 		case <-drainDeadline:
 			provider.propertiesMu.Unlock()
-			t.Fatal("worker did not dequeue the preference before reconciliation")
+			t.Fatalf("worker queue length = %d, want 1 after first dequeue", len(workerQueue))
 		case <-drainTicker.C:
 		}
 	}
 
-	// The reconciler must cancel the worker before it blocks publishing the
-	// new properties snapshot behind propertiesMu.
 	reconcileDone := make(chan struct{})
 	go func() {
 		provider.setProviderPropertiesAndReconcile(noSyncProps)
@@ -1153,8 +1306,6 @@ func TestRemoteProviderCapabilityRemovalCancelsBeforePublishingSnapshot(t *testi
 
 	select {
 	case <-workerCtx.Done():
-		// Expected: cancellation happens before SetProviderProperties waits
-		// for the properties lock.
 	case <-time.After(3 * time.Second):
 		provider.propertiesMu.Unlock()
 		t.Fatal("capability removal did not cancel the worker before publishing")
@@ -1164,21 +1315,27 @@ func TestRemoteProviderCapabilityRemovalCancelsBeforePublishingSnapshot(t *testi
 	select {
 	case <-reconcileDone:
 	case <-time.After(3 * time.Second):
+		release()
 		t.Fatal("capability reconciliation did not finish")
 	}
 
-	// Restore the capability. The interrupted preference must be replayed
-	// and delivered once by the replacement worker.
 	provider.setProviderPropertiesAndReconcile(syncProps)
+	release()
+
+	// Delivery of the follow-up item is the barrier proving the replay queue
+	// drained past the first item before checking its delivery count.
+	seen := map[string]int{}
 	deadline := time.After(3 * time.Second)
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
-	for delivered.Load() != 1 {
+	for seen["replayed-first"] == 0 || seen["follow-up-second"] == 0 {
 		select {
+		case id := <-delivered:
+			seen[id]++
 		case <-deadline:
-			t.Fatalf("replayed preference deliveries = %d, want exactly 1", delivered.Load())
-		case <-ticker.C:
+			t.Fatalf("timed out waiting for replay and follow-up deliveries; seen=%v", seen)
 		}
+	}
+	if got := firstDeliveries.Load(); got != 1 {
+		t.Fatalf("replayed first preference deliveries = %d, want exactly 1", got)
 	}
 
 	provider.syncMu.Lock()
@@ -1190,7 +1347,6 @@ func TestRemoteProviderCapabilityRemovalCancelsBeforePublishingSnapshot(t *testi
 	}
 }
 
-// A full remote queue must return an error without losing the local save.
 func TestRemoteProviderRecordPreferencesReportsFullQueue(t *testing.T) {
 	requestStarted := make(chan struct{}, 1)
 	releaseRequest := make(chan struct{})

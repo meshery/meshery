@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -112,7 +113,9 @@ func (h *Handler) AdapterPingHandler(w http.ResponseWriter, req *http.Request, p
 
 // MeshAdapterConfigHandler is used to persist adapter config
 func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	meshAdapters := prefObj.MeshAdapters
+	originalMeshAdapters := prefObj.MeshAdapters
+	meshAdapters := originalMeshAdapters
+	var adapterToRemove *models.Adapter
 	if meshAdapters == nil {
 		meshAdapters = []*models.Adapter{}
 	}
@@ -135,6 +138,13 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 			return // error is handled appropriately in the relevant method
 		}
 	case http.MethodDelete:
+		adapterLoc := req.URL.Query().Get("adapter")
+		for _, adapter := range meshAdapters {
+			if adapter.Location == adapterLoc {
+				adapterToRemove = adapter
+				break
+			}
+		}
 		meshAdapters, err = h.deleteAdapter(meshAdapters, w, req)
 		if err != nil {
 			return // error is handled appropriately in the relevant method
@@ -149,9 +159,28 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 	prefObj.MeshAdapters = meshAdapters
 	err = provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil {
+		var notQueuedErr *models.PreferenceSavedButRemoteSyncNotQueuedError
+		if !errors.As(err, &notQueuedErr) {
+			// The local preference write failed. Restore the original slice
+			// and leave the runtime tracker unchanged.
+			prefObj.MeshAdapters = originalMeshAdapters
+			h.log.Error(ErrRecordPreferences(err))
+			writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
+			return
+		}
+
+		// The local preference write succeeded, even though remote sync
+		// could not be queued. Keep the runtime tracker consistent with it.
+		if adapterToRemove != nil && h.config != nil && h.config.AdapterTracker != nil {
+			h.config.AdapterTracker.RemoveAdapter(req.Context(), *adapterToRemove)
+		}
 		h.log.Error(ErrRecordPreferences(err))
-		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
+		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusServiceUnavailable)
 		return
+	}
+
+	if adapterToRemove != nil && h.config != nil && h.config.AdapterTracker != nil {
+		h.config.AdapterTracker.RemoveAdapter(req.Context(), *adapterToRemove)
 	}
 
 	err = json.NewEncoder(w).Encode(meshAdapters)
@@ -241,10 +270,6 @@ func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseW
 		h.log.Error(ErrValidAdapter)
 		writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
 		return meshAdapters, ErrValidAdapter
-	}
-
-	if h.config != nil && h.config.AdapterTracker != nil {
-		h.config.AdapterTracker.RemoveAdapter(req.Context(), *meshAdapters[aID])
 	}
 
 	newMeshAdapters := []*models.Adapter{}

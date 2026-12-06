@@ -90,12 +90,14 @@ type RemoteProvider struct {
 	SessionName   string
 	RefCookieName string
 
-	TokenStore        map[string]string
-	TokenStoreMut     sync.Mutex
-	refreshCalls      map[string]*tokenRefreshCall
-	refreshHTTPClient *http.Client
-	Keys              []map[string]string
-	keysMu            sync.RWMutex
+	TokenStore               map[string]string
+	TokenStoreMut            sync.Mutex
+	refreshCalls             map[[32]byte]*tokenRefreshCall
+	refreshTombstoneDuration time.Duration // Optional retention override for tests.
+	refreshHTTPClient        *http.Client
+	requestHTTPClient        *http.Client // Optional HTTP client override for tests.
+	Keys                     []map[string]string
+	keysMu                   sync.RWMutex
 
 	// mostRecentToken caches the last valid user token observed during the
 	// session so it can be reused at server shutdown to authenticate the
@@ -645,13 +647,18 @@ func (l *RemoteProvider) startSyncPreferencesLocked() {
 					return
 				}
 
-				l.executePrefSync(ctx, uSess.token, uSess.session)
+				acknowledged := l.executePrefSync(ctx, uSess.token, uSess.session)
+				if acknowledged {
+					// The remote provider accepted this preference. Clear it
+					// before checking cancellation so shutdown cannot replay it.
+					inFlight = nil
+				}
 				if ctx.Err() != nil {
 					return
 				}
 
 				// Preserve existing behavior for ordinary remote failures.
-				// Only cancellation causes the in-flight item to be replayed.
+				// Only cancellation before acknowledgement replays the item.
 				inFlight = nil
 			}
 		}
@@ -783,23 +790,23 @@ func (l *RemoteProvider) StopSyncPreferences() {
 	l.waitForSyncPreferencesStop(done)
 }
 
-func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string, sess *Preference) {
+func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string, sess *Preference) bool {
 	ep, exists := l.endpointForFeature(SyncPrefs)
 	if !exists {
 		l.Log.Warn(ErrInvalidCapability("SyncPrefs", l.Name()))
-		return
+		return false
 	}
 
 	bd, err := json.Marshal(sess)
 	if err != nil {
 		l.Log.Error(ErrMarshal(err, "preference data"))
-		return
+		return false
 	}
 
 	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
 		l.Log.Error(ErrUnreachableRemoteProvider(err))
-		return
+		return false
 	}
 	req, err := http.NewRequestWithContext(
 		ctx,
@@ -809,7 +816,7 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	)
 	if err != nil {
 		l.Log.Error(err)
-		return
+		return false
 	}
 
 	// tokenString, err := l.GetToken(req)
@@ -826,15 +833,17 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	if err != nil {
 		if resp == nil {
 			l.Log.Error(ErrUnreachableRemoteProvider(err))
-			return
+			return false
 		}
 		l.Log.Error(ErrPost(err, "user preference data", 0))
-		return
+		return false
 	}
 	if resp.StatusCode != http.StatusCreated {
 		err = ErrPost(fmt.Errorf("status code: %d. ", resp.StatusCode), "user preference data", resp.StatusCode)
 		l.Log.Error(err)
+		return false
 	}
+	return true
 }
 
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
