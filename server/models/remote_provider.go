@@ -541,7 +541,8 @@ func resolveProviderURL(raw string) (*url.URL, error) {
 	if err != nil {
 		return nil, ErrUrlParse(err)
 	}
-	if !strings.EqualFold(providerURL.Scheme, "http") && !strings.EqualFold(providerURL.Scheme, "https") {
+	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
+	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
 		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme %q", raw, providerURL.Scheme))
 	}
 	if providerURL.Hostname() == "" {
