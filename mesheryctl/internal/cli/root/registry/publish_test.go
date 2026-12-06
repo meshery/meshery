@@ -71,6 +71,7 @@ func TestErrPublish_MesherySystem(t *testing.T) {
 }
 
 func TestPublishCmd_PreRunEValidation(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
 	origFormat := outputFormat
 	t.Cleanup(func() {
 		outputFormat = origFormat
