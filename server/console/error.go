@@ -16,6 +16,9 @@ const (
 	ErrUpgradeCode            = "meshery-server-1513"
 	ErrDriverInitCode         = "meshery-server-1514"
 	ErrSlowConsumerCode       = "meshery-server-1515"
+	ErrConsoleForbiddenCode   = "meshery-server-1516"
+	ErrInvalidLogOptionCode   = "meshery-server-1517"
+	ErrResolveTargetCode      = "meshery-server-1518"
 )
 
 // ErrSlowConsumer is returned when a client stops draining its socket and the
@@ -99,12 +102,12 @@ func ErrOpenConsole(err error, consoleKind string) error {
 }
 
 // ErrConsoleLimit is returned when a user already holds the maximum number of
-// concurrent console. Emitted with HTTP 429.
+// concurrent consoles. Emitted with HTTP 429.
 func ErrConsoleLimit(limit int) error {
 	return errors.New(
 		ErrConsoleLimitCode, errors.Alert,
 		[]string{"Too many concurrent consoles"},
-		[]string{"This user already holds the maximum of concurrently open terminal and log console."},
+		[]string{"This user already holds the maximum of " + strconv.Itoa(limit) + " concurrently open terminal and log consoles."},
 		[]string{"Consoles were opened faster than they were closed.", "Browser tabs holding consoles were left open."},
 		[]string{"Close an existing terminal or log console and retry.", "The per-user concurrent console limit is " + strconv.Itoa(limit) + "."},
 	)
@@ -132,5 +135,43 @@ func ErrDriverInit(err error, kind string) error {
 		[]string{"A console driver for connection kind '" + kind + "' could not be built: " + err.Error()},
 		[]string{"The connection has no credential associated with it.", "The stored credential is malformed or has been revoked.", "The remote provider could not be reached to fetch the credential."},
 		[]string{"Re-register the connection so a fresh credential is stored.", "Verify the connection is in a connected state before opening a console against it."},
+	)
+}
+
+// ErrConsoleForbidden is returned when the remote end refuses the connection's
+// credentials for the operation a console needs, e.g. RBAC denies `pods/exec`.
+// It is split out of ErrOpenConsole because the fix lies with whoever grants
+// the credential, not with the cluster's reachability. Emitted with HTTP 403.
+func ErrConsoleForbidden(err error) error {
+	return errors.New(
+		ErrConsoleForbiddenCode, errors.Alert,
+		[]string{"Not authorized to open this console"},
+		[]string{"The target refused the connection's credentials: " + err.Error()},
+		[]string{"The connection's credentials lack the RBAC permission this console requires: `pods/exec` (create) for a terminal, `pods/log` (get) for logs, and `get` on the addressed resource.", "The connection's token has expired or been revoked."},
+		[]string{"Grant the connection's identity the missing permission, e.g. with a Role and RoleBinding in the target namespace.", "Re-register the connection with credentials that are currently valid."},
+	)
+}
+
+// ErrInvalidLogOption is returned when a log console's stream parameters are
+// malformed. Emitted with HTTP 400.
+func ErrInvalidLogOption(param string) error {
+	return errors.New(
+		ErrInvalidLogOptionCode, errors.Alert,
+		[]string{"Invalid log console parameter"},
+		[]string{"The `" + param + "` query parameter must be a non-negative integer."},
+		[]string{"The client sent a negative, fractional or non-numeric value."},
+		[]string{"Omit `" + param + "` or set it to a non-negative integer."},
+	)
+}
+
+// ErrResolveTarget wraps a failure to look up the target, other than it not
+// existing, while resolving what consoles it supports. Emitted with HTTP 500.
+func ErrResolveTarget(err error, target string) error {
+	return errors.New(
+		ErrResolveTargetCode, errors.Alert,
+		[]string{"Failed to resolve console target"},
+		[]string{"The resource '" + target + "' could not be inspected: " + err.Error()},
+		[]string{"The cluster's API server is unreachable or timed out.", "The resource's owner is in a state the driver could not interpret."},
+		[]string{"Confirm the connection is connected and its cluster is reachable, then retry.", "Check the Meshery server logs for the underlying API error."},
 	)
 }

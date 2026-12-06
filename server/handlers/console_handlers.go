@@ -11,9 +11,9 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/meshery/meshery/server/console"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
-	"github.com/meshery/meshery/server/console"
 
 	// Registers the Kubernetes console driver. Support for another connection
 	// kind arrives as another blank import here, with no change to this file.
@@ -34,15 +34,18 @@ const copyBufferSize = 8 << 10
 // decide whether to offer a terminal or a log tail before the user clicks, and
 // which containers they may choose between.
 func (h *Handler) GetConsoleCapabilities(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	driver, target, ok := h.resolveConsoleDriver(w, req, provider)
-	if !ok {
+	driver, target, status, err := h.resolveConsoleDriver(req, provider)
+	if err != nil {
+		h.logConsoleError(err, status)
+		writeMeshkitError(w, err, status)
 		return
 	}
 
 	caps, err := driver.Capabilities(req.Context(), target)
 	if err != nil {
-		h.log.Error(err)
-		writeMeshkitError(w, err, consoleErrorStatus(err))
+		status := consoleErrorStatus(err)
+		h.logConsoleError(err, status)
+		writeMeshkitError(w, err, status)
 		return
 	}
 
@@ -82,8 +85,7 @@ func (h *Handler) TerminalConsoleHandler(w http.ResponseWriter, req *http.Reques
 func (h *Handler) LogConsoleHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	opts, err := logOptionsFromQuery(req)
 	if err != nil {
-		h.log.Error(err)
-		writeMeshkitError(w, err, http.StatusBadRequest)
+		h.rejectConsole(w, req, err, http.StatusBadRequest)
 		return
 	}
 
@@ -124,34 +126,30 @@ type runConsole func(ctx context.Context, driver console.Driver, target console.
 
 // serveConsole is the shared lifecycle for every console kind.
 //
-// Everything that can fail with a useful HTTP status — a bad target, an
-// unsupported kind, an exhausted console budget — is settled before the
-// upgrade. Once the socket is live the only channel back to the client is a
-// control frame, and a browser surfaces a failed handshake far better than it
-// surfaces a socket that opened and immediately closed.
+// Everything that can fail before the console starts — a bad target, an
+// unsupported kind, an exhausted console budget — is settled before the socket
+// is handed to the driver, and reported through rejectConsole, so the client
+// receives the same coded error whether it failed then or mid-stream.
 func (h *Handler) serveConsole(w http.ResponseWriter, req *http.Request, user *models.User, provider models.Provider, kind console.Kind, run runConsole) {
-	driver, target, ok := h.resolveConsoleDriver(w, req, provider)
-	if !ok {
+	driver, target, status, err := h.resolveConsoleDriver(req, provider)
+	if err != nil {
+		h.rejectConsole(w, req, err, status)
 		return
 	}
 
 	caps, err := driver.Capabilities(req.Context(), target)
 	if err != nil {
-		h.log.Error(err)
-		writeMeshkitError(w, err, consoleErrorStatus(err))
+		h.rejectConsole(w, req, err, consoleErrorStatus(err))
 		return
 	}
 	if !console.Supports(caps, kind) {
-		err := console.ErrUnsupportedConsole(string(kind), target.Resource, caps.Reason)
-		h.log.Error(err)
-		writeMeshkitError(w, err, http.StatusBadRequest)
+		h.rejectConsole(w, req, console.ErrUnsupportedConsole(string(kind), target.Resource, caps.Reason), http.StatusBadRequest)
 		return
 	}
 
 	release, err := console.Limit.Acquire(user.ID.String())
 	if err != nil {
-		h.log.Warn(err)
-		writeMeshkitError(w, err, http.StatusTooManyRequests)
+		h.rejectConsole(w, req, err, http.StatusTooManyRequests)
 		return
 	}
 	defer release()
@@ -200,34 +198,63 @@ func (h *Handler) finishConsole(socket *console.Socket, kind console.Kind, err e
 		socket.Close(console.CloseConsoleEnded, "command exited")
 
 	default:
-		h.log.Error(err)
-		_ = socket.SendControl(console.ControlMessage{
-			Type:    console.ControlError,
-			Code:    mkerrors.GetCode(err),
-			Message: mkerrors.GetSDescription(err),
-		})
-		socket.Close(console.CloseConsoleFailed, "console failed")
+		// A driver is expected to return coded errors, but one that leaks a
+		// bare error must not put MeshKit's "None" placeholder on the wire.
+		if !console.IsCoded(err) {
+			err = console.ErrOpenConsole(err, string(kind))
+		}
+		h.logConsoleError(err, consoleErrorStatus(err))
+		socket.Fail(err)
 	}
 }
 
+// rejectConsole reports a console request that failed before the console
+// started.
+//
+// A WebSocket client is upgraded and sent an error control frame rather than an
+// HTTP error: a browser's WebSocket API discards the status and body of a
+// refused handshake, so the MeshKit error would otherwise reach the user as an
+// anonymous "connection lost". Any other caller, such as a script probing the
+// endpoint, gets the error as an ordinary HTTP response with status.
+func (h *Handler) rejectConsole(w http.ResponseWriter, req *http.Request, err error, status int) {
+	h.logConsoleError(err, status)
+	if !console.IsWebSocketRequest(req) {
+		writeMeshkitError(w, err, status)
+		return
+	}
+	if !console.IsCoded(err) {
+		err = ErrGetConnections(err)
+	}
+	console.Reject(w, req, h.log, err)
+}
+
+// logConsoleError logs a console failure at a level matching its cause: a
+// request the client got wrong, or a resource it may not touch, is not a server
+// fault.
+func (h *Handler) logConsoleError(err error, status int) {
+	if status < http.StatusInternalServerError {
+		h.log.Warn(err)
+		return
+	}
+	h.log.Error(err)
+}
+
 // resolveConsoleDriver turns the request into a driver bound to the addressed
-// connection plus the target within it, writing the HTTP error and returning
-// false on any failure.
-func (h *Handler) resolveConsoleDriver(w http.ResponseWriter, req *http.Request, provider models.Provider) (console.Driver, console.TargetRef, bool) {
+// connection plus the target within it. On failure it returns the error and the
+// HTTP status it maps to, and leaves reporting it to the caller.
+func (h *Handler) resolveConsoleDriver(req *http.Request, provider models.Provider) (console.Driver, console.TargetRef, int, error) {
 	var target console.TargetRef
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
-	connection, ok := h.fetchConnection(w, req, token, provider)
-	if !ok {
-		return nil, target, false
+	connection, status, err := fetchConnection(req, token, provider)
+	if err != nil {
+		return nil, target, status, err
 	}
 
-	target, err := targetFromQuery(req)
+	target, err = targetFromQuery(req)
 	if err != nil {
-		h.log.Error(err)
-		writeMeshkitError(w, err, http.StatusBadRequest)
-		return nil, target, false
+		return nil, target, http.StatusBadRequest, err
 	}
 
 	driver, err := console.Default.Driver(req.Context(), console.ConnectionContext{
@@ -236,11 +263,9 @@ func (h *Handler) resolveConsoleDriver(w http.ResponseWriter, req *http.Request,
 		Token:      token,
 	})
 	if err != nil {
-		h.log.Error(err)
-		writeMeshkitError(w, err, consoleErrorStatus(err))
-		return nil, target, false
+		return nil, target, consoleErrorStatus(err), err
 	}
-	return driver, target, true
+	return driver, target, http.StatusOK, nil
 }
 
 // targetFromQuery reads the target reference out of the query string.
@@ -297,7 +322,7 @@ func optionalPositiveInt64(raw, name string) (*int64, error) {
 	}
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value < 0 {
-		return nil, console.ErrInvalidTarget("the `" + name + "` query parameter must be a non-negative integer")
+		return nil, console.ErrInvalidLogOption(name)
 	}
 	return &value, nil
 }
@@ -309,8 +334,10 @@ func consoleErrorStatus(err error) int {
 	switch mkerrors.GetCode(err) {
 	case console.ErrTargetNotFoundCode:
 		return http.StatusNotFound
-	case console.ErrInvalidTargetCode, console.ErrNoDriverCode, console.ErrUnsupportedConsoleCode:
+	case console.ErrInvalidTargetCode, console.ErrInvalidLogOptionCode, console.ErrNoDriverCode, console.ErrUnsupportedConsoleCode:
 		return http.StatusBadRequest
+	case console.ErrConsoleForbiddenCode:
+		return http.StatusForbidden
 	case console.ErrConsoleLimitCode:
 		return http.StatusTooManyRequests
 	default:
@@ -319,24 +346,20 @@ func consoleErrorStatus(err error) int {
 }
 
 // fetchConnection resolves the {connectionId} path parameter into a connection
-// of any kind. Whether that kind can serve consoles is the registry's call, not
-// this function's, which is what keeps the handler free of Kubernetes.
-func (h *Handler) fetchConnection(w http.ResponseWriter, req *http.Request, token string, provider models.Provider) (*connections.Connection, bool) {
+// of any kind, returning the HTTP status a failure maps to. Whether that kind
+// can serve consoles is the registry's call, not this function's, which is what
+// keeps the handler free of Kubernetes.
+func fetchConnection(req *http.Request, token string, provider models.Provider) (*connections.Connection, int, error) {
 	connectionID, err := uuid.FromString(mux.Vars(req)["connectionId"])
 	if err != nil || connectionID == uuid.Nil {
-		idErr := ErrEmptyConnectionID()
-		h.log.Error(idErr)
-		writeMeshkitError(w, idErr, http.StatusBadRequest)
-		return nil, false
+		return nil, http.StatusBadRequest, ErrEmptyConnectionID()
 	}
 	connection, statusCode, err := provider.GetConnectionByID(token, connectionID)
 	if err != nil {
-		h.log.Error(err)
 		if statusCode < http.StatusContinue {
 			statusCode = http.StatusInternalServerError
 		}
-		writeMeshkitError(w, err, statusCode)
-		return nil, false
+		return nil, statusCode, err
 	}
-	return connection, true
+	return connection, http.StatusOK, nil
 }

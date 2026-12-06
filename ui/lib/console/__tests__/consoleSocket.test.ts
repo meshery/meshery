@@ -61,7 +61,7 @@ describe('ConsoleSocket close reporting', () => {
     socket.close();
     fake.emitClose(1006);
 
-    expect(closed).toEqual({ graceful: true });
+    expect(closed).toEqual({ graceful: true, opened: false });
   });
 
   it('still reports an unexpected close as a lost connection', () => {
@@ -70,8 +70,42 @@ describe('ConsoleSocket close reporting', () => {
 
     fake.emitClose(1006);
 
-    expect(closed?.graceful).toBe(false);
-    expect(closed?.message).toContain('connection to the console was lost');
+    // No terminal frame means no MeshKit error: the message is left to
+    // describeConsoleClosed, which words it by whether the console opened.
+    expect(closed).toEqual({ graceful: false, opened: false, message: undefined });
+  });
+
+  it('records that the console opened before it was lost', () => {
+    let closed: ConsoleClosed | undefined;
+    const { fake } = openSocket({ onClose: (info) => (closed = info) });
+
+    fake.emitText(JSON.stringify({ type: 'ready', capabilities: { terminal: true, logs: true } }));
+    fake.emitClose(1006);
+
+    expect(closed).toEqual({ graceful: false, opened: true, message: undefined });
+  });
+
+  it('reports an error frame sent in place of ready as a console that never opened', () => {
+    // The server rejects a console that fails before it starts this way, because
+    // the browser cannot read a refused handshake.
+    let closed: ConsoleClosed | undefined;
+    const { fake } = openSocket({ onClose: (info) => (closed = info) });
+
+    fake.emitText(
+      JSON.stringify({
+        type: 'error',
+        code: 'meshery-server-1512',
+        message: 'Too many concurrent consoles',
+      }),
+    );
+    fake.emitClose(4001);
+
+    expect(closed).toEqual({
+      graceful: false,
+      opened: false,
+      code: 'meshery-server-1512',
+      message: 'Too many concurrent consoles',
+    });
   });
 
   it('prefers the server’s terminal control frame over the close code', () => {
@@ -81,7 +115,12 @@ describe('ConsoleSocket close reporting', () => {
     fake.emitText(JSON.stringify({ type: 'error', code: 'meshery-server-1447', message: 'boom' }));
     fake.emitClose(4001);
 
-    expect(closed).toEqual({ graceful: false, code: 'meshery-server-1447', message: 'boom' });
+    expect(closed).toEqual({
+      graceful: false,
+      opened: false,
+      code: 'meshery-server-1447',
+      message: 'boom',
+    });
   });
 
   it('reports a non-zero exit as graceful, carrying the status', () => {
@@ -91,7 +130,7 @@ describe('ConsoleSocket close reporting', () => {
     fake.emitText(JSON.stringify({ type: 'exit', exitCode: 130 }));
     fake.emitClose(4000);
 
-    expect(closed).toEqual({ graceful: true, exitCode: 130 });
+    expect(closed).toEqual({ graceful: true, opened: false, exitCode: 130 });
   });
 
   it('notifies of a close exactly once', () => {

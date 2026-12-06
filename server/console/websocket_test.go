@@ -269,3 +269,15 @@ func TestHandleControlIgnoresJunk(t *testing.T) {
 		t.Errorf("queued %d resize events, want 0", len(socket.resize))
 	}
 }
+
+func TestIsCoded(t *testing.T) {
+	if !IsCoded(ErrConsoleLimit(1)) {
+		t.Error("IsCoded(MeshKit error) = false, want true")
+	}
+	if IsCoded(io.ErrUnexpectedEOF) {
+		t.Error("IsCoded(bare error) = true, want false")
+	}
+	if IsCoded(nil) {
+		t.Error("IsCoded(nil) = true, want false")
+	}
+}

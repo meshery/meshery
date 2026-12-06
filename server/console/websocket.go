@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 )
 
@@ -151,6 +152,54 @@ func Upgrade(w http.ResponseWriter, r *http.Request, log logger.Handler) (*Socke
 		done:          make(chan struct{}),
 		writePumpDone: make(chan struct{}),
 	}, nil
+}
+
+// IsWebSocketRequest reports whether r asks to be upgraded to a WebSocket, so a
+// handler can tell a console client from a plain HTTP caller before it has
+// committed to either kind of response.
+func IsWebSocketRequest(r *http.Request) bool { return websocket.IsWebSocketUpgrade(r) }
+
+// Reject reports a console that failed before it started to a WebSocket client.
+//
+// A browser's WebSocket API exposes nothing of a refused handshake, neither the
+// status nor the body, so the MeshKit error an HTTP response would carry reaches
+// the user as an anonymous abnormal closure. Reject instead completes the
+// handshake and explains the failure with the protocol's own error frame, the
+// same one a console that fails mid-stream ends with.
+func Reject(w http.ResponseWriter, r *http.Request, log logger.Handler, err error) {
+	socket, upgradeErr := Upgrade(w, r, log)
+	if upgradeErr != nil {
+		// The upgrader has already written an HTTP error response.
+		log.Error(upgradeErr)
+		return
+	}
+	socket.Start(r.Context())
+	socket.Fail(err)
+}
+
+// Fail ends the console with an error control frame describing err, then closes
+// the socket with CloseConsoleFailed.
+func (s *Socket) Fail(err error) {
+	_ = s.SendControl(ErrorMessage(err))
+	s.Close(CloseConsoleFailed, "console failed")
+}
+
+// ErrorMessage builds the error control frame for a MeshKit error. The frame
+// carries only the code and short description; a client that wants the probable
+// causes and remediations looks the code up in the error reference.
+func ErrorMessage(err error) ControlMessage {
+	return ControlMessage{
+		Type:    ControlError,
+		Code:    mkerrors.GetCode(err),
+		Message: mkerrors.GetSDescription(err),
+	}
+}
+
+// IsCoded reports whether err is a MeshKit error. MeshKit's accessors return
+// the placeholder "None" for anything else, which must never reach a client as
+// though it were a code.
+func IsCoded(err error) bool {
+	return err != nil && mkerrors.GetCode(err) != mkerrors.GetCode(nil)
 }
 
 // Start launches the read and write pumps and returns a context that is

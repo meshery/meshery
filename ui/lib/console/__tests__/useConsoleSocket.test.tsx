@@ -65,7 +65,7 @@ describe('useConsoleSocket', () => {
     expect(result.current.status).toBe('open');
 
     act(() => {
-      first.handlers.onClose?.({ graceful: false, message: 'The connection was lost.' });
+      first.handlers.onClose?.({ graceful: false, opened: false });
     });
 
     expect(result.current.status).toBe('open');

@@ -25,6 +25,12 @@ export type ConsoleStatus = 'connecting' | 'open' | 'closed';
 export interface ConsoleClosed {
   /** True when the console ended as intended: command exited, or logs hit EOF. */
   graceful: boolean;
+  /**
+   * Whether the server attached to the target before the console ended. A
+   * console that fails before it opens never showed the user anything, so it
+   * needs explaining in a way one that dropped mid-session does not.
+   */
+  opened: boolean;
   /** The remote command's status, for a terminal that ran to completion. */
   exitCode?: number;
   /** MeshKit error code, when the server reported a failure. */
@@ -48,6 +54,8 @@ export class ConsoleSocket {
   /** The last terminal control frame, which explains the close that follows it. */
   private finalMessage?: ControlMessage;
   private closeReported = false;
+  /** Whether the server's `ready` frame arrived. */
+  private opened = false;
   /** Whether this end asked for the close, rather than suffering one. */
   private closedByClient = false;
 
@@ -125,6 +133,7 @@ export class ConsoleSocket {
 
     switch (message.type) {
       case 'ready':
+        this.opened = true;
         this.handlers.onReady?.(message.capabilities ?? { terminal: false, logs: false });
         return;
       case 'error':
@@ -158,15 +167,16 @@ export class ConsoleSocket {
    */
   private describeClose(event: CloseEvent): ConsoleClosed {
     const final = this.finalMessage;
+    const opened = this.opened;
 
     if (final?.type === 'error') {
-      return { graceful: false, code: final.code, message: final.message };
+      return { graceful: false, opened, code: final.code, message: final.message };
     }
     if (final?.type === 'exit') {
-      return { graceful: true, exitCode: final.exitCode ?? 0 };
+      return { graceful: true, opened, exitCode: final.exitCode ?? 0 };
     }
     if (final?.type === 'eof') {
-      return { graceful: true };
+      return { graceful: true, opened };
     }
 
     // No terminal frame arrived: the socket died under us. Our own close() is
@@ -178,14 +188,14 @@ export class ConsoleSocket {
       event.code === 1000 ||
       event.code === 1005
     ) {
-      return { graceful: true };
+      return { graceful: true, opened };
     }
+    // Without a terminal frame there is no MeshKit error to report; leave the
+    // message to describeConsoleClosed, which knows whether the console opened.
     return {
       graceful: false,
-      message:
-        event.code === CLOSE_CONSOLE_FAILED && event.reason
-          ? event.reason
-          : 'The connection to the console was lost.',
+      opened,
+      message: event.code === CLOSE_CONSOLE_FAILED && event.reason ? event.reason : undefined,
     };
   }
 }

@@ -254,8 +254,10 @@ func (h *Handler) readControllersConfigPayload(w http.ResponseWriter, req *http.
 // Kubernetes connection. On failure it writes the HTTP error response and
 // returns ok=false.
 func (h *Handler) fetchKubernetesConnection(w http.ResponseWriter, req *http.Request, token string, provider models.Provider) (*connections.Connection, bool) {
-	connection, ok := h.fetchConnection(w, req, token, provider)
-	if !ok {
+	connection, status, err := fetchConnection(req, token, provider)
+	if err != nil {
+		h.log.Error(err)
+		writeMeshkitError(w, err, status)
 		return nil, false
 	}
 	if connection.Kind != "kubernetes" {

@@ -11,8 +11,12 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func pod(name, namespace string, phase corev1.PodPhase, containers ...string) *corev1.Pod {
@@ -343,6 +347,47 @@ func TestCapabilitiesMissingWorkload(t *testing.T) {
 	}
 	if code := errors.GetCode(err); code != console.ErrTargetNotFoundCode {
 		t.Errorf("error code = %q, want %q", code, console.ErrTargetNotFoundCode)
+	}
+}
+
+// A refused credential is a permissions problem the user fixes with RBAC, not a
+// reachability one, so it gets its own code rather than the generic failure.
+func TestCapabilitiesForbidden(t *testing.T) {
+	for name, apiErr := range map[string]error{
+		"forbidden":    apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "web", nil),
+		"unauthorized": apierrors.NewUnauthorized("token expired"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			clientset := fake.NewSimpleClientset()
+			clientset.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apiErr
+			})
+			d := &driver{clientset: clientset}
+
+			_, err := d.Capabilities(context.Background(), console.TargetRef{
+				Resource: "pod", Namespace: "default", Name: "web",
+			})
+			if code := errors.GetCode(err); code != console.ErrConsoleForbiddenCode {
+				t.Errorf("error code = %q, want %q", code, console.ErrConsoleForbiddenCode)
+			}
+		})
+	}
+}
+
+// Any other API failure while inspecting the target is reported as such, not
+// as a failure to open a console of some kind.
+func TestCapabilitiesAPIFailure(t *testing.T) {
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("get", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver is restarting")
+	})
+	d := &driver{clientset: clientset}
+
+	_, err := d.Capabilities(context.Background(), console.TargetRef{
+		Resource: "deployment", Namespace: "default", Name: "web",
+	})
+	if code := errors.GetCode(err); code != console.ErrResolveTargetCode {
+		t.Errorf("error code = %q, want %q", code, console.ErrResolveTargetCode)
 	}
 }
 

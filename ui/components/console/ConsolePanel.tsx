@@ -7,11 +7,11 @@ import {
   FullScreenIcon,
   IconButton,
   Tooltip,
-  Typography,
 } from '@sistent/sistent';
 import { useGetConsoleCapabilitiesQuery } from '@meshery/schemas/mesheryApi';
 import type { ConsoleKind, ConsoleTarget } from 'lib/console/protocol';
 import { describeConsoleError } from 'lib/console/errors';
+import ConsoleErrorAlert from './ConsoleErrorAlert';
 import TerminalConsole from './TerminalConsole';
 import LogConsole from './LogConsole';
 import { ConsolePaneHost } from './console-styles';
@@ -83,22 +83,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
     // Surface what the server actually said. A stale MeshSync view routinely
     // offers consoles on resources the cluster has already deleted, and
     // "something went wrong" sends the user looking for a bug that isn't there.
-    const described = describeConsoleError(error, target?.name);
-    return (
-      <Alert severity="error" variant="outlined">
-        <Typography variant="body2">{described.message}</Typography>
-        {described.detail && (
-          <Typography variant="caption" component="p">
-            {described.detail}
-          </Typography>
-        )}
-        {described.code && (
-          <Typography variant="caption" component="p" sx={{ opacity: 0.7 }}>
-            {described.code}
-          </Typography>
-        )}
-      </Alert>
-    );
+    return <ConsoleErrorAlert error={describeConsoleError(error, target?.name)} />;
   }
 
   const supported = kind === 'terminal' ? capabilities?.terminal : capabilities?.logs;

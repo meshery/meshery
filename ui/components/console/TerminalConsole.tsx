@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, CircularProgress, Typography } from '@sistent/sistent';
 import { consoleSocketUrl, type ConsoleTarget } from 'lib/console/protocol';
 import { useConsoleSocket } from 'lib/console/useConsoleSocket';
+import { describeConsoleClosed } from 'lib/console/errors';
+import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
 import ConsoleControls from './ConsoleControls';
 import {
@@ -73,6 +75,7 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
   const onData = useCallback((chunk: Uint8Array) => terminalRef.current?.(chunk), []);
 
   const { status, capabilities, closed, send, resize } = useConsoleSocket({ url, onData });
+  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
 
   const handleInput = useCallback((data: string) => send(encoder.encode(data)), [send]);
   const handleResize = useCallback(
@@ -104,12 +107,12 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
   // not only in a status bar they may have scrolled past.
   useEffect(() => {
     if (!closed || !ready) return;
-    if (closed.graceful) {
-      writeln(`\r\n\x1b[2m— console ended (exit code ${closed.exitCode ?? 0}) —\x1b[0m`);
+    if (failure) {
+      writeln(`\r\n\x1b[31m— console failed: ${failure.message} —\x1b[0m`);
     } else {
-      writeln(`\r\n\x1b[31m— console failed: ${closed.message ?? 'connection lost'} —\x1b[0m`);
+      writeln(`\r\n\x1b[2m— console ended (exit code ${closed.exitCode ?? 0}) —\x1b[0m`);
     }
-  }, [closed, ready, writeln]);
+  }, [closed, failure, ready, writeln]);
 
   const attachedContainer = capabilities?.defaultContainer ?? container;
 
@@ -127,9 +130,9 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
           focused={focused}
         />
 
-        <StatusText $error={Boolean(closed && !closed.graceful)}>
-          {closed && !closed.graceful
-            ? `${closed.message ?? 'connection lost'}${closed.code ? ` (${closed.code})` : ''}`
+        <StatusText $error={Boolean(failure)}>
+          {failure
+            ? 'Console failed'
             : status === 'open' && attachedContainer
               ? `Attached to ${attachedContainer}`
               : status === 'closed'
@@ -139,6 +142,14 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
 
         <ToolbarEnd>{toolbarEnd}</ToolbarEnd>
       </ConsoleToolbar>
+
+      {failure && (
+        // Between the toolbar and the output, not over it: a stream that fails
+        // part-way still has output worth reading.
+        <Box sx={{ px: 1, pt: 1, maxHeight: '40%', overflowY: 'auto', flexShrink: 0 }}>
+          <ConsoleErrorAlert error={failure} />
+        </Box>
+      )}
 
       <ConsoleSurface>
         <TerminalMount ref={containerRef} />

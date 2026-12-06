@@ -270,3 +270,35 @@ func TestUpgradeAcceptsSameOrigin(t *testing.T) {
 	}
 	_ = client.Close()
 }
+
+// TestRejectReportsErrorOverSocket pins why Reject exists: a browser cannot read
+// the body of a refused handshake, so a console that fails before it starts is
+// explained with an error frame and the failed close code instead.
+func TestRejectReportsErrorOverSocket(t *testing.T) {
+	log := testLogger(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Reject(w, r, log, ErrConsoleLimit(4))
+	}))
+	defer server.Close()
+
+	client, _, err := websocket.DefaultDialer.Dial(wsURL(t, server.URL), nil)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	var msg ControlMessage
+	if err := client.ReadJSON(&msg); err != nil {
+		t.Fatalf("ReadJSON: %v", err)
+	}
+	if msg.Type != ControlError || msg.Code != ErrConsoleLimitCode || msg.Message != "Too many concurrent consoles" {
+		t.Errorf("error frame = %+v, want type %q code %q with the short description", msg, ControlError, ErrConsoleLimitCode)
+	}
+
+	_, _, err = client.ReadMessage()
+	if !websocket.IsCloseError(err, CloseConsoleFailed) {
+		t.Errorf("close = %v, want code %d", err, CloseConsoleFailed)
+	}
+}

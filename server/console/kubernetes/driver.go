@@ -18,8 +18,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/console"
+	"github.com/meshery/meshery/server/models"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -213,37 +213,37 @@ func (d *driver) workloadSelector(ctx context.Context, resource string, target c
 		if err != nil {
 			return "", resourceError(err, target)
 		}
-		return selectorString(deployment.Spec.Selector)
+		return selectorString(deployment.Spec.Selector, target)
 	case ResourceStatefulSet:
 		statefulSet, err := d.clientset.AppsV1().StatefulSets(target.Namespace).Get(ctx, target.Name, opts)
 		if err != nil {
 			return "", resourceError(err, target)
 		}
-		return selectorString(statefulSet.Spec.Selector)
+		return selectorString(statefulSet.Spec.Selector, target)
 	case ResourceDaemonSet:
 		daemonSet, err := d.clientset.AppsV1().DaemonSets(target.Namespace).Get(ctx, target.Name, opts)
 		if err != nil {
 			return "", resourceError(err, target)
 		}
-		return selectorString(daemonSet.Spec.Selector)
+		return selectorString(daemonSet.Spec.Selector, target)
 	case ResourceReplicaSet:
 		replicaSet, err := d.clientset.AppsV1().ReplicaSets(target.Namespace).Get(ctx, target.Name, opts)
 		if err != nil {
 			return "", resourceError(err, target)
 		}
-		return selectorString(replicaSet.Spec.Selector)
+		return selectorString(replicaSet.Spec.Selector, target)
 	case ResourceJob:
 		job, err := d.clientset.BatchV1().Jobs(target.Namespace).Get(ctx, target.Name, opts)
 		if err != nil {
 			return "", resourceError(err, target)
 		}
-		return selectorString(job.Spec.Selector)
+		return selectorString(job.Spec.Selector, target)
 	case ResourceReplicationController:
 		controller, err := d.clientset.CoreV1().ReplicationControllers(target.Namespace).Get(ctx, target.Name, opts)
 		if err != nil {
 			return "", resourceError(err, target)
 		}
-		return selectorString(&metav1.LabelSelector{MatchLabels: controller.Spec.Selector})
+		return selectorString(&metav1.LabelSelector{MatchLabels: controller.Spec.Selector}, target)
 	default:
 		return "", console.ErrInvalidTarget("unsupported console resource '" + target.Resource + "'")
 	}
@@ -282,7 +282,7 @@ func isNewerPod(candidate, existing *corev1.Pod) bool {
 // A nil or empty selector yields "", which podFor reads as "this workload names
 // no pods": listing the whole namespace would attach the console to somebody
 // else's workload.
-func selectorString(selector *metav1.LabelSelector) (string, error) {
+func selectorString(selector *metav1.LabelSelector, target console.TargetRef) (string, error) {
 	if selector == nil {
 		return "", nil
 	}
@@ -291,19 +291,33 @@ func selectorString(selector *metav1.LabelSelector) (string, error) {
 	// rendering of the struct, not a selector.
 	parsed, err := metav1.LabelSelectorAsSelector(selector)
 	if err != nil {
-		return "", console.ErrOpenConsole(err, "capability")
+		return "", console.ErrResolveTarget(err, target.Namespace+"/"+target.Name)
 	}
 	return parsed.String(), nil
 }
 
 // resourceError maps a Kubernetes API failure onto a coded console error. A
-// missing resource is a 404 the user needs to hear about; anything else is a
-// failure reaching the target behind the console.
+// missing resource is a 404 the user needs to hear about, and a refused
+// credential is a permissions problem rather than a reachability one; anything
+// else is a failure reaching the target behind the console.
 func resourceError(err error, target console.TargetRef) error {
-	if apierrors.IsNotFound(err) {
-		return console.ErrTargetNotFound(err, target.Namespace+"/"+target.Name)
+	if coded := apiError(err, target); coded != nil {
+		return coded
 	}
-	return console.ErrOpenConsole(err, "capability")
+	return console.ErrResolveTarget(err, target.Namespace+"/"+target.Name)
+}
+
+// apiError maps the Kubernetes API failures that have a dedicated console error,
+// returning nil for any other.
+func apiError(err error, target console.TargetRef) error {
+	switch {
+	case apierrors.IsNotFound(err):
+		return console.ErrTargetNotFound(err, target.Namespace+"/"+target.Name)
+	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
+		return console.ErrConsoleForbidden(err)
+	default:
+		return nil
+	}
 }
 
 // OpenTerminal execs an interactive shell in the target container.
@@ -367,6 +381,9 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 		if ctx.Err() != nil {
 			return nil
 		}
+		if coded := apiError(err, target); coded != nil {
+			return coded
+		}
 		return console.ErrOpenConsole(err, string(console.KindTerminal))
 	}
 	return nil
@@ -397,8 +414,8 @@ func (d *driver) StreamLogs(ctx context.Context, target console.TargetRef, opts 
 
 	stream, err := req.Stream(ctx)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, console.ErrTargetNotFound(err, target.Namespace+"/"+target.Name)
+		if coded := apiError(err, target); coded != nil {
+			return nil, coded
 		}
 		return nil, console.ErrOpenConsole(err, string(console.KindLogs))
 	}

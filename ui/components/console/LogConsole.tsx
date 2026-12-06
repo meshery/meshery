@@ -17,6 +17,8 @@ import {
 } from '@sistent/sistent';
 import { consoleSocketUrl, type ConsoleTarget } from 'lib/console/protocol';
 import { useConsoleSocket } from 'lib/console/useConsoleSocket';
+import { describeConsoleClosed } from 'lib/console/errors';
+import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
 import ConsoleControls from './ConsoleControls';
 import {
@@ -111,6 +113,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   );
 
   const { status, closed } = useConsoleSocket({ url, onData });
+  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
 
   const { containerRef, write, clear, search, ready } = useXTerm({
     readOnly: true,
@@ -159,7 +162,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
     if (paused) return 'Paused — the upstream stream is closed';
     if (status === 'connecting') return 'Opening the log stream…';
     if (status === 'open') return follow ? 'Streaming…' : 'Loaded';
-    if (closed && !closed.graceful) return closed.message ?? 'The log stream was lost.';
+    if (failure) return 'Log stream failed';
     return follow ? 'Stream ended' : 'End of logs';
   };
 
@@ -233,9 +236,17 @@ const LogConsole: React.FC<LogConsoleProps> = ({
           Clear
         </Button>
 
-        <StatusText $error={Boolean(closed && !closed.graceful)}>{statusText()}</StatusText>
+        <StatusText $error={Boolean(failure)}>{statusText()}</StatusText>
         <ToolbarEnd>{toolbarEnd}</ToolbarEnd>
       </ConsoleToolbar>
+
+      {failure && (
+        // Between the toolbar and the output, not over it: a stream that fails
+        // part-way still has output worth reading.
+        <Box sx={{ px: 1, pt: 1, maxHeight: '40%', overflowY: 'auto', flexShrink: 0 }}>
+          <ConsoleErrorAlert error={failure} />
+        </Box>
+      )}
 
       <ConsoleSurface>
         <TerminalMount ref={containerRef} />
