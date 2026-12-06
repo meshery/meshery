@@ -15,8 +15,6 @@ Stop Meshery
 ## Synopsis
 
 Stop all Meshery containers / remove all Meshery resources.
-On Kubernetes, namespace deletion is waited on through the resolved cluster
-client, so the wait stays with the cluster from which Meshery was stopped.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>

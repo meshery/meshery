@@ -33,7 +33,7 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 ### stop
 
-`mesheryctl system stop` stops Meshery. On Docker, it stops the Meshery containers. On Kubernetes, it uninstalls the Meshery Helm releases and then deletes the `meshery` namespace; the deletion wait remains on the resolved cluster.
+`mesheryctl system stop` stops Meshery. On Docker, it stops the Meshery containers. On Kubernetes, it uninstalls the Meshery Helm releases and then deletes the `meshery` namespace.
 
 <a href="images/stop.png"><img class="content-image" alt="mesheryctl system stop" src="images/stop.png" /></a>
 
