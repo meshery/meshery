@@ -241,6 +241,10 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 		if err != nil {
 			return reportSignupError(err)
 		}
+		stateDir := signupStateDir()
+		if err := ensureSignupStateDirWritable(stateDir); err != nil {
+			return reportSignupError(err)
+		}
 
 		flowOut := cmd.OutOrStdout()
 		if jsonOut {
@@ -280,8 +284,12 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 			ResendsRemaining:  su.Verification.ResendsRemaining,
 			ResendAvailableAt: computeResendAvailableAt(su.Verification.ResendAvailableAt, serverNow, flow.now()),
 		}
-		if _, err := savePendingSignupState(signupStateDir(), state); err != nil {
-			return reportSignupError(err)
+		if _, err := savePendingSignupState(stateDir, state); err != nil {
+			const msg = "A verification code was sent, but the pending sign-up state could not be saved locally. This sign-up cannot be completed locally and a new `mesheryctl system signup start` is needed."
+			if !jsonOut {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)
+			}
+			return reportSignupError(fmt.Errorf("%s: %w", msg, err))
 		}
 
 		if jsonOut {
@@ -359,13 +367,15 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 			return reportSignupError(ErrSignupUnexpectedResponse(opVerifySignup, http.StatusCreated, "no access token in the answer"))
 		}
 
+		// The server has verified the account and minted a one-time token, so
+		// remove the pending state even if writing the token file fails.
+		_ = os.Remove(statePath)
 		if err := writeSignupToken(tokenLocation, state.ProviderKey, completion.Token.AccessToken); err != nil {
 			if !jsonOut {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
 			}
 			return reportSignupError(err)
 		}
-		_ = os.Remove(statePath)
 
 		if jsonOut {
 			return writeSignupJSON(cmd.OutOrStdout(), signupStepOutput{
@@ -639,10 +649,26 @@ func signupStateDir() string {
 	return filepath.Join(utils.MesheryFolder, "signup")
 }
 
+func ensureSignupStateDirWritable(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ErrCreateDir(err, dir)
+	}
+	probe, err := os.CreateTemp(dir, ".signup-preflight-*")
+	if err != nil {
+		return ErrCreateDir(err, dir)
+	}
+	probePath := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(probePath)
+	return nil
+}
+
 func savePendingSignupState(dir string, state pendingSignupState) (string, error) {
-	if _, err := uuid.FromString(state.SignupID); err != nil {
+	id, err := uuid.FromString(state.SignupID)
+	if err != nil {
 		return "", ErrSignupInvalidInput(fmt.Sprintf("Invalid sign-up ID %q.", state.SignupID))
 	}
+	state.SignupID = id.String()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", ErrCreateDir(err, dir)
 	}
@@ -658,13 +684,17 @@ func savePendingSignupState(dir string, state pendingSignupState) (string, error
 }
 
 func resolvePendingSignupState(dir, signupID string) (pendingSignupState, string, error) {
-	var path string
+	var (
+		expectedID uuid.UUID
+		path       string
+	)
 	if signupID != "" {
 		id, err := uuid.FromString(signupID)
 		if err != nil {
 			return pendingSignupState{}, "", ErrSignupInvalidInput(fmt.Sprintf("Invalid sign-up ID %q.", signupID))
 		}
-		path = filepath.Join(dir, id.String()+".json")
+		expectedID = id
+		path = filepath.Join(dir, expectedID.String()+".json")
 	} else {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -673,19 +703,29 @@ func resolvePendingSignupState(dir, signupID string) (pendingSignupState, string
 			}
 			return pendingSignupState{}, "", utils.ErrFileRead(err)
 		}
-		var matches []string
+		type stateMatch struct {
+			id   uuid.UUID
+			path string
+		}
+		var matches []stateMatch
 		for _, ent := range entries {
 			name := ent.Name()
 			if ent.IsDir() || strings.HasPrefix(name, ".") || filepath.Ext(name) != ".json" {
 				continue
 			}
-			matches = append(matches, filepath.Join(dir, name))
+			stem := strings.TrimSuffix(name, ".json")
+			id, err := uuid.FromString(stem)
+			if err != nil || id.String() != stem {
+				continue
+			}
+			matches = append(matches, stateMatch{id: id, path: filepath.Join(dir, name)})
 		}
 		switch len(matches) {
 		case 0:
 			return pendingSignupState{}, "", ErrSignupInvalidInput("No pending sign-up was found. Start one with `mesheryctl system signup start`.")
 		case 1:
-			path = matches[0]
+			expectedID = matches[0].id
+			path = matches[0].path
 		default:
 			return pendingSignupState{}, "", ErrSignupInvalidInput("Multiple pending sign-ups found. Specify one with --signup-id.")
 		}
@@ -699,9 +739,14 @@ func resolvePendingSignupState(dir, signupID string) (pendingSignupState, string
 		return pendingSignupState{}, "", utils.ErrFileRead(err)
 	}
 	var state pendingSignupState
-	if err := json.Unmarshal(raw, &state); err != nil || state.SignupID == "" || state.CodeVerifier == "" {
+	if err := json.Unmarshal(raw, &state); err != nil || strings.TrimSpace(state.CodeVerifier) == "" {
 		return pendingSignupState{}, "", ErrSignupInvalidInput("Pending sign-up state is unreadable or incomplete.")
 	}
+	stateID, err := uuid.FromString(state.SignupID)
+	if err != nil || stateID != expectedID {
+		return pendingSignupState{}, "", ErrSignupInvalidInput("Pending sign-up state does not match the requested sign-up ID.")
+	}
+	state.SignupID = stateID.String()
 	return state, path, nil
 }
 
