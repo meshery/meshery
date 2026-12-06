@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -46,10 +47,15 @@ const (
 // JWK - a type respresting the JSON web Key
 type JWK map[string]string
 
+var errTokenRefreshOutcomePending = errors.New("token refresh is still in flight but has no active waiters; outcome is pending")
+var errTokenRefreshOutcomeUnknown = errors.New("token refresh failed after it may have reached the provider; outcome is unknown")
+
 type tokenRefreshCall struct {
-	done  chan struct{}
-	token string
-	err   error
+	done           chan struct{}
+	token          string
+	err            error
+	waiters        int
+	outcomeUnknown bool
 }
 
 // SafeClose is a helper function help to close the io
@@ -124,6 +130,24 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 	}
 
 	call := l.refreshCalls[tokenString]
+	if call != nil {
+		select {
+		case <-call.done:
+			if call.outcomeUnknown {
+				previousErr := call.err
+				l.TokenStoreMut.Unlock()
+				return "", fmt.Errorf("%w: %v", errTokenRefreshOutcomeUnknown, previousErr)
+			}
+		default:
+			if call.waiters == 0 {
+				// The previous caller abandoned its wait while the detached
+				// provider request was still running. Do not start a second refresh
+				// with the same token: the provider may already have rotated it.
+				l.TokenStoreMut.Unlock()
+				return "", errTokenRefreshOutcomePending
+			}
+		}
+	}
 	if call == nil {
 		if l.refreshCalls == nil {
 			l.refreshCalls = make(map[string]*tokenRefreshCall)
@@ -135,7 +159,14 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 		refreshCtx := context.WithoutCancel(ctx)
 		go l.runTokenRefresh(refreshCtx, tokenString, call)
 	}
+	call.waiters++
 	l.TokenStoreMut.Unlock()
+
+	defer func() {
+		l.TokenStoreMut.Lock()
+		call.waiters--
+		l.TokenStoreMut.Unlock()
+	}()
 
 	select {
 	case <-call.done:
@@ -157,7 +188,14 @@ func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string
 	}
 	call.token = newToken
 	call.err = err
-	delete(l.refreshCalls, tokenString)
+	// A dial/DNS failure is known to have happened before the request could
+	// reach the provider, so a later caller may safely try again. All other
+	// failures are conservatively ambiguous: retain the completed call as a
+	// tombstone so the same refresh token is never replayed blindly.
+	call.outcomeUnknown = err != nil && !isSafeTokenRefreshDialError(err)
+	if !call.outcomeUnknown && l.refreshCalls[tokenString] == call {
+		delete(l.refreshCalls, tokenString)
+	}
 	close(call.done)
 	l.TokenStoreMut.Unlock()
 
@@ -197,8 +235,28 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 
-	c := &http.Client{}
-	resp, err := c.Do(req)
+	client := l.refreshHTTPClient
+	if client == nil {
+		client = &http.Client{}
+	}
+
+	resp, err := client.Do(req)
+	if err != nil && isSafeTokenRefreshDialError(err) {
+		// A dial failure proves the request was not forwarded to the provider.
+		// Retry once within the same 30-second context; all callers still
+		// observe one coalesced refresh operation.
+		req, reqErr := http.NewRequestWithContext(
+			ctx,
+			http.MethodPost,
+			l.RemoteProviderURL+"/refresh",
+			bytes.NewReader(jsonString),
+		)
+		if reqErr != nil {
+			return "", reqErr
+		}
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -234,6 +292,19 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 	}
 
 	return newToken, nil
+}
+
+// isSafeTokenRefreshDialError only accepts failures that occur before an
+// HTTP connection is established. HTTP status codes and errors after connect
+// are deliberately not retried because the provider may already have rotated
+// the refresh token.
+func isSafeTokenRefreshDialError(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr)
 }
 
 func (l *RemoteProvider) canRefreshToken(tokenString string) bool {

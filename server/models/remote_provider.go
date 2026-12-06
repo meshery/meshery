@@ -90,11 +90,12 @@ type RemoteProvider struct {
 	SessionName   string
 	RefCookieName string
 
-	TokenStore    map[string]string
-	TokenStoreMut sync.Mutex
-	refreshCalls  map[string]*tokenRefreshCall
-	Keys          []map[string]string
-	keysMu        sync.RWMutex
+	TokenStore        map[string]string
+	TokenStoreMut     sync.Mutex
+	refreshCalls      map[string]*tokenRefreshCall
+	refreshHTTPClient *http.Client
+	Keys              []map[string]string
+	keysMu            sync.RWMutex
 
 	// mostRecentToken caches the last valid user token observed during the
 	// session so it can be reused at server shutdown to authenticate the
@@ -661,10 +662,20 @@ func (l *RemoteProvider) startSyncPreferencesLocked() {
 // reconciles the preference worker as one serialized lifecycle operation.
 // The caller never waits for worker shutdown while holding syncMu.
 func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderProperties) {
+	keepsSyncPrefs := props.Capabilities.IsSupported(SyncPrefs)
+
 	l.syncMu.Lock()
+	// Cancel before publishing a snapshot that removes SyncPrefs. A worker
+	// that has dequeued an item but has not yet checked the capability will
+	// then observe cancellation and replay its in-flight item during shutdown.
+	var done chan struct{}
+	if !keepsSyncPrefs {
+		done = l.stopSyncPreferencesLocked()
+	}
+
 	l.SetProviderProperties(props)
 
-	if l.supportsFeature(SyncPrefs) {
+	if keepsSyncPrefs {
 		if l.syncActive {
 			if l.syncStopping {
 				l.syncRestartPending = true
@@ -676,9 +687,7 @@ func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderPropert
 		return
 	}
 
-	done := l.stopSyncPreferencesLocked()
 	l.syncMu.Unlock()
-
 	l.waitForSyncPreferencesStop(done)
 }
 

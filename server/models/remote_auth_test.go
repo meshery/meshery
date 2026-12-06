@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -612,6 +613,40 @@ func (c *doneObservedContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+// controlledDeadlineContext lets the test trigger a deadline only after the
+// refresh owner and a second waiter are both known to be waiting.
+type controlledDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	mu   sync.Mutex
+	err  error
+	once sync.Once
+}
+
+func newControlledDeadlineContext() *controlledDeadlineContext {
+	return &controlledDeadlineContext{
+		Context: context.Background(),
+		done:    make(chan struct{}),
+	}
+}
+
+func (c *controlledDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *controlledDeadlineContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *controlledDeadlineContext) expire() {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.err = context.DeadlineExceeded
+		c.mu.Unlock()
+		close(c.done)
+	})
+}
+
 func TestRemoteProviderRefreshTokenCoalescesConcurrentCalls(t *testing.T) {
 	var (
 		refreshCalls int32
@@ -908,11 +943,12 @@ func TestRemoteProviderRefreshTokenInitiatingCallerDeadlineDoesNotTruncateShared
 		release      = make(chan struct{})
 		requestStart = make(chan struct{})
 		releaseOnce  sync.Once
+		requestOnce  sync.Once
 	)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&refreshCalls, 1)
-		close(requestStart)
+		requestOnce.Do(func() { close(requestStart) })
 		<-release
 
 		w.Header().Set("Content-Type", "application/json")
@@ -930,8 +966,7 @@ func TestRemoteProviderRefreshTokenInitiatingCallerDeadlineDoesNotTruncateShared
 		err   error
 	}
 
-	ownerCtx, cancelOwner := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancelOwner()
+	ownerCtx := newControlledDeadlineContext()
 
 	ownerResult := make(chan result, 1)
 	go func() {
@@ -960,6 +995,8 @@ func TestRemoteProviderRefreshTokenInitiatingCallerDeadlineDoesNotTruncateShared
 	case <-time.After(3 * time.Second):
 		t.Fatal("second caller did not join the in-flight refresh")
 	}
+
+	ownerCtx.expire()
 
 	select {
 	case got := <-ownerResult:
@@ -1161,6 +1198,264 @@ func TestRemoteProviderRefreshTokenCanceledCallerSkipsRefreshAndPreservesContext
 	}
 }
 
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestRemoteProviderRefreshRetriesOnlyPreConnectDialFailure(t *testing.T) {
+	var attempts atomic.Int32
+	provider := newTestRemoteProvider(t, "https://remote.example.com")
+	provider.refreshHTTPClient = &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		if attempts.Add(1) == 1 {
+			return nil, &url.Error{
+				Op:  http.MethodPost,
+				URL: req.URL.String(),
+				Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("temporary dial failure")},
+			}
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"token":"retried-token"}`)),
+			Request:    req,
+		}, nil
+	})}
+
+	token, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if err != nil {
+		t.Fatalf("refresh after a pre-connect dial failure returned error: %v", err)
+	}
+	if token != "retried-token" {
+		t.Fatalf("refresh token = %q, want %q", token, "retried-token")
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("HTTP attempts = %d, want exactly 2", got)
+	}
+}
+
+func TestRemoteProviderConcurrentWaitersSharePreConnectRetry(t *testing.T) {
+	firstAttemptStarted := make(chan struct{})
+	releaseFirstAttempt := make(chan struct{})
+	var releaseOnce sync.Once
+	var attempts atomic.Int32
+
+	provider := newTestRemoteProvider(t, "https://remote.example.com")
+	provider.refreshHTTPClient = &http.Client{
+		Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			if attempts.Add(1) == 1 {
+				close(firstAttemptStarted)
+				<-releaseFirstAttempt
+				return nil, &url.Error{
+					Op:  http.MethodPost,
+					URL: req.URL.String(),
+					Err: &net.OpError{
+						Op:  "dial",
+						Net: "tcp",
+						Err: errors.New("temporary dial failure"),
+					},
+				}
+			}
+
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"token":"shared-retry-token"}`)),
+				Request:    req,
+			}, nil
+		}),
+	}
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(releaseFirstAttempt) })
+	})
+
+	const callers = 3
+	type result struct {
+		token string
+		err   error
+	}
+	results := make(chan result, callers)
+
+	for i := 0; i < callers; i++ {
+		go func() {
+			token, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+			results <- result{token: token, err: err}
+		}()
+	}
+
+	select {
+	case <-firstAttemptStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first refresh attempt did not start")
+	}
+
+	deadline := time.After(3 * time.Second)
+	for {
+		provider.TokenStoreMut.Lock()
+		call := provider.refreshCalls["original-token"]
+		waiters := 0
+		if call != nil {
+			waiters = call.waiters
+		}
+		provider.TokenStoreMut.Unlock()
+
+		if waiters == callers {
+			break
+		}
+
+		select {
+		case <-deadline:
+			t.Fatalf("only %d of %d callers joined the shared refresh", waiters, callers)
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	releaseOnce.Do(func() { close(releaseFirstAttempt) })
+
+	for i := 0; i < callers; i++ {
+		select {
+		case got := <-results:
+			if got.err != nil {
+				t.Errorf("caller %d received error: %v", i+1, got.err)
+			}
+			if got.token != "shared-retry-token" {
+				t.Errorf("caller %d received token %q, want %q", i+1, got.token, "shared-retry-token")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("caller %d did not receive the shared retry result", i+1)
+		}
+	}
+
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("HTTP attempts = %d, want exactly 2 (one initial attempt and one shared retry)", got)
+	}
+}
+
+func TestRemoteProviderRefreshRetriesDialFailureOnlyOnce(t *testing.T) {
+	var attempts atomic.Int32
+	provider := newTestRemoteProvider(t, "https://remote.example.com")
+	provider.refreshHTTPClient = &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		attempts.Add(1)
+		return nil, &url.Error{
+			Op:  http.MethodPost,
+			URL: req.URL.String(),
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("dial unavailable")},
+		}
+	})}
+
+	_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if err == nil {
+		t.Fatal("expected refresh to fail after both dial attempts failed")
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("HTTP attempts = %d, want exactly 2 (one initial attempt and one retry)", got)
+	}
+}
+
+func TestRemoteProviderRefreshDoesNotRetryAmbiguousHTTPFailure(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		http.Error(w, "gateway response", http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if err == nil {
+		t.Fatal("expected refresh to fail on HTTP 502")
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts = %d, want exactly 1 for an ambiguous response", got)
+	}
+
+	// The first request may have reached the provider even though the gateway
+	// returned an error. Reusing the original refresh token must not send a
+	// second request after the shared call has completed.
+	_, secondErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if !errors.Is(secondErr, errTokenRefreshOutcomeUnknown) {
+		t.Fatalf("second refresh error = %v, want unknown-outcome error", secondErr)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts after second caller = %d, want exactly 1", got)
+	}
+}
+
+func TestRemoteProviderRefreshAbandonedCallDoesNotStartDuplicateRequest(t *testing.T) {
+	requestStarted := make(chan struct{})
+	release := make(chan struct{})
+	var requestOnce sync.Once
+	var releaseOnce sync.Once
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		requestOnce.Do(func() { close(requestStarted) })
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"late-success-token"}`)
+	}))
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+	ownerBase, cancelOwner := context.WithCancel(context.Background())
+	ownerResult := make(chan error, 1)
+	go func() {
+		_, err := provider.refreshTokenWithContext(ownerBase, "original-token")
+		ownerResult <- err
+	}()
+
+	select {
+	case <-requestStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh request did not start")
+	}
+	cancelOwner()
+	select {
+	case err := <-ownerResult:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("owner error = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled owner did not return")
+	}
+
+	_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if !errors.Is(err, errTokenRefreshOutcomePending) {
+		t.Fatalf("new caller error = %v, want pending outcome error", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts = %d, want 1; duplicate refresh must not be sent", got)
+	}
+	provider.TokenStoreMut.Lock()
+	call := provider.refreshCalls["original-token"]
+	provider.TokenStoreMut.Unlock()
+	if call == nil {
+		t.Fatal("abandoned refresh must remain registered until its outcome is known")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+	select {
+	case <-call.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("detached refresh did not complete after release")
+	}
+
+	token, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if err != nil {
+		t.Fatalf("cached late refresh result returned error: %v", err)
+	}
+	if token != "late-success-token" {
+		t.Fatalf("cached token = %q, want %q", token, "late-success-token")
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts = %d, want exactly 1", got)
+	}
+}
+
 func TestRemoteProviderGetJWKConcurrentAccess(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/keys" {
@@ -1218,5 +1513,13 @@ func TestRemoteProviderGetJWKConcurrentAccess(t *testing.T) {
 	}
 	if jwk["n"] != "abc" {
 		t.Fatalf("returned JWK was mutated through caller copy: n=%q, want %q", jwk["n"], "abc")
+	}
+	jwk["n"] = "mutated-after-concurrency"
+	again, err := provider.GetJWK("kid-1")
+	if err != nil {
+		t.Fatalf("second GetJWK after mutating returned copy failed: %v", err)
+	}
+	if again["n"] != "abc" {
+		t.Fatalf("mutating returned JWK changed provider state: n=%q, want %q", again["n"], "abc")
 	}
 }

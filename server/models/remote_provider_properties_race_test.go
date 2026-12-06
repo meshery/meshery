@@ -1088,6 +1088,108 @@ func TestRemoteProviderRecordPreferencesStartsInactiveWorker(t *testing.T) {
 	}
 }
 
+// Capability removal must cancel a worker before publishing the snapshot that
+// makes executePrefSync skip its dequeued item. The canceled worker then
+// replays that item for a later capability restoration.
+func TestRemoteProviderCapabilityRemovalCancelsBeforePublishingSnapshot(t *testing.T) {
+	var delivered atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		delivered.Add(1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	t.Cleanup(provider.StopSyncPreferences)
+
+	syncProps := ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+		Capabilities: Capabilities{{Feature: SyncPrefs, Endpoint: "/preferences"}},
+	}
+	noSyncProps := ProviderProperties{
+		ProviderName: "Sync Provider",
+		ProviderType: RemoteProviderType,
+	}
+	provider.SetProviderProperties(syncProps)
+	provider.SyncPreferences()
+
+	// Hold the properties read lock so the worker pauses after dequeueing but
+	// before it can inspect the capability snapshot.
+	provider.propertiesMu.Lock()
+	provider.syncMu.Lock()
+	workerCtx := provider.syncCtx
+	workerDone := provider.syncDone
+	workerQueue := provider.syncChan
+	if workerCtx == nil || workerDone == nil || workerQueue == nil {
+		provider.syncMu.Unlock()
+		provider.propertiesMu.Unlock()
+		t.Fatal("preference worker was not initialized")
+	}
+	workerQueue <- &userSession{token: "test-token", session: NewDefaultPreference()}
+	provider.syncMu.Unlock()
+
+	// Wait until the worker has removed the item from its channel. Because
+	// propertiesMu is still held, it cannot pass endpointForFeature yet.
+	drainDeadline := time.After(3 * time.Second)
+	drainTicker := time.NewTicker(time.Millisecond)
+	defer drainTicker.Stop()
+	for len(workerQueue) != 0 {
+		select {
+		case <-drainDeadline:
+			provider.propertiesMu.Unlock()
+			t.Fatal("worker did not dequeue the preference before reconciliation")
+		case <-drainTicker.C:
+		}
+	}
+
+	// The reconciler must cancel the worker before it blocks publishing the
+	// new properties snapshot behind propertiesMu.
+	reconcileDone := make(chan struct{})
+	go func() {
+		provider.setProviderPropertiesAndReconcile(noSyncProps)
+		close(reconcileDone)
+	}()
+
+	select {
+	case <-workerCtx.Done():
+		// Expected: cancellation happens before SetProviderProperties waits
+		// for the properties lock.
+	case <-time.After(3 * time.Second):
+		provider.propertiesMu.Unlock()
+		t.Fatal("capability removal did not cancel the worker before publishing")
+	}
+	provider.propertiesMu.Unlock()
+
+	select {
+	case <-reconcileDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("capability reconciliation did not finish")
+	}
+
+	// Restore the capability. The interrupted preference must be replayed
+	// and delivered once by the replacement worker.
+	provider.setProviderPropertiesAndReconcile(syncProps)
+	deadline := time.After(3 * time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for delivered.Load() != 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("replayed preference deliveries = %d, want exactly 1", delivered.Load())
+		case <-ticker.C:
+		}
+	}
+
+	provider.syncMu.Lock()
+	active := provider.syncActive
+	newDone := provider.syncDone
+	provider.syncMu.Unlock()
+	if !active || newDone == nil || newDone == workerDone {
+		t.Fatal("expected a replacement preference worker after capability restoration")
+	}
+}
+
 // A full remote queue must return an error without losing the local save.
 func TestRemoteProviderRecordPreferencesReportsFullQueue(t *testing.T) {
 	requestStarted := make(chan struct{}, 1)
@@ -1152,7 +1254,17 @@ func TestRemoteProviderRecordPreferencesReportsFullQueue(t *testing.T) {
 	pref := NewDefaultPreference()
 	pref.SelectedOrganizationID = "org-full-queue"
 
-	err := provider.RecordPreferences(req, "user-full-queue", pref)
+	result := make(chan error, 1)
+	go func() {
+		result <- provider.RecordPreferences(req, "user-full-queue", pref)
+	}()
+
+	var err error
+	select {
+	case err = <-result:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RecordPreferences blocked instead of reporting the full queue")
+	}
 	if err == nil {
 		t.Fatal("expected an error when the remote synchronization queue is full")
 	}
