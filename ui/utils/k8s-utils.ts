@@ -191,8 +191,8 @@ const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([BKM
 
 function parseUnitsOfBytes(value) {
   const result = parseQuantityBytes(value);
-  // Reject non-finite results, as parseCpu does: "1e400" or an overflowing
-  // "1e300Ei" is not a byte quantity, and would render as "InfinityEi".
+  // Reject non-finite results, as parseCpu does: "1e400", or a 301-digit
+  // mantissa with an "Ei" suffix, is not a byte quantity and would render as "InfinityEi".
   return Number.isFinite(result) ? result : 0;
 }
 
