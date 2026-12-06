@@ -195,6 +195,8 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithContext(workCtx co
 			var isPartial bool
 			var partialErr error
 			defer func() {
+				unlock, active := lockConnectionTransitionWork(workCtx)
+				defer unlock()
 				cg.mx.Lock()
 				// Only update status and emit events if context was not removed
 				// and this registration generation is still current.
@@ -203,7 +205,7 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithContext(workCtx co
 					cg.mx.Unlock()
 					return
 				}
-				if workCtx.Err() != nil {
+				if !active {
 					cg.ctxRegStatusMap[ctxID] = NotRegistered
 					cg.mx.Unlock()
 					return
@@ -218,6 +220,7 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithContext(workCtx co
 				cg.mx.Unlock()
 
 				if regErr != nil {
+					cg.log.Error(regErr)
 					cg.log.Errorf("failed to register components for context %s (ID: %s): %v", ctxName, ctxID, regErr)
 					failEvent := events.NewEvent().
 						ActedUpon(connectionID).
@@ -245,7 +248,6 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithContext(workCtx co
 			cfg, err := ctx.GenerateKubeConfig()
 			if err != nil {
 				regErr = err
-				cg.log.Error(err)
 				return
 			}
 			for _, f := range regFunc {
@@ -261,7 +263,6 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithContext(workCtx co
 						continue
 					}
 					regErr = ErrUnreachableKubeAPI(err, ctx.Server)
-					cg.log.Error(regErr)
 					return
 				}
 			}

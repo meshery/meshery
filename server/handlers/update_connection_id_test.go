@@ -11,6 +11,8 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/meshery/meshery/server/machines"
+	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
@@ -37,6 +39,15 @@ func putConnectionBody(h *Handler, provider models.Provider, id, body string) *h
 }
 
 func TestPutKubernetesStatusRequiresObservedInstance(t *testing.T) {
+	for _, status := range []string{"ignored", "deleted"} {
+		t.Run(status, func(t *testing.T) {
+			testPutKubernetesStatusRequiresObservedInstance(t, status)
+		})
+	}
+}
+
+func testPutKubernetesStatusRequiresObservedInstance(t *testing.T, status string) {
+	t.Helper()
 	for _, replace := range []bool{false, true} {
 		name := "deleted"
 		if replace {
@@ -64,8 +75,8 @@ func TestPutKubernetesStatusRequiresObservedInstance(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}))
-			rec := putConnectionBody(h, provider, original.ID.String(), `{"status":"ignored"}`)
-			require.GreaterOrEqual(t, rec.Code, http.StatusBadRequest, rec.Body.String())
+			rec := putConnectionBody(h, provider, original.ID.String(), `{"status":"`+status+`"}`)
+			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 			stored, err := persister.GetConnection(original.ID, "")
 			if replace {
 				require.NoError(t, err)
@@ -76,6 +87,39 @@ func TestPutKubernetesStatusRequiresObservedInstance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLocalRediscoveryUsesLinkedContextWhenIDsCollide(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	persister := provider.ConnectionPersister
+	target, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+	require.NoError(t, err)
+	other, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+	require.NoError(t, err)
+	linked := models.K8sContext{ID: uuid.Must(uuid.NewV4()).String(), Name: "target", ConnectionID: target.ID.String()}
+	alias := models.K8sContext{ID: target.ID.String(), Name: "other", ConnectionID: other.ID.String()}
+	require.NoError(t, persister.DB.Create(&linked).Error)
+	require.NoError(t, persister.DB.Create(&alias).Error)
+
+	probed := make(chan struct{}, 1)
+	inst, err := kubernetes.New(target.ID.String(), uuid.Nil, h.log)
+	require.NoError(t, err)
+	inst.Provider = provider
+	inst.ConnectionCreatedAt = &target.CreatedAt
+	inst.Context = &kubernetes.MachineCtx{K8sContext: linked}
+	inst.States[machines.DISCOVERED] = machines.State{Action: &recordingDeleteAction{deleted: probed}}
+	h.ConnectionToStateMachineInstanceTracker.Add(target.ID, inst)
+
+	rec := putConnectionBody(h, provider, target.ID.String(), `{"status":"discovered"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	select {
+	case <-probed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("rediscovery did not run on the linked machine")
+	}
+	stored, err := persister.GetConnection(other.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, connections.CONNECTED, stored.Status)
 }
 
 func countConnections(t *testing.T, provider *models.DefaultLocalProvider) int64 {

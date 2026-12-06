@@ -28,6 +28,12 @@ import (
 // lock retention on unresponsive clusters.
 const defaultFSMTransitionTimeout = 2 * time.Minute
 
+func connectionResourceNotFound(err error) bool {
+	return err != nil && (errors.Is(err, gorm.ErrRecordNotFound) ||
+		meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode ||
+		providerStatus(err) == http.StatusNotFound)
+}
+
 // Deprecated: GetAllContexts (GET /api/system/kubernetes/contexts) is being
 // retired in favor of the connections API (kind=kubernetes) — everything is now
 // connection-driven. The UI derives its k8s context list from connections; this
@@ -111,7 +117,7 @@ func (h *Handler) GetContext(w http.ResponseWriter, req *http.Request, _ *models
 
 	val, err := provider.GetK8sContext(token, contextID.String())
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+		if connectionResourceNotFound(err) {
 			notFoundErr := models.ErrResultNotFound(err)
 			if h.log != nil {
 				h.log.Error(notFoundErr)
@@ -199,7 +205,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		observed, err = localProvider.KubernetesConnectionForContext(connectionUUID, k8scontext, nil, false)
 	}
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+		if connectionResourceNotFound(err) {
 			notFoundErr := models.ErrResultNotFound(err)
 			if h.log != nil {
 				h.log.Error(notFoundErr)
@@ -273,6 +279,10 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		var retiredContext *models.K8sContext
 		var retirementEvents []events.Event
 		retired, retiredContext, retirementEvents, err = localProvider.RetireConnection(*deletion, observed.CreatedAt, &connections.ConnectionPayload{}, &k8scontext)
+		if connectionResourceNotFound(err) {
+			writeMeshkitError(w, models.ErrResultNotFound(err), http.StatusNotFound)
+			return
+		}
 		if err == nil {
 			h.publishConnectionEvents(retirementEvents)
 			teardownCtx := context.WithValue(req.Context(), models.AllKubeClusterKey, contexts)

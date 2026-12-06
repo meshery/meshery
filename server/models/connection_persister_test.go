@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,11 +91,71 @@ func TestAcceptedConnectionWorkCancelsAtSupersedingWrite(t *testing.T) {
 	if err := persister.DB.AutoMigrate(&K8sContext{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := provider.RetireConnection(*retirement, edited.CreatedAt, &connections.ConnectionPayload{}, nil); err != nil {
+	started, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	effectDone := make(chan bool, 1)
+	go func() {
+		effectDone <- RunConnectionTransitionEffect(work, func() {
+			close(started)
+			<-release
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("accepted work did not start")
+	}
+	writerStarted, retired := make(chan struct{}), make(chan error, 1)
+	go func() {
+		close(writerStarted)
+		_, _, _, err := provider.RetireConnection(*retirement, edited.CreatedAt, &connections.ConnectionPayload{}, nil)
+		retired <- err
+	}()
+	<-writerStarted
+	select {
+	case err := <-retired:
+		t.Fatalf("retirement crossed registration effects: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	finish()
+	if !<-effectDone {
+		t.Fatal("current work was refused")
+	}
+	if err := <-retired; err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(work.Err(), context.Canceled) {
 		t.Fatalf("work after committed retirement has error %v, want canceled", work.Err())
+	}
+	if RunConnectionTransitionEffect(work, func() { t.Fatal("retired work performed a write") }) {
+		t.Fatal("retired work was accepted")
+	}
+}
+
+func TestConnectionTransitionDoesNotBlockUnrelatedWrites(t *testing.T) {
+	persister := &ConnectionPersister{DB: newMigratedDB(t)}
+	first := mustUUID(t)
+	second := first
+	second[15] ^= 1
+	connection, err := persister.SaveConnection(&connections.Connection{ID: second, Status: connections.CONNECTED})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := LockConnectionTransition(first)
+	defer unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := persister.UpdateConnectionStatusByID(connection.ID, connections.DISCONNECTED)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the unrelated status write waited for the first connection")
 	}
 }
 

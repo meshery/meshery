@@ -691,6 +691,17 @@ func (l *DefaultLocalProvider) GetK8sContext(_, id string) (K8sContext, error) {
 	return K8sContext{}, err
 }
 
+func (l *DefaultLocalProvider) GetK8sContextForConnection(id core.Uuid) (K8sContext, error) {
+	var kubeContext K8sContext
+	if l.MesheryK8sContextPersister == nil {
+		return kubeContext, ErrDBConnection
+	}
+	err := kubernetesContextsForConnection(l.MesheryK8sContextPersister.DB.DB, id).
+		Order("CASE WHEN connection_id IS NULL OR connection_id = '' THEN 1 ELSE 0 END, id").
+		Take(&kubeContext).Error
+	return kubeContext, err
+}
+
 func (l *DefaultLocalProvider) LoadAllK8sContext(token string) ([]*K8sContext, error) {
 	page := 0
 	pageSize := 25

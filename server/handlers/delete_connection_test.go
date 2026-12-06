@@ -464,6 +464,32 @@ func testDeleteContextResolvesTheLinkedConnectionCondition(t *testing.T) {
 	}
 }
 
+func TestDeleteContextReturnsNotFoundWhenBindingWasReplaced(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	persister := provider.ConnectionPersister
+	connection, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+	require.NoError(t, err)
+	kube := models.K8sContext{ID: uuid.Must(uuid.NewV4()).String(), ConnectionID: connection.ID.String()}
+	require.NoError(t, persister.DB.Create(&kube).Error)
+	createdAt := time.Now().Add(time.Minute).Truncate(time.Microsecond)
+	require.NoError(t, persister.DB.Callback().Create().Before("gorm:create").Register("test:replace_context_after_read", func(tx *gorm.DB) {
+		if event, ok := tx.Statement.Dest.(*events.Event); ok && strings.HasPrefix(event.Description, "Delete request received") {
+			changed := tx.Session(&gorm.Session{NewDB: true}).Model(&models.K8sContext{}).
+				Where("id = ?", kube.ID).UpdateColumn("created_at", createdAt)
+			_ = tx.AddError(changed.Error)
+		}
+	}))
+	req := httptest.NewRequest(http.MethodDelete, "/api/system/kubernetes/contexts/"+kube.ID, nil)
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "token"))
+	req = mux.SetURLVars(req, map[string]string{"id": kube.ID})
+	rec := httptest.NewRecorder()
+	h.DeleteContext(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	stored, err := persister.GetConnection(connection.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, connections.CONNECTED, stored.Status)
+}
+
 func TestLocalKubernetesDeletionRollsBackOnEventFailure(t *testing.T) {
 	for _, method := range []string{"connection delete", "context delete", "status update"} {
 		t.Run(method, func(t *testing.T) {

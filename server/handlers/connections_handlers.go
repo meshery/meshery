@@ -20,7 +20,6 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
-	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/meshkit/utils"
@@ -106,7 +105,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 						return
 					}
 				}
-				contextID := connectionRegisterPayload.ID.String()
+				var contextID string
 				if provider.GetProviderType() != models.RemoteProviderType && connectionRegisterPayload.MetaData != nil {
 					for _, key := range []string{"contextId", "context_id", "k8sContextId", "k8s_context_id"} {
 						if val, ok := connectionRegisterPayload.MetaData[key].(string); ok && val != "" {
@@ -116,7 +115,16 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 					}
 				}
 
-				k8scontext, err := provider.GetK8sContext(token, contextID)
+				var k8scontext models.K8sContext
+				var err error
+				if isLocal && contextID == "" {
+					k8scontext, err = local.GetK8sContextForConnection(connectionRegisterPayload.ID)
+				} else {
+					if contextID == "" {
+						contextID = connectionRegisterPayload.ID.String()
+					}
+					k8scontext, err = provider.GetK8sContext(token, contextID)
+				}
 				if err != nil {
 					_err := ErrGetK8sContexts(err)
 					h.log.Error(_err)
@@ -127,6 +135,10 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 				if k8scontext.ConnectionID == "" {
 					if isLocal {
 						if _, err := local.KubernetesConnectionForContext(connectionRegisterPayload.ID, k8scontext, observed, true); err != nil {
+							if connectionResourceNotFound(err) {
+								writeMeshkitError(w, models.ErrResultNotFound(err), http.StatusNotFound)
+								return
+							}
 							_err := ErrGetK8sContexts(err)
 							h.log.Error(_err)
 							writeMeshkitError(w, _err, http.StatusInternalServerError)
@@ -174,6 +186,10 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 				observed,
 			)
 			if err != nil {
+				if observed != nil && connectionResourceNotFound(err) {
+					writeMeshkitError(w, models.ErrResultNotFound(err), http.StatusNotFound)
+					return
+				}
 				wrappedErr := ErrInitializeMachine(err)
 				event := eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to persist the \"%s\" connection details", connectionRegisterPayload.Kind)).WithMetadata(map[string]interface{}{
 					"error": wrappedErr,
@@ -717,6 +733,10 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		updatedConnection, err = provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	}
 	if err != nil {
+		if isLocal && connectionResourceNotFound(err) {
+			writeMeshkitError(w, models.ErrResultNotFound(err), http.StatusNotFound)
+			return
+		}
 		_err := ErrFailToSave(err, obj)
 		metadata := map[string]interface{}{
 			"error": _err,
@@ -789,8 +809,14 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 				Build(), nil
 		}
 		smInstanceTracker := h.ConnectionToStateMachineInstanceTracker
-		_, local := provider.(*models.DefaultLocalProvider)
-		k8scontext, err := provider.GetK8sContext(token, connectionID.String())
+		localProvider, local := provider.(*models.DefaultLocalProvider)
+		var k8scontext models.K8sContext
+		var err error
+		if local {
+			k8scontext, err = localProvider.GetK8sContextForConnection(connectionID)
+		} else {
+			k8scontext, err = provider.GetK8sContext(token, connectionID.String())
+		}
 
 		if err != nil {
 			eventBuilder = eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to update connection status for %s", connectionID)).WithMetadata(map[string]interface{}{
@@ -1110,7 +1136,7 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		// (meshery-server-1051), "Provider Database could be down or not
 		// reachable". That is the wrong verb, the wrong code and the wrong
 		// diagnosis for a connection that simply is not there.
-		if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+		if connectionResourceNotFound(err) {
 			h.log.Warnf("No connection with ID %q found to delete", connectionID)
 			writeMeshkitError(w, err, http.StatusNotFound)
 			return

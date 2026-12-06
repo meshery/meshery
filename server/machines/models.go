@@ -390,7 +390,9 @@ func (sm *StateMachine) sendEventLocked(ctx context.Context, eventType EventType
 	var failureObservedAt time.Time
 	recordFailure := func(err error, event *events.Event) {
 		if failureErr == nil {
-			failureObservedAt = time.Now().UTC()
+			if localDiscovery {
+				failureObservedAt = time.Now().UTC()
+			}
 			failureErr = err
 			failureEvent = event
 		}
@@ -722,11 +724,11 @@ func (sm *StateMachine) sendEventLocked(ctx context.Context, eventType EventType
 				if key := sm.conditionKey(models.ConditionUnreachable); key != "" {
 					if localDiscovery {
 						failureEvent.ActedUpon = sm.ID
+						if failureEvent.LastSeenAt == nil {
+							failureEvent.LastSeenAt = &failureObservedAt
+						}
 					}
 					failureEvent.CorrelationKey = &key
-					if failureEvent.LastSeenAt == nil {
-						failureEvent.LastSeenAt = &failureObservedAt
-					}
 					if !statusChanged {
 						return failureEvent, nil
 					}

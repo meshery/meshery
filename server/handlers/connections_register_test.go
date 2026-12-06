@@ -453,6 +453,15 @@ func TestProcessConnectionRegistration_KubernetesKindResolvesContextByConnection
 	}); err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
+	other, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Kind: "kubernetes", Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.K8sContext{ID: trackerID.String(), Name: "other", ConnectionID: other.ID.String()}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	// Payload contains NO contextId in metadata; must resolve by trackerID (ConnectionID link)
 	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
@@ -484,8 +493,10 @@ func TestProcessConnectionRegistration_KubernetesKindResolvesContextByConnection
 	if code != ErrSendMachineEventCode {
 		t.Fatalf("expected error code %s (ErrSendMachineEventCode), got %s; body = %s", ErrSendMachineEventCode, code, rec.Body.String())
 	}
-	if _, ok := tracker.Get(trackerID); !ok {
+	if inst, ok := tracker.Get(trackerID); !ok {
 		t.Fatal("expected newly initialized machine to be registered in tracker")
+	} else if kube, ok := inst.GetContext().(*kubernetes.MachineCtx); !ok || kube.K8sContextSnapshot().Name != "linked-k8s" {
+		t.Fatal("registration did not initialize the linked Kubernetes context")
 	}
 }
 
@@ -728,5 +739,3 @@ func TestProcessConnectionRegistration_KubernetesKindFullLifecycleFromSaveK8sCon
 		t.Fatal("expected newly initialized machine to be registered in tracker")
 	}
 }
-
-

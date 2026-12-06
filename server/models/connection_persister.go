@@ -275,10 +275,26 @@ func lockPersistedRow(query *gorm.DB) *gorm.DB {
 }
 
 func SameConnectionTransition(current, observed *connections.Connection) bool {
-	if current.ID != observed.ID || !current.CreatedAt.Equal(observed.CreatedAt) || current.Status != observed.Status {
+	return sameConnectionTransition(current, transitionIdentity(observed))
+}
+
+type connectionTransitionIdentity struct {
+	id                   core.Uuid
+	createdAt, updatedAt time.Time
+	status               connections.ConnectionStatus
+}
+
+func transitionIdentity(connection *connections.Connection) connectionTransitionIdentity {
+	return connectionTransitionIdentity{
+		id: connection.ID, createdAt: connection.CreatedAt, updatedAt: connection.UpdatedAt, status: connection.Status,
+	}
+}
+
+func sameConnectionTransition(current *connections.Connection, observed connectionTransitionIdentity) bool {
+	if current.ID != observed.id || !current.CreatedAt.Equal(observed.createdAt) || current.Status != observed.status {
 		return false
 	}
-	if current.UpdatedAt.Equal(observed.UpdatedAt) {
+	if current.UpdatedAt.Equal(observed.updatedAt) {
 		return true
 	}
 	value, ok := connectionMetadataEdits.Load(current.ID)
@@ -287,7 +303,7 @@ func SameConnectionTransition(current, observed *connections.Connection) bool {
 	}
 	edit := value.(connectionMetadataEdit)
 	return edit.createdAt.Equal(current.CreatedAt) && edit.status == current.Status &&
-		!observed.UpdatedAt.Before(edit.first) && !observed.UpdatedAt.After(current.UpdatedAt) &&
+		!observed.updatedAt.Before(edit.first) && !observed.updatedAt.After(current.UpdatedAt) &&
 		!current.UpdatedAt.After(edit.last)
 }
 
@@ -298,18 +314,45 @@ type connectionMetadataEdit struct {
 }
 
 var connectionMetadataEdits sync.Map
-var connectionTransitionLocks [64]sync.Mutex
 
-func LockConnectionTransition(id core.Uuid) func() {
-	lock := &connectionTransitionLocks[int(id[0])%len(connectionTransitionLocks)]
-	lock.Lock()
-	return lock.Unlock
+type connectionTransitionLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
+var connectionTransitionLocks = struct {
+	sync.Mutex
+	entries map[core.Uuid]*connectionTransitionLock
+}{entries: make(map[core.Uuid]*connectionTransitionLock)}
+
+func LockConnectionTransition(id core.Uuid) func() {
+	connectionTransitionLocks.Lock()
+	lock := connectionTransitionLocks.entries[id]
+	if lock == nil {
+		lock = &connectionTransitionLock{}
+		connectionTransitionLocks.entries[id] = lock
+	}
+	lock.refs++
+	connectionTransitionLocks.Unlock()
+
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		connectionTransitionLocks.Lock()
+		lock.refs--
+		if lock.refs == 0 {
+			delete(connectionTransitionLocks.entries, id)
+		}
+		connectionTransitionLocks.Unlock()
+	}
+}
+
+type connectionTransitionWorkKey struct{}
+
 type connectionTransitionWork struct {
-	connection connections.Connection
-	ctx        context.Context
-	cancel     context.CancelFunc
+	identity connectionTransitionIdentity
+	ctx      context.Context
+	cancel   context.CancelFunc
 }
 
 func (cp *ConnectionPersister) ConnectionTransitionContext(connection *connections.Connection) context.Context {
@@ -318,14 +361,32 @@ func (cp *ConnectionPersister) ConnectionTransitionContext(connection *connectio
 		return value.(connectionTransitionWork).ctx
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cp.transitionWork.Store(connection.ID, connectionTransitionWork{connection: *connection, ctx: ctx, cancel: cancel})
+	ctx = context.WithValue(ctx, connectionTransitionWorkKey{}, connection.ID)
+	cp.transitionWork.Store(connection.ID, connectionTransitionWork{identity: transitionIdentity(connection), ctx: ctx, cancel: cancel})
 	return ctx
+}
+
+func lockConnectionTransitionWork(ctx context.Context) (unlock func(), current bool) {
+	unlock = func() {}
+	if id, ok := ctx.Value(connectionTransitionWorkKey{}).(core.Uuid); ok {
+		unlock = LockConnectionTransition(id)
+	}
+	return unlock, ctx.Err() == nil
+}
+
+func RunConnectionTransitionEffect(ctx context.Context, effect func()) bool {
+	unlock, current := lockConnectionTransitionWork(ctx)
+	defer unlock()
+	if current {
+		effect()
+	}
+	return current
 }
 
 func (cp *ConnectionPersister) discardSupersededWork(id core.Uuid, current *connections.Connection) {
 	if value, ok := cp.transitionWork.Load(id); ok {
 		work := value.(connectionTransitionWork)
-		if current == nil || !SameConnectionTransition(current, &work.connection) {
+		if current == nil || !sameConnectionTransition(current, work.identity) {
 			work.cancel()
 			cp.transitionWork.Delete(id)
 		}

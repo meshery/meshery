@@ -87,7 +87,6 @@ type fakeProvider struct {
 	conditionalCalls        int
 	lastConditionalApplied  bool
 	flipStatusOnStatusWrite connections.ConnectionStatus
-	beforeConditionalUpdate func()
 }
 
 func (f *fakeProvider) GetConnectionByID(_ string, connectionID core.Uuid) (*connections.Connection, int, error) {
@@ -123,9 +122,6 @@ func (f *fakeProvider) UpdateConnectionById(_ string, conn *connections.Connecti
 // lastUpdateTo records the status the machine tried to persist.
 func (f *fakeProvider) UpdateConnectionStatusIf(_ string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	f.conditionalCalls++
-	if f.beforeConditionalUpdate != nil {
-		f.beforeConditionalUpdate()
-	}
 	if f.updateErr != nil {
 		f.lastUpdateTo = newStatus
 		return false, nil, f.updateErr
@@ -741,11 +737,6 @@ func TestSendEvent_NilContextKeysDoNotPanic(t *testing.T) {
 // moves the connection out of NOTFOUND resolves it.
 func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 	provider := &fakeProvider{status: connections.CONNECTED}
-	var writeStarted time.Time
-	provider.beforeConditionalUpdate = func() {
-		writeStarted = time.Now()
-		time.Sleep(time.Millisecond)
-	}
 	failing := &stubAction{
 		execNext:  NotFound,
 		execEvent: events.NewEvent().WithSeverity(events.Error).WithDescription("cluster down").Build(),
@@ -755,7 +746,6 @@ func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 	sm.ConditionComponent = "k8s-connection"
 	ctx := newTestContext(t)
 
-	probeStarted := time.Now()
 	event, err := sm.SendEvent(ctx, Discovery, nil)
 	if err == nil || event == nil {
 		t.Fatalf("got event %v, err %v; want the failure", event, err)
@@ -767,8 +757,8 @@ func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 	if event.ResolvedAt != nil {
 		t.Fatalf("a failure carries resolvedAt %v", event.ResolvedAt)
 	}
-	if event.LastSeenAt == nil || event.LastSeenAt.Before(probeStarted) || event.LastSeenAt.After(writeStarted) {
-		t.Fatalf("failure lastSeenAt = %v, want between probe start %v and status write %v", event.LastSeenAt, probeStarted, writeStarted)
+	if event.LastSeenAt != nil {
+		t.Fatalf("remote failure lastSeenAt = %v, want unset", event.LastSeenAt)
 	}
 
 	// The connection is NOTFOUND now; the same failure again changes nothing,
@@ -776,7 +766,6 @@ func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 	// as a Recurrence, without an error, to count on the open condition.
 	sm.ResetState()
 	failing.execEvent = events.NewEvent().WithSeverity(events.Error).WithDescription("cluster down").Build()
-	probeStarted = time.Now()
 	event, err = sm.SendEvent(ctx, Discovery, nil)
 	if !IsRecurrence(event, err) {
 		t.Fatalf("repeat failure = event %v, err %v; want a Recurrence", event, err)
@@ -784,8 +773,8 @@ func TestSendEvent_DiscoveryFailureReportsUnreachableCondition(t *testing.T) {
 	if *event.CorrelationKey != want {
 		t.Fatalf("recurrence key = %q, want %q", *event.CorrelationKey, want)
 	}
-	if event.LastSeenAt == nil || event.LastSeenAt.Before(probeStarted) || event.LastSeenAt.After(writeStarted) {
-		t.Fatalf("recurrence lastSeenAt = %v, want between probe start %v and status write %v", event.LastSeenAt, probeStarted, writeStarted)
+	if event.LastSeenAt != nil {
+		t.Fatalf("remote recurrence lastSeenAt = %v, want unset", event.LastSeenAt)
 	}
 
 	// The cluster answers again: the Discovery that leaves NOTFOUND resolves the
@@ -913,6 +902,45 @@ func TestSendEvent_DiscoveryDoesNotMoveDisconnectedConnection(t *testing.T) {
 	}
 	if sm.CurrentState != InitialState {
 		t.Fatalf("machine state = %q; want the pre-transition state %q (rolled back)", sm.CurrentState, InitialState)
+	}
+}
+
+func TestLocalDiscoveryFailureKeepsProbeObservation(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "connections.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(&connections.Connection{}); err != nil {
+		t.Fatal(err)
+	}
+	persister := &models.ConnectionPersister{DB: &db}
+	provider := &models.DefaultLocalProvider{ConnectionPersister: persister}
+	failing := &stubAction{execNext: NotFound, execErr: errors.New("Kubernetes unreachable")}
+	sm := newTestMachine(t, provider, failing)
+	sm.ConditionComponent = "k8s-connection"
+	if _, err := persister.SaveConnection(&connections.Connection{ID: sm.ID, Kind: "kubernetes", Status: connections.CONNECTED}); err != nil {
+		t.Fatal(err)
+	}
+	var writeStarted time.Time
+	if err := db.Callback().Update().Before("gorm:update").Register("test:observe_status_write", func(*gorm.DB) {
+		writeStarted = time.Now()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failing.execEvent = events.NewEvent().WithSeverity(events.Error).Build()
+	start := time.Now()
+	event, _, err := sm.SendDiscovery(newTestContext(t), nil)
+	if err == nil || event == nil || event.LastSeenAt == nil ||
+		event.LastSeenAt.Before(start) || event.LastSeenAt.After(writeStarted) {
+		t.Fatalf("first failure: event %v, error %v, want observation between %v and %v", event, err, start, writeStarted)
+	}
+	failing.execEvent = events.NewEvent().WithSeverity(events.Error).Build()
+	start = time.Now()
+	event, _, err = sm.SendDiscovery(newTestContext(t), nil)
+	if !IsRecurrence(event, err) || event.LastSeenAt == nil ||
+		event.LastSeenAt.Before(start) || event.LastSeenAt.After(time.Now()) {
+		t.Fatalf("recurrence: event %v, error %v, want observation from this probe", event, err)
 	}
 }
 

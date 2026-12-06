@@ -69,8 +69,10 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, workCtx context.C
 		if len(man) == 0 {
 			return ErrCreatingKubernetesComponents(genErr, ctxID)
 		}
-		if log != nil {
+		if log != nil && !models.RunConnectionTransitionEffect(workCtx, func() {
 			log.Warn(ErrCreatingKubernetesComponents(genErr, ctxID))
+		}) {
+			return workCtx.Err()
 		}
 	}
 	if man == nil {
@@ -80,29 +82,27 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, workCtx context.C
 	if len(ctx) > 0 {
 		k8sContext, _ = mesheryutils.MarshalAndUnmarshal[models.K8sContext, map[string]interface{}](*ctx[0])
 	}
+	host := connection.Connection{Kind: "kubernetes", Type: "registry", Metadata: k8sContext}
 	count := 0
 	for _, c := range man {
 		if workCtx.Err() != nil {
 			return workCtx.Err()
 		}
-		var isRegistranError bool
-		var isModelError bool
-		writeK8sMetadata(&c, reg)
+		writeSVGs := prepareK8sMetadata(&c, reg)
 		if models.K8sMeshModelMetadata.Capabilities != nil {
 			c.Capabilities = models.K8sMeshModelMetadata.Capabilities
 		}
-		isRegistranError, isModelError, err = reg.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
-			Kind:     "kubernetes",
-			Type:     "registry",
-			Metadata: k8sContext,
-		}), &c)
-		helpers.HandleError(connection.Connection{
-			Kind: "kubernetes"}, &c, err, isModelError, isRegistranError)
+		registrant := registry.RegistrantHostToV1beta3(host)
+		if !models.RunConnectionTransitionEffect(workCtx, func() {
+			if writeSVGs {
+				mesheryutils.WriteSVGsOnFileSystem(&c)
+			}
+			isRegistrantError, isModelError, err := reg.RegisterEntity(registrant, &c)
+			helpers.HandleError(connection.Connection{Kind: "kubernetes"}, &c, err, isModelError, isRegistrantError)
+		}) {
+			return workCtx.Err()
+		}
 		count++
-	}
-	err = helpers.WriteLogsToFiles()
-	if err != nil {
-		return err
 	}
 
 	eventMeta := map[string]interface{}{
@@ -118,20 +118,26 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, workCtx context.C
 	}
 
 	event := events.NewEvent().ActedUpon(connectionUUID).WithCategory("kubernetes_components").WithAction("registration").FromSystem(mesheryInstanceID).FromOwner(userUUID).WithSeverity(eventSeverity).WithDescription(eventDescription).WithMetadata(eventMeta).Build()
-	_, err = helpers.FailedEventCompute("Kubernetes", mesheryInstanceID, provider, userID, ec)
+	if !models.RunConnectionTransitionEffect(workCtx, func() {
+		if err = helpers.WriteLogsToFiles(); err != nil {
+			return
+		}
+		if _, err = helpers.FailedEventCompute("Kubernetes", mesheryInstanceID, provider, userID, ec); err == nil {
+			_ = models.PersistAndPublishSystemEvent(*provider, ec, userUUID, event)
+		}
+	}) {
+		return workCtx.Err()
+	}
 	if err != nil {
 		return err
 	}
-	//if want to log we can use the above function in future to log the error in terminal.
-
-	_ = models.PersistAndPublishSystemEvent(*provider, ec, userUUID, event)
 	if genErr != nil {
 		return models.NewErrPartialRegistration(genErr)
 	}
 	return nil
 }
 
-func writeK8sMetadata(comp *component.ComponentDefinition, reg *registry.RegistryManager) {
+func prepareK8sMetadata(comp *component.ComponentDefinition, reg *registry.RegistryManager) bool {
 	ent, _, _, _ := reg.GetEntities(&regv1beta1.ComponentFilter{
 		Name:       comp.Component.Kind,
 		APIVersion: comp.Component.Version,
@@ -139,17 +145,17 @@ func writeK8sMetadata(comp *component.ComponentDefinition, reg *registry.Registr
 	// If component was not available in the registry, then use the generic model level metadata
 	if len(ent) == 0 {
 		comp.Styles = &models.K8sMeshModelMetadata.Styles
-		mesheryutils.WriteSVGsOnFileSystem(comp)
-	} else {
-		existingComp, ok := ent[0].(*component.ComponentDefinition)
-		if !ok {
-			comp.Styles = &models.K8sMeshModelMetadata.Styles
-			return
-		}
-		comp.Metadata = existingComp.Metadata
-		comp.Styles = existingComp.Styles
-		comp.Model = existingComp.Model
+		return true
 	}
+	existingComp, ok := ent[0].(*component.ComponentDefinition)
+	if !ok {
+		comp.Styles = &models.K8sMeshModelMetadata.Styles
+		return false
+	}
+	comp.Metadata = existingComp.Metadata
+	comp.Styles = existingComp.Styles
+	comp.Model = existingComp.Model
+	return false
 }
 
 type OpenAPIV3Response struct {
