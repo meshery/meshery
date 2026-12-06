@@ -2,11 +2,13 @@ package models
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
 )
 
 type MesheryResultsPersister struct {
@@ -35,37 +37,48 @@ type localMesheryResultDBRepresentation struct {
 	PerformanceProfileInfo PerformanceProfile `json:"-" gorm:"constraint:OnDelete:SET NULL;foreignKey:PerformanceProfile"`
 }
 
-func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID string, log logger.Handler) ([]byte, error) {
-	var res []*localMesheryResultDBRepresentation
-	var count int64
-	query := mrp.DB.Where("performance_profile = ?", profileID)
+const defaultOrderTestStartTimeDesc = "test_start_time desc"
 
-	err := query.Table("meshery_results").Count(&count).Error
-	if err != nil {
-		return nil, err
-	}
-	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
+var validResultOrderColumns = []string{"name", "mesh", "test_start_time"}
 
-	resultPage := &MesheryResultPage{
-		Page:       page,
-		PageSize:   pageSize,
-		TotalCount: int(count),
-		Results:    convertLocalRepresentationSliceToMesheryResultSlice(res, log),
-	}
+var likePatternEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-	return marshalMesheryResultsPage(resultPage), err
+func escapeLikePattern(s string) string {
+	return likePatternEscaper.Replace(s)
 }
 
-func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, log logger.Handler) ([]byte, error) {
+func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, order, profileID string, log logger.Handler) ([]byte, error) {
+	query := mrp.DB.Table("meshery_results").Where("performance_profile = ?", profileID)
+	return mrp.queryResultsPage(query, page, pageSize, search, order, log)
+}
+
+func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, search, order string, log logger.Handler) ([]byte, error) {
+	query := mrp.DB.Table("meshery_results")
+	return mrp.queryResultsPage(query, page, pageSize, search, order, log)
+}
+
+func (mrp *MesheryResultsPersister) queryResultsPage(query *gorm.DB, page, pageSize uint64, search, order string, log logger.Handler) ([]byte, error) {
 	var res []*localMesheryResultDBRepresentation
 	var count int64
-	query := mrp.DB.Table("meshery_results")
 
-	err := query.Count(&count).Error
-	if err != nil {
+	sanitizedOrder := SanitizeOrderInput(order, validResultOrderColumns)
+	if sanitizedOrder == "" {
+		// Default to newest-first when order is omitted or rejected by SanitizeOrderInput.
+		sanitizedOrder = defaultOrderTestStartTimeDesc
+	}
+	query = query.Order(sanitizedOrder)
+
+	if search != "" {
+		like := "%" + escapeLikePattern(strings.ToLower(search)) + "%"
+		query = query.Where(`(lower(name) like ? ESCAPE '\' OR lower(mesh) like ? ESCAPE '\')`, like, like)
+	}
+
+	if err := query.Count(&count).Error; err != nil {
 		return nil, err
 	}
-	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
+	if err := Paginate(uint(page), uint(pageSize))(query).Find(&res).Error; err != nil {
+		return nil, err
+	}
 
 	resultPage := &MesheryResultPage{
 		Page:       page,
@@ -74,7 +87,7 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, log log
 		Results:    convertLocalRepresentationSliceToMesheryResultSlice(res, log),
 	}
 
-	return marshalMesheryResultsPage(resultPage), err
+	return marshalMesheryResultsPage(resultPage), nil
 }
 
 func (mrp *MesheryResultsPersister) GetResult(key core.Uuid, log logger.Handler) (*MesheryResult, error) {
