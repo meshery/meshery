@@ -134,18 +134,34 @@ func validateMesh(mctlCfg *config.MesheryCtlConfig, meshName string) (string, er
 	return meshNames[i], nil
 }
 
-// parseAndValidateMesh parses positional args into a normalized mesh name,
+// validateAdapterArgs enforces at most one positional argument before PreRunE
+// network/auth checks and names any unexpected trailing arguments in the error.
+func validateAdapterArgs(usageMsg string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf(
+				"unexpected argument(s): %q\nHint: enclose multi-word mesh names in quotes (for example: mesheryctl adapter %s \"cilium service mesh\").\n\n%s",
+				args[1:], cmd.Name(), usageMsg,
+			))
+		}
+		return nil
+	}
+}
+
+// parseAndValidateMesh parses the positional arg into a normalized mesh name,
 // prompts the user if no mesh was specified, and validates that an adapter is available.
+// At most one positional arg is accepted; extra args are rejected by Args validation
+// in each command (deploy, remove, validate).
 func parseAndValidateMesh(mctlCfg *config.MesheryCtlConfig, args []string) error {
 	meshName = ""
 	if len(args) > 0 {
 		// if a mesh name was provided, convert it to the same format as adapter.Name
-		// all args are joined, converted to upper case, and non-word characters replaced with "_"
+		// converted to upper case, and non-word characters replaced with "_"
 		// examples:
 		//     args = Linkerd -> ["LINKERD"] -> "LINKERD"
-		//     args = nginx service mesh -> ["nginx", "service", "mesh"] -> "NGINX_SERVICE_MESH"
+		//     args = "nginx service mesh" -> "NGINX_SERVICE_MESH" (single quoted arg)
 		r, _ := regexp.Compile(`\W`)
-		meshName = r.ReplaceAllString(strings.ToUpper(strings.Join(args, "_")), "_")
+		meshName = r.ReplaceAllString(strings.ToUpper(args[0]), "_")
 	}
 
 	var err error
