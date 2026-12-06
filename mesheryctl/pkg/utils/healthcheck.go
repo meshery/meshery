@@ -325,6 +325,9 @@ var (
 // never reloads the kubeconfig, so it keeps polling the cluster the namespace
 // was deleted from even if the current context changes meanwhile.
 func CheckNamespaceDeletedWithClient(kube kubernetes.Interface, namespace string) (bool, error) {
+	if kube == nil {
+		return false, errors.New("cannot wait for namespace deletion without a Kubernetes client")
+	}
 	if err := pollForNamespaceDeleted(kube, namespace, namespaceDeletionTimeout); err != nil {
 		return false, err
 	}

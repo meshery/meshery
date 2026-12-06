@@ -338,6 +338,30 @@ func TestCheckNamespaceDeletedWithClient(t *testing.T) {
 			t.Fatal("a failed wait must not report the namespace deleted")
 		}
 	})
+
+	t.Run("returns an error instead of panicking on a nil client", func(t *testing.T) {
+		namespaceDeletionTimeout = 5 * time.Second
+
+		var (
+			deleted bool
+			err     error
+		)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("expected an error for a nil client, got panic: %v", r)
+				}
+			}()
+			deleted, err = CheckNamespaceDeletedWithClient(nil, MesheryNamespace)
+		}()
+
+		if err == nil {
+			t.Fatal("expected an error for a nil client")
+		}
+		if deleted {
+			t.Fatal("a nil client must not report the namespace deleted")
+		}
+	})
 }
 
 func TestIsMesheryRunning(t *testing.T) {
