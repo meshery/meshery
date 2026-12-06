@@ -326,6 +326,19 @@ func TestResolveDashboardEndpoint(t *testing.T) {
 			want: "http://[fe80::1%25eth0]:30001",
 		},
 		{
+			name:     "scoped IPv6 RestConfig host with zone starting with 25 keeps full encoding",
+			restHost: "https://[fe80::1%2525eth0]:6443",
+			fallback: "http://localhost:9081",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.96.0.10", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "10.0.0.5", Port: 30001},
+			},
+			tcpCheck: func(hp *meshkitutils.HostPort) bool {
+				return hp.Address == "[fe80::1%25eth0]" && hp.Port == 30001
+			},
+			want: "http://[fe80::1%2525eth0]:30001",
+		},
+		{
 			name:     "both endpoints nil returns fallback cleanly",
 			restHost: "",
 			fallback: "http://localhost:9081",

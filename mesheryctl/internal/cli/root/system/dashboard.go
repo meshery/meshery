@@ -245,11 +245,9 @@ func hasValidHostPort(hp *meshkitutils.HostPort) bool {
 }
 
 func formatHostPortURL(hp *meshkitutils.HostPort) string {
-	host := formatHostForDial(hp.Address)
-	if idx := strings.IndexByte(host, '%'); idx != -1 && !strings.HasPrefix(host[idx:], "%25") {
-		// RFC 6874: escape an unencoded IPv6 zone delimiter in URI hosts.
-		host = strings.Replace(host, "%", "%25", 1)
-	}
+	// RFC 6874: HostPort.Address carries a decoded IPv6 zone delimiter, which
+	// must be percent-encoded when formatted inside a URI host.
+	host := strings.ReplaceAll(formatHostForDial(hp.Address), "%", "%25")
 	return fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, host, hp.Port)
 }
 
