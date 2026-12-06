@@ -180,9 +180,17 @@ func saveEvaluatedDesign(design pattern.PatternFile, outputFile string, format s
 	if err == nil && format != "json" {
 		// Schema types keep open-ended keys (styles.x, metadata.whiteboardData, ...) in
 		// AdditionalProperties, which only their MarshalJSON writes; yaml.v3 skips them.
-		// encoding/json leaves U+0085 raw (only possible inside strings) and the YAML
-		// parser would fold it to a space, so escape it first.
-		content, err = yaml.JSONToYAML(bytes.ReplaceAll(content, []byte("\u0085"), []byte(`\u0085`)))
+		// encoding/json leaves U+007F-U+009F, U+FFFE and U+FFFF raw (only possible inside
+		// strings); the YAML reader folds U+0085 to a space and rejects the rest, so escape them.
+		var escaped bytes.Buffer
+		for _, r := range string(content) {
+			if (r >= 0x7f && r <= 0x9f) || r == 0xfffe || r == 0xffff {
+				fmt.Fprintf(&escaped, `\u%04x`, r)
+			} else {
+				escaped.WriteRune(r)
+			}
+		}
+		content, err = yaml.JSONToYAML(escaped.Bytes())
 	}
 	if err != nil {
 		return utils.ErrMarshal(err)
