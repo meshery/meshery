@@ -40,7 +40,6 @@ import {
   RadioButton,
   ResultContainer,
   ResultContainerWrap,
-  ViewSwitchBUtton,
 } from './style';
 
 describe('performance/style', () => {
@@ -50,7 +49,6 @@ describe('performance/style', () => {
       BottomPart,
       ResultContainer,
       PaginationWrapper,
-      ViewSwitchBUtton,
       ProfileContainer,
       ButtonTextWrapper,
       ResultContainerWrap,
