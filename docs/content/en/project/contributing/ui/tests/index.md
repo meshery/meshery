@@ -100,9 +100,9 @@ Run the all project and test cases:
 
 Follow Playwright's [Docker remote connection guide](https://playwright.dev/docs/docker#remote-connection) to start a browser server. Use the same Playwright version in the container and in your local UI dependencies. From `ui/`, run `npx playwright --version` after installing dependencies to get the exact version.
 
-Publish the browser server port to the host. If Meshery runs on the Docker host, follow the guide's networking instructions to add the `hostmachine` alias to the container. The remote browser needs a Meshery address it can reach from inside the container.
+Publish the browser server port to the host. If Meshery runs on the Docker host, follow the guide's networking instructions to add the `hostmachine` alias to the container. Choose a Meshery URL that works from both the container and the host. The browser navigates from inside the container, and some tests make API requests from the host runner.
 
-For example, if you published the browser server on host port 8080 and the Meshery UI is reachable from the container at `http://hostmachine:3000`, run this from `ui/` on the host:
+For example, if you published the browser server on host port 8080 and `http://hostmachine:3000` is reachable from both the host and the container, run this from `ui/` on the host:
 
 ```bash
 PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:8080/ \
