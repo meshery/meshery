@@ -117,6 +117,7 @@ type mockCloud struct {
 
 	rejectAllPasswords   bool
 	echoRejectedPassword bool
+	unexpected400Echo    bool
 	dropCreate           int // create: close the connection without answering this many times
 	create500            int // create: answer a MeshKit 500 this many times
 	createBodies         [][]byte
@@ -313,6 +314,10 @@ func (m *mockCloud) create(w http.ResponseWriter, r *http.Request) {
 		m.apiError(w, 409, signupmodel.AccountSignupErrorCodeEmailInUse, "exists", nil, nil)
 		return
 	}
+	if m.unexpected400Echo {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid password " + p.Password})
+		return
+	}
 	if m.rejectAllPasswords || (len(m.rejectPasswords) > 0 && p.Password == m.rejectPasswords[0]) {
 		msg := "weak"
 		reasons := []string{"password is too common"}
@@ -358,6 +363,10 @@ func (m *mockCloud) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.verifyCodes = append(m.verifyCodes, p.Code)
+	if m.unexpected400Echo {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad verifier " + p.CodeVerifier})
+		return
+	}
 	if m.meshkit500 {
 		writeJSON(w, 500, map[string]string{"code": "meshery-cloud-1234", "error": "database exploded"})
 		return
@@ -687,7 +696,7 @@ func TestPKCEPair(t *testing.T) {
 func TestParseRetryAfterClamps(t *testing.T) {
 	// A valid delay is never shortened: 86401 stays 86401, and only values
 	// past the overflow guard are capped.
-	for in, want := range map[string]time.Duration{"5": 5 * time.Second, "0": time.Second, "60": 60 * time.Second, "86401": 86401 * time.Second, "9999999999": time.Duration(signupMaxRetryAfterSeconds) * time.Second, "99999999999999999999999": time.Duration(signupMaxRetryAfterSeconds) * time.Second, "-5": time.Second, "": 2 * time.Second, "x": 2 * time.Second} {
+	for in, want := range map[string]time.Duration{"5": 5 * time.Second, "0": time.Second, "60": 60 * time.Second, "86401": 86401 * time.Second, "9999999999": time.Duration(signupMaxRetryAfterSeconds) * time.Second, "99999999999999999999999": time.Duration(signupMaxRetryAfterSeconds) * time.Second, "-5": time.Second, "-10000000000": time.Second, "": 2 * time.Second, "x": 2 * time.Second} {
 		if got := parseRetryAfter(in); got != want {
 			t.Errorf("%q: %v want %v", in, got, want)
 		}
@@ -2424,6 +2433,44 @@ func TestSignupSplitStepSecretsNeverLeakedOnRefusals(t *testing.T) {
 		t.Fatalf("password rejected err = %v", err)
 	}
 	assertNoSecretLeak(t, "password_rejected", stdout+stderr+logs+fmt.Sprint(err)+meshkitErrors.GetLDescription(err), pw)
+
+	t.Run("non_contract_400_body_excludes_echoed_secrets", func(t *testing.T) {
+		cloud400 := newMockCloud(t)
+		dir400, _ := setupSignupTestConfig(t, cloud400.srv.URL)
+		pwFile400 := filepath.Join(dir400, "pw.txt")
+		_ = os.WriteFile(pwFile400, []byte(pw), 0o600)
+
+		cloud400.unexpected400Echo = true
+		sOut, sErr, sLogs, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile400, "-o", "json")
+		if meshkitErrors.GetCode(err) != ErrSignupUnexpectedResponseCode {
+			t.Fatalf("unexpected 400 start err = %v, want %s", err, ErrSignupUnexpectedResponseCode)
+		}
+		if desc := meshkitErrors.GetLDescription(err); !strings.Contains(desc, opCreateSignup) || !strings.Contains(desc, "400") {
+			t.Fatalf("unexpected 400 desc missing op/status: %q", desc)
+		}
+		assertNoSecretLeak(t, "unexpected 400 start", sOut+sErr+sLogs+fmt.Sprint(err)+meshkitErrors.GetLDescription(err), pw)
+
+		cloud400.unexpected400Echo = false
+		if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile400, "-o", "json"); err != nil {
+			t.Fatal(err)
+		}
+		rawSt, err := os.ReadFile(filepath.Join(dir400, "signup", cloud400.id.String()+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st pendingSignupState
+		_ = json.Unmarshal(rawSt, &st)
+
+		cloud400.unexpected400Echo = true
+		vOut, vErr, vLogs, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+		if meshkitErrors.GetCode(err) != ErrSignupUnexpectedResponseCode {
+			t.Fatalf("unexpected 400 verify err = %v, want %s", err, ErrSignupUnexpectedResponseCode)
+		}
+		if desc := meshkitErrors.GetLDescription(err); !strings.Contains(desc, opVerifySignup) || !strings.Contains(desc, "400") {
+			t.Fatalf("unexpected 400 verify desc missing op/status: %q", desc)
+		}
+		assertNoSecretLeak(t, "unexpected 400 verify", vOut+vErr+vLogs+fmt.Sprint(err)+meshkitErrors.GetLDescription(err), st.CodeVerifier)
+	})
 }
 
 func TestSignupStartRejectsMissingInputsNonInteractive(t *testing.T) {

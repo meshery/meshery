@@ -22,8 +22,10 @@ import (
 )
 
 var (
-	minAPIVersion     = [3]int{1, 12, 0}
-	minKubectlVersion = minAPIVersion
+	minAPIVersion        = [3]int{1, 12, 0}
+	minKubectlVersion    = minAPIVersion
+	newComposeClientFunc = NewComposeClient
+	newKubeClientFunc    = func() (*meshkitkube.Client, error) { return meshkitkube.New([]byte("")) }
 )
 
 // GetK8sVersionInfo returns version.Info for the Kubernetes cluster.
@@ -172,7 +174,7 @@ func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool
 	case "docker":
 		{
 			// Use compose library instead of exec.Command
-			composeClient, err := NewComposeClient()
+			composeClient, err := newComposeClientFunc()
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
@@ -184,7 +186,7 @@ func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool
 		}
 	case "kubernetes":
 		{
-			client, err := meshkitkube.New([]byte(""))
+			client, err := newKubeClientFunc()
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
