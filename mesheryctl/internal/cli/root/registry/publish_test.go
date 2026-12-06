@@ -1,6 +1,9 @@
 package registry
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -138,4 +141,59 @@ func TestSheetTitleAndID(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "Models", title)
 	assert.Equal(t, int64(42), id)
+}
+
+func TestPublishCleanupHelpers(t *testing.T) {
+	t.Run("removeFileIfExists removes existing file and ignores missing path", func(t *testing.T) {
+		tmpPath := filepath.Join(t.TempDir(), "relationships.csv")
+		assert.NoError(t, os.WriteFile(tmpPath, []byte("a,b\n"), 0o600))
+
+		assert.NoError(t, removeFileIfExists(tmpPath))
+		_, statErr := os.Stat(tmpPath)
+		assert.True(t, os.IsNotExist(statErr))
+
+		assert.NoError(t, removeFileIfExists(tmpPath))
+		assert.NoError(t, removeFileIfExists(""))
+	})
+
+	t.Run("deferred drainCleanups runs registered cleanups on early return", func(t *testing.T) {
+		called := 0
+		runWithEarlyExit := func() {
+			var cleanups []func() error
+			defer func() {
+				drainCleanups(cleanups)
+			}()
+			cleanups = append(cleanups, func() error {
+				called++
+				return nil
+			})
+		}
+		runWithEarlyExit()
+		assert.Equal(t, 1, called)
+	})
+
+	t.Run("runPendingCleanups keeps only unrun cleanups on error for deferred drain", func(t *testing.T) {
+		var calls []string
+		cleanups := []func() error{
+			func() error {
+				calls = append(calls, "first")
+				return nil
+			},
+			func() error {
+				calls = append(calls, "second")
+				return errors.New("boom")
+			},
+			func() error {
+				calls = append(calls, "third")
+				return nil
+			},
+		}
+
+		err := runPendingCleanups(&cleanups)
+		assert.EqualError(t, err, "boom")
+		assert.Equal(t, []string{"first", "second"}, calls)
+
+		drainCleanups(cleanups)
+		assert.Equal(t, []string{"first", "second", "third"}, calls)
+	})
 }
