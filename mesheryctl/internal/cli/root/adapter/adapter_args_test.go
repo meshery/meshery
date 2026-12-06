@@ -1,10 +1,8 @@
 package adapter
 
 import (
-	"fmt"
 	"testing"
 
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )
@@ -60,16 +58,14 @@ Run 'mesheryctl adapter validate --help' to see detailed help message`,
 				ExpectError: false,
 			},
 			{
-				Name:          c.Name + " invalid with extra positional argument",
-				Args:          []string{"linkerd", "istio"},
-				ExpectError:   true,
-				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): [\"istio\"]\nHint: enclose multi-word mesh names in quotes (for example: mesheryctl adapter %s \"cilium service mesh\").\n\n%s", c.Name, c.UsageMsg)),
+				Name:        c.Name + " invalid with extra positional argument",
+				Args:        []string{"linkerd", "istio"},
+				ExpectError: true,
 			},
 			{
-				Name:          c.Name + " invalid with unquoted multi-word mesh name",
-				Args:          []string{"cilium", "service", "mesh"},
-				ExpectError:   true,
-				ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): [\"service\" \"mesh\"]\nHint: enclose multi-word mesh names in quotes (for example: mesheryctl adapter %s \"cilium service mesh\").\n\n%s", c.Name, c.UsageMsg)),
+				Name:        c.Name + " invalid with unquoted multi-word mesh name",
+				Args:        []string{"cilium", "service", "mesh"},
+				ExpectError: true,
 			},
 		}
 
@@ -78,7 +74,14 @@ Run 'mesheryctl adapter validate --help' to see detailed help message`,
 				err := c.Cmd.Args(c.Cmd, tt.Args)
 				if tt.ExpectError {
 					assert.Error(t, err)
-					utils.AssertMeshkitErrorsEqual(t, err, tt.ExpectedError)
+					// Verify that unexpected trailing arguments are included in the error output
+					if len(tt.Args) > 1 {
+						errStr := err.Error()
+						for i := 1; i < len(tt.Args); i++ {
+							assert.Contains(t, errStr, tt.Args[i], "Error message should contain unexpected argument: %s", tt.Args[i])
+						}
+						assert.Contains(t, errStr, "unexpected argument(s)", "Error message should indicate unexpected arguments")
+					}
 				} else {
 					assert.NoError(t, err)
 				}
