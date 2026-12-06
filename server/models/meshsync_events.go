@@ -3,7 +3,6 @@ package models
 import (
 	"container/list"
 	"fmt"
-	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -457,7 +456,36 @@ func (c *componentMetadataCache) get(key componentMetadataKey) (map[string]inter
 		return nil, "", false
 	}
 	c.order.MoveToFront(elem)
-	return maps.Clone(entry.data), entry.model, true
+	return cloneMetadataMap(entry.data), entry.model, true
+}
+
+func cloneMetadataMap(src map[string]interface{}) map[string]interface{} {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]interface{}, len(src))
+	for k, v := range src {
+		dst[k] = cloneMetadataValue(v)
+	}
+	return dst
+}
+
+func cloneMetadataValue(v interface{}) interface{} {
+	switch typed := v.(type) {
+	case map[string]interface{}:
+		return cloneMetadataMap(typed)
+	case []interface{}:
+		if typed == nil {
+			return nil
+		}
+		out := make([]interface{}, len(typed))
+		for i, item := range typed {
+			out[i] = cloneMetadataValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func (c *componentMetadataCache) set(key componentMetadataKey, data map[string]interface{}, model string, ttl time.Duration) {
@@ -468,7 +496,7 @@ func (c *componentMetadataCache) set(key componentMetadataKey, data map[string]i
 	defer c.mu.Unlock()
 
 	expiresAt := c.now().Add(ttl)
-	cloned := maps.Clone(data)
+	cloned := cloneMetadataMap(data)
 	if elem, ok := c.items[key]; ok {
 		entry := elem.Value.(*componentMetadataCacheEntry)
 		entry.data = cloned
@@ -557,7 +585,13 @@ func (mh *MeshsyncDataHandler) getComponentMetadata(apiVersion string, kind stri
 			First(&modelDef)
 		if result.Error == nil {
 			componentDef.Model = &modelDef
-		} else if result.Error != gorm.ErrRecordNotFound && !isMissingTableError(result.Error, modelv1beta1.ModelDefinition{}.TableName()) {
+		} else if result.Error == gorm.ErrRecordNotFound || isMissingTableError(result.Error, modelv1beta1.ModelDefinition{}.TableName()) {
+			if mh.componentMetadataCache != nil {
+				cacheTTL = mh.componentMetadataCache.fallbackTTL
+			} else {
+				cacheTTL = componentMetadataFallbackTTL
+			}
+		} else {
 			mh.log.Error(ErrDBRead(result.Error))
 			cacheable = false
 		}
