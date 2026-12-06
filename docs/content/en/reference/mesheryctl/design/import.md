@@ -16,7 +16,11 @@ Import a Meshery design
 
 
 		Import Helm Charts, Kubernetes Manifest, Docker Compose or Meshery designs by passing
-		remote URL or local file system path to the file. Providing source type is optional.
+		remote URL or local file system path to the file.
+
+		The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+		its value is ignored and the source type is detected automatically. It will be removed in
+		a future release.
 
 		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
 
