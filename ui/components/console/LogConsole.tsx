@@ -208,13 +208,13 @@ const LogConsole: React.FC<LogConsoleProps> = ({
          */}
         <ToggleButtonGroup size="small" value={activeToggles} onChange={handleToggle}>
           <ToggleButton value="follow" title="Follow the stream">
-            <PlayArrowIcon width={16} height={16} />
+            <PlayArrowIcon width={16} height={16} fill="currentColor" />
           </ToggleButton>
           <ToggleButton value="timestamps" title="Show timestamps">
-            <TimerIcon width={16} height={16} />
+            <TimerIcon width={16} height={16} fill="currentColor" />
           </ToggleButton>
           <ToggleButton value="previous" title="Logs of the previous container instance">
-            <CachedIcon width={16} height={16} />
+            <CachedIcon width={16} height={16} fill="currentColor" />
           </ToggleButton>
         </ToggleButtonGroup>
 
