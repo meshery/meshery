@@ -16,6 +16,7 @@ package registry
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -106,9 +107,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		relationshipCSVHelper := &meshkitRegistryUtils.RelationshipCSVHelper{}
 		var cleanups []func() error
 		defer func() {
-			for _, cleanupFn := range cleanups {
-				_ = cleanupFn()
-			}
+			drainCleanups(cleanups)
 		}()
 
 		url := GoogleSpreadSheetURL + sheetID
@@ -154,7 +153,9 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 					utils.Log.Error(err)
 					return err
 				}
-				cleanups = append(cleanups, relationshipCSVHelper.Cleanup)
+				cleanups = append(cleanups, func() error {
+					return removeFileIfExists(relationshipCSVHelper.CSVPath)
+				})
 				err = relationshipCSVHelper.ParseRelationshipsSheet(modelName)
 				if err != nil {
 					err = ErrPublish(err, system)
@@ -186,13 +187,9 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 			return ErrPublish(err, system)
 		}
 
-		for i, cleanupFn := range cleanups {
-			if err = cleanupFn(); err != nil {
-				cleanups = cleanups[i+1:]
-				return ErrPublish(err, system)
-			}
+		if err = runPendingCleanups(&cleanups); err != nil {
+			return ErrPublish(err, system)
 		}
-		cleanups = nil
 
 		return nil
 	},
@@ -348,4 +345,32 @@ func WriteModelDefToFileSystem(model *meshkitRegistryUtils.ModelCSV, version str
 	}
 
 	return modelDefPath, &modelDef, nil
+}
+
+func removeFileIfExists(path string) error {
+	if path == "" {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func runPendingCleanups(cleanups *[]func() error) error {
+	for i, cleanupFn := range *cleanups {
+		if err := cleanupFn(); err != nil {
+			// Keep only the cleanups that have not run yet for the deferred pass.
+			*cleanups = (*cleanups)[i+1:]
+			return err
+		}
+	}
+	*cleanups = nil
+	return nil
+}
+
+func drainCleanups(cleanups []func() error) {
+	for _, cleanupFn := range cleanups {
+		_ = cleanupFn()
+	}
 }
