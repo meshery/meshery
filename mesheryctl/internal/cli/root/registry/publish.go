@@ -197,8 +197,10 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 func validatePublishTarget(systemName, format string) error {
 	switch systemName {
-	case "meshery", "remote-provider":
+	case "remote-provider":
 		return nil
+	case "meshery":
+		return ErrPublish(mesherySystem(), systemName)
 	case "website":
 		if format != "md" && format != "mdx" && format != "js" {
 			return errors.New(utils.RegistryError(fmt.Sprintf("invalid output format: %s", format), "publish"))

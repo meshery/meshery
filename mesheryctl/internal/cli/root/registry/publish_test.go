@@ -89,6 +89,12 @@ func TestPublishCmd_PreRunEValidation(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "rejects unsupported meshery system before network calls",
+			args:      []string{"meshery", "cred", "sheet", "models", "imgs"},
+			format:    "",
+			wantError: true,
+		},
+		{
 			name:      "rejects invalid output format for website system",
 			args:      []string{"website", "cred", "sheet", "models", "imgs"},
 			format:    "yaml",
