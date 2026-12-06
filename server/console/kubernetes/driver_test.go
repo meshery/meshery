@@ -2,6 +2,9 @@ package kubernetes
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -494,16 +497,46 @@ func TestDriverRegistersItself(t *testing.T) {
 }
 
 // The default shell must actually fall back: `exec bash || exec sh` does not,
-// because a failed exec terminates the shell.
+// because a failed exec terminates the shell. The script runs under a real
+// /bin/sh with its shell paths pointed at stand-ins that report which one ran.
 func TestDefaultShellCommandFallsBack(t *testing.T) {
-	if len(defaultShellCommand) != 3 {
-		t.Fatalf("defaultShellCommand = %v, want a three-part sh -c invocation", defaultShellCommand)
+	if _, err := os.Stat(defaultShellCommand[0]); err != nil {
+		t.Skipf("%s unavailable: %v", defaultShellCommand[0], err)
 	}
-	script := defaultShellCommand[2]
-	if !strings.Contains(script, "[ -x /bin/bash ]") {
-		t.Errorf("script %q does not test for bash before exec'ing it", script)
+	cases := []struct {
+		name     string
+		withBash bool
+		want     string
+	}{
+		{name: "bash present", withBash: true, want: "bash xterm-256color"},
+		{name: "bash absent", withBash: false, want: "sh xterm-256color"},
 	}
-	if !strings.Contains(script, "exec /bin/sh") {
-		t.Errorf("script %q has no /bin/sh fallback", script)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bash := filepath.Join(dir, "bash")
+			sh := filepath.Join(dir, "sh")
+			stub := func(path, name string) {
+				body := "#!/bin/sh\necho " + name + " \"$TERM\"\n"
+				if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stub(sh, "sh")
+			if tc.withBash {
+				stub(bash, "bash")
+			}
+			script := strings.NewReplacer("/bin/bash", bash, "/bin/sh", sh).Replace(defaultShellCommand[2])
+			args := append(append([]string{}, defaultShellCommand[1:len(defaultShellCommand)-1]...), script)
+			cmd := exec.Command(defaultShellCommand[0], args...)
+			cmd.Env = []string{"PATH=/usr/bin:/bin"}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("running default shell command: %v, output %q", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); got != tc.want {
+				t.Errorf("output = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

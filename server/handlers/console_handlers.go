@@ -28,7 +28,7 @@ import (
 const copyBufferSize = 8 << 10
 
 // GetConsoleCapabilities handles
-// GET /api/integrations/connections/{connectionId}/consoles/capabilities.
+// GET /api/integrations/connections/{connectionId}/console/capabilities.
 //
 // It reports which console kinds the addressed resource admits, so the UI can
 // decide whether to offer a terminal or a log tail before the user clicks, and
@@ -56,7 +56,7 @@ func (h *Handler) GetConsoleCapabilities(w http.ResponseWriter, req *http.Reques
 }
 
 // TerminalConsoleHandler handles
-// GET /api/integrations/connections/{connectionId}/consoles/terminal.
+// GET /api/integrations/connections/{connectionId}/console/terminal.
 //
 // It upgrades to a WebSocket and runs an interactive terminal against the
 // target for the life of the socket.
@@ -77,7 +77,7 @@ func (h *Handler) TerminalConsoleHandler(w http.ResponseWriter, req *http.Reques
 }
 
 // LogConsoleHandler handles
-// GET /api/integrations/connections/{connectionId}/consoles/logs.
+// GET /api/integrations/connections/{connectionId}/console/logs.
 //
 // It upgrades to a WebSocket and relays the target's log output. With
 // `follow=true` the socket stays open until the client leaves; otherwise it
