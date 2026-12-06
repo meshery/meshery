@@ -457,9 +457,9 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 // query, applying it here instead: a connection whose status changes
 // mid-walk can then neither move across a page boundary nor shift the
 // offsets of the rows after it. The result is sorted into the requested
-// order. Rows are de-duplicated by ID, and the walk stops on a full page that
-// adds no new rows, so a provider that ignores the page number cannot keep
-// it looping. A connection deleted during the walk can still shift one row
+// order. Rows are de-duplicated by ID, and a full page that adds no new rows
+// before totalCount is reached fails the request, so a provider that ignores
+// the page number can neither keep it looping nor pass off a partial list. A connection deleted during the walk can still shift one row
 // past a boundary and drop it from the result.
 func getAllConnections(req *http.Request, provider models.Provider, userID, search, order, filter string, status, kind, connType []string, name string) (*connections.ConnectionPage, error) {
 	const pageSize = 100
@@ -493,8 +493,11 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 				all.Connections = append(all.Connections, c)
 			}
 		}
-		if len(p.Connections) < pageSize || added == 0 || len(seen) >= all.TotalCount {
+		if len(p.Connections) < pageSize || len(seen) >= all.TotalCount {
 			break
+		}
+		if added == 0 {
+			return nil, ErrGetConnections(fmt.Errorf("provider returned no new connections before totalCount was reached"))
 		}
 	}
 	sortConnections(all.Connections, order)
