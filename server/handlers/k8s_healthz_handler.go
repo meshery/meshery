@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"reflect"
 	"strings"
+
+	"github.com/meshery/meshery/server/models"
 )
 
 // K8sHealthzHandler implements Kubernetes-style health check endpoints (/healthz/live and /healthz/ready).
@@ -24,7 +27,7 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 	capabilitiesLoaded := false
 	if h != nil && h.config != nil {
 		for _, provider := range h.config.Providers {
-			if provider == nil {
+			if isNilProvider(provider) {
 				continue
 			}
 			providerProps := provider.GetProviderProperties()
@@ -48,7 +51,7 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 	// Check all providers for navigator extensions
 	if h != nil && h.config != nil {
 		for _, provider := range h.config.Providers {
-			if provider == nil {
+			if isNilProvider(provider) {
 				continue
 			}
 			providerProps := provider.GetProviderProperties()
@@ -160,3 +163,16 @@ const (
 	checkFailed
 	checkInfo // Informational check that doesn't affect health status
 )
+
+func isNilProvider(provider models.Provider) bool {
+	if provider == nil {
+		return true
+	}
+	v := reflect.ValueOf(provider)
+	switch v.Kind() {
+	case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
