@@ -440,7 +440,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
         </div>
         {!selectedWorkspace.id && (
           <ToolWrapper>
-            <CreateButtonWrapper style={{ marginRight: '2rem' }}>
+            <CreateButtonWrapper>
               <Button
                 type="submit"
                 variant="contained"
