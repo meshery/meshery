@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
 
 	mkerrors "github.com/meshery/meshkit/errors"
-	"runtime"
-	"testing"
 
 	"github.com/meshery/meshery/server/models"
 
@@ -135,5 +136,82 @@ func TestFilterViewNotFoundReturnsTypedError(t *testing.T) {
 	_, err := utils.RunMesheryctlCommand(t, run)
 	if err == nil || mkerrors.GetCode(err) != ErrFilterNotFoundCode {
 		t.Fatalf("got %v, want %s", err, ErrFilterNotFoundCode)
+	}
+}
+
+func TestViewCmdArgs(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		viewAll     bool
+		expectError bool
+		errorMsg    string
+	}{
+		{
+			name:        "Zero arguments without --all fails",
+			args:        []string{},
+			viewAll:     false,
+			expectError: true,
+			errorMsg:    "filter name or ID not provided",
+		},
+		{
+			name:        "Empty string argument fails",
+			args:        []string{""},
+			viewAll:     false,
+			expectError: true,
+			errorMsg:    "filter name or ID not provided",
+		},
+		{
+			name:        "Whitespace-only argument fails",
+			args:        []string{"   "},
+			viewAll:     false,
+			expectError: true,
+			errorMsg:    "filter name or ID not provided",
+		},
+		{
+			name:        "One argument succeeds without --all",
+			args:        []string{"my-filter"},
+			viewAll:     false,
+			expectError: false,
+		},
+		{
+			name:        "Zero arguments with --all succeeds",
+			args:        []string{},
+			viewAll:     true,
+			expectError: false,
+		},
+		{
+			name:        "Argument with --all fails",
+			args:        []string{"my-filter"},
+			viewAll:     true,
+			expectError: true,
+			errorMsg:    "--all cannot be used when filter name or ID is specified",
+		},
+		{
+			name:        "Multiple arguments fails",
+			args:        []string{"filterA", "filterB"},
+			viewAll:     false,
+			expectError: true,
+			errorMsg:    "accepts at most 1 arg",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			previousViewAll := filterViewFlagsProvided.ViewAllFlag
+			t.Cleanup(func() { filterViewFlagsProvided.ViewAllFlag = previousViewAll })
+			filterViewFlagsProvided.ViewAllFlag = tt.viewAll
+			err := viewCmd.Args(viewCmd, tt.args)
+			if tt.expectError {
+				if err == nil {
+					t.Fatalf("expected error, got nil")
+				}
+				if tt.errorMsg != "" && !strings.Contains(err.Error(), tt.errorMsg) {
+					t.Fatalf("expected error containing %q, got %q", tt.errorMsg, err.Error())
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }
