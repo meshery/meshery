@@ -32,7 +32,8 @@ var doctorCmd = &cobra.Command{
 	Long: `Doctor prints the active Meshery context (endpoint, platform, provider and
 whether a token is configured) and then runs the full set of platform-appropriate
 health checks — Docker or Kubernetes, component, version and operator checks — in a
-single command, finishing with a consolidated verdict.`,
+single command, finishing with a consolidated verdict. It exits non-zero if any
+check reports an issue. Unsupported platforms are rejected.`,
 	Example: `
 // Diagnose the current Meshery setup
 mesheryctl system doctor`,
@@ -92,8 +93,8 @@ mesheryctl system doctor`,
 		// failure is the package-level counter the checks increment for every
 		// issue they log (each check runs with PrintLogs enabled, so a logged
 		// issue bumps failure and returns nil). A check instead returns a
-		// non-nil error only for an unexpected issue it did not log, so the
-		// logged count and the returned errors never describe the same issue.
+		// non-nil error for a separate issue or an unexpected failure.
+		// doctorVerdict adds these sources so both kinds count toward the exit.
 		failure = 0
 		var checkErrors []error
 		runCheck := func(check func() error) {
@@ -128,12 +129,11 @@ mesheryctl system doctor`,
 // `system doctor` returns, from the number of issues the checks logged
 // (failure) and the errors they returned.
 //
-// Logged-only issues increment failure and return nil, while an unexpected
-// issue returns a non-nil error without incrementing failure, so the two
-// sources never overlap and the total is their sum. The returned error is
-// non-nil whenever any issue was found — including logged-only failures that
-// carry no returned error — so the printed verdict and the process exit status
-// can never disagree.
+// Logged-only issues increment failure and return nil. Separate errors that
+// accompany logged output are returned in checkErrors, so the total counts both
+// sources. The returned error is non-nil whenever any issue was found —
+// including logged-only failures that carry no returned error — so the printed
+// verdict and the process exit status can never disagree.
 func doctorVerdict(failure int, checkErrors []error) (string, error) {
 	issues := failure + len(checkErrors)
 	if issues == 0 {

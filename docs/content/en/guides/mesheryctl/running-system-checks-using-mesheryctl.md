@@ -48,7 +48,7 @@ For a single consolidated diagnostic, run:
 mesheryctl system doctor
 ```
 
-The command prints the active context, endpoint, platform, provider, and token status, then runs the platform-appropriate Docker or Kubernetes checks, Meshery components and version checks, and Meshery Operator checks for Kubernetes contexts. It finishes with a consolidated issue count or a healthy verdict.
+The command prints the active context, endpoint, platform, provider, and token status, then runs the platform-appropriate Docker or Kubernetes checks, Meshery components and version checks, and Meshery Operator checks for Kubernetes contexts. It finishes with a consolidated issue count or a healthy verdict and exits with a non-zero status if any issue is found. Docker and Kubernetes are the supported platforms.
 
 ## Check one part of a deployment
 
