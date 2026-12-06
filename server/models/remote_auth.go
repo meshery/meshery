@@ -187,20 +187,26 @@ func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string
 	// Preserve the original error for callers waiting on this refresh.
 	// Later callers see only the tombstone sentinel, not a retained response body.
 	call.err = err
-	if !call.outcomeUnknown && l.refreshCalls[refreshKey] == call {
+	var tombstone *tokenRefreshCall
+	if call.outcomeUnknown {
+		tombstone = &tokenRefreshCall{outcomeUnknown: true}
+		if l.refreshCalls[refreshKey] == call {
+			l.refreshCalls[refreshKey] = tombstone
+		}
+	} else if l.refreshCalls[refreshKey] == call {
 		delete(l.refreshCalls, refreshKey)
 	}
 	close(call.done)
 	l.TokenStoreMut.Unlock()
 
-	if call.outcomeUnknown {
+	if tombstone != nil {
 		retention := l.refreshTombstoneDuration
 		if retention <= 0 {
 			retention = tokenRefreshTombstoneRetention
 		}
 		time.AfterFunc(retention, func() {
 			l.TokenStoreMut.Lock()
-			if l.refreshCalls[refreshKey] == call {
+			if l.refreshCalls[refreshKey] == tombstone {
 				delete(l.refreshCalls, refreshKey)
 			}
 			l.TokenStoreMut.Unlock()

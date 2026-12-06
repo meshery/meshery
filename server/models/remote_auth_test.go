@@ -1714,6 +1714,9 @@ func TestRemoteProviderRefreshOutcomeUnknownTombstoneExpires(t *testing.T) {
 	if firstCall == nil || !firstCall.outcomeUnknown {
 		t.Fatal("expected an ambiguous refresh tombstone")
 	}
+	if firstCall.err != nil {
+		t.Fatalf("tombstone unexpectedly retained error: %v", firstCall.err)
+	}
 
 	_, secondErr := provider.refreshTokenWithContext(context.Background(), "original-token")
 	if !errors.Is(secondErr, errTokenRefreshOutcomeUnknown) {
@@ -1745,6 +1748,71 @@ func TestRemoteProviderRefreshOutcomeUnknownTombstoneExpires(t *testing.T) {
 	_, thirdErr := provider.refreshTokenWithContext(context.Background(), "original-token")
 	if !errors.Is(thirdErr, errTokenRefreshOutcomeUnknown) {
 		t.Fatalf("third refresh error = %v, want unknown-outcome error", thirdErr)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("HTTP attempts after tombstone expiry = %d, want 2", got)
+	}
+}
+
+func TestRemoteProviderRefreshTombstoneDoesNotRetainClientErrorBody(t *testing.T) {
+	var attempts atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, "sensitive-provider-error-body")
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.refreshTombstoneDuration = 40 * time.Millisecond
+
+	_, firstErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if firstErr == nil || !strings.Contains(firstErr.Error(), "sensitive-provider-error-body") {
+		t.Fatalf("active caller error = %v, want provider response body", firstErr)
+	}
+
+	key := tokenRefreshKey("original-token")
+	provider.TokenStoreMut.Lock()
+	tombstone := provider.refreshCalls[key]
+	provider.TokenStoreMut.Unlock()
+	if tombstone == nil || !tombstone.outcomeUnknown {
+		t.Fatal("expected an ambiguous refresh tombstone")
+	}
+	if tombstone.err != nil {
+		t.Fatalf("tombstone unexpectedly retained error body: %v", tombstone.err)
+	}
+
+	_, secondErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if !errors.Is(secondErr, errTokenRefreshOutcomeUnknown) {
+		t.Fatalf("second refresh error = %v, want unknown-outcome error", secondErr)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts inside retention window = %d, want 1", got)
+	}
+
+	deadline := time.After(3 * time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		provider.TokenStoreMut.Lock()
+		currentCall := provider.refreshCalls[key]
+		provider.TokenStoreMut.Unlock()
+
+		if currentCall == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("refresh tombstone was not removed after its retention window")
+		case <-ticker.C:
+		}
+	}
+
+	_, thirdErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if thirdErr == nil || !strings.Contains(thirdErr.Error(), "sensitive-provider-error-body") {
+		t.Fatalf("third refresh error after expiry = %v, want fresh provider response body", thirdErr)
 	}
 	if got := attempts.Load(); got != 2 {
 		t.Fatalf("HTTP attempts after tombstone expiry = %d, want 2", got)
