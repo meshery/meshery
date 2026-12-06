@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -120,6 +122,88 @@ func TestLocalRediscoveryUsesLinkedContextWhenIDsCollide(t *testing.T) {
 	stored, err := persister.GetConnection(other.ID, "")
 	require.NoError(t, err)
 	require.Equal(t, connections.CONNECTED, stored.Status)
+}
+
+func TestLocalDisconnectRetryDoesNotDispatchAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		persister := provider.ConnectionPersister
+		connection, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+		require.NoError(t, err)
+		linked := models.K8sContext{ID: connection.ID.String(), ConnectionID: connection.ID.String()}
+		require.NoError(t, persister.DB.Create(&linked).Error)
+		machineCtx := &kubernetes.MachineCtx{K8sContext: linked}
+		inst, err := kubernetes.New(connection.ID.String(), uuid.Nil, h.log)
+		require.NoError(t, err)
+		inst.Provider = provider
+		inst.ConnectionCreatedAt = &connection.CreatedAt
+		inst.Context = machineCtx
+		inst.CurrentState = machines.CONNECTED
+		h.ConnectionToStateMachineInstanceTracker.Add(connection.ID, inst)
+
+		body := `{"status":"disconnected"}`
+		require.Equal(t, http.StatusOK, putConnectionBody(h, provider, connection.ID.String(), body).Code)
+		synctest.Wait()
+		require.True(t, machineCtx.IsDisconnected())
+		require.Equal(t, http.StatusOK, putConnectionBody(h, provider, connection.ID.String(), body).Code)
+		synctest.Wait()
+
+		var failures int64
+		require.NoError(t, provider.EventsPersister.DB.Model(&events.Event{}).
+			Where("acted_upon = ? AND severity = ?", connection.ID, events.Error).Count(&failures).Error)
+		require.Zero(t, failures, "a repeated disconnect must not fail as an invalid transition")
+	})
+}
+
+type blockingRecoveryProbe struct {
+	*resolvingProbeAction
+	release <-chan struct{}
+}
+
+func (a *blockingRecoveryProbe) Execute(ctx context.Context, machineCtx, data interface{}) (machines.EventType, *events.Event, error) {
+	<-a.release
+	return a.resolvingProbeAction.Execute(ctx, machineCtx, data)
+}
+
+func TestLocalConnectRetryPreservesQueuedRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		persister := provider.ConnectionPersister
+		connection, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.NOTFOUND})
+		require.NoError(t, err)
+		linked := models.K8sContext{ID: connection.ID.String(), ConnectionID: connection.ID.String()}
+		require.NoError(t, persister.DB.Create(&linked).Error)
+		owner := uuid.Must(uuid.NewV4())
+		opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).ActedUpon(connection.ID).
+			WithCategory("connection").WithAction("update").WithSeverity(events.Error).
+			WithCorrelationKey(models.KubernetesUnreachableConditionKey(connection.ID)).Build(), "")
+		require.NoError(t, err)
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		probe := &blockingRecoveryProbe{resolvingProbeAction: &resolvingProbeAction{probed: make(chan struct{}, 2)}, release: release}
+		h.ConnectionToStateMachineInstanceTracker.Add(connection.ID, &machines.StateMachine{
+			ID: connection.ID, Name: "kubernetes", CurrentState: machines.NOTFOUND, ConnectionCreatedAt: &connection.CreatedAt,
+			Log: h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: linked},
+			ConditionComponent: models.KubernetesConnectionConditionComponent, States: healthyDiscoveryStates(probe),
+		})
+
+		body := `{"status":"connected"}`
+		require.Equal(t, http.StatusOK, putConnectionBody(h, provider, connection.ID.String(), body).Code)
+		synctest.Wait()
+		require.Equal(t, http.StatusOK, putConnectionBody(h, provider, connection.ID.String(), body).Code)
+		unblock()
+		synctest.Wait()
+
+		require.Len(t, probe.probed, 1)
+		var stored events.Event
+		require.NoError(t, provider.EventsPersister.DB.Take(&stored, "id = ?", opened.Event.ID).Error)
+		require.NotNil(t, stored.ResolvedAt, "the accepted reconnect must resolve the outage")
+		var failures int64
+		require.NoError(t, provider.EventsPersister.DB.Model(&events.Event{}).
+			Where("acted_upon = ? AND severity = ?", connection.ID, events.Error).Count(&failures).Error)
+		require.Zero(t, failures, "a repeated reconnect must not dispatch a plain Connect")
+	})
 }
 
 func countConnections(t *testing.T, provider *models.DefaultLocalProvider) int64 {

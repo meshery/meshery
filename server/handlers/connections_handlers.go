@@ -719,6 +719,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	var retirementEvents []events.Event
 	local, isLocal := provider.(*models.DefaultLocalProvider)
 	var localKubernetes bool
+	notifyStatus := connection.Status != ""
 	if isLocal && connection.Status != connections.DELETED {
 		localKubernetes, err = local.IsKubernetesConnection(existing)
 	}
@@ -727,8 +728,10 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		updatedConnection, retiredContext, retirementEvents, err = local.RetireConnection(*deletion, existing.CreatedAt, connection, nil)
 	} else if err == nil && localKubernetes {
 		var prior connections.ConnectionStatus
-		updatedConnection, prior, err = local.UpdateKubernetesConnection(existing, connection)
+		var transitionChanged bool
+		updatedConnection, prior, transitionChanged, err = local.UpdateKubernetesConnection(existing, connection)
 		statusCtx = machines.WithPriorStatus(statusCtx, prior)
+		notifyStatus = notifyStatus && (transitionChanged || connection.Status == connections.DISCOVERED)
 	} else if err == nil {
 		updatedConnection, err = provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	}
@@ -758,7 +761,6 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	if kind == "" && existing != nil {
 		kind = existing.Kind
 	}
-	notifyStatus := connection.Status != ""
 	if len(retirementEvents) != 0 {
 		h.queueLocalKubernetesTeardown(statusCtx, retiredContext, updatedConnection, false, userID, token, local)
 		notifyStatus = false

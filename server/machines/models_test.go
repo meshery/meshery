@@ -1073,7 +1073,7 @@ func TestSendQueuedConnectRequiresOriginalStoredStatus(t *testing.T) {
 				}
 			}
 			if tc.rename {
-				renamed, _, err := provider.UpdateKubernetesConnection(expected, &connections.ConnectionPayload{Name: "renamed"})
+				renamed, _, _, err := provider.UpdateKubernetesConnection(expected, &connections.ConnectionPayload{Name: "renamed"})
 				if err != nil || renamed.Name != "renamed" || !renamed.UpdatedAt.After(expected.UpdatedAt) {
 					t.Fatalf("rename returned %v, error %v", renamed, err)
 				}

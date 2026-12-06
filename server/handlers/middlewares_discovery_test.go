@@ -362,7 +362,7 @@ func TestManualRediscoveryRetriesUnresolvedCondition(t *testing.T) {
 	h, provider := newDeleteConnectionFixture(t)
 	owner := uuid.Must(uuid.NewV4())
 	conn, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
-		Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.CONNECTED,
+		Name: "shared", Kind: "kubernetes", ConnectionType: "platform", Status: connections.DISCOVERED,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -479,6 +479,63 @@ func TestManualDiscoveryKeepsCompletionAlongsideNewerCondition(t *testing.T) {
 	}
 	if stored.ResolvedAt != nil || stored.LastSeenAt == nil || !stored.LastSeenAt.Equal(later) {
 		t.Fatalf("manual discovery changed a newer condition: %+v", stored)
+	}
+}
+
+func TestManualDiscoveryCompletionFollowsInitiatingOwner(t *testing.T) {
+	for _, initiatorHasCondition := range []bool{false, true} {
+		name := "ordinary completion"
+		if initiatorHasCondition {
+			name = "own resolution"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, provider := newDeleteConnectionFixture(t)
+			initiator, other := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+			connection, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+				Kind: "kubernetes", Status: connections.CONNECTED,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			open := func(owner uuid.UUID) uuid.UUID {
+				t.Helper()
+				failure := events.NewEvent().FromOwner(owner).ActedUpon(connection.ID).
+					WithCategory("connection").WithAction("update").WithSeverity(events.Error).
+					WithCorrelationKey(models.KubernetesUnreachableConditionKey(connection.ID)).Build()
+				stored, err := provider.PersistEvent(*failure, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return stored.Event.ID
+			}
+			otherConditionID := open(other)
+			var ownConditionID uuid.UUID
+			if initiatorHasCondition {
+				ownConditionID = open(initiator)
+			}
+			completed := events.NewEvent().FromOwner(initiator).ActedUpon(connection.ID).
+				WithCategory("connection").WithAction("update").WithSeverity(events.Informational).
+				WithDescription("Discovery completed").Build()
+			initiatorEvents, stopInitiator := h.config.EventBroadcaster.Subscribe(initiator)
+			defer stopInitiator()
+			otherEvents, stopOther := h.config.EventBroadcaster.Subscribe(other)
+			defer stopOther()
+			h.reportDiscoveryOutcome(provider, "", initiator, completed, nil, connection, true)
+			if got := receiveEvent(t, otherEvents); got.ID != otherConditionID || got.ResolvedAt == nil || got.Owner == nil || *got.Owner != other {
+				t.Fatalf("other owner received %+v, want resolution %s", got, otherConditionID)
+			}
+			wantID := completed.ID
+			if initiatorHasCondition {
+				wantID = ownConditionID
+			}
+			if got := receiveEvent(t, initiatorEvents); got.ID != wantID || (got.ResolvedAt != nil) != initiatorHasCondition || got.Owner == nil || *got.Owner != initiator {
+				t.Fatalf("initiator received %+v, want event %s", got, wantID)
+			}
+			var stored int64
+			if err := provider.EventsPersister.DB.Model(&events.Event{}).Where("acted_upon = ?", connection.ID).Count(&stored).Error; err != nil || stored != 2 {
+				t.Fatalf("found %d events, error %v, want one event for each owner", stored, err)
+			}
+		})
 	}
 }
 

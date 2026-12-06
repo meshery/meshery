@@ -76,16 +76,26 @@ func TestPostgresLegacyContextBindingKeepsWinningConnection(t *testing.T) {
 func TestAcceptedConnectionWorkCancelsAtSupersedingWrite(t *testing.T) {
 	persister := &ConnectionPersister{DB: newMigratedDB(t)}
 	provider := &DefaultLocalProvider{ConnectionPersister: persister}
-	conn, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+	conn, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.DISCONNECTED})
 	if err != nil {
 		t.Fatal(err)
 	}
 	unlock := LockConnectionTransition(conn.ID)
 	work := persister.ConnectionTransitionContext(conn)
 	unlock()
-	edited, _, err := provider.UpdateKubernetesConnection(conn, &connections.ConnectionPayload{Name: "new name"})
+	edited, _, _, err := provider.UpdateKubernetesConnection(conn, &connections.ConnectionPayload{Name: "new name"})
 	if err != nil || work.Err() != nil {
 		t.Fatalf("metadata edit interrupted accepted work: update=%v, work=%v", err, work.Err())
+	}
+	retried, prior, changed, err := provider.UpdateKubernetesConnection(edited, &connections.ConnectionPayload{
+		Status: connections.DISCONNECTED, Name: "renamed on retry",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || prior != connections.DISCONNECTED || retried.Name != "renamed on retry" || work.Err() != nil ||
+		!SameConnectionTransition(retried, conn) {
+		t.Fatalf("disconnect retry interrupted accepted work or lost the name edit: connection=%+v, prior=%s, changed=%v, work=%v", retried, prior, changed, work.Err())
 	}
 	retirement := events.NewEvent().ActedUpon(conn.ID).FromOwner(mustUUID(t)).Build()
 	if err := persister.DB.AutoMigrate(&K8sContext{}); err != nil {

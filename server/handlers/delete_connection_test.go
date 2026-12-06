@@ -233,6 +233,7 @@ func TestDeleteConnectionExisting(t *testing.T) {
 		Name:           "test-connection",
 		Kind:           "kubernetes",
 		ConnectionType: "platform",
+		Status:         connections.CONNECTED,
 	})
 	if err != nil {
 		t.Fatalf("save connection: %v", err)
@@ -247,6 +248,13 @@ func TestDeleteConnectionExisting(t *testing.T) {
 	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {
 		t.Error("connection is still readable after a successful delete")
 	}
+	var recorded events.Event
+	require.NoError(t, provider.EventsPersister.DB.Take(&recorded, "acted_upon = ? AND action = ?", saved.ID, "delete").Error)
+	require.Equal(t, events.Success, recorded.Severity)
+	require.Nil(t, recorded.CorrelationKey)
+	require.Nil(t, recorded.ResolvedAt)
+	require.Nil(t, recorded.FirstSeenAt)
+	require.Nil(t, recorded.LastSeenAt)
 }
 
 func TestDeleteConnectionResolvesTheUnreachableCondition(t *testing.T) {
@@ -408,7 +416,8 @@ func TestDeleteConnectionRecordsDeletingUserWhenAnotherOwnerHadTheCondition(t *t
 			t.Error("other owner's condition remains open")
 		}
 	}
-	if got := receiveEvent(t, deletingEvents); got.Owner == nil || *got.Owner != deletingUser.ID || got.Action != "delete" {
+	if got := receiveEvent(t, deletingEvents); got.Owner == nil || *got.Owner != deletingUser.ID || got.Action != "delete" ||
+		got.CorrelationKey != nil || got.ResolvedAt != nil {
 		t.Fatalf("deleting user's event = %+v", got)
 	}
 }
@@ -455,8 +464,9 @@ func testDeleteContextResolvesTheLinkedConnectionCondition(t *testing.T) {
 	if got := receiveEvent(t, ownerEvents); got.ID != opened.Event.ID || got.ResolvedAt == nil {
 		t.Fatalf("owner's event = %+v, want the resolved original condition", got)
 	}
-	if got := receiveEvent(t, userEvents); got.Action != "delete" || got.ActedUpon != saved.ID || got.ResolvedAt == nil {
-		t.Fatalf("deleting user's event = %+v, want the linked connection deletion", got)
+	if got := receiveEvent(t, userEvents); got.Action != "delete" || got.ActedUpon != saved.ID ||
+		got.CorrelationKey != nil || got.ResolvedAt != nil {
+		t.Fatalf("deleting user's event = %+v, want a successful deletion without outage history", got)
 	}
 	conn, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
 	if err != nil || conn.Status != connections.DELETED {
@@ -1255,7 +1265,7 @@ func TestKubernetesTeardownSerializesReplacementWrites(t *testing.T) {
 					writeDone <- err
 					return
 				}
-				_, _, err := provider.UpdateKubernetesConnection(retired, &connections.ConnectionPayload{Status: connections.CONNECTED})
+				_, _, _, err := provider.UpdateKubernetesConnection(retired, &connections.ConnectionPayload{Status: connections.CONNECTED})
 				writeDone <- err
 			}()
 			<-writerStarted

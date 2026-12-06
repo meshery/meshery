@@ -343,7 +343,7 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ob
 		if err != nil {
 			return err
 		}
-		if len(resolved) == 0 && completion != nil {
+		if completion != nil && !hasConnectionResolutionForOwner(resolved, completion.Owner) {
 			completed := PrepareEventForPersistence(withServerSource(*completion), l.Log)
 			if err := tx.Create(&completed).Error; err != nil {
 				return err
@@ -358,6 +358,15 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ob
 		return nil, false, ErrPersistEvent(err)
 	}
 	return stored, verified, nil
+}
+
+func hasConnectionResolutionForOwner(resolved []events.Event, owner *core.Uuid) bool {
+	for i := range resolved {
+		if owner != nil && resolved[i].Owner != nil && *resolved[i].Owner == *owner {
+			return true
+		}
+	}
+	return false
 }
 
 func openConnectionConditions(tx *gorm.DB, key string) *gorm.DB {
@@ -454,6 +463,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		if observedContext != nil && teardownContext == nil {
 			return ErrResultNotFound(gorm.ErrRecordNotFound)
 		}
+		wasNotFound := connection.Status == connections.NOTFOUND
 		if update == nil {
 			if err := deleteConnection(tx, &connection, kubernetes); err != nil {
 				return err
@@ -474,28 +484,30 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		if !kubernetes {
 			return nil
 		}
-		key := KubernetesUnreachableConditionKey(connection.ID)
-		event.CorrelationKey = &key
 		event.Severity = events.Success
-		resolvedAt := time.Now().UTC()
-		event.ResolvedAt = &resolvedAt
-		event.LastSeenAt = nil
 		name := connection.Name
 		if name == "" {
 			name = connection.ID.String()
 		}
 		event.Description = fmt.Sprintf("Connection %s deleted.", name)
-		stored, err = resolveConnectionConditions(tx, event, time.Time{})
+		resolution := event
+		key := KubernetesUnreachableConditionKey(connection.ID)
+		resolution.CorrelationKey = &key
+		resolvedAt := time.Now().UTC()
+		resolution.ResolvedAt = &resolvedAt
+		resolution.LastSeenAt = nil
+		stored, err = resolveConnectionConditions(tx, resolution, time.Time{})
 		if err != nil {
 			return err
 		}
-		for i := range stored {
-			if event.Owner != nil && *stored[i].Owner == *event.Owner {
-				return nil
-			}
+		if hasConnectionResolutionForOwner(stored, event.Owner) {
+			return nil
+		}
+		if wasNotFound {
+			event = resolution
+			applyResolvedConditionDefaults(&event)
 		}
 		event = PrepareEventForPersistence(withServerSource(event), l.Log)
-		applyResolvedConditionDefaults(&event)
 		if err := tx.Create(&event).Error; err != nil {
 			return err
 		}

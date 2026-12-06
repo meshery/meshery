@@ -1587,11 +1587,11 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	return l.UpdateConnection(nil, &connection)
 }
 
-func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload) (*connections.Connection, connections.ConnectionStatus, error) {
+func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload) (*connections.Connection, connections.ConnectionStatus, bool, error) {
 	defer LockConnectionTransition(observed.ID)()
 	var updated connections.Connection
 	var prior connections.ConnectionStatus
-	var metadataOnly bool
+	var transitionChanged bool
 	err := connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		current, err := connectionForUpdate(tx, observed.ID)
 		if err != nil {
@@ -1614,20 +1614,20 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 		if err := tx.Take(&updated, "id = ?", observed.ID).Error; err != nil {
 			return err
 		}
-		metadataOnly = update.Status == "" && before.Kind == updated.Kind
-		if metadataOnly {
+		transitionChanged = before.Kind != updated.Kind || before.Status != updated.Status
+		if !transitionChanged {
 			recordConnectionMetadataEdit(&before, &updated)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
-	if !metadataOnly {
+	if transitionChanged {
 		connectionMetadataEdits.Delete(observed.ID)
 		l.ConnectionPersister.discardSupersededWork(observed.ID, &updated)
 	}
-	return &updated, prior, nil
+	return &updated, prior, transitionChanged, nil
 }
 
 func connectionFromPayload(conn *connections.ConnectionPayload, existing *connections.Connection) connections.Connection {
