@@ -1,5 +1,37 @@
-import { createEntityAdapter, createSlice } from '@reduxjs/toolkit';
+import {
+  createEntityAdapter,
+  createSlice,
+  isPlainObject,
+  type PayloadAction,
+} from '@reduxjs/toolkit';
 import { SEVERITY, STATUS } from '../../components/layout/NotificationCenter/constants';
+
+interface PushEventPayload {
+  id: string | number;
+  severity?: string;
+  status?: string;
+  [key: string]: any;
+}
+
+interface UpdateIsEventCheckedPayload {
+  id: string | number;
+  value?: unknown;
+  [key: string]: any;
+}
+
+const isValidEntityId = (id: unknown): id is string | number => {
+  return (
+    (typeof id === 'string' && id.trim() !== '') || (typeof id === 'number' && !Number.isNaN(id))
+  );
+};
+
+const isPushEventPayload = (obj: unknown): obj is PushEventPayload => {
+  return isPlainObject(obj) && isValidEntityId((obj as Record<string, any>)?.id);
+};
+
+const isUpdateEventCheckedPayload = (obj: unknown): obj is UpdateIsEventCheckedPayload => {
+  return isPlainObject(obj) && isValidEntityId((obj as Record<string, any>)?.id);
+};
 
 const initialState = {
   current_view: {
@@ -157,18 +189,20 @@ export const eventsSlice = createSlice({
 
     setEvents: (state, action) => {
       // state.events = action.payload || []
+      const payload = Array.isArray(action?.payload) ? action.payload : [];
       eventsEntityAdapter.removeAll(state);
-      eventsEntityAdapter.addMany(state, action.payload);
+      eventsEntityAdapter.addMany(state, payload);
 
-      state.current_view.has_more = action.payload.length == 0 ? false : true;
+      state.current_view.has_more = payload.length == 0 ? false : true;
       state.current_view.load_error = false;
       state.current_view.failed_request = null;
     },
 
     pushEvents: (state, action) => {
       // state.events = [...state.events, ...action.payload]
-      eventsEntityAdapter.addMany(state, action.payload);
-      state.current_view.has_more = action.payload.length == 0 ? false : true;
+      const payload = Array.isArray(action?.payload) ? action.payload : [];
+      eventsEntityAdapter.addMany(state, payload);
+      state.current_view.has_more = payload.length == 0 ? false : true;
       state.current_view.load_error = false;
       state.current_view.failed_request = null;
     },
@@ -180,11 +214,21 @@ export const eventsSlice = createSlice({
       state.current_view.failed_request = action.payload || null;
     },
 
-    pushEvent: (state, action) => {
+    pushEvent: (state, action: PayloadAction<PushEventPayload>) => {
+      const payload = action?.payload;
+      if (!isPushEventPayload(payload)) {
+        return;
+      }
       const event = {
-        ...action.payload,
-        severity: action.payload?.severity?.trim() || defaultEventProperties.severity,
-        status: action.payload?.status?.trim() || defaultEventProperties.status,
+        ...payload,
+        severity:
+          typeof payload?.severity === 'string'
+            ? payload.severity.trim() || defaultEventProperties.severity
+            : defaultEventProperties.severity,
+        status:
+          typeof payload?.status === 'string'
+            ? payload.status.trim() || defaultEventProperties.status
+            : defaultEventProperties.status,
       };
       // The server broadcasts an occurrence counted on, or the resolution of,
       // an open condition as the condition's stored event, so an event already
@@ -210,12 +254,16 @@ export const eventsSlice = createSlice({
 
     updateEvent: eventsEntityAdapter.updateOne,
     updateEvents: eventsEntityAdapter.updateMany,
-    updateIsEventChecked: (state, { payload }) => {
+    updateIsEventChecked: (state, action: PayloadAction<UpdateIsEventCheckedPayload>) => {
+      const payload = action?.payload;
+      if (!isUpdateEventCheckedPayload(payload)) {
+        return;
+      }
       const { id, value } = payload;
       eventsEntityAdapter.updateOne(state, {
         id,
         changes: {
-          checked: value,
+          checked: Boolean(value),
         },
       });
     },
@@ -253,20 +301,19 @@ export const eventsSlice = createSlice({
     },
 
     openNotificationCenter: (state, action) => {
-      console.log('Opening notification center with view:', action.payload);
+      console.log('Opening notification center with view:', action?.payload);
       state.isNotificationCenterOpen = true;
-      const viewToOpen = isSerializable(action.payload.view_to_open)
-        ? action.payload.view_to_open
-        : undefined;
+      const payload = isPlainObject(action?.payload) ? (action.payload as Record<string, any>) : {};
+      const viewToOpen = isSerializable(payload.view_to_open) ? payload.view_to_open : undefined;
       state.view_to_fetch_on_open = viewToOpen || initialState.view_to_fetch_on_open;
       if (viewToOpen) {
         state.current_view = viewToOpen;
       }
 
-      if (action.payload.ui) {
+      if (payload.ui) {
         state.ui = {
           ...state.ui,
-          ...serializableUi(action.payload.ui),
+          ...serializableUi(payload.ui),
         };
       }
     },
@@ -317,6 +364,18 @@ export const loadEvents = (fetch, page, filters) => async (dispatch, getState) =
       console.error('Error while fetching events in store --loadEvents', error);
       return;
     }
+    const rawEvents = data?.events;
+    const isValidResponse =
+      isPlainObject(data) &&
+      (rawEvents === undefined ||
+        rawEvents === null ||
+        (Array.isArray(rawEvents) && rawEvents.every(isPushEventPayload)));
+    if (!isValidResponse) {
+      dispatch(setLoadError({ page, filters }));
+      console.error('Error while fetching events in store --loadEvents: malformed response', data);
+      return;
+    }
+    const events = Array.isArray(rawEvents) ? rawEvents : [];
     dispatch(
       setCurrentView({
         ...currentView,
@@ -327,10 +386,10 @@ export const loadEvents = (fetch, page, filters) => async (dispatch, getState) =
       }),
     );
     if (page <= 0) {
-      dispatch(setEvents(data?.events || []));
+      dispatch(setEvents(events));
       return;
     }
-    dispatch(pushEvents(data?.events || []));
+    dispatch(pushEvents(events));
   } catch (e) {
     if (isSuperseded()) {
       return;

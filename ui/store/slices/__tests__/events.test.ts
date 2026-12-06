@@ -7,6 +7,7 @@ import eventsReducer, {
   toggleNotificationCenter,
   closeNotificationCenter,
   openNotificationCenter,
+  updateIsEventChecked,
   isSerializable,
   loadEvents,
   loadNextPage,
@@ -365,6 +366,29 @@ describe('events thunks – failed page handling', () => {
     // The late failure from the superseded request must be ignored.
     expect(dispatched.some((a) => a.type === 'events/setLoadError')).toBe(false);
   });
+
+  it('records load error and preserves existing events when response or events list is malformed', async () => {
+    for (const badData of [
+      null,
+      'not-an-object',
+      { events: { broken: null } },
+      { events: [null] },
+      { events: [{ severity: 'info' }] },
+    ]) {
+      const dispatched: any[] = [];
+      const dispatch = (action: any) =>
+        typeof action === 'function'
+          ? action(dispatch, getState)
+          : (dispatched.push(action), action);
+      const getState = () => makeState();
+      const fetch = vi.fn().mockResolvedValue({ data: badData });
+
+      await loadEvents(fetch, 0, { status: 'unread' })(dispatch, getState);
+
+      expect(dispatched.map((a) => a.type)).toEqual(['events/setLoadError']);
+      expect(dispatched[0].payload).toEqual({ page: 0, filters: { status: 'unread' } });
+    }
+  });
 });
 
 describe('isSerializable', () => {
@@ -513,5 +537,62 @@ describe('openNotificationCenter', () => {
     const closed = eventsReducer(opened, closeNotificationCenter());
     expect(closed.ui.icon).toBeUndefined();
     expect(closed.ui.title).toBe('Notifications');
+  });
+
+  describe('defensive guards for nullish and malformed payloads', () => {
+    it('openNotificationCenter safely handles undefined, null, and primitive payloads', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      for (const badPayload of [undefined, null, 'bad', 123, []]) {
+        expect(() =>
+          eventsReducer(initial, openNotificationCenter(badPayload as never)),
+        ).not.toThrow();
+        const state = eventsReducer(initial, openNotificationCenter(badPayload as never));
+        expect(state.isNotificationCenterOpen).toBe(true);
+        expect(state.view_to_fetch_on_open).toEqual(initial.view_to_fetch_on_open);
+      }
+    });
+
+    it('setEvents and pushEvents safely handle nullish or non-array payloads', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      expect(() => eventsReducer(initial, setEvents(undefined as never))).not.toThrow();
+      expect(() => eventsReducer(initial, setEvents(null as never))).not.toThrow();
+      expect(() => eventsReducer(initial, pushEvents(undefined as never))).not.toThrow();
+      expect(() => eventsReducer(initial, pushEvents(null as never))).not.toThrow();
+      const state = eventsReducer(initial, setEvents(null as never));
+      expect(state.current_view.has_more).toBe(false);
+    });
+
+    it('pushEvent and updateIsEventChecked ignore nullish, primitive, or missing id payloads', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      for (const badPayload of [undefined, null, 'bad', 123, true, [], {}]) {
+        expect(eventsReducer(initial, pushEvent(badPayload as never))).toBe(initial);
+        expect(eventsReducer(initial, updateIsEventChecked(badPayload as never))).toBe(initial);
+      }
+    });
+
+    it('pushEvent and updateIsEventChecked accept numeric 0 ID and reject non-primitive/empty IDs', () => {
+      const initial = eventsReducer(undefined, { type: 'unknown' });
+      const pushed = eventsReducer(
+        initial,
+        pushEvent({ id: 0, severity: 'info', status: 'unread' } as never),
+      );
+      expect(pushed.entities[0]).toBeDefined();
+      expect(pushed.entities[0]?.id).toBe(0);
+
+      const checked = eventsReducer(pushed, updateIsEventChecked({ id: 0, value: true } as never));
+      expect(checked.entities[0]?.checked).toBe(true);
+
+      // Rejects empty string, whitespace-only, object, or NaN IDs
+      expect(eventsReducer(initial, pushEvent({ id: '' } as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent({ id: '   ' } as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent({ id: NaN } as never))).toBe(initial);
+      expect(eventsReducer(initial, pushEvent({ id: { toString: null } } as never))).toBe(initial);
+      expect(
+        eventsReducer(
+          pushed,
+          updateIsEventChecked({ id: { toString: null }, value: true } as never),
+        ),
+      ).toBe(pushed);
+    });
   });
 });
