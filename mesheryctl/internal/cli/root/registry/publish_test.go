@@ -66,3 +66,76 @@ func TestErrPublish_MesherySystem(t *testing.T) {
 	assert.Error(t, pubErr)
 	assert.Contains(t, pubErr.Error(), "publishing directly to system 'meshery' is not supported")
 }
+
+func TestPublishCmd_PreRunEValidation(t *testing.T) {
+	origFormat := outputFormat
+	t.Cleanup(func() {
+		outputFormat = origFormat
+	})
+
+	tests := []struct {
+		name      string
+		args      []string
+		format    string
+		wantError bool
+	}{
+		{
+			name:      "rejects unsupported system before network calls",
+			args:      []string{"invalid-system", "cred", "sheet", "models", "imgs"},
+			format:    "",
+			wantError: true,
+		},
+		{
+			name:      "rejects invalid output format for website system",
+			args:      []string{"website", "cred", "sheet", "models", "imgs"},
+			format:    "yaml",
+			wantError: true,
+		},
+		{
+			name:      "accepts website with md output format",
+			args:      []string{"website", "cred", "sheet", "models", "imgs"},
+			format:    "md",
+			wantError: false,
+		},
+		{
+			name:      "accepts remote-provider without output format",
+			args:      []string{"remote-provider", "cred", "sheet", "models", "imgs"},
+			format:    "",
+			wantError: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outputFormat = tt.format
+			err := publishCmd.PreRunE(publishCmd, tt.args)
+			if tt.wantError {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestSheetTitleAndID(t *testing.T) {
+	title, id, ok := sheetTitleAndID(nil)
+	assert.False(t, ok)
+	assert.Empty(t, title)
+	assert.Zero(t, id)
+
+	title, id, ok = sheetTitleAndID(&sheets.Sheet{})
+	assert.False(t, ok)
+	assert.Empty(t, title)
+	assert.Zero(t, id)
+
+	title, id, ok = sheetTitleAndID(&sheets.Sheet{
+		Properties: &sheets.SheetProperties{
+			Title:   "Models",
+			SheetId: 42,
+		},
+	})
+	assert.True(t, ok)
+	assert.Equal(t, "Models", title)
+	assert.Equal(t, int64(42), id)
+}
