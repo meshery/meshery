@@ -13,4 +13,7 @@ func resetVariables() {
 	file = ""
 	sourceType = ""
 	designDeployFlags = cmdDesignDeployFlags{}
+	designViewFlagsProvided = designViewFlags{
+		OutputFormat: "yaml",
+	}
 }

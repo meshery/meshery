@@ -32,8 +32,7 @@
     text-align: left;
   }
   td.details {
-    background-color: #fafafa;
-    cursor:text;
+    cursor: text;
   }
   .edge_test_text{
     margin-right: 20px;
@@ -54,12 +53,27 @@
     background-color: #6c757d !important;
     color: white !important;
   }
-  #test-table tbody tr {
+  #test-table .status-passing,
+  #test-table .status-partial {
+    color: #212529 !important;
+  }
+  body:not(.dark-mode) #test-table tbody tr {
+    background-color: var(--color-primary-light) !important;
+    color: var(--color-secondary-dark);
+    cursor: pointer;
+  }
+  body:not(.dark-mode) #test-table tbody tr.test-details {
+    background-color: var(--color-primary-medium) !important;
+  }
+  body:not(.dark-mode) #test-table .hidden-details table tr {
+    background-color: transparent !important;
+  }
+  body.dark-mode #test-table tbody tr {
     background-color: #3a3f47 !important;
     color: #ccc;
     cursor: pointer;
   }
-  #test-table tbody tr:hover {
+  body.dark-mode #test-table tbody tr:hover {
     background-color: #3a3f47 !important;
     color: #ccc;
   }
@@ -110,14 +124,14 @@
             <td><a href="https://github.com/meshery/meshery/releases/tag/{{ index .Params "meshery-server-version" }}">{{ index .Params "meshery-server-version" }}</a></td>
             {{- $service_mesh := index .Params "service-mesh" | lower -}}
             {{- $adapter_page := site.GetPage (printf "extensions/adapters/%s" $service_mesh) -}}
-            <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
+            <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
             <td>{{ index .Params "service-mesh-version" }}</td>
           </tr>
           <tr class="hidden-details" id="{{ $comp }}-edge" style="visibility:hidden; display:none;">
             <td colspan="2" class="details">
               <i>Platform:</i>
               <ul style="margin: 5px 0;">
-                <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
+                <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" alt="Kubernetes" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
               </ul>
             </td>
             <td colspan="4" class="details">
@@ -174,14 +188,14 @@
           <td><a href="https://github.com/meshery/meshery/releases/tag/{{ index .Params "meshery-server-version" }}">{{ index .Params "meshery-server-version" }}</a></td>
           {{- $service_mesh := index .Params "service-mesh" | lower -}}
           {{- $adapter_page := site.GetPage (printf "extensions/adapters/%s" $service_mesh) -}}
-          <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
+          <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
           <td>{{ index .Params "service-mesh-version" }}</td>
         </tr>
         <tr class="hidden-details" id="{{ $comp }}-stable" style="visibility:hidden; display:none;">
           <td colspan="2" class="details">
             <i>Platform:</i>
             <ul style="margin: 5px 0;">
-              <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
+              <li><img style="height: 1rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kubernetes-icon-color.svg" | relURL }}" alt="Kubernetes" /> {{ index .Params "k8s-distro" | default "Unknown" }} {{ index .Params "k8s-version" | default "" }}</li>
             </ul>
           </td>
           <td colspan="4" class="details">

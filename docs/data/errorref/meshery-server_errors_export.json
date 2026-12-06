@@ -4408,6 +4408,51 @@
         "short_description": "The kubeconfig could not be parsed",
         "probable_cause": "A different file was selected, or the kubeconfig was truncated or edited by hand.",
         "suggested_remediation": "Upload the kubeconfig file itself (for example ~/.kube/config), and check it with kubectl config view --kubeconfig <file>."
+      },
+      "1502": {
+        "name": "ErrInvalidPerformanceProfileCode",
+        "code": "1502",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid performance profile",
+        "probable_cause": "The performance profile object is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil performance profile is provided"
+      },
+      "1503": {
+        "name": "ErrDiscoverActionCode",
+        "code": "1503",
+        "severity": "Critical",
+        "long_description": "",
+        "short_description": "Error discover action",
+        "probable_cause": "Failed to perform discover action for the kubernetes machine",
+        "suggested_remediation": "Check if provider is passed to machine from golang context correctly\nCheck if connection data is available for this kubernetes machine"
+      },
+      "1504": {
+        "name": "ErrInvalidWorkspaceCode",
+        "code": "1504",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid workspace",
+        "probable_cause": "The workspace object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil workspace or payload is provided"
+      },
+      "1505": {
+        "name": "ErrInvalidEnvironmentCode",
+        "code": "1505",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid environment",
+        "probable_cause": "The environment object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil environment or payload is provided"
+      },
+      "1506": {
+        "name": "ErrInvalidBoolQueryParamCode",
+        "code": "1506",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid boolean query parameter",
+        "probable_cause": "The value is not a recognized boolean literal",
+        "suggested_remediation": "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
       }
     }
   }
