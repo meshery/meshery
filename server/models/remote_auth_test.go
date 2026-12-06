@@ -1349,7 +1349,8 @@ func TestRemoteProviderRefreshDoesNotRetryAmbiguousHTTPFailure(t *testing.T) {
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
-		http.Error(w, "gateway response", http.StatusBadGateway)
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("gateway response"))
 	}))
 	t.Cleanup(server.Close)
 
