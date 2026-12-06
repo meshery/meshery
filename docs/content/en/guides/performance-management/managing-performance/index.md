@@ -16,6 +16,11 @@ A performance profile saves a load test's configuration so you can run the same 
 2. Keep every result of a test in one place, under its profile.
 3. Rename a profile that started as an ad hoc test so you can reuse it.
 
+With the Local Provider, the profile list and the profile details report the same
+run history. `totalResults` counts the results saved for that profile, and
+`lastRun` gives the start time of its most recent saved run. A profile with no
+saved results has a count of zero and no last-run time.
+
 ## Load Generators
 
 Meshery runs tests with [fortio](https://github.com/fortio/fortio), a fast, small, embeddable Go load testing library and command-line tool. Meshery's load generator interface is [extensible]({{< ref "reference/extensibility/_index.md" >}}) to support others.
