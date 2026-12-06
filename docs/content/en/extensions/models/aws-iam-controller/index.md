@@ -49,7 +49,11 @@ components:
   colorIcon: extensions/models/aws-iam-controller/components/iam-role-selector/icons/color/iam-role-selector-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/iam-role-selector/icons/white/iam-role-selector-white.svg
   description: 
-components-count: 10
+- name: workload-identity-provider
+  colorIcon: extensions/models/aws-iam-controller/components/workload-identity-provider/icons/color/workload-identity-provider-color.svg
+  whiteIcon: extensions/models/aws-iam-controller/components/workload-identity-provider/icons/white/workload-identity-provider-white.svg
+  description: 
+components-count: 11
 relationships: 
 - type: "binding"
   kind: "edge"
