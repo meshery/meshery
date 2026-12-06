@@ -273,9 +273,9 @@ export const ConsoleProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 disableRipple
                 icon={
                   entry.kind === 'terminal' ? (
-                    <TerminalIcon width={15} height={15} />
+                    <TerminalIcon width={15} height={15} fill="currentColor" />
                   ) : (
-                    <ArticleIcon width={15} height={15} />
+                    <ArticleIcon width={15} height={15} fill="currentColor" />
                   )
                 }
                 iconPosition="start"
@@ -295,7 +295,7 @@ export const ConsoleProvider: React.FC<{ children: React.ReactNode }> = ({ child
                         closeConsoleById(entry.id);
                       }}
                     >
-                      <CloseIcon width={12} height={12} />
+                      <CloseIcon width={12} height={12} fill="currentColor" />
                     </IconButton>
                   </TabLabel>
                 }

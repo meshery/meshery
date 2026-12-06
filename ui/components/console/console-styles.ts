@@ -287,6 +287,11 @@ export const ConsoleTabs = styled(Tabs)(({ theme }) => ({
     fontSize: '0.8rem',
     gap: '0.35rem',
   },
+  // The tab's own `gap` spaces the icon; MUI's default icon margin would double it.
+  '& .MuiTab-iconWrapper': {
+    marginRight: 0,
+    flexShrink: 0,
+  },
   '& .MuiTabs-scrollButtons.Mui-disabled': {
     // Reserving space for arrows that can never fire wastes width the tab
     // labels need, and reads as a broken control.
