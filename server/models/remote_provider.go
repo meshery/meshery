@@ -532,12 +532,26 @@ func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
 	}
 }
 
+// resolveProviderURL parses the configured provider URL and rejects values
+// that cannot address a remote endpoint. url.Parse accepts empty and relative
+// strings, which would otherwise only fail later in client.Do and be
+// misreported as an unreachable provider.
+func resolveProviderURL(raw string) (*url.URL, error) {
+	providerURL, err := url.Parse(raw)
+	if err != nil {
+		return nil, ErrUrlParse(err)
+	}
+	if providerURL.Scheme == "" || providerURL.Host == "" {
+		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has no scheme or host", raw))
+	}
+	return providerURL, nil
+}
+
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
 	errorUI := "/error"
-	providerURL, err := url.Parse(l.GetProviderURL())
+	providerURL, err := resolveProviderURL(l.GetProviderURL())
 	if err != nil {
-		err = ErrUrlParse(err)
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
