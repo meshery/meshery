@@ -37,7 +37,7 @@ func typesByID(t *testing.T, db *database.Handler, column string) map[string]str
 	if err != nil {
 		t.Fatalf("read %s: %v", column, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	got := map[string]string{}
 	for rows.Next() {
 		var id string
