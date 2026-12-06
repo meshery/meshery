@@ -259,3 +259,86 @@ tokens:
 		})
 	}
 }
+
+func TestPrepareStartContextReturnsRefreshedContextAfterReset(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	meshconfig := `contexts:
+    local:
+        endpoint: http://custom-local:9081
+        token: default
+        platform: docker
+        channel: edge
+        version: v0.9.999-stale-pre-reset
+current-context: local
+tokens:
+    - location: auth.json
+      name: default
+`
+	if err := os.WriteFile(configPath, []byte(meshconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prevCfgFile, prevDefaultPath := utils.CfgFile, utils.DefaultConfigPath
+	prevResetFlag, prevSilentFlag := utils.ResetFlag, utils.SilentFlag
+	prevPlatformFlag := utils.PlatformFlag
+	prevTempContext, prevProviderFlag := tempContext, providerFlag
+	oldFetch := fetchManifestsFunc
+
+	t.Cleanup(func() {
+		utils.CfgFile, utils.DefaultConfigPath = prevCfgFile, prevDefaultPath
+		utils.ResetFlag, utils.SilentFlag = prevResetFlag, prevSilentFlag
+		utils.PlatformFlag = prevPlatformFlag
+		tempContext, providerFlag = prevTempContext, prevProviderFlag
+		fetchManifestsFunc = oldFetch
+		viper.Reset()
+	})
+	viper.Reset()
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	utils.CfgFile, utils.DefaultConfigPath = configPath, configPath
+	utils.ResetFlag = true
+	utils.SilentFlag = true
+	utils.PlatformFlag = ""
+	tempContext = ""
+	providerFlag = "Meshery"
+
+	fetchManifestsFunc = func(cfg *config.MesheryCtlConfig) error {
+		return nil
+	}
+
+	gotCfg, gotCtx, imageVersion, _, _, err := prepareStartContext()
+	if err != nil {
+		t.Fatalf("prepareStartContext returned unexpected error: %v", err)
+	}
+
+	if gotCtx.GetChannel() != utils.TemplateContext.Channel {
+		t.Errorf("expected channel %q, got %q", utils.TemplateContext.Channel, gotCtx.GetChannel())
+	}
+	if gotCtx.GetVersion() != utils.TemplateContext.Version {
+		t.Errorf("expected version %q, got %q", utils.TemplateContext.Version, gotCtx.GetVersion())
+	}
+	if gotCtx.GetEndpoint() != utils.TemplateContext.Endpoint {
+		t.Errorf("expected endpoint %q, got %q", utils.TemplateContext.Endpoint, gotCtx.GetEndpoint())
+	}
+	if gotCtx.GetPlatform() != "docker" {
+		t.Errorf("expected platform docker, got %q", gotCtx.GetPlatform())
+	}
+	if gotCtx.GetProvider() != "Meshery" {
+		t.Errorf("expected provider %q, got %q", "Meshery", gotCtx.GetProvider())
+	}
+	if imageVersion != utils.TemplateContext.Version {
+		t.Errorf("expected image version %q, got %q", utils.TemplateContext.Version, imageVersion)
+	}
+
+	cfgCtx, err := gotCfg.GetCurrentContext()
+	if err != nil {
+		t.Fatalf("failed to get context from returned config: %v", err)
+	}
+	if cfgCtx.GetVersion() != utils.TemplateContext.Version {
+		t.Errorf("expected returned config version %q, got %q", utils.TemplateContext.Version, cfgCtx.GetVersion())
+	}
+}
