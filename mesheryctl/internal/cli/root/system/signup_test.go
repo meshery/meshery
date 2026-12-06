@@ -2524,3 +2524,184 @@ func TestSignupStartPasswordFileErrorsAndTextMode(t *testing.T) {
 		t.Fatalf("auth.json missing: %v", err)
 	}
 }
+
+func TestSignupStartPreflightsStateDirBeforeAnyRequest(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+	// Place a regular file at the pending state directory path so preflight fails.
+	if err := os.WriteFile(filepath.Join(dir, "signup"), []byte("blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrCreateDirCode {
+		t.Fatalf("preflight err = %v, want code %s", err, ErrCreateDirCode)
+	}
+	if len(cloud.cmdsSeen) != 0 {
+		t.Fatalf("cloud received requests despite unwritable state dir: %v", cloud.cmdsSeen)
+	}
+}
+
+func TestSignupStartPostCreateStateSaveFailureReportsOrphan(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		jsonOut bool
+	}{
+		{name: "text", jsonOut: false},
+		{name: "json", jsonOut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cloud := newMockCloud(t)
+			dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+			pw := "correct horse battery"
+			pwFile := filepath.Join(dir, "pw.txt")
+			_ = os.WriteFile(pwFile, []byte(pw), 0o600)
+
+			// Pass preflight cleanly, then block saving state once the remote create runs.
+			cloud.onCreate = func() {
+				stateDir := filepath.Join(dir, "signup")
+				_ = os.RemoveAll(stateDir)
+				_ = os.WriteFile(stateDir, []byte("blocked"), 0o600)
+			}
+
+			args := []string{"start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile}
+			if tc.jsonOut {
+				args = append(args, "-o", "json")
+			}
+			stdout, stderr, logs, err := executeSignupCmdIO(t, nil, args...)
+			if err == nil {
+				t.Fatal("expected error when saving pending state after create fails")
+			}
+			if !strings.Contains(err.Error(), "code was sent") || !strings.Contains(err.Error(), "cannot be completed locally") || !strings.Contains(err.Error(), "signup start") {
+				t.Fatalf("unexpected error text: %v", err)
+			}
+			if tc.jsonOut {
+				if strings.TrimSpace(stdout) != "" {
+					t.Errorf("json failure mode printed non-empty stdout: %q", stdout)
+				}
+			} else if !strings.Contains(stdout, "cannot be completed locally") {
+				t.Errorf("text failure mode stdout missing orphan guidance: %q", stdout)
+			}
+			assertNoSecretLeak(t, "post-create state save failure", stdout+stderr+logs+err.Error(), pw)
+		})
+	}
+}
+
+func TestSignupVerifyRemovesPendingStateOnTokenWriteFailure(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(dir, "signup", cloud.id.String()+".json")
+
+	// Replace the configured token path with an unwritable sub-path (under a regular file)
+	// so writing the minted access token fails after verification succeeds.
+	blockerFile := filepath.Join(dir, "tokblocker")
+	if err := os.WriteFile(blockerFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	brokenTokenPath := filepath.Join(blockerFile, "auth.json")
+	cfgPath := filepath.Join(dir, "config.yaml")
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedCfg := strings.ReplaceAll(string(rawCfg), filepath.Join(dir, "auth.json"), brokenTokenPath)
+	if err := os.WriteFile(cfgPath, []byte(updatedCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	utils.SetupCustomContextEnv(t, cfgPath)
+
+	stdout, _, _, err := executeSignupCmdIO(t, nil, "verify", "--signup-id", cloud.id.String(), "--code", "123456")
+	if err == nil {
+		t.Fatal("expected error when writing auth.json fails")
+	}
+	if !strings.Contains(stdout, "system login") {
+		t.Errorf("stdout missing system login guidance: %q", stdout)
+	}
+	if _, statErr := os.Stat(statePath); !os.IsNotExist(statErr) {
+		t.Fatalf("stale pending state %s still exists after verified token-write failure (stat err=%v)", statePath, statErr)
+	}
+}
+
+func TestSignupResolvePendingStateValidationAndAutoResolve(t *testing.T) {
+	t.Run("auto_resolve_ignores_non_uuid_json_files", func(t *testing.T) {
+		cloud := newMockCloud(t)
+		dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+		pwFile := filepath.Join(dir, "pw.txt")
+		_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+		if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+			t.Fatal(err)
+		}
+		unrelatedPath := filepath.Join(dir, "signup", "notes.json")
+		if err := os.WriteFile(unrelatedPath, []byte(`{"note":"keep me"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		vOut, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+		if err != nil {
+			t.Fatalf("verify with unrelated json file present: %v", err)
+		}
+		var verifyOut signupStepOutput
+		if err := json.Unmarshal([]byte(vOut), &verifyOut); err != nil || verifyOut.Status != signupStatusVerified {
+			t.Fatalf("verifyOut = %q (err=%v)", vOut, err)
+		}
+		if _, err := os.Stat(tokenPath); err != nil {
+			t.Fatalf("auth.json missing: %v", err)
+		}
+		if _, err := os.Stat(unrelatedPath); err != nil {
+			t.Errorf("unrelated non-UUID json file should remain untouched: %v", err)
+		}
+	})
+
+	t.Run("rejects_invalid_or_mismatched_state_signup_id", func(t *testing.T) {
+		cloud := newMockCloud(t)
+		dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+		stateDir := filepath.Join(dir, "signup")
+		if err := os.MkdirAll(stateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		fileID := uuid.Must(uuid.NewV4())
+		otherID := uuid.Must(uuid.NewV4())
+		statePath := filepath.Join(stateDir, fileID.String()+".json")
+
+		// Write mismatched UUID into <fileID>.json (e.g., renamed or edited file).
+		mismatched, _ := json.Marshal(pendingSignupState{
+			SignupID: otherID.String(), Email: "jane@example.com", ProviderKey: "cloud-key", ProviderURL: cloud.srv.URL, CodeVerifier: strings.Repeat("a", 43),
+		})
+		if err := utils.WriteTokenFile(statePath, mismatched); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--signup-id", fileID.String(), "--code", "123456"); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Fatalf("mismatched explicit verify err = %v, want %s", err, ErrSignupInvalidInputCode)
+		}
+		if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456"); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Fatalf("mismatched auto-resolve verify err = %v, want %s", err, ErrSignupInvalidInputCode)
+		}
+		if _, _, _, err := executeSignupCmdIO(t, nil, "resend", "--signup-id", fileID.String()); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Fatalf("mismatched resend err = %v, want %s", err, ErrSignupInvalidInputCode)
+		}
+
+		// Write a non-UUID SignupID inside <fileID>.json.
+		nonUUID, _ := json.Marshal(pendingSignupState{
+			SignupID: "not-a-uuid", Email: "jane@example.com", ProviderKey: "cloud-key", ProviderURL: cloud.srv.URL, CodeVerifier: strings.Repeat("a", 43),
+		})
+		if err := utils.WriteTokenFile(statePath, nonUUID); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456"); meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+			t.Fatalf("non-UUID state verify err = %v, want %s", err, ErrSignupInvalidInputCode)
+		}
+		if len(cloud.cmdsSeen) != 0 {
+			t.Fatalf("no server request should happen for invalid state files, got: %v", cloud.cmdsSeen)
+		}
+	})
+}
