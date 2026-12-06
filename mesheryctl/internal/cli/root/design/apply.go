@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -84,12 +85,15 @@ mesheryctl design apply [design-name]
 		// pattern name has been passed
 		if len(args) > 0 {
 			// Merge args to get pattern-name
-			patternName := strings.Join(args, "%20")
+			patternName := strings.TrimSpace(strings.Join(args, " "))
+			if patternName == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("design name cannot be empty"))
+			}
 
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
 
-			req, err = utils.NewRequest("GET", patternURL+"?populate=pattern_file&search="+patternName, nil)
+			req, err = utils.NewRequest("GET", patternURL+"?populate=pattern_file&search="+url.QueryEscape(patternName), nil)
 			if err != nil {
 				return err
 			}
