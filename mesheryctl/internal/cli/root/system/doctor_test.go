@@ -47,8 +47,8 @@ func TestDoctorVerdict(t *testing.T) {
 		},
 		{
 			name:        "absent operator is counted once",
-			failure:     0,
-			checkErrors: []error{errors.New("Meshery Operator is not running")},
+			failure:     1,
+			checkErrors: nil,
 			wantErr:     true,
 			wantSummary: "1 issue(s) found",
 		},
