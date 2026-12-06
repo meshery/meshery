@@ -779,8 +779,16 @@ func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, err
 
 func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string, error) {
 	bf := bytes.NewBuffer(data)
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/api/performance/results")
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := url.Parse(l.ProviderBaseURL + "/api/performance/results")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return "", ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPost, remoteProviderURL.String()))
+		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 	c := &http.Client{}
 	resp, err := c.Do(cReq)
@@ -810,9 +818,6 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 		}
 		return "", nil
 	}
-	if err != nil {
-		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-	}
 	return "", nil
 }
 
@@ -832,8 +837,16 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/result/metrics")
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := url.Parse(l.ProviderBaseURL + "/result/metrics")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPut, remoteProviderURL.String()))
+		return ErrDoRequest(err, http.MethodPut, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 	c := &http.Client{}
 	resp, err := c.Do(cReq)

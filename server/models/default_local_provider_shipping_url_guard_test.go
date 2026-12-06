@@ -1,0 +1,88 @@
+package models
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+// A base URL containing a control character makes url.Parse fail. Before the
+// guard, both shipping paths dereferenced the nil *url.URL and panicked instead
+// of returning an error.
+const malformedProviderBaseURL = "http://\x7f"
+
+func TestShipResultsMalformedProviderBaseURLReturnsError(t *testing.T) {
+	provider := &DefaultLocalProvider{
+		ProviderBaseURL: malformedProviderBaseURL,
+		Log:             newTestLogger(t),
+	}
+
+	var (
+		resultID string
+		err      error
+	)
+	require.NotPanics(t, func() {
+		resultID, err = provider.shipResults(httptest.NewRequest(http.MethodPost, "/", nil), []byte(`{"id":"ignored"}`))
+	})
+	require.Error(t, err)
+	assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
+	assert.Empty(t, resultID)
+}
+
+func TestPublishMetricsMalformedProviderBaseURLReturnsError(t *testing.T) {
+	provider := &DefaultLocalProvider{
+		ProviderBaseURL: malformedProviderBaseURL,
+		Log:             newTestLogger(t),
+	}
+
+	var err error
+	require.NotPanics(t, func() {
+		err = provider.PublishMetrics("", &MesheryResult{Name: "metrics", Result: map[string]interface{}{"qps": 1.0}})
+	})
+	require.Error(t, err)
+	assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
+}
+
+// Shipping is best effort: an unshippable result must still be persisted
+// locally so it never disappears from the profile's results.
+func TestPublishResultsMalformedProviderBaseURLStillPersistsLocally(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&MesheryResult{}))
+
+	preferences, err := NewMapPreferencePersister()
+	require.NoError(t, err)
+
+	provider := &DefaultLocalProvider{
+		MapPreferencePersister: preferences,
+		ProviderBaseURL:        malformedProviderBaseURL,
+		ResultPersister:        &MesheryResultsPersister{DB: &database.Handler{DB: db}},
+		Log:                    newTestLogger(t),
+	}
+
+	preference := NewDefaultPreference()
+	preference.AnonymousPerfResults = true
+	require.NoError(t, provider.WriteToPersister(LocalProviderUser().ID.String(), preference))
+
+	var resultID string
+	require.NotPanics(t, func() {
+		resultID, err = provider.PublishResults(
+			httptest.NewRequest(http.MethodPost, "/", nil),
+			&MesheryResult{Name: "test", Result: map[string]interface{}{"qps": 1.0}},
+			uuid.Must(uuid.NewV4()).String(),
+		)
+	})
+	require.NoError(t, err)
+
+	var saved int64
+	require.NoError(t, db.Table("meshery_results").Where("id = ?", resultID).Count(&saved).Error)
+	assert.Equal(t, int64(1), saved, "the result must be saved locally even when shipping fails")
+}
