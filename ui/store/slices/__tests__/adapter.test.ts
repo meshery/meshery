@@ -87,4 +87,52 @@ describe('adapter slice', () => {
     expect(updateAdaptersInfo({ meshAdapters: [] }).type).toBe('adapter/updateAdaptersInfo');
     expect(setAdapter({ selectedAdapter: '' }).type).toBe('adapter/setAdapter');
   });
+
+  it('updateAdaptersInfo ignores nullish, non-plain-object, and non-array payloads', () => {
+    const initial = adapterReducer(undefined, { type: 'init' } as any);
+    expect(adapterReducer(initial, updateAdaptersInfo(undefined as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo(null as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo([] as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo(new Date(0) as never))).toBe(initial);
+    expect(adapterReducer(initial, updateAdaptersInfo({ meshAdapters: null } as never))).toBe(
+      initial,
+    );
+    expect(adapterReducer(initial, updateAdaptersInfo({ meshAdapters: 'bad' } as never))).toBe(
+      initial,
+    );
+  });
+
+  it('setAdapter ignores nullish, non-plain-object, and non-string payloads', () => {
+    const initial = adapterReducer(undefined, { type: 'init' } as any);
+    expect(adapterReducer(initial, setAdapter(undefined as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter(null as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter([] as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter({ selectedAdapter: null } as never))).toBe(initial);
+    expect(adapterReducer(initial, setAdapter({ selectedAdapter: 123 } as never))).toBe(initial);
+  });
+
+  it('updateAdaptersInfo filters out non-plain-object entries within meshAdapters', () => {
+    const initial = adapterReducer(undefined, { type: 'init' } as any);
+    const mixed = [
+      { name: 'istio', adapter_location: 'loc1' },
+      null,
+      undefined,
+      'invalid',
+      123,
+      { name: 'linkerd', adapter_location: 'loc2' },
+    ];
+    const state = adapterReducer(initial, updateAdaptersInfo({ meshAdapters: mixed as never }));
+    expect(state.meshAdapters).toEqual([
+      { name: 'istio', adapter_location: 'loc1' },
+      { name: 'linkerd', adapter_location: 'loc2' },
+    ]);
+  });
+
+  it('supports null prototype objects in payload', () => {
+    const initial = adapterReducer(undefined, { type: 'init' } as any);
+    const payload = Object.create(null);
+    payload.selectedAdapter = 'consul';
+    const state = adapterReducer(initial, setAdapter(payload));
+    expect(state.selectedAdapter).toBe('consul');
+  });
 });
