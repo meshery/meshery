@@ -114,7 +114,9 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
     }
   }, [closed, failure, ready, writeln]);
 
-  const attachedContainer = capabilities?.defaultContainer ?? container;
+  // The user's pick wins; the server's default names the container only when none was
+  // asked for, since it is resolved without regard to the requested one.
+  const attachedContainer = container || capabilities?.defaultContainer;
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>

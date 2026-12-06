@@ -384,9 +384,37 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 		if coded := apiError(err, target); coded != nil {
 			return coded
 		}
+		if isCommandNotFound(err) {
+			return console.ErrCommandNotFound(err, command[0])
+		}
 		return console.ErrOpenConsole(err, string(console.KindTerminal))
 	}
 	return nil
+}
+
+// commandNotFoundMarkers are the phrases container runtimes use when the process
+// an exec asked for does not exist in the image. The API server forwards them
+// only as the text of an InternalError, so matching the text is all there is:
+// runc reports a failed stat of the path, and containerd and CRI-O a failed
+// $PATH lookup.
+var commandNotFoundMarkers = []string{
+	"no such file or directory",
+	"executable file not found",
+}
+
+// isCommandNotFound reports whether an exec failed because the command it asked
+// for is not in the container.
+func isCommandNotFound(err error) bool {
+	msg := strings.ToLower(err.Error())
+	if !strings.Contains(msg, "exec") {
+		return false
+	}
+	for _, marker := range commandNotFoundMarkers {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // StreamLogs opens the target container's log stream.

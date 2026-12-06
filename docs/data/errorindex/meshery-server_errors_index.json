@@ -8053,6 +8053,26 @@
         "Confirm the connection is connected and its cluster is reachable, then retry.",
         "Check the Meshery server logs for the underlying API error."
       ]
+    },
+    {
+      "code": "meshery-server-1519",
+      "moniker": "ErrCommandNotFoundCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1519",
+      "severity": "alert",
+      "shortDescription": "No shell or command available in this container",
+      "probableCause": [
+        "The container runs a minimal image (distroless or scratch) that ships without a shell.",
+        "The requested `command` is not installed in the image or is not on its PATH."
+      ],
+      "suggestedRemediation": [
+        "Open the container's logs console instead; it does not need a shell.",
+        "Request a command that exists in the image with the `command` query parameter.",
+        "Attach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
+      ]
     }
   ],
   "schemaVersion": 2

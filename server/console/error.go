@@ -19,6 +19,7 @@ const (
 	ErrConsoleForbiddenCode   = "meshery-server-1516"
 	ErrInvalidLogOptionCode   = "meshery-server-1517"
 	ErrResolveTargetCode      = "meshery-server-1518"
+	ErrCommandNotFoundCode    = "meshery-server-1519"
 )
 
 // ErrSlowConsumer is returned when a client stops draining its socket and the
@@ -173,5 +174,20 @@ func ErrResolveTarget(err error, target string) error {
 		[]string{"The resource '" + target + "' could not be inspected: " + err.Error()},
 		[]string{"The cluster's API server is unreachable or timed out.", "The resource's owner is in a state the driver could not interpret."},
 		[]string{"Confirm the connection is connected and its cluster is reachable, then retry.", "Check the Meshery server logs for the underlying API error."},
+	)
+}
+
+// ErrCommandNotFound is returned when the container has no executable at the
+// path a terminal tried to start, which is what every minimal (distroless,
+// scratch) image reports for a shell. It is split out of ErrOpenConsole because
+// nothing is wrong with the cluster or the credentials: the image simply ships
+// nothing to run. Emitted with HTTP 400 when it can be.
+func ErrCommandNotFound(err error, command string) error {
+	return errors.New(
+		ErrCommandNotFoundCode, errors.Alert,
+		[]string{"No shell or command available in this container"},
+		[]string{"The container has no executable for `" + command + "`: " + err.Error()},
+		[]string{"The container runs a minimal image (distroless or scratch) that ships without a shell.", "The requested `command` is not installed in the image or is not on its PATH."},
+		[]string{"Open the container's logs console instead; it does not need a shell.", "Request a command that exists in the image with the `command` query parameter.", "Attach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."},
 	)
 }

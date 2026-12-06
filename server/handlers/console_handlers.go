@@ -334,7 +334,7 @@ func consoleErrorStatus(err error) int {
 	switch mkerrors.GetCode(err) {
 	case console.ErrTargetNotFoundCode:
 		return http.StatusNotFound
-	case console.ErrInvalidTargetCode, console.ErrInvalidLogOptionCode, console.ErrNoDriverCode, console.ErrUnsupportedConsoleCode:
+	case console.ErrInvalidTargetCode, console.ErrInvalidLogOptionCode, console.ErrNoDriverCode, console.ErrUnsupportedConsoleCode, console.ErrCommandNotFoundCode:
 		return http.StatusBadRequest
 	case console.ErrConsoleForbiddenCode:
 		return http.StatusForbidden

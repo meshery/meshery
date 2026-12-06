@@ -4561,6 +4561,15 @@
         "short_description": "Failed to resolve console target",
         "probable_cause": "The cluster's API server is unreachable or timed out.\nThe resource's owner is in a state the driver could not interpret.",
         "suggested_remediation": "Confirm the connection is connected and its cluster is reachable, then retry.\nCheck the Meshery server logs for the underlying API error."
+      },
+      "1519": {
+        "name": "ErrCommandNotFoundCode",
+        "code": "1519",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "No shell or command available in this container",
+        "probable_cause": "The container runs a minimal image (distroless or scratch) that ships without a shell.\nThe requested `command` is not installed in the image or is not on its PATH.",
+        "suggested_remediation": "Open the container's logs console instead; it does not need a shell.\nRequest a command that exists in the image with the `command` query parameter.\nAttach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
       }
     }
   }

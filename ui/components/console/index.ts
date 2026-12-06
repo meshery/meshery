@@ -2,7 +2,7 @@
  * The public surface of Meshery's interactive consoles.
  *
  * This barrel is what remote components consume: it is registered in
- * `ui/remote-component.config.js` under `@meshery/consoles`, so an extension
+ * `ui/remote-component.config.js` under `@meshery/console`, so an extension
  * imports the very components and hooks Meshery itself renders rather than
  * carrying a second implementation of terminals and log streaming.
  *

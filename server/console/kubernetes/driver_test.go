@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	stderrors "errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -536,6 +537,30 @@ func TestDefaultShellCommandFallsBack(t *testing.T) {
 			}
 			if got := strings.TrimSpace(string(out)); got != tc.want {
 				t.Errorf("output = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A minimal image has no shell. The runtime's error, relayed verbatim by the
+// API server, must be told apart from a cluster or credential failure so the
+// user is pointed at the logs console rather than at RBAC.
+func TestIsCommandNotFound(t *testing.T) {
+	cases := map[string]struct {
+		msg  string
+		want bool
+	}{
+		// Verbatim from `kubectl exec` against a distroless container on
+		// containerd with runc.
+		"runc missing shell":     {`Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "65ca": OCI runtime exec failed: exec failed: unable to start container process: exec: "/bin/sh": stat /bin/sh: no such file or directory: unknown`, true},
+		"path lookup":            {`OCI runtime exec failed: exec failed: container_linux.go:380: starting container process caused: exec: "bash": executable file not found in $PATH: unknown`, true},
+		"transport failure":      {`error dialing backend: dial tcp 10.0.0.1:10250: connect: connection refused`, false},
+		"unrelated missing file": {`open /var/run/secrets/token: no such file or directory`, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := isCommandNotFound(stderrors.New(tc.msg)); got != tc.want {
+				t.Errorf("isCommandNotFound(%q) = %v, want %v", tc.msg, got, tc.want)
 			}
 		})
 	}
