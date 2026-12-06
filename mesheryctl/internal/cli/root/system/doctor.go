@@ -49,16 +49,22 @@ mesheryctl system doctor`,
 			Subcommand: cmd.Use,
 		})
 		if err != nil {
-			return ErrHealthCheckFailed(err)
+			hcErr := ErrHealthCheckFailed(err)
+			utils.Log.Error(hcErr)
+			return hcErr
 		}
 
 		currContext, err := hc.mctlCfg.GetCurrentContext()
 		if err != nil {
-			return ErrGetCurrentContext(err)
+			ctxErr := ErrGetCurrentContext(err)
+			utils.Log.Error(ctxErr)
+			return ctxErr
 		}
 		currPlatform := currContext.GetPlatform()
 		if currPlatform != platformDocker && currPlatform != platformKubernetes {
-			return unsupportedPlatformError(currPlatform)
+			platErr := unsupportedPlatformError(currPlatform)
+			utils.Log.Error(platErr)
+			return platErr
 		}
 
 		utils.Log.Info("Meshery Doctor\n--------------")
@@ -83,14 +89,15 @@ mesheryctl system doctor`,
 		// Operator (and its MeshSync/Broker) checks only apply on Kubernetes.
 		hc.Options.RunOperatorChecks = currPlatform == platformKubernetes
 
+		// failure is the package-level counter the checks increment for every
+		// issue they log (each check runs with PrintLogs enabled, so a logged
+		// issue bumps failure and returns nil). A check instead returns a
+		// non-nil error only for an unexpected issue it did not log, so the
+		// logged count and the returned errors never describe the same issue.
 		failure = 0
 		var checkErrors []error
 		runCheck := func(check func() error) {
-			failuresBeforeCheck := failure
 			if err := check(); err != nil {
-				if failure == failuresBeforeCheck {
-					failure++
-				}
 				checkErrors = append(checkErrors, err)
 			}
 		}
@@ -111,11 +118,30 @@ mesheryctl system doctor`,
 			runCheck(hc.runOperatorHealthChecks)
 		}
 
-		if failure > 0 {
-			utils.Log.Info(fmt.Sprintf("\n--------------\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", failure))
-		} else {
-			utils.Log.Info("\n--------------\n✓✓ All checks passed. Your Meshery setup looks healthy.")
-		}
-		return utilerrors.NewAggregate(checkErrors)
+		summary, verdictErr := doctorVerdict(failure, checkErrors)
+		utils.Log.Info(summary)
+		return verdictErr
 	},
+}
+
+// doctorVerdict builds the consolidated summary line and the error that
+// `system doctor` returns, from the number of issues the checks logged
+// (failure) and the errors they returned.
+//
+// Logged-only issues increment failure and return nil, while an unexpected
+// issue returns a non-nil error without incrementing failure, so the two
+// sources never overlap and the total is their sum. The returned error is
+// non-nil whenever any issue was found — including logged-only failures that
+// carry no returned error — so the printed verdict and the process exit status
+// can never disagree.
+func doctorVerdict(failure int, checkErrors []error) (string, error) {
+	issues := failure + len(checkErrors)
+	if issues == 0 {
+		return "\n--------------\n✓✓ All checks passed. Your Meshery setup looks healthy.", nil
+	}
+	if len(checkErrors) == 0 {
+		checkErrors = append(checkErrors, fmt.Errorf("%d issue(s) found", failure))
+	}
+	return fmt.Sprintf("\n--------------\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", issues),
+		utilerrors.NewAggregate(checkErrors)
 }
