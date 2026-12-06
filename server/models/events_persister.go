@@ -420,11 +420,12 @@ func isPersistedKubernetesConnection(tx *gorm.DB, connection *connections.Connec
 	return result.Error == nil, result.Error
 }
 
-func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt time.Time, update *connections.ConnectionPayload, observedContext *K8sContext) (*connections.Connection, *K8sContext, []events.Event, error) {
+func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt time.Time, update *connections.ConnectionPayload, observedContext *K8sContext) (*connections.Connection, *K8sContext, []events.Event, bool, error) {
 	defer LockConnectionTransition(event.ActedUpon)()
 	var connection connections.Connection
 	var teardownContext *K8sContext
 	var stored []events.Event
+	var kubernetes, sameRetirement bool
 	err := connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		var err error
 		connection, err = connectionForUpdate(tx, event.ActedUpon)
@@ -437,7 +438,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		if !connection.CreatedAt.Equal(createdAt) {
 			return ErrResultNotFound(gorm.ErrRecordNotFound)
 		}
-		kubernetes := strings.EqualFold(connection.Kind, "kubernetes")
+		kubernetes = strings.EqualFold(connection.Kind, "kubernetes")
 		if kubernetes || connection.Kind == "" {
 			var linked K8sContext
 			contexts := lockPersistedRow(kubernetesContextsForConnection(tx, connection.ID))
@@ -464,6 +465,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 			return ErrResultNotFound(gorm.ErrRecordNotFound)
 		}
 		wasNotFound := connection.Status == connections.NOTFOUND
+		alreadyRetired := update != nil && kubernetes && connection.Status == connections.DELETED
 		if update == nil {
 			if err := deleteConnection(tx, &connection, kubernetes); err != nil {
 				return err
@@ -473,7 +475,11 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 			payload.ID = connection.ID
 			payload.Status = connections.DELETED
 			createdAt := connection.CreatedAt
-			updatedAt := nextConnectionUpdate(connection.UpdatedAt)
+			updatedAt := connection.UpdatedAt
+			sameRetirement = alreadyRetired && (payload.Kind == "" || payload.Kind == connection.Kind)
+			if !sameRetirement {
+				updatedAt = nextConnectionUpdate(updatedAt)
+			}
 			connection = connectionFromPayload(&payload, &connection)
 			connection.CreatedAt = createdAt
 			connection.UpdatedAt = updatedAt
@@ -500,7 +506,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		if err != nil {
 			return err
 		}
-		if hasConnectionResolutionForOwner(stored, event.Owner) {
+		if alreadyRetired || hasConnectionResolutionForOwner(stored, event.Owner) {
 			return nil
 		}
 		if wasNotFound {
@@ -515,11 +521,13 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		return nil
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
-	connectionMetadataEdits.Delete(connection.ID)
-	l.ConnectionPersister.discardSupersededWork(connection.ID, nil)
-	return &connection, teardownContext, stored, nil
+	if !sameRetirement {
+		connectionMetadataEdits.Delete(connection.ID)
+		l.ConnectionPersister.discardSupersededWork(connection.ID, nil)
+	}
+	return &connection, teardownContext, stored, kubernetes, nil
 }
 
 // persistCorrelatedEvent applies the createEvent correlation steps to an event

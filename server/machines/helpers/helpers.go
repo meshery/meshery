@@ -305,6 +305,9 @@ func TeardownKubernetesConnection(
 	if !retirementStillCurrent {
 		return nil, nil
 	}
+	if !hardDelete && provider.ConnectionPersister.KubernetesRetirementCompleted(retired) {
+		return nil, nil
+	}
 	evictIfRetired := func() error {
 		if trackedInstance == nil {
 			return nil
@@ -326,7 +329,7 @@ func TeardownKubernetesConnection(
 			return nil, errors.Join(err, evictIfRetired())
 		}
 	}
-	event, ran, err := inst.RunDeleteTeardown(ctx, func() (bool, error) {
+	event, ran, err := inst.RunDeleteTeardown(ctx, retired, hardDelete, func() (bool, error) {
 		_, current, err := readRetirement()
 		return current, err
 	})

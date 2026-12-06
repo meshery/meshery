@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 	"gorm.io/gorm"
@@ -83,13 +84,13 @@ func TestAcceptedConnectionWorkCancelsAtSupersedingWrite(t *testing.T) {
 	unlock := LockConnectionTransition(conn.ID)
 	work := persister.ConnectionTransitionContext(conn)
 	unlock()
-	edited, _, _, err := provider.UpdateKubernetesConnection(conn, &connections.ConnectionPayload{Name: "new name"})
+	edited, _, _, err := provider.UpdateKubernetesConnection(conn, &connections.ConnectionPayload{Name: "new name"}, uuid.Nil)
 	if err != nil || work.Err() != nil {
 		t.Fatalf("metadata edit interrupted accepted work: update=%v, work=%v", err, work.Err())
 	}
 	retried, prior, changed, err := provider.UpdateKubernetesConnection(edited, &connections.ConnectionPayload{
 		Status: connections.DISCONNECTED, Name: "renamed on retry",
-	})
+	}, uuid.Nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestAcceptedConnectionWorkCancelsAtSupersedingWrite(t *testing.T) {
 	writerStarted, retired := make(chan struct{}), make(chan error, 1)
 	go func() {
 		close(writerStarted)
-		_, _, _, err := provider.RetireConnection(*retirement, edited.CreatedAt, &connections.ConnectionPayload{}, nil)
+		_, _, _, _, err := provider.RetireConnection(*retirement, edited.CreatedAt, &connections.ConnectionPayload{}, nil)
 		retired <- err
 	}()
 	<-writerStarted
@@ -216,7 +217,7 @@ func TestLocalKubernetesRetirementCapturesOnlyLinkedContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	deletion := events.NewEvent().ActedUpon(conn.ID).FromOwner(mustUUID(t)).Build()
-	_, ctx, _, err := provider.RetireConnection(*deletion, conn.CreatedAt, nil, nil)
+	_, ctx, _, _, err := provider.RetireConnection(*deletion, conn.CreatedAt, nil, nil)
 	if err != nil || ctx == nil || ctx.ID != implicit.ID || ctx.ConnectionID != conn.ID.String() {
 		t.Fatalf("retirement captured context %+v, error %v", ctx, err)
 	}

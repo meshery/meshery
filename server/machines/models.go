@@ -238,12 +238,16 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
 func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payload interface{}) (*events.Event, error) {
-	return sm.sendEvent(ctx, eventType, payload, true, nil, nil)
+	return sm.SendObservedEvent(ctx, eventType, payload, nil)
+}
+
+func (sm *StateMachine) SendObservedEvent(ctx context.Context, eventType EventType, payload interface{}, expected *connections.Connection) (*events.Event, error) {
+	return sm.sendEvent(ctx, eventType, payload, true, expected, nil)
 }
 
 func (sm *StateMachine) SendQueuedEvent(ctx context.Context, eventType EventType, expected *connections.Connection) (*events.Event, error) {
 	if _, local := sm.Provider.(*models.DefaultLocalProvider); local {
-		return sm.sendEvent(ctx, eventType, nil, true, expected, nil)
+		return sm.SendObservedEvent(ctx, eventType, nil, expected)
 	}
 	return sm.SendEvent(ctx, eventType, nil)
 }
@@ -254,14 +258,31 @@ func (sm *StateMachine) SendDiscovery(ctx context.Context, expected *connections
 	return event, committed, err
 }
 
-func (sm *StateMachine) RunDeleteTeardown(ctx context.Context, retirementCurrent func() (bool, error)) (*events.Event, bool, error) {
+type manualDiscoveryKey struct{}
+
+func (sm *StateMachine) SendManualDiscovery(ctx context.Context, expected *connections.Connection) (*events.Event, *connections.Connection, error) {
+	return sm.SendDiscovery(context.WithValue(ctx, manualDiscoveryKey{}, true), expected)
+}
+
+func (sm *StateMachine) RunDeleteTeardown(ctx context.Context, retired *connections.Connection, hardDelete bool, retirementCurrent func() (bool, error)) (*events.Event, bool, error) {
 	sm.mx.Lock()
 	defer sm.mx.Unlock()
 	defer models.LockConnectionTransition(sm.ID)()
 	if current, err := retirementCurrent(); err != nil || !current {
 		return nil, false, err
 	}
-	event, err := sm.sendEventLocked(ctx, Delete, nil, false, nil, nil)
+	var event *events.Event
+	teardown := func() error {
+		var err error
+		event, err = sm.sendEventLocked(ctx, Delete, nil, false, nil, nil)
+		return err
+	}
+	if !hardDelete {
+		provider := sm.Provider.(*models.DefaultLocalProvider)
+		ran, err := provider.ConnectionPersister.RunKubernetesRetirement(retired, teardown)
+		return event, ran, err
+	}
+	err := teardown()
 	return event, true, err
 }
 
@@ -320,6 +341,7 @@ func (sm *StateMachine) sendEventLocked(ctx context.Context, eventType EventType
 	originalEventType := eventType
 	localProvider, local := sm.Provider.(*models.DefaultLocalProvider)
 	localDiscovery := local && originalEventType == Discovery
+	backgroundDiscovery := localDiscovery && ctx.Value(manualDiscoveryKey{}) == nil
 	localKubernetes := local && (sm.Name == "kubernetes" || localDiscovery)
 	var connection *connections.Connection
 	var transition *LocalConnectionTransition
@@ -347,6 +369,14 @@ func (sm *StateMachine) sendEventLocked(ctx context.Context, eventType EventType
 			return nil, nil
 		}
 		if localKubernetes {
+			if backgroundDiscovery {
+				unlock := models.LockConnectionTransition(sm.ID)
+				pending := localProvider.ConnectionPersister.KubernetesRecoveryPending(connection)
+				unlock()
+				if pending {
+					return nil, nil
+				}
+			}
 			transition = &LocalConnectionTransition{Observed: connection}
 			ctx = context.WithValue(ctx, connectionTransitionKey{}, transition)
 		}
@@ -604,6 +634,10 @@ func (sm *StateMachine) sendEventLocked(ctx context.Context, eventType EventType
 		if (local && expected != nil) || originalEventType == Discovery || localKubernetes {
 			if local {
 				defer models.LockConnectionTransition(sm.ID)()
+			}
+			if backgroundDiscovery && localProvider.ConnectionPersister.KubernetesRecoveryPending(connection) {
+				rollback()
+				return nil, nil
 			}
 			var applied bool
 			var updated *connections.Connection

@@ -1154,7 +1154,7 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			if !tc.hardDelete {
 				update = &connections.ConnectionPayload{Status: connections.DELETED}
 			}
-			retired, _, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update, nil)
+			retired, _, _, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1225,7 +1225,7 @@ func TestKubernetesTeardownSerializesReplacementWrites(t *testing.T) {
 				update = &connections.ConnectionPayload{Status: connections.DELETED}
 			}
 			deletion := events.NewEvent().ActedUpon(original.ID).FromOwner(uuid.Must(uuid.NewV4())).Build()
-			retired, _, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update, nil)
+			retired, _, _, _, err := provider.RetireConnection(*deletion, original.CreatedAt, update, nil)
 			require.NoError(t, err)
 			ctx := context.Background()
 			tracker := h.ConnectionToStateMachineInstanceTracker
@@ -1265,7 +1265,7 @@ func TestKubernetesTeardownSerializesReplacementWrites(t *testing.T) {
 					writeDone <- err
 					return
 				}
-				_, _, _, err := provider.UpdateKubernetesConnection(retired, &connections.ConnectionPayload{Status: connections.CONNECTED})
+				_, _, _, err := provider.UpdateKubernetesConnection(retired, &connections.ConnectionPayload{Status: connections.CONNECTED}, uuid.Nil)
 				writeDone <- err
 			}()
 			<-writerStarted

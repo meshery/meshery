@@ -811,7 +811,8 @@ users:
 				t.Fatalf("expected one reachable context, got %+v", discovered)
 			}
 			k8sContext := discovered[0]
-			conn, err := provider.SaveK8sContext("", *k8sContext, nil)
+			k8sContext.KubernetesServerID, k8sContext.Version = nil, ""
+			conn, err := provider.SaveLocalK8sContext(k8sContext, nil)
 			if err != nil {
 				t.Fatalf("save context: %v", err)
 			}
@@ -825,13 +826,18 @@ users:
 			if err != nil {
 				t.Fatalf("open condition: %v", err)
 			}
-			probe := &resolvingProbeAction{probed: make(chan struct{}, 1)}
+			machineCtx, _, err := kubernetes.AssignInitialCtx(
+				context.WithValue(context.Background(), models.ProviderCtxKey, provider),
+				&kubernetes.MachineCtx{K8sContext: *k8sContext}, h.log)
+			if err != nil {
+				t.Fatalf("assign machine context: %v", err)
+			}
 			h.ConnectionToStateMachineInstanceTracker.Add(conn.ID, &machines.StateMachine{
 				ID: conn.ID, Name: "kubernetes", InitialState: machines.InitialState, CurrentState: machines.CONNECTED,
 				ConnectionCreatedAt: &conn.CreatedAt,
-				Log:                 h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: *k8sContext},
+				Log:                 h.log, Provider: provider, Context: machineCtx,
 				ConditionComponent: models.KubernetesConnectionConditionComponent,
-				States:             healthyDiscoveryStates(probe),
+				States:             healthyDiscoveryStates(&kubernetes.DiscoverAction{}),
 			})
 			stream, stop := h.config.EventBroadcaster.Subscribe(owner)
 			defer stop()
@@ -846,10 +852,13 @@ users:
 			if got := receiveEvent(t, stream); got.ID != opened.Event.ID || got.ResolvedAt == nil {
 				t.Fatalf("owner's event = %+v, want the resolved original condition", got)
 			}
-			select {
-			case <-probe.probed:
-			default:
-				t.Fatal("re-import resolved the condition without probing")
+			stored, err := provider.GetK8sContextForConnection(conn.ID)
+			if err != nil {
+				t.Fatalf("reload recovered context: %v", err)
+			}
+			wantServerID := uuid.FromStringOrNil("ac8a696c-5139-4722-bf39-67e531d6eb3c")
+			if stored.KubernetesServerID == nil || *stored.KubernetesServerID != wantServerID || stored.Version != "v1.32.0" {
+				t.Fatalf("reloaded context has server ID %v and version %q, want %s and v1.32.0", stored.KubernetesServerID, stored.Version, wantServerID)
 			}
 		})
 	}

@@ -424,14 +424,14 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				} else if status == connections.CONNECTED && len(saveK8sContextResponse.ConnectedContexts) > 0 {
 					saveK8sContextResponse.ConnectedContexts[len(saveK8sContextResponse.ConnectedContexts)-1].ImportError = ctx.ImportError
 				}
-			} else if mhelpers.HasMachineContext(inst) {
+			} else if mhelpers.HasMachineContext(inst) && (!local || status != connections.NOTFOUND || ctx.Reachable) {
 				// Import returns before the transition finishes, so keep its values
 				// without tying discovery to the request's cancellation.
 				transitionCtx, cancel := backgroundDiscoveryContext(req.Context())
 				go func(inst *machines.StateMachine) {
 					defer cancel()
 					eventType := mhelpers.StatusToEvent(status)
-					if local && ((ctx.Reachable && connections.ShouldConnectionBeManaged(connection)) || status == connections.NOTFOUND) {
+					if local && ctx.Reachable && connections.ShouldConnectionBeManaged(connection) {
 						eventType = machines.Discovery
 					}
 					if local && eventType == machines.Discovery {

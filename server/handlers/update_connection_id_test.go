@@ -33,10 +33,14 @@ func putConnection(h *Handler, provider models.Provider, id string) *httptest.Re
 // putConnectionBody sends PUT /api/integrations/connections/{connectionId} with
 // an explicit JSON body.
 func putConnectionBody(h *Handler, provider models.Provider, id, body string) *httptest.ResponseRecorder {
+	return putConnectionBodyForUser(h, provider, id, body, uuid.Must(uuid.NewV4()))
+}
+
+func putConnectionBodyForUser(h *Handler, provider models.Provider, id, body string, userID core.Uuid) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPut, "/api/integrations/connections/"+id, strings.NewReader(body))
 	req = mux.SetURLVars(req, map[string]string{"connectionId": id})
 	rec := httptest.NewRecorder()
-	h.UpdateConnectionById(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	h.UpdateConnectionById(rec, req, nil, &models.User{ID: userID}, provider)
 	return rec
 }
 
@@ -141,7 +145,17 @@ func TestLocalDisconnectRetryDoesNotDispatchAgain(t *testing.T) {
 		inst.CurrentState = machines.CONNECTED
 		h.ConnectionToStateMachineInstanceTracker.Add(connection.ID, inst)
 
+		failLookup := true
+		require.NoError(t, persister.DB.Callback().Query().Before("gorm:query").Register("test:disconnect_context_lookup", func(tx *gorm.DB) {
+			if failLookup && tx.Statement.Table == "k8s_contexts" {
+				failLookup = false
+				_ = tx.AddError(errors.New("temporary context lookup failure"))
+			}
+		}))
 		body := `{"status":"disconnected"}`
+		require.Equal(t, http.StatusOK, putConnectionBody(h, provider, connection.ID.String(), body).Code)
+		synctest.Wait()
+		require.False(t, machineCtx.IsDisconnected())
 		require.Equal(t, http.StatusOK, putConnectionBody(h, provider, connection.ID.String(), body).Code)
 		synctest.Wait()
 		require.True(t, machineCtx.IsDisconnected())
@@ -151,7 +165,84 @@ func TestLocalDisconnectRetryDoesNotDispatchAgain(t *testing.T) {
 		var failures int64
 		require.NoError(t, provider.EventsPersister.DB.Model(&events.Event{}).
 			Where("acted_upon = ? AND severity = ?", connection.ID, events.Error).Count(&failures).Error)
-		require.Zero(t, failures, "a repeated disconnect must not fail as an invalid transition")
+		require.EqualValues(t, 1, failures, "only the first lookup failure should produce an error")
+	})
+}
+
+func TestLocalManualRecoverySurvivesMissedDispatch(t *testing.T) {
+	for _, status := range []connections.ConnectionStatus{connections.DISCOVERED, connections.CONNECTED} {
+		t.Run(string(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, provider := newDeleteConnectionFixture(t)
+				persister := provider.ConnectionPersister
+				conn, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.NOTFOUND})
+				require.NoError(t, err)
+				linked := models.K8sContext{ID: conn.ID.String(), ConnectionID: conn.ID.String()}
+				require.NoError(t, persister.DB.Create(&linked).Error)
+				probe := &resolvingProbeAction{probed: make(chan struct{}, 2)}
+				inst := &machines.StateMachine{
+					ID: conn.ID, Name: "kubernetes", CurrentState: machines.NOTFOUND, ConnectionCreatedAt: &conn.CreatedAt,
+					Log: h.log, Provider: provider, Context: &kubernetes.MachineCtx{K8sContext: linked},
+					ConditionComponent: models.KubernetesConnectionConditionComponent, States: healthyDiscoveryStates(probe),
+				}
+				h.ConnectionToStateMachineInstanceTracker.Add(conn.ID, inst)
+				failLookup := true
+				require.NoError(t, persister.DB.Callback().Query().Before("gorm:query").Register("test:manual_context_lookup", func(tx *gorm.DB) {
+					if failLookup && tx.Statement.Table == "k8s_contexts" {
+						failLookup = false
+						_ = tx.AddError(errors.New("temporary context lookup failure"))
+					}
+				}))
+				owner := uuid.Must(uuid.NewV4())
+				body := `{"status":"` + string(status) + `"}`
+				require.Equal(t, http.StatusOK, putConnectionBodyForUser(h, provider, conn.ID.String(), body, owner).Code)
+				event, _, err := inst.SendDiscovery(context.Background(), nil)
+				require.NoError(t, err)
+				require.Nil(t, event)
+				require.Empty(t, probe.probed)
+
+				require.Equal(t, http.StatusOK, putConnectionBody(h, provider, conn.ID.String(), body).Code)
+				synctest.Wait()
+				require.Len(t, probe.probed, 1)
+				var completion events.Event
+				require.NoError(t, provider.EventsPersister.DB.Take(&completion,
+					"acted_upon = ? AND owner = ? AND description = ?", conn.ID, owner, "kubernetes connection changed to connected").Error)
+				require.Equal(t, events.Informational, completion.Severity)
+			})
+		})
+	}
+}
+
+func TestLocalManualRecoveryPreemptsRunningBackground(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		persister := provider.ConnectionPersister
+		conn, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.DISCOVERED})
+		require.NoError(t, err)
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		probe := &blockingRecoveryProbe{resolvingProbeAction: &resolvingProbeAction{probed: make(chan struct{}, 1)}, release: release}
+		inst := &machines.StateMachine{
+			ID: conn.ID, Name: "kubernetes", CurrentState: machines.DISCOVERED, ConnectionCreatedAt: &conn.CreatedAt,
+			Log: h.log, Provider: provider, States: healthyDiscoveryStates(probe),
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _, _ = inst.SendDiscovery(context.Background(), nil)
+		}()
+		synctest.Wait()
+		_, _, _, err = provider.UpdateKubernetesConnection(conn,
+			&connections.ConnectionPayload{Status: connections.DISCOVERED}, uuid.Must(uuid.NewV4()))
+		require.NoError(t, err)
+		unblock()
+		<-done
+
+		require.Len(t, probe.probed, 1)
+		stored, err := persister.GetConnection(conn.ID, "")
+		require.NoError(t, err)
+		require.Equal(t, connections.DISCOVERED, stored.Status)
 	})
 }
 

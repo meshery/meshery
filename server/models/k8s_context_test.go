@@ -15,6 +15,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/internal/sql"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
@@ -135,7 +136,13 @@ func newMeshSyncTestDB(t *testing.T) *database.Handler {
 		t.Fatalf("failed to access underlying sql.DB: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := gdb.AutoMigrate(
+	migrateMeshSyncTestDB(t, gdb)
+	return &database.Handler{DB: gdb, Mutex: &sync.Mutex{}}
+}
+
+func migrateMeshSyncTestDB(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(
 		&meshsyncmodel.KubernetesKeyValue{},
 		&meshsyncmodel.KubernetesResource{},
 		&meshsyncmodel.KubernetesResourceSpec{},
@@ -144,7 +151,6 @@ func newMeshSyncTestDB(t *testing.T) *database.Handler {
 	); err != nil {
 		t.Fatalf("failed to migrate meshsync tables: %v", err)
 	}
-	return &database.Handler{DB: gdb, Mutex: &sync.Mutex{}}
 }
 
 // seedMeshSyncResource inserts a KubernetesResource together with one child row in
@@ -411,6 +417,86 @@ func TestFlushMeshSyncDataSharedAndLastContext(t *testing.T) {
 			if count != tc.want {
 				t.Fatalf("remaining resources = %d, want %d", count, tc.want)
 			}
+		})
+	}
+}
+
+func TestLocalRetirementFlushUsesPersistedClusterReferences(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		testLocalRetirementFlushUsesPersistedClusterReferences(t, newMeshSyncTestDB)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		testLocalRetirementFlushUsesPersistedClusterReferences(t, func(t *testing.T) *database.Handler {
+			persister, _ := newPostgresCorrelationTestPersister(t)
+			migrationDB := persister.DB.DB.Session(&gorm.Session{})
+			// This fixture seeds independent child rows to exercise deletion
+			// order, so cyclic foreign keys are outside the fixture's scope.
+			migrationDB.Config.DisableForeignKeyConstraintWhenMigrating = true
+			migrateMeshSyncTestDB(t, migrationDB)
+			return persister.DB
+		})
+	})
+}
+
+func testLocalRetirementFlushUsesPersistedClusterReferences(t *testing.T, newDB func(*testing.T) *database.Handler) {
+	t.Helper()
+	for _, soft := range []bool{false, true} {
+		name := "hard"
+		if soft {
+			name = "soft"
+		}
+		t.Run(name, func(t *testing.T) {
+			db := newDB(t)
+			if err := db.AutoMigrate(&K8sContext{}, &connections.Connection{}, &events.Event{}); err != nil {
+				t.Fatal(err)
+			}
+			provider := &DefaultLocalProvider{GenericPersister: db, EventsPersister: &EventsPersister{DB: db}}
+			serverID, retiredID, siblingID := mustUUID(t), mustUUID(t), mustUUID(t)
+			retired := K8sContext{ID: retiredID.String(), ConnectionID: retiredID.String(), KubernetesServerID: &serverID}
+			if soft {
+				if err := db.Create(&connections.Connection{ID: retiredID, Kind: "kubernetes", Status: connections.DELETED}).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Create(&retired).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx := context.WithValue(context.Background(), AllKubeClusterKey, []*K8sContext{&retired})
+			seedMeshSyncResource(t, db, "resource", serverID.String())
+			siblingConnection := connections.Connection{ID: siblingID, Owner: &siblingID, Kind: "kubernetes", Status: connections.CONNECTED,
+				Metadata: map[string]any{"kubernetesServerId": serverID.String()}}
+			if err := db.Create(&siblingConnection).Error; err != nil {
+				t.Fatal(err)
+			}
+			siblingClusterID := serverID
+			sibling := K8sContext{ID: siblingID.String(), ConnectionID: siblingID.String(), KubernetesServerID: &siblingClusterID}
+			if err := db.Create(&sibling).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			assertResources := func(want int64) {
+				t.Helper()
+				var count int64
+				err := db.Model(&meshsyncmodel.KubernetesResource{}).Where("cluster_id = ?", serverID.String()).Count(&count).Error
+				if err != nil || count != want {
+					t.Fatalf("remaining resources = %d, want %d. error: %v", count, want, err)
+				}
+			}
+			FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil)
+			assertResources(1)
+			if err := db.Model(&sibling).Update("kubernetes_server_id", mustUUID(t)).Error; err != nil {
+				t.Fatal(err)
+			}
+			FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil)
+			assertResources(1)
+			if err := db.Delete(&sibling).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Delete(&siblingConnection).Error; err != nil {
+				t.Fatal(err)
+			}
+			FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil)
+			assertResources(0)
 		})
 	}
 }

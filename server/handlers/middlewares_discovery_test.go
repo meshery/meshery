@@ -559,10 +559,10 @@ func TestDiscoveryFailureOnlyRecordsForCurrentOutage(t *testing.T) {
 				}
 			case "soft deleted":
 				deletion := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").WithAction("delete").Build()
-				_, _, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, &connections.ConnectionPayload{}, nil)
+				_, _, _, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, &connections.ConnectionPayload{}, nil)
 			case "hard deleted", "replaced":
 				deletion := events.NewEvent().ActedUpon(conn.ID).FromOwner(observer).WithCategory("connection").WithAction("delete").Build()
-				_, _, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, nil, nil)
+				_, _, _, _, err = provider.RetireConnection(*deletion, conn.CreatedAt, nil, nil)
 				if err == nil && state == "replaced" {
 					_, err = provider.ConnectionPersister.SaveConnection(&connections.Connection{
 						ID: conn.ID, Kind: "kubernetes", Status: connections.NOTFOUND,

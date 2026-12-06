@@ -275,7 +275,7 @@ func lockPersistedRow(query *gorm.DB) *gorm.DB {
 }
 
 func SameConnectionTransition(current, observed *connections.Connection) bool {
-	return sameConnectionTransition(current, transitionIdentity(observed))
+	return sameConnectionTransition(transitionIdentity(current), transitionIdentity(observed))
 }
 
 type connectionTransitionIdentity struct {
@@ -290,21 +290,21 @@ func transitionIdentity(connection *connections.Connection) connectionTransition
 	}
 }
 
-func sameConnectionTransition(current *connections.Connection, observed connectionTransitionIdentity) bool {
-	if current.ID != observed.id || !current.CreatedAt.Equal(observed.createdAt) || current.Status != observed.status {
+func sameConnectionTransition(current, observed connectionTransitionIdentity) bool {
+	if current.id != observed.id || !current.createdAt.Equal(observed.createdAt) || current.status != observed.status {
 		return false
 	}
-	if current.UpdatedAt.Equal(observed.updatedAt) {
+	if current.updatedAt.Equal(observed.updatedAt) {
 		return true
 	}
-	value, ok := connectionMetadataEdits.Load(current.ID)
+	value, ok := connectionMetadataEdits.Load(current.id)
 	if !ok {
 		return false
 	}
 	edit := value.(connectionMetadataEdit)
-	return edit.createdAt.Equal(current.CreatedAt) && edit.status == current.Status &&
-		!observed.updatedAt.Before(edit.first) && !observed.updatedAt.After(current.UpdatedAt) &&
-		!current.UpdatedAt.After(edit.last)
+	return edit.createdAt.Equal(current.createdAt) && edit.status == current.status &&
+		!observed.updatedAt.Before(edit.first) && !observed.updatedAt.After(current.updatedAt) &&
+		!current.updatedAt.After(edit.last)
 }
 
 type connectionMetadataEdit struct {
@@ -353,17 +353,79 @@ type connectionTransitionWork struct {
 	identity connectionTransitionIdentity
 	ctx      context.Context
 	cancel   context.CancelFunc
+	request  *kubernetesStatusRequest
+	retired  bool
 }
 
-func (cp *ConnectionPersister) ConnectionTransitionContext(connection *connections.Connection) context.Context {
+type kubernetesStatusRequest struct {
+	owner     core.Uuid
+	recovery  bool
+	claimed   bool
+	completed bool
+}
+
+func (cp *ConnectionPersister) workForTransition(connection *connections.Connection) *connectionTransitionWork {
 	cp.discardSupersededWork(connection.ID, connection)
 	if value, ok := cp.transitionWork.Load(connection.ID); ok {
-		return value.(connectionTransitionWork).ctx
+		return value.(*connectionTransitionWork)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = context.WithValue(ctx, connectionTransitionWorkKey{}, connection.ID)
-	cp.transitionWork.Store(connection.ID, connectionTransitionWork{identity: transitionIdentity(connection), ctx: ctx, cancel: cancel})
-	return ctx
+	work := &connectionTransitionWork{identity: transitionIdentity(connection), ctx: ctx, cancel: cancel}
+	cp.transitionWork.Store(connection.ID, work)
+	return work
+}
+
+func (cp *ConnectionPersister) ConnectionTransitionContext(connection *connections.Connection) context.Context {
+	return cp.workForTransition(connection).ctx
+}
+
+func (cp *ConnectionPersister) ClaimKubernetesStatusDispatch(connection *connections.Connection) (core.Uuid, bool, func(bool)) {
+	unlock := LockConnectionTransition(connection.ID)
+	defer unlock()
+	work := cp.currentTransitionWork(connection)
+	if work == nil || work.request == nil || work.request.claimed || work.request.completed {
+		return uuid.Nil, false, nil
+	}
+	request := work.request
+	request.claimed = true
+	return request.owner, request.recovery, func(completed bool) {
+		defer LockConnectionTransition(connection.ID)()
+		request.claimed = false
+		request.completed = completed
+	}
+}
+
+func (cp *ConnectionPersister) KubernetesRecoveryPending(connection *connections.Connection) bool {
+	work := cp.currentTransitionWork(connection)
+	return work != nil && work.request != nil && work.request.recovery && !work.request.completed
+}
+
+func (cp *ConnectionPersister) RunKubernetesRetirement(connection *connections.Connection, teardown func() error) (bool, error) {
+	work := cp.workForTransition(connection)
+	if work.retired {
+		return false, nil
+	}
+	err := teardown()
+	work.retired = err == nil
+	return true, err
+}
+
+func (cp *ConnectionPersister) KubernetesRetirementCompleted(connection *connections.Connection) bool {
+	defer LockConnectionTransition(connection.ID)()
+	work := cp.currentTransitionWork(connection)
+	return work != nil && work.retired
+}
+
+func (cp *ConnectionPersister) currentTransitionWork(connection *connections.Connection) *connectionTransitionWork {
+	if value, ok := cp.transitionWork.Load(connection.ID); ok {
+		work := value.(*connectionTransitionWork)
+		identity := transitionIdentity(connection)
+		if sameConnectionTransition(identity, work.identity) || sameConnectionTransition(work.identity, identity) {
+			return work
+		}
+	}
+	return nil
 }
 
 func lockConnectionTransitionWork(ctx context.Context) (unlock func(), current bool) {
@@ -385,8 +447,8 @@ func RunConnectionTransitionEffect(ctx context.Context, effect func()) bool {
 
 func (cp *ConnectionPersister) discardSupersededWork(id core.Uuid, current *connections.Connection) {
 	if value, ok := cp.transitionWork.Load(id); ok {
-		work := value.(connectionTransitionWork)
-		if current == nil || !sameConnectionTransition(current, work.identity) {
+		work := value.(*connectionTransitionWork)
+		if current == nil || !sameConnectionTransition(transitionIdentity(current), work.identity) {
 			work.cancel()
 			cp.transitionWork.Delete(id)
 		}
@@ -497,11 +559,34 @@ func (l *DefaultLocalProvider) CommitDiscoveredK8sConnection(observed *connectio
 			(connection.Status != "" && !connections.ShouldConnectionBeManaged(*connection)) {
 			return gorm.ErrRecordNotFound
 		}
-		healed := repairMissingConnectionFields(connection, &defaults)
+		var persisted K8sContext
+		if err := lockPersistedRow(kubernetesContextsForConnection(tx, connection.ID)).
+			Take(&persisted, "id = ?", k8sContext.ID).Error; err != nil {
+			return err
+		}
+		if !sameKubernetesContext(&persisted, &k8sContext) {
+			return gorm.ErrRecordNotFound
+		}
 		serverID := k8sContext.KubernetesServerID
+		if err := lockKubernetesClusterData(tx, serverID); err != nil {
+			return err
+		}
+		healed := repairMissingConnectionFields(connection, &defaults)
+		contextUpdates := map[string]any{}
 		if serverID != nil && !serverID.IsNil() && connection.Metadata["kubernetesServerId"] != serverID.String() {
 			connection.Metadata["kubernetesServerId"] = serverID.String()
 			healed = true
+		}
+		if serverID != nil && !serverID.IsNil() && (persisted.KubernetesServerID == nil || *persisted.KubernetesServerID != *serverID) {
+			contextUpdates["kubernetes_server_id"] = serverID
+		}
+		if k8sContext.Version != "" && k8sContext.Version != persisted.Version {
+			contextUpdates["version"] = k8sContext.Version
+		}
+		if len(contextUpdates) != 0 {
+			if err := tx.Model(&persisted).Updates(contextUpdates).Error; err != nil {
+				return err
+			}
 		}
 		if !healed {
 			return nil
@@ -539,6 +624,14 @@ func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *co
 	var updated connections.Connection
 	var applied, advanced bool
 	err := connectionConditionTransaction(cp.DB.DB, func(tx *gorm.DB) error {
+		if tx.Name() == "sqlite" {
+			// Start the write transaction before reading the current row. A
+			// concurrent event insert could otherwise invalidate a read snapshot
+			// before SQLite promotes it to a writer.
+			if err := tx.Exec("UPDATE connections SET status = status WHERE 0").Error; err != nil {
+				return err
+			}
+		}
 		var err error
 		updated, err = connectionForUpdate(tx, id)
 		if errors.Is(err, gorm.ErrRecordNotFound) && (observed != nil || fromStatuses != nil) {

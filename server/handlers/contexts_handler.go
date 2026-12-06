@@ -230,17 +230,18 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		return
 	}
 
-	// Refuse to start a deletion when cleanup cannot obtain its context list.
-	// Returning an error here leaves the operation retryable and makes the
-	// skipped cleanup visible to the caller.
-	contexts, listErr := loadContextsForDeletion(provider, token)
-	if listErr != nil {
-		handlerErr := ErrGetK8sContexts(listErr)
-		if h.log != nil {
-			h.log.Error(handlerErr)
+	var contexts []*models.K8sContext
+	if !local {
+		var listErr error
+		contexts, listErr = loadContextsForDeletion(provider, token)
+		if listErr != nil {
+			handlerErr := ErrGetK8sContexts(listErr)
+			if h.log != nil {
+				h.log.Error(handlerErr)
+			}
+			writeMeshkitError(w, handlerErr, http.StatusInternalServerError)
+			return
 		}
-		writeMeshkitError(w, handlerErr, http.StatusInternalServerError)
-		return
 	}
 
 	description := fmt.Sprintf("Delete request received for kubernetes context \"%s\"", k8scontext.Name)
@@ -278,15 +279,14 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		var retired *connections.Connection
 		var retiredContext *models.K8sContext
 		var retirementEvents []events.Event
-		retired, retiredContext, retirementEvents, err = localProvider.RetireConnection(*deletion, observed.CreatedAt, &connections.ConnectionPayload{}, &k8scontext)
+		retired, retiredContext, retirementEvents, _, err = localProvider.RetireConnection(*deletion, observed.CreatedAt, &connections.ConnectionPayload{}, &k8scontext)
 		if connectionResourceNotFound(err) {
 			writeMeshkitError(w, models.ErrResultNotFound(err), http.StatusNotFound)
 			return
 		}
 		if err == nil {
 			h.publishConnectionEvents(retirementEvents)
-			teardownCtx := context.WithValue(req.Context(), models.AllKubeClusterKey, contexts)
-			h.queueLocalKubernetesTeardown(teardownCtx, retiredContext, retired, false, userID, token, localProvider)
+			h.queueLocalKubernetesTeardown(req.Context(), retiredContext, retired, false, userID, token, localProvider)
 		}
 	}
 	// A machine that never initialized has no FSM state to unwind and no

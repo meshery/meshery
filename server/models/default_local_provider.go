@@ -551,6 +551,9 @@ func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, addit
 		if err != nil {
 			return err
 		}
+		if err := lockKubernetesClusterData(tx, storedContext.KubernetesServerID); err != nil {
+			return err
+		}
 		contextErr := saveK8sContextIfMissing(tx, &storedContext)
 		if contextErr != nil && !errors.Is(contextErr, ErrContextAlreadyPersisted) {
 			return contextErr
@@ -1587,7 +1590,7 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	return l.UpdateConnection(nil, &connection)
 }
 
-func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload) (*connections.Connection, connections.ConnectionStatus, bool, error) {
+func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload, owner core.Uuid) (*connections.Connection, connections.ConnectionStatus, bool, error) {
 	defer LockConnectionTransition(observed.ID)()
 	var updated connections.Connection
 	var prior connections.ConnectionStatus
@@ -1626,6 +1629,16 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 	if transitionChanged {
 		connectionMetadataEdits.Delete(observed.ID)
 		l.ConnectionPersister.discardSupersededWork(observed.ID, &updated)
+	}
+	if update.Status != "" {
+		work := l.ConnectionPersister.workForTransition(&updated)
+		if work.request == nil {
+			work.request = &kubernetesStatusRequest{
+				owner: owner,
+				recovery: updated.Status == connections.DISCOVERED ||
+					(updated.Status == connections.CONNECTED && prior == connections.NOTFOUND),
+			}
+		}
 	}
 	return &updated, prior, transitionChanged, nil
 }

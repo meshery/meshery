@@ -806,101 +806,161 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 		sid = k8sContext.KubernetesServerID.String()
 	}
 
-	// Retrieve contexts from context; if missing (e.g. background context or connection deletion),
-	// load from the provider so cluster reference counting remains accurate.
-	k8sctxs, ok := ctx.Value(AllKubeClusterKey).([]*K8sContext)
-	if (!ok || len(k8sctxs) == 0) && provider != nil {
-		if loaded, err := provider.LoadAllK8sContext(token); err != nil {
-			if log != nil {
-				log.Error(err)
+	_, local := provider.(*DefaultLocalProvider)
+	if local {
+		if sid == "" || sid == uuid.Nil.String() {
+			return
+		}
+	} else {
+		// Retrieve contexts from context; if missing (e.g. background context or connection deletion),
+		// load from the provider so cluster reference counting remains accurate.
+		k8sctxs, ok := ctx.Value(AllKubeClusterKey).([]*K8sContext)
+		if (!ok || len(k8sctxs) == 0) && provider != nil {
+			if loaded, err := provider.LoadAllK8sContext(token); err != nil {
+				if log != nil {
+					log.Error(err)
+				}
+				return
+			} else if len(loaded) > 0 {
+				k8sctxs = loaded
+				ok = true
+			}
+		}
+
+		if sid == "" && len(k8sctxs) > 0 {
+			for _, k8ctx := range k8sctxs {
+				if k8ctx == nil {
+					continue
+				}
+				if k8ctx.ID == ctxID && k8ctx.KubernetesServerID != nil {
+					sid = k8ctx.KubernetesServerID.String()
+					break
+				}
+			}
+		}
+
+		if sid == "" && provider != nil {
+			if storedCtx, err := provider.GetK8sContext(token, ctxID); err == nil && storedCtx.KubernetesServerID != nil {
+				sid = storedCtx.KubernetesServerID.String()
+			}
+		}
+
+		if sid == "" {
+			if !ok || len(k8sctxs) == 0 {
+				event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription("No Kubernetes context specified, please choose a context from context switcher")
+				if userUUID != uuid.Nil {
+					event = event.FromOwner(userUUID)
+				}
+				builtEvent := event.Build()
+				persistAndPublish(builtEvent)
 			}
 			return
-		} else if len(loaded) > 0 {
-			k8sctxs = loaded
-			ok = true
 		}
-	}
 
-	if sid == "" && len(k8sctxs) > 0 {
 		for _, k8ctx := range k8sctxs {
-			if k8ctx == nil {
+			if k8ctx == nil || k8ctx.ID == ctxID {
 				continue
 			}
-			if k8ctx.ID == ctxID && k8ctx.KubernetesServerID != nil {
-				sid = k8ctx.KubernetesServerID.String()
-				break
+			if k8ctx.KubernetesServerID != nil && k8ctx.KubernetesServerID.String() == sid {
+				return
 			}
 		}
 	}
 
-	if sid == "" && provider != nil {
-		if storedCtx, err := provider.GetK8sContext(token, ctxID); err == nil && storedCtx.KubernetesServerID != nil {
-			sid = storedCtx.KubernetesServerID.String()
-		}
-	}
-
-	if sid == "" {
-		if !ok || len(k8sctxs) == 0 {
-			event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription("No Kubernetes context specified, please choose a context from context switcher")
-			if userUUID != uuid.Nil {
-				event = event.FromOwner(userUUID)
-			}
-			builtEvent := event.Build()
-			persistAndPublish(builtEvent)
-		}
-		return
-	}
-
-	// Counts the reference of the serverID across all active contexts other than the one being deleted.
-	// As multiple contexts can refer to the same serverID, only flush if no other active context references it.
-	otherRefCount := 0
-	for _, k8ctx := range k8sctxs {
-		if k8ctx == nil || k8ctx.ID == ctxID {
-			continue
-		}
-		if k8ctx.KubernetesServerID != nil && k8ctx.KubernetesServerID.String() == sid {
-			otherRefCount++
-		}
-	}
-
-	// Flush only when no other active context references this Kubernetes server.
-	if otherRefCount == 0 {
-		if provider == nil || provider.GetGenericPersister() == nil {
-			event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("Error flushing MeshSync data for %s", ctxName)).WithMetadata(map[string]interface{}{
-				"error": ErrEmptyMeshSyncHandler(),
-			})
-			if userUUID != uuid.Nil {
-				event = event.FromOwner(userUUID)
-			}
-			builtEvent := event.Build()
-			persistAndPublish(builtEvent)
-			return
-		}
-
-		dbHandler := provider.GetGenericPersister()
-		unlock := lockDatabaseHandler(dbHandler)
-		err := FlushMeshSyncResourcesForCluster(dbHandler, sid)
-		unlock()
-		if err != nil {
-			event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("Error flushing MeshSync data for %s", ctxName)).WithMetadata(map[string]interface{}{
-				"error": ErrFlushMeshSyncData(err, ctxName, serverURL),
-			})
-			if userUUID != uuid.Nil {
-				event = event.FromOwner(userUUID)
-			}
-			builtEvent := event.Build()
-			persistAndPublish(builtEvent)
-			return
-		}
-
-		event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Informational).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("MeshSync data flushed for context %s", ctxName))
+	if provider == nil || provider.GetGenericPersister() == nil {
+		event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("Error flushing MeshSync data for %s", ctxName)).WithMetadata(map[string]interface{}{
+			"error": ErrEmptyMeshSyncHandler(),
+		})
 		if userUUID != uuid.Nil {
 			event = event.FromOwner(userUUID)
 		}
 		builtEvent := event.Build()
-		// Also add context name, as id is not helpful
 		persistAndPublish(builtEvent)
+		return
 	}
+
+	dbHandler := provider.GetGenericPersister()
+	unlock := lockDatabaseHandler(dbHandler)
+	var err error
+	flushed := true
+	if local {
+		flushed, err = flushRetiredCluster(ctx, dbHandler, k8sContext, sid)
+	} else {
+		err = FlushMeshSyncResourcesForCluster(dbHandler, sid)
+	}
+	unlock()
+	if err != nil {
+		event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("Error flushing MeshSync data for %s", ctxName)).WithMetadata(map[string]interface{}{
+			"error": ErrFlushMeshSyncData(err, ctxName, serverURL),
+		})
+		if userUUID != uuid.Nil {
+			event = event.FromOwner(userUUID)
+		}
+		builtEvent := event.Build()
+		persistAndPublish(builtEvent)
+		return
+	}
+	if !flushed {
+		return
+	}
+
+	event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Informational).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("MeshSync data flushed for context %s", ctxName))
+	if userUUID != uuid.Nil {
+		event = event.FromOwner(userUUID)
+	}
+	builtEvent := event.Build()
+	// Also add context name, as id is not helpful
+	persistAndPublish(builtEvent)
+}
+
+func flushRetiredCluster(ctx context.Context, db *database.Handler, retired K8sContext, clusterID string) (bool, error) {
+	if db.DB == nil {
+		return false, ErrEmptyMeshSyncHandler()
+	}
+	connectionID := uuid.FromStringOrNil(retired.ConnectionID)
+	if connectionID.IsNil() {
+		return false, nil
+	}
+	flushed := false
+	err := connectionConditionTransaction(db.WithContext(ctx), func(tx *gorm.DB) error {
+		connection, err := connectionForUpdate(tx, connectionID)
+		if err != nil && !stderrors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err == nil && connection.Status != connections.DELETED {
+			return nil
+		}
+		if err := lockKubernetesClusterData(tx, retired.KubernetesServerID); err != nil {
+			return err
+		}
+		refs := tx.Model(&K8sContext{}).Where("(kubernetes_server_id = ? OR kubernetes_server_id IS NULL OR kubernetes_server_id = ?)", clusterID, uuid.Nil)
+		if err == nil {
+			linked := kubernetesContextsForConnection(tx, connectionID).Model(&K8sContext{}).Select("id").Where("id = ?", retired.ID)
+			refs = refs.Where("id NOT IN (?)", linked)
+		}
+		var count int64
+		if err := refs.Count(&count).Error; err != nil || count != 0 {
+			return err
+		}
+		if err := tx.Model(&connections.Connection{}).
+			Where("id <> ? AND (status IS NULL OR status <> ?) AND metadata ->> 'kubernetesServerId' = ?", connectionID, connections.DELETED, clusterID).
+			Count(&count).Error; err != nil || count != 0 {
+			return err
+		}
+		if err := flushMeshSyncResourcesForCluster(tx, clusterID); err != nil {
+			return err
+		}
+		flushed = true
+		return nil
+	})
+	return flushed, err
+}
+
+func lockKubernetesClusterData(tx *gorm.DB, serverID *core.Uuid) error {
+	if tx.Name() != "postgres" || serverID == nil || serverID.IsNil() {
+		return nil
+	}
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtext('meshery_kubernetes_cluster_data'), hashtext(?))", serverID.String()).Error
 }
 
 func lockDatabaseHandler(db *database.Handler) func() {
@@ -937,23 +997,27 @@ func FlushMeshSyncResourcesForCluster(db *database.Handler, clusterID string) er
 	// Run all deletes in one transaction so a mid-way failure rolls back rather than
 	// leaving the cluster partially flushed (e.g. children gone but parents kept).
 	return db.Transaction(func(tx *gorm.DB) error {
-		// The IDs of the resources being removed; reused as the scoping subquery for
-		// every child delete since each child row shares the parent resource's id.
-		resourceIDs := tx.Model(&meshsyncmodel.KubernetesResource{}).
-			Select("id").
-			Where("cluster_id = ?", clusterID)
-
-		// Child rows keyed by the parent resource's id, deleted before the parent so
-		// the subquery still resolves.
-		for _, child := range meshSyncResourceChildModels() {
-			if err := tx.Where("id IN (?)", resourceIDs).Delete(child).Error; err != nil {
-				return err
-			}
-		}
-
-		// Finally remove the parent resources for the cluster.
-		return tx.Where("cluster_id = ?", clusterID).Delete(&meshsyncmodel.KubernetesResource{}).Error
+		return flushMeshSyncResourcesForCluster(tx, clusterID)
 	})
+}
+
+func flushMeshSyncResourcesForCluster(tx *gorm.DB, clusterID string) error {
+	// The IDs of the resources being removed; reused as the scoping subquery for
+	// every child delete since each child row shares the parent resource's id.
+	resourceIDs := tx.Model(&meshsyncmodel.KubernetesResource{}).
+		Select("id").
+		Where("cluster_id = ?", clusterID)
+
+	// Child rows keyed by the parent resource's id, deleted before the parent so
+	// the subquery still resolves.
+	for _, child := range meshSyncResourceChildModels() {
+		if err := tx.Where("id IN (?)", resourceIDs).Delete(child).Error; err != nil {
+			return err
+		}
+	}
+
+	// Finally remove the parent resources for the cluster.
+	return tx.Where("cluster_id = ?", clusterID).Delete(&meshsyncmodel.KubernetesResource{}).Error
 }
 
 // meshSyncResourceChildModels lists the MeshSync tables whose rows share their

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,7 +19,48 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestWarmKubernetesRegistrationSkipsSupersededTransition(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	conn, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.DISCOVERED})
+	require.NoError(t, err)
+	registered := make(chan struct{}, 1)
+	inst, err := kubernetes.New(conn.ID.String(), uuid.Nil, h.log)
+	require.NoError(t, err)
+	inst.Provider = provider
+	inst.ConnectionCreatedAt = &conn.CreatedAt
+	inst.CurrentState = machines.DISCOVERED
+	inst.Context = &kubernetes.MachineCtx{}
+	inst.States[machines.REGISTERED] = machines.State{Action: &recordingDeleteAction{deleted: registered}}
+	h.ConnectionToStateMachineInstanceTracker.Add(conn.ID, inst)
+
+	stale := false
+	require.NoError(t, provider.ConnectionPersister.DB.Callback().Query().After("gorm:query").Register("test:ignore_registration", func(tx *gorm.DB) {
+		if stale || tx.Statement.Table != "connections" || tx.Error != nil {
+			return
+		}
+		stale = true
+		_, err := provider.ConnectionPersister.UpdateConnectionStatusByID(conn.ID, connections.IGNORED)
+		if err != nil {
+			_ = tx.AddError(errors.Join(errors.New("ignore connection during registration"), err))
+		}
+	}))
+	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+		ID: &conn.ID, Kind: "kubernetes", Status: connectionv1beta3.ConnectionRegistrationEventStatusRegister,
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ProcessConnectionRegistration(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Empty(t, registered)
+	stored, err := provider.ConnectionPersister.GetConnection(conn.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, connections.IGNORED, stored.Status)
+}
 
 // The Create Connection wizard sends {"status":"register"} for every
 // non-Kubernetes kind. Kinds without a verification step (github,
