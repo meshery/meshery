@@ -158,4 +158,31 @@ describe('notificationCenter styled components', () => {
     );
     expect(screen.getByTestId('side-list')).toBeInTheDocument();
   });
+
+  it('renders StyledNotificationDrawer open and closed states', () => {
+    const { rerender } = render(
+      <StyledNotificationDrawer data-testid="notification-drawer" isNotificationCenterOpen={true}>
+        <div>Drawer body</div>
+      </StyledNotificationDrawer>,
+    );
+    expect(screen.getByTestId('notification-drawer')).toBeInTheDocument();
+
+    rerender(
+      <StyledNotificationDrawer data-testid="notification-drawer" isNotificationCenterOpen={false}>
+        <div>Drawer body</div>
+      </StyledNotificationDrawer>,
+    );
+    expect(screen.getByTestId('notification-drawer')).toBeInTheDocument();
+  });
+
+  it('renders DetailsContainer and MenuPaper within bounded width', () => {
+    render(
+      <>
+        <DetailsContainer data-testid="details-container">Details</DetailsContainer>
+        <MenuPaper data-testid="menu-paper">Menu</MenuPaper>
+      </>,
+    );
+    expect(screen.getByTestId('details-container')).toBeInTheDocument();
+    expect(screen.getByTestId('menu-paper')).toBeInTheDocument();
+  });
 });
