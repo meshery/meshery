@@ -85,6 +85,7 @@ format: JSON
 id: fda1c4e7-14ae-4435-8236-adfb9cea0395
 metadata:
   configurationUISchema: ""
+  customMetadata: preserved
   genealogy: ""
   instanceDetails: null
   isAnnotation: false
