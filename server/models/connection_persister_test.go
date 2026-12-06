@@ -41,16 +41,32 @@ func TestGetConnectionsFiltersByConnectionType(t *testing.T) {
 		}
 	}
 
-	page, err := cp.GetConnections("", "", 0, 10, "", nil, nil, []string{"telemetry"}, "")
-	if err != nil {
-		t.Fatalf("GetConnections: %v", err)
-	}
-	if page.TotalCount != 2 || len(page.Connections) != 2 {
-		t.Fatalf("type=telemetry returned totalCount=%d, %d rows; want 2", page.TotalCount, len(page.Connections))
-	}
-	for _, c := range page.Connections {
-		if c.ConnectionType != "telemetry" {
-			t.Errorf("connection %q has type %q, want telemetry", c.Name, c.ConnectionType)
-		}
+	// The `type` and `connection_type` filter aliases, in both the "key value"
+	// and the JSON form, must all match the two telemetry fixtures above.
+	for _, tc := range []struct {
+		name     string
+		filter   string
+		connType []string
+	}{
+		{name: "connType argument", connType: []string{"telemetry"}},
+		{name: "type filter", filter: "type telemetry"},
+		{name: "connection_type filter", filter: "connection_type telemetry"},
+		{name: "type JSON filter", filter: `{"type":"telemetry"}`},
+		{name: "connection_type JSON filter", filter: `{"connection_type":"telemetry"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, err := cp.GetConnections("", "", 0, 10, tc.filter, nil, nil, tc.connType, "")
+			if err != nil {
+				t.Fatalf("GetConnections: %v", err)
+			}
+			if page.TotalCount != 2 || len(page.Connections) != 2 {
+				t.Fatalf("returned totalCount=%d, %d rows; want 2", page.TotalCount, len(page.Connections))
+			}
+			for _, c := range page.Connections {
+				if c.ConnectionType != "telemetry" {
+					t.Errorf("connection %q has type %q, want telemetry", c.Name, c.ConnectionType)
+				}
+			}
+		})
 	}
 }

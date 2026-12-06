@@ -7829,6 +7829,23 @@
       "suggestedRemediation": [
         "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
       ]
+    },
+    {
+      "code": "meshery-server-1507",
+      "moniker": "ErrMigrateConnectionTypeColumnCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1507",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not copy connection types into the column it now reads them from",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2
