@@ -16,10 +16,11 @@ A performance profile saves a load test's configuration so you can run the same 
 2. Keep every result of a test in one place, under its profile.
 3. Rename a profile that started as an ad hoc test so you can reuse it.
 
-With the Local Provider, the profile list and the profile details report the same
-run history. `totalResults` counts the results saved for that profile, and
-`lastRun` shows when the Local Provider recorded the most recent result. A profile with no
-saved results has a count of zero and no last-run time.
+After a load test finishes, the Local Provider timestamps each result as it
+saves it under the profile. In both the profile list and the profile details,
+`totalResults` counts the profile's saved results and `lastRun` shows the most
+recent save time in UTC. A profile with no saved results has a count of zero
+and no last-run time.
 
 ## Load Generators
 
