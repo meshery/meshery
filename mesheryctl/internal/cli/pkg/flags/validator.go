@@ -196,8 +196,14 @@ func GetFlagValidator() *FlagValidator {
 
 func InitValidators(cmd *cobra.Command) {
 	flagValidator := GetFlagValidator()
-	ctx := context.WithValue(context.Background(), FlagValidatorKey, flagValidator)
-	cmd.SetContext(ctx)
+	// Preserve a context set by the caller (for example through
+	// ExecuteContext) so its deadline and cancellation still reach the
+	// command's work; fall back to Background for commands run bare.
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd.SetContext(context.WithValue(ctx, FlagValidatorKey, flagValidator))
 }
 
 func ValidateCmdFlags[T any](cmd *cobra.Command, cmdFlags *T) error {
