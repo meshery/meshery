@@ -96,6 +96,11 @@ func TestGetControlPlanes_AllMeshIncludesCiliumWithoutKubeSystemFalsePositives(t
 			assert.Equal(t, "cilium-agent-alpha", byName["cilium_service_mesh"][0].Name)
 			require.Len(t, byName["istio"], 1)
 			assert.Equal(t, "istiod-1", byName["istio"][0].Name)
+			for _, cp := range allRes {
+				for _, member := range cp.Members {
+					assert.NotEqual(t, "coredns-5d78c9869d-abcde", member.Name, "unrelated kube-system pod leaked into %s", cp.Name)
+				}
+			}
 
 			// 3. filter.Type == nil behaves identically.
 			nilTypeRes, err := r.getControlPlanes(tc.ctx, provider, &model.ServiceMeshFilter{
