@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +26,8 @@ import (
 // ConnectionPersister is the persister for persisting
 // connections on the database
 type ConnectionPersister struct {
-	DB *database.Handler
+	DB             *database.Handler
+	transitionWork sync.Map
 }
 
 // GetConnections returns all of the connections
@@ -178,11 +180,15 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 		connection.ID = id
 	}
 
+	defer LockConnectionTransition(connection.ID)()
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
 		*connection, _, err = saveConnectionIfMissing(tx, connection)
 		return err
 	})
+	if err == nil {
+		cp.discardSupersededWork(connection.ID, connection)
+	}
 	return connection, err
 }
 
@@ -208,6 +214,7 @@ func saveConnectionIfMissing(tx *gorm.DB, defaults *connections.Connection) (con
 // DeleteConnectionById deletes a connection by its ID.
 // Any related Kubernetes context and environment connection mappings are also removed.
 func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*connections.Connection, error) {
+	defer LockConnectionTransition(connectionID)()
 	var connection connections.Connection
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -229,6 +236,7 @@ func (cp *ConnectionPersister) DeleteConnectionById(connectionID core.Uuid) (*co
 	}
 
 	connectionMetadataEdits.Delete(connectionID)
+	cp.discardSupersededWork(connectionID, nil)
 	return &connection, nil
 }
 
@@ -255,12 +263,15 @@ func kubernetesContextsForConnection(tx *gorm.DB, id core.Uuid) *gorm.DB {
 
 func connectionForUpdate(tx *gorm.DB, id core.Uuid) (connections.Connection, error) {
 	var connection connections.Connection
-	query := tx.Where("id = ?", id)
-	if tx.Name() == "postgres" {
-		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-	}
-	err := query.Take(&connection).Error
+	err := lockPersistedRow(tx).Take(&connection, "id = ?", id).Error
 	return connection, err
+}
+
+func lockPersistedRow(query *gorm.DB) *gorm.DB {
+	if query.Name() == "postgres" {
+		return query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	return query
 }
 
 func SameConnectionTransition(current, observed *connections.Connection) bool {
@@ -295,6 +306,32 @@ func LockConnectionTransition(id core.Uuid) func() {
 	return lock.Unlock
 }
 
+type connectionTransitionWork struct {
+	connection connections.Connection
+	ctx        context.Context
+	cancel     context.CancelFunc
+}
+
+func (cp *ConnectionPersister) ConnectionTransitionContext(connection *connections.Connection) context.Context {
+	cp.discardSupersededWork(connection.ID, connection)
+	if value, ok := cp.transitionWork.Load(connection.ID); ok {
+		return value.(connectionTransitionWork).ctx
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cp.transitionWork.Store(connection.ID, connectionTransitionWork{connection: *connection, ctx: ctx, cancel: cancel})
+	return ctx
+}
+
+func (cp *ConnectionPersister) discardSupersededWork(id core.Uuid, current *connections.Connection) {
+	if value, ok := cp.transitionWork.Load(id); ok {
+		work := value.(connectionTransitionWork)
+		if current == nil || !SameConnectionTransition(current, &work.connection) {
+			work.cancel()
+			cp.transitionWork.Delete(id)
+		}
+	}
+}
+
 func recordConnectionMetadataEdit(before, after *connections.Connection) {
 	edit := connectionMetadataEdit{createdAt: before.CreatedAt, status: before.Status, first: before.UpdatedAt, last: after.UpdatedAt}
 	if value, ok := connectionMetadataEdits.Load(before.ID); ok {
@@ -308,7 +345,7 @@ func recordConnectionMetadataEdit(before, after *connections.Connection) {
 
 func (l *DefaultLocalProvider) KubernetesConnectionForContext(id core.Uuid, context K8sContext, expected *connections.Connection, link bool) (*connections.Connection, error) {
 	var connection connections.Connection
-	err := l.ConnectionPersister.DB.Transaction(func(tx *gorm.DB) error {
+	checkBinding := func(tx *gorm.DB) error {
 		var err error
 		connection, err = connectionForUpdate(tx, id)
 		if err != nil {
@@ -319,7 +356,7 @@ func (l *DefaultLocalProvider) KubernetesConnectionForContext(id core.Uuid, cont
 			return gorm.ErrRecordNotFound
 		}
 		var persisted K8sContext
-		if err := tx.Take(&persisted, "id = ?", context.ID).Error; err != nil {
+		if err := lockPersistedRow(tx).Take(&persisted, "id = ?", context.ID).Error; err != nil {
 			return err
 		}
 		if !sameKubernetesContext(&persisted, &context) ||
@@ -330,7 +367,14 @@ func (l *DefaultLocalProvider) KubernetesConnectionForContext(id core.Uuid, cont
 			return tx.Model(&persisted).Update("connection_id", id.String()).Error
 		}
 		return kubernetesContextsForConnection(tx, id).Select("id").Take(&K8sContext{}, "id = ?", persisted.ID).Error
-	})
+	}
+	db := l.ConnectionPersister.DB.DB
+	var err error
+	if link {
+		err = connectionConditionTransaction(db, checkBinding)
+	} else {
+		err = db.Transaction(checkBinding)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -469,6 +513,7 @@ func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *co
 	}
 	if advanced {
 		connectionMetadataEdits.Delete(id)
+		cp.discardSupersededWork(id, &updated)
 	}
 	return true, &updated, nil
 }

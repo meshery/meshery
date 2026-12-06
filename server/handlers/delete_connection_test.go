@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -642,6 +643,82 @@ func TestPutDeletedClassifiesRetirementByStoredKind(t *testing.T) {
 	}
 }
 
+func TestLocalRetirementClassifiesLegacyConnectionAfterImport(t *testing.T) {
+	for _, method := range []string{http.MethodDelete, http.MethodPut} {
+		t.Run(method, func(t *testing.T) {
+			h, provider := newDeleteConnectionFixture(t)
+			kube := models.K8sContext{Name: "legacy"}
+			kubeID, err := models.K8sContextGenerateID(kube)
+			require.NoError(t, err)
+			id := uuid.FromStringOrNil(kubeID)
+			conn, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{ID: id, Status: connections.NOTFOUND})
+			require.NoError(t, err)
+			deleted := make(chan struct{}, 1)
+			inst, err := kubernetes.New(id.String(), uuid.Nil, h.log)
+			require.NoError(t, err)
+			inst.Provider = provider
+			inst.ConnectionCreatedAt = &conn.CreatedAt
+			inst.Context = &kubernetes.MachineCtx{K8sContext: models.K8sContext{ID: kubeID, ConnectionID: id.String()}}
+			inst.States[machines.DELETED] = machines.State{Action: &recordingDeleteAction{deleted: deleted}}
+			h.ConnectionToStateMachineInstanceTracker.Add(id, inst)
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			key := models.KubernetesUnreachableConditionKey(id)
+			opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(user.ID).WithCategory("connection").
+				WithAction("update").WithSeverity(events.Error).WithCorrelationKey(key).Build(), "")
+			require.NoError(t, err)
+			var paused atomic.Bool
+			read, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			db := provider.ConnectionPersister.DB
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:pause_legacy_connection_read", func(tx *gorm.DB) {
+				if tx.Statement.Table == "connections" && paused.CompareAndSwap(false, true) {
+					close(read)
+					<-release
+				}
+			}))
+			req := httptest.NewRequest(method, "/api/integrations/connections/"+id.String(), strings.NewReader(`{"status":"deleted"}`))
+			req = mux.SetURLVars(req, map[string]string{"connectionId": id.String()})
+			rec := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if method == http.MethodDelete {
+					h.DeleteConnection(rec, req, nil, user, provider)
+				} else {
+					h.UpdateConnectionById(rec, req, nil, user, provider)
+				}
+			}()
+			select {
+			case <-read:
+			case <-time.After(5 * time.Second):
+				t.Fatal("handler did not observe the legacy connection")
+			}
+			imported, err := provider.SaveLocalK8sContext(&kube, nil)
+			require.NoError(t, err)
+			require.True(t, imported.CreatedAt.Equal(conn.CreatedAt))
+			unblock()
+			<-done
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			select {
+			case <-deleted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("retirement did not schedule Kubernetes teardown")
+			}
+			var condition events.Event
+			require.NoError(t, db.Take(&condition, "id = ?", opened.Event.ID).Error)
+			require.NotNil(t, condition.ResolvedAt)
+			if method == http.MethodDelete {
+				require.ErrorIs(t, db.Take(&models.K8sContext{}, "id = ?", kube.ID).Error, gorm.ErrRecordNotFound)
+			} else {
+				stored, err := provider.ConnectionPersister.GetConnection(id, "")
+				require.NoError(t, err)
+				require.Equal(t, connections.DELETED, stored.Status)
+			}
+		})
+	}
+}
+
 func TestDeleteConnectionResolvesUnreachableConditionWhenLookupFails(t *testing.T) {
 	h, provider := newDeleteConnectionFixture(t)
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
@@ -989,6 +1066,8 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			h, provider := newDeleteConnectionFixture(t)
 			tracker := h.ConnectionToStateMachineInstanceTracker
 			ctx := context.Background()
+			operatorTracker := models.NewOperatorTracker(false)
+			registration := models.NewComponentsRegistrationHelper(h.log)
 			api := httptest.NewServer(http.NotFoundHandler())
 			defer api.Close()
 			k8sContext := models.K8sContext{
@@ -1025,6 +1104,12 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 			if tc.hardDelete {
 				var oldCtx *kubernetes.MachineCtx
 				oldCtx, oldStopped = newRunningMachineContext(original.ID)
+				oldCtx.OperatorTracker = operatorTracker
+				oldCtx.K8sCompRegHelper = registration.UpdateContexts([]*models.K8sContext{&oldCtx.K8sContext})
+				oldCtx.MesheryCtrlsHelper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator).
+					DeployUndeployedOperators(operatorTracker, oldCtx.K8sContext).
+					SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+				require.Len(t, operatorTracker.OperatorConsumers(oldCtx.K8sContext), 1)
 				tracker.Add(original.ID, &machines.StateMachine{ID: original.ID, ConnectionCreatedAt: &original.CreatedAt, Context: oldCtx})
 			}
 			deletion := events.NewEvent().ActedUpon(original.ID).FromOwner(uuid.Must(uuid.NewV4())).
@@ -1068,6 +1153,9 @@ func TestKubernetesTeardownLeavesActiveReplacement(t *testing.T) {
 				default:
 					t.Fatal("evicted machine did not stop its MeshSync handler")
 				}
+				require.Empty(t, operatorTracker.OperatorConsumers(machineCtx.K8sContext))
+				_, registered := registration.GetContextRegistrationStatus(machineCtx.K8sContext.ID)
+				require.False(t, registered)
 			}
 			if _, err := helpers.TeardownKubernetesConnection(ctx, machineCtx, retired, tc.hardDelete, uuid.Nil, tracker, h.log, provider); err != nil {
 				t.Fatal(err)

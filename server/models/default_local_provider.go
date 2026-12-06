@@ -556,7 +556,7 @@ func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, addit
 			return contextErr
 		}
 		var linked K8sContext
-		if err := tx.Take(&linked, "id = ?", storedContext.ID).Error; err != nil {
+		if err := lockPersistedRow(tx).Take(&linked, "id = ?", storedContext.ID).Error; err != nil {
 			return err
 		}
 		if linked.ConnectionID != "" && uuid.FromStringOrNil(linked.ConnectionID) != defaults.ID {
@@ -586,6 +586,7 @@ func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, addit
 	if err != nil {
 		return connections.Connection{}, ErrPersistConnection(err)
 	}
+	l.ConnectionPersister.discardSupersededWork(stored.ID, &stored)
 	k8sContext.ID, k8sContext.ConnectionID = storedContext.ID, storedContext.ConnectionID
 	k8sContext.CreatedAt = storedContext.CreatedAt
 	return stored, nil
@@ -1613,6 +1614,7 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 	}
 	if !metadataOnly {
 		connectionMetadataEdits.Delete(observed.ID)
+		l.ConnectionPersister.discardSupersededWork(observed.ID, &updated)
 	}
 	return &updated, prior, nil
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/meshery/meshery/server/machines"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 )
 
@@ -27,10 +29,22 @@ func (da *DisconnectAction) Execute(ctx context.Context, machineCtx interface{},
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	machinectx.SetDisconnected(true)
-
-	k8sCtx := machinectx.K8sContextSnapshot()
-	machinectx.detachFromClusterAsync(ctx, k8sCtx)
+	machines.AfterConnectionTransition(ctx, func(accepted *connections.Connection) {
+		machinectx.SetDisconnected(true)
+		k8sCtx := machinectx.K8sContextSnapshot()
+		if accepted == nil {
+			machinectx.detachFromClusterAsync(ctx, k8sCtx)
+			return
+		}
+		provider := ctx.Value(models.ProviderCtxKey).(models.Provider)
+		go func() {
+			unlock, _, current := lockCurrentConnectionTransition(provider, accepted)
+			if current {
+				defer unlock()
+				machinectx.detachFromCluster(ctx, k8sCtx)
+			}
+		}()
+	})
 
 	return machines.NoOp, nil, nil
 }

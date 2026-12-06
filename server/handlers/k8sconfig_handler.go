@@ -307,21 +307,15 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			ctx.ConnectionID = connection.ID.String()
 			eventBuilder.ActedUpon(connection.ID)
 			status := connection.Status
-			localProvider, local := provider.(*models.DefaultLocalProvider)
+			_, local := provider.(*models.DefaultLocalProvider)
 			// Guard against a provider returning a saved k8s connection with an
 			// empty status (observed when re-importing an already-existing
 			// cluster). A persisted context is at least DISCOVERED; normalize and
 			// persist the correction so the connection never surfaces without a
 			// status.
-			if status == "" {
+			if !local && status == "" {
 				status = connections.DISCOVERED
-				var corrected *connections.Connection
-				var uerr error
-				if local {
-					_, corrected, uerr = localProvider.ConnectionPersister.UpdateConnectionInstanceStatusIf(&connection, status)
-				} else {
-					corrected, _, uerr = provider.UpdateConnectionStatusByID(token, connection.ID, status)
-				}
+				corrected, _, uerr := provider.UpdateConnectionStatusByID(token, connection.ID, status)
 				if uerr != nil {
 					log.Warn(uerr)
 				} else if corrected != nil {

@@ -360,9 +360,12 @@ func (l *DefaultLocalProvider) ResolveConnectionCondition(event events.Event, ob
 	return stored, verified, nil
 }
 
+func openConnectionConditions(tx *gorm.DB, key string) *gorm.DB {
+	return tx.Where(openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?", key, uuid.Nil)
+}
+
 func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Time) ([]events.Event, error) {
-	query := tx.Where(openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?",
-		*event.CorrelationKey, uuid.Nil)
+	query := openConnectionConditions(tx, *event.CorrelationKey)
 	if tx.Name() == "postgres" {
 		// Read the latest committed failure and lock rows in a consistent
 		// order so overlapping recoveries can wait on each other safely.
@@ -425,28 +428,31 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		if !connection.CreatedAt.Equal(createdAt) {
 			return ErrResultNotFound(gorm.ErrRecordNotFound)
 		}
-		kubernetes, err := isPersistedKubernetesConnection(tx, &connection)
-		if err != nil {
-			return err
-		}
-		if !kubernetes {
-			return fmt.Errorf("connection %s is no longer Kubernetes", connection.ID)
-		}
-		var linked K8sContext
-		contexts := kubernetesContextsForConnection(tx, connection.ID)
-		if observedContext != nil {
-			contexts = contexts.Where("id = ?", observedContext.ID)
-		}
-		if err := contexts.Order("id").Take(&linked).Error; err == nil {
-			if observedContext != nil && !sameKubernetesContext(&linked, observedContext) {
-				return ErrResultNotFound(gorm.ErrRecordNotFound)
+		kubernetes := strings.EqualFold(connection.Kind, "kubernetes")
+		if kubernetes || connection.Kind == "" {
+			var linked K8sContext
+			contexts := lockPersistedRow(kubernetesContextsForConnection(tx, connection.ID))
+			if observedContext != nil {
+				contexts = contexts.Where("id = ?", observedContext.ID)
 			}
-			linked.ConnectionID = connection.ID.String()
-			teardownContext = &linked
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		} else if observedContext != nil {
-			return ErrResultNotFound(err)
+			if err := contexts.Order("id").Take(&linked).Error; err == nil {
+				if observedContext != nil && !sameKubernetesContext(&linked, observedContext) {
+					return ErrResultNotFound(gorm.ErrRecordNotFound)
+				}
+				kubernetes = true
+				if update != nil && linked.ConnectionID == "" {
+					if err := tx.Model(&linked).Update("connection_id", connection.ID.String()).Error; err != nil {
+						return err
+					}
+				}
+				linked.ConnectionID = connection.ID.String()
+				teardownContext = &linked
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		if observedContext != nil && teardownContext == nil {
+			return ErrResultNotFound(gorm.ErrRecordNotFound)
 		}
 		if update == nil {
 			if err := deleteConnection(tx, &connection, kubernetes); err != nil {
@@ -464,6 +470,9 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 			if err := tx.Model(&connection).Select("*").Omit("created_at").UpdateColumns(&connection).Error; err != nil {
 				return err
 			}
+		}
+		if !kubernetes {
+			return nil
 		}
 		key := KubernetesUnreachableConditionKey(connection.ID)
 		event.CorrelationKey = &key
@@ -497,6 +506,7 @@ func (l *DefaultLocalProvider) RetireConnection(event events.Event, createdAt ti
 		return nil, nil, nil, err
 	}
 	connectionMetadataEdits.Delete(connection.ID)
+	l.ConnectionPersister.discardSupersededWork(connection.ID, nil)
 	return &connection, teardownContext, stored, nil
 }
 

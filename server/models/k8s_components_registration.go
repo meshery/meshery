@@ -79,17 +79,22 @@ type ComponentsRegistrationHelper struct {
 	// map that holds the registration status of each of the contexts in this runtime of the server
 	// it should be private
 	ctxRegStatusMap map[string]RegistrationStatus
-	ctxRegTokenMap  map[string]uint64
+	ctxRegTokenMap  map[string]registrationWork
 	regTokenSeq     uint64
 	log             logger.Handler
 	mx              sync.RWMutex
+}
+
+type registrationWork struct {
+	token uint64
+	ctx   context.Context
 }
 
 // NewComponentsRegistrationHelper initializes and returns a new ComponentsRegistrationHelper.
 func NewComponentsRegistrationHelper(logger logger.Handler) *ComponentsRegistrationHelper {
 	return &ComponentsRegistrationHelper{
 		ctxRegStatusMap: make(map[string]RegistrationStatus),
-		ctxRegTokenMap:  make(map[string]uint64),
+		ctxRegTokenMap:  make(map[string]registrationWork),
 		log:             logger,
 		mx:              sync.RWMutex{},
 	}
@@ -129,10 +134,10 @@ type K8sRegistrationFunction func(provider *Provider, ctxt context.Context, conf
 
 // RegisterComponents starts registration of components for the contexts
 func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, regFunc []K8sRegistrationFunction, reg *meshmodel.RegistryManager, eventsBrodcaster *Broadcast, provider Provider, userID string, skip bool) {
-	cg.RegisterComponentsWithStart(ctxs, regFunc, reg, eventsBrodcaster, provider, userID, skip, context.Background)
+	cg.RegisterComponentsWithContext(context.Background(), ctxs, regFunc, reg, eventsBrodcaster, provider, userID, skip)
 }
 
-func (cg *ComponentsRegistrationHelper) RegisterComponentsWithStart(ctxs []*K8sContext, regFunc []K8sRegistrationFunction, reg *meshmodel.RegistryManager, eventsBrodcaster *Broadcast, provider Provider, userID string, skip bool, start func() context.Context) {
+func (cg *ComponentsRegistrationHelper) RegisterComponentsWithContext(workCtx context.Context, ctxs []*K8sContext, regFunc []K8sRegistrationFunction, reg *meshmodel.RegistryManager, eventsBrodcaster *Broadcast, provider Provider, userID string, skip bool) {
 	/* If flag "SKIP_COMP_GEN" is set but the registration is invoked in form of API request explicitly,
 	then flag should not be respected and to control this behaviour skip is introduced.
 	In case of API requests "skip" is set to false, otherise true and behaviour is controlled by "SKIP_COMP_GEN".
@@ -162,10 +167,10 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithStart(ctxs []*K8sC
 		}
 
 		cg.mx.Lock()
-		// do not do anything about the contexts that are not present in the ctxRegStatusMap
-		// only start registering components for contexts whose status is NotRegistered or RegistrationPartial
 		status, ok := cg.ctxRegStatusMap[ctxID]
-		if !ok || (status != NotRegistered && status != RegistrationPartial) {
+		previous := cg.ctxRegTokenMap[ctxID]
+		cancelled := status == Registering && previous.ctx != nil && previous.ctx.Err() != nil
+		if !ok || (status != NotRegistered && status != RegistrationPartial && !cancelled) {
 			cg.mx.Unlock()
 			continue
 		}
@@ -174,7 +179,7 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithStart(ctxs []*K8sC
 		cg.ctxRegStatusMap[ctxID] = Registering
 		cg.regTokenSeq++
 		regToken := cg.regTokenSeq
-		cg.ctxRegTokenMap[ctxID] = regToken
+		cg.ctxRegTokenMap[ctxID] = registrationWork{token: regToken, ctx: workCtx}
 		cg.mx.Unlock()
 		cg.log.Info("Registration of ", ctxName, " components started for contextID: ", ctxID)
 
@@ -189,17 +194,16 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithStart(ctxs []*K8sC
 			var regErr error
 			var isPartial bool
 			var partialErr error
-			workCtx := start()
 			defer func() {
 				cg.mx.Lock()
 				// Only update status and emit events if context was not removed
 				// and this registration generation is still current.
-				currentToken, exists := cg.ctxRegTokenMap[ctxID]
-				if !exists || currentToken != regToken {
+				current, exists := cg.ctxRegTokenMap[ctxID]
+				if !exists || current.token != regToken {
 					cg.mx.Unlock()
 					return
 				}
-				if workCtx == nil || workCtx.Err() != nil {
+				if workCtx.Err() != nil {
 					cg.ctxRegStatusMap[ctxID] = NotRegistered
 					cg.mx.Unlock()
 					return
@@ -235,7 +239,7 @@ func (cg *ComponentsRegistrationHelper) RegisterComponentsWithStart(ctxs []*K8sC
 				}
 			}()
 
-			if workCtx == nil || workCtx.Err() != nil {
+			if workCtx.Err() != nil {
 				return
 			}
 			cfg, err := ctx.GenerateKubeConfig()

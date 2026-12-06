@@ -8,7 +8,9 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/v1beta3/environment"
+	"gorm.io/gorm"
 )
 
 // indirectType returns the struct type behind a model entry, whether it was
@@ -143,9 +145,14 @@ func TestAutoMigrateSystemTablesIndexesOpenConnectionRecovery(t *testing.T) {
 			t.Fatalf("AutoMigrateSystemTables did not create the %q index", index)
 		}
 	}
+	const subject = "36fa1e4b-2645-4fa5-8ebf-08c05da7cdc9"
+	const key = "meshery-server/k8s-connection/" + subject + "/unreachable"
+	query := openConnectionConditions(db.DB.Session(&gorm.Session{DryRun: true}), key).Find(&[]events.Event{})
+	if query.Error != nil {
+		t.Fatal(query.Error)
+	}
 	var plan []struct{ Detail string }
-	err = db.Raw("EXPLAIN QUERY PLAN SELECT * FROM events WHERE "+openKubernetesConnectionConditionPredicate+" AND correlation_key = ? AND owner <> ?",
-		KubernetesUnreachableConditionKey(uuid.Must(uuid.NewV4())), uuid.Nil).Scan(&plan).Error
+	err = db.Raw("EXPLAIN QUERY PLAN "+query.Statement.SQL.String(), query.Statement.Vars...).Scan(&plan).Error
 	if err != nil {
 		t.Fatalf("explain the open connection recovery query: %v", err)
 	}
@@ -158,19 +165,37 @@ func TestAutoMigrateSystemTablesIndexesOpenConnectionRecovery(t *testing.T) {
 	if !seeksByKey {
 		t.Fatalf("the open connection recovery query does not seek by correlation_key; plan: %+v", plan)
 	}
-	for _, query := range []struct {
-		key       string
-		predicate string
+	var ddl string
+	if err := db.Raw("SELECT sql FROM sqlite_schema WHERE name = 'idx_events_open_correlation_key'").Scan(&ddl).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, predicate, partial := strings.Cut(ddl, "WHERE ")
+	if !partial {
+		t.Fatalf("expected a partial recovery index, got %q", ddl)
+	}
+	owner := uuid.Must(uuid.NewV4())
+	for _, row := range []struct {
+		name, key string
+		owner     any
+		resolved  any
 	}{
-		{key: "meshery-server/adapter/example/unreachable"},
-		{key: "meshery-server/k8s-connection/example/unauthorized",
-			predicate: " AND substr(correlation_key, 1, length('meshery-server/k8s-connection/')) = 'meshery-server/k8s-connection/'"},
+		{name: "open", key: key, owner: owner},
+		{name: "resolved", key: key, owner: owner, resolved: "2026-01-01"},
+		{name: "ownerless", key: key},
+		{name: "other component", key: "meshery-server/adapter/" + subject + "/unreachable", owner: owner},
+		{name: "other condition", key: "meshery-server/k8s-connection/" + subject + "/unauthorized", owner: owner},
 	} {
-		err = db.Raw(`EXPLAIN QUERY PLAN SELECT * FROM events INDEXED BY idx_events_open_correlation_key
-			WHERE correlation_key = ? AND resolved_at IS NULL AND owner IS NOT NULL`+query.predicate, query.key).Scan(&plan).Error
-		if err == nil || !strings.Contains(err.Error(), "no query solution") {
-			t.Fatalf("forcing the Kubernetes index for %q returned %v, want SQLite to reject the plan", query.key, err)
+		if err := db.Exec("INSERT INTO events (id, description, correlation_key, owner, resolved_at) VALUES (?, ?, ?, ?, ?)",
+			uuid.Must(uuid.NewV4()), row.name, row.key, row.owner, row.resolved).Error; err != nil {
+			t.Fatal(err)
 		}
+	}
+	var indexed []string
+	if err := db.Raw("SELECT description FROM events INDEXED BY idx_events_open_correlation_key WHERE " + predicate).Scan(&indexed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(indexed, []string{"open"}) {
+		t.Fatalf("recovery index contains %v, want only the open Kubernetes unreachable condition", indexed)
 	}
 }
 

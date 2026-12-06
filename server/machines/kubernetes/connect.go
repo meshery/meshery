@@ -16,17 +16,17 @@ import (
 
 type ConnectAction struct{}
 
-func lockCurrentConnectionTransition(provider models.Provider, expected *connections.Connection) (func(), bool) {
+func lockCurrentConnectionTransition(provider models.Provider, expected *connections.Connection) (func(), *connections.Connection, bool) {
 	if expected == nil {
-		return func() {}, true
+		return func() {}, nil, true
 	}
 	unlock := models.LockConnectionTransition(expected.ID)
 	current, _, err := provider.GetConnectionByID("", expected.ID)
 	if err != nil || current == nil || !models.SameConnectionTransition(current, expected) {
 		unlock()
-		return nil, false
+		return nil, nil, false
 	}
-	return unlock, true
+	return unlock, current, true
 }
 
 // ExecuteOnEntry is a no-op; ConnectAction performs all of its work in Execute.
@@ -190,27 +190,27 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if expected != nil && expected != accepted {
 					cfg, mode, resolved = resolveConfig(expected)
 				}
-				beginSetup := func() (func(), bool) {
-					unlock, current := lockCurrentConnectionTransition(provider, expected)
-					if !current {
-						return nil, false
+				beginSetup := func() (func(), *connections.Connection, bool) {
+					unlock, current, ok := lockCurrentConnectionTransition(provider, expected)
+					if !ok {
+						return nil, nil, false
 					}
 					machinectx.setupLock.Lock()
 					if machinectx.disconnected ||
 						lifecycleCtx.Err() != nil || (expected != nil && !isConnectionMeantToBeConnected(expected)) {
 						machinectx.setupLock.Unlock()
 						unlock()
-						return nil, false
+						return nil, nil, false
 					}
-					return unlock, true
+					return unlock, current, true
 				}
 				runSetup := func(work func()) bool {
-					unlock, current := beginSetup()
-					if !current {
+					unlock, _, ok := beginSetup()
+					if !ok {
 						return false
 					}
+					defer unlock()
 					defer machinectx.setupLock.Unlock()
-					unlock()
 					work()
 					return true
 				}
@@ -248,10 +248,12 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if attached && mode == connections.MeshsyncDeploymentModeOperator && resolved && lifecycleCtx.Err() == nil {
 					if kubeClient, errClient := k8sCtx.GenerateKubeHandler(); errClient != nil {
 						machinectx.log.Error(ErrConnectAction(errClient))
-					} else if unlock, current := beginSetup(); current {
-						// Derive from the connection's lifecycle context so Disconnect/Delete
-						// cancels in-flight cluster applies without tying them to the HTTP request.
-						applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
+					} else if unlock, current, ok := beginSetup(); ok {
+						workCtx := lifecycleCtx
+						if current != nil {
+							workCtx = provider.(*models.DefaultLocalProvider).ConnectionPersister.ConnectionTransitionContext(current)
+						}
+						applyCtx, cancelApply := context.WithTimeout(workCtx, 2*time.Minute)
 						machinectx.setupLock.Unlock()
 						unlock()
 						if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, cfg); errApply != nil {

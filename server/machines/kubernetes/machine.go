@@ -231,12 +231,11 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 
 func (m *MachineCtx) StopControllers(ctx context.Context) {
 	m.SetDisconnected(true)
-	m.setupLock.Lock()
-	defer m.setupLock.Unlock()
-	if m.MesheryCtrlsHelper != nil {
-		m.MesheryCtrlsHelper.RemoveCtxControllerHandler(ctx, m.K8sContext.ID)
-		m.MesheryCtrlsHelper.RemoveMeshSyncDataHandler(ctx, m.K8sContext.ID)
+	k8sCtx := m.K8sContextSnapshot()
+	if m.K8sCompRegHelper != nil {
+		m.K8sCompRegHelper.RemoveContext(k8sCtx.ID)
 	}
+	m.detachFromCluster(ctx, k8sCtx)
 }
 
 // WithConnectedK8sContext runs fn with a consistent Kubernetes context snapshot

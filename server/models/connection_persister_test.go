@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,92 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"gorm.io/gorm"
 )
+
+func TestPostgresLegacyContextBindingKeepsWinningConnection(t *testing.T) {
+	events, applicationName := newPostgresCorrelationTestPersister(t)
+	db := events.DB
+	if err := db.AutoMigrate(&connections.Connection{}, &K8sContext{}); err != nil {
+		t.Fatal(err)
+	}
+	persister := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: persister}
+	loser, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.DISCOVERED})
+	if err != nil {
+		t.Fatal(err)
+	}
+	winner, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.DISCOVERED})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := K8sContext{ID: "legacy"}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Take(&legacy, "id = ?", legacy.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	var pid int
+	if err := tx.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Model(&K8sContext{}).Where("id = ?", legacy.ID).Update("connection_id", winner.ID.String()).Error; err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := provider.KubernetesConnectionForContext(loser.ID, legacy, loser, true)
+		done <- err
+	}()
+	waitErr := waitForPostgresBlockedWriter(events, applicationName, pid, 5*time.Second)
+	if err := tx.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("losing binder returned %v, want missing relationship", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("losing binder did not finish")
+	}
+	if _, err := provider.KubernetesConnectionForContext(winner.ID, legacy, winner, false); err != nil {
+		t.Fatalf("winning connection lost its context: %v", err)
+	}
+}
+
+func TestAcceptedConnectionWorkCancelsAtSupersedingWrite(t *testing.T) {
+	persister := &ConnectionPersister{DB: newMigratedDB(t)}
+	provider := &DefaultLocalProvider{ConnectionPersister: persister}
+	conn, err := persister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := LockConnectionTransition(conn.ID)
+	work := persister.ConnectionTransitionContext(conn)
+	unlock()
+	edited, _, err := provider.UpdateKubernetesConnection(conn, &connections.ConnectionPayload{Name: "new name"})
+	if err != nil || work.Err() != nil {
+		t.Fatalf("metadata edit interrupted accepted work: update=%v, work=%v", err, work.Err())
+	}
+	retirement := events.NewEvent().ActedUpon(conn.ID).FromOwner(mustUUID(t)).Build()
+	if err := persister.DB.AutoMigrate(&K8sContext{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := provider.RetireConnection(*retirement, edited.CreatedAt, &connections.ConnectionPayload{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(work.Err(), context.Canceled) {
+		t.Fatalf("work after committed retirement has error %v, want canceled", work.Err())
+	}
+}
 
 func TestDiscoveryRepairRejectsSupersededTransition(t *testing.T) {
 	persister := &ConnectionPersister{DB: newMigratedDB(t)}

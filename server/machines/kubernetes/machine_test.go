@@ -3,15 +3,108 @@ package kubernetes
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
+	"github.com/stretchr/testify/require"
 )
+
+type pausedDisconnectAction struct {
+	DisconnectAction
+	entered chan struct{}
+	release <-chan struct{}
+}
+
+func (a *pausedDisconnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
+	next, event, err := a.DisconnectAction.Execute(ctx, machineCtx, data)
+	close(a.entered)
+	<-a.release
+	return next, event, err
+}
+
+func TestLocalDisconnectEffectsFollowCommittedTransition(t *testing.T) {
+	for _, superseded := range []bool{true, false} {
+		name := "accepted detach serializes reactivation"
+		if superseded {
+			name = "superseded disconnect leaves controllers running"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "meshery.db")})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.DBClose()) })
+			require.NoError(t, db.AutoMigrate(&connections.Connection{}))
+			provider := &models.DefaultLocalProvider{ConnectionPersister: &models.ConnectionPersister{DB: &db}}
+			conn, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{Kind: "kubernetes", Status: connections.CONNECTED})
+			require.NoError(t, err)
+			log, err := logger.New("test", logger.Options{})
+			require.NoError(t, err)
+			sm, err := New(conn.ID.String(), uuid.Nil, log)
+			require.NoError(t, err)
+			start, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			machineCtx := &MachineCtx{}
+			lifecycle := machineCtx.LifecycleContext()
+			if superseded {
+				sm.States[machines.DISCONNECTED] = machines.State{Action: &pausedDisconnectAction{entered: start, release: release}}
+			} else {
+				machineCtx.detachFromClusterFn = func(context.Context, models.K8sContext) {
+					close(start)
+					<-release
+				}
+			}
+			sm.Provider = provider
+			sm.Context = machineCtx
+			sm.CurrentState = machines.CONNECTED
+			sm.ConnectionCreatedAt = &conn.CreatedAt
+			actionDone := make(chan error, 1)
+			go func() {
+				_, err := sm.SendQueuedEvent(context.Background(), machines.Disconnect, conn)
+				actionDone <- err
+			}()
+			select {
+			case <-start:
+			case <-time.After(5 * time.Second):
+				t.Fatal("disconnect did not start")
+			}
+			if superseded {
+				_, _, err := provider.UpdateConnectionStatusByID("", conn.ID, connections.DISCOVERED)
+				require.NoError(t, err)
+				unblock()
+				require.NoError(t, <-actionDone)
+				require.False(t, machineCtx.IsDisconnected())
+				require.NoError(t, lifecycle.Err())
+				return
+			}
+			require.NoError(t, <-actionDone)
+			writeStarted, writeDone := make(chan struct{}), make(chan error, 1)
+			go func() {
+				close(writeStarted)
+				_, _, err := provider.UpdateConnectionStatusByID("", conn.ID, connections.CONNECTED)
+				writeDone <- err
+			}()
+			<-writeStarted
+			select {
+			case err := <-writeDone:
+				t.Fatalf("reactivation crossed an accepted detach: %v", err)
+			case <-time.After(200 * time.Millisecond):
+			}
+			unblock()
+			require.NoError(t, <-writeDone)
+			require.ErrorIs(t, lifecycle.Err(), context.Canceled)
+		})
+	}
+}
 
 // TestAssignInitialCtx_AttachesLoggerBeforeClientSetAssignment guards against
 // a nil-pointer panic on login when a persisted K8s context can't be reached:
