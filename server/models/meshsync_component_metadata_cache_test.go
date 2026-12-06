@@ -244,7 +244,7 @@ func TestGetComponentMetadata_SeededSuccessAndTransientError(t *testing.T) {
 	failNext.Store(true)
 	if err := db.Callback().Query().Before("gorm:query").Register("inject_transient_err", func(tx *gorm.DB) {
 		if failNext.Swap(false) {
-			tx.AddError(fmt.Errorf("transient connection reset"))
+			_ = tx.AddError(fmt.Errorf("transient connection reset"))
 		}
 	}); err != nil {
 		t.Fatalf("failed to register transient error callback: %v", err)
