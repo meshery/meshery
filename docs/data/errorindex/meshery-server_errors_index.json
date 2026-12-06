@@ -7812,6 +7812,23 @@
       "suggestedRemediation": [
         "Ensure a valid, non-nil environment or payload is provided"
       ]
+    },
+    {
+      "code": "meshery-server-1506",
+      "moniker": "ErrInvalidBoolQueryParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1506",
+      "severity": "alert",
+      "shortDescription": "Invalid boolean query parameter",
+      "probableCause": [
+        "The value is not a recognized boolean literal"
+      ],
+      "suggestedRemediation": [
+        "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
+      ]
     }
   ],
   "schemaVersion": 2
