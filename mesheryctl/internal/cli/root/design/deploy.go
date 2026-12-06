@@ -25,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-playground/validator/v10"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -41,7 +40,7 @@ import (
 
 type cmdDesignDeployFlags struct {
 	File       string `json:"file" validate:"omitempty,file"`
-	SourceType string `json:"source-type" validate:"omitempty,design-source-type"`
+	SourceType string `json:"source-type"`
 	SkipSave   bool   `json:"skip-save" validate:"boolean"`
 }
 
@@ -59,37 +58,11 @@ var deployDesignCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/deploy`,
 	Example: `
 // Deploy design by providing file path
-mesheryctl design deploy -f [filepath] -s [source type]
-
-mesheryctl design deploy -f ./pattern.yml -s manifest
+mesheryctl design deploy -f [filepath]
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-
-		flagValidator := mesheryctlflags.GetFlagValidator()
-		designDeployValidSourceTypes := GetDesignSourceTypes()
-
-		err := flagValidator.Validator.RegisterValidation("design-source-type", func(fl validator.FieldLevel) bool {
-			if st, ok := fl.Field().Interface().(string); ok {
-				if st == "" {
-					return true
-				}
-				canonical, err := ValidateAndNormalizeSourceType(st)
-				if err == nil {
-					// Normalize the flag value in-place during PreRunE so downstream execution receives the canonical schema type.
-					designDeployFlags.SourceType = string(canonical)
-					return true
-				}
-			}
-			return false
-		})
-		if err != nil {
-			return err
-		}
-
-		flagValidator.CustomErrors["design-source-type"] = fmt.Sprintf("Invalid value for --source-type '%v': valid values are %s", designDeployFlags.SourceType, strings.Join(designDeployValidSourceTypes, ", "))
-
-		return flagValidator.Validate(&designDeployFlags)
+		return mesheryctlflags.GetFlagValidator().Validate(&designDeployFlags)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
 		if designDeployFlags.File == "" && len(args) == 0 {
@@ -142,7 +115,7 @@ mesheryctl design deploy -f ./pattern.yml -s manifest
 				return err
 			}
 			patternImportURL := fmt.Sprintf("%s/%s/import", mctlCfg.GetBaseMesheryURL(), patternURLPath)
-			pattern, err := importPattern(designDeployFlags.SourceType, designDeployFlags.File, patternImportURL)
+			pattern, err := importPattern(designDeployFlags.File, patternImportURL)
 			if err != nil {
 				return err
 			}
@@ -218,5 +191,6 @@ func multiplepatternsConfirmation(profiles []models.MesheryPattern) int {
 func init() {
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.File, "file", "f", "", "Path to design file")
 	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipSave, "skip-save", "", false, "Skip saving a design")
-	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file (ex. manifest / compose / helm / kustomize / design)")
+	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file")
+	_ = deployDesignCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")
 }

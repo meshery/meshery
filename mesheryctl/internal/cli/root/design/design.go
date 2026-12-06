@@ -28,7 +28,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models/pattern/core"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
-	schemaCore "github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/spf13/cobra"
 )
@@ -91,75 +90,6 @@ func init() {
 
 	availableSubcommands = []*cobra.Command{applyCmd, deleteCmd, viewCmd, listCmd, importCmd, deployDesignCmd, exportCmd, designUndeployCmd, evaluateCmd}
 	DesignCmd.AddCommand(availableSubcommands...)
-}
-
-// ValidSourceTypes contains the schema-driven canonical source types from github.com/meshery/schemas/models/core.
-var ValidSourceTypes = []schemaCore.IaCFileTypes{
-	schemaCore.HelmChart,
-	schemaCore.DockerCompose,
-	schemaCore.K8sManifest,
-	schemaCore.K8sKustomize,
-	schemaCore.MesheryDesign,
-}
-
-// sourceTypesMap maps canonical schema values, shorthand aliases, and legacy titles
-// (all case-insensitive) to canonical schemaCore.IaCFileTypes.
-var sourceTypesMap = map[string]schemaCore.IaCFileTypes{
-	// Canonical schema values
-	string(schemaCore.HelmChart):     schemaCore.HelmChart,
-	string(schemaCore.DockerCompose): schemaCore.DockerCompose,
-	string(schemaCore.K8sManifest):   schemaCore.K8sManifest,
-	string(schemaCore.K8sKustomize):  schemaCore.K8sKustomize,
-	string(schemaCore.MesheryDesign): schemaCore.MesheryDesign,
-
-	// Shorthand aliases
-	"helm":      schemaCore.HelmChart,
-	"compose":   schemaCore.DockerCompose,
-	"docker":    schemaCore.DockerCompose,
-	"manifest":  schemaCore.K8sManifest,
-	"k8s":       schemaCore.K8sManifest,
-	"kustomize": schemaCore.K8sKustomize,
-	"design":    schemaCore.MesheryDesign,
-
-	// Human-readable titles (for backward compatibility)
-	"helm chart":          schemaCore.HelmChart,
-	"docker compose":      schemaCore.DockerCompose,
-	"kubernetes manifest": schemaCore.K8sManifest,
-	"k8s kustomize":       schemaCore.K8sKustomize,
-	"meshery design":      schemaCore.MesheryDesign,
-}
-
-// GetDesignSourceTypes returns the slice of canonical source type strings.
-func GetDesignSourceTypes() []string {
-	types := make([]string, 0, len(ValidSourceTypes))
-	for _, t := range ValidSourceTypes {
-		types = append(types, string(t))
-	}
-	return types
-}
-
-// ValidateAndNormalizeSourceType validates and normalizes a source type string into its canonical schemaCore.IaCFileTypes.
-func ValidateAndNormalizeSourceType(sType string) (schemaCore.IaCFileTypes, error) {
-	clean := strings.ToLower(strings.TrimSpace(sType))
-	if clean == "" {
-		return "", ErrInValidSource(sType, GetDesignSourceTypes())
-	}
-	if canonical, ok := sourceTypesMap[clean]; ok {
-		return canonical, nil
-	}
-	return "", ErrInValidSource(sType, GetDesignSourceTypes())
-}
-
-func getDesignSourceTypes() ([]string, error) {
-	return GetDesignSourceTypes(), nil
-}
-
-func retrieveProvidedSourceType(sType string, validDesignSourceTypes []string) (string, error) {
-	canonical, err := ValidateAndNormalizeSourceType(sType)
-	if err == nil {
-		return string(canonical), nil
-	}
-	return "", ErrInValidSource(sType, validDesignSourceTypes)
 }
 
 // fetchDesignByID fetches a design from the server by ID and parses it into a PatternFile.

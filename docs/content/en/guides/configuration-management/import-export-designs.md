@@ -43,12 +43,12 @@ Meshery UI | fa fa-desktop
 mesheryctl | fa fa-terminal
 
 ```bash
-mesheryctl design import -f <path-or-URL> [-n <design-name>] [-s <source-type>]
+mesheryctl design import -f <path-or-URL> [-n <design-name>]
 ```
 
 - `-f` is a local path or a direct URL to the file.
 - `-n` names the design. Without it, `mesheryctl` uses the file name.
-- `-s` is optional because Meshery Server detects the format. If you pass it, use canonical schema values (`k8s-manifest`, `helm-chart`, `docker-compose`, `k8s-kustomize`, `meshery-design`) or shorthand aliases (`manifest`, `helm`, `compose`, `kustomize`, `design`). Legacy titles like `"Kubernetes Manifest"` are also accepted (case-insensitive).
+- `-s` / `--source-type` is deprecated and ignored because Meshery Server detects the format automatically.
 
 URL imports are restricted to public HTTP(S) destinations and have bounded response size and request time. See [Remote URL imports]({{< ref "installation/production/security-hardening.md#remote-url-imports" >}}) for the limits.
 

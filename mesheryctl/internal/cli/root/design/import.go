@@ -30,7 +30,6 @@ import (
 	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 
-	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -52,14 +51,13 @@ var importCmd = &cobra.Command{
 	`,
 	Example: `
 // Import design manifest
-mesheryctl design import -f [file/URL] -s [source-type] -n [name]
+mesheryctl design import -f [file/URL] -n [name]
 
 mesheryctl design import -f design.tar
 mesheryctl design import -f design.yml -n design-name
-mesheryctl design import -f design.yml -s manifest -n design-name
 	`,
 	Args: func(_ *cobra.Command, args []string) error {
-		const errMsg = "Usage: mesheryctl design import -f [file/URL] -s [source-type] -n [name]\n"
+		const errMsg = "Usage: mesheryctl design import -f [file/URL] -n [name]\n"
 		if file == "" {
 			utils.Log.Debug("File path not provided\n" + errMsg)
 			return ErrDesignFileNotProvided()
@@ -76,31 +74,7 @@ mesheryctl design import -f design.yml -s manifest -n design-name
 
 		patternURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/import"
 
-		// If pattern file is passed via flags
-		if sourceType != "" {
-			validSourceTypes, err := getDesignSourceTypes()
-			if err != nil {
-				return err
-			}
-			if sourceType, err = retrieveProvidedSourceType(sourceType, validSourceTypes); err != nil {
-				return err
-			}
-		}
-
-		switch sourceType {
-		case "Helm Chart", string(core.HelmChart):
-			sourceType = string(core.HelmChart)
-		case "Kubernetes Manifest", string(core.K8sManifest):
-			sourceType = string(core.K8sManifest)
-		case "Meshery Design", string(core.MesheryDesign):
-			sourceType = string(core.MesheryDesign)
-		case "Docker Compose", string(core.DockerCompose):
-			sourceType = string(core.DockerCompose)
-		case "K8s Kustomize", string(core.K8sKustomize):
-			sourceType = string(core.K8sKustomize)
-		}
-
-		pattern, err := importPattern(sourceType, file, patternURL)
+		pattern, err := importPattern(file, patternURL)
 		if err != nil {
 			return err
 		}
@@ -136,7 +110,7 @@ func marshalDesignImportBody(variant func(*pattern.MesheryPatternImportRequestBo
 
 // importPattern saves a design from a local file or a URL through
 // `POST /api/pattern/import`, named after the --name flag or else the file.
-func importPattern(sourceType string, file string, patternURL string) (*models.MesheryPattern, error) {
+func importPattern(file string, patternURL string) (*models.MesheryPattern, error) {
 	// If design name is not provided
 	// use file name as default
 	var patternName string
@@ -247,7 +221,8 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 
 func init() {
 	importCmd.Flags().StringVarP(&file, "file", "f", "", "Path/URL to design file")
-	importCmd.Flags().StringVarP(&sourceType, "source-type", "s", "", "Type of source file (ex. manifest / compose / helm / kustomize / design)")
+	importCmd.Flags().StringVarP(&sourceType, "source-type", "s", "", "Type of source file")
+	_ = importCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")
 	importCmd.Flags().StringVarP(&name, "name", "n", "", "Name for the design file")
 }
 
