@@ -1276,12 +1276,17 @@ func TestRemoteProviderConcurrentWaitersSharePreConnectRetry(t *testing.T) {
 		err   error
 	}
 	results := make(chan result, callers)
+	callerCtxs := make([]*doneObservedContext, callers)
 
 	for i := 0; i < callers; i++ {
-		go func() {
-			token, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+		callerCtxs[i] = &doneObservedContext{
+			Context:  context.Background(),
+			observed: make(chan struct{}),
+		}
+		go func(ctx context.Context) {
+			token, err := provider.refreshTokenWithContext(ctx, "original-token")
 			results <- result{token: token, err: err}
-		}()
+		}(callerCtxs[i])
 	}
 
 	select {
@@ -1290,24 +1295,11 @@ func TestRemoteProviderConcurrentWaitersSharePreConnectRetry(t *testing.T) {
 		t.Fatal("first refresh attempt did not start")
 	}
 
-	deadline := time.After(3 * time.Second)
-	for {
-		provider.TokenStoreMut.Lock()
-		call := provider.refreshCalls["original-token"]
-		waiters := 0
-		if call != nil {
-			waiters = call.waiters
-		}
-		provider.TokenStoreMut.Unlock()
-
-		if waiters == callers {
-			break
-		}
-
+	for i, callerCtx := range callerCtxs {
 		select {
-		case <-deadline:
-			t.Fatalf("only %d of %d callers joined the shared refresh", waiters, callers)
-		case <-time.After(time.Millisecond):
+		case <-callerCtx.observed:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("caller %d did not join the shared refresh", i+1)
 		}
 	}
 
@@ -1423,9 +1415,24 @@ func TestRemoteProviderRefreshAbandonedCallDoesNotStartDuplicateRequest(t *testi
 		t.Fatal("canceled owner did not return")
 	}
 
-	_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
-	if !errors.Is(err, errTokenRefreshOutcomePending) {
-		t.Fatalf("new caller error = %v, want pending outcome error", err)
+	type result struct {
+		token string
+		err   error
+	}
+	waiterCtx := &doneObservedContext{
+		Context:  context.Background(),
+		observed: make(chan struct{}),
+	}
+	waiterResult := make(chan result, 1)
+	go func() {
+		token, err := provider.refreshTokenWithContext(waiterCtx, "original-token")
+		waiterResult <- result{token: token, err: err}
+	}()
+
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("new caller did not join the in-flight refresh")
 	}
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("HTTP attempts = %d, want 1; duplicate refresh must not be sent", got)
@@ -1439,9 +1446,18 @@ func TestRemoteProviderRefreshAbandonedCallDoesNotStartDuplicateRequest(t *testi
 
 	releaseOnce.Do(func() { close(release) })
 	select {
-	case <-call.done:
+	case got := <-waiterResult:
+		if got.err != nil {
+			t.Fatalf("new caller returned error: %v", got.err)
+		}
+		if got.token != "late-success-token" {
+			t.Fatalf("new caller token = %q, want %q", got.token, "late-success-token")
+		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("detached refresh did not complete after release")
+		t.Fatal("new caller did not receive late refresh result")
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("HTTP attempts = %d, want exactly 1", got)
 	}
 
 	token, err := provider.refreshTokenWithContext(context.Background(), "original-token")

@@ -47,14 +47,12 @@ const (
 // JWK - a type respresting the JSON web Key
 type JWK map[string]string
 
-var errTokenRefreshOutcomePending = errors.New("token refresh is still in flight but has no active waiters; outcome is pending")
 var errTokenRefreshOutcomeUnknown = errors.New("token refresh failed after it may have reached the provider; outcome is unknown")
 
 type tokenRefreshCall struct {
 	done           chan struct{}
 	token          string
 	err            error
-	waiters        int
 	outcomeUnknown bool
 }
 
@@ -130,23 +128,10 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 	}
 
 	call := l.refreshCalls[tokenString]
-	if call != nil {
-		select {
-		case <-call.done:
-			if call.outcomeUnknown {
-				previousErr := call.err
-				l.TokenStoreMut.Unlock()
-				return "", fmt.Errorf("%w: %v", errTokenRefreshOutcomeUnknown, previousErr)
-			}
-		default:
-			if call.waiters == 0 {
-				// The previous caller abandoned its wait while the detached
-				// provider request was still running. Do not start a second refresh
-				// with the same token: the provider may already have rotated it.
-				l.TokenStoreMut.Unlock()
-				return "", errTokenRefreshOutcomePending
-			}
-		}
+	if call != nil && call.outcomeUnknown {
+		previousErr := call.err
+		l.TokenStoreMut.Unlock()
+		return "", fmt.Errorf("%w: %v", errTokenRefreshOutcomeUnknown, previousErr)
 	}
 	if call == nil {
 		if l.refreshCalls == nil {
@@ -159,14 +144,7 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 		refreshCtx := context.WithoutCancel(ctx)
 		go l.runTokenRefresh(refreshCtx, tokenString, call)
 	}
-	call.waiters++
 	l.TokenStoreMut.Unlock()
-
-	defer func() {
-		l.TokenStoreMut.Lock()
-		call.waiters--
-		l.TokenStoreMut.Unlock()
-	}()
 
 	select {
 	case <-call.done:
