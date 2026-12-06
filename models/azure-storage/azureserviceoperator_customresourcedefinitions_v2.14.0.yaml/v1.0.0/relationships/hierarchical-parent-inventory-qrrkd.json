@@ -60,7 +60,7 @@
         "to": [
           {
             "id": null,
-            "kind": "StorageAccountsFileService",
+            "kind": "StorageAccountFileService",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",
