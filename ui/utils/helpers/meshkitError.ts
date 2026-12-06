@@ -153,12 +153,19 @@ export const formatApiError = (error: unknown, fallbackTitle?: string): Formatte
   const defaultFallback = nonEmptyString(fallbackTitle) ?? 'An unexpected error occurred';
 
   try {
-    if (hasMeshkitError(error)) {
-      const { meshkit } = error;
+    const meshkit = readProperty(error, 'meshkit');
+    if (
+      !!meshkit &&
+      typeof meshkit === 'object' &&
+      typeof readProperty(meshkit, 'message') === 'string'
+    ) {
       return {
         message: formatMeshkitErrorMarkdown(meshkit, defaultFallback),
-        meshkit,
+        meshkit: meshkit as MeshkitError,
       };
+    }
+    if (!!meshkit && typeof meshkit === 'object') {
+      return { message: `**${defaultFallback}**`, meshkit: meshkit as MeshkitError };
     }
 
     const fallback = extractFallbackMessage(error) ?? defaultFallback;
