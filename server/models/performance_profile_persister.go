@@ -25,7 +25,7 @@ const nilUUIDString = "00000000-0000-0000-0000-000000000000"
 
 // Both profile reads derive run history from the results stored for that profile.
 const profileRunHistoryColumns = `
-	(SELECT DATETIME(MAX(test_start_time)) FROM meshery_results WHERE performance_profile = performance_profiles.id) AS last_run,
+	(SELECT MAX(DATETIME(test_start_time)) FROM meshery_results WHERE performance_profile = performance_profiles.id) AS last_run,
 	(SELECT COUNT(name) FROM meshery_results WHERE performance_profile = performance_profiles.id) AS total_results`
 
 // The column lists below MUST name the columns AutoMigrate derives from the

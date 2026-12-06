@@ -126,7 +126,9 @@ func TestGetPerformanceProfileRunHistory(t *testing.T) {
 	require.NoError(t, persister.SavePerformanceProfile(profile.ID, &profile))
 	require.NoError(t, persister.SavePerformanceProfile(other.ID, &other))
 
-	latest := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	earlier := time.Date(2026, 11, 1, 1, 50, 0, 0, time.FixedZone("EDT", -4*60*60))
+	later := time.Date(2026, 11, 1, 1, 10, 0, 0, time.FixedZone("EST", -5*60*60))
+	wantLastRun := time.Date(2026, 11, 1, 6, 10, 0, 0, time.UTC)
 	addResult := func(id core.Uuid, start time.Time) {
 		t.Helper()
 		result := localMesheryResultDBRepresentation{
@@ -134,20 +136,29 @@ func TestGetPerformanceProfileRunHistory(t *testing.T) {
 		}
 		require.NoError(t, db.Table("meshery_results").Create(&result).Error)
 	}
-	addResult(other.ID, latest.Add(time.Hour))
+	addResult(other.ID, later.Add(time.Hour))
 
 	got, err := persister.GetPerformanceProfile(profile.ID)
 	require.NoError(t, err)
 	require.Zero(t, got.TotalResults)
 	require.False(t, got.LastRun.Valid)
 
-	addResult(profile.ID, latest)
-	addResult(profile.ID, latest.Add(-time.Hour))
+	addResult(profile.ID, later)
+	addResult(profile.ID, earlier)
 	got, err = persister.GetPerformanceProfile(profile.ID)
 	require.NoError(t, err)
-	require.Equal(t, 2, got.TotalResults)
-	require.True(t, got.LastRun.Valid)
-	require.True(t, latest.Equal(got.LastRun.Time), "last run = %v, want %v", got.LastRun.Time, latest)
+
+	raw, err := persister.GetPerformanceProfiles("", profile.Name, "", 0, 10)
+	require.NoError(t, err)
+	var page PerformanceProfilePage
+	require.NoError(t, json.Unmarshal(raw, &page))
+	require.Len(t, page.Profiles, 1)
+	for _, result := range []PerformanceProfile{*got, page.Profiles[0]} {
+		require.Equal(t, profile.ID, result.ID)
+		require.Equal(t, 2, result.TotalResults)
+		require.True(t, result.LastRun.Valid)
+		require.True(t, wantLastRun.Equal(result.LastRun.Time), "last run = %v, want %v", result.LastRun.Time, wantLastRun)
+	}
 }
 
 // TestGetPerformanceProfilesPropagatesQueryError pins the second half of the
