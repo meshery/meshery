@@ -33,9 +33,9 @@ describe('getMostRecentVersion', () => {
   });
 
   it('ranks group-qualified stable apiVersions above pre-releases', () => {
-    expect(
-      getMostRecentVersion(['autoscaling/v1', 'autoscaling/v2beta2', 'autoscaling/v2']),
-    ).toBe('autoscaling/v2');
+    expect(getMostRecentVersion(['autoscaling/v1', 'autoscaling/v2beta2', 'autoscaling/v2'])).toBe(
+      'autoscaling/v2',
+    );
     expect(getMostRecentVersion(['networking.k8s.io/v1beta1', 'networking.k8s.io/v1'])).toBe(
       'networking.k8s.io/v1',
     );
