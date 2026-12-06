@@ -270,3 +270,79 @@ func TestK8sHealthzHandler_ExtensionInfo(t *testing.T) {
 
 	t.Logf("Extension check response (verbose): %s", body)
 }
+
+func TestK8sHealthzHandler_NilGuards(t *testing.T) {
+	t.Run("nil handler receiver returns 503 without panicking", func(t *testing.T) {
+		var h *Handler
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), "provider capabilities not loaded") {
+			t.Errorf("Expected capabilities failure message, got: %s", w.Body.String())
+		}
+	})
+
+	t.Run("nil handler config returns 503 without panicking", func(t *testing.T) {
+		h := &Handler{}
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+		}
+	})
+
+	t.Run("nil provider entry in config.Providers is skipped without panicking", func(t *testing.T) {
+		h := &Handler{
+			config: &models.HandlerConfig{
+				Providers: map[string]models.Provider{
+					"nil-provider": nil,
+				},
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+		}
+	})
+
+	t.Run("nil logger with healthy provider returns 200 without panicking", func(t *testing.T) {
+		provider := newMockProvider(models.ProviderProperties{
+			Capabilities: models.Capabilities{
+				{
+					Feature:  models.SyncPrefs,
+					Endpoint: "/user/preferences",
+				},
+			},
+		})
+		h := &Handler{
+			config: &models.HandlerConfig{
+				Providers: map[string]models.Provider{
+					"test": provider,
+				},
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("Expected status %d, got %d", http.StatusOK, w.Code)
+		}
+		if w.Body.String() != "ok" {
+			t.Errorf("Expected 'ok', got: %s", w.Body.String())
+		}
+	})
+}
