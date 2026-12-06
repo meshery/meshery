@@ -18,7 +18,7 @@ import { getSchema, getUiSchema } from '../../meshery-mesh-interface/PatternServ
 import { useNotification } from '@/utils/hooks/useNotification';
 import { EVENT_TYPES } from 'lib/event-types';
 
-const FORBIDDEN_DESIGN_WORDS = ['untitled design', 'untitled', 'lfx'];
+const FORBIDDEN_DESIGN_WORDS = ['untitled', 'lfx'];
 
 const hasForbiddenDesignWord = (title?: string) => {
   const designName = title?.toLowerCase();
