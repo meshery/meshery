@@ -143,11 +143,10 @@ If you will use `mesheryctl` in this lab or in Lab 2, point it at the Playground
 mesheryctl system context create playground --url https://playground.meshery.io --set
 mesheryctl system token create playground-token -f ~/.meshery/playground-auth.json --set
 mesheryctl system login
-chmod 600 ~/.meshery/playground-auth.json
 mesheryctl system context view
 ```
 
-The token file is separate so signing in does not overwrite the token your other contexts use. `mesheryctl system login` opens your browser to sign in; finish there and return to the terminal. The token is a credential, so `chmod 600` keeps it readable only by you (`mesheryctl` v1.0.76 and earlier write it world-readable). Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
+The token file is separate so signing in does not overwrite the token your other contexts use. `mesheryctl system login` opens your browser to sign in; finish there and return to the terminal. The token is a credential, so `mesheryctl` restricts the file to you each time it writes a token into it: v1.0.78 and later on macOS and Linux, and v1.0.80 and later on Windows, where it replaces the file's ACL (`chmod` does not restrict access on Windows). `mesheryctl system login` writes the token, so a file left by an older release is tightened here too. On macOS or Linux with v1.0.77 or earlier, which write it world-readable, also run `chmod 600 ~/.meshery/playground-auth.json`. On Windows, use v1.0.80 or later. Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
 
 ### Import the manifest as a design
 
@@ -285,11 +284,10 @@ Path B builds the model with `mesheryctl` (or imports the ready-made archive in 
 mesheryctl system context create playground --url https://playground.meshery.io --set
 mesheryctl system token create playground-token -f ~/.meshery/playground-auth.json --set
 mesheryctl system login
-chmod 600 ~/.meshery/playground-auth.json
 mesheryctl system context view
 ```
 
-Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
+On macOS or Linux with `mesheryctl` v1.0.77 or earlier, also run `chmod 600 ~/.meshery/playground-auth.json`; on Windows, use v1.0.80 or later (see Lab 1). Confirm `mesheryctl system context view` shows the Playground endpoint before you import or delete anything.
 
 ### Scaffold, edit, package and import
 
@@ -485,7 +483,7 @@ Room-level target: at least 80% of attendees complete both labs. Track it with a
 | `model import` reports *encountered error for 1 entity (1 relationship)* | The scaffold's sample `relationships/relationship.json` is still there. Delete it, rebuild and re-import. The logo component itself imported. |
 | `model build` or `model import` fails | Open the Notification Center or the CLI error. Check that `metadata.isAnnotation` is `true`, that each SVG is a JSON-escaped string (see step 3), and that the component `schemaVersion` is `components.meshery.io/v1beta1`. If it stays stuck, import the ready-made [kubecon-logo.tar.gz](kubecon-logo.tar.gz). |
 | `jq: command not found` | Install `jq` (see Prerequisites), or use the ready-made [kubecon-logo.tar.gz](kubecon-logo.tar.gz). |
-| Model shows version `v0.0.1` | `model init` from `mesheryctl` v1.0.76 and earlier does not write `--version` into the files. Setting `version` and `model.version` in step 3 fixes it. |
+| Model shows version `v0.0.1` | `model init` from `mesheryctl` v1.0.77 and earlier does not write `--version` into the files. Setting `version` and `model.version` in step 3 fixes it. |
 | Model not in the Kanvas component list | Refresh the Kanvas tab, then search by display name (`KubeCon Logo`). If you used Import Model, confirm the model is listed in the Registry first. |
 | KubeCon Logo shows "(contains invalid schema)" in the Design Configurator | Expected: an annotation component has no configuration form. Use the export-and-update path in Lab 2, Path B. |
 | `design import` says "Invalid design source type" | Use `-s design` (or `kubernetes manifest`, `helm chart`, `docker compose`), or leave `-s` out and let Meshery Server detect the format. |
