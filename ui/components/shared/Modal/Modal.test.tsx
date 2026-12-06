@@ -19,7 +19,7 @@ vi.mock('@/assets/icons', () => ({
 }));
 
 vi.mock('../../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: ({ jsonSchema, formData, formRef, onChange }: any) => {
+  default: ({ jsonSchema, formData, formRef, onChange, customValidate }: any) => {
     if (formRef) {
       formRef.current = {
         state: { formData: { name: 'submission' } },
@@ -27,7 +27,11 @@ vi.mock('../../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
       };
     }
     return (
-      <div data-testid="rjsf-wrapper" data-schema={JSON.stringify(jsonSchema || {})}>
+      <div
+        data-testid="rjsf-wrapper"
+        data-schema={JSON.stringify(jsonSchema || {})}
+        data-custom-validate={String(typeof customValidate === 'function')}
+      >
         <button onClick={() => onChange?.({ name: 'changed' })} aria-label="change-form">
           change
         </button>
@@ -488,6 +492,20 @@ describe('RJSFModalWrapper', () => {
     );
 
     expect(screen.getByTestId('rjsf-wrapper')).toBeInTheDocument();
+  });
+
+  it('forwards custom validation to the RJSF form', () => {
+    render(
+      <RJSFModalWrapper
+        title="Wrapper"
+        schema={{ type: 'object' }}
+        handleClose={vi.fn()}
+        handleSubmit={vi.fn()}
+        customValidate={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('rjsf-wrapper')).toHaveAttribute('data-custom-validate', 'true');
   });
 
   it('shows a loader before schema is provided', () => {
