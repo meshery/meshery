@@ -1,0 +1,20 @@
+version: 0.0.212
+name: smartnote-design
+displayName: SmartNote Design
+createdAt: "2026-11-03T06:18:43Z"
+description: A sample Kubernetes design for SmartNote, a simple note-taking web app. It includes a frontend and a backend, each exposed by a Service and run by a Deployment, plus a MySQL database run as a StatefulSet. The database is exposed through its own Service and uses a PersistentVolumeClaim for storage.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/03397972-6da4-4196-a52f-161203c79ef8/0.0.212/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "This design was created for learning and practice in Meshery Playground and is not production-ready.\n- The frontend and backend Deployments have no container images or ports defined yet.\n- The MySQL root password is not configured. In a real setup it should come from a Kubernetes Secret.\n- The backend is expected to reach the database through the Service DNS name smartnote-database on port 3306. \n- Storage uses a single PersistentVolumeClaim with 1Gi. Size and storage class should be adjusted for real workloads. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 31c69433-ae8c-4b1e-840a-de60c1d293a5
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
