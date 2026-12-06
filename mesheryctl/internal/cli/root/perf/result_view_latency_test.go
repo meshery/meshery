@@ -155,3 +155,30 @@ func runResultViewWithPercentiles(t *testing.T, percentilesJSON string) string {
 
 	return buf.String()
 }
+
+// TestResultViewMarksMissingPercentiles runs `perf result --view` against a
+// result that carries only P50, and checks the absent P90 and P99 print as
+// N/A rather than as a 0 ms latency that was never measured (#25108).
+func TestResultViewMarksMissingPercentiles(t *testing.T) {
+	output := runResultViewWithPercentiles(t, `[{"Percentile": 50, "Value": 0.0015}]`)
+	assert.Contains(t, output, "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: 1.5, P90: N/A, P99: N/A")
+}
+
+// TestResultViewMarksAllPercentilesMissing checks a result with an empty
+// percentile list prints every percentile as N/A.
+func TestResultViewMarksAllPercentilesMissing(t *testing.T) {
+	output := runResultViewWithPercentiles(t, `[]`)
+	assert.Contains(t, output, "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: N/A, P90: N/A, P99: N/A")
+}
+
+// TestResultViewKeepsMeasuredZeroPercentiles checks a percentile the result
+// does carry, with a value of 0, still prints as 0 and is not mistaken for a
+// missing one.
+func TestResultViewKeepsMeasuredZeroPercentiles(t *testing.T) {
+	output := runResultViewWithPercentiles(t, `[
+		{"Percentile": 50, "Value": 0},
+		{"Percentile": 90, "Value": 0},
+		{"Percentile": 99, "Value": 0}
+	]`)
+	assert.Contains(t, output, "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: 0, P90: 0, P99: 0")
+}

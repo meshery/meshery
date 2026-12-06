@@ -44,10 +44,32 @@ func formatQPS(qps float64) string {
 	return strconv.FormatFloat(math.Round(qps*1000)/1000, 'f', -1, 64)
 }
 
+// notReported stands in for a latency percentile the result does not carry,
+// so it cannot be mistaken for a measured 0 ms.
+const notReported = "N/A"
+
+// resultLatenciesMs holds the latencies shown by `perf result --view`, in
+// milliseconds. The percentiles are pointers because a result need not carry
+// every one of them: nil means "not reported", which must print differently
+// from a measured 0.
+type resultLatenciesMs struct {
+	Average, Max, Min float64
+	P50, P90, P99     *float64
+}
+
+// formatLatency renders a latency for `perf result --view`, printing
+// notReported for a percentile the result did not carry.
+func formatLatency(ms *float64) string {
+	if ms == nil {
+		return notReported
+	}
+	return fmt.Sprint(*ms)
+}
+
 type resultStruct struct {
 	Name          string
 	StartTime     *time.Time
-	LatenciesMs   *models.LatenciesMs
+	LatenciesMs   resultLatenciesMs
 	QPS           float64
 	URL           string
 	Owner         *core.Uuid
@@ -200,7 +222,7 @@ mesheryctl perf result saturday-profile --view
 			printf("Endpoint: %v\n", a.URL)
 			printf("QPS: %s\n", formatQPS(a.QPS))
 			printf("Test run duration: %v\n", a.Duration)
-			printf("Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %v, P90: %v, P99: %v\n", a.LatenciesMs.Average, a.LatenciesMs.Max, a.LatenciesMs.Min, a.LatenciesMs.P50, a.LatenciesMs.P90, a.LatenciesMs.P99)
+			printf("Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %s, P90: %s, P99: %s\n", a.LatenciesMs.Average, a.LatenciesMs.Max, a.LatenciesMs.Min, formatLatency(a.LatenciesMs.P50), formatLatency(a.LatenciesMs.P90), formatLatency(a.LatenciesMs.P99))
 			startTimeStr := "None"
 			if a.StartTime != nil {
 				startTimeStr = a.StartTime.Format("2006-01-02 15:04:05")
@@ -262,7 +284,6 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 		serviceMesh := "No Mesh"
 		p50 := ""
 		p99_9 := ""
-		var P50, P90, P99 float64
 
 		if result.Mesh != "" {
 			serviceMesh = result.Mesh
@@ -282,27 +303,28 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			}
 			return 0, false
 		}
-		if v, ok := percentileValue(50); ok {
-			p50 = fmt.Sprintf("%.8f", v*millisecondsPerSecond)
+		// percentileMs is a percentile in milliseconds, or nil when the
+		// result does not carry it.
+		percentileMs := func(want float64) *float64 {
+			v, ok := percentileValue(want)
+			if !ok {
+				return nil
+			}
+			ms := v * millisecondsPerSecond
+			return &ms
 		}
-		if v, ok := percentileValue(99.9); ok {
-			p99_9 = fmt.Sprintf("%.8f", v*millisecondsPerSecond)
+		P50, P90, P99 := percentileMs(50), percentileMs(90), percentileMs(99)
+		if P50 != nil {
+			p50 = fmt.Sprintf("%.8f", *P50)
+		}
+		if v := percentileMs(99.9); v != nil {
+			p99_9 = fmt.Sprintf("%.8f", *v)
 		}
 		startTime := "None"
 		if result.TestStartTime != nil {
 			startTime = result.TestStartTime.Format("2006-01-02 15:04:05")
 		}
 		data = append(data, []string{result.Name, serviceMesh, qps, duration, p50, p99_9, startTime})
-
-		if v, ok := percentileValue(50); ok {
-			P50 = v
-		}
-		if v, ok := percentileValue(90); ok {
-			P90 = v
-		}
-		if v, ok := percentileValue(99); ok {
-			P99 = v
-		}
 
 		// append data for extended output
 		name := "None"
@@ -337,13 +359,13 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			URL:      url,
 			QPS:      result.RunnerResults.QPS,
 			Duration: result.RunnerResults.RequestedDuration,
-			LatenciesMs: &models.LatenciesMs{
+			LatenciesMs: resultLatenciesMs{
 				Average: result.RunnerResults.DurationHistogram.Average * millisecondsPerSecond,
 				Max:     result.RunnerResults.DurationHistogram.Max * millisecondsPerSecond,
 				Min:     result.RunnerResults.DurationHistogram.Min * millisecondsPerSecond,
-				P50:     P50 * millisecondsPerSecond,
-				P90:     P90 * millisecondsPerSecond,
-				P99:     P99 * millisecondsPerSecond,
+				P50:     P50,
+				P90:     P90,
+				P99:     P99,
 			},
 			StartTime:     result.TestStartTime,
 			MesheryID:     &mesheryid,
