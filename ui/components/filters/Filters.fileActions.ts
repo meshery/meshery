@@ -20,9 +20,8 @@ type ErrorHandler = (_action: { error_msg: string }) => (_error: unknown) => voi
 export function createErrorHandler({ notify }: { notify: Notify }): ErrorHandler {
   return (action) => (error) => {
     updateProgress({ showProgress: false });
-    // formatApiError can throw on a malformed MeshKit envelope (e.g. a
-    // non-array suggestedRemediation), which would skip the notification
-    // and leave the rejection unhandled. Fall back to the action message.
+    // Keep notifications resilient to error objects whose property access throws.
+    // Fall back to the action message if formatting cannot read the error.
     let message: string;
     try {
       ({ message } = formatApiError(error, action.error_msg));
