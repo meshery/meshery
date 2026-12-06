@@ -203,7 +203,9 @@ describe('FiltersGrid', () => {
     const user = userEvent.setup();
     const handleUploadImport = vi.fn();
     renderComponent({ filters: [], handleUploadImport });
-    await user.click(screen.getByRole('button', { name: /import filter/i }));
+    const importBtn = screen.getByRole('button', { name: /import filter/i });
+    expect(importBtn.parentElement?.style.marginRight).toBe('');
+    await user.click(importBtn);
     expect(handleUploadImport).toHaveBeenCalledTimes(1);
   });
 

@@ -219,7 +219,7 @@ function FiltersGrid({
             <GridNoTextStyles align="center" color="textSecondary">
               No Filters Found
             </GridNoTextStyles>
-            <div style={{ marginRight: '2rem' }}>
+            <div>
               <Button
                 aria-label="Add Application"
                 variant="contained"

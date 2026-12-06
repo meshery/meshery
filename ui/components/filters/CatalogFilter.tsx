@@ -18,11 +18,7 @@ function CatalogFilter({
     <>
       {!hideCatalog && ( // In application we  don't have catalog, hence this check
         <Button
-          style={{
-            // marginBottom : '0.2rem',
-            alignItems: 'center',
-            marginLeft: '-0.6rem',
-          }}
+          style={{ alignItems: 'center' }}
           size="large"
           onClick={handleCatalogVisibility}
           variant="contained"
