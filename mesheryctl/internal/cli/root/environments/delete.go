@@ -44,7 +44,9 @@ mesheryctl environment delete [environmentId]
 		}
 
 		if strings.TrimSpace(args[0]) == "" {
-			return utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+			err := utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+			utils.Log.Error(err)
+			return err
 		}
 
 		if !utils.IsUUID(args[0]) {
