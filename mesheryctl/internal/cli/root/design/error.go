@@ -24,7 +24,6 @@ import (
 
 const (
 	ErrImportDesignCode               = "mesheryctl-1001"
-	ErrInValidSourceCode              = "mesheryctl-1002"
 	ErrDeployDesignCode               = "mesheryctl-1003"
 	ErrUndeployDesignCode             = "mesheryctl-1005"
 	ErrDesignFlagCode                 = "mesheryctl-1006"
@@ -67,21 +66,13 @@ func ErrImportDesign(err error) error {
 		[]string{"Check your design URL/file path"})
 }
 
-func ErrInValidSource(invalidSourceType string, validSourceTypes []string) error {
-	return errors.New(ErrInValidSourceCode, errors.Fatal,
-		[]string{fmt.Sprintf("Invalid design source type: `%s`", invalidSourceType)},
-		[]string{"Invalid design source type was provided"},
-		[]string{"Provided design source type (-s) is invalid"},
-		[]string{"Ensure you pass a valid source type", fmt.Sprintf("\nAllowed source types: %s", strings.Join(validSourceTypes, ", "))})
-}
-
 func ErrDesignManifest() error {
 	return errors.New(ErrDesignManifestCode, errors.Alert,
 		[]string{"No file path detected"},
 		[]string{"No manifest file path detected"},
 		[]string{"Manifest path not provided"},
-		[]string{"Provide the path to the design manifest.", `Usage: mesheryctl design import -f [file/url] -s [source-type]
-Example: mesheryctl design import -f ./pattern.yml -s manifest`})
+		[]string{"Provide the path to the design manifest.", `Usage: mesheryctl design import -f [file/url]
+Example: mesheryctl design import -f ./pattern.yml`})
 }
 
 func ErrDesignFileNotProvided() error {
@@ -89,8 +80,8 @@ func ErrDesignFileNotProvided() error {
 		[]string{"Design file path not provided"},
 		[]string{"Design [File | File Path | URL] isn't specified"},
 		[]string{"[File | File Path | URL] not detected. The '-f' flag is missing or empty in the 'mesheryctl design import' command"},
-		[]string{"Provide the path to the design file using the '-f' flag. Ensure that the file path or URL is correctly specified and accessible.", `Usage: mesheryctl design import -f [file/url] -s [source-type]
-Example: mesheryctl design import -f ./pattern.yml -s manifest`})
+		[]string{"Provide the path to the design file using the '-f' flag. Ensure that the file path or URL is correctly specified and accessible.", `Usage: mesheryctl design import -f [file/url]
+Example: mesheryctl design import -f ./pattern.yml`})
 }
 
 func ErrDeployDesign() error {
@@ -107,8 +98,8 @@ func ErrDesignSourceType() error {
 		[]string{"Source type for the design to import not specified"},
 		[]string{"Empty  source type detected"},
 		[]string{"Design source type not provided"},
-		[]string{"Provide one of the supported source type for the design to import.", `Usage: mesheryctl design import -f [file/url] -s [source-type]
-Example: mesheryctl design import -f ./pattern.yml -s manifest`})
+		[]string{"Provide one of the supported source type for the design to import.", `Usage: mesheryctl design import -f [file/url]
+Example: mesheryctl design import -f ./pattern.yml`})
 }
 
 func ErrViewDesignFlag() error {
