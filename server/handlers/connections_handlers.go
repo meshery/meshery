@@ -467,8 +467,9 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 // offsets of the rows after it. The result is sorted into the requested
 // order. Rows are de-duplicated by ID, and a full page that adds no new rows
 // before totalCount is reached fails the request, so a provider that ignores
-// the page number can neither keep it looping nor pass off a partial list. A connection deleted during the walk can still shift one row
-// past a boundary and drop it from the result.
+// the page number can neither keep it looping nor pass off a partial list.
+// A connection deleted during the walk can still shift one row past a
+// boundary and drop it from the result.
 func getAllConnections(req *http.Request, provider models.Provider, userID, search, order, filter string, status, kind, connType []string, name string) (*connections.ConnectionPage, error) {
 	const pageSize = 100
 	wantStatus := make(map[string]bool, len(status))
