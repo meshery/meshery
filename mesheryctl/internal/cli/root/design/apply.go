@@ -183,7 +183,9 @@ mesheryctl design apply [design-name]
 		}
 
 		if res.StatusCode != http.StatusOK {
-			return utils.ErrFailReqStatus(res.StatusCode, string(body))
+			err := utils.ErrFailReqStatus(res.StatusCode, string(body))
+			utils.Log.Error(err)
+			return err
 		}
 
 		utils.Log.Info("design applied")
