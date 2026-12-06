@@ -251,9 +251,10 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
     // An exponent past Number.MAX_VALUE.
     expect(parseRam('1e400')).toBe(0);
     expect(parseDiskSpace('1e400')).toBe(0);
-    // A finite number that overflows through a binary or decimal suffix.
-    expect(parseRam('1e300Ei')).toBe(0);
-    expect(parseDiskSpace('1e300E')).toBe(0);
+    // A finite 1e300 mantissa that overflows through a binary or decimal suffix.
+    const mantissa = '1' + '0'.repeat(300);
+    expect(parseRam(mantissa + 'Ei')).toBe(0);
+    expect(parseDiskSpace(mantissa + 'E')).toBe(0);
   });
 });
 
