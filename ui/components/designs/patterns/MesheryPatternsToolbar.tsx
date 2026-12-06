@@ -48,8 +48,8 @@ function MesheryPatternsToolbar({
           {!selectedPattern.show && (patterns.length >= 0 || viewType === 'table') && (
             <div>
               {disableCreateImportDesignButton ? null : (
-                <div style={{ display: 'flex', order: '1' }}>
-                  <div style={{ display: 'flex', marginRight: '2rem' }}>
+                <div style={{ display: 'flex', order: '1', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex' }}>
                     <TooltipButton
                       title="Create Design"
                       data-testid="meshery-patterns-create-design-btn"
@@ -66,7 +66,7 @@ function MesheryPatternsToolbar({
                       <BtnText> Create Design </BtnText>
                     </TooltipButton>
                   </div>
-                  <div style={{ display: 'flex', marginRight: '2rem', marginLeft: '-0.6rem' }}>
+                  <div style={{ display: 'flex' }}>
                     <TooltipButton
                       title="Import Design"
                       data-testid="meshery-patterns-import-design-btn"
