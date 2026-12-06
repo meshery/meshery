@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"time"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -217,7 +218,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 			}
 
 			var restHost string
-			if client != nil && client.RestConfig != nil {
+			if client != nil {
 				restHost = client.RestConfig.Host
 			}
 			mesheryEndpoint := resolveDashboardEndpoint(restHost, currCtx.GetEndpoint(), endpoint, nil)
@@ -255,6 +256,24 @@ func restConfigHostname(restHost string) string {
 		return ""
 	}
 	return u.Hostname()
+}
+
+func isEndpointReachable(rawURL string, tcpCheck func(*meshkitutils.HostPort) bool) bool {
+	if rawURL == "" {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u == nil || u.Hostname() == "" || u.Port() == "" {
+		return false
+	}
+	port, err := strconv.ParseInt(u.Port(), 10, 32)
+	if err != nil || port <= 0 {
+		return false
+	}
+	return tcpCheck(&meshkitutils.HostPort{
+		Address: u.Hostname(),
+		Port:    int32(port),
+	})
 }
 
 // resolveDashboardEndpoint picks a reachable Kubernetes service endpoint URL
@@ -296,6 +315,10 @@ func resolveDashboardEndpoint(
 				return formatHostPortURL(candidate)
 			}
 		}
+	}
+
+	if isEndpointReachable(fallbackEndpoint, tcpCheck) {
+		return fallbackEndpoint
 	}
 
 	return resolved

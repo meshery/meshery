@@ -183,12 +183,6 @@ func TestDashboardCmdArgs(t *testing.T) {
 }
 
 func TestResolveDashboardEndpoint(t *testing.T) {
-	origProtocol := utils.EndpointProtocol
-	utils.EndpointProtocol = "http"
-	t.Cleanup(func() {
-		utils.EndpointProtocol = origProtocol
-	})
-
 	tests := []struct {
 		name     string
 		restHost string
@@ -265,6 +259,19 @@ func TestResolveDashboardEndpoint(t *testing.T) {
 			},
 			tcpCheck: func(*meshkitutils.HostPort) bool { return false },
 			want:     "http://10.0.0.5:30001",
+		},
+		{
+			name:     "unreachable internal with nil external preserves reachable fallback",
+			restHost: "https://127.0.0.1:6443",
+			fallback: "http://localhost:9081",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.96.0.10", Port: 9081},
+				External: nil,
+			},
+			tcpCheck: func(hp *meshkitutils.HostPort) bool {
+				return hp.Address == "localhost" && hp.Port == 9081
+			},
+			want: "http://localhost:9081",
 		},
 		{
 			name:     "both endpoints nil returns fallback cleanly",
