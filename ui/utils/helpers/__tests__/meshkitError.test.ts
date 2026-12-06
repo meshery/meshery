@@ -313,4 +313,36 @@ describe('formatApiError', () => {
       ).message,
     ).toBe('**Unable to create environment**');
   });
+
+  it('reads a meshkit getter only once', () => {
+    const meshkit = { message: 'Readable message' };
+    let reads = 0;
+    const error = {};
+    Object.defineProperty(error, 'meshkit', {
+      get() {
+        reads += 1;
+        if (reads === 1) return meshkit;
+        throw new Error('second read unavailable');
+      },
+    });
+
+    expect(formatApiError(error, 'Fallback title').message).toBe('**Readable message**');
+    expect(reads).toBe(1);
+  });
+
+  it('uses the caller fallback instead of raw payload text when meshkit.message throws', () => {
+    const meshkit = { message: 'Unreadable message' };
+    Object.defineProperty(meshkit, 'message', {
+      get() {
+        throw new Error('message unavailable');
+      },
+    });
+
+    expect(
+      formatApiError(
+        { data: { error: 'Raw server detail' }, meshkit },
+        'Unable to create environment',
+      ).message,
+    ).toBe('**Unable to create environment**');
+  });
 });
