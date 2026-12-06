@@ -43,8 +43,12 @@ var importCmd = &cobra.Command{
 	Short: "Import a Meshery design",
 	Long: `
 		Import Helm Charts, Kubernetes Manifest, Docker Compose or Meshery designs by passing
-		remote URL or local file system path to the file. Providing source type is optional.
+		remote URL or local file system path to the file.
 		When the server returns the saved design, component and relationship counts are printed to stderr.
+
+		The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+		its value is ignored and the source type is detected automatically. It will be removed in
+		a future release.
 
 		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
 
@@ -230,7 +234,7 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 
 func init() {
 	importCmd.Flags().StringVarP(&file, "file", "f", "", "Path/URL to design file")
-	importCmd.Flags().StringVarP(&sourceType, "source-type", "s", "", "Type of source file")
+	importCmd.Flags().StringVarP(&sourceType, "source-type", "s", "", "Deprecated and ignored; the source type is detected automatically")
 	_ = importCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")
 	importCmd.Flags().StringVarP(&name, "name", "n", "", "Name for the design file")
 }
