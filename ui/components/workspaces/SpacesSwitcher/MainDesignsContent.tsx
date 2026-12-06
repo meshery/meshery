@@ -356,7 +356,7 @@ const MainDesignsContent = ({
 
         {hasLoadError && <ListLoadError message="Unable to load designs." onRetry={onRetry} />}
 
-        {!isLoading && !isError && isEmpty && (
+        {!isLoading && !isFetching && !isError && isEmpty && (
           <ListItem>
             <ListItemText primary="No Designs found" style={{ textAlign: 'center' }} />
           </ListItem>

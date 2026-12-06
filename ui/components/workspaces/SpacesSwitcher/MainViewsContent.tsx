@@ -288,7 +288,7 @@ const MainViewsContent = ({
 
         {hasLoadError && <ListLoadError message="Unable to load views." onRetry={onRetry} />}
 
-        {!isLoading && !isError && isEmpty && (
+        {!isLoading && !isFetching && !isError && isEmpty && (
           <ListItem>
             <ListItemText primary={`No Views found`} style={{ textAlign: 'center' }} />
           </ListItem>

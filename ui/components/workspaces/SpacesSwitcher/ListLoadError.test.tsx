@@ -159,6 +159,13 @@ describe.each([
     expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(0);
   });
 
+  it('shows the loading state instead of the empty message while a retry is in flight', () => {
+    renderList({ isFetching: true, totalCount: 0 });
+
+    expect(screen.queryByText(emptyMessage)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(0);
+  });
+
   it('stops loading further pages after a failure', () => {
     renderList({ isError: true, hasMore: true, totalCount: 20 });
 
