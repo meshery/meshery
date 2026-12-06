@@ -38,6 +38,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const ts = require('typescript');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -66,8 +67,8 @@ const SCANS = [
     ],
     // Top-level config files that aren't under any scanned `dirs` entry but
     // can still hold @mui imports. The next.config.js webpack alias keys
-    // (e.g. `'@mui/material': path.resolve(...)`) don't match the audit
-    // regex (no `from`/`require(` prefix), so this list is currently just
+    // (e.g. `'@mui/material': path.resolve(...)`) are not import declarations
+    // or require() calls, so this list is currently just
     // remote-component.config.js, which has many real require() calls.
     // Listed by relative path; resolved from `root`.
     files: ['remote-component.config.js'],
@@ -135,14 +136,88 @@ const IGNORED_DIRS = new Set([
 
 const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
 
-// Match any import/require from @mui/*, @material-ui/*, or @rjsf/mui.
-// Covers:
-//   import X from '@mui/material'
-//   import { X } from '@mui/material'
-//   import '@mui/material/Button'
-//   const X = require('@mui/material')
-const IMPORT_PATTERN =
-  /(?:from\s+|require\(\s*)['"](@mui\/[^'"]+|@material-ui\/[^'"]+|@rjsf\/mui)['"]/g;
+// Path of a scanned file relative to its scan root, always with forward
+// slashes: path.relative() returns backslashes on Windows, while the
+// allowlists and the reported paths are written with forward slashes. Without
+// this, an allowlisted file on Windows never matches its entry, is reported as
+// an offender, and makes --fail-on-new exit 1.
+function toForwardSlashes(value) {
+  return value.replace(/\\/g, '/');
+}
+
+function relativeTo(root, file) {
+  return toForwardSlashes(path.relative(root, file));
+}
+
+// Match imports from @mui/*, @material-ui/*, or @rjsf/mui using
+// the TypeScript parser so comments and ordinary strings are ignored.
+function isMuiModuleSpecifier(moduleName) {
+  return (
+    moduleName.startsWith('@mui/') ||
+    moduleName.startsWith('@material-ui/') ||
+    moduleName === '@rjsf/mui'
+  );
+}
+
+function findMuiImports(file, src) {
+  const scriptKindByExtension = {
+    '.js': ts.ScriptKind.JS,
+    '.jsx': ts.ScriptKind.JSX,
+    '.ts': ts.ScriptKind.TS,
+    '.tsx': ts.ScriptKind.TSX,
+  };
+
+  const sourceFile = ts.createSourceFile(
+    file,
+    src,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindByExtension[path.extname(file)] ?? ts.ScriptKind.TSX,
+  );
+
+  const matches = [];
+
+  function visit(node) {
+    // Detect ES module imports and re-exports.
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteralLike(node.moduleSpecifier) &&
+      isMuiModuleSpecifier(node.moduleSpecifier.text)
+    ) {
+      matches.push(node.moduleSpecifier.text);
+    }
+
+    // Detect TypeScript import-equals declarations.
+    // Example: import Mui = require('@mui/material/Button');
+    if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      node.moduleReference.expression &&
+      ts.isStringLiteralLike(node.moduleReference.expression) &&
+      isMuiModuleSpecifier(node.moduleReference.expression.text)
+    ) {
+      matches.push(node.moduleReference.expression.text);
+    }
+
+    // Detect CommonJS require() calls.
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'require' &&
+      node.arguments.length > 0 &&
+      ts.isStringLiteralLike(node.arguments[0]) &&
+      isMuiModuleSpecifier(node.arguments[0].text)
+    ) {
+      matches.push(node.arguments[0].text);
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return matches;
+}
 
 function walk(dir, out, scanErrors) {
   let entries;
@@ -150,7 +225,7 @@ function walk(dir, out, scanErrors) {
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch (err) {
-    const message = `audit-mui: ${dir}: ${err.message}`;
+    const message = toForwardSlashes(`audit-mui: ${dir}: ${err.message}`);
     process.stderr.write(`${message}\n`);
     scanErrors.push(message);
     return;
@@ -174,21 +249,15 @@ function scanFile(file, scanErrors) {
   try {
     src = fs.readFileSync(file, 'utf8');
   } catch (error) {
-    const message = `audit-mui: unable to read scan file ${file}: ${error.message}`;
+    const message = toForwardSlashes(
+      `audit-mui: unable to read scan file ${file}: ${error.message}`,
+    );
     process.stderr.write(`${message}\n`);
     scanErrors.push(message);
     return null;
   }
 
-  const matches = [];
-  let m;
-  IMPORT_PATTERN.lastIndex = 0;
-
-  while ((m = IMPORT_PATTERN.exec(src)) !== null) {
-    matches.push(m[1]);
-  }
-
-  return matches;
+  return findMuiImports(file, src);
 }
 function runScan(scan) {
   const files = [];
@@ -198,7 +267,7 @@ function runScan(scan) {
     const full = path.join(scan.root, dir);
 
     if (!fs.existsSync(full)) {
-      const message = `audit-mui: missing scan dir ${full}`;
+      const message = toForwardSlashes(`audit-mui: missing scan dir ${full}`);
       process.stderr.write(`${message}\n`);
       scanErrors.push(message);
       continue;
@@ -211,7 +280,7 @@ function runScan(scan) {
     const full = path.join(scan.root, file);
 
     if (!fs.existsSync(full)) {
-      const message = `audit-mui: missing scan file ${full}`;
+      const message = toForwardSlashes(`audit-mui: missing scan file ${full}`);
       process.stderr.write(`${message}\n`);
       scanErrors.push(message);
       continue;
@@ -233,7 +302,7 @@ function runScan(scan) {
   const unreadableAllowlisted = new Set();
 
   for (const file of files) {
-    const rel = path.relative(scan.root, file);
+    const rel = relativeTo(scan.root, file);
     const matches = scanFile(file, scanErrors);
 
     if (matches === null) {
@@ -284,7 +353,9 @@ function runScan(scan) {
       if (error.code === 'ENOENT') {
         allowlistStatus.missing.push(rel);
       } else {
-        const message = `audit-mui: unable to check allowlist file ${full}: ${error.message}`;
+        const message = toForwardSlashes(
+          `audit-mui: unable to check allowlist file ${full}: ${error.message}`,
+        );
         process.stderr.write(`${message}\n`);
         scanErrors.push(message);
       }

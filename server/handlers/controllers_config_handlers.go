@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gofrs/uuid"
-	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
@@ -182,8 +180,9 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 	}
 
 	// A deployment-mode change tears down and reattaches the controller
-	// machinery for the connection (deploy/undeploy operator, restart the
-	// MeshSync data pipeline). Delegated to the existing mode-change path so
+	// machinery for the connection (deploy the operator if the cluster lacks
+	// it, or release this connection's claim on it - never uninstall - and
+	// restart the MeshSync data pipeline). Delegated to the existing mode-change path so
 	// both entry points behave identically.
 	if _, _, modeChanged, err := h.handleMeshSyncDeploymentModeChange(req.Context(), connectionID, payload, token, userID, provider); err != nil {
 		h.log.Error(err)
@@ -255,20 +254,10 @@ func (h *Handler) readControllersConfigPayload(w http.ResponseWriter, req *http.
 // Kubernetes connection. On failure it writes the HTTP error response and
 // returns ok=false.
 func (h *Handler) fetchKubernetesConnection(w http.ResponseWriter, req *http.Request, token string, provider models.Provider) (*connections.Connection, bool) {
-	connectionID, err := uuid.FromString(mux.Vars(req)["connectionId"])
-	if err != nil || connectionID == uuid.Nil {
-		idErr := ErrEmptyConnectionID()
-		h.log.Error(idErr)
-		writeMeshkitError(w, idErr, http.StatusBadRequest)
-		return nil, false
-	}
-	connection, statusCode, err := provider.GetConnectionByID(token, connectionID)
+	connection, status, err := fetchConnection(req, token, provider)
 	if err != nil {
 		h.log.Error(err)
-		if statusCode < http.StatusContinue {
-			statusCode = http.StatusInternalServerError
-		}
-		writeMeshkitError(w, err, statusCode)
+		writeMeshkitError(w, err, status)
 		return nil, false
 	}
 	if connection.Kind != "kubernetes" {
@@ -332,7 +321,7 @@ func (h *Handler) applyControllersConfigToConnection(
 		// nothing to apply now; ConnectAction applies on connect.
 		return
 	}
-	machineCtx, err := kubernetes.GetMachineCtx(machine.Context, nil)
+	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil || machineCtx == nil {
 		h.log.Warnf("controllers config: no machine context for connection %s; configuration applies on next connect", connectionID)
 		return
@@ -415,8 +404,8 @@ func (h *Handler) reapplyControllersConfigToTrackedConnections(token string, use
 			return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
 		}
 		// A deployment-mode change is not just a document to re-apply: it
-		// deploys or undeploys the operator and re-attaches the MeshSync data
-		// pipeline. Reconcile it first so the subsequent apply targets the
+		// deploys the operator (or releases this connection's claim on it,
+		// never uninstalling it) and re-attaches the MeshSync data pipeline. Reconcile it first so the subsequent apply targets the
 		// cluster shape the new mode implies.
 		h.reconcileInheritedDeploymentMode(connection, serverDefaults, token, userID, provider, newEvent)
 		h.applyControllersConfigToConnection(context.Background(), connectionID, connection.Metadata, token, userID, provider, newEvent)

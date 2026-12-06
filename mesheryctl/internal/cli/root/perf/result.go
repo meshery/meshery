@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,11 +38,17 @@ import (
 // millisecondsPerSecond converts fortio's durations, reported in seconds.
 const millisecondsPerSecond = 1000
 
+// formatQPS renders a recorded rate to three decimals with trailing zeros
+// trimmed, so 0.9965 shows as 0.997 and 300 stays 300 rather than 0 / 300.
+func formatQPS(qps float64) string {
+	return strconv.FormatFloat(math.Round(qps*1000)/1000, 'f', -1, 64)
+}
+
 type resultStruct struct {
 	Name          string
 	StartTime     *time.Time
 	LatenciesMs   *models.LatenciesMs
-	QPS           int
+	QPS           float64
 	URL           string
 	Owner         *core.Uuid
 	Duration      string
@@ -79,6 +87,9 @@ mesheryctl perf result saturday-profile --view
 		if pageNumber < 1 {
 			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --page '%d'", pageNumber))
 		}
+		if pageSize < 1 {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '%d'", pageSize))
+		}
 		// Check for valid output Format
 		if outputFormatFlag != "" {
 			return display.ValidateOutputFormat(outputFormatFlag)
@@ -102,6 +113,8 @@ mesheryctl perf result saturday-profile --view
 			return ErrNoProfileName()
 		}
 
+		rawProfileName := strings.Join(args, " ")
+
 		// handles spaces in args if quoted args passed
 		for i, arg := range args {
 			args[i] = strings.ReplaceAll(arg, " ", "%20")
@@ -109,10 +122,13 @@ mesheryctl perf result saturday-profile --view
 		// Merge args to get profile-name
 		searchString = strings.Join(args, "%20")
 
-		profiles, _, err := fetchPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString, pageSize, pageNumber-1)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchString)
 		if err != nil {
+			utils.Log.Error(err)
 			return err
 		}
+
+		profiles = filterExactProfiles(profiles, rawProfileName)
 
 		if len(profiles) == 0 {
 			return ErrNoProfileFound()
@@ -138,17 +154,13 @@ mesheryctl perf result saturday-profile --view
 			return ErrPerformanceProfileResult(err)
 		}
 
-		if len(data) == 0 {
-			utils.Log.Info("No Test Results to display")
+		if len(results) == 0 {
+			utils.Log.Info("No test results to display")
 			return nil
 		}
 
 		// get performance results in format of string arrays and resultStruct
 		data, expandedData := performanceResultsToStringArrays(results)
-		if len(expandedData) == 0 {
-			utils.Log.Info("No test results to display")
-			return nil
-		}
 
 		if outputFormatFlag != "" {
 			outputFormatterFactory := display.OutputFormatterFactory[[]models.PerformanceResult]{}
@@ -172,15 +184,37 @@ mesheryctl perf result saturday-profile --view
 				}
 			}
 			a := expandedData[index]
-			fmt.Printf("Name: %v\n", a.Name)
-			fmt.Printf("Owner: %s\n", a.Owner.String())
-			fmt.Printf("Endpoint: %v\n", a.URL)
-			fmt.Printf("QPS: %v\n", a.QPS)
-			fmt.Printf("Test run duration: %v\n", a.Duration)
-			fmt.Printf("Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %v, P90: %v, P99: %v\n", a.LatenciesMs.Average, a.LatenciesMs.Max, a.LatenciesMs.Min, a.LatenciesMs.P50, a.LatenciesMs.P90, a.LatenciesMs.P99)
-			fmt.Printf("Start Time: %v\n", fmt.Sprintf("%d-%d-%d %d:%d:%d", int(a.StartTime.Month()), a.StartTime.Day(), a.StartTime.Year(), a.StartTime.Hour(), a.StartTime.Minute(), a.StartTime.Second()))
-			fmt.Printf("Meshery ID: %v\n", a.MesheryID.String())
-			fmt.Printf("Load Generator: %v\n", a.LoadGenerator)
+			out := cmd.OutOrStdout()
+			var writeErr error
+			printf := func(format string, args ...any) {
+				if writeErr == nil {
+					_, writeErr = fmt.Fprintf(out, format, args...)
+				}
+			}
+			printf("Name: %v\n", a.Name)
+			ownerStr := "None"
+			if a.Owner != nil && *a.Owner != uuid.Nil {
+				ownerStr = a.Owner.String()
+			}
+			printf("Owner: %s\n", ownerStr)
+			printf("Endpoint: %v\n", a.URL)
+			printf("QPS: %s\n", formatQPS(a.QPS))
+			printf("Test run duration: %v\n", a.Duration)
+			printf("Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %v, P90: %v, P99: %v\n", a.LatenciesMs.Average, a.LatenciesMs.Max, a.LatenciesMs.Min, a.LatenciesMs.P50, a.LatenciesMs.P90, a.LatenciesMs.P99)
+			startTimeStr := "None"
+			if a.StartTime != nil {
+				startTimeStr = a.StartTime.Format("2006-01-02 15:04:05")
+			}
+			printf("Start Time: %s\n", startTimeStr)
+			mesheryIDStr := "None"
+			if a.MesheryID != nil && *a.MesheryID != uuid.Nil {
+				mesheryIDStr = a.MesheryID.String()
+			}
+			printf("Meshery ID: %v\n", mesheryIDStr)
+			printf("Load Generator: %v\n", a.LoadGenerator)
+			if writeErr != nil {
+				return writeErr
+			}
 		}
 		return nil
 	},
@@ -188,7 +222,9 @@ mesheryctl perf result saturday-profile --view
 
 // Fetch results for a specific profile
 func fetchPerformanceProfileResults(baseURL, profileID string, pageSize, pageNumber int) ([]models.PerformanceResult, []byte, error) {
-	var response *models.PerformanceResultsAPIResponse
+	// Decode into a value, not a pointer: a response body of null leaves a value
+	// as an empty page, but would leave a pointer nil for the next line to crash on.
+	var response models.PerformanceResultsAPIResponse
 
 	url := baseURL + "/api/user/performance/profiles/" + profileID + "/results"
 
@@ -231,7 +267,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 		if result.Mesh != "" {
 			serviceMesh = result.Mesh
 		}
-		qps := fmt.Sprintf("%d", int(result.RunnerResults.QPS))
+		qps := formatQPS(result.RunnerResults.QPS)
 		duration := result.RunnerResults.RequestedDuration
 		percentiles := result.RunnerResults.DurationHistogram.Percentiles
 		// percentileValue looks a percentile up by its Percentile field
@@ -252,7 +288,10 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 		if v, ok := percentileValue(99.9); ok {
 			p99_9 = fmt.Sprintf("%.8f", v*millisecondsPerSecond)
 		}
-		startTime := result.TestStartTime.Format("2006-01-02 15:04:05")
+		startTime := "None"
+		if result.TestStartTime != nil {
+			startTime = result.TestStartTime.Format("2006-01-02 15:04:05")
+		}
 		data = append(data, []string{result.Name, serviceMesh, qps, duration, p50, p99_9, startTime})
 
 		if v, ok := percentileValue(50); ok {
@@ -296,7 +335,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			Name:     name,
 			Owner:    &owner,
 			URL:      url,
-			QPS:      int(result.RunnerResults.QPS),
+			QPS:      result.RunnerResults.QPS,
 			Duration: result.RunnerResults.RequestedDuration,
 			LatenciesMs: &models.LatenciesMs{
 				Average: result.RunnerResults.DurationHistogram.Average * millisecondsPerSecond,
@@ -320,4 +359,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 func init() {
 	resultCmd.Flags().BoolVarP(&viewSingleResult, "view", "", false, "(optional) View single performance results with more info")
 	resultCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance results with --page (default = 1)")
+	resultCmd.Flags().IntVarP(&pageSize, "pagesize", "s", 25, "(optional) Number of performance results to be displayed per page (default = 25)")
+	resultCmd.Flags().IntVar(&pageSize, "page-size", 25, "(optional) Number of performance results to be displayed per page")
+	_ = resultCmd.Flags().MarkHidden("page-size")
 }

@@ -2,12 +2,16 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 
+	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitutils "github.com/meshery/meshkit/utils"
 )
 
@@ -52,6 +56,27 @@ func writeJSONMessage(w http.ResponseWriter, payload any, status int) {
 
 func writeJSONEmptyObject(w http.ResponseWriter, status int) {
 	httputil.WriteJSONEmptyObject(w, status)
+}
+
+// requireProvider verifies that provider is non-nil (guarding both untyped nil
+// and typed nil pointers). When provider is nil, it logs via h.log (if non-nil),
+// writes ErrNilProvider() with HTTP 500, and returns false.
+func (h *Handler) requireProvider(w http.ResponseWriter, provider models.Provider) bool {
+	if provider == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return false
+	}
+	if val := reflect.ValueOf(provider); val.Kind() == reflect.Pointer && val.IsNil() {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return false
+	}
+	return true
 }
 
 // providerStatus returns the HTTP status to surface for a failure that came
@@ -121,13 +146,57 @@ func getPaginationParams(req *http.Request) (page, offset, limit int, search, or
 	return
 }
 
-// Extracts specified boolean query parameters from the request and returns a map of params and their value.
+// extractBoolQueryParams reads the named boolean query parameters from the request
+// and returns a map of each parameter to its value.
+//
+// An absent or empty parameter is reported as false, so clients may omit a flag
+// or send flag= instead of flag=false. Every non-empty value for a present
+// parameter must be a valid boolean (see strconv.ParseBool); invalid values are
+// rejected with ErrInvalidBoolQueryParam naming the offending parameter.
 func extractBoolQueryParams(r *http.Request, params ...string) (map[string]bool, error) {
-	result := make(map[string]bool)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		// ParseQuery still returns every pair it could decode. Fail only when the
+		// malformed pair belongs to one of the requested parameters, and never
+		// echo the raw query back to the caller.
+		for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+			rawName, rawValue, _ := strings.Cut(pair, "=")
+			name, nameErr := url.QueryUnescape(rawName)
+			if nameErr != nil {
+				continue
+			}
+			_, valueErr := url.QueryUnescape(rawValue)
+			if valueErr == nil && !strings.Contains(pair, ";") {
+				continue
+			}
+			for _, param := range params {
+				if name == param {
+					return nil, ErrInvalidBoolQueryParam(param, "malformed encoding")
+				}
+			}
+		}
+	}
+	result := make(map[string]bool, len(params))
 	for _, param := range params {
-		val, err := strconv.ParseBool(r.URL.Query().Get(param))
-		if err != nil {
-			val = false
+		values := query[param]
+		if len(values) == 0 {
+			result[param] = false
+			continue
+		}
+		var val bool
+		for i, value := range values {
+			parsed := false
+			if value != "" {
+				var err error
+				parsed, err = strconv.ParseBool(value)
+				if err != nil {
+					return nil, ErrInvalidBoolQueryParam(param, value)
+				}
+			}
+			if i > 0 && parsed != val {
+				return nil, ErrInvalidBoolQueryParam(param, "conflicting repeated values")
+			}
+			val = parsed
 		}
 		result[param] = val
 	}
@@ -226,4 +295,11 @@ func SafeOpenFile(providedPath string) (*os.File, error) {
 	}
 
 	return nil, errFileOutsideAllowedDirs
+}
+
+// isPaginationError reports whether err is a rejected `page` or `pagesize`
+// query parameter. That is a client error: answer it with 400.
+func isPaginationError(err error) bool {
+	code := meshkiterrors.GetCode(err)
+	return code == models.ErrPageNumberCode || code == models.ErrPageSizeCode
 }

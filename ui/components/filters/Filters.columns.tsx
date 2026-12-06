@@ -10,6 +10,7 @@ import { Keys } from '@meshery/schemas/permissions';
 import { DefaultTableCell, SortableTableCell } from '../connections/common/index';
 import TooltipIcon from './TooltipIcon';
 import { ActionsBox } from './Filters.styled';
+import { getFilterCatalogAction } from './filterConfig';
 
 type BuildFiltersColumnsArgs = {
   filters: any[];
@@ -71,8 +72,10 @@ export function buildFiltersColumns({
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
+        customBodyRender: function CustomBody(value, tableMeta) {
+          const rowData = filters?.[tableMeta?.rowIndex];
+          const date = rowData?.createdAt || value;
+          return <Moment format="LLLL">{date}</Moment>;
         },
       },
     },
@@ -93,8 +96,10 @@ export function buildFiltersColumns({
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
+        customBodyRender: function CustomBody(value, tableMeta) {
+          const rowData = filters?.[tableMeta?.rowIndex];
+          const date = rowData?.updatedAt || value;
+          return <Moment format="LLLL">{date}</Moment>;
         },
       },
     },
@@ -123,6 +128,7 @@ export function buildFiltersColumns({
         customBodyRender: function CustomBody(_, tableMeta) {
           const rowData = filters[tableMeta.rowIndex];
           const visibility = filters[tableMeta.rowIndex]?.visibility;
+          const catalogAction = getFilterCatalogAction({ canPublishFilter, visibility });
           return (
             <ActionsBox
               sx={{
@@ -167,7 +173,7 @@ export function buildFiltersColumns({
               >
                 <InfoOutlinedIcon data-cy="information-button" />
               </TooltipIcon>
-              {canPublishFilter && visibility !== VISIBILITY.PUBLISHED ? (
+              {catalogAction === 'publish' && (
                 <TooltipIcon
                   title="Publish"
                   onClick={(ev) => handlePublishModal(ev, rowData)}
@@ -175,10 +181,11 @@ export function buildFiltersColumns({
                 >
                   <PublicIcon fill="#F91313" data-cy="publish-button" />
                 </TooltipIcon>
-              ) : (
+              )}
+              {catalogAction === 'unpublish' && (
                 <TooltipIcon
                   title="Unpublish"
-                  onClick={(ev) => handleUnpublishModal(ev, rowData)?.()}
+                  onClick={(ev) => handleUnpublishModal(ev, rowData)()}
                   permissionKey={Keys.CatalogManagementUnpublishWasmFilter}
                 >
                   <PublicIcon fill="#F91313" data-cy="unpublish-button" />
