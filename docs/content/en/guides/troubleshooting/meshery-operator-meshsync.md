@@ -327,7 +327,7 @@ The same data is available at `GET /api/system/controllers/diagnostics?connectio
 
 ### Controller logs in the connection detail view
 
-Next to each of the Operator, MeshSync and Broker status chips is a **View logs** button. It opens a live log stream of that controller in the console panel, the same panel the **View logs** action on a pod opens, so you can dock it, float it or minimize it and keep it running while you work elsewhere. It is the in-UI equivalent of:
+Next to each of the Operator, MeshSync and Broker status chips is a **View logs** button (its tooltip names the controller, e.g. **View Operator logs**). It opens a live log stream of that controller in the console panel, the same panel the **View logs** action on a pod opens, so you can dock it, float it or minimize it and keep it running while you work elsewhere. It is the in-UI equivalent of:
 
 ```bash
 kubectl -n meshery logs deploy/meshery-operator
