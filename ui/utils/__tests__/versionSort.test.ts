@@ -32,6 +32,35 @@ describe('getMostRecentVersion', () => {
     expect(getMostRecentVersion(['1.0.0', '2.0.0'])).toBe('2.0.0');
   });
 
+  it('ranks group-qualified stable apiVersions above pre-releases', () => {
+    expect(
+      getMostRecentVersion(['autoscaling/v1', 'autoscaling/v2beta2', 'autoscaling/v2']),
+    ).toBe('autoscaling/v2');
+    expect(getMostRecentVersion(['networking.k8s.io/v1beta1', 'networking.k8s.io/v1'])).toBe(
+      'networking.k8s.io/v1',
+    );
+    expect(getMostRecentVersion(['batch/v1beta1', 'batch/v1'])).toBe('batch/v1');
+  });
+
+  it('orders pre-release numbers numerically, not as strings', () => {
+    expect(getMostRecentVersion(['v1beta2', 'v1beta10'])).toBe('v1beta10');
+    expect(getMostRecentVersion(['v1alpha9', 'v1alpha10'])).toBe('v1alpha10');
+    expect(getMostRecentVersion(['example.io/v1beta9', 'example.io/v1beta11'])).toBe(
+      'example.io/v1beta11',
+    );
+  });
+
+  it('orders pre-releases by major version before pre-release number', () => {
+    expect(getMostRecentVersion(['v1beta3', 'v2beta1'])).toBe('v2beta1');
+    expect(getMostRecentVersion(['v2alpha1', 'v10alpha1'])).toBe('v10alpha1');
+  });
+
+  it('still prefers any beta over any alpha', () => {
+    expect(getMostRecentVersion(['example.io/v2alpha1', 'example.io/v1beta1'])).toBe(
+      'example.io/v1beta1',
+    );
+  });
+
   it('returns the first entry when no stable/beta/alpha can be classified', () => {
     expect(getMostRecentVersion(['unknown', 'mystery'])).toBe('unknown');
   });
