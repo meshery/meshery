@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -114,28 +115,33 @@ type mockCloud struct {
 	lastChallenge    string // the challenge most recently issued
 	calls            map[string]int
 
-	rejectAllPasswords bool
-	dropCreate         int // create: close the connection without answering this many times
-	create500          int // create: answer a MeshKit 500 this many times
-	createBodies       [][]byte
-	malformedCreate202 bool // create: answer 202 with a body that is not JSON
-	resendInProgress   int  // resend answers 409 signup_in_progress this many times
-	onCreate           func()
-	verifyCodes        []string      // codes sent to verify, in order
-	noDate             bool          // omit the Date header
-	challengeLifetime  time.Duration // default one minute
-	verifyFailCode     signupmodel.AccountSignupErrorCode
-	verifyFailStatus   int
+	rejectAllPasswords   bool
+	echoRejectedPassword bool
+	dropCreate           int // create: close the connection without answering this many times
+	create500            int // create: answer a MeshKit 500 this many times
+	createBodies         [][]byte
+	malformedCreate202   bool // create: answer 202 with a body that is not JSON
+	resendInProgress     int  // resend answers 409 signup_in_progress this many times
+	onCreate             func()
+	verifyCodes          []string      // codes sent to verify, in order
+	noDate               bool          // omit the Date header
+	challengeLifetime    time.Duration // default one minute
+	verifyFailCode       signupmodel.AccountSignupErrorCode
+	verifyFailStatus     int
 
 	challenge429   int    // challenge: answer 429 this many times
 	create429      int    // create: answer 429 this many times
 	resend429      int    // resend: answer 429 this many times
 	rlRetryAfter   string // Retry-After of those 429s (default "5")
+	rlDate         string // optional Date header on 429 and provisioning 202 responses
 	resendFailCode signupmodel.AccountSignupErrorCode
 	userAgents     []string
 }
 
 func (m *mockCloud) rateLimited(w http.ResponseWriter) {
+	if m.rlDate != "" {
+		w.Header().Set("Date", m.rlDate)
+	}
 	w.Header().Set("Retry-After", m.rlRetryAfter)
 	writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})
 }
@@ -308,7 +314,13 @@ func (m *mockCloud) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.rejectAllPasswords || (len(m.rejectPasswords) > 0 && p.Password == m.rejectPasswords[0]) {
-		m.apiError(w, 422, signupmodel.AccountSignupErrorCodePasswordRejected, "weak", nil, []string{"password is too common"})
+		msg := "weak"
+		reasons := []string{"password is too common"}
+		if m.echoRejectedPassword {
+			msg = "rejected: " + p.Password
+			reasons = []string{"cannot contain " + p.Password}
+		}
+		m.apiError(w, 422, signupmodel.AccountSignupErrorCodePasswordRejected, msg, nil, reasons)
 		return
 	}
 	m.codeChallenge, m.email = p.CodeChallenge, string(p.Email)
@@ -385,6 +397,9 @@ func (m *mockCloud) verify(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.provisioningPoll > 0 {
 		m.provisioningPoll--
+		if m.rlDate != "" {
+			w.Header().Set("Date", m.rlDate)
+		}
 		w.Header().Set("Retry-After", m.retryAfter)
 		st := m.state()
 		st.Status = signupmodel.AccountSignupStatusProvisioning
@@ -676,6 +691,15 @@ func TestParseRetryAfterClamps(t *testing.T) {
 		if got := parseRetryAfter(in); got != want {
 			t.Errorf("%q: %v want %v", in, got, want)
 		}
+	}
+	if got := parseRetryAfterAt("Fri, 01 Jan 2027 00:01:00 GMT", "Fri, 01 Jan 2027 00:00:00 GMT", time.Time{}); got != time.Minute {
+		t.Errorf("HTTP-date with Date = %v, want 1m", got)
+	}
+	if got := parseRetryAfterAt("Fri, 01 Jan 2027 00:00:00 GMT", "Fri, 01 Jan 2027 00:01:00 GMT", time.Time{}); got != signupMinRetryAfter {
+		t.Errorf("past HTTP-date = %v, want %v", got, signupMinRetryAfter)
+	}
+	if got := parseRetryAfterAt("Fri, 01 Jan 2027 00:00:45 GMT", "", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); got != 45*time.Second {
+		t.Errorf("HTTP-date without Date = %v, want 45s", got)
 	}
 }
 
@@ -2284,7 +2308,7 @@ func TestSignupSplitStep429ReturnsJSONWithoutBlocking(t *testing.T) {
 		t.Fatalf("start 429 err=%v elapsed=%v", err, time.Since(t0))
 	}
 	var startRL signupStepOutput
-	if err := json.Unmarshal([]byte(sOut), &startRL); err != nil || startRL.RetryAfterSeconds != 7 {
+	if err := json.Unmarshal([]byte(sOut), &startRL); err != nil || startRL.Status != signupStatusRateLimited || startRL.RetryAfterSeconds != 7 {
 		t.Fatalf("start 429 JSON=%q parsed=%+v err=%v", sOut, startRL, err)
 	}
 
@@ -2306,7 +2330,7 @@ func TestSignupSplitStep429ReturnsJSONWithoutBlocking(t *testing.T) {
 		t.Fatalf("verify 429 err=%v elapsed=%v", err, time.Since(t0))
 	}
 	var verifyRL signupStepOutput
-	if err := json.Unmarshal([]byte(vOut), &verifyRL); err != nil || verifyRL.RetryAfterSeconds != 7 || verifyRL.SignupID != cloud.id.String() {
+	if err := json.Unmarshal([]byte(vOut), &verifyRL); err != nil || verifyRL.Status != signupStatusRateLimited || verifyRL.RetryAfterSeconds != 7 || verifyRL.SignupID != cloud.id.String() {
 		t.Fatalf("verify 429 JSON=%q parsed=%+v err=%v", vOut, verifyRL, err)
 	}
 	rawAfter, err := os.ReadFile(statePath)
@@ -2322,7 +2346,7 @@ func TestSignupSplitStep429ReturnsJSONWithoutBlocking(t *testing.T) {
 		t.Fatalf("resend 429 err=%v elapsed=%v", err, time.Since(t0))
 	}
 	var resendRL signupStepOutput
-	if err := json.Unmarshal([]byte(rOut), &resendRL); err != nil || resendRL.RetryAfterSeconds != 7 {
+	if err := json.Unmarshal([]byte(rOut), &resendRL); err != nil || resendRL.Status != signupStatusRateLimited || resendRL.RetryAfterSeconds != 7 {
 		t.Fatalf("resend 429 JSON=%q parsed=%+v err=%v", rOut, resendRL, err)
 	}
 	rawAfterResend, err := os.ReadFile(statePath)
@@ -2389,6 +2413,7 @@ func TestSignupStartLoopbackAndNonLoopbackHTTP(t *testing.T) {
 func TestSignupSplitStepSecretsNeverLeakedOnRefusals(t *testing.T) {
 	cloud := newMockCloud(t)
 	cloud.rejectAllPasswords = true
+	cloud.echoRejectedPassword = true
 	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
 	pw := "secret-passphrase-123"
 	pwFile := filepath.Join(dir, "pw.txt")
@@ -2460,14 +2485,25 @@ func TestSignupVerifyInvalidCodeAndBadFlags(t *testing.T) {
 	statePath := filepath.Join(dir, "signup", cloud.id.String()+".json")
 
 	// Bad --code formats and invalid UUID --signup-id fail locally before HTTP.
-	for _, bad := range [][]string{
-		{"verify", "--code", "12345"},
-		{"verify", "--code", "abcdef"},
-		{"verify", "--signup-id", "../../escape", "--code", "123456"},
+	for _, tc := range []struct {
+		args     []string
+		wantCode string
+	}{
+		{args: []string{"verify", "--code", "12345"}, wantCode: ErrSignupInvalidInputCode},
+		{args: []string{"verify", "--code", "abcdef"}, wantCode: ErrSignupInvalidInputCode},
+		{args: []string{"verify", "--signup-id", "../../escape", "--code", "123456"}},
 	} {
-		if _, _, _, err := executeSignupCmdIO(t, nil, bad...); err == nil {
-			t.Errorf("args %v expected error, got nil", bad)
+		_, _, _, err := executeSignupCmdIO(t, nil, tc.args...)
+		if err == nil {
+			t.Errorf("args %v expected error, got nil", tc.args)
+			continue
 		}
+		if tc.wantCode != "" && meshkitErrors.GetCode(err) != tc.wantCode {
+			t.Errorf("args %v err = %v (code %s), want %s", tc.args, err, meshkitErrors.GetCode(err), tc.wantCode)
+		}
+	}
+	if len(cloud.verifyCodes) != 0 {
+		t.Fatalf("provider received verification requests for invalid inputs: %v", cloud.verifyCodes)
 	}
 
 	// Wrong 6-digit code preserves state and returns clear attempt count, then right code completes.
@@ -2574,15 +2610,15 @@ func TestSignupStartPostCreateStateSaveFailureReportsOrphan(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected error when saving pending state after create fails")
 			}
-			if !strings.Contains(err.Error(), "code was sent") || !strings.Contains(err.Error(), "cannot be completed locally") || !strings.Contains(err.Error(), "signup start") {
+			if !strings.Contains(err.Error(), "code was sent") || !strings.Contains(err.Error(), "verification email") || !strings.Contains(err.Error(), "system login") {
 				t.Fatalf("unexpected error text: %v", err)
 			}
 			if tc.jsonOut {
 				if strings.TrimSpace(stdout) != "" {
 					t.Errorf("json failure mode printed non-empty stdout: %q", stdout)
 				}
-			} else if !strings.Contains(stdout, "cannot be completed locally") {
-				t.Errorf("text failure mode stdout missing orphan guidance: %q", stdout)
+			} else if !strings.Contains(stdout, "system login") {
+				t.Errorf("text failure mode stdout missing email/login guidance: %q", stdout)
 			}
 			assertNoSecretLeak(t, "post-create state save failure", stdout+stderr+logs+err.Error(), pw)
 		})
@@ -2704,4 +2740,230 @@ func TestSignupResolvePendingStateValidationAndAutoResolve(t *testing.T) {
 			t.Fatalf("no server request should happen for invalid state files, got: %v", cloud.cmdsSeen)
 		}
 	})
+}
+
+func TestSignupSplitStepHTTPDateRetryAfterJSON(t *testing.T) {
+	cloud := newMockCloud(t)
+	cloud.rlDate = "Fri, 01 Jan 2027 00:00:00 GMT"
+	cloud.create429 = 1
+	cloud.rlRetryAfter = "Fri, 01 Jan 2027 00:01:00 GMT"
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+
+	sOut, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupRateLimitedCode {
+		t.Fatalf("start 429 err=%v", err)
+	}
+	var startRL signupStepOutput
+	if err := json.Unmarshal([]byte(sOut), &startRL); err != nil || startRL.Status != signupStatusRateLimited || startRL.RetryAfterSeconds != 60 {
+		t.Fatalf("start HTTP-date 429 JSON=%q parsed=%+v err=%v", sOut, startRL, err)
+	}
+
+	// Succeed create, then return 202 provisioning with an HTTP-date Retry-After.
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	cloud.provisioningPoll = 1
+	cloud.retryAfter = "Fri, 01 Jan 2027 00:01:00 GMT"
+	vOut, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if err != nil {
+		t.Fatalf("provisioning verify err=%v", err)
+	}
+	var provOut signupStepOutput
+	if err := json.Unmarshal([]byte(vOut), &provOut); err != nil || provOut.Status != signupStatusProvisioning || provOut.RetryAfterSeconds != 60 {
+		t.Fatalf("provisioning HTTP-date JSON=%q parsed=%+v err=%v", vOut, provOut, err)
+	}
+}
+
+func TestSignupVerifyRequiresStartingContext(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir := t.TempDir()
+	localTok := filepath.Join(dir, "local-auth.json")
+	otherTok := filepath.Join(dir, "other-auth.json")
+	meshery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/system/version":
+			w.WriteHeader(http.StatusOK)
+		case "/api/providers":
+			writeJSON(w, 200, map[string]utils.Provider{
+				"cloud-key": {ProviderName: "Meshery Cloud", ProviderURL: cloud.srv.URL},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(meshery.Close)
+
+	cfgPath := filepath.Join(dir, "config.yaml")
+	yaml := fmt.Sprintf(`contexts:
+  local:
+    endpoint: %s
+    token: tok-local
+    platform: docker
+    components: []
+    channel: stable
+    version: latest
+  other:
+    endpoint: %s
+    token: tok-other
+    platform: docker
+    components: []
+    channel: stable
+    version: latest
+current-context: local
+tokens:
+  - location: %s
+    name: tok-local
+  - location: %s
+    name: tok-other
+`, meshery.URL, meshery.URL, localTok, otherTok)
+	if err := os.WriteFile(cfgPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	utils.SetupCustomContextEnv(t, cfgPath)
+
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Attempting verify under another context must be refused before any /verify call
+	// and must never write into other-auth.json.
+	_, _, _, err := executeSignupCmdIO(t, nil, "verify", "-c", "other", "--code", "123456", "-o", "json")
+	if meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
+		t.Fatalf("wrong context verify err = %v, want %s", err, ErrSignupInvalidInputCode)
+	}
+	if len(cloud.verifyCodes) != 0 {
+		t.Fatalf("verify should not have called server under wrong context: %v", cloud.verifyCodes)
+	}
+	if _, statErr := os.Stat(otherTok); !os.IsNotExist(statErr) {
+		t.Fatalf("token must not be written to non-starting context (%v)", statErr)
+	}
+
+	// Verifying in the originating context succeeds and writes only local-auth.json.
+	if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "-c", "local", "--code", "123456", "-o", "json"); err != nil {
+		t.Fatalf("originating context verify failed: %v", err)
+	}
+	if _, statErr := os.Stat(localTok); statErr != nil {
+		t.Fatalf("expected token at starting context %s: %v", localTok, statErr)
+	}
+	if _, statErr := os.Stat(otherTok); !os.IsNotExist(statErr) {
+		t.Fatalf("other context token should still not exist: %v", statErr)
+	}
+}
+
+func TestSignupVerifyRetiresStateOnVerifiedElsewhere(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(dir, "signup", cloud.id.String()+".json")
+
+	cloud.verifyFailStatus = http.StatusConflict
+	cloud.verifyFailCode = signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere
+	if _, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json"); meshkitErrors.GetCode(err) != ErrSignupRefusedCode {
+		t.Fatalf("verified elsewhere err = %v", err)
+	}
+	if _, statErr := os.Stat(statePath); !os.IsNotExist(statErr) {
+		t.Fatalf("pending state %s should be removed on signup_verified_elsewhere (stat=%v)", statePath, statErr)
+	}
+}
+
+func TestSignupResendInProgressTextSuggestsResend(t *testing.T) {
+	cloud := newMockCloud(t)
+	cloud.resendAllowed = time.Now().Add(-5 * time.Second)
+	cloud.resendInProgress = 1
+	dir, _ := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, _, err := executeSignupCmdIO(t, nil, "resend")
+	if meshkitErrors.GetCode(err) != ErrSignupTimeoutCode {
+		t.Fatalf("resend in-progress err = %v, want %s", err, ErrSignupTimeoutCode)
+	}
+	if !strings.Contains(out, "system signup resend --signup-id") || strings.Contains(out, "system signup verify") {
+		t.Fatalf("resend provisioning message = %q, want resend command guidance", out)
+	}
+}
+
+func TestSignupVerifyReportsStateCleanupFailureWithoutRepeatingVerify(t *testing.T) {
+	cloud := newMockCloud(t)
+	dir, tokenPath := setupSignupTestConfig(t, cloud.srv.URL)
+	pwFile := filepath.Join(dir, "pw.txt")
+	_ = os.WriteFile(pwFile, []byte("correct horse battery"), 0o600)
+	if _, _, _, err := executeSignupCmdIO(t, nil, "start", "-p", "cloud-key", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", pwFile, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(dir, "signup")
+	statePath := filepath.Join(stateDir, cloud.id.String()+".json")
+
+	// Make removing statePath fail while keeping it readable and tokenPath writable:
+	// on Windows an open file handle blocks deletion; on Unix mode 0500 on the dir does.
+	if runtime.GOOS == "windows" {
+		lockedHandle, err := os.Open(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lockedHandle.Close() })
+	} else {
+		if err := os.Chmod(stateDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(stateDir, 0o700) })
+	}
+
+	out, _, _, err := executeSignupCmdIO(t, nil, "verify", "--code", "123456", "-o", "json")
+	if err == nil {
+		t.Fatal("expected cleanup error when pending state cannot be removed")
+	}
+	var verifyOut signupStepOutput
+	if jerr := json.Unmarshal([]byte(out), &verifyOut); jerr != nil || verifyOut.Status != signupStatusVerified {
+		t.Fatalf("stdout should still report verified JSON on cleanup failure, got %q (err=%v)", out, jerr)
+	}
+	if _, statErr := os.Stat(tokenPath); statErr != nil {
+		t.Fatalf("token should have been saved before cleanup failure: %v", statErr)
+	}
+	if !strings.Contains(err.Error(), "token was saved") || !strings.Contains(err.Error(), "local cleanup") || !strings.Contains(err.Error(), "do not repeat verification") {
+		t.Fatalf("unexpected cleanup error text: %v", err)
+	}
+}
+
+func TestStagePendingStateFilePreservesExistingOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "existing.json")
+	original := []byte(`{"signupId":"keep-me"}`)
+	if err := os.WriteFile(target, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFail := stderrors.New("simulated write failure")
+	if err := stagePendingStateFile(dir, target, []byte(`{"signupId":"new"}`), func(f *os.File, _ []byte) error {
+		_ = f.Close()
+		return writeFail
+	}); !stderrors.Is(err, writeFail) {
+		t.Fatalf("err = %v, want %v", err, writeFail)
+	}
+
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatalf("existing state changed after failed write: %q", got)
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 1 || ents[0].Name() != "existing.json" {
+		t.Fatalf("temporary staging file leaked in dir: %v", ents)
+	}
 }

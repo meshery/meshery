@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -329,4 +330,28 @@ func TestIsMesheryRunning(t *testing.T) {
 			t.Error("expected the given context's endpoint to be checked")
 		}
 	})
+}
+
+func TestIsMesheryRunningContextRespectsCancelledContext(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	running, err := IsMesheryRunningContext(ctx, &config.Context{Endpoint: server.URL, Platform: "invalid-platform"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if running {
+		t.Fatal("expected running=false when context is cancelled")
+	}
+	if called {
+		t.Fatal("cancelled context still reached server endpoint")
+	}
 }

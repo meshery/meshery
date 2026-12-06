@@ -17,9 +17,11 @@ func GetMeshkitLogger(level logrus.Level) logger.Handler {
 
 	once.Do(func() {
 		options := logger.Options{
-			Format:      logger.TerminalLogFormat,
-			LogLevel:    int(level),
-			Output:      os.Stdout,
+			Format:   logger.TerminalLogFormat,
+			LogLevel: int(level),
+			// Route diagnostic logs to stderr so machine-readable stdout (e.g. -o json)
+			// stays uncorrupted when --verbose is active.
+			Output:      os.Stderr,
 			ErrorOutput: os.Stderr,
 		}
 

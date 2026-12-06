@@ -282,7 +282,7 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 			}
 			return nil, &signupRateLimitError{
 				err:               ErrSignupRateLimited(retryAfter),
-				retryAfterSeconds: ceilSeconds(parseRetryAfter(retryAfter)),
+				retryAfterSeconds: ceilSeconds(parseRetryAfterAt(retryAfter, resp.Header.Get("Date"), time.Now())),
 			}
 		}
 		var apiErr signupmodel.AccountSignupError
@@ -434,7 +434,7 @@ func (a *signupAPI) verify(ctx context.Context, id string, p signupmodel.Account
 		return nil, 0, err
 	}
 	if resp.Status == http.StatusAccepted {
-		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), nil
+		return nil, parseRetryAfterAt(resp.Header.Get("Retry-After"), resp.Header.Get("Date"), time.Now()), nil
 	}
 	c, err := decodeSignupBody[signupmodel.AccountSignupCompletion](op, resp)
 	if err != nil {
@@ -455,24 +455,44 @@ func rateLimitWait(v string) (time.Duration, bool) {
 	return time.Duration(secs) * time.Second, true
 }
 
-// parseRetryAfter reads a delay-seconds Retry-After, with a floor of one
-// second. The server's value is honoured as given and never shortened: the
-// caller bounds the total wait by giving up, not by polling early. The only
-// cap is an overflow guard far beyond any wait budget.
+// parseRetryAfter reads a Retry-After header (delay-seconds or HTTP-date),
+// floored at one second. The server's value is honoured as given and never
+// shortened: the caller bounds the total wait by giving up, not by polling
+// early. The only cap is an overflow guard far beyond any wait budget.
 func parseRetryAfter(v string) time.Duration {
+	return parseRetryAfterAt(v, "", time.Now())
+}
+
+func parseRetryAfterAt(v, dateHeader string, localNow time.Time) time.Duration {
 	v = strings.TrimSpace(v)
 	secs64, err := strconv.ParseInt(v, 10, 64)
 	if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(v, "-") {
 		secs64, err = signupMaxRetryAfterSeconds, nil
 	}
 	if err != nil {
+		if target, terr := http.ParseTime(v); terr == nil {
+			base := localNow
+			if serverNow, derr := http.ParseTime(strings.TrimSpace(dateHeader)); derr == nil {
+				base = serverNow
+			}
+			if base.IsZero() {
+				base = time.Now()
+			}
+			return clampRetryAfter(target.Sub(base))
+		}
 		return signupInProgressWait
 	}
-	secs := secs64
-	if secs > signupMaxRetryAfterSeconds {
-		secs = signupMaxRetryAfterSeconds
+	if secs64 > signupMaxRetryAfterSeconds {
+		secs64 = signupMaxRetryAfterSeconds
 	}
-	d := time.Duration(secs) * time.Second
+	return clampRetryAfter(time.Duration(secs64) * time.Second)
+}
+
+func clampRetryAfter(d time.Duration) time.Duration {
+	maxWait := time.Duration(signupMaxRetryAfterSeconds) * time.Second
+	if d > maxWait {
+		return maxWait
+	}
 	if d < signupMinRetryAfter {
 		return signupMinRetryAfter
 	}
@@ -620,6 +640,11 @@ func ceilSeconds(d time.Duration) int {
 	return int((d + time.Second - 1) / time.Second)
 }
 
+// computeResendAvailableAt translates the provider's cooldown deadline using
+// the response Date header at write time. Because separate CLI invocations do
+// not share a monotonic clock across local wall-clock jumps, persisted resend
+// cooldown checks in start/resend are best effort and the server enforces the
+// cooldown authoritatively.
 func computeResendAvailableAt(resendAt, serverNow, localNow time.Time) time.Time {
 	if resendAt.IsZero() {
 		return time.Time{}
@@ -661,9 +686,35 @@ func (f *signupFlow) createAccount(ctx context.Context, in signupInput) (signupm
 			// email_in_use.
 			f.say("If the sign-up was accepted before this failure, the account exists: look for the verification email and finish through its link, then run `mesheryctl system login`.")
 		}
+		var apiErr *signupAPIError
+		if errors.As(err, &apiErr) {
+			err = sanitizeSignupRefusal(apiErr, in.Password, f.prompt == nil)
+		}
 		return signupmodel.AccountSignup{}, "", time.Time{}, toSignupError(err, false, f.api.createMaybeApplied)
 	}
 	return su, verifier, serverNow, nil
+}
+
+func sanitizeSignupRefusal(e *signupAPIError, password string, hidePasswordReasons bool) *signupAPIError {
+	clean := *e
+	if hidePasswordReasons && clean.Code == signupmodel.AccountSignupErrorCodePasswordRejected {
+		// Never log or surface provider refusal reasons on non-interactive password rejections.
+		clean.Message = ""
+		clean.Reasons = nil
+		return &clean
+	}
+	if password == "" {
+		return &clean
+	}
+	clean.Message = strings.ReplaceAll(clean.Message, password, "[redacted]")
+	if clean.Reasons != nil {
+		redacted := make([]string, len(*clean.Reasons))
+		for i, r := range *clean.Reasons {
+			redacted[i] = strings.ReplaceAll(r, password, "[redacted]")
+		}
+		clean.Reasons = &redacted
+	}
+	return &clean
 }
 
 // run performs the whole sign-up and returns the minted API token.

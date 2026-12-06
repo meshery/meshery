@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -167,6 +168,7 @@ type signupStepOutput struct {
 type pendingSignupState struct {
 	SignupID          string    `json:"signupId"`
 	Email             string    `json:"email"`
+	ContextName       string    `json:"contextName"`
 	ProviderKey       string    `json:"providerKey"`
 	ProviderURL       string    `json:"providerUrl"`
 	CodeVerifier      string    `json:"codeVerifier"`
@@ -175,6 +177,7 @@ type pendingSignupState struct {
 }
 
 type signupTarget struct {
+	contextName   string
 	baseURL       string
 	providerKey   string
 	tokenLocation string
@@ -186,8 +189,9 @@ var signupStartCmd = &cobra.Command{
 	Long: `Start creating an account on a remote provider without entering an interactive verification loop.
 
 The command solves the proof-of-work challenge, generates a PKCE pair, submits the sign-up request,
-saves the pending sign-up state locally at 0600 (without storing the password), and exits so a
-subsequent 'mesheryctl system signup verify' or 'resend' call can finish sign-up.`,
+saves the pending sign-up state locally at 0600 (without storing the password) bound to the active
+Meshery context, and exits so a subsequent 'mesheryctl system signup verify' or 'resend' call can
+finish sign-up. Verification refuses to write a token into any other context.`,
 	Args: cobra.NoArgs,
 	Example: `
 // Start non-interactive sign-up reading the password from a file and printing JSON output.
@@ -278,6 +282,7 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 		state := pendingSignupState{
 			SignupID:          su.ID.String(),
 			Email:             email,
+			ContextName:       target.contextName,
 			ProviderKey:       target.providerKey,
 			ProviderURL:       target.baseURL,
 			CodeVerifier:      verifier,
@@ -285,7 +290,7 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 			ResendAvailableAt: computeResendAvailableAt(su.Verification.ResendAvailableAt, serverNow, flow.now()),
 		}
 		if _, err := savePendingSignupState(stateDir, state); err != nil {
-			const msg = "A verification code was sent, but the pending sign-up state could not be saved locally. This sign-up cannot be completed locally and a new `mesheryctl system signup start` is needed."
+			const msg = "A verification code was sent, but the pending sign-up state could not be saved locally, so this sign-up cannot be completed locally. Finish verification through the link in the verification email and then sign in with `mesheryctl system login`."
 			if !jsonOut {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)
 			}
@@ -307,8 +312,11 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 var signupVerifyCmd = &cobra.Command{
 	Use:   "verify",
 	Short: "Verify a pending account sign-up with a six-digit code",
-	Long:  `Verify a pending sign-up started with 'mesheryctl system signup start' and save the minted API token.`,
-	Args:  cobra.NoArgs,
+	Long: `Verify a pending sign-up started with 'mesheryctl system signup start' and save the minted API token.
+
+Tokens are written only to the Meshery context that started the sign-up; if another context is active,
+switch back to the starting context (or pass --context/-c) before verifying.`,
+	Args: cobra.NoArgs,
 	Example: `
 // Verify the only pending sign-up with its six-digit code and print JSON output.
 mesheryctl system signup verify --code 123456 -o json
@@ -331,13 +339,19 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 	RunE: func(cmd *cobra.Command, args []string) error {
 		jsonOut := systemSignupVerifyFlags.OutputFormat == "json"
 
-		tokenLocation, err := resolveSignupTokenLocation()
+		activeContext, tokenLocation, err := resolveSignupTokenTarget()
 		if err != nil {
 			return reportSignupError(err)
 		}
 		state, statePath, baseURL, err := loadAndValidatePendingState(systemSignupVerifyFlags.SignupID)
 		if err != nil {
 			return reportSignupError(err)
+		}
+		if state.ContextName == "" {
+			return reportSignupError(ErrSignupInvalidInput("Pending sign-up state is missing its originating context. Finish verification through the verification email link, then sign in with `mesheryctl system login`."))
+		}
+		if state.ContextName != activeContext {
+			return reportSignupError(ErrSignupInvalidInput(fmt.Sprintf("Pending sign-up %s was started in context %q, not active context %q. Switch to %q or pass `--context %s` before running verify.", state.SignupID, state.ContextName, activeContext, state.ContextName, state.ContextName)))
 		}
 
 		ctx, stop := signupCommandContext(cmd)
@@ -351,8 +365,13 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 		})
 		if err != nil {
 			var apiErr *signupAPIError
-			if stderrors.As(err, &apiErr) && apiErr.Code == signupmodel.AccountSignupErrorCodeSignupInProgress {
-				return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, state, int(signupInProgressWait.Seconds()))
+			if stderrors.As(err, &apiErr) {
+				switch apiErr.Code {
+				case signupmodel.AccountSignupErrorCodeSignupInProgress:
+					return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, "verify", state, int(signupInProgressWait.Seconds()))
+				case signupmodel.AccountSignupErrorCodeSignupVerifiedElsewhere, signupmodel.AccountSignupErrorCodeSignupCompleted:
+					_ = os.Remove(statePath)
+				}
 			}
 			if werr := writeSignupRateLimitJSON(cmd.OutOrStdout(), jsonOut, err, state.SignupID, state.Email); werr != nil {
 				return reportSignupError(werr)
@@ -361,20 +380,36 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 		}
 
 		if completion == nil {
-			return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, state, ceilSeconds(retryAfter))
+			return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, "verify", state, ceilSeconds(retryAfter))
 		}
 		if completion.Token.AccessToken == "" {
 			return reportSignupError(ErrSignupUnexpectedResponse(opVerifySignup, http.StatusCreated, "no access token in the answer"))
 		}
 
-		// The server has verified the account and minted a one-time token, so
-		// remove the pending state even if writing the token file fails.
-		_ = os.Remove(statePath)
 		if err := writeSignupToken(tokenLocation, state.ProviderKey, completion.Token.AccessToken); err != nil {
+			// The server already verified the account and minted a one-time token,
+			// so discard the pending state even though saving auth.json failed.
+			_ = os.Remove(statePath)
 			if !jsonOut {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
 			}
 			return reportSignupError(err)
+		}
+
+		if rmErr := os.Remove(statePath); rmErr != nil && !os.IsNotExist(rmErr) {
+			cleanupErr := fmt.Errorf("account verified and token was saved to %s, but local cleanup of pending state file %s failed (%w); remove that file locally (do not repeat verification)", tokenLocation, statePath, rmErr)
+			if jsonOut {
+				if werr := writeSignupJSON(cmd.OutOrStdout(), signupStepOutput{
+					Status:   signupStatusVerified,
+					SignupID: state.SignupID,
+					Email:    state.Email,
+				}); werr != nil {
+					return reportSignupError(werr)
+				}
+			} else {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Account created and verified and your token was saved, but local cleanup of pending state file %s is still required (%v). Remove it manually; do not repeat verification.\n", statePath, rmErr)
+			}
+			return cleanupErr
 		}
 
 		if jsonOut {
@@ -417,6 +452,7 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 		if state.ResendsRemaining <= 0 {
 			return reportSignupError(toSignupError(errResendsExhausted(), true, false))
 		}
+		// Best-effort local cooldown preflight; the provider enforces the cooldown authoritatively.
 		now := time.Now()
 		if wait := state.ResendAvailableAt.Sub(now); wait > 0 {
 			secs := ceilSeconds(wait)
@@ -450,7 +486,7 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 					if _, serr := savePendingSignupState(signupStateDir(), state); serr != nil {
 						return reportSignupError(serr)
 					}
-					return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, state, int(signupInProgressWait.Seconds()))
+					return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, "resend", state, int(signupInProgressWait.Seconds()))
 				case signupmodel.AccountSignupErrorCodeResendLimitReached:
 					state.ResendsRemaining = 0
 					if _, serr := savePendingSignupState(signupStateDir(), state); serr != nil {
@@ -516,16 +552,17 @@ func resolveSignupMesheryCfg() (*config.MesheryCtlConfig, *config.Context, error
 	return mctlCfg, currCtx, nil
 }
 
-func resolveSignupTokenLocation() (string, error) {
+func resolveSignupTokenTarget() (string, string, error) {
 	mctlCfg, _, err := resolveSignupMesheryCfg()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
+	ctxName := mctlCfg.GetCurrentContextName()
+	token, err := utils.EnsureContextToken(mctlCfg, ctxName)
 	if err != nil {
-		return "", utils.ErrAttachAuthToken(err)
+		return "", "", utils.ErrAttachAuthToken(err)
 	}
-	return token.GetLocation(), nil
+	return ctxName, token.GetLocation(), nil
 }
 
 func resolveSignupTarget(ctx context.Context, providerOption string, allowPrompt bool) (signupTarget, error) {
@@ -585,6 +622,7 @@ func resolveSignupTarget(ctx context.Context, providerOption string, allowPrompt
 		persistedProvider = providerKey
 	}
 	return signupTarget{
+		contextName:   mctlCfg.GetCurrentContextName(),
 		baseURL:       baseURL,
 		providerKey:   persistedProvider,
 		tokenLocation: token.GetLocation(),
@@ -677,10 +715,51 @@ func savePendingSignupState(dir string, state pendingSignupState) (string, error
 		return "", utils.ErrMarshal(err)
 	}
 	path := filepath.Join(dir, state.SignupID+".json")
-	if err := utils.WriteTokenFile(path, data); err != nil {
+	if err := writePendingStateFile(dir, path, data); err != nil {
 		return "", utils.ErrCreateFile(path, err)
 	}
 	return path, nil
+}
+
+func writePendingStateFile(dir, path string, data []byte) error {
+	if runtime.GOOS == "windows" {
+		return utils.WriteTokenFile(path, data)
+	}
+	return stagePendingStateFile(dir, path, data, writeStagedTempFile)
+}
+
+func writeStagedTempFile(f *os.File, data []byte) error {
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func stagePendingStateFile(dir, path string, data []byte, writeFn func(*os.File, []byte) error) error {
+	tmp, err := os.CreateTemp(dir, ".signup-state-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := writeFn(tmp, data); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func resolvePendingSignupState(dir, signupID string) (pendingSignupState, string, error) {
@@ -762,7 +841,7 @@ func loadAndValidatePendingState(signupID string) (pendingSignupState, string, s
 	return state, path, baseURL, nil
 }
 
-func handleProvisioningResponse(out io.Writer, jsonOut bool, state pendingSignupState, retryAfterSecs int) error {
+func handleProvisioningResponse(out io.Writer, jsonOut bool, op string, state pendingSignupState, retryAfterSecs int) error {
 	if jsonOut {
 		return writeSignupJSON(out, signupStepOutput{
 			Status:            signupStatusProvisioning,
@@ -771,7 +850,11 @@ func handleProvisioningResponse(out io.Writer, jsonOut bool, state pendingSignup
 			RetryAfterSeconds: retryAfterSecs,
 		})
 	}
-	_, _ = fmt.Fprintf(out, "Your account is still being provisioned. Retry in %d second(s) with `mesheryctl system signup verify --signup-id %s --code <6-digit-code>`.\n", retryAfterSecs, state.SignupID)
+	if op == "resend" {
+		_, _ = fmt.Fprintf(out, "Your account is still being provisioned. Retry in %d second(s) with `mesheryctl system signup resend --signup-id %s`.\n", retryAfterSecs, state.SignupID)
+	} else {
+		_, _ = fmt.Fprintf(out, "Your account is still being provisioned. Retry in %d second(s) with `mesheryctl system signup verify --signup-id %s --code <6-digit-code>`.\n", retryAfterSecs, state.SignupID)
+	}
 	return reportSignupError(ErrSignupTimeout(fmt.Sprintf("%ds", retryAfterSecs)))
 }
 
