@@ -59,20 +59,22 @@ func TestDeleteEnvironment(t *testing.T) {
 			ExpectedError:    utils.ErrInvalidArgument(errors.New("[ Environment ID ] isn't specified\n\nUsage: mesheryctl environment delete [environmentId]\nRun 'mesheryctl environment delete --help' to see detailed help message")),
 		},
 		{
-			Name:        "Empty ID with extra argument",
-			Args:        []string{"delete", "", "extra-arg"},
-			ExpectError: true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf(
-				"too many arguments specified\n\n%s", deleteUsageMsg,
-			)),
+			Name:          "Empty ID with extra argument",
+			Args:          []string{"delete", "", "extra-arg"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("too many arguments specified\n\nUsage: mesheryctl environment delete [environmentId]\nRun 'mesheryctl environment delete --help' to see detailed help message")),
 		},
 		{
-			Name:        "Whitespace ID with extra argument",
-			Args:        []string{"delete", "   ", "extra-arg"},
-			ExpectError: true,
-			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf(
-				"too many arguments specified\n\n%s", deleteUsageMsg,
-			)),
+			Name:          "Whitespace ID with extra argument",
+			Args:          []string{"delete", "   ", "extra-arg"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("too many arguments specified\n\nUsage: mesheryctl environment delete [environmentId]\nRun 'mesheryctl environment delete --help' to see detailed help message")),
+		},
+		{
+			Name:          "Valid ID with extra argument",
+			Args:          []string{"delete", environmentId, "extra-arg"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("too many arguments specified\n\nUsage: mesheryctl environment delete [environmentId]\nRun 'mesheryctl environment delete --help' to see detailed help message")),
 		},
 		{
 			Name:             "Delete environment with invalid UUID",
