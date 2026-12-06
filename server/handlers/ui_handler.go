@@ -150,13 +150,25 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request, reqBasePath, b
 	// and then writes the body, so the headers must already be present on
 	// w.Header() at call time. See uiCacheHeaders for the two-tier (immutable
 	// assets vs. revalidated HTML) cache-busting scheme.
-	if stat, err := os.Stat(finalPath); err == nil && !stat.IsDir() {
+	stat, statErr := os.Stat(finalPath)
+	isFile := statErr == nil && !stat.IsDir()
+	if isFile {
 		if cacheControl, etag := uiCacheHeaders(reqURL, filePath.String(), stat.ModTime(), stat.Size()); cacheControl != "" {
 			w.Header().Set("Cache-Control", cacheControl)
 			if etag != "" {
 				w.Header().Set("ETag", etag)
 			}
 		}
+	}
+
+	// Set on every UI response (documents, the 404 page and assets) so no route
+	// served from the static export goes without a policy.
+	var scriptHashes []string
+	if isFile {
+		scriptHashes = documentScriptHashes(finalPath, stat)
+	}
+	if header, csp := h.contentSecurityPolicyFor(r, scriptHashes); csp != "" {
+		w.Header().Set(header, csp)
 	}
 
 	http.ServeFile(w, r, finalPath)
