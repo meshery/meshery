@@ -246,6 +246,15 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
     expect(parseRam('not-a-quantity')).toBe(0);
     expect(parseRam('1Xi')).toBe(0);
   });
+
+  it('returns 0 for quantities that overflow to a non-finite number', () => {
+    // An exponent past Number.MAX_VALUE.
+    expect(parseRam('1e400')).toBe(0);
+    expect(parseDiskSpace('1e400')).toBe(0);
+    // A finite number that overflows through a binary or decimal suffix.
+    expect(parseRam('1e300Ei')).toBe(0);
+    expect(parseDiskSpace('1e300E')).toBe(0);
+  });
 });
 
 describe('unparseRam', () => {
