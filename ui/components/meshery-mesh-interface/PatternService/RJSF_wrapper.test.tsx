@@ -113,4 +113,67 @@ describe('RJSFWrapper', () => {
     clearTimeoutSpy.mockRestore();
     vi.useRealTimers();
   });
+
+  it('initializes from formData prop and syncs when formData updates', () => {
+    const { rerender } = render(
+      <RJSFWrapper
+        jsonSchema={{ type: 'object', properties: {} }}
+        formData={{}}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(rjsfFormMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {},
+      }),
+    );
+
+    rerender(
+      <RJSFWrapper
+        jsonSchema={{ type: 'object', properties: {} }}
+        formData={{ name: 'updated' }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(rjsfFormMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: { name: 'updated' },
+      }),
+    );
+  });
+
+  it('invokes the latest onChange callback after debounce', async () => {
+    vi.useFakeTimers();
+    const cb1 = vi.fn();
+    const cb2 = vi.fn();
+
+    try {
+      const { rerender } = render(
+        <RJSFWrapper
+          jsonSchema={{ type: 'object', properties: {} }}
+          formData={{ name: 'a' }}
+          onChange={cb1}
+        />,
+      );
+
+      rerender(
+        <RJSFWrapper
+          jsonSchema={{ type: 'object', properties: {} }}
+          formData={{ name: 'b' }}
+          onChange={cb2}
+        />,
+      );
+
+      await act(async () => {
+        vi.advanceTimersByTime(450);
+      });
+
+      expect(cb1).not.toHaveBeenCalled();
+      expect(cb2).toHaveBeenCalledWith({ name: 'b' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
