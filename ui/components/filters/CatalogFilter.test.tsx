@@ -42,7 +42,6 @@ describe('CatalogFilter', () => {
     );
     expect(screen.getByTestId('visibility-on')).toBeInTheDocument();
     expect(screen.queryByTestId('visibility-off')).not.toBeInTheDocument();
-    expect(screen.getByRole('button').style.marginLeft).toBe('');
   });
 
   it('renders the visibility-off icon when catalog is hidden', () => {

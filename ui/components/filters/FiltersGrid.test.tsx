@@ -11,8 +11,8 @@ vi.mock('@/utils/can', () => ({
 
 vi.mock('@sistent/sistent', () => ({
   Grid2: ({ children }: any) => <div data-testid="grid">{children}</div>,
-  Button: ({ children, onClick, disabled }: any) => (
-    <button onClick={onClick} disabled={disabled}>
+  Button: ({ children, onClick, disabled, permissionKey: _permissionKey, ...rest }: any) => (
+    <button onClick={onClick} disabled={disabled} {...rest}>
       {children}
     </button>
   ),
@@ -205,6 +205,7 @@ describe('FiltersGrid', () => {
     renderComponent({ filters: [], handleUploadImport });
     const importBtn = screen.getByRole('button', { name: /import filter/i });
     expect(importBtn.parentElement?.style.marginRight).toBe('');
+    expect(importBtn.parentElement?.parentElement).toBe(screen.getByTestId('empty-paper'));
     await user.click(importBtn);
     expect(handleUploadImport).toHaveBeenCalledTimes(1);
   });

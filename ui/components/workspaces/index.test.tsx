@@ -122,7 +122,9 @@ vi.mock('./WorkspaceGridView', () => ({
   ),
 }));
 vi.mock('./WorkspaceDataTable', () => ({ default: () => null }));
-vi.mock('./styles', () => ({ CreateButtonWrapper: ({ children }: any) => <div>{children}</div> }));
+vi.mock('./styles', () => ({
+  CreateButtonWrapper: ({ children, style }: any) => <div style={style}>{children}</div>,
+}));
 vi.mock('@/assets/styles/general/tool.styles', () => ({
   ToolWrapper: ({ children }: any) => <div>{children}</div>,
 }));
@@ -341,5 +343,13 @@ describe('Workspaces column visibility menu', () => {
       'updatedAt',
       'actions',
     ]);
+  });
+});
+
+describe('Workspaces toolbar', () => {
+  it('renders the Create button wrapper without an inline right margin', () => {
+    render(<Workspaces onSelectWorkspace={undefined} />);
+    const createBtn = screen.getByRole('button', { name: /create/i });
+    expect(createBtn.parentElement?.style.marginRight).toBe('');
   });
 });
