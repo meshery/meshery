@@ -72,16 +72,16 @@ type MeshsyncDataHandler struct {
 
 func NewMeshsyncDataHandler(broker broker.Handler, dbHandler database.Handler, log logger.Handler, provider Provider, userID, connID, instanceID core.Uuid, token string, stopFunc func()) *MeshsyncDataHandler {
 	return &MeshsyncDataHandler{
-		broker:       broker,
-		dbHandler:    dbHandler,
-		log:          log,
-		Provider:     provider,
-		UserID:       userID,
-		ConnectionID: connID,
-		InstanceID:   instanceID,
-		Token:        token,
-		StopFunc:     stopFunc,
-		stopCh:       make(chan struct{}),
+		broker:                 broker,
+		dbHandler:              dbHandler,
+		log:                    log,
+		Provider:               provider,
+		UserID:                 userID,
+		ConnectionID:           connID,
+		InstanceID:             instanceID,
+		Token:                  token,
+		StopFunc:               stopFunc,
+		stopCh:                 make(chan struct{}),
 		stopOnce:               &sync.Once{},
 		listenerWg:             &sync.WaitGroup{},
 		componentMetadataCache: newComponentMetadataCache(componentMetadataCacheMaxEntries, componentMetadataCacheTTL, componentMetadataFallbackTTL),
@@ -403,9 +403,6 @@ func (mh *MeshsyncDataHandler) requestMeshsyncStore() error {
 	return nil
 }
 
-// Returns metadata for the component identified by apiVersion and kind.
-// The returned definition omits the component schema.
-// If the component does not exist in the registry, default metadata for k8s component is returned.
 type componentMetadataKey struct {
 	apiVersion string
 	kind       string
@@ -520,6 +517,10 @@ func (c *componentMetadataCache) set(key componentMetadataKey, data map[string]i
 	c.items[key] = c.order.PushFront(entry)
 }
 
+// getComponentMetadata returns metadata for the component identified by apiVersion and kind.
+// The returned definition omits the component schema. Results are cached per handler in a
+// bounded LRU+TTL cache (with a shorter fallback TTL on registry misses).
+// If the component does not exist in the registry, default metadata for k8s component is returned.
 func (mh *MeshsyncDataHandler) getComponentMetadata(apiVersion string, kind string) (data map[string]interface{}, model string) {
 	key := componentMetadataKey{apiVersion: apiVersion, kind: kind}
 	if mh.componentMetadataCache != nil {
