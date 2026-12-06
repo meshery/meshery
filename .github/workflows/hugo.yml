@@ -58,8 +58,8 @@ jobs:
           sparse-checkout-cone-mode: true
       - name: Install Hugo CLI
         run: |
-          wget -O ${{ runner.temp }}/hugo.deb https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb \
-          && sudo dpkg -i ${{ runner.temp }}/hugo.deb
+          wget -O "${RUNNER_TEMP}/hugo.deb" "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb" \
+          && sudo dpkg -i "${RUNNER_TEMP}/hugo.deb"
       - name: Install Dart Sass
         # Direct download from the dart-sass GitHub release rather than
         # `sudo snap install dart-sass` (snap.io's storeserver was flaky on
@@ -101,29 +101,53 @@ jobs:
         # If growth pushes the site past 900 MB, drop the archives, oldest
         # first, rather than fail to publish the current docs, and say so in
         # the run summary so the regression is visible.
+        #
+        # The site is walked exactly once: one `du --max-depth=1` gives the
+        # total and every top-level directory's size, and each drop subtracts
+        # its directory's size from the total. Do not call `du` again inside
+        # trim(); every call walks up to 900 MB of files.
         run: |
           set -eu
           LIMIT=$((900 * 1024 * 1024))
-          size_of() { du -sb "$1" | awk '{print $1}'; }
-          human() { du -sh --apparent-size "$1" | awk '{print $1}'; }
-          echo "docs/public is $(human docs/public) ($(size_of docs/public) bytes)"
+          human() { numfmt --to=iec "$1"; }
+          # Apparent bytes (du -b), as GitHub Pages counts them. du still
+          # prints totals when it cannot read part of the tree and only
+          # signals that through its exit status, so capture the output and
+          # check the status before trusting any of it: a partial measurement
+          # can let an over-budget site through.
+          if ! du_out=$(du -b --max-depth=1 docs/public); then
+            echo "::error::Could not measure docs/public (du failed, see above); refusing to publish a site of unknown size."
+            exit 1
+          fi
+          declare -A size
+          while IFS=$'\t' read -r bytes path; do
+            [ -n "$path" ] || continue
+            size["$path"]=$bytes
+          done <<< "$du_out"
+          if [ -z "${size[docs/public]:-}" ]; then
+            echo "::error::du reported no total for docs/public; refusing to publish a site of unknown size."
+            exit 1
+          fi
+          total=${size[docs/public]}
+          echo "docs/public is $(human "$total") ($total bytes)"
           trim() {
-            local path="$1"
+            local path="docs/public/$1"
             local reason="$2"
-            if [ -e "$path" ] && [ "$(size_of docs/public)" -gt "$LIMIT" ]; then
+            if [ "$total" -gt "$LIMIT" ] && [ -e "$path" ]; then
               rm -rf "$path"
-              msg="Dropped ${path#docs/public/} ($reason) to keep docs.meshery.io under the 1 GB GitHub Pages limit; the site is now $(human docs/public). Those URLs will 404 until the site is slimmed."
+              total=$((total - ${size[$path]}))
+              msg="Dropped $1 ($reason) to keep docs.meshery.io under the 1 GB GitHub Pages limit; the site is now $(human "$total"). Those URLs will 404 until the site is slimmed."
               echo "::warning title=Docs site over size budget::$msg"
               echo "- :warning: $msg" >> "$GITHUB_STEP_SUMMARY"
             fi
           }
-          trim docs/public/v0.8 "archived v0.8 snapshot; source remains in docs/static/v0.8"
-          trim docs/public/v0.9 "archived v0.9 snapshot; source remains in docs/static/v0.9"
-          if [ "$(size_of docs/public)" -gt "$LIMIT" ]; then
-            echo "::error::docs/public is still $(human docs/public) after dropping the archived snapshots; it must be under 900 MB to publish to GitHub Pages."
+          trim v0.8 "archived v0.8 snapshot; source remains in docs/static/v0.8"
+          trim v0.9 "archived v0.9 snapshot; source remains in docs/static/v0.9"
+          if [ "$total" -gt "$LIMIT" ]; then
+            echo "::error::docs/public is still $(human "$total") after dropping the archived snapshots; it must be under 900 MB to publish to GitHub Pages."
             exit 1
           fi
-          echo "- Publishing $(human docs/public) to docs.meshery.io" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publishing $(human "$total") to docs.meshery.io" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
