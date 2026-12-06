@@ -405,15 +405,24 @@ describe('createHandleUnpublishModal', () => {
     });
   });
 
-  it('returns undefined when canPublishFilter is false', () => {
+  it('returns a callable no-op without opening the modal or unpublishing when canPublishFilter is false', async () => {
+    const showMock = vi.fn();
+    const unpublishFilter = vi.fn();
+    const notify = vi.fn();
     const handler = createHandleUnpublishModal({
       canPublishFilter: false,
-      modalRef: { current: null } as any,
-      unpublishFilter: vi.fn(),
-      notify: vi.fn(),
+      modalRef: { current: { show: showMock } } as any,
+      unpublishFilter,
+      notify,
       handleError: vi.fn(() => () => {}),
     });
-    expect(handler({} as any, {})).toBeUndefined();
+
+    const fn = handler({} as any, { id: 'f-1', name: 'flt' });
+    expect(typeof fn).toBe('function');
+    await expect(fn()).resolves.toBeUndefined();
+    expect(showMock).not.toHaveBeenCalled();
+    expect(unpublishFilter).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
   });
 });
 
@@ -613,15 +622,14 @@ describe('createErrorHandler', () => {
 
   it('falls back to the action message when error formatting throws', () => {
     const notify = vi.fn();
-    // Malformed MeshKit envelope: a message with a non-array
-    // suggestedRemediation makes formatApiError throw.
-    const malformed = {
-      meshkit: { message: 'MeshKit says no', suggestedRemediation: 'try again' },
-    };
+    // Hostile object whose getter throws exercises createErrorHandler's try/catch guard.
+    const throwingError = Object.defineProperty({}, 'meshkit', {
+      get() {
+        throw new Error('unexpected getter failure');
+      },
+    });
     expect(() =>
-      createErrorHandler({ notify })({ error_msg: 'Failed to delete filter file' })(
-        malformed as any,
-      ),
+      createErrorHandler({ notify })({ error_msg: 'Failed to delete filter file' })(throwingError),
     ).not.toThrow();
     expect(notify).toHaveBeenCalledWith({
       message: 'Failed to delete filter file',

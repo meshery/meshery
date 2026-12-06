@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const dispatchMock = vi.fn();
 const updateStatusMutation = vi.fn();
 const deleteEventMutation = vi.fn();
+const deleteAllState = { isPending: false };
 
 const selectors = {
   event: {
@@ -40,6 +41,10 @@ vi.mock('../../../store/slices/events', () => ({
 vi.mock('../../../rtk-query/notificationCenter', () => ({
   useUpdateStatusMutation: () => [updateStatusMutation],
   useDeleteEventMutation: () => [deleteEventMutation],
+}));
+
+vi.mock('./deleteAllNotifications', () => ({
+  useIsDeletingAllNotifications: () => deleteAllState.isPending,
 }));
 
 // Like the real hook, a missing id skips the lookup and returns no user.
@@ -265,12 +270,26 @@ describe('getErrorCodesFromEvent', () => {
 });
 
 describe('DeleteEvent', () => {
-  beforeEach(() => deleteEventMutation.mockReset());
+  beforeEach(() => {
+    deleteEventMutation.mockReset();
+    deleteAllState.isPending = false;
+  });
 
   it('fires the delete mutation when clicked', () => {
     render(<DeleteEvent event={{ id: 'evt-1' } as any} />);
     fireEvent.click(screen.getByText('Delete'));
     expect(deleteEventMutation).toHaveBeenCalledWith({ id: 'evt-1' });
+  });
+
+  it('Clear all notifications: disables Delete and sends no request while it runs', () => {
+    deleteAllState.isPending = true;
+    render(<DeleteEvent event={{ id: 'evt-1' } as any} />);
+    const button = screen.getByText('Delete').closest('button')!;
+
+    expect(button.disabled).toBe(true);
+    button.removeAttribute('disabled');
+    fireEvent.click(button);
+    expect(deleteEventMutation).not.toHaveBeenCalled();
   });
 });
 

@@ -249,7 +249,7 @@ store exposure the same way.
 **`ProviderUiAccessControlClass` is a class, not an instance.** The host passes the class;
 the extension constructs it with the raw `/api/provider/capabilities` payload
 (`new CapabilitiesRegistryClass(capabilitiesRegistry)`). `ProviderUiAccessControl`
-(`ui/utils/disabledComponents.js`) answers the provider-driven questions —
+(`ui/utils/disabledComponents.ts`) answers the provider-driven questions —
 `isNavigatorComponentEnabled`, `isHeaderComponentEnabled`, `isExtensionComponentEnabled` —
 which in a restricted (playground) environment walk `restrictedAccess.allowedComponents` to
 decide whether a given piece of UI may render at all.
@@ -626,7 +626,7 @@ is indistinguishable from an event nobody receives.
 | An injected value is `undefined` in the extension | Capability renamed or dropped, or missing from the `useMemo` deps | `buildExtensionInjectProps`; run the gate test |
 | A feature works locally, fails in CI | `node_modules/@sistent/sistent` overwritten with a local dist | Re-run `npm ci` and retest |
 | Validation or dry-run errors in Kanvas Designer do not open the failing component | A host caller passed `canNavigateToErrors={false}`, or the designer stopped listening for `TAP_ON_ERROR` on `designValidationMachine` | `ValidateDesign.tsx`, `DryRun.tsx`; `validationUiEventsListener` in Kanvas |
-| Permission-gated UI misbehaves | `ProviderUiAccessControl` constructed from the wrong payload | `ui/utils/disabledComponents.js`; `capabilitiesRegistry` vs `providerCapabilities` |
+| Permission-gated UI misbehaves | `ProviderUiAccessControl` constructed from the wrong payload | `ui/utils/disabledComponents.ts`; `capabilitiesRegistry` vs `providerCapabilities` |
 
 ## File reference
 
@@ -641,7 +641,7 @@ is indistinguishable from an event nobody receives.
 | `ui/store/index.ts` | Subscribes the Redux store to `DispatchToMesheryStore`. |
 | `ui/store/slices/mesheryUi.ts` | Publishes `K8sContextsUpdated`. |
 | `ui/utils/can.ts` | Wires `createCanShow` to the bus for permission/capability events. |
-| `ui/utils/disabledComponents.js` | `ProviderUiAccessControl` — provider-driven UI gating. |
+| `ui/utils/disabledComponents.ts` | `ProviderUiAccessControl` — provider-driven UI gating. |
 | `@sistent/sistent` → `mesheryExtensionContract` | The contract itself. Authoritative. |
 | `meshery-extensions/ui/src/App.tsx` | Extension-side entry point; destructures `injectProps`. |
 | `meshery-extensions/ui/src/globals/mesherySdk.ts` | Extension-side accessors and local typing of the contract. |

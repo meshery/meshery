@@ -36,7 +36,7 @@ That secret must be referred to by the same name in the caller (`.github/workflo
 
 During the setup phase, Playwright utilizes these environment variables to log in and store credentials securely in the `playwright/.auth` directory. To protect sensitive data, the `.gitignore` file is configured to exclude `.env` files and any JSON files within the `/playwright/.auth` directory from the GitHub repository.
 
-Locally, the dotenv file these variables are read from is **`ui/.env`** - `ui/tests/e2e/env.js` loads it, so it applies however Playwright is invoked. The repository-root `.env` also works when you go through the make targets (`make ui-test`, `make ui-test-e2e-full`, `make ui-test-e2e-local`), because each of those sources it into the environment before running Playwright. A real environment variable always wins over a value in `ui/.env`. `ui/tests/e2e/.env.example` is the template to copy there (`cd ui && cp tests/e2e/.env.example .env`); note that `ui/tests/e2e/.env` itself is read by nothing despite having its own `.gitignore` entry - credentials placed there are silently ignored.
+Locally, the dotenv file these variables are read from is **`ui/.env`** - `ui/tests/e2e/env.ts` loads it, so it applies however Playwright is invoked. The repository-root `.env` also works when you go through the make targets (`make ui-test`, `make ui-test-e2e-full`, `make ui-test-e2e-local`), because each of those sources it into the environment before running Playwright. A real environment variable always wins over a value in `ui/.env`. `ui/tests/e2e/.env.example` is the template to copy there (`cd ui && cp tests/e2e/.env.example .env`); note that `ui/tests/e2e/.env` itself is read by nothing despite having its own `.gitignore` entry - credentials placed there are silently ignored.
 
 There are several tools to help you to working with environment variables locally for each project such as [direnv](https://github.com/direnv/direnv), it can work across multiple shell such as Bash, Powershell, Oh my zsh, Fish, etc
 
@@ -150,7 +150,7 @@ For more detail, you can read the [Playwright Cli docs](https://playwright.dev/d
 
 By default our test cases is running against both Meshery and Local Provider, we are utilizing playwright feature such as:
 
-- StorageState: In Meshery auth setup ([local.setup.js](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/local.setup.js) and [remote.setup.js](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/remote.setup.js)), we have 2 storage states, which store a session for Meshery and Local provider.
+- StorageState: In Meshery auth setup ([local.setup.ts](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/local.setup.ts) and [remote.setup.ts](https://github.com/meshery/meshery/blob/master/ui/tests/e2e/remote.setup.ts)), we have 2 storage states, which store a session for Meshery and Local provider.
 - Project: After the setup completes, it will run the project-based test depending on which storage state for the Local Provider and one for the Meshery Provider
 - Test Parameterize:  In the Local provider we are limiting some features to test against. For the missing features, we leverage this playwright feature to check or even skip the test. If it is not possible to run then you need to specify the `provider` directly from the test, and make sure the test is wrapped using:
 
@@ -189,7 +189,7 @@ If a test is failing, fix it or mark it `test.fixme` with the tracking issue in 
 
 ## How much of the suite runs at once
 
-**The CI run is serial: one Playwright worker.** `ui/playwright.config.js` sets `workers: process.env.CI ? 1 : 4`, and a local run keeps 4. Raising the CI number is how this job goes back to failing for reasons that have nothing to do with the change under test.
+**The CI run is serial: one Playwright worker.** `ui/playwright.config.ts` sets `workers: process.env.CI ? 1 : 4`, and a local run keeps 4. Raising the CI number is how this job goes back to failing for reasons that have nothing to do with the change under test.
 
 The job runs the entire stack on a single 4-vCPU/16-GB hosted runner - a Kind cluster, the Meshery server container, and Playwright. Each worker adds a Chromium on top of that, and an over-subscribed runner does not fail like a broken test does. Two shapes to recognise, both from 2026-08-17, when the config carried `process.env.CI ? 4 : 4` under a comment that read "Opt out of parallel tests on CI":
 

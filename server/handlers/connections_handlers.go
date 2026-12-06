@@ -227,15 +227,23 @@ func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Requ
 // (DELETE /api/integrations/connections/register/{registrationId}). Idempotent:
 // unknown ids are ignored. Nothing is persisted for the abandoned process.
 func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
-	registrationID, err := uuid.FromString(mux.Vars(req)["registrationId"])
-	if err != nil {
-		invalidIDErr := models.ErrInvalidUUID(err)
-		h.log.Error(invalidIDErr)
-		writeMeshkitError(w, invalidIDErr, http.StatusBadRequest)
+	rawID, ok := h.requirePathUUID(w, req, "registrationId")
+	if !ok {
 		return
 	}
 
-	h.ConnectionToStateMachineInstanceTracker.Remove(registrationID)
+	registrationID, err := uuid.FromString(rawID)
+	if err != nil {
+		invalidIDErr := models.ErrInvalidUUID(err)
+		if h != nil && h.log != nil {
+			h.log.Error(invalidIDErr)
+		}
+		writeMeshkitError(w, invalidIDErr, http.StatusBadRequest)
+		return
+	}
+	if h != nil && h.ConnectionToStateMachineInstanceTracker != nil {
+		h.ConnectionToStateMachineInstanceTracker.Remove(registrationID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
