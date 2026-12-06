@@ -2488,9 +2488,10 @@ func TestSignupVerifyInvalidCodeAndBadFlags(t *testing.T) {
 	for _, tc := range []struct {
 		args     []string
 		wantCode string
+		wantText string
 	}{
-		{args: []string{"verify", "--code", "12345"}, wantCode: ErrSignupInvalidInputCode},
-		{args: []string{"verify", "--code", "abcdef"}, wantCode: ErrSignupInvalidInputCode},
+		{args: []string{"verify", "--code", "12345"}, wantCode: ErrSignupInvalidInputCode, wantText: "six digits"},
+		{args: []string{"verify", "--code", "abcdef"}, wantCode: ErrSignupInvalidInputCode, wantText: "six digits"},
 		{args: []string{"verify", "--signup-id", "../../escape", "--code", "123456"}},
 	} {
 		_, _, _, err := executeSignupCmdIO(t, nil, tc.args...)
@@ -2501,9 +2502,14 @@ func TestSignupVerifyInvalidCodeAndBadFlags(t *testing.T) {
 		if tc.wantCode != "" && meshkitErrors.GetCode(err) != tc.wantCode {
 			t.Errorf("args %v err = %v (code %s), want %s", tc.args, err, meshkitErrors.GetCode(err), tc.wantCode)
 		}
+		if tc.wantText != "" && !strings.Contains(meshkitErrors.GetLDescription(err), tc.wantText) {
+			t.Errorf("args %v desc = %q, want substring %q", tc.args, meshkitErrors.GetLDescription(err), tc.wantText)
+		}
 	}
-	if len(cloud.verifyCodes) != 0 {
-		t.Fatalf("provider received verification requests for invalid inputs: %v", cloud.verifyCodes)
+	for _, cmdSeen := range cloud.cmdsSeen {
+		if strings.HasSuffix(cmdSeen, "/verify") {
+			t.Fatalf("provider received verification request for invalid inputs: %v", cloud.cmdsSeen)
+		}
 	}
 
 	// Wrong 6-digit code preserves state and returns clear attempt count, then right code completes.
@@ -2835,8 +2841,10 @@ tokens:
 	if meshkitErrors.GetCode(err) != ErrSignupInvalidInputCode {
 		t.Fatalf("wrong context verify err = %v, want %s", err, ErrSignupInvalidInputCode)
 	}
-	if len(cloud.verifyCodes) != 0 {
-		t.Fatalf("verify should not have called server under wrong context: %v", cloud.verifyCodes)
+	for _, cmdSeen := range cloud.cmdsSeen {
+		if strings.HasSuffix(cmdSeen, "/verify") {
+			t.Fatalf("verify should not have called server under wrong context: %v", cloud.cmdsSeen)
+		}
 	}
 	if _, statErr := os.Stat(otherTok); !os.IsNotExist(statErr) {
 		t.Fatalf("token must not be written to non-starting context (%v)", statErr)
