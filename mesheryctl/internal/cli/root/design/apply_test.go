@@ -49,6 +49,23 @@ func TestApplyCmd(t *testing.T) {
 			ExpectError: false,
 		},
 		{
+			Name:             "given server error 400 when design apply then error is thrown",
+			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					Response:     "apply.designDeploy.response.golden",
+					ResponseCode: 400,
+				},
+			},
+			Token:          filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError:  utils.ErrFailReqStatus(400, "deployed application myapp"),
+		},
+		{
 			Name:             "given valid file when design apply with --skip-save then design is applied without saving",
 			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
 			ExpectedResponse: "apply.output.golden",
@@ -62,6 +79,23 @@ func TestApplyCmd(t *testing.T) {
 			},
 			Token:       filepath.Join(fixturesDir, "token.golden"),
 			ExpectError: false,
+		},
+		{
+			Name:             "given server error 400 when design apply then error is thrown",
+			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					Response:     "apply.designDeploy.response.golden",
+					ResponseCode: 400,
+				},
+			},
+			Token:          filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError:  utils.ErrFailReqStatus(400, "deployed application myapp"),
 		},
 		{
 			Name:             "given invalid file path when design apply then error is thrown",
@@ -163,6 +197,23 @@ func TestApplyCmd(t *testing.T) {
 			ExpectError: false,
 		},
 		{
+			Name:             "given server error 400 when design apply then error is thrown",
+			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					Response:     "apply.designDeploy.response.golden",
+					ResponseCode: 400,
+				},
+			},
+			Token:          filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError:  utils.ErrFailReqStatus(400, "deployed application myapp"),
+		},
+		{
 			Name:             "given quoted multi-word design name when design apply then design is applied",
 			Args:             []string{"apply", "Istio Service Mesh"},
 			ExpectedResponse: "apply.output.golden",
@@ -182,6 +233,23 @@ func TestApplyCmd(t *testing.T) {
 			},
 			Token:       filepath.Join(fixturesDir, "token.golden"),
 			ExpectError: false,
+		},
+		{
+			Name:             "given server error 400 when design apply then error is thrown",
+			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					Response:     "apply.designDeploy.response.golden",
+					ResponseCode: 400,
+				},
+			},
+			Token:          filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError:  utils.ErrFailReqStatus(400, "deployed application myapp"),
 		},
 		{
 			Name:             "given a design name when the lookup returns an empty list then design not found error is returned",

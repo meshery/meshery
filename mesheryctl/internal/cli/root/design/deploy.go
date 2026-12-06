@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"fmt"
 	"io"
 	"net/url"
@@ -182,9 +183,11 @@ mesheryctl design deploy -f [filepath] -s [source type]
 			return utils.ErrReadFromBody(err)
 		}
 
-		if res.StatusCode == 200 {
-			utils.Log.Info("design deployed")
+		if res.StatusCode != http.StatusOK {
+			return utils.ErrFailReqStatus(res.StatusCode, string(body))
 		}
+
+		utils.Log.Info("design deployed")
 		utils.Log.Info(string(body))
 		return nil
 
