@@ -36,7 +36,9 @@ mesheryctl environment delete [environmentId]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+			err := utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+			utils.Log.Error(err)
+			return err
 		}
 
 		if len(args) > 1 {
