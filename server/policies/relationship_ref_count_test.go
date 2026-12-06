@@ -13,12 +13,12 @@ import (
 // azure-cdn selectors come from the Integrations sheet, so those entries can be
 // removed only after the sheet is corrected and the nightly model sync
 // regenerates the files.
-var knownLegacyRefCountMismatches = map[string]bool{
-	"aws-iam-controller/edge-binding-permission-vcrwt.json": true,
-	"aws-iam-controller/edge-binding-permission-yqcrn.json": true,
-	"azure-cdn/edge-non-binding-alias-biigg.json":           true,
-	"azure-cdn/edge-non-binding-alias-iyjki.json":           true,
-	"dapr/hierarchical-parent-inventory-wqfmc.json":         true,
+var knownLegacyRefCountMismatches = map[string]int{
+	"aws-iam-controller/edge-binding-permission-vcrwt.json": 1,
+	"aws-iam-controller/edge-binding-permission-yqcrn.json": 1,
+	"azure-cdn/edge-non-binding-alias-biigg.json":           1,
+	"azure-cdn/edge-non-binding-alias-iyjki.json":           1,
+	"dapr/hierarchical-parent-inventory-wqfmc.json":         1,
 }
 
 // The engine patches mutatedRef[i] with the value at mutatorRef[i] and stops at
@@ -46,10 +46,14 @@ func TestRelationshipSelectorsHaveMatchingRefCounts(t *testing.T) {
 				continue
 			}
 			key := s.name + "/" + filepath.Base(file)
-			if knownLegacyRefCountMismatches[key] {
+			expected := knownLegacyRefCountMismatches[key]
+			if count <= expected {
 				legacy[key] += count
 			} else {
-				violations[key] += count
+				if expected > 0 {
+					legacy[key] += expected
+				}
+				violations[key] += count - expected
 			}
 		}
 	}
@@ -58,9 +62,9 @@ func TestRelationshipSelectorsHaveMatchingRefCounts(t *testing.T) {
 		total, summary := summarizeCounts(legacy)
 		t.Logf("%d legacy selectors have mismatched mutatorRef/mutatedRef counts (meshery/meshery#24616): %s", total, summary)
 	}
-	for key := range knownLegacyRefCountMismatches {
-		if legacy[key] == 0 {
-			t.Logf("%s no longer has mismatched mutatorRef/mutatedRef counts; remove it from knownLegacyRefCountMismatches", key)
+	for key, expected := range knownLegacyRefCountMismatches {
+		if legacy[key] < expected {
+			t.Logf("%s now has %d mismatched mutatorRef/mutatedRef counts (expected %d); update or remove it from knownLegacyRefCountMismatches", key, legacy[key], expected)
 		}
 	}
 	if len(violations) > 0 {
