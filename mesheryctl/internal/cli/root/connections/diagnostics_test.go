@@ -51,6 +51,7 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 		name, findings, brokerStatus, brokerVersion string
 		wantBroker, wantDiagnostics                 string
 		save, healthy                               bool
+		outputFormat                                string
 		pages                                       []string
 		wantError, target                           string
 		unfiltered                                  bool
@@ -61,14 +62,14 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			name: "healthy exact name", findings: "[" + networking + "]",
 			brokerStatus: "Connected private.example:4222", brokerVersion: "v2.11.0",
 			wantBroker: `{"status":"CONNECTED","version":"v2.11.0"}`, wantDiagnostics: "[" + networkingStep + "]",
-			save: true, healthy: true,
+			save: true, healthy: true, outputFormat: "JSON",
 			pages: []string{partial + "," + nonKubernetes + "," + exact},
 		},
 		{
 			name: "unreachable", findings: "[" + unreachable + "," + networking + "]",
 			brokerStatus: "Running", brokerVersion: "v2.11.0",
 			wantBroker: `{"status":"RUNNING","version":"v2.11.0"}`, wantDiagnostics: "[" + unreachableStep + "," + networkingStep + "]",
-			save: true,
+			save: true, outputFormat: "json",
 		},
 		{
 			name: "sensitive values on stdout", findings: "[" + networking + `,{"code":"fake-secret","summary":"fake-environment"}]`,
@@ -206,8 +207,11 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			})
 
 			args := []string{"view", target, "--diagnostics"}
+			if tt.outputFormat != "" {
+				args = append(args, "--output-format", tt.outputFormat)
+			}
 			if tt.save {
-				args = append(args, "--output-format", "json", "--save")
+				args = append(args, "--save")
 			}
 			ConnectionsCmd.SetArgs(args)
 			err := ConnectionsCmd.Execute()

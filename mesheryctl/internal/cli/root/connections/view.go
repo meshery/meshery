@@ -74,7 +74,7 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 		}
 
 		if connectionViewFlagsProvided.diagnostics {
-			if cmd.Flags().Changed("output-format") && connectionViewFlagsProvided.outputFormat != "json" {
+			if cmd.Flags().Changed("output-format") && !strings.EqualFold(connectionViewFlagsProvided.outputFormat, "json") {
 				return utils.ErrInvalidArgument(errors.New("diagnostics output format must be JSON"))
 			}
 			return nil
