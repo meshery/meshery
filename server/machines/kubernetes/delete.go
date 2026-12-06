@@ -10,7 +10,6 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 )
 
@@ -23,14 +22,12 @@ func (da *DeleteAction) ExecuteOnEntry(ctx context.Context, machineCtx interface
 // Execute releases the connection's claim on the cluster's Meshery Operator (leaving it
 // installed), removes controller handlers, and flushes MeshSync cluster data.
 func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
-	logLevel := viper.GetInt("LOG_LEVEL")
-	if viper.GetBool("DEBUG") {
-		logLevel = int(logrus.DebugLevel)
-	}
+	// The server warns about an invalid LOG_LEVEL once at boot, so the error is not repeated here.
+	logLevel, _ := models.ResolveLogLevel(viper.GetViper())
 	// Initialize Logger instance
 	log, err := logger.New("meshery", logger.Options{
 		Format:   logger.SyslogLogFormat,
-		LogLevel: logLevel,
+		LogLevel: int(logLevel),
 	})
 	if err != nil {
 		return machines.NoOp, nil, models.ErrInitLogger(err)

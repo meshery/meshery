@@ -74,15 +74,13 @@ func main() {
 		logrus.Errorf("error reading config %v", err)
 	}
 
-	logLevel := viper.GetInt("LOG_LEVEL")
-	if viper.GetBool("DEBUG") {
-		logLevel = int(logrus.DebugLevel)
-	}
+	// An invalid LOG_LEVEL falls back to info; it is reported once the logger exists.
+	logLevel, logLevelErr := models.ResolveLogLevel(viper.GetViper())
 	logOption := logger.Options{
 		Format:   logger.SyslogLogFormat,
-		LogLevel: logLevel,
+		LogLevel: int(logLevel),
 		// if debug, output caller
-		EnableCallerInfo: logLevel == int(logrus.DebugLevel),
+		EnableCallerInfo: logLevel == logrus.DebugLevel,
 	}
 	// Initialize Logger instance
 	log, err := logger.New("meshery", logOption)
@@ -90,10 +88,17 @@ func main() {
 		logrus.Error(err)
 		os.Exit(1)
 	}
+	if logLevelErr != nil {
+		log.Warnf("%v", logLevelErr)
+	}
 
 	viper.OnConfigChange(func(event fsnotify.Event) {
 		log.Info("received change for", event.Name)
-		log.SetLevel(logrus.Level(viper.GetInt("LOG_LEVEL")))
+		level, levelErr := models.ResolveLogLevel(viper.GetViper())
+		log.SetLevel(level)
+		if levelErr != nil {
+			log.Warnf("%v", levelErr)
+		}
 	})
 
 	// Use INSTANCE_ID from the environment or config when it is a valid UUID,
