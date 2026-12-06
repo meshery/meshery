@@ -96,6 +96,9 @@ func TestErrParsingSheetFormat(t *testing.T) {
 	if !strings.Contains(cause, "Sheet: "+obj) {
 		t.Errorf("probable cause %q does not contain interpolated sheet name %q", cause, obj)
 	}
+	if !strings.Contains(cause, "The provided sheet id might be incorrect") {
+		t.Errorf("probable cause %q does not contain the static lead the error export depends on", cause)
+	}
 	if strings.Contains(cause, "%s") || strings.Contains(cause, "%v") {
 		t.Errorf("probable cause %q still contains a literal format verb", cause)
 	}
