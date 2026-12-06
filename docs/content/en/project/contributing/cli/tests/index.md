@@ -78,7 +78,7 @@ Be aware that some test cases require the availability of a Kubernetes cluster a
 
 ### Authentication
 
-To run the tests successfully, you need be logged in to your Meshery account. This is required to access the Meshery Server and perform operations on it. Whether using the local or a remote provider, you will need to generate a token from your user account to use while writing and executing tests.
+To run the tests successfully, you need to be logged in to your Meshery account. This is required to access the Meshery Server and perform operations on it. Whether using the local or a remote provider, you will need to generate a token from your user account to use while writing and executing tests.
 
 **Remote Provider Example**
 
@@ -103,7 +103,7 @@ Once all prerequisites have been met, you are set up to run, add, and update new
 
 ### Folder structure
 
-The tests will be available in[`mesheryctl/tests/e2e`](https://github.com/meshery/meshery/tree/master/mesheryctl/tests/e2e) folder with the following structure which is done to follow the code base structure of `mesheryctl`.
+The tests will be available in [`mesheryctl/tests/e2e`](https://github.com/meshery/meshery/tree/master/mesheryctl/tests/e2e) folder with the following structure which is done to follow the code base structure of `mesheryctl`.
 
 ```shell
 ├── aaa-<command>
@@ -120,7 +120,7 @@ The tests will be available in[`mesheryctl/tests/e2e`](https://github.com/mesher
 
 ### Test Case Naming Convention
 
-Bats will run the tests sequentially so we use a prefix code alphanumeric to be able to order tests as required  when necessary. The prefix code is used to order the tests in a way that makes sense for the command under test. The prefix code is used to group the tests by command and subcommand. The prefix code is also used to order the tests within the command and subcommand. For example, you need to import a [Meshery Model]({{< ref "concepts/logical/models/index.md" >}}) before being able to view the details of that model
+Bats will run the tests sequentially, so we use an alphanumeric prefix code to order tests as required when necessary. The prefix code is used to order the tests in a way that makes sense for the command under test. The prefix code is used to group the tests by command and subcommand. The prefix code is also used to order the tests within the command and subcommand. For example, you need to import a [Meshery Model]({{< ref "concepts/logical/models/index.md" >}}) before being able to view the details of that model.
 
 **Test Folder**
 - **prefix**: 3 digits alphanumeric code
@@ -155,7 +155,7 @@ Make sure you are in `meshery/mesheryctl` directory
 # run tests building mesheryctl binary
 make e2e
 
-# run tests without buiding mesheryctl binary
+# run tests without building mesheryctl binary
 make e2e-no-build
 ```
 
@@ -329,11 +329,11 @@ The BATS suite runs with `--print-output-on-failure`, so a failing test's captur
 
 #### Test Data
 
-If a command requries a specific id, name or any predefined value ensure that the data is created by your test or another test beforehand. Do not rely on external or uncontrolled data as it will lead to unexpected results.
+If a command requires a specific id, name, or any predefined value, ensure that the data is created by your test or another test beforehand. Do not rely on external or uncontrolled data as it will lead to unexpected results.
 
 **Example:**
 
-In the following example, we must have create a model with the name `model-test` before creating or running the following test
+In the following example, we must have created a model with the name `model-test` before creating or running the following test:
 
 ```bash
 @test "mesheryctl model view providing a model name should display model information" {
