@@ -19,6 +19,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
+	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 )
 
 // doctorCmd summarizes the active Meshery context and runs the full suite of
@@ -56,6 +57,9 @@ mesheryctl system doctor`,
 			return ErrGetCurrentContext(err)
 		}
 		currPlatform := currContext.GetPlatform()
+		if currPlatform != platformDocker && currPlatform != platformKubernetes {
+			return unsupportedPlatformError(currPlatform)
+		}
 
 		utils.Log.Info("Meshery Doctor\n--------------")
 		utils.Log.Info(fmt.Sprintf("Context  : %s", hc.mctlCfg.CurrentContext))
@@ -79,8 +83,32 @@ mesheryctl system doctor`,
 		// Operator (and its MeshSync/Broker) checks only apply on Kubernetes.
 		hc.Options.RunOperatorChecks = currPlatform == platformKubernetes
 
-		if err := hc.Run(); err != nil {
-			return err
+		failure = 0
+		var checkErrors []error
+		runCheck := func(check func() error) {
+			failuresBeforeCheck := failure
+			if err := check(); err != nil {
+				if failure == failuresBeforeCheck {
+					failure++
+				}
+				checkErrors = append(checkErrors, err)
+			}
+		}
+
+		if hc.Options.RunDockerChecks {
+			runCheck(hc.runDockerHealthChecks)
+		}
+		if hc.Options.RunKubernetesChecks {
+			runCheck(hc.runKubernetesHealthChecks)
+		}
+		if hc.Options.RunVersionChecks {
+			runCheck(hc.runMesheryVersionHealthChecks)
+		}
+		if hc.Options.RunComponentChecks {
+			runCheck(hc.runComponentsHealthChecks)
+		}
+		if hc.Options.RunOperatorChecks {
+			runCheck(hc.runOperatorHealthChecks)
 		}
 
 		if failure > 0 {
@@ -88,6 +116,6 @@ mesheryctl system doctor`,
 		} else {
 			utils.Log.Info("\n--------------\n✓✓ All checks passed. Your Meshery setup looks healthy.")
 		}
-		return nil
+		return utilerrors.NewAggregate(checkErrors)
 	},
 }
