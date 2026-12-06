@@ -96,30 +96,19 @@ Run the all project and test cases:
 
 {{< code code=`make ui-test` >}}
 
-### Playwright server on docker based image
+### Playwright browser server in Docker
 
-The first step is to pull the docker image from [Azure Container Registry](https://mcr.microsoft.com/en-us/product/playwright/tags) where the playwright stores their image using this command:
+Follow Playwright's [Docker remote connection guide](https://playwright.dev/docs/docker#remote-connection) to start a browser server. Use the same Playwright version in the container and in your local UI dependencies. From `ui/`, run `npx playwright --version` after installing dependencies to get the exact version.
 
-{{< code code=`docker pull mcr.microsoft.com/playwright:<version>-<base-image>` >}}
+Publish the browser server port to the host. If Meshery runs on the Docker host, follow the guide's networking instructions to add the `hostmachine` alias to the container. The remote browser needs a Meshery address it can reach from inside the container.
 
-{{% alert color="warning" title="Playwright Versioning" %}}
-Make sure the version you are using matches the version of `@playwright/test` in the `package.json` dev dependencies
-{{% /alert %}}
+For example, if you published the browser server on host port 8080 and the Meshery UI is reachable from the container at `http://hostmachine:3000`, run this from `ui/` on the host:
 
-Here is the example of pulling playwright v1.44.0 with Ubuntu 22.04 LTS
-
-{{< code code=`docker pull mcr.microsoft.com/playwright:v1.44.0-jammy` >}}
-
-Starting up playwright docker server:
-
-{{< code code=`docker run --rm --network host --init -it mcr.microsoft.com/playwright:v1.44.0-jammy /bin/sh -c "cd /home/pwuser && npx -y playwright@1.44.0 run-server --port 8080"` >}}
-
-{{% alert color="warning" title="Unsafe Environment" %}}
-Keep in mind this is just for development purposes inside your local system and don't try to expose your container network to the host system using --network host on production or CI
-{{% /alert %}}
-
-In the last step go to ui folder, 
-{{< code code=`cd ui;` >}}
+```bash
+PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:8080/ \
+  MESHERY_SERVER_URL=http://hostmachine:3000 \
+  npx playwright test --project=chromium-local-provider
+```
 
 ## Run the test cases with Playwright CLI
 
@@ -134,8 +123,7 @@ There are several options we can use to run the test cases, in CLI:
 To run playwright UI mode using the browser, you can add `--ui` in the cli, for example:
 {{< code code=`npx playwright test --ui` >}}
 
-If you are using playwright from docker, you can use `--ui-port=<playwright-docker-server>`, for example:
-{{< code code=`npx playwright test --ui-port=8080` >}}
+Use `--ui-port` to serve [Playwright UI Mode](https://playwright.dev/docs/test-ui-mode) on a fixed port. If you use a remote browser server, keep `PW_TEST_CONNECT_WS_ENDPOINT` set and choose a different port for UI Mode.
 
 To run playwright for specific project only, for example meshery-provider, you can run this command:
 {{< code code=`npx playwright test --ui --project=chromium-meshery-provider` >}}
