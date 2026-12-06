@@ -146,7 +146,7 @@ type Driver interface {
 
 // TerminalDriver is implemented by drivers that can open interactive terminals.
 // A driver that cannot simply does not implement it, and the handler rejects
-// the request before upgrading the socket.
+// the request before any console starts.
 type TerminalDriver interface {
 	Driver
 

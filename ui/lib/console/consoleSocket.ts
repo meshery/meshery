@@ -12,11 +12,7 @@
  * makes sense at all, is the caller's decision.
  */
 
-import {
-  CLOSE_CONSOLE_ENDED,
-  type ControlMessage,
-  type ConsoleCapabilities,
-} from './protocol';
+import { CLOSE_CONSOLE_ENDED, type ControlMessage, type ConsoleCapabilities } from './protocol';
 
 export type ConsoleStatus = 'connecting' | 'open' | 'closed';
 
