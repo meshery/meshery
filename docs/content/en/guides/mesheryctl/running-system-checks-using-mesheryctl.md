@@ -40,6 +40,16 @@ mesheryctl system check
   - **Meshery version:** Meshery Server and `mesheryctl` are on the latest release.
   - **Meshery components:** each Meshery Adapter that is registered with Meshery Server is running and reachable.
 
+## Diagnose a running deployment
+
+For a single consolidated diagnostic, run:
+
+```bash
+mesheryctl system doctor
+```
+
+The command prints the active context, endpoint, platform, provider, and token status, then runs the platform-appropriate Docker or Kubernetes checks, Meshery components and version checks, and Meshery Operator checks for Kubernetes contexts. It finishes with a consolidated issue count or a healthy verdict.
+
 ## Check one part of a deployment
 
 Each of these flags runs only its own check:
