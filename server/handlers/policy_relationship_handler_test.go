@@ -410,6 +410,12 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 // generated model ID via separate registrations otherwise.
 func seedNamespaceComponent(t *testing.T, rm *registry.RegistryManager) {
 	t.Helper()
+	seedKubernetesComponent(t, rm, "Namespace")
+}
+
+// seedKubernetesComponent registers a component of the given kind under the kubernetes model.
+func seedKubernetesComponent(t *testing.T, rm *registry.RegistryManager, kind string) {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    "kubernetes",
@@ -422,11 +428,11 @@ func seedNamespaceComponent(t *testing.T, rm *registry.RegistryManager) {
 	primary := "#326CE5"
 	shape := core.Shape("rectangle")
 	comp := v1beta3comp.ComponentDefinition{
-		DisplayName:   "Namespace",
+		DisplayName:   kind,
 		SchemaVersion: "core.meshery.io/v1beta1",
 		Status:        &enabled,
 		Component: v1beta3comp.Component{
-			Kind:    "Namespace",
+			Kind:    kind,
 			Version: "v1",
 			Schema:  `{"properties":{}}`,
 		},
@@ -449,7 +455,7 @@ func seedNamespaceComponent(t *testing.T, rm *registry.RegistryManager) {
 	require.NoError(t, err)
 	comp.ID = id
 	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
-	require.NoError(t, err, "seedNamespaceComponent: RegisterEntity failed")
+	require.NoError(t, err, "seedKubernetesComponent: RegisterEntity failed")
 }
 
 // Per-instance preservation invariant: when the evaluator adds a new

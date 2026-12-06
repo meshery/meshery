@@ -15,6 +15,8 @@
 package filter
 
 import (
+	"fmt"
+
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
@@ -31,7 +33,17 @@ var deleteCmd = &cobra.Command{
 // A unique prefix of the name or ID can also be provided. If the prefix is not unique, the first match will be deleted.
 mesheryctl filter delete [filter-name | ID]
 	`,
-	Args: cobra.ExactArgs(1),
+	Args: func(cmd *cobra.Command, args []string) error {
+		usage := fmt.Sprintf("Usage: mesheryctl filter %s\nRun 'mesheryctl filter %s --help' to see detailed help message", cmd.Use, cmd.Name())
+		switch len(args) {
+		case 0:
+			return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
+		case 1:
+			return nil
+		default:
+			return utils.ErrInvalidArgument(fmt.Errorf("expected exactly one positional argument, got %d\n\n%s", len(args), usage))
+		}
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// for formatting errors
 		subCmdUsed := cmd.Use

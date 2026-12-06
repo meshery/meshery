@@ -14,6 +14,15 @@ export interface FormattedApiError {
   meshkit?: MeshkitError;
 }
 
+const readProperty = (value: unknown, key: string): unknown => {
+  if (!value || typeof value !== 'object') return undefined;
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Type-guard that narrows an unknown RTK Query error to one carrying a
  * MeshKit envelope. The schemas package's `withMeshkitErrorTransform`
@@ -29,11 +38,11 @@ export const hasMeshkitError = (
   error: unknown,
 ): error is MeshkitFetchBaseQueryError & { meshkit: MeshkitError } => {
   if (!error || typeof error !== 'object') return false;
-  const candidate = (error as { meshkit?: unknown }).meshkit;
+  const candidate = readProperty(error, 'meshkit');
   return (
     !!candidate &&
     typeof candidate === 'object' &&
-    typeof (candidate as MeshkitError).message === 'string'
+    typeof readProperty(candidate, 'message') === 'string'
   );
 };
 
@@ -49,19 +58,40 @@ export const hasMeshkitError = (
  *
  * Sections are emitted only when their source data is non-empty, so a
  * minimally-populated MeshKit response (just `message`) renders as a single
- * bold line and degrades gracefully.
+ * bold line and degrades gracefully. Empty or whitespace-only messages,
+ * remediation entries, and codes are omitted; malformed remediation values
+ * are ignored instead of throwing.
  */
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const getRemediations = (suggestedRemediation: unknown): string[] => {
+  const remediations: string[] = [];
+  try {
+    if (Array.isArray(suggestedRemediation)) {
+      for (let index = 0; index < suggestedRemediation.length; index += 1) {
+        const remediation = nonEmptyString(readProperty(suggestedRemediation, String(index)));
+        if (remediation) remediations.push(remediation);
+      }
+    }
+  } catch {
+    return remediations;
+  }
+  return remediations;
+};
+
 export const formatMeshkitErrorMarkdown = (
   meshkit: MeshkitError,
   fallbackMessage?: string,
 ): string => {
   const lines: string[] = [];
-  const title = meshkit.message?.trim() || fallbackMessage?.trim() || 'Request failed';
+  const title =
+    nonEmptyString(readProperty(meshkit, 'message')) ??
+    nonEmptyString(fallbackMessage) ??
+    'Request failed';
   lines.push(`**${title}**`);
 
-  const remediations = (meshkit.suggestedRemediation ?? []).filter(
-    (line) => typeof line === 'string' && line.trim().length > 0,
-  );
+  const remediations = getRemediations(readProperty(meshkit, 'suggestedRemediation'));
   if (remediations.length > 0) {
     lines.push('');
     lines.push('*Try:*');
@@ -70,9 +100,10 @@ export const formatMeshkitErrorMarkdown = (
     }
   }
 
-  if (meshkit.code) {
+  const code = nonEmptyString(readProperty(meshkit, 'code'));
+  if (code) {
     lines.push('');
-    lines.push(`\`${meshkit.code}\``);
+    lines.push(`\`${code}\``);
   }
 
   return lines.join('\n');
@@ -85,24 +116,24 @@ export const formatMeshkitErrorMarkdown = (
  * landed, so callers that fall through this branch keep their previous UX.
  */
 const extractFallbackMessage = (error: unknown): string | undefined => {
-  if (typeof error === 'string') return error;
+  const direct = nonEmptyString(error);
+  if (direct) return direct;
   if (!error || typeof error !== 'object') return undefined;
 
-  const obj = error as Record<string, unknown>;
-
   // RTK FetchBaseQueryError shape: { status, data }
-  if (typeof obj.data === 'string' && obj.data.length > 0) return obj.data;
-  if (obj.data && typeof obj.data === 'object') {
-    const nested = obj.data as Record<string, unknown>;
-    if (typeof nested.error === 'string') return nested.error;
-    if (typeof nested.message === 'string') return nested.message;
+  const data = readProperty(error, 'data');
+  const dataMessage = nonEmptyString(data);
+  if (dataMessage) return dataMessage;
+  if (data && typeof data === 'object') {
+    const nestedMessage =
+      nonEmptyString(readProperty(data, 'error')) ?? nonEmptyString(readProperty(data, 'message'));
+    if (nestedMessage) return nestedMessage;
   }
 
   // SerializedError / generic Error shape: { message }
-  if (typeof obj.message === 'string') return obj.message;
-  if (typeof obj.error === 'string') return obj.error;
-
-  return undefined;
+  return (
+    nonEmptyString(readProperty(error, 'message')) ?? nonEmptyString(readProperty(error, 'error'))
+  );
 };
 
 /**
@@ -116,17 +147,30 @@ const extractFallbackMessage = (error: unknown): string | undefined => {
  *                       call sites disagree on the wire type.
  * @param fallbackTitle  Human-friendly description of the failed operation
  *                       (e.g. "Failed to create workspace") used when the
- *                       wire payload doesn't carry a `message`.
+ *                       wire payload doesn't carry a usable message.
  */
 export const formatApiError = (error: unknown, fallbackTitle?: string): FormattedApiError => {
-  if (hasMeshkitError(error)) {
-    const { meshkit } = error;
-    return {
-      message: formatMeshkitErrorMarkdown(meshkit, fallbackTitle),
-      meshkit,
-    };
-  }
+  const defaultFallback = nonEmptyString(fallbackTitle) ?? 'An unexpected error occurred';
 
-  const fallback = extractFallbackMessage(error) ?? fallbackTitle ?? 'An unexpected error occurred';
-  return { message: fallback };
+  try {
+    const meshkit = readProperty(error, 'meshkit');
+    if (
+      !!meshkit &&
+      typeof meshkit === 'object' &&
+      typeof readProperty(meshkit, 'message') === 'string'
+    ) {
+      return {
+        message: formatMeshkitErrorMarkdown(meshkit, defaultFallback),
+        meshkit: meshkit as MeshkitError,
+      };
+    }
+    if (!!meshkit && typeof meshkit === 'object') {
+      return { message: `**${defaultFallback}**`, meshkit: meshkit as MeshkitError };
+    }
+
+    const fallback = extractFallbackMessage(error) ?? defaultFallback;
+    return { message: fallback };
+  } catch {
+    return { message: defaultFallback };
+  }
 };
