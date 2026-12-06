@@ -15,11 +15,15 @@ import (
 // connectivity failures.
 func TestResolveProviderURL(t *testing.T) {
 	valid := []struct {
-		name string
-		url  string
+		name       string
+		url        string
+		wantScheme string
+		wantString string
 	}{
-		{name: "https", url: "https://cloud.meshery.io"},
-		{name: "with path", url: "http://localhost:9081/provider"},
+		{name: "https", url: "https://cloud.meshery.io", wantScheme: "https", wantString: "https://cloud.meshery.io"},
+		{name: "with path", url: "http://localhost:9081/provider", wantScheme: "http", wantString: "http://localhost:9081/provider"},
+		{name: "mixed case http", url: "HTTP://cloud.meshery.io", wantScheme: "http", wantString: "http://cloud.meshery.io"},
+		{name: "mixed case https", url: "HtTpS://cloud.meshery.io", wantScheme: "https", wantString: "https://cloud.meshery.io"},
 	}
 	for _, tc := range valid {
 		t.Run("valid/"+tc.name, func(t *testing.T) {
@@ -27,8 +31,11 @@ func TestResolveProviderURL(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected %q to resolve, got %v", tc.url, err)
 			}
-			if parsed.String() != tc.url {
-				t.Fatalf("expected %q to round-trip, got %q", tc.url, parsed.String())
+			if parsed.Scheme != tc.wantScheme {
+				t.Fatalf("expected scheme %q, got %q", tc.wantScheme, parsed.Scheme)
+			}
+			if parsed.String() != tc.wantString {
+				t.Fatalf("expected %q to resolve as %q, got %q", tc.url, tc.wantString, parsed.String())
 			}
 		})
 	}
