@@ -75,7 +75,7 @@ spec:
 ```
 ## MeshSync CRD
 
-The MeshSync CRD is used as a configuration tool the [MeshSync]({{< ref "concepts/architecture/meshsync.md" >}}). The CRD is used to control the replica count for MeshSync instances, [Broker]({{< ref "concepts/architecture/broker/index.md" >}}) configuration and the resources that MeshSync watches and listens to in a cluster.
+The MeshSync CRD is used as a configuration tool for [MeshSync]({{< ref "concepts/architecture/meshsync.md" >}}). The CRD is used to control the replica count for MeshSync instances, [Broker]({{< ref "concepts/architecture/broker/index.md" >}}) configuration and the resources that MeshSync watches and listens to in a cluster.
 
 The full CRD definition is [`meshery.io_meshsyncs.yaml`](https://github.com/meshery/meshery-operator/blob/master/config/crd/bases/meshery.io_meshsyncs.yaml) in the Meshery Operator repository.
 
@@ -140,9 +140,10 @@ The following section outlines the fields and their descriptions
       - **namespace**:
         The namespace that the broker would run in.
     - **custom**:
-      Alternatively, one can supply the url to an already running instance of the broker. \* **url**: The URL to the external broker instance.
+      Alternatively, one can supply the url to an already running instance of the broker.
+      - **url**: The URL to the external broker instance.
   - **watch-list**:
-    The watchlist is a configMap that is used to set the resources e.g. pods,deployments and event types e.g. ADDED, MODIFIED... that Meshync tracks or ignores in the Kubernetes cluster.
+    The watchlist is a ConfigMap that is used to set the resources e.g. pods, deployments and event types e.g. ADDED, MODIFIED... that MeshSync tracks or ignores in the Kubernetes cluster.
     - **whitelist**: Whitelisted resources are resources that MeshSync should track and is an array of the format
       ```yaml
       [
@@ -158,7 +159,7 @@ The following section outlines the fields and their descriptions
       ```
     - **blacklist**:
       Alternatively one can use the blacklist field to define resources that should be ignored by MeshSync. The resources and their respective events will not be tracked.
-      The blacklist is an array of resources of the format **_resource.version.group_** format
+      The blacklist is an array of resources of the format **_resource.version.group_**.
       ```yaml
       '["namespaces.v1.","configmaps.v1."]'
       ```
