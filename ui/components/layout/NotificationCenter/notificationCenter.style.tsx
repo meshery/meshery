@@ -67,9 +67,9 @@ export const StyledNotificationDrawer = styled(Drawer)(({ theme, isNotificationC
     right: isNotificationCenterOpen ? 0 : '-42.8rem', // Dynamically handle full and peek views
     transition: 'right 0.3s ease-in-out',
     [theme.breakpoints.down('sm')]: {
-      width: '100vw',
-      maxWidth: '100vw',
-      right: isNotificationCenterOpen ? 0 : '-100vw',
+      width: '100%',
+      maxWidth: '100%',
+      right: isNotificationCenterOpen ? 0 : '-100%',
     },
   },
 }));
