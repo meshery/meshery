@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -27,6 +28,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+const defaultAutoRegWorkers = 4
+
 var (
 	once                      sync.Once
 	autoRegistrationSingleton *AutoRegistrationHelper
@@ -37,18 +40,114 @@ type AutoRegistrationHelper struct {
 	log               logger.Handler
 	smInstanceTracker *machines.ConnectionToStateMachineInstanceTracker
 	eventBroadcast    *models.Broadcast
+
+	regChan     <-chan models.MeshSyncRegistrationData
+	workerCount int
+
+	connDefMu    sync.RWMutex
+	connDefCache map[string][]component.ComponentDefinition
+	fetchDefs    func(connType string) []component.ComponentDefinition
+
+	startOnce   sync.Once
+	lifecycleMu sync.Mutex
+	doneCh      chan struct{}
+	stopCtx     context.Context
+	stopCancel  context.CancelFunc
+}
+
+func (arh *AutoRegistrationHelper) initLifecycleLocked() (chan struct{}, context.Context, context.CancelFunc) {
+	if arh.doneCh == nil {
+		arh.doneCh = make(chan struct{})
+	}
+	if arh.stopCtx == nil {
+		arh.stopCtx, arh.stopCancel = context.WithCancel(context.Background())
+	}
+	return arh.doneCh, arh.stopCtx, arh.stopCancel
+}
+
+func (arh *AutoRegistrationHelper) stopContext() context.Context {
+	arh.lifecycleMu.Lock()
+	stopCtx := arh.stopCtx
+	arh.lifecycleMu.Unlock()
+	if stopCtx == nil {
+		return context.Background()
+	}
+	return stopCtx
+}
+
+func (arh *AutoRegistrationHelper) isStopping() bool {
+	arh.lifecycleMu.Lock()
+	stopCtx := arh.stopCtx
+	arh.lifecycleMu.Unlock()
+	return stopCtx != nil && stopCtx.Err() != nil
+}
+
+// NewAutoRegistrationHelper constructs an isolated AutoRegistrationHelper instance.
+func NewAutoRegistrationHelper(dbHandler *database.Handler, log logger.Handler, smInstanceTracker *machines.ConnectionToStateMachineInstanceTracker, eventBroadcast *models.Broadcast) *AutoRegistrationHelper {
+	return &AutoRegistrationHelper{
+		smInstanceTracker: smInstanceTracker,
+		log:               log,
+		dbHandler:         dbHandler,
+		eventBroadcast:    eventBroadcast,
+		connDefCache:      make(map[string][]component.ComponentDefinition),
+	}
 }
 
 func InitRegistrationHelperSingleton(dbHandler *database.Handler, log logger.Handler, smInstanceTracker *machines.ConnectionToStateMachineInstanceTracker, eventBroadcast *models.Broadcast) {
 	once.Do(func() {
-		autoRegistrationSingleton = &AutoRegistrationHelper{
-			smInstanceTracker: smInstanceTracker,
-			log:               log,
-			dbHandler:         dbHandler,
-			eventBroadcast:    eventBroadcast,
-		}
-		go autoRegistrationSingleton.processRegistration()
+		autoRegistrationSingleton = NewAutoRegistrationHelper(dbHandler, log, smInstanceTracker, eventBroadcast)
+		autoRegistrationSingleton.Start()
 	})
+}
+
+// Start launches the bounded worker pool if it is not already running.
+func (arh *AutoRegistrationHelper) Start() {
+	if arh == nil {
+		return
+	}
+	arh.startOnce.Do(func() {
+		arh.lifecycleMu.Lock()
+		arh.initLifecycleLocked()
+		arh.lifecycleMu.Unlock()
+		go arh.processRegistration()
+	})
+}
+
+// Stop waits for processRegistration and all bounded workers to drain after the
+// registration queue is closed, or cancels in-flight work and returns ctx.Err()
+// if ctx expires first.
+// Calling Stop on a nil or unstarted helper is a no-op and returns nil.
+func (arh *AutoRegistrationHelper) Stop(ctx context.Context) error {
+	if arh == nil {
+		return nil
+	}
+	arh.lifecycleMu.Lock()
+	doneCh := arh.doneCh
+	arh.lifecycleMu.Unlock()
+	if doneCh == nil {
+		return nil
+	}
+	select {
+	case <-doneCh:
+		return nil
+	default:
+	}
+	select {
+	case <-doneCh:
+		return nil
+	case <-ctx.Done():
+		select {
+		case <-doneCh:
+			return nil
+		default:
+		}
+		arh.lifecycleMu.Lock()
+		if arh.stopCancel != nil {
+			arh.stopCancel()
+		}
+		arh.lifecycleMu.Unlock()
+		return ctx.Err()
+	}
 }
 
 func GetAutoRegistrationSingleton() *AutoRegistrationHelper {
@@ -56,11 +155,25 @@ func GetAutoRegistrationSingleton() *AutoRegistrationHelper {
 }
 
 // processRegistration listens for incoming registration data from MeshSyncRegistrationQueue
-// and initiates automatic connection registration for connection-feasible Kubernetes resources.
+// using a bounded worker pool and initiates automatic connection registration for
+// connection-feasible Kubernetes resources.
 func (arh *AutoRegistrationHelper) processRegistration() {
 	if arh == nil {
 		return
 	}
+
+	arh.lifecycleMu.Lock()
+	doneCh, stopCtx, stopCancel := arh.initLifecycleLocked()
+	arh.lifecycleMu.Unlock()
+	defer func() {
+		stopCancel()
+		close(doneCh)
+	}()
+
+	if stopCtx.Err() != nil {
+		return
+	}
+
 	var sysID *core.Uuid
 	if id, ok := viper.Get("INSTANCE_ID").(*core.Uuid); ok && id != nil {
 		sysID = id
@@ -77,93 +190,146 @@ func (arh *AutoRegistrationHelper) processRegistration() {
 			arh.log.Warnf("INSTANCE_ID is missing or not a valid UUID; auto-registration will use the nil system ID")
 		}
 	}
-	regChan := models.GetMeshSyncRegistrationQueue().RegChan
 
-	for data := range regChan {
-		// One registration per goroutine, driven by objects MeshSync reports from the
-		// cluster. SafeGo contains a panic raised by one malformed object, so it costs
-		// that registration and not the server.
-		helpers.SafeGo("auto-registration", arh.log, func() {
-			// Ideally iterate all Connection defs, extract fingerprint composite key and try to match with the given obj,
-			// For all connections that match the fingerprint and autoRegsiter is set to true, try to do auto registration.
+	regChan := arh.regChan
+	if regChan == nil {
+		regChan = models.GetMeshSyncRegistrationQueue().RegChan
+	}
+	if regChan == nil {
+		return
+	}
 
-			userID := data.MeshsyncDataHandler.UserID
-			compMetadata := data.Obj.ComponentMetadata
-			compCapabilites, ok := compMetadata["capabilities"].(map[string]interface{})
-			if !ok {
-				return
-			}
+	workers := arh.workerCount
+	if workers <= 0 {
+		workers = defaultAutoRegWorkers
+	}
 
-			// MeshSync annoates the object for which connection can be created.
-			isConnectionFeasible, ok := compCapabilites["connection"].(bool)
-			if !ok || !isConnectionFeasible {
-				return
-			}
-
-			connType := getTypeOfConnection(&data.Obj)
-			if connType != "" {
-				connectionDefs := arh.getConnectionDefinitions(connType)
-				connectionName := helpers.FormatToTitleCase(connType)
-				for _, connectionDef := range connectionDefs {
-
-					urls, err := utils.Cast[[]interface{}](compCapabilites["urls"])
-					if err != nil {
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				if stopCtx.Err() != nil {
+					return
+				}
+				select {
+				case <-stopCtx.Done():
+					return
+				case data, ok := <-regChan:
+					if !ok || stopCtx.Err() != nil {
 						return
 					}
+					arh.handleRegistrationSafely(sysID, data)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
 
-					ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
-					ctx = context.WithValue(ctx, models.SystemIDKey, sysID)
-					ctx = context.WithValue(ctx, models.TokenCtxKey, data.MeshsyncDataHandler.Token)
+func (arh *AutoRegistrationHelper) handleRegistrationSafely(sysID *core.Uuid, data models.MeshSyncRegistrationData) {
+	helpers.Guard("auto-registration", arh.log, func() {
+		arh.handleRegistration(sysID, data)
+	})
+}
 
-					for _, url := range urls {
-						connMetadata := map[string]interface{}{
-							"name": data.Obj.KubernetesResourceMeta.Name,
-							"url":  url,
-						}
+func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data models.MeshSyncRegistrationData) {
+	userID := data.MeshsyncDataHandler.UserID
+	compMetadata := data.Obj.ComponentMetadata
+	compCapabilites, ok := compMetadata["capabilities"].(map[string]interface{})
+	if !ok {
+		return
+	}
 
-						connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
+	// MeshSync annotates the object for which connection can be created.
+	isConnectionFeasible, ok := compCapabilites["connection"].(bool)
+	if !ok || !isConnectionFeasible {
+		return
+	}
 
-						machineInst, err := InitializeMachineWithContext(connectionPayload, ctx, id, data.MeshsyncDataHandler.UserID, arh.smInstanceTracker, arh.log, data.MeshsyncDataHandler.Provider, machines.DISCOVERED, connType, nil)
+	if arh.isStopping() {
+		return
+	}
+	connType := getTypeOfConnection(&data.Obj)
+	if connType == "" {
+		return
+	}
 
-						if err != nil {
-							arh.log.Error(ErrAutoRegister(err, connType))
-							continue
-						}
+	connectionDefs := arh.getConnectionDefinitions(connType)
+	connectionName := helpers.FormatToTitleCase(connType)
+	baseCtx := arh.stopContext()
+	for _, connectionDef := range connectionDefs {
+		if arh.isStopping() {
+			return
+		}
+		urls, err := utils.Cast[[]interface{}](compCapabilites["urls"])
+		if err != nil {
+			return
+		}
 
-						_, err = machineInst.SendEvent(ctx, machines.Register, connectionPayload)
+		ctx := context.WithValue(baseCtx, models.UserCtxKey, &models.User{ID: userID})
+		ctx = context.WithValue(ctx, models.SystemIDKey, sysID)
+		ctx = context.WithValue(ctx, models.TokenCtxKey, data.MeshsyncDataHandler.Token)
 
-						// If connection does not exist, transition to next states because in the "connect" event the connection will get created.
-						if err != nil && !IsConnectionUpdateErr(err) {
-							continue
-						}
-						event, err := machineInst.SendEvent(ctx, machines.Connect, connectionPayload)
+		for _, url := range urls {
+			if arh.isStopping() {
+				return
+			}
+			connMetadata := map[string]interface{}{
+				"name": data.Obj.KubernetesResourceMeta.Name,
+				"url":  url,
+			}
 
-						if err != nil {
-							event.Description = fmt.Sprintf("Failed to auto register \"%s\" connection at %s", connectionName, url)
-							// Do not publish the event if auto registration fails.
-							if data.MeshsyncDataHandler.Provider != nil {
-								_, _ = data.MeshsyncDataHandler.Provider.PersistSystemEvent(*event)
-							}
-							continue
-						}
+			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
 
-						// Delete the meshsync resource which has been upgraded to Connection.
-						if arh.dbHandler != nil {
-							_ = arh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Delete(&meshsyncmodel.KubernetesResource{ID: data.Obj.ID})
-						}
+			machineInst, err := InitializeMachineWithContext(connectionPayload, ctx, id, data.MeshsyncDataHandler.UserID, arh.smInstanceTracker, arh.log, data.MeshsyncDataHandler.Provider, machines.DISCOVERED, connType, nil)
+			if err != nil {
+				if arh.log != nil {
+					arh.log.Error(ErrAutoRegister(err, connType))
+				}
+				continue
+			}
 
-						event = events.NewEvent().WithCategory("connection").WithAction("register").FromOwner(data.MeshsyncDataHandler.UserID).ActedUpon(data.MeshsyncDataHandler.ConnectionID).WithDescription(fmt.Sprintf("Auto Registered connection of type \"%s\" at %s", connectionName, url)).Build()
-
-						var persister models.SystemEventPersister
-						if data.MeshsyncDataHandler.Provider != nil {
-							persister = data.MeshsyncDataHandler.Provider
-						}
-						_ = models.PersistAndPublishSystemEvent(persister, arh.eventBroadcast, data.MeshsyncDataHandler.UserID, event)
+			_, err = machineInst.SendEvent(ctx, machines.Register, connectionPayload)
+			// If connection does not exist, transition to next states because in the "connect" event the connection will get created.
+			if err != nil && !IsConnectionUpdateErr(err) {
+				continue
+			}
+			if arh.isStopping() {
+				return
+			}
+			event, err := machineInst.SendEvent(ctx, machines.Connect, connectionPayload)
+			if err != nil {
+				if arh.isStopping() {
+					return
+				}
+				if event != nil {
+					event.Description = fmt.Sprintf("Failed to auto register \"%s\" connection at %s", connectionName, url)
+					// Do not publish the event if auto registration fails.
+					if data.MeshsyncDataHandler.Provider != nil {
+						_, _ = data.MeshsyncDataHandler.Provider.PersistSystemEvent(*event)
 					}
 				}
-
+				continue
 			}
-		})
+
+			// Delete the meshsync resource which has been upgraded to Connection.
+			if arh.dbHandler != nil {
+				_ = arh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Delete(&meshsyncmodel.KubernetesResource{ID: data.Obj.ID})
+			}
+
+			event = events.NewEvent().WithCategory("connection").WithAction("register").FromOwner(data.MeshsyncDataHandler.UserID).ActedUpon(data.MeshsyncDataHandler.ConnectionID).WithDescription(fmt.Sprintf("Auto Registered connection of type \"%s\" at %s", connectionName, url)).Build()
+
+			var persister models.SystemEventPersister
+			if data.MeshsyncDataHandler.Provider != nil {
+				persister = data.MeshsyncDataHandler.Provider
+			}
+			_ = models.PersistAndPublishSystemEvent(persister, arh.eventBroadcast, data.MeshsyncDataHandler.UserID, event)
+			if arh.isStopping() {
+				return
+			}
+		}
 	}
 }
 
@@ -188,6 +354,35 @@ func getConnectionPayload(connType, objName, objID string, identifier interface{
 }
 
 func (arh *AutoRegistrationHelper) getConnectionDefinitions(connType string) []component.ComponentDefinition {
+	arh.connDefMu.RLock()
+	if cached, ok := arh.connDefCache[connType]; ok {
+		arh.connDefMu.RUnlock()
+		return slices.Clone(cached)
+	}
+	arh.connDefMu.RUnlock()
+
+	var defs []component.ComponentDefinition
+	if arh.fetchDefs != nil {
+		defs = arh.fetchDefs(connType)
+	} else {
+		defs = arh.queryConnectionDefinitions(connType)
+	}
+
+	if len(defs) > 0 {
+		arh.connDefMu.Lock()
+		if arh.connDefCache == nil {
+			arh.connDefCache = make(map[string][]component.ComponentDefinition)
+		}
+		arh.connDefCache[connType] = slices.Clone(defs)
+		arh.connDefMu.Unlock()
+	}
+	return defs
+}
+
+func (arh *AutoRegistrationHelper) queryConnectionDefinitions(connType string) []component.ComponentDefinition {
+	if arh.dbHandler == nil {
+		return nil
+	}
 	connectionCompFilter := &regv1beta1.ComponentFilter{
 		Name:       fmt.Sprintf("%sConnection", connType),
 		APIVersion: "connection.meshery.io/v1alpha1",
@@ -217,6 +412,9 @@ func toConnectionDefinitions(connectionEntities []entity.Entity) []component.Com
 
 // Improve this fingerprinting
 func getTypeOfConnection(obj *meshsyncmodel.KubernetesResource) string {
+	if obj == nil || obj.KubernetesResourceMeta == nil {
+		return ""
+	}
 	if strings.Contains(strings.ToLower(obj.KubernetesResourceMeta.Name), "grafana") && obj.Kind == "Service" {
 		return "grafana"
 	} else if strings.Contains(strings.ToLower(obj.KubernetesResourceMeta.Name), "prometheus") && obj.Kind == "Service" {
