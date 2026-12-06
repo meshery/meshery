@@ -123,6 +123,15 @@ describe('ConsoleSocket close reporting', () => {
     });
   });
 
+  it('ignores a failure close reason that no error frame preceded', () => {
+    let closed: ConsoleClosed | undefined;
+    const { fake } = openSocket({ onClose: (info) => (closed = info) });
+
+    fake.emitClose(4001, 'console failed');
+
+    expect(closed).toEqual({ graceful: false, opened: false });
+  });
+
   it('reports a non-zero exit as graceful, carrying the status', () => {
     let closed: ConsoleClosed | undefined;
     const { fake } = openSocket({ onClose: (info) => (closed = info) });

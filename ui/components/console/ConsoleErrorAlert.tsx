@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Alert,
   AlertTitle,
   Box,
-  Button,
   Link,
   List,
   ListItem,
@@ -37,8 +36,6 @@ const Section = ({ heading, lines }: { heading: string; lines?: string[] }) => {
 
 export interface ConsoleErrorAlertProps {
   error: ConsoleErrorDescription;
-  /** Collapses the MeshKit detail behind a toggle, for tight spaces. */
-  collapsible?: boolean;
 }
 
 /**
@@ -47,19 +44,18 @@ export interface ConsoleErrorAlertProps {
  * them, and the code linked to its entry in the error code reference, where a
  * socket error that carried only its code finds the rest.
  */
-const ConsoleErrorAlert = ({ error, collapsible = false }: ConsoleErrorAlertProps) => {
+const ConsoleErrorAlert = ({ error }: ConsoleErrorAlertProps) => {
   const hasDetail =
     Boolean(error.longDescription?.length) ||
     Boolean(error.probableCause?.length) ||
     Boolean(error.suggestedRemediation?.length);
-  const [expanded, setExpanded] = useState(!collapsible);
 
   return (
     <Alert severity="error" variant="outlined" data-testid="console-error">
       <AlertTitle sx={{ mb: 0 }}>{error.message}</AlertTitle>
       {error.detail && <Typography variant="body2">{error.detail}</Typography>}
 
-      {hasDetail && expanded && (
+      {hasDetail && (
         <>
           <Section heading="Details" lines={error.longDescription} />
           <Section heading="Probable cause" lines={error.probableCause} />
@@ -67,25 +63,16 @@ const ConsoleErrorAlert = ({ error, collapsible = false }: ConsoleErrorAlertProp
         </>
       )}
 
-      {(error.code || (hasDetail && collapsible)) && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}>
-          {error.code && (
-            <Typography variant="caption" sx={{ opacity: 0.8 }}>
-              {error.referenceUrl ? (
-                <Link href={error.referenceUrl} target="_blank" rel="noopener noreferrer">
-                  {error.code}
-                </Link>
-              ) : (
-                error.code
-              )}
-            </Typography>
+      {error.code && (
+        <Typography variant="caption" sx={{ display: 'block', mt: 0.5, opacity: 0.8 }}>
+          {error.referenceUrl ? (
+            <Link href={error.referenceUrl} target="_blank" rel="noopener noreferrer">
+              {error.code}
+            </Link>
+          ) : (
+            error.code
           )}
-          {hasDetail && collapsible && (
-            <Button size="small" onClick={() => setExpanded((current) => !current)}>
-              {expanded ? 'Hide details' : 'Show details'}
-            </Button>
-          )}
-        </Box>
+        </Typography>
       )}
     </Alert>
   );

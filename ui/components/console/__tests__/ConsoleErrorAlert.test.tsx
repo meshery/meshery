@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import ConsoleErrorAlert from '../ConsoleErrorAlert';
 import { describeConsoleClosed, describeConsoleError } from 'lib/console/errors';
 
@@ -24,14 +24,6 @@ describe('ConsoleErrorAlert', () => {
     expect(screen.getByText('Grant the missing permission.')).toBeTruthy();
     const link = screen.getByRole('link', { name: 'meshery-server-1516' });
     expect(link.getAttribute('href')).toMatch(/\/reference\/error-codes#meshery-server-1516$/);
-  });
-
-  it('folds the detail away when collapsible', () => {
-    render(<ConsoleErrorAlert error={rbac} collapsible />);
-
-    expect(screen.queryByText('Suggested remediation')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
-    expect(screen.getByText('Suggested remediation')).toBeTruthy();
   });
 
   it('renders a socket error that carries only a code and message', () => {

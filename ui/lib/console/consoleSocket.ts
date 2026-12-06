@@ -14,7 +14,6 @@
 
 import {
   CLOSE_CONSOLE_ENDED,
-  CLOSE_CONSOLE_FAILED,
   type ControlMessage,
   type ConsoleCapabilities,
 } from './protocol';
@@ -192,10 +191,6 @@ export class ConsoleSocket {
     }
     // Without a terminal frame there is no MeshKit error to report; leave the
     // message to describeConsoleClosed, which knows whether the console opened.
-    return {
-      graceful: false,
-      opened,
-      message: event.code === CLOSE_CONSOLE_FAILED && event.reason ? event.reason : undefined,
-    };
+    return { graceful: false, opened };
   }
 }
