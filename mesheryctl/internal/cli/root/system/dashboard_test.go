@@ -274,6 +274,45 @@ func TestResolveDashboardEndpoint(t *testing.T) {
 			want: "http://localhost:9081",
 		},
 		{
+			name:     "fallback with default HTTP port probes port 80",
+			restHost: "https://127.0.0.1:6443",
+			fallback: "http://meshery.example.com",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.96.0.10", Port: 9081},
+				External: nil,
+			},
+			tcpCheck: func(hp *meshkitutils.HostPort) bool {
+				return hp.Address == "meshery.example.com" && hp.Port == 80
+			},
+			want: "http://meshery.example.com",
+		},
+		{
+			name:     "fallback with default HTTPS port probes port 443",
+			restHost: "https://127.0.0.1:6443",
+			fallback: "https://meshery.example.com",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.96.0.10", Port: 9081},
+				External: nil,
+			},
+			tcpCheck: func(hp *meshkitutils.HostPort) bool {
+				return hp.Address == "meshery.example.com" && hp.Port == 443
+			},
+			want: "https://meshery.example.com",
+		},
+		{
+			name:     "bracketed IPv6 fallback brackets host for TcpCheck",
+			restHost: "https://127.0.0.1:6443",
+			fallback: "http://[::1]:9081",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.96.0.10", Port: 9081},
+				External: nil,
+			},
+			tcpCheck: func(hp *meshkitutils.HostPort) bool {
+				return hp.Address == "[::1]" && hp.Port == 9081
+			},
+			want: "http://[::1]:9081",
+		},
+		{
 			name:     "both endpoints nil returns fallback cleanly",
 			restHost: "",
 			fallback: "http://localhost:9081",

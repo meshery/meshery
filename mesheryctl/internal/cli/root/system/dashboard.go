@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"time"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -247,15 +248,22 @@ func formatHostPortURL(hp *meshkitutils.HostPort) string {
 	return fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, hp.Address, hp.Port)
 }
 
+func formatHostForDial(host string) string {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
 func restConfigHostname(restHost string) string {
 	if restHost == "" {
 		return ""
 	}
 	u, err := url.Parse(restHost)
-	if err != nil || u == nil {
+	if err != nil || u == nil || u.Hostname() == "" {
 		return ""
 	}
-	return u.Hostname()
+	return formatHostForDial(u.Hostname())
 }
 
 func isEndpointReachable(rawURL string, tcpCheck func(*meshkitutils.HostPort) bool) bool {
@@ -263,15 +271,27 @@ func isEndpointReachable(rawURL string, tcpCheck func(*meshkitutils.HostPort) bo
 		return false
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u == nil || u.Hostname() == "" || u.Port() == "" {
+	if err != nil || u == nil || u.Hostname() == "" {
 		return false
 	}
-	port, err := strconv.ParseInt(u.Port(), 10, 32)
-	if err != nil || port <= 0 {
-		return false
+	var port int64
+	if rawPort := u.Port(); rawPort != "" {
+		port, err = strconv.ParseInt(rawPort, 10, 32)
+		if err != nil || port <= 0 {
+			return false
+		}
+	} else {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = 80
+		case "https":
+			port = 443
+		default:
+			return false
+		}
 	}
 	return tcpCheck(&meshkitutils.HostPort{
-		Address: u.Hostname(),
+		Address: formatHostForDial(u.Hostname()),
 		Port:    int32(port),
 	})
 }
