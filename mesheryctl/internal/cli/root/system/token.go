@@ -45,7 +45,7 @@ var tokenCmd = &cobra.Command{
 			}
 			return nil
 		}
-		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
+		if ok := utils.IsValidSubcommand(cmd.Commands(), args[0]); !ok {
 			return errors.New(utils.SystemError(fmt.Sprintf("invalid command: \"%s\"", args[0])))
 		}
 		return nil

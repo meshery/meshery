@@ -477,8 +477,8 @@ mesheryctl system context
 			os.Exit(0)
 		}
 
-		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
-			return errors.New(utils.SystemContextSubError(fmt.Sprintf("'%s' is an invalid command. Include one of these arguments: [ create | delete | list | switch | view ]. Use 'mesheryctl system context --help' to display sample usage.\n", args[0]), "context"))
+		if ok := utils.IsValidSubcommand(cmd.Commands(), args[0]); !ok {
+			return errors.New(utils.SystemContextSubError(fmt.Sprintf("'%s' is an invalid command. Include one of these arguments: [%s]. Use 'mesheryctl system context --help' to display sample usage.\n", args[0], utils.SubcommandNames(cmd.Commands())), "context"))
 		}
 
 		return nil
@@ -486,7 +486,7 @@ mesheryctl system context
 }
 
 func init() {
-	availableSubcommands = []*cobra.Command{
+	subcommands := []*cobra.Command{
 		createContextCmd,
 		deleteContextCmd,
 		switchContextCmd,
@@ -502,7 +502,7 @@ func init() {
 	viewContextCmd.Flags().StringVarP(&contextViewFlags.Context, "context", "c", "", "Show config for the context")
 	viewContextCmd.Flags().BoolVar(&contextViewFlags.All, "all", false, "Show configs for all of the context")
 	ContextCmd.PersistentFlags().StringVarP(&tempCntxt, "context", "c", "", "(optional) temporarily change the current context.")
-	ContextCmd.AddCommand(availableSubcommands...)
+	ContextCmd.AddCommand(subcommands...)
 }
 
 // getYAML takes in a struct and converts it into yaml
