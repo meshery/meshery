@@ -317,12 +317,25 @@ Meshery UI lets you do the following from a Kubernetes connection:
 - Reconnect Meshery Server to Meshery Broker.
 - Ad hoc Connectivity Test for Kubernetes context.
 - Rediscover kubeconfig, delete, (re)upload kubeconfig.
+- Tail the logs of Operator, MeshSync and Broker.
 
 ### Diagnostics in the connection detail view
 
 Click a Kubernetes connection's row in the Connections table to open its detail view. Below the Operator / MeshSync / Broker status chips, a **Diagnostics** section lists actionable problems and remediation, derived from the live controller status and Meshery's actual Broker connection. Every code it reports, and the remedy for each, is listed in [Diagnostics]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#diagnostics" >}}).
 
 The same data is available at `GET /api/system/controllers/diagnostics?connectionId=<id>`.
+
+### Controller logs in the connection detail view
+
+Next to each of the Operator, MeshSync and Broker status chips is a **View logs** button. It opens a live log stream of that controller in the console panel, the same panel the **View logs** action on a pod opens, so you can dock it, float it or minimize it and keep it running while you work elsewhere. It is the in-UI equivalent of:
+
+```bash
+kubectl -n meshery logs deploy/meshery-operator
+kubectl -n meshery logs deploy/meshery-meshsync
+kubectl -n meshery logs statefulset/meshery-nats   # Meshery Operator older than v1.0.2: statefulset/meshery-broker
+```
+
+The stream attaches to the pod's default container; use the panel's container selector to switch to another one, such as a sidecar. The button is offered whenever the controller is deployed, including when it is unhealthy, because that is when its logs are most useful. It is hidden for a controller that is not deployed, and for connections running MeshSync in embedded mode, which have no in-cluster controllers.
 
 ## Inspecting MeshSync Directly
 
