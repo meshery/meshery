@@ -254,16 +254,30 @@ func TestFetchDesignFile_GithubURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "github design content", string(content))
 
+	port443BlobURL := "https://github.com:443/meshery/meshery/blob/master/sample.yaml"
+	httpmock.RegisterResponder("GET", "https://raw.githubusercontent.com/meshery/meshery/master/sample.yaml", httpmock.NewStringResponder(http.StatusOK, "github design content"))
+	port443Content, err := fetchDesignFile(port443BlobURL)
+	require.NoError(t, err)
+	assert.Equal(t, "github design content", string(port443Content))
+
 	authedRawURL := githubRawURL + "?token=secret123"
 	httpmock.RegisterResponder("GET", authedRawURL, httpmock.NewStringResponder(http.StatusOK, "authed raw content"))
 	authedContent, err := fetchDesignFile(authedRawURL)
 	require.NoError(t, err)
 	assert.Equal(t, "authed raw content", string(authedContent))
+
+	_, err = fetchDesignFile("https://github.com:8443/meshery/meshery/blob/master/sample.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only github urls are supported")
 }
 
 func TestIsGithubURL(t *testing.T) {
 	assert.True(t, isGithubURL(githubBlobURL))
 	assert.True(t, isGithubURL(githubRawURL))
+	assert.True(t, isGithubURL("https://github.com:443/meshery/meshery/blob/master/sample.yaml"))
+	assert.True(t, isGithubURL("https://raw.githubusercontent.com:443/meshery/meshery/master/sample.yaml"))
+	assert.False(t, isGithubURL("http://github.com:443/meshery/meshery/blob/master/sample.yaml"))
+	assert.False(t, isGithubURL("https://github.com:8443/meshery/meshery/blob/master/sample.yaml"))
 	assert.False(t, isGithubURL("https://github.com.evil.com/meshery/design.yaml"))
 	assert.False(t, isGithubURL("https://gitlab.com/meshery/design.yaml"))
 	assert.False(t, isGithubURL("https://example.com/design.yaml"))

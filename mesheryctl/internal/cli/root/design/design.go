@@ -177,12 +177,29 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 	return content, nil
 }
 
-func isGithubURL(fileURL string) bool {
+func parseGithubHostAndPort(fileURL string) (scheme, port string, ok bool) {
 	u, err := url.Parse(fileURL)
 	if err != nil {
+		return "", "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "github.com" && host != "raw.githubusercontent.com" {
+		return "", "", false
+	}
+	return strings.ToLower(u.Scheme), u.Port(), true
+}
+
+func isGithubHost(fileURL string) bool {
+	_, _, ok := parseGithubHostAndPort(fileURL)
+	return ok
+}
+
+func isGithubURL(fileURL string) bool {
+	scheme, port, ok := parseGithubHostAndPort(fileURL)
+	if !ok {
 		return false
 	}
-	return u.Hostname() == "github.com" || u.Hostname() == "raw.githubusercontent.com"
+	return port == "" || (port == "443" && scheme == "https")
 }
 
 // designFileName derives a clean file name from a file path or URL, stripping query parameters.
@@ -212,7 +229,7 @@ func fetchDesignFile(fileURL string) ([]byte, error) {
 		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
 	}
 
-	if isGithubURL(fileURL) {
+	if isGithubHost(fileURL) {
 		return fetchDesignFromGithub(fileURL)
 	}
 

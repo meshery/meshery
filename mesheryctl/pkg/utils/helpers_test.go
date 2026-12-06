@@ -1689,3 +1689,65 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
 }
+
+func TestParseURLGithubDefaultPort(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantRepo string
+		wantPath string
+		wantErr  bool
+	}{
+		{
+			name:     "github blob URL without port",
+			input:    "https://github.com/meshery/meshery/blob/master/sample.yaml",
+			wantRepo: "https://github.com/meshery/meshery/master",
+			wantPath: "sample.yaml",
+		},
+		{
+			name:     "github blob URL with explicit default HTTPS port 443",
+			input:    "https://github.com:443/meshery/meshery/blob/master/sample.yaml",
+			wantRepo: "https://github.com/meshery/meshery/master",
+			wantPath: "sample.yaml",
+		},
+		{
+			name:     "raw github URL with explicit default HTTPS port 443",
+			input:    "https://raw.githubusercontent.com:443/meshery/meshery/master/sample.yaml",
+			wantRepo: "https://raw.githubusercontent.com/meshery/meshery/master/sample.yaml",
+			wantPath: "",
+		},
+		{
+			name:    "http github URL with port 443 is rejected",
+			input:   "http://github.com:443/meshery/meshery/blob/master/sample.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "github URL with non-default port 8443 is rejected",
+			input:   "https://github.com:8443/meshery/meshery/blob/master/sample.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "non-github host is rejected",
+			input:   "https://example.com/meshery/meshery/blob/master/sample.yaml",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, filePath, err := ParseURLGithub(tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q, got nil", tt.input)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for %q: %v", tt.input, err)
+			}
+			if repo != tt.wantRepo || filePath != tt.wantPath {
+				t.Fatalf("ParseURLGithub(%q) = (%q, %q), want (%q, %q)", tt.input, repo, filePath, tt.wantRepo, tt.wantPath)
+			}
+		})
+	}
+}
