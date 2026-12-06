@@ -190,6 +190,13 @@ export function parseRam(value) {
 const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([BKMGTPEk])(i)?|(m))?$/;
 
 function parseUnitsOfBytes(value) {
+  const result = parseQuantityBytes(value);
+  // Reject non-finite results, as parseCpu does: "1e400" or an overflowing
+  // "1e300Ei" is not a byte quantity, and would render as "InfinityEi".
+  return Number.isFinite(result) ? result : 0;
+}
+
+function parseQuantityBytes(value) {
   if (!value) return 0;
 
   const groups = String(value).trim().match(QUANTITY_PATTERN);
