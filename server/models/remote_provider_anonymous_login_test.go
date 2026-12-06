@@ -42,6 +42,7 @@ func TestResolveProviderURL(t *testing.T) {
 		{name: "relative path", url: "/meshery"},
 		{name: "hostless scheme", url: "https:"},
 		{name: "missing scheme", url: "cloud.meshery.io"},
+		{name: "unsupported scheme", url: "ftp://cloud.meshery.io"},
 	}
 	for _, tc := range invalid {
 		t.Run("invalid/"+tc.name, func(t *testing.T) {
