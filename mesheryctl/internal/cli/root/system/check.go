@@ -672,7 +672,6 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	}
 
 	if !operatorCheck {
-		failure++
 		utils.Log.Info("!! Meshery Operator is not running")
 	} else {
 		utils.Log.Info("✓ Meshery Operator is running")

@@ -46,6 +46,13 @@ func TestDoctorVerdict(t *testing.T) {
 			wantSummary: "2 issue(s) found",
 		},
 		{
+			name:        "absent operator is counted once",
+			failure:     0,
+			checkErrors: []error{errors.New("Meshery Operator is not running")},
+			wantErr:     true,
+			wantSummary: "1 issue(s) found",
+		},
+		{
 			name:        "a check that logs one issue and returns a distinct error counts both",
 			failure:     1,
 			checkErrors: []error{errors.New("no versions found")},
