@@ -297,7 +297,11 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 				backoff *= 2
 				continue
 			}
-			return nil, ErrSignupUnexpectedResponse(op, resp.Status, describeUnexpectedBody(resp.Body, resp.Header.Get("Content-Type")))
+			detail := "unexpected response body omitted in non-interactive mode"
+			if !a.noRateLimitWait {
+				detail = redactSignupSecrets(describeUnexpectedBody(resp.Body, resp.Header.Get("Content-Type")), requestSecrets(payload)...)
+			}
+			return nil, ErrSignupUnexpectedResponse(op, resp.Status, detail)
 		}
 		if mode != callOnce && apiErr.Code == signupmodel.AccountSignupErrorCodeUpstreamUnavailable && attempt < signupUpstreamRetries {
 			if err := a.sleep(ctx, backoff); err != nil {
@@ -481,6 +485,9 @@ func parseRetryAfterAt(v, dateHeader string, localNow time.Time) time.Duration {
 			return clampRetryAfter(target.Sub(base))
 		}
 		return signupInProgressWait
+	}
+	if secs64 <= 0 {
+		return signupMinRetryAfter
 	}
 	if secs64 > signupMaxRetryAfterSeconds {
 		secs64 = signupMaxRetryAfterSeconds
@@ -706,15 +713,36 @@ func sanitizeSignupRefusal(e *signupAPIError, password string, hidePasswordReaso
 	if password == "" {
 		return &clean
 	}
-	clean.Message = strings.ReplaceAll(clean.Message, password, "[redacted]")
+	clean.Message = redactSignupSecrets(clean.Message, password)
 	if clean.Reasons != nil {
 		redacted := make([]string, len(*clean.Reasons))
 		for i, r := range *clean.Reasons {
-			redacted[i] = strings.ReplaceAll(r, password, "[redacted]")
+			redacted[i] = redactSignupSecrets(r, password)
 		}
 		clean.Reasons = &redacted
 	}
 	return &clean
+}
+
+func redactSignupSecrets(s string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "[redacted]")
+		}
+	}
+	return s
+}
+
+func requestSecrets(payload any) []string {
+	switch p := payload.(type) {
+	case signupmodel.AccountSignupPayload:
+		return []string{p.Password}
+	case signupmodel.AccountSignupVerificationPayload:
+		return []string{p.CodeVerifier, p.Code}
+	case signupmodel.AccountSignupResendPayload:
+		return []string{p.CodeVerifier}
+	}
+	return nil
 }
 
 // run performs the whole sign-up and returns the minted API token.
