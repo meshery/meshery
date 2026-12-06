@@ -18,7 +18,7 @@ A performance profile saves a load test's configuration so you can run the same 
 
 With the Local Provider, the profile list and the profile details report the same
 run history. `totalResults` counts the results saved for that profile, and
-`lastRun` gives the start time of its most recent saved run. A profile with no
+`lastRun` shows when the Local Provider recorded the most recent result. A profile with no
 saved results has a count of zero and no last-run time.
 
 ## Load Generators

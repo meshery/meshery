@@ -143,22 +143,28 @@ func TestGetPerformanceProfileRunHistory(t *testing.T) {
 	require.Zero(t, got.TotalResults)
 	require.False(t, got.LastRun.Valid)
 
-	addResult(profile.ID, later)
-	addResult(profile.ID, earlier)
-	got, err = persister.GetPerformanceProfile(profile.ID)
-	require.NoError(t, err)
+	assertHistory := func(count int) {
+		t.Helper()
+		got, err := persister.GetPerformanceProfile(profile.ID)
+		require.NoError(t, err)
 
-	raw, err := persister.GetPerformanceProfiles("", profile.Name, "", 0, 10)
-	require.NoError(t, err)
-	var page PerformanceProfilePage
-	require.NoError(t, json.Unmarshal(raw, &page))
-	require.Len(t, page.Profiles, 1)
-	for _, result := range []PerformanceProfile{*got, page.Profiles[0]} {
-		require.Equal(t, profile.ID, result.ID)
-		require.Equal(t, 2, result.TotalResults)
-		require.True(t, result.LastRun.Valid)
-		require.True(t, wantLastRun.Equal(result.LastRun.Time), "last run = %v, want %v", result.LastRun.Time, wantLastRun)
+		raw, err := persister.GetPerformanceProfiles("", profile.Name, "", 0, 10)
+		require.NoError(t, err)
+		var page PerformanceProfilePage
+		require.NoError(t, json.Unmarshal(raw, &page))
+		require.Len(t, page.Profiles, 1)
+		for _, result := range []PerformanceProfile{*got, page.Profiles[0]} {
+			require.Equal(t, profile.ID, result.ID)
+			require.Equal(t, count, result.TotalResults)
+			require.True(t, result.LastRun.Valid)
+			require.True(t, wantLastRun.Equal(result.LastRun.Time), "last run = %v, want %v", result.LastRun.Time, wantLastRun)
+		}
 	}
+
+	addResult(profile.ID, later)
+	assertHistory(1)
+	addResult(profile.ID, earlier)
+	assertHistory(2)
 }
 
 // TestGetPerformanceProfilesPropagatesQueryError pins the second half of the
