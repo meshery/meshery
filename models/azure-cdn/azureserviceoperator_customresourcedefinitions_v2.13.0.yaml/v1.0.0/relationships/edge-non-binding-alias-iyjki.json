@@ -49,27 +49,6 @@
                 [
                   "configuration",
                   "spec",
-                  "originGroup",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "originGroup",
-                  "reference",
-                  "kind"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "originGroup",
-                  "reference",
-                  "name"
-                ],
-                [
-                  "configuration",
-                  "spec",
                   "ruleSets",
                   "reference",
                   "group"
