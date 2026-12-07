@@ -139,6 +139,12 @@ Query Control Plane data for a Service Mesh (or all) in your cluster.
 
 Query Data Plane information for a Service Mesh (or all) in your cluster.
 
+For Linkerd, the proxy list includes both classic and native sidecars. When
+`linkerd-proxy` runs as an init container with `restartPolicy: Always`, it can
+appear as soon as Kubernetes reports its matching init container status, even
+before application container statuses are available. Discovery skips one-shot
+init containers such as `linkerd-init`.
+
 ###### **Returns** [`[DataPlane!]!`](#dataplane).
 
 #### **Arguments**
