@@ -34,6 +34,10 @@ var (
 		{IP: net.ParseIP("2001:db8::"), Mask: net.CIDRMask(32, 128)},
 		{IP: net.ParseIP("2001:2::"), Mask: net.CIDRMask(48, 128)},
 		{IP: net.ParseIP("fec0::"), Mask: net.CIDRMask(10, 128)},
+		{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)},   // NAT64 well-known prefix (RFC 6052)
+		{IP: net.ParseIP("64:ff9b:1::"), Mask: net.CIDRMask(48, 128)}, // NAT64 local-use prefix (RFC 8215)
+		{IP: net.ParseIP("2002::"), Mask: net.CIDRMask(16, 128)},      // 6to4 (RFC 3056; deprecated by RFC 7526)
+		{IP: net.ParseIP("100::"), Mask: net.CIDRMask(64, 128)},       // discard-only (RFC 6666)
 	}
 )
 
