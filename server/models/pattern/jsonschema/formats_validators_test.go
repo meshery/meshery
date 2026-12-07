@@ -11,9 +11,15 @@ func TestValidIPv4RejectsIPv6Mapped(t *testing.T) {
 	}
 }
 
-func TestValidURIRejectsWhitespace(t *testing.T) {
-	if err := validURI("http://x/a b"); err == nil {
-		t.Error("validURI accepted a URI containing a space")
+func TestValidURIRejectsWhitespaceAndControls(t *testing.T) {
+	for _, uri := range []string{
+		"http://x/a b",
+		"http://x/a\u0085b",
+		"http://x/a\u007fb",
+	} {
+		if err := validURI(uri); err == nil {
+			t.Errorf("validURI accepted a URI containing whitespace or a control character: %q", uri)
+		}
 	}
 	if err := validURI("http://x/ok"); err != nil {
 		t.Errorf("validURI rejected a valid URI: %v", err)
