@@ -2203,6 +2203,15 @@ func genericHTTPFilterFile(fileURL string, _ logger.Handler) ([]MesheryFilter, e
 
 // Events
 
+// eventSortColumns are the columns of meshkit's events table a caller may sort
+// on. SanitizeOrderInput passes an allow-listed name straight into ORDER BY, so
+// every entry must be a real column: one the table lacks fails the whole query.
+var eventSortColumns = []string{"created_at", "updated_at", "severity", "category", "action", "status"}
+
+// defaultEventSort orders events newest first when the caller names no sort
+// column or one outside eventSortColumns, matching what the UI requests.
+const defaultEventSort = "created_at desc"
+
 func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*EventsResponse, error) {
 	e := l.EventsPersister
 	eventsDB := []*events.Event{}
@@ -2232,7 +2241,10 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		finder = finder.Where("acted_upon in ?", eventsFilter.ActedUpon)
 	}
 
-	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), []string{"created_at", "updated_at", "name"})
+	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), eventSortColumns)
+	if sortOn == "" {
+		sortOn = defaultEventSort
+	}
 	finder = finder.Order(sortOn)
 
 	var count int64
