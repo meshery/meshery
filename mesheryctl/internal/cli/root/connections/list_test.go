@@ -133,3 +133,59 @@ func TestConnectionListCmd(t *testing.T) {
 	mesheryctlflags.InitValidators(ConnectionsCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, ConnectionsCmd, tests, currDir, "connection")
 }
+
+func TestConnectionListOutputFormats(t *testing.T) {
+	currDir := utils.CallerDir(t)
+	mesheryctlflags.InitValidators(ConnectionsCmd)
+
+	tests := []utils.MesheryListCommandTest{
+		{
+			Name:             "JSON output retains the empty first page and its totals",
+			Args:             []string{"list", "--output-format", "json"},
+			URL:              "/api/integrations/connections?page=0&pagesize=10",
+			Fixture:          "list.connection.api.empty.response.golden",
+			ExpectedResponse: "list.connection.json.golden",
+		},
+		{
+			Name:             "YAML output fetches one requested page with all filters",
+			Args:             []string{"list", "-o", "yaml", "--page", "2", "--pagesize", "1", "--kind", "kubernetes", "--kind", "meshery", "--status", "connected", "--status", "disconnected"},
+			URL:              "/api/integrations/connections?kind=kubernetes&kind=meshery&page=1&pagesize=1&status=connected&status=disconnected",
+			Fixture:          "list.connection.structured.page.api.response.golden",
+			ExpectedResponse: "list.connection.yaml.golden",
+		},
+		{
+			Name:             "count takes precedence over structured output",
+			Args:             []string{"list", "--count", "--output-format", "json"},
+			URL:              "/api/integrations/connections?page=0&pagesize=10",
+			Fixture:          "list.connection.api.response.golden",
+			ExpectedResponse: "list.count.connection.output.golden",
+		},
+		{
+			Name:          "count rejects an unsupported output format",
+			Args:          []string{"list", "--count", "--output-format", "xml"},
+			Fixture:       "list.connection.api.response.golden",
+			ExpectError:   true,
+			ExpectedError: utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml")),
+		},
+		{
+			Name:          "structured output rejects a null page",
+			Args:          []string{"list", "--output-format", "json"},
+			URL:           "/api/integrations/connections?page=0&pagesize=10",
+			Fixture:       "list.connection.null.api.response.golden",
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidAPIResponse(fmt.Errorf("expected a connections page object, got null (%s)", utils.ErrInvalidAPIResponseCode)),
+		},
+	}
+
+	clearFilters := func() {
+		connectionListFlagsProvided.Kind = nil
+		connectionListFlagsProvided.Status = nil
+	}
+	t.Cleanup(clearFilters)
+	for _, tt := range tests {
+		// Give each case a fresh mock registry and clear slice flags, which the
+		// shared flag reset appends to when called on a reused command.
+		clearFilters()
+		utils.InvokeMesheryctlTestListCommand(t, update, ConnectionsCmd, []utils.MesheryListCommandTest{tt}, currDir, "connection")
+	}
+}
