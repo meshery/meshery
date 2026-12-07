@@ -15,6 +15,8 @@ List all the connections
 ## Synopsis
 
 List all available connections.
+JSON and YAML output contain one page of results.
+--count takes precedence over the selected format.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -77,16 +79,37 @@ mesheryctl connection list --count
 </div>
 </pre> 
 
+List connections as JSON for use in scripts
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl connection list --output-format json
+
+</div>
+</div>
+</pre> 
+
+Print a specific page of connections as YAML
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl connection list --output-format yaml --page 2 --pagesize 5
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -c, --count            Display the count of total available connections
-  -h, --help             help for list
-  -k, --kind strings     Filter connections by kind
-  -p, --page int         Page number (default 1)
-      --pagesize int     Number of connections per page (default 10)
-  -s, --status strings   Filter connections by status
+  -c, --count                  Display the count of total available connections
+  -h, --help                   help for list
+  -k, --kind strings           Filter connections by kind
+  -o, --output-format string   Display format [table|json|yaml] (default "table")
+  -p, --page int               Page number (default 1)
+      --pagesize int           Number of connections per page (default 10)
+  -s, --status strings         Filter connections by status
 
 </div>
 </pre>
