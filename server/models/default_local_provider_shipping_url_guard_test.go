@@ -3,6 +3,7 @@ package models
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -129,6 +130,49 @@ func TestProviderShippingPathsRejectInvalidBaseURL(t *testing.T) {
 			assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
 		})
 	}
+}
+
+func TestProviderShippingPathsAcceptCaseInsensitiveSchemes(t *testing.T) {
+	tests := []struct {
+		name   string
+		scheme string
+	}{
+		{name: "uppercase HTTP", scheme: "HTTP"},
+		{name: "mixed-case HTTP", scheme: "hTtP"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := make(chan string, 2)
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- r.Method + " " + r.URL.Path
+				if r.Method == http.MethodPost {
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{"id":"result-id"}`))
+				}
+			}))
+			defer remote.Close()
+
+			baseURL := tt.scheme + strings.TrimPrefix(remote.URL, "http")
+			provider := &DefaultLocalProvider{
+				ProviderBaseURL: baseURL,
+				Log:             newTestLogger(t),
+			}
+
+			_, err := provider.shipResults(httptest.NewRequest(http.MethodPost, "/", nil), []byte(`{"id":"ignored"}`))
+			require.NoError(t, err)
+			require.NoError(t, provider.PublishMetrics("", &MesheryResult{Name: "metrics", Result: map[string]interface{}{"qps": 1.0}}))
+
+			assert.Equal(t, "POST /api/performance/results", <-requests)
+			assert.Equal(t, "PUT /result/metrics", <-requests)
+		})
+	}
+}
+
+func TestProviderShippingURLNormalizesHTTPScheme(t *testing.T) {
+	got, err := providerShippingURL("HtTpS://host.example", "result/metrics")
+	require.NoError(t, err)
+	assert.Equal(t, "https://host.example/result/metrics", got.String())
 }
 
 // Shipping is best effort: an unshippable result must still be persisted
