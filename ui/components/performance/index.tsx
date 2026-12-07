@@ -92,8 +92,6 @@ const MesheryPerformanceComponent_ = (props) => {
   );
   const eventStreamRef = useRef<EventSource | null>(null);
   const runActiveRef = useRef(false);
-  const runCompletedRef = useRef(false);
-  const transportErrorNotifiedRef = useRef(false);
   const runResultsRef = useRef<any[]>([]);
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
@@ -347,9 +345,7 @@ const MesheryPerformanceComponent_ = (props) => {
           c: cState,
           t: tState,
           loadGenerator: loadGeneratorState,
-          // Keep `result` for existing consumers and add the full run history.
           result,
-          results,
         },
       }),
     );
@@ -360,8 +356,6 @@ const MesheryPerformanceComponent_ = (props) => {
     closeEventStream();
     runResultsRef.current = [];
     runActiveRef.current = true;
-    runCompletedRef.current = false;
-    transportErrorNotifiedRef.current = false;
     setTestResult(undefined);
     setTestResultsOpen(false);
     try {
@@ -382,7 +376,7 @@ const MesheryPerformanceComponent_ = (props) => {
   function handleEvents() {
     let track = 0;
     return (e) => {
-      if (!runActiveRef.current || runCompletedRef.current) return;
+      if (!runActiveRef.current) return;
       const data = JSON.parse(e.data);
 
       switch (data.status) {
@@ -419,8 +413,7 @@ const MesheryPerformanceComponent_ = (props) => {
   }
 
   function finishLoadTest() {
-    if (!runActiveRef.current || runCompletedRef.current) return;
-    runCompletedRef.current = true;
+    if (!runActiveRef.current) return;
     runActiveRef.current = false;
     closeEventStream();
     setTestUUID(generateUUID());
@@ -432,13 +425,11 @@ const MesheryPerformanceComponent_ = (props) => {
   }
 
   function handleTransportError(error) {
-    if (!runActiveRef.current || runCompletedRef.current) return;
+    if (!runActiveRef.current) return;
     runActiveRef.current = false;
     closeEventStream();
     setBlockRunTest(false);
     setTimerDialogOpen(false);
-    if (transportErrorNotifiedRef.current) return;
-    transportErrorNotifiedRef.current = true;
     const details = typeof error === 'string' ? error : error?.message;
     notify({
       message:
