@@ -691,6 +691,10 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 		}
 		wg.Wait()
 	}
+	// Keep the terminal frame at the outer execution boundary: every target and
+	// every Kubernetes context has finished sending its result before clients
+	// are told that this run is complete.
+	respChan <- &models.LoadTestResponse{Status: models.LoadTestComplete}
 }
 
 // persistPerformanceTestResult takes the test result and saves it on the provider

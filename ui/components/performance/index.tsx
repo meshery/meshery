@@ -33,7 +33,6 @@ import {
 // entry point keep working after the Phase 5.a split.
 export { generatePerformanceProfile } from './performance-helpers';
 
-let eventStream = null;
 const PERFORMANCE_RTK_TAG = 'Performance_Profile_performance';
 
 /**
@@ -73,7 +72,7 @@ const MesheryPerformanceComponent_ = (props) => {
   const [additionalOptionsState, setAdditionalOptions] = useState(
     additional_options || metadata?.additional_options?.[0] || '',
   );
-  const [testResult, setTestResult] = useState();
+  const [testResult, setTestResult] = useState<any[] | undefined>();
   const [testResultsOpen, setTestResultsOpen] = useState(false);
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
   const [headersState, setHeaders] = useState(headers || '');
@@ -91,6 +90,11 @@ const MesheryPerformanceComponent_ = (props) => {
   const [disableTestState, setDisableTest] = useState(
     shouldDisablePerformanceTest(urlState, additionalOptionsState),
   );
+  const eventStreamRef = useRef<EventSource | null>(null);
+  const runActiveRef = useRef(false);
+  const runCompletedRef = useRef(false);
+  const transportErrorNotifiedRef = useRef(false);
+  const runResultsRef = useRef<any[]>([]);
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
   const [testUUIDState, setTestUUID] = useState(generateUUID());
@@ -312,53 +316,63 @@ const MesheryPerformanceComponent_ = (props) => {
       .join('&');
 
     const runURL = buildPerformanceRunUrl(id, selectedK8sContexts, params);
-    startEventStream(runURL);
     setBlockRunTest(true); // to block the button
+    startEventStream(runURL);
   };
 
-  function handleSuccess() {
-    return (result) => {
-      if (
-        typeof result !== 'undefined' &&
-        typeof (result.runnerResults ?? result.runner_results) !== 'undefined'
-      ) {
-        notify({
-          message: 'fetched the data.',
-          event_type: EVENT_TYPES.SUCCESS,
-          dataTestID: 'notify-fetch-data',
-        });
-        dispatch(
-          updateLoadTest({
-            loadTest: {
-              testName: testNameState,
-              meshName: meshNameState,
-              url: urlState,
-              qps: qpsState,
-              c: cState,
-              t: tState,
-              loadGenerator: loadGeneratorState,
-              result: result,
-            },
-          }),
-        );
-        setTestUUID(generateUUID());
+  function handleSuccess(result) {
+    if (
+      !runActiveRef.current ||
+      typeof result === 'undefined' ||
+      typeof (result.runnerResults ?? result.runner_results) === 'undefined'
+    ) {
+      return;
+    }
 
-        dispatch(api.util.invalidateTags([PERFORMANCE_RTK_TAG]));
-        setTestResultsOpen(true);
-        setTestResult(result);
-      }
-      closeEventStream();
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
-    };
-  }
-  async function startEventStream(url) {
-    closeEventStream();
-    eventStream = new EventSource(url);
-    eventStream.onmessage = handleEvents();
-    eventStream.onerror = handleError(
-      'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
+    notify({
+      message: 'fetched the data.',
+      event_type: EVENT_TYPES.SUCCESS,
+      dataTestID: 'notify-fetch-data',
+    });
+    const results = [...runResultsRef.current, result];
+    runResultsRef.current = results;
+    setTestResult(results);
+    dispatch(
+      updateLoadTest({
+        loadTest: {
+          testName: testNameState,
+          meshName: meshNameState,
+          url: urlState,
+          qps: qpsState,
+          c: cState,
+          t: tState,
+          loadGenerator: loadGeneratorState,
+          // Keep `result` for existing consumers and add the full run history.
+          result,
+          results,
+        },
+      }),
     );
+    dispatch(api.util.invalidateTags([PERFORMANCE_RTK_TAG]));
+  }
+
+  function startEventStream(url) {
+    closeEventStream();
+    runResultsRef.current = [];
+    runActiveRef.current = true;
+    runCompletedRef.current = false;
+    transportErrorNotifiedRef.current = false;
+    setTestResult(undefined);
+    setTestResultsOpen(false);
+    try {
+      const stream = new EventSource(url);
+      eventStreamRef.current = stream;
+      stream.onmessage = handleEvents();
+      stream.onerror = handleTransportError;
+    } catch (error) {
+      handleTransportError(error);
+      return;
+    }
     notify({
       message: 'Load test has been submitted',
       event_type: EVENT_TYPES.SUCCESS,
@@ -368,6 +382,7 @@ const MesheryPerformanceComponent_ = (props) => {
   function handleEvents() {
     let track = 0;
     return (e) => {
+      if (!runActiveRef.current || runCompletedRef.current) return;
       const data = JSON.parse(e.data);
 
       switch (data.status) {
@@ -380,20 +395,57 @@ const MesheryPerformanceComponent_ = (props) => {
           }
           break;
         case 'error':
-          handleError('Load test did not run with msg')(data.message);
+          // A target can fail while other targets or contexts are still running.
+          notify({
+            message: 'Load test target failed',
+            event_type: EVENT_TYPES.ERROR,
+            details: data.message,
+          });
           break;
         case 'success':
-          handleSuccess()(data.result);
+          handleSuccess(data.result);
+          break;
+        case 'complete':
+          finishLoadTest();
           break;
       }
     };
   }
 
   function closeEventStream() {
-    if (eventStream && eventStream.close) {
-      eventStream.close();
-      eventStream = null;
+    const stream = eventStreamRef.current;
+    eventStreamRef.current = null;
+    stream?.close();
+  }
+
+  function finishLoadTest() {
+    if (!runActiveRef.current || runCompletedRef.current) return;
+    runCompletedRef.current = true;
+    runActiveRef.current = false;
+    closeEventStream();
+    setTestUUID(generateUUID());
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+    if (runResultsRef.current.length > 0) {
+      setTestResultsOpen(true);
     }
+  }
+
+  function handleTransportError(error) {
+    if (!runActiveRef.current || runCompletedRef.current) return;
+    runActiveRef.current = false;
+    closeEventStream();
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+    if (transportErrorNotifiedRef.current) return;
+    transportErrorNotifiedRef.current = true;
+    const details = typeof error === 'string' ? error : error?.message;
+    notify({
+      message:
+        'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
+      event_type: EVENT_TYPES.ERROR,
+      details,
+    });
   }
   useEffect(() => {
     if (!hasPermission) return;
@@ -402,6 +454,14 @@ const MesheryPerformanceComponent_ = (props) => {
     getSMPMeshes();
     if (props.runTestOnMount) handleSubmit();
   }, [userData, isUserDataFetched, smpMeshes, hasPermission]);
+
+  useEffect(
+    () => () => {
+      runActiveRef.current = false;
+      closeEventStream();
+    },
+    [],
+  );
 
   const getLoadTestPrefs = () => {
     if (!isUserDataFetched || !userData) return;
@@ -467,23 +527,6 @@ const MesheryPerformanceComponent_ = (props) => {
       );
     }
   };
-
-  function handleError(msg) {
-    return (error) => {
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
-      closeEventStream();
-      let finalMsg = msg;
-      if (typeof error === 'string') {
-        finalMsg = `${msg}: ${error}`;
-      }
-      notify({
-        message: finalMsg,
-        event_type: EVENT_TYPES.ERROR,
-        details: error.toString(),
-      });
-    };
-  }
 
   const handleCertificateUpload = (event) => {
     const file = event.target.files[0];
