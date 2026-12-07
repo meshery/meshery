@@ -8,7 +8,7 @@ no-mistakes axi run --intent "<goal>"
 git push no-mistakes <branch>
 ```
 
-A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). At most three pipeline runs per pull request; if the change is not green after three, stop and ask a maintainer. Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
+A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
 
 # Project Overview
 
@@ -197,6 +197,12 @@ The build needs a real **Dart Sass** first on `PATH` - `make -C docs check-deps`
 `TOCSS-DART ... unexpected EOF` error that blames permissions. See
 [build environment gotchas](./docs/content/en/project/contributing/contributing-build-environment.md).
 
+docs.meshery.io deploys from a GitHub Actions Pages artifact (`hugo.yml`); PR previews publish to the
+separate `meshery/docs-preview` Pages site. Every Pages site is capped at 1 GB and the docs have ~4,600
+pages, so never inline large, page-independent markup into every page (the sidebar tree is published
+once and fetched for this reason), and never put previews back on the production site. See
+[Publishing Meshery Docs](./docs/content/en/project/contributing/build-and-release.md#publishing-meshery-docs).
+
 A docs page that carries an image belongs in a leaf bundle (`<page>/index.md` plus
 `<page>/images/`) - a plain `<page>.md` publishes one level down, so its relative image paths
 404. See [contributing to Meshery Docs](./docs/content/en/project/contributing/contributing-docs/docs.md).
@@ -238,9 +244,10 @@ make helm-docs      # Generate Helm chart docs
   stage that spawns one must defer its own recover at the spawn site (as `SeedKeys` does)
   instead of widening the wrapper. Detail:
   [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md).
-- Only `utils.Log.Error(err)` renders a MeshKit error's code, cause and remediation; cobra's
-  default print shows just the message. In `mesheryctl` commands, log the structured error
-  for the user *and* return it for the exit path.
+- In `mesheryctl` commands, **return** a MeshKit error from `RunE` and do not also
+  `utils.Log.Error` it: cobra prints its message (cause and remediation included) and
+  `root.Execute` adds its code, so logging it as well prints it twice. Detail:
+  [writing MeshKit errors](./docs/content/en/project/contributing/contributing-error.md).
 - Tests in `*_test.go`; manage deps with `go mod tidy`.
 
 ### JavaScript/React
@@ -499,14 +506,14 @@ touching any of them.
   another branch), work there, and release it with `treehouse return <path>` once the change
   has merged. `treehouse status` lists the pool. Never make one with `git worktree add` or a
   second clone.
-- **Land every change through no-mistakes, at most three runs per pull request.** Commit in
+- **Land every change through no-mistakes.** Commit in
   the worktree, then run `no-mistakes axi run --intent "<goal>"` (a clone without a
   `no-mistakes` remote needs `no-mistakes init` once). `no-mistakes axi status` shows the step
   and its findings, and `no-mistakes axi respond` answers a review gate. The pipeline reviews,
   tests, pushes and opens the pull request. Drive it with the vendored skill at
-  `.agents/skills/no-mistakes/SKILL.md`. After the third run, open an issue for anything
-  still flagged and hand the pull request to a human. A run that stopped on a usage limit
-  counts; one cancelled before it did anything does not. Three runs do not waive the merge gate.
+  `.agents/skills/no-mistakes/SKILL.md`. Re-running the pipeline does not waive the
+  merge gate. If issues remain unresolved, review the findings, make the necessary
+  corrections, and rerun the pipeline. Coordinate with a maintainer if further guidance is needed.
 - **A pull request that changes any path outside documentation, the docs website, and CI merges only with a green no-mistakes run on its current head.** Documentation and the docs website are `docs/**`, the root `CNAME`, and markdown (`*.md` / `*.markdown`) outside the product code trees (`server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, `models/`). CI is `.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`. The check is `PR must be raised via no-mistakes`: `review`, `test`, and `document` must each be `completed` in a head-bound attestation. Detail: [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate).
 
 ## Reusable Workflows Consumed by Other Repos
@@ -546,6 +553,7 @@ worked detail behind them — open the one that matches what you are working on.
 | MeshKit error codes | [How to write MeshKit compatible errors](./docs/content/en/project/contributing/contributing-error.md) |
 | A Go lint rule firing, or adding one | [Go Lint Rules](./docs/content/en/project/contributing/contributing-lint.md) |
 | Releases, CI secrets, the QA dashboard, the no-mistakes merge gate | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md) |
+| Docs deployment, PR previews, the 1 GB Pages limit | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#publishing-meshery-docs) |
 | A reusable workflow called from another repo | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md) |
 | Connections and credential secrets | [Connections](./docs/content/en/project/contributing/models/connections.md) |
 | A permission-gated page, control or key | [Extensibility: Authorization](./docs/content/en/reference/extensibility/authorization/index.md) |

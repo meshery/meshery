@@ -164,15 +164,22 @@ func GetMesheryBrokerEventTypes(event MeshSyncEventType) broker.EventType {
 	return ""
 }
 
-// SelectivelyFetchNamespaces fetches the an array of namespaces from DB based on ClusterIDs (or KubernetesServerIDs) passed as param
+// SelectivelyFetchNamespaces fetches an array of distinct non-empty namespaces from DB based on ClusterIDs (or KubernetesServerIDs) passed as param
 func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterGetter) (namespaces []string, err error) {
 	namespaces = make([]string, 0)
-	if provider == nil || provider.GetGenericPersister() == nil {
+	if len(cids) == 0 || provider == nil {
 		return namespaces, nil
 	}
-	var rows *sql.Rows
-	rows, err = provider.GetGenericPersister().Raw("SELECT DISTINCT rom.name as name FROM kubernetes_resources kr LEFT JOIN kubernetes_resource_object_meta rom ON kr.id = rom.id WHERE kr.kind = 'Namespace' AND kr.cluster_id IN ?", cids).Rows()
+	db := provider.GetGenericPersister()
+	if db == nil || db.DB == nil {
+		return namespaces, nil
+	}
 
+	var rows *sql.Rows
+	rows, err = db.Raw(
+		"SELECT DISTINCT rom.name as name FROM kubernetes_resources kr INNER JOIN kubernetes_resource_object_meta rom ON kr.id = rom.id WHERE kr.kind = 'Namespace' AND kr.cluster_id IN ? AND rom.name IS NOT NULL AND rom.name != ''",
+		cids,
+	).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -184,13 +191,19 @@ func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterG
 	}()
 
 	for rows.Next() {
-		var name string
-		err := rows.Scan(&name)
-		if err != nil {
+		var name sql.NullString
+		if err = rows.Scan(&name); err != nil {
 			return nil, err
 		}
+		// Defense in depth: the query already filters NULL and empty names.
+		if !name.Valid || name.String == "" {
+			continue
+		}
 
-		namespaces = append(namespaces, name)
+		namespaces = append(namespaces, name.String)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	return namespaces, nil
 }
