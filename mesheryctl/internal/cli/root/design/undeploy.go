@@ -38,8 +38,8 @@ var designUndeployCmd = &cobra.Command{
 	Long: `Undeploy design will trigger undeploy of design.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/undeploy`,
 	Example: `
-// Undeploy design by providing file path
-mesheryctl design undeploy -f [filepath]
+// Undeploy design by providing file path or URL
+mesheryctl design undeploy -f [file | URL]
 	`,
 
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -99,10 +99,13 @@ mesheryctl design undeploy -f [filepath]
 
 		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
 
-		file = strings.TrimSpace(file)
-		if utils.IsValidUrl(file) {
-			content, err := fetchDesignFile(file)
+		trimmedFile := strings.TrimSpace(file)
+		if utils.IsValidUrl(trimmedFile) {
+			content, err := fetchDesignFile(trimmedFile)
 			if err != nil {
+				if utils.Log != nil {
+					utils.Log.Error(err)
+				}
 				return err
 			}
 			designFile = string(content)
@@ -174,5 +177,5 @@ mesheryctl design undeploy -f [filepath]
 }
 
 func init() {
-	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
+	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file or URL")
 }

@@ -369,4 +369,63 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		assert.True(t, deleteCalled, "expected DELETE request to /api/pattern/deploy")
 		assert.Equal(t, expectedContent, sentK8sManifest)
 	})
+
+	t.Run("undeploy preserves whitespace-padded local filename while trimming padded URL", func(t *testing.T) {
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		var getCalled, postCalled, deleteCalled bool
+		var sentK8sManifest string
+
+		httpmock.Reset()
+		httpmock.RegisterResponder("GET", genericURL, func(req *http.Request) (*http.Response, error) {
+			getCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
+		})
+		httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern",
+			func(req *http.Request) (*http.Response, error) {
+				postCalled = true
+				if req.Body != nil {
+					defer func() { _ = req.Body.Close() }()
+					bodyBytes, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					var payload struct {
+						K8sManifest string `json:"K8sManifest"`
+					}
+					require.NoError(t, json.Unmarshal(bodyBytes, &payload))
+					sentK8sManifest = payload.K8sManifest
+				}
+				return httpmock.NewStringResponse(http.StatusOK, `[{"name":"sampleDesign","patternFile":"name: sampleDesign\n"}]`), nil
+			},
+		)
+		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+			func(req *http.Request) (*http.Response, error) {
+				deleteCalled = true
+				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			},
+		)
+
+		DesignCmd.SetArgs([]string{"undeploy", "-f", "  " + genericURL + "  "})
+		err := DesignCmd.Execute()
+		assert.NoError(t, err)
+		assert.True(t, getCalled, "expected GET request for padded URL")
+		assert.True(t, postCalled)
+		assert.True(t, deleteCalled)
+		assert.Equal(t, expectedContent, sentK8sManifest)
+
+		// Verify a local file with a leading space in its path is read verbatim (not trimmed).
+		spacedDir := t.TempDir()
+		spacedPath := filepath.Join(spacedDir, " design.yaml")
+		require.NoError(t, os.WriteFile(spacedPath, []byte(expectedContent), 0o600))
+
+		postCalled, deleteCalled = false, false
+		sentK8sManifest = ""
+		DesignCmd.SetArgs([]string{"undeploy", "-f", spacedPath})
+		err = DesignCmd.Execute()
+		assert.NoError(t, err)
+		assert.True(t, postCalled)
+		assert.True(t, deleteCalled)
+		assert.Equal(t, expectedContent, sentK8sManifest)
+	})
 }
