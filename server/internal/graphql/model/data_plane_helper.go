@@ -32,13 +32,22 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 	}
 
 	var proxies []*Container
-	containers := objspec.Containers
-	statuses := objstatus.ContainerStatuses
-	// check if the length of containers and its statuses is the same
-	if len(containers) != len(statuses) {
-		return proxies, nil
+	podName := obj.KubernetesResourceMeta.Name
+	if len(objspec.Containers) == len(objstatus.ContainerStatuses) {
+		proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses)
 	}
 
+	// Native sidecars report status alongside one-shot init containers, even before app containers start.
+	for _, container := range objspec.InitContainers {
+		if container.Name == "linkerd-proxy" && container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses)
+			break
+		}
+	}
+	return proxies, nil
+}
+
+func appendProxyContainers(proxies []*Container, podName string, containers []corev1.Container, statuses []corev1.ContainerStatus) []*Container {
 	for i := range statuses {
 		var container corev1.Container
 		status := statuses[i]
@@ -84,11 +93,11 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 			Image:                  container.Image,
 			Ports:                  proxyPorts,
 			Status:                 proxyStatus,
-			ControlPlaneMemberName: obj.KubernetesResourceMeta.Name,
+			ControlPlaneMemberName: podName,
 			Resources:              container.Resources,
 		})
 	}
-	return proxies, nil
+	return proxies
 }
 
 func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*DataPlane, error) {
