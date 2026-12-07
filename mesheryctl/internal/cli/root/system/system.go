@@ -16,6 +16,7 @@ package system
 
 import (
 	"fmt"
+	"strings"
 
 	config "github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 
@@ -36,6 +37,25 @@ const (
 	platformDocker     = "docker"
 	platformKubernetes = "kubernetes"
 )
+
+// lowercaseString is a string flag value that is stored in lower case. Context names are always
+// stored in lower case, so --context matches them however the name is typed.
+type lowercaseString struct {
+	value *string
+}
+
+func (s lowercaseString) Set(value string) error {
+	*s.value = strings.ToLower(value)
+	return nil
+}
+
+func (s lowercaseString) String() string {
+	return *s.value
+}
+
+func (s lowercaseString) Type() string {
+	return "string"
+}
 
 func unsupportedPlatformError(platform string) error {
 	return fmt.Errorf("the platform %s is not supported currently. The supported platforms are:\n%s\n%s\nPlease check %s/config.yaml file", platform, platformDocker, platformKubernetes, utils.MesheryFolder)
@@ -99,7 +119,7 @@ func init() {
 		uninstallCmd,
 	}
 	// --context flag to temporarily change context. This is global to all system commands
-	SystemCmd.PersistentFlags().StringVarP(&tempContext, "context", "c", "", "(optional) temporarily change the current context.")
+	SystemCmd.PersistentFlags().VarP(lowercaseString{value: &tempContext}, "context", "c", "(optional) temporarily change the current context.")
 	SystemCmd.PersistentFlags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 	SystemCmd.AddCommand(availableSubcommands...)
 }

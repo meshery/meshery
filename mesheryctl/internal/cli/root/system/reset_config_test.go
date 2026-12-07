@@ -156,6 +156,12 @@ func TestResetMesheryConfigRefreshesConfigStruct(t *testing.T) {
 			wantContext:  "staging",
 			wantPlatform: "kubernetes",
 		},
+		{
+			name:         "reset with temporary context flag in upper case",
+			args:         []string{"reset", "-y", "-c", "STAGING"},
+			wantContext:  "staging",
+			wantPlatform: "kubernetes",
+		},
 	}
 
 	for _, tt := range tests {
