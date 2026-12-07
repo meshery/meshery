@@ -87,7 +87,7 @@ mesheryctl connection list --output-format json
 
 </div>
 </div>
-</pre>
+</pre> 
 
 Print a specific page of connections as YAML
 <pre class='codeblock-pre'>
@@ -97,7 +97,7 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 
 </div>
 </div>
-</pre>
+</pre> 
 
 ## Options
 
