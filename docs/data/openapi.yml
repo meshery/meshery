@@ -67,12 +67,18 @@ tags:
     description: Operations related to Meshery Academy content and curriculum
   - name: AccountSignup_accountSignups
     description: Programmatic, unauthenticated account sign-up with email verification.
-  - name: BlowhornHealth_blowhornHealth
-    description: Operations related to Blowhorn health.
+  - name: Activity_Metrics_analytics
+    description: Typed reads over the organization's analytics ledgers.
+  - name: ActivityResult_analytics
+    description: Typed reads over the organization's analytics ledgers.
+  - name: Analytics_History_analytics
+    description: Typed reads over the organization's analytics ledgers.
   - name: Claim_claims
     description: Operations related to claims on resources.
   - name: ContentItem_contentItems
     description: Operations related to content items.
+  - name: Content_Metrics_analytics
+    description: Typed reads over the organization's analytics ledgers.
   - name: Design_designs
     description: Operations related to designs and infrastructure patterns
   - name: Design_github
@@ -83,6 +89,10 @@ tags:
     description: APIs for Meshery Cloud events.
   - name: Filter_filters
     description: Operations related to Meshery filters.
+  - name: Follower_Demographics_analytics
+    description: Typed reads over the organization's analytics ledgers.
+  - name: Follower_Metrics_analytics
+    description: Typed reads over the organization's analytics ledgers.
   - name: GitHub_github
     description: >-
       GitHub App connection status and authorization, installation repositories, repository trees and the Kanvas
@@ -117,6 +127,8 @@ tags:
     description: Operations related to peer recognition.
   - name: Request_requests
     description: Operations related to requests for a decision.
+  - name: Run_Record_runs
+    description: Typed reads over the posting client's run records.
   - name: Schedule_schedules
     description: Operations related to organization schedules.
   - name: Schedule_Stop_schedules
@@ -89588,6 +89600,8 @@ paths:
                       `SuggestedRemediation` as lists); readers fall back to those keys when `code` is absent and treat
                       their flat lists as unpaired. Older Meshery Cloud rows may carry the legacy `design_name` and
                       `view_link` keys; readers should fall back to them when `designName` and `viewLink` are absent.
+                      `metadata.actors` is an optional list of EventActor entries naming the participants shown for the
+                      event; readers that find none fall back to `owner` (person) and `systemId` (system).
                     additionalProperties: true
                     nullable: true
                     x-go-type: core.Map
@@ -89952,6 +89966,8 @@ paths:
                       `SuggestedRemediation` as lists); readers fall back to those keys when `code` is absent and treat
                       their flat lists as unpaired. Older Meshery Cloud rows may carry the legacy `design_name` and
                       `view_link` keys; readers should fall back to them when `designName` and `viewLink` are absent.
+                      `metadata.actors` is an optional list of EventActor entries naming the participants shown for the
+                      event; readers that find none fall back to `owner` (person) and `systemId` (system).
                     additionalProperties: true
                     nullable: true
                     x-go-type: core.Map
