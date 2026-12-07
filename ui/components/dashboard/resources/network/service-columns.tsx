@@ -8,6 +8,10 @@ import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
 
+function parseServiceAttribute(value?: string | null) {
+  return JSON.parse(value?.trim() || 'null');
+}
+
 export const buildServiceColumns = ({
   switchView,
   meshSyncResources,
@@ -74,7 +78,7 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          const attribute = parseServiceAttribute(val);
           let type = attribute?.type;
           return <>{type}</>;
         },
@@ -89,7 +93,7 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          const attribute = parseServiceAttribute(val);
           let clusterIP = attribute?.clusterIP;
           return <>{clusterIP}</>;
         },
@@ -104,13 +108,13 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(value, tableMeta) {
-          const spec = JSON.parse(tableMeta.rowData[specColumnIndex]?.trim() || 'null');
+          const spec = parseServiceAttribute(tableMeta.rowData[specColumnIndex]);
           if (spec?.type === 'ExternalName') return spec.externalName ?? '';
 
           const externalIPs = spec?.externalIPs ?? [];
           if (spec?.type === 'ClusterIP' || spec?.type === 'NodePort') return externalIPs.join(',');
 
-          const status = JSON.parse(value?.trim() || 'null');
+          const status = parseServiceAttribute(value);
           const ingress = status?.loadBalancer?.ingress ?? [];
           return [
             ...ingress.map(({ ip, hostname }) => ip || hostname).filter(Boolean),
@@ -128,7 +132,7 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val, tableMeta) {
-          let attribute = JSON.parse(val);
+          const attribute = parseServiceAttribute(val);
           let ports = attribute?.ports;
 
           const showViewAll = ports?.length > 1;

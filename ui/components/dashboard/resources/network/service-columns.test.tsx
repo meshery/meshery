@@ -109,6 +109,17 @@ describe('buildServiceColumns', () => {
     });
     const a = service('a', { type: 'ExternalName', externalName: 'db.example.com' });
     const b = service('b', { type: 'NodePort', externalIPs: ['198.51.100.32'] });
+    const c = {
+      ...service('c', {}),
+      spec: { attribute: ' ' },
+      status: {
+        attribute: JSON.stringify({ loadBalancer: { ingress: [{ hostname: 'lb.example.com' }] } }),
+      },
+    };
+    const d = {
+      ...service('d', { type: 'LoadBalancer', externalIPs: ['198.51.100.64'] }),
+      status: { attribute: '' },
+    };
     const table = (rows: (typeof a)[], direction: 'asc' | 'desc') => (
       <MUIDataTable
         columns={cfg.columns}
@@ -126,10 +137,14 @@ describe('buildServiceColumns', () => {
       const row = screen.getByText(name).closest('tr')!;
       expect(within(row).getByText(address)).toBeInTheDocument();
     };
-    const view = render(table([a, b], 'asc'));
+    const view = render(table([a, b, c, d], 'asc'));
     addressInRow('a', 'db.example.com');
     addressInRow('b', '198.51.100.32');
-    view.rerender(table([b, a], 'desc'));
+    addressInRow('c', 'lb.example.com');
+    addressInRow('d', '198.51.100.64');
+    view.rerender(table([d, c, b, a], 'desc'));
+    addressInRow('d', '198.51.100.64');
+    addressInRow('c', 'lb.example.com');
     addressInRow('b', '198.51.100.32');
     addressInRow('a', 'db.example.com');
   });
