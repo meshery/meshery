@@ -19,6 +19,9 @@ import (
 
 func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
 	if h == nil || h.dbHandler == nil || h.dbHandler.DB == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(fmt.Errorf("database handler not initialized"))
+		}
 		writeJSONError(w, "database handler not initialized", http.StatusInternalServerError)
 		return
 	}

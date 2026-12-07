@@ -270,6 +270,9 @@ func TestGetSystemDatabase_NilGuards(t *testing.T) {
 	t.Run("nil request returns 400 without panicking", func(t *testing.T) {
 		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 		if err != nil {
+			if strings.Contains(err.Error(), "requires cgo") {
+				t.Skip("skipping database test: sqlite requires cgo")
+			}
 			t.Fatalf("failed to open in-memory sqlite: %v", err)
 		}
 		h := &Handler{dbHandler: &database.Handler{DB: db}}
@@ -281,4 +284,36 @@ func TestGetSystemDatabase_NilGuards(t *testing.T) {
 			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
 		}
 	})
+
+	t.Run("nil logger with failing ResponseWriter does not panic", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			if strings.Contains(err.Error(), "requires cgo") {
+				t.Skip("skipping database test: sqlite requires cgo")
+			}
+			t.Fatalf("failed to open in-memory sqlite: %v", err)
+		}
+		h := &Handler{dbHandler: &database.Handler{DB: db}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := &failingDBResponseWriter{header: make(http.Header)}
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+	})
+}
+
+type failingDBResponseWriter struct {
+	header     http.Header
+	statusCode int
+}
+
+func (f *failingDBResponseWriter) Header() http.Header {
+	return f.header
+}
+
+func (f *failingDBResponseWriter) WriteHeader(statusCode int) {
+	f.statusCode = statusCode
+}
+
+func (f *failingDBResponseWriter) Write(_ []byte) (int, error) {
+	return 0, http.ErrHandlerTimeout
 }
