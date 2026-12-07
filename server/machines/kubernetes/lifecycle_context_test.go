@@ -151,12 +151,10 @@ func TestConnectAction_DetachesAsyncContextFromCallerCancel(t *testing.T) {
 }
 
 func TestDeleteAction_DetachesDetachAndFlushContextsFromCallerCancel(t *testing.T) {
-	origDetach := detachFromClusterFn
 	origFlush := flushMeshSyncDataFn
 	var wg sync.WaitGroup
 	t.Cleanup(func() {
 		wg.Wait()
-		detachFromClusterFn = origDetach
 		flushMeshSyncDataFn = origFlush
 	})
 
@@ -164,8 +162,12 @@ func TestDeleteAction_DetachesDetachAndFlushContextsFromCallerCancel(t *testing.
 	detachCh := make(chan observedAsyncContext, 1)
 	flushCh := make(chan observedAsyncContext, 1)
 
+	log, _ := logger.New("test", logger.Options{})
+	mch := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	_, machinectx, _ := newLifecycleTestMachine(t, machines.CONNECTED, nil, mch)
+
 	wg.Add(2)
-	detachFromClusterFn = func(_ *models.MesheryControllersHelper, ctx context.Context, _ *models.OperatorTracker, _ models.K8sContext) {
+	machinectx.detachFromClusterFn = func(ctx context.Context, _ models.K8sContext) {
 		defer wg.Done()
 		select {
 		case <-callerCancelled:
@@ -181,10 +183,6 @@ func TestDeleteAction_DetachesDetachAndFlushContextsFromCallerCancel(t *testing.
 		}
 		flushCh <- observeContext(ctx)
 	}
-
-	log, _ := logger.New("test", logger.Options{})
-	mch := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
-	_, machinectx, _ := newLifecycleTestMachine(t, machines.CONNECTED, nil, mch)
 
 	clusters := []*models.K8sContext{{ID: "ctx-other"}}
 	parentCtx, parentCancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -228,17 +226,20 @@ func TestDeleteAction_DetachesDetachAndFlushContextsFromCallerCancel(t *testing.
 }
 
 func TestDisconnectAction_DetachesContextFromCallerCancel(t *testing.T) {
-	origDetach := detachFromClusterFn
 	var wg sync.WaitGroup
 	t.Cleanup(func() {
 		wg.Wait()
-		detachFromClusterFn = origDetach
 	})
 
 	callerCancelled := make(chan struct{})
 	detachCh := make(chan observedAsyncContext, 1)
+
+	log, _ := logger.New("test", logger.Options{})
+	mch := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	_, machinectx, _ := newLifecycleTestMachine(t, machines.CONNECTED, nil, mch)
+
 	wg.Add(1)
-	detachFromClusterFn = func(_ *models.MesheryControllersHelper, ctx context.Context, _ *models.OperatorTracker, _ models.K8sContext) {
+	machinectx.detachFromClusterFn = func(ctx context.Context, _ models.K8sContext) {
 		defer wg.Done()
 		select {
 		case <-callerCancelled:
@@ -246,10 +247,6 @@ func TestDisconnectAction_DetachesContextFromCallerCancel(t *testing.T) {
 		}
 		detachCh <- observeContext(ctx)
 	}
-
-	log, _ := logger.New("test", logger.Options{})
-	mch := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
-	_, machinectx, _ := newLifecycleTestMachine(t, machines.CONNECTED, nil, mch)
 
 	parentCtx, parentCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	parentCtx = context.WithValue(parentCtx, models.TokenCtxKey, "disconnect-token")

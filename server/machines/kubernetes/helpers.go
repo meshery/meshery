@@ -169,9 +169,6 @@ const defaultAsyncActionTimeout = 5 * time.Minute
 // Package-level seams for unit tests to verify async context detachment
 // without requiring a live Kubernetes cluster or database.
 var (
-	detachFromClusterFn = func(mch *models.MesheryControllersHelper, ctx context.Context, ot *models.OperatorTracker, k8sCtx models.K8sContext) {
-		mch.DetachFromCluster(ctx, ot, k8sCtx)
-	}
 	flushMeshSyncDataFn       = models.FlushMeshSyncData
 	addMeshsyncDataHandlersFn = func(mch *models.MesheryControllersHelper, ctx context.Context, k8sCtx models.K8sContext, userID, mesheryInstanceID core.Uuid, provider models.Provider) *models.MesheryControllersHelper {
 		return mch.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
@@ -187,22 +184,4 @@ func detachedActionContext(ctx context.Context, timeout time.Duration) (context.
 		ctx = context.Background()
 	}
 	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
-}
-
-// detachFromClusterAsync tears down MeshSync/controller handlers and releases
-// the connection's operator claim asynchronously with a detached context.
-func detachFromClusterAsync(ctx context.Context, machinectx *MachineCtx) {
-	detachCtx, cancel := detachedActionContext(ctx, defaultAsyncActionTimeout)
-	detachFn := detachFromClusterFn
-	go func() {
-		defer cancel()
-		machinectx.setupLock.Lock()
-		defer machinectx.setupLock.Unlock()
-		if machinectx.MesheryCtrlsHelper != nil {
-			// Releases this connection's claim on the cluster's Meshery Operator
-			// without uninstalling it: the operator is cluster-scoped and other
-			// connections may still depend on it.
-			detachFn(machinectx.MesheryCtrlsHelper, detachCtx, machinectx.OperatorTracker, machinectx.K8sContext)
-		}
-	}()
 }

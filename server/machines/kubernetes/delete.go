@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -47,28 +48,31 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 
 	machinectx.SetDisconnected(true)
 
+	k8sCtx := machinectx.K8sContextSnapshot()
+
 	// If no active user was found in context (e.g. background deletion), resolve the owner
 	// from the persisted context so event attribution and MeshSync cleanup remain accurate.
 	if userUUID == core.Uuid(uuid.Nil) {
-		if machinectx.K8sContext.Owner != nil && *machinectx.K8sContext.Owner != core.Uuid(uuid.Nil) {
-			userUUID = *machinectx.K8sContext.Owner
-		} else if machinectx.K8sContext.CreatedBy != nil && *machinectx.K8sContext.CreatedBy != core.Uuid(uuid.Nil) {
-			userUUID = *machinectx.K8sContext.CreatedBy
+		if k8sCtx.Owner != nil && *k8sCtx.Owner != core.Uuid(uuid.Nil) {
+			userUUID = *k8sCtx.Owner
+		} else if k8sCtx.CreatedBy != nil && *k8sCtx.CreatedBy != core.Uuid(uuid.Nil) {
+			userUUID = *k8sCtx.CreatedBy
 		}
 	}
 
-	contextID := machinectx.K8sContext.ID
+	contextID := k8sCtx.ID
 	if machinectx.K8sCompRegHelper != nil {
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
-	detachFromClusterAsync(ctx, machinectx)
+	machinectx.detachFromClusterAsync(ctx, k8sCtx)
 
-	flushCtx, cancelFlush := detachedActionContext(ctx, defaultAsyncActionTimeout)
+	flushBaseCtx := context.WithoutCancel(ctx)
 	flushFn := flushMeshSyncDataFn
 	go func() {
+		flushCtx, cancelFlush := context.WithTimeout(flushBaseCtx, 30*time.Second)
 		defer cancelFlush()
-		flushFn(flushCtx, machinectx.K8sContext, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
+		flushFn(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 	}()
 
 	return machines.NoOp, nil, nil

@@ -150,7 +150,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		if !cmd.Flags().Changed("output") {
 			outputLocation = defaultModelsLocation()
 		}
-		registryLocation = filepath.Join(cwd, outputLocation)
+		registryLocation = resolveOutputLocation(cwd, outputLocation)
 
 		if pathToRegistrantConnDefinition != "" {
 			utils.Log.Info("Model generation from Registrant definitions not yet supported.")
@@ -204,15 +204,17 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 
 			resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()
 			if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
-				err = handleSpreadsheetResponseError(resp, err, outputLocation)
-				utils.Log.Error(err)
-				return err
+				return handleSpreadsheetResponseError(resp, err, outputLocation)
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			sheetGID = GetSheetIDFromTitle(resp, "Models")
-			componentSpredsheetGID = GetSheetIDFromTitle(resp, "Components")
-			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
+			tabs, err := requiredGenerationTabIDs(resp)
+			if err != nil {
+				return err
+			}
+			sheetGID = tabs.models
+			componentSpredsheetGID = tabs.components
+			relationshipSpredsheetGID = tabs.relationships
 			fmt.Println()
 		} else {
 			// Using directory with CSV files
@@ -253,6 +255,30 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 
 		return err
 	},
+}
+
+type generationTabIDs struct {
+	models, components, relationships int64
+}
+
+func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, error) {
+	tabs := generationTabIDs{
+		models:        GetSheetIDFromTitle(sheet, "Models"),
+		components:    GetSheetIDFromTitle(sheet, "Components"),
+		relationships: GetSheetIDFromTitle(sheet, "Relationships"),
+	}
+	var missing string
+	switch {
+	case tabs.models < 0:
+		missing = "Models"
+	case tabs.components < 0:
+		missing = "Components"
+	case tabs.relationships < 0:
+		missing = "Relationships"
+	default:
+		return tabs, nil
+	}
+	return generationTabIDs{}, utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", missing))
 }
 
 // handleSpreadsheetResponseError processes Google Spreadsheet request failures,
