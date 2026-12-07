@@ -2315,6 +2315,15 @@
         "short_description": "Unable to scaffold the model source",
         "probable_cause": "An invalid model name, flag value or source URL was provided\nA model-source.yaml already exists for this model\nThe target directory cannot be written",
         "suggested_remediation": "Check the model name and flag values against `mesheryctl registry init --help`\nPass --force to overwrite an existing model-source.yaml\nEnsure the target directory is writable"
+      },
+      "1278": {
+        "name": "ErrPrereqRepositoryCode",
+        "code": "1278",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "command must be executed from within a meshery/meshery repository fork",
+        "probable_cause": "The command was executed outside of a local meshery/meshery repository fork\nThe current working directory is not within a Meshery repository fork",
+        "suggested_remediation": "Navigate to your local meshery/meshery repository fork (root or any subdirectory) and re-run the command, or clone/fork https://github.com/meshery/meshery"
       }
     }
   }

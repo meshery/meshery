@@ -219,7 +219,7 @@ func TestPurgeCmdRunE_DryRunRemovesNothing(t *testing.T) {
 	require.NoError(t, err)
 	modelsDir := filepath.Join(root, "models")
 	buildModelDir(t, modelsDir, "cilium", []string{"v1.0.0", "v1.1.0", "v1.2.0"}, nil)
-	chdir(t, root)
+	t.Chdir(root)
 
 	purgeRetain = 1
 	purgeDryRun = true
@@ -242,7 +242,7 @@ func TestPurgeCmdRunE_RemovesOldVersions(t *testing.T) {
 	modelsDir := filepath.Join(root, "models")
 	buildModelDir(t, modelsDir, "cilium", []string{"v1.0.0", "v1.1.0", "v1.2.0"}, nil)
 	buildModelDir(t, modelsDir, "kubernetes", []string{"v1.35.0", "v1.36.0"}, nil)
-	chdir(t, root)
+	t.Chdir(root)
 
 	purgeRetain = 1
 	purgeDryRun = false
@@ -275,7 +275,7 @@ func TestPurgeCmdRunE_PropagatesRemovalFailures(t *testing.T) {
 	require.NoError(t, err)
 	modelsDir := filepath.Join(root, "models")
 	buildModelDir(t, modelsDir, "cilium", []string{"v1.0.0", "v1.1.0"}, nil)
-	chdir(t, root)
+	t.Chdir(root)
 
 	// Removing a version directory requires write permission on the model
 	// directory that holds it.
@@ -295,7 +295,7 @@ func TestPurgeCmdRunE_PropagatesRemovalFailures(t *testing.T) {
 func TestPurgeCmdRunE_InvalidRetain(t *testing.T) {
 	resetPurgeFlags(t)
 	root := t.TempDir()
-	chdir(t, root)
+	t.Chdir(root)
 
 	purgeRetain = 0
 	err := purgeCmd.RunE(purgeCmd, nil)
@@ -350,7 +350,7 @@ func TestPluralize(t *testing.T) {
 func TestPurgeCmdRunE_MissingModelsDirDoesNotCrash(t *testing.T) {
 	resetPurgeFlags(t)
 	root := t.TempDir()
-	chdir(t, root)
+	t.Chdir(root)
 
 	purgeRetain = 1
 	err := purgeCmd.RunE(purgeCmd, nil)

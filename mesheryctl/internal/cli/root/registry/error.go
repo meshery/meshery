@@ -23,6 +23,7 @@ var (
 	ErrPurgeRemoveCode           = "mesheryctl-1251"
 	ErrPurgeUnsafePathCode       = "mesheryctl-1252"
 	ErrRegistryInitCode          = "mesheryctl-1277"
+	ErrPrereqRepositoryCode      = "mesheryctl-1278"
 )
 
 func errString(err error) string {
@@ -95,4 +96,18 @@ func ErrRegistryInit(err error) error {
 		[]string{err.Error()},
 		[]string{"An invalid model name, flag value or source URL was provided", "A model-source.yaml already exists for this model", "The target directory cannot be written"},
 		[]string{"Check the model name and flag values against `mesheryctl registry init --help`", "Pass --force to overwrite an existing model-source.yaml", "Ensure the target directory is writable"})
+}
+
+// ErrPrereqRepository is returned when `mesheryctl registry generate` is run outside a meshery/meshery fork.
+func ErrPrereqRepository(err error) error {
+	return errors.New(ErrPrereqRepositoryCode, errors.Alert,
+		[]string{"command must be executed from within a meshery/meshery repository fork"},
+		[]string{errString(err)},
+		[]string{
+			"The command was executed outside of a local meshery/meshery repository fork",
+			"The current working directory is not within a Meshery repository fork",
+		},
+		[]string{
+			"Navigate to your local meshery/meshery repository fork (root or any subdirectory) and re-run the command, or clone/fork https://github.com/meshery/meshery",
+		})
 }
