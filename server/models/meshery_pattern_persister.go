@@ -83,7 +83,7 @@ func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
 	if err != nil {
 		return query.Where("1 = 0")
 	}
-	if query.Dialector.Name() != "sqlite" {
+	if query.Name() != "sqlite" {
 		return query.Where("updated_at > ?", cutoff)
 	}
 	// SQLite stores the original offset. Normalize the minute without passing
