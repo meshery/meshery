@@ -427,7 +427,10 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const scanForMeshes = () => {
-    if (typeof k8sConfig === 'undefined' || !k8sConfig.clusterConfigured) {
+    const isClusterConfigured = Array.isArray(k8sConfig)
+      ? k8sConfig.length > 0
+      : Boolean(k8sConfig?.clusterConfigured);
+    if (!isClusterConfigured) {
       return;
     }
     /**

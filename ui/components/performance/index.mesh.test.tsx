@@ -18,13 +18,10 @@ const {
   REDUX_STATE: {
     ui: {
       selectedK8sContexts: ['ctx-1'],
-      k8sConfig: [{ id: 'ctx-1', clusterConfigured: true }],
+      k8sConfig: [{ id: 'ctx-1', kubernetesServerId: 'srv-1' }],
     },
   },
 }));
-
-// Expose k8sConfig.clusterConfigured as an object property too, matching scanForMeshes().
-Object.assign(REDUX_STATE.ui.k8sConfig, { clusterConfigured: true });
 
 vi.mock('react-redux', () => ({
   useDispatch: () => dispatchSpy,
