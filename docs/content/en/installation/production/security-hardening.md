@@ -333,9 +333,8 @@ imports. It refuses connections to restricted IP ranges, including loopback,
 private, link-local, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4
 (`2002::/16`), Teredo (`2001::/32`), discard-only (`100::/64`), and cloud
 metadata addresses. The address check applies to each connection, including
-redirects. Filter and
-pattern fetches allow at most five redirects; design URL imports stop redirect
-chains at ten. The server reads at most 10 MiB from a response. Design URL
+redirects. Filter and pattern fetches allow at most five redirects; design URL
+imports stop redirect chains at ten. The server reads at most 10 MiB from a response. Design URL
 imports have a 60-second request timeout; filter and pattern URL fetches have a
 30-second timeout. These limits apply to server-side imports; they do not
 replace an egress policy for controlling which public hosts the Server can
