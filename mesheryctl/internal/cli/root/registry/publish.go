@@ -48,14 +48,17 @@ var (
 // Example publishing to mesheryio docs
 // mesheryctl registry publish website $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw meshery.io/integrations meshery.io/assets/images/integration -o js
 
-// Example publishing to remote provider docs
-// mesheryctl registry publish remote-provider $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw /src/collections/integrations /src/collections/integrations
+// Example publishing to a remote provider
+// mesheryctl registry publish remote-provider $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw [models-output-path] [imgs-output-path]
 
-// publishCmd represents the publish command to publish Meshery Models to Websites, Remote Provider
+// publishCmd represents the command for publishing model metadata to a website or remote provider.
 var publishCmd = &cobra.Command{
 	Use:   "publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]",
-	Short: "Publish Meshery Models to Websites or Remote Provider",
-	Long: `Publishes metadata about Meshery Models to Websites or Remote Provider, including model and component icons by reading from a Google Spreadsheet and outputting to markdown or json format.
+	Short: "Publish registry data to a website or remote provider",
+	Long: `Publishes registry data from a Google Spreadsheet to a website or remote provider.
+For website publishing, -o is required and selects md, mdx, or js output. Website md and js output includes model, component, and relationship metadata; mdx output includes model and component data.
+Remote-provider publishing writes each model definition to <model-name>/model.json and writes model and component icons to the supplied output paths.
+For remote-provider and website md or mdx publishing, relative model and icon paths resolve from the parent of the current working directory. For website js publishing, image paths use that parent-relative base, while data.js and collection Markdown paths derive from the models output path relative to the current working directory.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/publish`,
 	Example: `
 // Publish To Remote Provider
@@ -295,7 +298,7 @@ func init() {
 	// publishCmd.Flags().StringVarP(&modelsOutputPath, "models-output-path", "m", "", "models output path")
 	// publishCmd.Flags().StringVarP(&imgsOutputPath, "imgs-output-path", "p", "", "images output path")
 
-	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "output format [md | mdx | js]")
+	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "website output format [md | mdx | js] (required for website publishing)")
 
 	// publishCmd.MarkFlagRequired("system")
 	// publishCmd.MarkFlagRequired("google-sheet-credential")

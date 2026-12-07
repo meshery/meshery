@@ -860,14 +860,14 @@ registry:
   subcommands:
     publish:
       name: publish
-      description: Publish Meshery Models to Websites, Remote Provider, Meshery Server
+      description: Publish registry data to a website or remote provider.
       usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]
       flags:
         output-format:
           name: --output-format, -o
-          description: (optional) format to display in [md | mdx | js]
-          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [md | mdx | js]
-          example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o md
+          description: Website output format [md | mdx | js] (required for website publishing)
+          usage: mesheryctl registry publish website [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [md | mdx | js]
+          example: mesheryctl registry publish website [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o md
     update:
       name: update
       description: Update the registry with latest data.

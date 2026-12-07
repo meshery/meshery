@@ -333,7 +333,7 @@ func main() {
 		models.RunSeedStage(log, "models", func() {
 			models.SeedComponents(log, hc, regManager, dbHandler)
 		})
-		// Rego is intialized for passing of policy if the policies are made to be per model base this needs to be removed.
+		// Meshery Core policies are initialized globally; revisit this if policies become model-specific.
 		models.RunSeedStage(log, "policies", func() {
 			r, err := policies.NewRegoInstance(models.PoliciesPath, regManager)
 			if err != nil {
