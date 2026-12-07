@@ -152,9 +152,11 @@ response field `totalCount` includes all matching designs before pagination.
 The Local Provider treats a cutoff without a time zone as UTC. Separate the
 date and time with a space or `T`. Seconds are optional and can include a
 fraction. Place `Z` or the numeric offset immediately after the time, as in
-`03:04:00+05:30`. A date alone means midnight UTC. An empty cutoff leaves the
-list unfiltered by time. An invalid cutoff returns an empty list and a count of
-zero.
+`03:04:00+05:30`. A date alone means midnight UTC.
+
+The Local Provider ignores leading and trailing whitespace around a valid
+timestamp. An empty cutoff leaves the list unfiltered by time. A whitespace-only
+or otherwise invalid cutoff returns an empty list with `totalCount` set to zero.
 
 #### Login Behavior
 
