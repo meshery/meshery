@@ -1253,6 +1253,10 @@ connection:
           name: -k, --kind
           description: (optional) Filter by kind (repeatable)
           usage: mesheryctl connection list --kind [kind] --kind [kind]
+        output-format:
+          name: -o, --output-format
+          description: (optional) format to display in [table|json|yaml] (default "table")
+          usage: mesheryctl connection list --output-format [table|json|yaml]
         page:
           name: -p, --page
           description: "(optional) List a set of connection in specific page (default=1)."
