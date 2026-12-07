@@ -67,7 +67,7 @@ mesheryctl system doctor`,
 		currContext := hc.context
 		currPlatform := currContext.GetPlatform()
 		if currPlatform != platformDocker && currPlatform != platformKubernetes {
-			platErr := unsupportedPlatformError(currPlatform)
+			platErr := ErrUnsupportedPlatform(currPlatform, utils.CfgFile)
 			utils.Log.Error(platErr)
 			return platErr
 		}
@@ -144,5 +144,5 @@ func doctorVerdict(failure int, checkErrors []error) (string, error) {
 		return "\n--------------\n✓✓ All checks passed. Your Meshery setup looks healthy.", nil
 	}
 	summary := fmt.Sprintf("\n--------------\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", issues)
-	return summary, ErrDoctorIssuesFound(issues, checkErrors)
+	return summary, ErrHealthCheckFailed(fmt.Errorf("%d issue(s) found", issues))
 }
