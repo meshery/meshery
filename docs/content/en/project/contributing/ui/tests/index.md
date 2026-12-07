@@ -130,7 +130,7 @@ There are several options we can use to run the test cases, in CLI:
 To run playwright UI mode using the browser, you can add `--ui` in the cli, for example:
 {{< code code=`npx playwright test --ui` >}}
 
-Use `--ui-port` to serve [Playwright UI Mode](https://playwright.dev/docs/test-ui-mode) on a fixed port. If you use a remote browser server, keep `PW_TEST_CONNECT_WS_ENDPOINT` set and choose a different port for UI Mode.
+Use `--ui-port` to serve [Playwright UI Mode](https://playwright.dev/docs/test-ui-mode) on a fixed port. For UI Mode with a remote browser, set `PW_TEST_CONNECT_WS_ENDPOINT`, `PW_TEST_CONNECT_EXPOSE_NETWORK='<loopback>'`, and `MESHERY_SERVER_URL` on the same command, as in the Docker example above. Choose a port for UI Mode that differs from the browser server port.
 
 To run playwright for specific project only, for example meshery-provider, you can run this command:
 {{< code code=`npx playwright test --ui --project=chromium-meshery-provider` >}}
