@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,59 @@ func newPatternPersisterTestDB(t *testing.T) (*gorm.DB, *MesheryPatternPersister
 		t.Fatalf("migrate meshery_patterns: %v", err)
 	}
 	return db, &MesheryPatternPersister{DB: &database.Handler{DB: db}}
+}
+
+func TestGetMesheryPatternsUpdatedAfter(t *testing.T) {
+	db, persister := newPatternPersisterTestDB(t)
+	// Exercise a minute boundary as well as a change of calendar date across zones.
+	cutoff := time.Date(2025, 1, 2, 3, 4, 0, 0, time.UTC)
+	east := time.FixedZone("east", 5*3600+30*60)
+	west := time.FixedZone("west", -5*3600)
+	for name, stamp := range map[string]time.Time{
+		"before":      cutoff.Add(-time.Nanosecond),
+		"equal":       cutoff,
+		"equal-east":  cutoff.In(east),
+		"microsecond": cutoff.Add(time.Microsecond).In(west),
+		"millisecond": cutoff.Add(100 * time.Millisecond),
+		"next":        cutoff.Add(time.Second),
+	} {
+		id := uuid.Must(uuid.NewV4())
+		if err := db.Create(&MesheryPattern{ID: &id, Name: name, UpdatedAt: &stamp}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []string{"before", "equal", "equal-east", "microsecond", "millisecond", "next"}
+	for _, tc := range []struct {
+		name, after string
+		page, size  uint64
+		want        []string
+		total       int
+	}{
+		{"unfiltered", "", 0, 10, all, 6},
+		{"before all", "2025-01-02 03:03:59", 0, 10, all, 6},
+		{"strict cutoff", "2025-01-02 03:04:00", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"fractional cutoff", "2025-01-01T22:04:00.000001-05:00", 0, 10, []string{"millisecond", "next"}, 2},
+		{"latest", "2025-01-02 03:04:01", 0, 10, nil, 0},
+		{"second page", "2025-01-02 03:04:00", 1, 2, []string{"next"}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := persister.GetMesheryPatterns("", "name asc", tc.page, tc.size, tc.after, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got MesheryPatternPage
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, p := range got.Patterns {
+				names = append(names, p.Name)
+			}
+			if !slices.Equal(names, tc.want) || got.TotalCount != tc.total {
+				t.Errorf("designs = %v, totalCount = %d; want %v, %d", names, got.TotalCount, tc.want, tc.total)
+			}
+		})
+	}
 }
 
 // seedImportedPattern stores a design as an import leaves it: original source,

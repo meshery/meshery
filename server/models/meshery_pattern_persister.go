@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"gorm.io/gorm"
@@ -60,6 +61,33 @@ type MesheryPatternPage struct {
 	Patterns   []*MesheryPattern `json:"patterns"`
 }
 
+// designsUpdatedAfter applies the same cutoff to the count and the paginated read.
+func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
+	if after == "" {
+		return query
+	}
+	cutoff, err := time.Parse(time.DateTime, after)
+	if err != nil {
+		cutoff, err = time.Parse(time.RFC3339Nano, after)
+		if err != nil {
+			// Preserve the existing database comparison for other input formats.
+			return query.Where("updated_at > ?", after)
+		}
+	}
+	if query.Dialector.Name() != "sqlite" {
+		return query.Where("updated_at > ?", cutoff)
+	}
+	// SQLite stores the original offset. Normalize the minute without passing
+	// fractional seconds through SQLite's millisecond-resolution date functions.
+	// Seconds within a minute retain all nine Go fractional digits in a REAL.
+	cutoff = cutoff.UTC()
+	return query.Where(`(
+   unixepoch(substr(updated_at, 1, 16) ||
+     CASE WHEN substr(updated_at, -6, 1) IN ('+', '-') THEN substr(updated_at, -6) ELSE '' END),
+   CAST(substr(updated_at, 18) AS REAL)
+ ) > (?, CAST(? AS REAL))`, cutoff.Truncate(time.Minute).Unix(), cutoff.Format("05.000000000"))
+}
+
 // GetMesheryPatterns returns all of the 'private' patterns. Though private has no meaning here since there is only
 // one local user. We make this distinction to be consistent with the remote provider
 func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, page, pageSize uint64, updatedAfter string, visibility []string) ([]byte, error) {
@@ -78,7 +106,7 @@ func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, pag
 		query = query.Where("visibility in (?)", visibility)
 	}
 
-	query = query.Where("updated_at > ?", updatedAfter).Order(order)
+	query = designsUpdatedAfter(query, updatedAfter).Order(order)
 
 	if search != "" {
 		like := "%" + strings.ToLower(search) + "%"
