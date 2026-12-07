@@ -53,7 +53,10 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
         </IconButton>
       </Box>
       <div style={chartStyle}>
-        <MesheryChart rawdata={results} data={runnerResults} />
+        <MesheryChart
+          rawdata={results.length === 1 ? results : undefined}
+          data={runnerResults}
+        />
       </div>
     </div>
   );
