@@ -794,7 +794,7 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return "", nil
+		return "", ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -852,7 +852,7 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return nil
+		return ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
