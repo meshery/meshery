@@ -115,6 +115,9 @@ type RemoteProvider struct {
 	// provider and token cookie expiry bound
 	CookieDuration time.Duration
 
+	syncMu       sync.Mutex
+	syncStopOnce sync.Once
+	syncStopped  bool
 	syncStopChan chan struct{}
 	syncChan     chan *userSession
 
@@ -432,14 +435,23 @@ func (l *RemoteProvider) SyncPreferences() {
 		return
 	}
 
-	l.syncStopChan = make(chan struct{})
-	l.syncChan = make(chan *userSession, 100)
+	l.syncMu.Lock()
+	defer l.syncMu.Unlock()
+
+	if l.syncStopped || l.syncStopChan != nil {
+		return
+	}
+
+	stopCh := make(chan struct{})
+	syncCh := make(chan *userSession, 100)
+	l.syncStopChan = stopCh
+	l.syncChan = syncCh
 	go func() {
 		for {
 			select {
-			case uSess := <-l.syncChan:
+			case uSess := <-syncCh:
 				l.executePrefSync(uSess.token, uSess.session)
-			case <-l.syncStopChan:
+			case <-stopCh:
 				return
 			}
 		}
@@ -487,13 +499,17 @@ func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *htt
 // the race where SyncPrefs became supported but SyncPreferences never
 // ran (e.g. shutdown raced with VerifyAll).
 func (l *RemoteProvider) StopSyncPreferences() {
-	if !l.Capabilities.IsSupported(SyncPrefs) {
+	l.syncMu.Lock()
+	l.syncStopped = true
+	stopCh := l.syncStopChan
+	l.syncMu.Unlock()
+
+	if stopCh == nil {
 		return
 	}
-	if l.syncStopChan == nil {
-		return
-	}
-	l.syncStopChan <- struct{}{}
+	l.syncStopOnce.Do(func() {
+		close(stopCh)
+	})
 }
 
 func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
@@ -4259,9 +4275,21 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 		return err
 	}
 	tokenVal, _ := l.GetToken(req)
-	l.syncChan <- &userSession{
+	l.syncMu.Lock()
+	syncCh := l.syncChan
+	stopCh := l.syncStopChan
+	stopped := l.syncStopped
+	l.syncMu.Unlock()
+
+	if stopped || syncCh == nil {
+		return nil
+	}
+	select {
+	case syncCh <- &userSession{
 		token:   tokenVal,
 		session: data,
+	}:
+	case <-stopCh:
 	}
 	return nil
 }
