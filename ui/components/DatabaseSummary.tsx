@@ -1,19 +1,23 @@
-import React, { useState } from 'react';
-import { Button, Typography, ResponsiveDataTable } from '@sistent/sistent';
-import PropTypes from 'prop-types';
-import resetDatabase from './graphql/queries/ResetDatabaseQuery';
+import React, { useState, FC } from 'react';
+import { Button, Typography, ResponsiveDataTable, useTheme } from '@sistent/sistent';
+import resetDatabase from '@/graphql/queries/ResetDatabaseQuery';
 import debounce from '../utils/debounce';
 import { useNotification } from '../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../lib/event-types';
 import SearchBar from '../utils/custom-search';
 import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import { useGetDatabaseSummaryQuery } from '@/rtk-query/system';
-import CAN from '@/utils/can';
-import { keys } from '@/utils/permission_constants';
+
+import { Keys } from '@meshery/schemas/permissions';
 import { PROMPT_VARIANTS } from '@sistent/sistent';
 import { updateProgress } from '@/store/slices/mesheryUi';
 
-const DatabaseSummary = (props) => {
+interface DatabaseSummaryProps {
+  promptRef: React.RefObject<any>;
+}
+
+const DatabaseSummary: FC<DatabaseSummaryProps> = (props) => {
+  const theme = useTheme();
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [searchText, setSearchText] = useState('');
@@ -80,7 +84,9 @@ const DatabaseSummary = (props) => {
       name: 'count',
       label: 'Count',
       options: {
-        sort: true,
+        // Counts are computed per table after the page is fetched, so the
+        // server can only order tables by name.
+        sort: false,
       },
     },
   ];
@@ -97,16 +103,19 @@ const DatabaseSummary = (props) => {
     fixedHeader: true,
     serverSide: true,
     rowsPerPage: rowsPerPage,
-    count: databaseSummary?.total_tables,
+    count: databaseSummary?.totalTables,
     page: page,
     onChangePage: debounce((p) => setPage(p), 200),
-    onChangeRowsPerPage: debounce((p) => setRowsPerPage(p), 200),
+    onChangeRowsPerPage: debounce((p) => {
+      setRowsPerPage(p);
+      setPage(0);
+    }, 200),
     onSearchChange: debounce((searchText) => {
       if (searchText) setPage(0);
       setSearchText(searchText != null ? searchText : '');
     }),
-    onColumnSortChange: (_, direction) => {
-      setSortOrder(`name ${direction}`);
+    onColumnSortChange: (changedColumn, direction) => {
+      setSortOrder(`${changedColumn} ${direction}`);
     },
   };
 
@@ -135,11 +144,11 @@ const DatabaseSummary = (props) => {
             variant="contained"
             data-testid="database-reset-button"
             color="error"
-            style={{
-              backgroundColor: '#8F1F00',
+            sx={{
+              backgroundColor: theme.palette.error.dark,
             }}
             size="medium"
-            disabled={!CAN(keys.RESET_DATABASE.action, keys.RESET_DATABASE.subject)}
+            permissionKey={Keys.MesherySystemResetDatabase}
             onClick={handleResetDatabase()}
             data-cy="btnResetDatabase"
           >
@@ -152,6 +161,7 @@ const DatabaseSummary = (props) => {
         <div>
           <SearchBar
             onSearch={(value) => {
+              setPage(0);
               setSearchText(value);
             }}
             expanded={isSearchExpanded}
@@ -172,11 +182,7 @@ const DatabaseSummary = (props) => {
   );
 };
 
-DatabaseSummary.propTypes = {
-  promptRef: PropTypes.object.isRequired,
-};
-
-const DatabaseSummaryTable = (props) => {
+const DatabaseSummaryTable: FC<DatabaseSummaryProps> = (props) => {
   return <DatabaseSummary {...props} />;
 };
 

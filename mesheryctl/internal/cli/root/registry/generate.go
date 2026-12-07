@@ -56,10 +56,13 @@ var (
 	// Whether to generate only the latest version of each model
 	latestVersionOnly bool
 )
+
+var generateUsageMsg = "Usage: mesheryctl registry generate [flags]\nRun 'mesheryctl registry generate --help' to see detailed help message"
+
 var generateCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate Models",
-	Long: `Prerequisite: Excecute this command from the root of a meshery/meshery repo fork.\n\nGiven a Google Sheet with a list of model names and source locations, generate models and components any Registrant (e.g. GitHub, Artifact Hub) repositories.\n\nGenerated Model files are written to local filesystem under "/server/models/<model-name>".
+	Long: `Prerequisite: Execute this command from the root of a meshery/meshery repo fork.\n\nGiven a Google Sheet with a list of model names and source locations, generate models and components from any Registrant (e.g. GitHub, Artifact Hub) repositories.\n\nGenerated Model files are written to local filesystem under "models/<model-name>" at the repo root.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/generate`,
 	Example: `
 // Generate Meshery Models from a Google Spreadsheet (i.e. "Meshery Integrations" spreadsheet).
@@ -83,6 +86,12 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 // Generate only the latest version of each model.
 mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --latest-only
 	`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", generateUsageMsg))
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		// Prerequisite check is needed - https://github.com/meshery/meshery/issues/10369
 		// TODO: Include a prerequisite check to confirm that this command IS being the executED from within a fork of the Meshery repo, and is being executed at the root of that fork.
@@ -134,7 +143,14 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var wg sync.WaitGroup
 		cwd, _ = os.Getwd()
-		registryLocation = filepath.Join(cwd, outputLocation)
+		// When the user did not pass --output explicitly, auto-detect the
+		// repo-root models directory so the command works whether it is run
+		// from the repository root (the documented prerequisite) or from a
+		// subdirectory such as mesheryctl/.
+		if !cmd.Flags().Changed("output") {
+			outputLocation = defaultModelsLocation()
+		}
+		registryLocation = resolveOutputLocation(cwd, outputLocation)
 
 		if pathToRegistrantConnDefinition != "" {
 			utils.Log.Info("Model generation from Registrant definitions not yet supported.")
@@ -187,15 +203,20 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 
 			resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()
-			if err != nil || resp.HTTPStatusCode != 200 {
-				utils.Log.Error(ErrUpdateRegistry(err, outputLocation))
+			if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
+				err = handleSpreadsheetResponseError(resp, err, outputLocation)
+				utils.Log.Error(err)
 				return err
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			sheetGID = GetSheetIDFromTitle(resp, "Models")
-			componentSpredsheetGID = GetSheetIDFromTitle(resp, "Components")
-			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
+			tabs, err := requiredGenerationTabIDs(resp)
+			if err != nil {
+				return err
+			}
+			sheetGID = tabs.models
+			componentSpredsheetGID = tabs.components
+			relationshipSpredsheetGID = tabs.relationships
 			fmt.Println()
 		} else {
 			// Using directory with CSV files
@@ -238,6 +259,45 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	},
 }
 
+type generationTabIDs struct {
+	models, components, relationships int64
+}
+
+func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, error) {
+	tabs := generationTabIDs{
+		models:        GetSheetIDFromTitle(sheet, "Models"),
+		components:    GetSheetIDFromTitle(sheet, "Components"),
+		relationships: GetSheetIDFromTitle(sheet, "Relationships"),
+	}
+	var missing string
+	switch {
+	case tabs.models < 0:
+		missing = "Models"
+	case tabs.components < 0:
+		missing = "Components"
+	case tabs.relationships < 0:
+		missing = "Relationships"
+	default:
+		return tabs, nil
+	}
+	return generationTabIDs{}, utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", missing))
+}
+
+// handleSpreadsheetResponseError processes Google Spreadsheet request failures,
+// ensuring non-nil errors, preserving request diagnostics, and wrapping them with ErrUpdateRegistry.
+func handleSpreadsheetResponseError(resp *sheets.Spreadsheet, err error, location string) error {
+	if err == nil {
+		if resp != nil {
+			err = fmt.Errorf("request to Google Spreadsheet returned HTTP status %d", resp.HTTPStatusCode)
+		} else {
+			err = fmt.Errorf("request to Google Spreadsheet returned empty response")
+		}
+	} else if resp != nil && resp.HTTPStatusCode != 0 {
+		err = fmt.Errorf("%w (HTTP status %d)", err, resp.HTTPStatusCode)
+	}
+	return ErrUpdateRegistry(err, location)
+}
+
 func init() {
 	generateCmd.PersistentFlags().StringVar(&spreadsheeetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	generateCmd.PersistentFlags().StringVar(&spreadsheeetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
@@ -252,7 +312,7 @@ func init() {
 	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-id", "registrant-def")
 	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-cred", "registrant-cred")
 	generateCmd.PersistentFlags().StringVarP(&modelName, "model", "m", "", "specific model name to be generated")
-	generateCmd.PersistentFlags().StringVarP(&outputLocation, "output", "o", "../server/meshmodel", "location to output generated models, defaults to ../server/meshmodels")
+	generateCmd.PersistentFlags().StringVarP(&outputLocation, "output", "o", "./models", "location to output generated models; when unset, the repo-root models directory is auto-detected (models from the repo root, ../models from a subdirectory)")
 
 	generateCmd.PersistentFlags().StringVarP(&csvDirectory, "directory", "d", "", "Directory containing the Model and Component CSV files")
 

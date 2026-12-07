@@ -6,8 +6,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/gorilla/mux"
-	openapi_types "github.com/oapi-codegen/runtime/types"
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/errors"
 
 	"github.com/meshery/meshery/server/models"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
@@ -17,7 +17,7 @@ import (
 // workspace.WorkspacePayload (now v1beta3, canonical-camelCase). The
 // canonical wire form emits `organizationId`; the legacy `organization_id`
 // spelling is still accepted for the Phase 5 deprecation window so any
-// unmigrated client (mesheryctl, older Kanvas releases) keeps working.
+// unmigrated client (e.g. mesheryctl, Meshery UI) keeps working.
 // Go's encoding/json case-insensitive tag fallback does NOT match across
 // an underscore boundary, so the legacy spelling cannot simply piggy-back
 // on the canonical tag. Canonical wins when both are present. Retire once
@@ -30,13 +30,13 @@ func (p *workspacePayloadWire) UnmarshalJSON(data []byte) error {
 	type alias workspace.WorkspacePayload
 	aux := struct {
 		*alias
-		OrganizationIDCamel *openapi_types.UUID `json:"organizationId,omitempty"`
-		OrganizationIDSnake *openapi_types.UUID `json:"organization_id,omitempty"`
+		OrganizationIDCamel *uuid.UUID `json:"organizationId,omitempty"`
+		OrganizationIDSnake *uuid.UUID `json:"organization_id,omitempty"`
 	}{alias: (*alias)(&p.WorkspacePayload)}
 
 	// Zero OrganizationID so a reused receiver does not carry stale data
 	// when the next payload omits both spellings.
-	p.OrganizationID = openapi_types.UUID{}
+	p.OrganizationID = uuid.UUID{}
 
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -60,11 +60,11 @@ func (p *workspaceUpdatePayloadWire) UnmarshalJSON(data []byte) error {
 	type alias workspace.WorkspaceUpdatePayload
 	aux := struct {
 		*alias
-		OrganizationIDCamel *openapi_types.UUID `json:"organizationId,omitempty"`
-		OrganizationIDSnake *openapi_types.UUID `json:"organization_id,omitempty"`
+		OrganizationIDCamel *uuid.UUID `json:"organizationId,omitempty"`
+		OrganizationIDSnake *uuid.UUID `json:"organization_id,omitempty"`
 	}{alias: (*alias)(&p.WorkspaceUpdatePayload)}
 
-	p.OrganizationID = openapi_types.UUID{}
+	p.OrganizationID = uuid.UUID{}
 
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -97,13 +97,18 @@ func (h *Handler) GetWorkspacesHandler(w http.ResponseWriter, req *http.Request,
 	if orgID == "" {
 		missingInput := models.ErrWorkspaceMissingInput()
 		h.log.Error(missingInput)
-		writeJSONError(w, missingInput.Error(), http.StatusBadRequest)
+		writeMeshkitError(w, missingInput, http.StatusBadRequest)
 		return
 	}
 	resp, err := provider.GetWorkspaces(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"), orgID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		handlerErr := ErrGetWorkspaces(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -114,7 +119,10 @@ func (h *Handler) GetWorkspacesHandler(w http.ResponseWriter, req *http.Request,
 }
 
 func (h *Handler) GetWorkspaceByIdHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(r)["id"]
+	workspaceID, ok := h.requirePathUUID(w, r, "id")
+	if !ok {
+		return
+	}
 	q := r.URL.Query()
 	// Canonical form is `orgId`; `orgID` is dual-accepted during the Phase 2
 	// deprecation window. Retire once Phase 3 consumer migration completes.
@@ -125,13 +133,14 @@ func (h *Handler) GetWorkspaceByIdHandler(w http.ResponseWriter, r *http.Request
 	if orgID == "" {
 		missingInput := models.ErrWorkspaceMissingInput()
 		h.log.Error(missingInput)
-		writeJSONError(w, missingInput.Error(), http.StatusBadRequest)
+		writeMeshkitError(w, missingInput, http.StatusBadRequest)
 		return
 	}
 	resp, err := provider.GetWorkspaceByID(r, workspaceID, orgID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrGetWorkspace(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -155,34 +164,49 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 
 	if err != nil {
 		h.log.Error(models.ErrUnmarshal(err, obj))
-		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
+		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
 		return
 	}
 
 	workspace := wire.WorkspacePayload
 	bf, err := provider.SaveWorkspace(req, &workspace, "", false)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrSaveWorkspace(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
 	description := fmt.Sprintf("Workspace %s created.", workspace.Name)
 
 	h.log.Info(description)
-	w.WriteHeader(http.StatusCreated)
+	// Content-Type must be set before WriteHeader; the reverse order silently
+	// drops the header, and RTK Query's default baseQuery dispatches on it.
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
 	if _, err := w.Write(bf); err != nil {
 		h.log.Error(err)
 	}
 }
 
 func (h *Handler) DeleteWorkspaceHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(r)["id"]
+	workspaceID, ok := h.requirePathUUID(w, r, "id")
+	if !ok {
+		return
+	}
 	resp, err := provider.DeleteWorkspace(r, workspaceID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		// Deleting an id the provider never issued is "not found", not a
+		// failure to write. The local provider says so with
+		// ErrResultNotFound; the remote provider says so with its own 404.
+		// Answer 404 for either instead of the 502 providerStatus default.
+		if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+			writeMeshkitError(w, err, http.StatusNotFound)
+			return
+		}
+		handlerErr := ErrDeleteWorkspace(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -193,7 +217,10 @@ func (h *Handler) DeleteWorkspaceHandler(w http.ResponseWriter, r *http.Request,
 }
 
 func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
 	bd, err := io.ReadAll(req.Body)
 	if err != nil {
 		h.log.Error(ErrRequestBody(err))
@@ -207,22 +234,24 @@ func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Reques
 
 	if err != nil {
 		h.log.Error(models.ErrUnmarshal(err, obj))
-		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
+		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
 		return
 	}
 
 	workspacePayload := wire.WorkspaceUpdatePayload
 	resp, err := provider.UpdateWorkspace(req, &workspacePayload, workspaceID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrUpdateWorkspace(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
 	respJSON, err := json.Marshal(resp)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, models.ErrMarshal(err, "workspace update response"), http.StatusInternalServerError)
+		marshalErr := models.ErrMarshal(err, "workspace update response")
+		h.log.Error(marshalErr)
+		writeMeshkitError(w, marshalErr, http.StatusInternalServerError)
 		return
 	}
 	description := fmt.Sprintf("Workspace %s updated.", resp.Name)
@@ -230,21 +259,28 @@ func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, err = w.Write(respJSON)
-	if err != nil {
-		h.log.Error(ErrGetResult(err))
+	if _, err = w.Write(respJSON); err != nil {
 		// Headers already committed; log only. Writing another body would corrupt the stream.
+		h.log.Error(err)
 		return
 	}
 }
 
 func (h *Handler) GetEnvironmentsOfWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
 	q := req.URL.Query()
 	resp, err := provider.GetEnvironmentsOfWorkspace(req, workspaceID, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		handlerErr := ErrWorkspaceResource(err, "list the environments of")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -255,12 +291,20 @@ func (h *Handler) GetEnvironmentsOfWorkspaceHandler(w http.ResponseWriter, req *
 }
 
 func (h *Handler) GetDesignsOfWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
 	q := req.URL.Query()
 	resp, err := provider.GetDesignsOfWorkspace(req, workspaceID, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"), q["visibility"])
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		handlerErr := ErrWorkspaceResource(err, "list the designs of")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -271,12 +315,19 @@ func (h *Handler) GetDesignsOfWorkspaceHandler(w http.ResponseWriter, req *http.
 }
 
 func (h *Handler) AddEnvironmentToWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	environmentID := mux.Vars(req)["environmentID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	environmentID, ok := h.requirePathUUID(w, req, "environmentID")
+	if !ok {
+		return
+	}
 	resp, err := provider.AddEnvironmentToWorkspace(req, workspaceID, environmentID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "assign an environment to")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -286,12 +337,19 @@ func (h *Handler) AddEnvironmentToWorkspaceHandler(w http.ResponseWriter, req *h
 }
 
 func (h *Handler) RemoveEnvironmentFromWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	environmentID := mux.Vars(req)["environmentID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	environmentID, ok := h.requirePathUUID(w, req, "environmentID")
+	if !ok {
+		return
+	}
 	resp, err := provider.RemoveEnvironmentFromWorkspace(req, workspaceID, environmentID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "remove an environment from")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -301,12 +359,19 @@ func (h *Handler) RemoveEnvironmentFromWorkspaceHandler(w http.ResponseWriter, r
 }
 
 func (h *Handler) AddDesignToWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	designID := mux.Vars(req)["designID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	designID, ok := h.requirePathUUID(w, req, "designID")
+	if !ok {
+		return
+	}
 	resp, err := provider.AddDesignToWorkspace(req, workspaceID, designID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "assign a design to")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -316,12 +381,19 @@ func (h *Handler) AddDesignToWorkspaceHandler(w http.ResponseWriter, req *http.R
 }
 
 func (h *Handler) RemoveDesignFromWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	designID := mux.Vars(req)["designID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	designID, ok := h.requirePathUUID(w, req, "designID")
+	if !ok {
+		return
+	}
 	resp, err := provider.RemoveDesignFromWorkspace(req, workspaceID, designID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "remove a design from")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -331,12 +403,20 @@ func (h *Handler) RemoveDesignFromWorkspaceHandler(w http.ResponseWriter, req *h
 }
 
 func (h *Handler) GetViewsOfWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
 	q := req.URL.Query()
 	resp, err := provider.GetViewsOfWorkspace(req, workspaceID, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		handlerErr := ErrWorkspaceResource(err, "list the views of")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -346,12 +426,19 @@ func (h *Handler) GetViewsOfWorkspaceHandler(w http.ResponseWriter, req *http.Re
 }
 
 func (h *Handler) AddViewToWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	viewID := mux.Vars(req)["viewID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	viewID, ok := h.requirePathUUID(w, req, "viewID")
+	if !ok {
+		return
+	}
 	resp, err := provider.AddViewToWorkspace(req, workspaceID, viewID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "assign a view to")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -361,12 +448,19 @@ func (h *Handler) AddViewToWorkspaceHandler(w http.ResponseWriter, req *http.Req
 }
 
 func (h *Handler) RemoveViewFromWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	viewID := mux.Vars(req)["viewID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	viewID, ok := h.requirePathUUID(w, req, "viewID")
+	if !ok {
+		return
+	}
 	resp, err := provider.RemoveViewFromWorkspace(req, workspaceID, viewID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "remove a view from")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -376,12 +470,20 @@ func (h *Handler) RemoveViewFromWorkspaceHandler(w http.ResponseWriter, req *htt
 }
 
 func (h *Handler) GetTeamsOfWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
 	q := req.URL.Query()
 	resp, err := provider.GetTeamsOfWorkspace(req, workspaceID, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		handlerErr := ErrWorkspaceResource(err, "list the teams of")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -391,12 +493,19 @@ func (h *Handler) GetTeamsOfWorkspaceHandler(w http.ResponseWriter, req *http.Re
 }
 
 func (h *Handler) AddTeamToWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	teamID := mux.Vars(req)["teamID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	teamID, ok := h.requirePathUUID(w, req, "teamID")
+	if !ok {
+		return
+	}
 	resp, err := provider.AddTeamToWorkspace(req, workspaceID, teamID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "assign a team to")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -406,12 +515,19 @@ func (h *Handler) AddTeamToWorkspaceHandler(w http.ResponseWriter, req *http.Req
 }
 
 func (h *Handler) RemoveTeamFromWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	workspaceID := mux.Vars(req)["id"]
-	teamID := mux.Vars(req)["teamID"]
+	workspaceID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
+	teamID, ok := h.requirePathUUID(w, req, "teamID")
+	if !ok {
+		return
+	}
 	resp, err := provider.RemoveTeamFromWorkspace(req, workspaceID, teamID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		handlerErr := ErrWorkspaceResource(err, "remove a team from")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

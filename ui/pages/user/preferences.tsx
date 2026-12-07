@@ -1,39 +1,34 @@
-import UserPreferences from '../../components/UserPreferences';
-import { getPath } from '../../lib/path';
-import Head from 'next/head';
-import React, { useEffect } from 'react';
-import { NoSsr } from '@sistent/sistent';
-import { useDispatch, useSelector } from 'react-redux';
-import { updatePage } from '@/store/slices/mesheryUi';
+import React from 'react';
+import { useSelector } from 'react-redux';
+import { useHasPermission } from '@sistent/sistent';
+import { Keys } from '@meshery/schemas/permissions';
+import DefaultError from '@/components/general/error-404';
+import UserPreferences from '@/components/user-preferences';
 import { useGetUserPrefWithContextQuery } from '@/rtk-query/user';
+import { MesheryPage } from '../../components/general/MesheryPage';
 
+/**
+ * Renders the User Preferences page inside the MesheryPage shell while gating
+ * context-scoped preference fetching and UI behind user preference permissions.
+ */
 const UserPref = () => {
-  const dispatch = useDispatch();
+  const canViewUserPreferences = useHasPermission(Keys.ExtensibilityViewMesheryUserPreferences);
   const { selectedK8sContext } = useSelector((state) => state.ui);
-  const { data: prefData } = useGetUserPrefWithContextQuery(selectedK8sContext);
+  const { data: prefData } = useGetUserPrefWithContextQuery(selectedK8sContext, {
+    skip: !canViewUserPreferences,
+  });
 
-  const anonymousStats = prefData?.anonymousUsageStats;
-  const perfResultStats = prefData?.anonymousPerfResults;
+  const anonymousStats = canViewUserPreferences ? prefData?.anonymousUsageStats : undefined;
+  const perfResultStats = canViewUserPreferences ? prefData?.anonymousPerfResults : undefined;
 
-  useEffect(() => {
-    dispatch(updatePage({ path: getPath(), title: 'User Preferences' }));
-  }, []);
+  let content = null;
+  if (!canViewUserPreferences) {
+    content = <DefaultError permissionKey={Keys.ExtensibilityViewMesheryUserPreferences} />;
+  } else if (anonymousStats !== undefined && perfResultStats !== undefined) {
+    content = <UserPreferences anonymousStats={anonymousStats} perfResultStats={perfResultStats} />;
+  }
 
-  return (
-    <>
-      {anonymousStats === undefined || perfResultStats === undefined ? (
-        <div></div>
-      ) : (
-        <NoSsr>
-          <Head>
-            <title>Preferences | Meshery</title>
-          </Head>
-
-          <UserPreferences anonymousStats={anonymousStats} perfResultStats={perfResultStats} />
-        </NoSsr>
-      )}
-    </>
-  );
+  return <MesheryPage title="User Preferences">{content}</MesheryPage>;
 };
 
 export default UserPref;

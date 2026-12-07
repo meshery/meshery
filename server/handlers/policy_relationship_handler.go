@@ -7,20 +7,24 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
-	gopolicies "github.com/meshery/meshery/server/policies"
 	"github.com/meshery/meshery/server/models/pattern/utils"
-	"github.com/meshery/schemas/models/core"
+	gopolicies "github.com/meshery/meshery/server/policies"
+	legacycoremodel "github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/capability"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	coremodelv1beta2 "github.com/meshery/schemas/models/v1beta2/core"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
+	componentv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 
 	"github.com/meshery/meshkit/models/meshmodel/registry"
@@ -40,9 +44,9 @@ const (
 const RELATIONSHIP_SUBTYPE_ALIAS = "alias"
 
 // Aliasses Are not resolved
-func parseRelationshipToAlias(relationshipDeclaration relationship.RelationshipDefinition) (core.NonResolvedAlias, bool) {
+func parseRelationshipToAlias(relationshipDeclaration relationship.RelationshipDefinition) (coremodelv1beta2.NonResolvedAlias, bool) {
 
-	alias := core.NonResolvedAlias{}
+	alias := coremodelv1beta2.NonResolvedAlias{}
 
 	if relationshipDeclaration.SubType != RELATIONSHIP_SUBTYPE_ALIAS {
 		return alias, false
@@ -89,7 +93,7 @@ func parseRelationshipToAlias(relationshipDeclaration relationship.RelationshipD
 
 }
 
-func ParseComponentToAlias(component component.ComponentDefinition, relationships []*relationship.RelationshipDefinition) (core.NonResolvedAlias, bool) {
+func ParseComponentToAlias(component component.ComponentDefinition, relationships []*relationship.RelationshipDefinition) (coremodelv1beta2.NonResolvedAlias, bool) {
 
 	for _, relationship := range relationships {
 		alias, ok := parseRelationshipToAlias(*relationship)
@@ -102,11 +106,11 @@ func ParseComponentToAlias(component component.ComponentDefinition, relationship
 		}
 	}
 
-	return core.NonResolvedAlias{}, false
+	return coremodelv1beta2.NonResolvedAlias{}, false
 }
 
 // getComponentById retrieves a component from the design by its ID
-func getComponentById(design pattern.PatternFile, id core.Uuid) *component.ComponentDefinition {
+func getComponentById(design pattern.PatternFile, id legacycoremodel.Uuid) *component.ComponentDefinition {
 	for _, comp := range design.Components {
 		if comp.ID == id {
 			return comp
@@ -115,17 +119,17 @@ func getComponentById(design pattern.PatternFile, id core.Uuid) *component.Compo
 	return nil
 }
 
-func ResolveAlias(nonResolvedAlias core.NonResolvedAlias, currentNonResolved core.NonResolvedAlias, path []string, design pattern.PatternFile) core.ResolvedAlias {
+func ResolveAlias(nonResolvedAlias coremodelv1beta2.NonResolvedAlias, currentNonResolved coremodelv1beta2.NonResolvedAlias, path []string, design pattern.PatternFile) coremodelv1beta2.ResolvedAlias {
 	parentComponent := getComponentById(design, currentNonResolved.ImmediateParentId)
 	if parentComponent == nil {
-		return core.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
+		return coremodelv1beta2.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
 	}
 
 	parentAlias, ok := ParseComponentToAlias(*parentComponent, design.Relationships)
 
 	if !ok {
 
-		return core.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
+		return coremodelv1beta2.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
 
 	}
 
@@ -135,9 +139,9 @@ func ResolveAlias(nonResolvedAlias core.NonResolvedAlias, currentNonResolved cor
 	return ResolveAlias(nonResolvedAlias, parentAlias, append(parentAlias.ImmediateRefFieldPath, path[1:]...), design)
 }
 
-func ResolveAliasesInDesign(design pattern.PatternFile) map[string]core.ResolvedAlias {
+func ResolveAliasesInDesign(design pattern.PatternFile) map[string]coremodelv1beta2.ResolvedAlias {
 
-	resolvedAliases := make(map[string]core.ResolvedAlias)
+	resolvedAliases := make(map[string]coremodelv1beta2.ResolvedAlias)
 
 	for _, relationship := range design.Relationships {
 		nonResolvedalias, ok := parseRelationshipToAlias(*relationship)
@@ -153,7 +157,7 @@ func ResolveAliasesInDesign(design pattern.PatternFile) map[string]core.Resolved
 
 // mergeTraceUnique appends trace entries from src into dst, skipping duplicates by ID.
 func mergeTraceUnique(dst, src *pattern.Trace) {
-	compSeen := make(map[core.Uuid]bool)
+	compSeen := make(map[legacycoremodel.Uuid]bool)
 	for _, c := range dst.ComponentsAdded {
 		compSeen[c.ID] = true
 	}
@@ -163,7 +167,7 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 	for _, c := range dst.ComponentsRemoved {
 		compSeen[c.ID] = true
 	}
-	relSeen := make(map[core.Uuid]bool)
+	relSeen := make(map[legacycoremodel.Uuid]bool)
 	for _, r := range dst.RelationshipsAdded {
 		relSeen[r.ID] = true
 	}
@@ -259,7 +263,10 @@ func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 	return true
 }
 
-// max number of time to keep revaluating the design till there are no reval triggering actions in the response
+// MAX_RE_EVALUATION_DEPTH is the maximum number of re-evaluation passes. The loop also
+// stops early when the caller's evalIterations limit is reached, or when the response
+// contains no further re-evaluation-triggering actions. Reaching this depth limit logs a
+// warning and returns a partial result.
 const MAX_RE_EVALUATION_DEPTH = 5
 
 // defaultPolicyEvalTimeout bounds a single evaluation. Override via POLICY_EVAL_TIMEOUT.
@@ -267,15 +274,94 @@ const defaultPolicyEvalTimeout = 3 * time.Minute
 
 var errEvalTimeout = errors.New("relationship policy evaluation timed out")
 
-func policyEvalTimeout() time.Duration {
-	if d := viper.GetDuration("POLICY_EVAL_TIMEOUT"); d > 0 {
-		return d
+// relationshipChangeCounts classifies the relationship actions an evaluation
+// produced. The ops are the gopolicies action constants carried in
+// pattern.Action.Op:
+//
+//   - add_relationship    -> relationshipsAdded
+//   - delete_relationship -> relationshipsRemoved
+//   - update_relationship -> relationshipsUpdated
+//
+// Component ops (add_component, delete_component, update_component,
+// update_component_configuration, remove_component_configuration) are not
+// relationship changes and are not counted.
+func relationshipChangeCounts(actions []pattern.Action) (added, removed, updated int) {
+	for _, action := range actions {
+		switch action.Op {
+		case gopolicies.AddRelationshipOp:
+			added++
+		case gopolicies.DeleteRelationshipOp:
+			removed++
+		case gopolicies.UpdateRelationshipOp:
+			updated++
+		}
 	}
-	return defaultPolicyEvalTimeout
+	return added, removed, updated
 }
 
-// Helper method to make design evaluation based on the relationship policies.
-// evalIterations is num of passes the evaluator needs to go through to do complete evaluation
+// policyEvaluationStatusCompleted is the evaluationStatus of an evaluation
+// that returned a response. Failed or timed-out evaluations do not emit the
+// success event this status belongs to.
+const policyEvaluationStatusCompleted = "completed"
+
+// buildPolicyEvaluationEventMetadata builds the metadata map emitted on
+// the relationship-evaluation success event. It carries the design's
+// identity and a summary of the evaluation - never the evaluated design,
+// its trace or the raw evaluation response (#22764). Keys are camelCase
+// and pinned by TestBuildPolicyEvaluationEventMetadata_*.
+func buildPolicyEvaluationEventMetadata(resp pattern.EvaluationResponse, serverURL string, duration time.Duration) map[string]interface{} {
+	design := resp.Design
+	metadata := models.DesignEventIdentity(serverURL, design.ID, design.Name, string(design.Version))
+
+	added, removed, updated := relationshipChangeCounts(resp.Actions)
+	metadata[models.EventMetadataHistoryTitle] = fmt.Sprintf("%d changes made at version %s", len(resp.Actions), design.Version)
+	metadata["relationshipsAdded"] = added
+	metadata["relationshipsRemoved"] = removed
+	metadata["relationshipsUpdated"] = updated
+	metadata["evaluationStatus"] = policyEvaluationStatusCompleted
+	metadata["evaluationDurationMs"] = duration.Milliseconds()
+	if resp.Timestamp != nil {
+		metadata["evaluatedAt"] = *resp.Timestamp
+	}
+	return metadata
+}
+
+// parsePolicyEvalTimeout reads a POLICY_EVAL_TIMEOUT value as a Go duration
+// such as "90s" or "5m". An empty value means the default. A value that does
+// not parse, or is not positive, returns the default and an error saying why
+// it was ignored. That includes a bare number such as "300", which
+// viper.GetDuration would read as 300ns (#24330).
+func parsePolicyEvalTimeout(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultPolicyEvalTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return defaultPolicyEvalTimeout, err
+	}
+	if d <= 0 {
+		return defaultPolicyEvalTimeout, fmt.Errorf("duration must be positive, got %q", raw)
+	}
+	return d, nil
+}
+
+// policyEvalTimeout returns the timeout for one relationship evaluation. An
+// invalid POLICY_EVAL_TIMEOUT falls back to the default and is logged once per
+// Handler (h.policyEvalTimeoutWarnOnce), not once per evaluation.
+func (h *Handler) policyEvalTimeout() time.Duration {
+	raw := viper.GetString("POLICY_EVAL_TIMEOUT")
+	d, err := parsePolicyEvalTimeout(raw)
+	if err != nil && h.log != nil {
+		h.policyEvalTimeoutWarnOnce.Do(func() {
+			h.log.Warnf("ignoring POLICY_EVAL_TIMEOUT=%q (%v); using the default %s. Set a Go duration such as 5m.", raw, err, defaultPolicyEvalTimeout)
+		})
+	}
+	return d
+}
+
+// EvaluateDesign evaluates the design based on the relationship policies.
+// evalIterations is an upper bound on evaluation passes; the loop may stop earlier if no
+// re-evaluation-triggering actions remain.
 func (h *Handler) EvaluateDesign(
 	relationshipPolicyEvalPayload pattern.EvaluationRequest,
 	evalIterations int,
@@ -285,22 +371,32 @@ func (h *Handler) EvaluateDesign(
 	// meshkit's patternHelpers.HydratePattern is typed against
 	// v1beta3/design.PatternFile but this evaluation-engine carve-out
 	// still holds the design as v1beta1/pattern.PatternFile, so bridge
-	// via JSON round-trip and fold the hydrated fields back onto the
+	// via a typed shallow copy and fold the hydrated fields back onto the
 	// v1beta1 design before the policy passes run.
 	if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&relationshipPolicyEvalPayload.Design); bridgeErr == nil && bridged != nil {
-		if hydrateErrs := patternHelpers.HydratePattern(bridged, h.registryManager); len(hydrateErrs) > 0 {
-			h.log.Warnf("failed to hydrate pattern for evaluation: %v", hydrateErrs)
+		if h.registryManager != nil {
+			if hydrateErrs := patternHelpers.HydratePattern(bridged, h.registryManager); len(hydrateErrs) > 0 {
+				if h.log != nil {
+					h.log.Warnf("failed to hydrate pattern for evaluation: %v", hydrateErrs)
+				}
+			}
 		}
 		if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
 			relationshipPolicyEvalPayload.Design = *roundtripped
 		} else if rtErr != nil {
-			h.log.Warnf("failed v1beta3→v1beta1 round-trip after Hydrate; evaluation will proceed against the pre-hydration design: %v", rtErr)
+			if h.log != nil {
+				h.log.Warnf("failed v1beta3→v1beta1 round-trip after Hydrate; evaluation will proceed against the pre-hydration design: %v", rtErr)
+			}
 		}
 	} else if bridgeErr != nil {
-		h.log.Warnf("failed to bridge pattern for evaluation: %v", bridgeErr)
+		if h.log != nil {
+			h.log.Warnf("failed to bridge pattern for evaluation: %v", bridgeErr)
+		}
 	}
 
-	defer mutils.TrackTime(h.log, time.Now(), "EvaluateDesign")
+	if h.log != nil {
+		defer mutils.TrackTime(h.log, time.Now(), "EvaluateDesign")
+	}
 
 	var lastEvaluationResponse pattern.EvaluationResponse
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
@@ -309,7 +405,7 @@ func (h *Handler) EvaluateDesign(
 
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
-	if useGoEngine && h.GoEngine != nil {
+	if useGoEngine && h.GoEngine != nil && h.registryManager != nil {
 		registeredRels, _, _, relErr := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{})
 		if relErr != nil {
 			return lastEvaluationResponse, fmt.Errorf("failed to get relationships for Go engine: %w", relErr)
@@ -336,7 +432,9 @@ func (h *Handler) EvaluateDesign(
 		}
 
 		if err != nil {
-			h.log.Debug(err)
+			if h.log != nil {
+				h.log.Debug(err)
+			}
 			// log an event
 			return pattern.EvaluationResponse{}, err
 		}
@@ -355,18 +453,22 @@ func (h *Handler) EvaluateDesign(
 		if evaluationResponse.Design.Metadata == nil {
 			evaluationResponse.Design.Metadata = &pattern.PatternFile_Metadata{}
 		}
-		evaluationResponse.Design.Metadata.ResolvedAliases = &evaluatedAliases
+		evaluationResponse.Design.Metadata.ResolvedAliases = utils.ResolvedAliasesV1beta2ToV1beta1(&evaluatedAliases)
 
 		lastEvaluationResponse.Design = evaluationResponse.Design
 		lastEvaluationResponse.Actions = append(lastEvaluationResponse.Actions, evaluationResponse.Actions...)
 		mergeTraceUnique(&lastEvaluationResponse.Trace, &evaluationResponse.Trace)
 
 		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) {
-			h.log.Info("Evaluation completed in iteration ", i+1)
+			if h.log != nil {
+				h.log.Info("Evaluation completed in iteration ", i+1)
+			}
 			break
 		}
 		if i == (MAX_RE_EVALUATION_DEPTH - 1) {
-			h.log.Warnf("Evaluation depth limit of %d reached; returning partial result", MAX_RE_EVALUATION_DEPTH)
+			if h.log != nil {
+				h.log.Warnf("Evaluation depth limit of %d reached; returning partial result", MAX_RE_EVALUATION_DEPTH)
+			}
 			break
 		}
 
@@ -386,16 +488,20 @@ func (h *Handler) EvaluateDesign(
 		if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
 			lastEvaluationResponse.Design = *roundtripped
 		} else if rtErr != nil {
-			h.log.Warnf("failed v1beta3→v1beta1 round-trip after Dehydrate; response will ship un-dehydrated: %v", rtErr)
+			if h.log != nil {
+				h.log.Warnf("failed v1beta3→v1beta1 round-trip after Dehydrate; response will ship un-dehydrated: %v", rtErr)
+			}
 		}
 	} else if bridgeErr != nil {
-		h.log.Warnf("failed to bridge pattern for dehydration: %v", bridgeErr)
+		if h.log != nil {
+			h.log.Warnf("failed to bridge pattern for dehydration: %v", bridgeErr)
+		}
 	}
 
 	return lastEvaluationResponse, nil
 }
 
-func processEvaluationResponse(registryManager *registry.RegistryManager, evalPayload pattern.EvaluationRequest, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
+func processEvaluationResponse(reg *registry.RegistryManager, evalPayload pattern.EvaluationRequest, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
 
 	registryCache := &registry.RegistryEntityCache{}
 
@@ -437,13 +543,18 @@ func processEvaluationResponse(registryManager *registry.RegistryManager, evalPa
 			compFilter.ModelName = _c.ModelReference.Name
 		}
 
-		entities, _, _, _ := registryManager.GetEntitiesMemoized(compFilter, registryCache)
+		entities, _, _, _ := reg.GetEntitiesMemoized(compFilter, registryCache)
 		if len(entities) == 0 {
 			unknownComponents = append(unknownComponents, &_c)
 			continue
 		}
-		_component, _ := entities[0].(*component.ComponentDefinition)
+		_component, ok := registryComponentDefinitionToV1beta1(entities[0])
+		if !ok {
+			unknownComponents = append(unknownComponents, &_c)
+			continue
+		}
 
+		originalStyles := _c.Styles
 		_component.ID = _c.ID
 		if _c.DisplayName != "" {
 			_component.DisplayName = _c.DisplayName
@@ -452,9 +563,19 @@ func processEvaluationResponse(registryManager *registry.RegistryManager, evalPa
 		}
 
 		defaultCapabilities := []capability.Capability{} // only assign empty capabilities for component declarations
-		_component.Metadata.IsAnnotation = _c.Metadata.IsAnnotation
+		// Preserve authoritative classification from the component registry definition.
+		// Propagate annotation status only when explicitly marked on the synthesized component.
+		if _c.Metadata.IsAnnotation {
+			_component.Metadata.IsAnnotation = true
+		}
 		_component.Configuration = _c.Configuration
 		_component.Capabilities = &defaultCapabilities
+		if originalStyles != nil && originalStyles.Position != nil {
+			if _component.Styles == nil {
+				_component.Styles = &legacycoremodel.ComponentStyles{}
+			}
+			_component.Styles.Position = originalStyles.Position
+		}
 		compsAdded = append(compsAdded, *_component)
 	}
 
@@ -468,6 +589,7 @@ func processEvaluationResponse(registryManager *registry.RegistryManager, evalPa
 	evalResponse.Trace.ComponentsUpdated = compsUpdated
 
 	cmps := append(compsAdded, compsUpdated...)
+	hydrateAddComponentActions(evalResponse.Actions, compsAdded)
 
 	if evalPayload.Options != nil && evalPayload.Options.ReturnDiffOnly != nil && *evalPayload.Options.ReturnDiffOnly {
 		evalResponse.Design.Relationships = []*relationship.RelationshipDefinition{}
@@ -513,6 +635,204 @@ func processEvaluationResponse(registryManager *registry.RegistryManager, evalPa
 	return unknownComponents
 }
 
+func hydrateAddComponentActions(actions []pattern.Action, compsAdded []component.ComponentDefinition) {
+	if len(actions) == 0 || len(compsAdded) == 0 {
+		return
+	}
+
+	componentsByID := map[string]component.ComponentDefinition{}
+	for _, comp := range compsAdded {
+		componentsByID[comp.ID.String()] = comp
+	}
+	actionItemsByID := map[string]map[string]interface{}{}
+
+	for idx := range actions {
+		if actions[idx].Op != "add_component" {
+			continue
+		}
+		id := actionItemID(actions[idx])
+		if id == "" {
+			continue
+		}
+		comp, ok := componentsByID[id]
+		if !ok {
+			continue
+		}
+		item, ok := actionItemsByID[id]
+		if !ok {
+			item, ok = componentDefinitionToMap(&comp)
+			if !ok {
+				continue
+			}
+			actionItemsByID[id] = item
+		}
+		if actions[idx].Value == nil {
+			actions[idx].Value = map[string]interface{}{}
+		}
+		actions[idx].Value["item"] = item
+	}
+}
+
+func actionItemID(action pattern.Action) string {
+	if action.Value == nil {
+		return ""
+	}
+	item, ok := action.Value["item"].(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	id, ok := item["id"].(string)
+	if !ok {
+		return ""
+	}
+	return id
+}
+
+func componentDefinitionToMap(comp *component.ComponentDefinition) (map[string]interface{}, bool) {
+	raw, err := json.Marshal(comp)
+	if err != nil {
+		return nil, false
+	}
+	var item map[string]interface{}
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return nil, false
+	}
+	return item, true
+}
+
+// registryComponentDefinitionToV1beta1 bridges the v1beta3 ComponentDefinition
+// the meshkit registry returns into the v1beta1 ComponentDefinition that
+// pattern.PatternFile.Components is typed against. This handler — and every
+// caller of processEvaluationResponse — operates on v1beta1; v1beta3 is only
+// the registry's storage representation.
+//
+// Mechanism: a shallow field copy that keeps pointer- and reference-typed
+// inner fields (Model, Styles, Capabilities, Configuration,
+// Metadata.AdditionalProperties, ModelID) aliased across both versions, so
+// later in-place mutations meshkit helpers (e.g.
+// orchestration.EnrichComponentWithMesheryMetadata) might make through one
+// of those pointers remain visible from the v1beta1 view. This parallels
+// the existing models/pattern/utils.ComponentV1beta3ToV1beta2 bridge — same
+// pattern, different target version.
+//
+// Why not json.Marshal/json.Unmarshal: a JSON round-trip silently drops
+// fields whose tags differ across versions (already true today —
+// v1beta1 uses `json:"created_at,omitempty"` while v1beta3 uses
+// `json:"createdAt"`) and deep-clones the inner pointer targets, which
+// breaks the alias contract the existing bridge documents. Future tag
+// drift would compound the data loss with no compile-time signal.
+func registryComponentDefinitionToV1beta1(entity interface{}) (*component.ComponentDefinition, bool) {
+	if entity == nil {
+		return nil, false
+	}
+	src, ok := entity.(*componentv1beta3.ComponentDefinition)
+	if !ok || src == nil {
+		return nil, false
+	}
+	if src.Component.Kind == "" {
+		return nil, false
+	}
+	dst := &component.ComponentDefinition{
+		ID:             src.ID,
+		SchemaVersion:  src.SchemaVersion,
+		Version:        src.Version,
+		DisplayName:    src.DisplayName,
+		Description:    src.Description,
+		Format:         component.ComponentDefinitionFormat(src.Format),
+		Model:          src.Model,
+		ModelReference: src.ModelReference,
+		Styles:         src.Styles,
+		Capabilities:   src.Capabilities,
+		Metadata: component.ComponentDefinition_Metadata{
+			Genealogy:             src.Metadata.Genealogy,
+			IsAnnotation:          src.Metadata.IsAnnotation,
+			IsNamespaced:          src.Metadata.IsNamespaced,
+			Published:             src.Metadata.Published,
+			InstanceDetails:       src.Metadata.InstanceDetails,
+			ConfigurationUISchema: src.Metadata.ConfigurationUISchema,
+			AdditionalProperties:  src.Metadata.AdditionalProperties,
+		},
+		Configuration: src.Configuration,
+		Component: component.Component{
+			Kind:    src.Component.Kind,
+			Version: src.Component.Version,
+			Schema:  src.Component.Schema,
+		},
+		CreatedAt: src.CreatedAt,
+		UpdatedAt: src.UpdatedAt,
+		ModelId:   src.ModelID,
+	}
+	if src.Status != nil {
+		st := component.ComponentDefinitionStatus(*src.Status)
+		dst.Status = &st
+	}
+	return dst, true
+}
+
+// runRelationshipEvaluation runs eval behind a panic-recovery boundary and
+// fans the result out to both the per-request channels and the coalescing
+// tracker so coalesced followers unblock on every termination path
+// (success, error, cancellation, panic).
+//
+// A panic inside EvaluateDesign (engine bug, malformed design, nil deref
+// deep in the registry) used to crash the whole Meshery process: an
+// unrecovered panic in a non-handler goroutine is fatal in Go, and
+// gorilla/mux's per-request recovery does not extend to goroutines a
+// handler spawns. In CI this manifested as the e2e suite cascading from
+// one failed /relationships/evaluate call to ECONNREFUSED on every
+// subsequent request. Centralising the recovery here keeps the server
+// alive and lets the requesting client see a 500.
+//
+// Defined at package scope (rather than inlined as an anonymous goroutine)
+// so the panic path is unit-testable without standing up the full HTTP
+// handler dependency tree.
+func runRelationshipEvaluation(
+	ctx context.Context,
+	log logger.Handler,
+	tracker *evaluationTracker,
+	designKey string,
+	eval func() (pattern.EvaluationResponse, error),
+	respCh chan<- pattern.EvaluationResponse,
+	errCh chan<- error,
+) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		// Stack stays server-side: ErrPolicyEval flows the inner error
+		// string into the JSON longDescription returned to API clients,
+		// so the full stack is logged here and only the panic value
+		// propagates to errCh / coalesced followers / the response body.
+		panicErr := fmt.Errorf("panic during relationship evaluation: %v", r)
+		if log != nil {
+			log.Error(fmt.Errorf("%s\n%s", panicErr.Error(), debug.Stack()))
+		}
+		tracker.publish(designKey, evalResult{err: panicErr})
+		// Non-blocking send: if the leader's select already returned
+		// via ctx.Done() the receiver is gone and a blocking send
+		// would leak this goroutine forever.
+		select {
+		case errCh <- panicErr:
+		default:
+		}
+	}()
+
+	if ctx.Err() != nil {
+		tracker.publish(designKey, evalResult{err: ctx.Err()})
+		return
+	}
+
+	resp, err := eval()
+	if err != nil {
+		tracker.publish(designKey, evalResult{err: err})
+		errCh <- err
+		return
+	}
+	tracker.publish(designKey, evalResult{resp: resp})
+	respCh <- resp
+}
+
 func (h *Handler) EvaluateRelationshipPolicy(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -520,35 +840,75 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	// Wall-clock timeout bounds the HTTP response; the eval goroutine
 	// may still run to completion in the background.
-	evalCtx, cancel := context.WithTimeout(r.Context(), policyEvalTimeout())
+	evalTimeout := h.policyEvalTimeout()
+	evalCtx, cancel := context.WithTimeout(r.Context(), evalTimeout)
 	defer cancel()
 
 	token, _ := evalCtx.Value(models.TokenCtxKey).(string)
 
-	userUUID := user.ID
 	defer func() {
 		_ = r.Body.Close()
 	}()
 
-	eventBuilder := events.NewEvent().FromSystem(*h.SystemID).FromUser(userUUID).WithCategory("relationship").WithAction("evaluation")
-
-	body, err := io.ReadAll(r.Body)
+	const maxPolicyPayloadSize = 4 << 20 // 4MB
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxPolicyPayloadSize))
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			if h.log != nil {
+				h.log.Error(ErrRequestBody(err))
+			}
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
+	if len(body) == 0 {
+		err := fmt.Errorf("request body is empty")
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
 
 	relationshipPolicyEvalPayload := pattern.EvaluationRequest{}
 	err = json.Unmarshal(body, &relationshipPolicyEvalPayload)
-
 	if err != nil {
-		h.log.Error(ErrDecoding(err, "design file"))
+		if h.log != nil {
+			h.log.Error(ErrDecoding(err, "design file"))
+		}
 		writeMeshkitError(rw, ErrDecoding(err, "design file"), http.StatusBadRequest)
 		return
 	}
+
+	userUUID := user.ID
+	var systemID legacycoremodel.Uuid
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+
+	eventBuilder := events.NewEvent().FromSystem(systemID).FromOwner(userUUID).WithCategory("relationship").WithAction("evaluation")
+
 	// decode the pattern file
 	patternUUID := relationshipPolicyEvalPayload.Design.ID
 	eventBuilder.ActedUpon(patternUUID)
@@ -558,91 +918,135 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	leader, waitCh := h.evalTracker.acquire(designKey)
 
 	if !leader {
-		h.log.Debug("coalescing relationship evaluation request for design ", designKey)
+		if h.log != nil {
+			h.log.Debug("coalescing relationship evaluation request for design ", designKey)
+		}
 		select {
 		case result := <-waitCh:
 			h.writeEvaluationResult(rw, result)
 			return
 		case <-evalCtx.Done():
-			h.writeEvalCtxError(rw, evalCtx)
+			h.writeEvalCtxError(rw, evalCtx, evalTimeout)
 			return
 		}
 	}
 
+	evalStart := time.Now()
 	evalRespChan := make(chan pattern.EvaluationResponse, 1)
 	evalErrChan := make(chan error, 1)
 
-	go func() {
-		// Skip evaluation if the request was already cancelled
-		if evalCtx.Err() != nil {
-			h.evalTracker.publish(designKey, evalResult{err: evalCtx.Err()})
-			return
-		}
-		evaluationResponse, err := h.EvaluateDesign(relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
-
-		if err != nil {
-			h.evalTracker.publish(designKey, evalResult{err: err})
-			evalErrChan <- err
-		} else {
-			h.evalTracker.publish(designKey, evalResult{resp: evaluationResponse})
-			evalRespChan <- evaluationResponse
-		}
-	}()
+	go runRelationshipEvaluation(
+		evalCtx,
+		h.log,
+		h.evalTracker,
+		designKey,
+		func() (pattern.EvaluationResponse, error) {
+			return h.EvaluateDesign(relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
+		},
+		evalRespChan,
+		evalErrChan,
+	)
 
 	select {
 
 	case err := <-evalErrChan:
-		h.log.Debug(err)
+		if h.log != nil {
+			h.log.Debug(err)
+		}
 		// log an event
 		writeMeshkitError(rw, ErrPolicyEval(err), http.StatusInternalServerError)
 		return
 
 	case evaluationResponse := <-evalRespChan:
-		// include trace instead of design file in the event
+		evalDuration := time.Since(evalStart)
+		// the event carries the design's identity and an evaluation summary, never the design itself
 		description := fmt.Sprintf("Relationship evaluation complete: %d changes in '%s' at version '%s'", len(evaluationResponse.Actions), evaluationResponse.Design.Name, evaluationResponse.Design.Version)
 		event := eventBuilder.WithDescription(description).
-			WithMetadata(map[string]interface{}{
-				"history_title":       fmt.Sprintf("%d changes made at version %s", len(evaluationResponse.Actions), evaluationResponse.Design.Version),
-				"trace":               evaluationResponse.Trace,
-				"evaluation_response": evaluationResponse,
-				"evaluated_at":        *evaluationResponse.Timestamp,
-			}).WithSeverity(events.Informational).Build()
-		go func() {
-			_ = provider.PersistEvent(*event, token)
-		}()
+			WithMetadata(buildPolicyEvaluationEventMetadata(evaluationResponse, models.ServerURLFromRequest(r), evalDuration)).
+			WithSeverity(events.Informational).Build()
+		if provider != nil && event != nil {
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if h.log != nil {
+							h.log.Error(fmt.Errorf("recovered from panic in PersistEvent: %v", r))
+						}
+					}
+				}()
+				_, _ = provider.PersistEvent(*event, token)
+			}()
+		}
 
 		h.writeEvaluationResult(rw, evalResult{resp: evaluationResponse})
 	case <-evalCtx.Done():
 		// Unblock any followers waiting on this designID.
 		h.evalTracker.publish(designKey, evalResult{err: errEvalTimeout})
-		h.writeEvalCtxError(rw, evalCtx)
+		h.writeEvalCtxError(rw, evalCtx, evalTimeout)
 		return
 	}
 }
 
 func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResult) {
 	if result.err != nil {
-		h.log.Debug(result.err)
+		if h.log != nil {
+			h.log.Debug(result.err)
+		}
 		writeMeshkitError(rw, ErrPolicyEval(result.err), http.StatusInternalServerError)
 		return
 	}
 	ec := json.NewEncoder(rw)
-	if err := ec.Encode(result.resp); err != nil {
+	design := any(result.resp.Design)
+	if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&result.resp.Design); bridgeErr == nil && bridged != nil {
+		design = bridged
+	} else if bridgeErr != nil {
+		if h.log != nil {
+			h.log.Warnf("failed to bridge evaluation response design for canonical wire encoding: %v", bridgeErr)
+		}
+	}
+	response := struct {
+		Design         any              `json:"design"`
+		EvaluationHash *string          `json:"evaluationHash,omitempty"`
+		SchemaVersion  any              `json:"schemaVersion"`
+		Timestamp      *time.Time       `json:"timestamp,omitempty"`
+		Trace          pattern.Trace    `json:"trace"`
+		Actions        []pattern.Action `json:"actions"`
+	}{
+		Design:         design,
+		EvaluationHash: result.resp.EvaluationHash,
+		SchemaVersion:  result.resp.SchemaVersion,
+		Timestamp:      result.resp.Timestamp,
+		Trace:          result.resp.Trace,
+		Actions:        result.resp.Actions,
+	}
+	if err := ec.Encode(response); err != nil {
 		// Response body has already started streaming via json.Encoder —
 		// a partial JSON envelope is on the wire and a fresh error
 		// response would corrupt it, so log only.
-		h.log.Error(models.ErrEncoding(err, "policy evaluation response"))
+		if h.log != nil {
+			h.log.Error(models.ErrEncoding(err, "policy evaluation response"))
+		}
 	}
 }
 
-func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context) {
+// writeEvalCtxError reports why evalCtx ended. timeout is the value that
+// bounded the evaluation, so the log line and the 504 name the same timeout.
+func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context, timeout time.Duration) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		timeout := policyEvalTimeout()
-		h.log.Warnf("relationship policy evaluation exceeded %s", timeout)
+		if h.log != nil {
+			h.log.Warnf("relationship policy evaluation exceeded %s", timeout)
+		}
 		writeMeshkitError(rw, ErrPolicyEvalTimeout(timeout), http.StatusGatewayTimeout)
 		return
 	}
-	h.log.Info("Evaluation terminated: request context closed")
+	if ctx.Err() != nil {
+		if h.log != nil {
+			h.log.Debug(ctx.Err())
+		}
+		writeMeshkitError(rw, ErrPolicyEval(ctx.Err()), http.StatusInternalServerError)
+	}
+	if h.log != nil {
+		h.log.Info("Evaluation terminated: request context closed")
+	}
 }
 
 // Needs to be reinstiated inorder to load the policies based on the evaluation queries.
@@ -693,10 +1097,11 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 		greedy = true
 	}
 
-	entities, _, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		Kind:      name,
 		ModelName: typ,
 		Greedy:    greedy,
+		Limit:     limit,
 		Offset:    offset,
 		OrderOn:   order,
 		Sort:      sort,
@@ -710,10 +1115,10 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 	}
 
 	response := models.MeshmodelPoliciesAPIResponse{
-		Page:     page,
-		PageSize: int(pgSize),
-		TotalCount: 0,
-		Policies: entities,
+		Page:       page,
+		PageSize:   int(pgSize),
+		TotalCount: totalCount,
+		Policies:   entities,
 	}
 
 	if err := enc.Encode(response); err != nil {
@@ -736,9 +1141,10 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 		greedy = true
 	}
 
-	entities, _, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		ModelName: typ,
 		Greedy:    greedy,
+		Limit:     limit,
 		Offset:    offset,
 		OrderOn:   order,
 		Sort:      sort,
@@ -753,10 +1159,10 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 	}
 
 	response := models.MeshmodelPoliciesAPIResponse{
-		Page:     page,
-		PageSize: int(pgSize),
-		TotalCount: 0,
-		Policies: entities,
+		Page:       page,
+		PageSize:   int(pgSize),
+		TotalCount: totalCount,
+		Policies:   entities,
 	}
 
 	if err := enc.Encode(response); err != nil {

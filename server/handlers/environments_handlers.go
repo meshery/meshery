@@ -7,24 +7,23 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/gorilla/mux"
-	openapi_types "github.com/oapi-codegen/runtime/types"
+	"github.com/gofrs/uuid"
 
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/schemas/models/v1beta1/environment"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/v1beta3/environment"
+	"gorm.io/gorm"
 )
 
 // environmentPayloadWire is a handler-local dual-accept wrapper around
-// environment.EnvironmentPayload. The schemas-generated struct tags
-// OrgId as json:"organization_id" (required by the current published
-// v1beta1 contract), but the canonical wire contract and every in-repo
-// consumer now emit the camelCase `organizationId`. Because Go's
-// encoding/json case-insensitive tag fallback will not match across an
-// underscore boundary, a struct tagged `organization_id` would silently
-// drop a JSON key of `organizationId`. This wrapper intercepts both
-// spellings during the Phase 2 deprecation window. Canonical wins when
-// both are present. Retire once schemas v1beta2 flips the tag and this
-// handler consumes the new version.
+// environment.EnvironmentPayload (now v1beta3, canonical camelCase). The
+// canonical wire form emits `organizationId`; the legacy `organization_id`
+// spelling is still accepted for the Phase 2 deprecation window so any
+// unmigrated client (e.g. mesheryctl) keeps working. Go's encoding/json
+// case-insensitive tag fallback does NOT match across an underscore
+// boundary, so the legacy spelling cannot simply piggy-back on the
+// canonical tag. Canonical wins when both are present. Retire once every
+// known consumer is on the canonical spelling.
 type environmentPayloadWire struct {
 	environment.EnvironmentPayload
 }
@@ -33,13 +32,13 @@ func (p *environmentPayloadWire) UnmarshalJSON(data []byte) error {
 	type alias environment.EnvironmentPayload
 	aux := struct {
 		*alias
-		OrgIdCamel  *openapi_types.UUID `json:"organizationId,omitempty"`
-		OrgIdSnake  *openapi_types.UUID `json:"organization_id,omitempty"`
+		OrgIdCamel *uuid.UUID `json:"organizationId,omitempty"`
+		OrgIdSnake *uuid.UUID `json:"organization_id,omitempty"`
 	}{alias: (*alias)(&p.EnvironmentPayload)}
 
-	// Zero OrgId so a reused receiver does not carry stale data when the
+	// Zero OrgID so a reused receiver does not carry stale data when the
 	// next payload omits both spellings.
-	p.OrgId = openapi_types.UUID{}
+	p.OrgID = uuid.UUID{}
 
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -47,9 +46,9 @@ func (p *environmentPayloadWire) UnmarshalJSON(data []byte) error {
 	// Canonical wins when both are supplied.
 	switch {
 	case aux.OrgIdCamel != nil:
-		p.OrgId = *aux.OrgIdCamel
+		p.OrgID = *aux.OrgIdCamel
 	case aux.OrgIdSnake != nil:
-		p.OrgId = *aux.OrgIdSnake
+		p.OrgID = *aux.OrgIdSnake
 	}
 	return nil
 }
@@ -71,8 +70,13 @@ func (h *Handler) GetEnvironments(w http.ResponseWriter, req *http.Request, _ *m
 	}
 	resp, err := provider.GetEnvironments(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"), orgID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		handlerErr := ErrGetEnvironments(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -82,8 +86,19 @@ func (h *Handler) GetEnvironments(w http.ResponseWriter, req *http.Request, _ *m
 	}
 }
 
+// isNotFoundError reports whether err represents a missing record, either by
+// MeshKit error code, raw GORM ErrRecordNotFound, or HTTP 404 provider status.
+func isNotFoundError(err error, status int) bool {
+	return meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode ||
+		errors.Is(err, gorm.ErrRecordNotFound) ||
+		status == http.StatusNotFound
+}
+
 func (h *Handler) GetEnvironmentByIDHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	environmentID := mux.Vars(r)["id"]
+	environmentID, ok := h.requirePathUUID(w, r, "id")
+	if !ok {
+		return
+	}
 	q := r.URL.Query()
 	orgID := q.Get("orgId")
 	if orgID == "" {
@@ -93,8 +108,14 @@ func (h *Handler) GetEnvironmentByIDHandler(w http.ResponseWriter, r *http.Reque
 	}
 	resp, err := provider.GetEnvironmentByID(r, environmentID, orgID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrGetEnvironment(err)
+		h.log.Error(handlerErr)
+		status := providerStatus(err)
+		if isNotFoundError(err, status) {
+			writeMeshkitError(w, handlerErr, http.StatusNotFound)
+			return
+		}
+		writeMeshkitError(w, handlerErr, status)
 		return
 	}
 
@@ -125,8 +146,9 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	environment := wire.EnvironmentPayload
 	resp, err := provider.SaveEnvironment(req, &environment, "", false)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrSaveEnvironment(err)
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -141,11 +163,20 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 }
 
 func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	environmentID := mux.Vars(r)["id"]
+	environmentID, ok := h.requirePathUUID(w, r, "id")
+	if !ok {
+		return
+	}
 	resp, err := provider.DeleteEnvironment(r, environmentID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrDeleteEnvironment(err)
+		h.log.Error(handlerErr)
+		status := providerStatus(err)
+		if isNotFoundError(err, status) {
+			writeMeshkitError(w, handlerErr, http.StatusNotFound)
+			return
+		}
+		writeMeshkitError(w, handlerErr, status)
 		return
 	}
 
@@ -156,7 +187,10 @@ func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	environmentID := mux.Vars(req)["id"]
+	environmentID, ok := h.requirePathUUID(w, req, "id")
+	if !ok {
+		return
+	}
 	bd, err := io.ReadAll(req.Body)
 	if err != nil {
 		h.log.Error(ErrRequestBody(err))
@@ -177,15 +211,22 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	environment := wire.EnvironmentPayload
 	resp, err := provider.UpdateEnvironment(req, &environment, environmentID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrUpdateEnvironment(err)
+		h.log.Error(handlerErr)
+		status := providerStatus(err)
+		if isNotFoundError(err, status) {
+			writeMeshkitError(w, handlerErr, http.StatusNotFound)
+			return
+		}
+		writeMeshkitError(w, handlerErr, status)
 		return
 	}
 
 	respJSON, err := json.Marshal(resp)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, models.ErrMarshal(err, "environment update response"), http.StatusInternalServerError)
+		marshalErr := models.ErrMarshal(err, "environment update response")
+		h.log.Error(marshalErr)
+		writeMeshkitError(w, marshalErr, http.StatusInternalServerError)
 		return
 	}
 	description := fmt.Sprintf("Environment %s updated.", environment.Name)
@@ -193,21 +234,27 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, err = w.Write(respJSON)
-	if err != nil {
-		h.log.Error(ErrGetResult(err))
+	if _, err = w.Write(respJSON); err != nil {
 		// Headers already committed; log only. Writing another body would corrupt the stream.
+		h.log.Error(err)
 		return
 	}
 }
 
 func (h *Handler) AddConnectionToEnvironmentHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	environmentID := mux.Vars(r)["environmentID"]
-	connectionID := mux.Vars(r)["connectionID"]
+	environmentID, ok := h.requirePathUUID(w, r, "environmentID")
+	if !ok {
+		return
+	}
+	connectionID, ok := h.requirePathUUID(w, r, "connectionID")
+	if !ok {
+		return
+	}
 	resp, err := provider.AddConnectionToEnvironment(r, environmentID, connectionID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrEnvironmentConnection(err, "assign connection to")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -218,12 +265,19 @@ func (h *Handler) AddConnectionToEnvironmentHandler(w http.ResponseWriter, r *ht
 }
 
 func (h *Handler) RemoveConnectionFromEnvironmentHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	environmentID := mux.Vars(r)["environmentID"]
-	connectionID := mux.Vars(r)["connectionID"]
+	environmentID, ok := h.requirePathUUID(w, r, "environmentID")
+	if !ok {
+		return
+	}
+	connectionID, ok := h.requirePathUUID(w, r, "connectionID")
+	if !ok {
+		return
+	}
 	resp, err := provider.RemoveConnectionFromEnvironment(r, environmentID, connectionID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusNotFound)
+		handlerErr := ErrEnvironmentConnection(err, "remove connection from")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
@@ -234,12 +288,20 @@ func (h *Handler) RemoveConnectionFromEnvironmentHandler(w http.ResponseWriter, 
 }
 
 func (h *Handler) GetConnectionsOfEnvironmentHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	environmentID := mux.Vars(r)["environmentID"]
+	environmentID, ok := h.requirePathUUID(w, r, "environmentID")
+	if !ok {
+		return
+	}
 	q := r.URL.Query()
 	resp, err := provider.GetConnectionsOfEnvironment(r, environmentID, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		writeMeshkitError(w, ErrGetResult(err), http.StatusInternalServerError)
+		if isPaginationError(err) {
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+		handlerErr := ErrEnvironmentConnection(err, "list the connections of")
+		h.log.Error(handlerErr)
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

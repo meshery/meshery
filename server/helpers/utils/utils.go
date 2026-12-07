@@ -33,6 +33,31 @@ const (
 	DefVersion            = "1.0.0"
 )
 
+// SplitAndTrim splits s on any rune that appears in delims, trims whitespace
+// from each resulting field, and discards empty entries. Use this when reading
+// delimited values from an environment variable via viper.GetString:
+// viper.GetStringSlice does not split a single delimited env-var value into
+// multiple slice entries when AutomaticEnv is enabled, so the whole string
+// flows through as one element. Pass the full set of expected separator
+// characters — e.g. ", \t\n\r" — to accept either comma-separated or
+// whitespace-separated configurations, which both forms appear across the
+// Meshery manifests in install/.
+func SplitAndTrim(s, delims string) []string {
+	if s == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(s, func(r rune) bool {
+		return strings.ContainsRune(delims, r)
+	})
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // RecursiveCastMapStringInterfaceToMapStringInterface will convert a
 // map[string]interface{} recursively => map[string]interface{}
 func RecursiveCastMapStringInterfaceToMapStringInterface(in map[string]interface{}) map[string]interface{} {
@@ -123,18 +148,6 @@ func ToMapStringInterface(mp interface{}) map[string]interface{} {
 	return res
 }
 
-func IsClosed[K any](ch chan K) bool {
-	if ch == nil {
-		return true
-	}
-	select {
-	case <-ch:
-		return true
-	default:
-	}
-	return false
-}
-
 const UI = "../../ui/public/static/img/meshmodels" //Relative to cmd/main.go
 var UISVGPaths = make([]string, 1)
 
@@ -156,12 +169,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 		}
 		successCreatingDirectory = true
 
-		f, err := os.Create(filepath.Join(path, filename+"-color.svg"))
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		_, err = f.WriteString(svgColor)
+		err = os.WriteFile(filepath.Join(path, filename+"-color.svg"), []byte(svgColor), 0644)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -179,12 +187,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 		}
 		successCreatingDirectory = true
 
-		f, err := os.Create(filepath.Join(path, filename+"-white.svg"))
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		_, err = f.WriteString(svgWhite)
+		err = os.WriteFile(filepath.Join(path, filename+"-white.svg"), []byte(svgWhite), 0644)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -201,12 +204,7 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 		}
 		successCreatingDirectory = true
 
-		f, err := os.Create(filepath.Join(path, filename+"-complete.svg"))
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		_, err = f.WriteString(svgComplete)
+		err = os.WriteFile(filepath.Join(path, filename+"-complete.svg"), []byte(svgComplete), 0644)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -313,7 +311,7 @@ func GetComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
 	return fmt.Sprintf("%s.%s", "settings", path)
 }
 
-// Prunes the diff part present in the k8s response message.
+// FormatK8sMessage prunes the diff part present in the k8s response message.
 // Diff corresponds to the previous change and applied change, and doesn't contain any info which can be helpful to the user.
 // If we want we can show this in a CodeEditor component.
 func FormatK8sMessage(message string) string {

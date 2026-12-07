@@ -56,10 +56,19 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context
 	userUUID := uuid.FromStringOrNil(userID)
 
 	man, err := GetK8sMeshModelComponents(config)
+	genErr := err
 	eventMetadata := make(map[string]interface{}, 0)
-	ctx := models.K8sContextsFromKubeconfig(*provider, userID, ec, config, &mesheryInstanceID, eventMetadata, log)
-	if err != nil {
-		return ErrCreatingKubernetesComponents(err, ctxID)
+	// config belongs to a context Meshery already registered: uploads lost
+	// their exec and auth-provider contexts at discovery, and
+	// GetK8sMeshModelComponents above has already built a client from it.
+	ctx := models.K8sContextsFromKubeconfigWithOptions(*provider, userID, ec, config, &mesheryInstanceID, eventMetadata, log, models.KubeconfigDiscoveryOptions{Source: models.KubeconfigFromServer})
+	if genErr != nil {
+		if len(man) == 0 {
+			return ErrCreatingKubernetesComponents(genErr, ctxID)
+		}
+		if log != nil {
+			log.Warn(ErrCreatingKubernetesComponents(genErr, ctxID))
+		}
 	}
 	if man == nil {
 		return ErrCreatingKubernetesComponents(errors.New("generated components are nil"), ctxID)
@@ -76,11 +85,11 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context
 		if models.K8sMeshModelMetadata.Capabilities != nil {
 			c.Capabilities = models.K8sMeshModelMetadata.Capabilities
 		}
-		isRegistranError, isModelError, err = reg.RegisterEntity(connection.Connection{
+		isRegistranError, isModelError, err = reg.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
 			Kind:     "kubernetes",
 			Type:     "registry",
 			Metadata: k8sContext,
-		}, &c)
+		}), &c)
 		helpers.HandleError(connection.Connection{
 			Kind: "kubernetes"}, &c, err, isModelError, isRegistranError)
 		count++
@@ -89,18 +98,31 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context
 	if err != nil {
 		return err
 	}
-	event := events.NewEvent().ActedUpon(connectionUUID).WithCategory("kubernetes_components").WithAction("registration").FromSystem(mesheryInstanceID).FromUser(userUUID).WithSeverity(events.Informational).WithDescription(fmt.Sprintf("%d Kubernetes components registered for %s", count, ctxName)).WithMetadata(map[string]interface{}{
+
+	eventMeta := map[string]interface{}{
 		"doc": "https://docs.meshery.io/tasks/lifecycle-management",
-	}).Build()
+	}
+	eventSeverity := events.Informational
+	eventDescription := fmt.Sprintf("%d Kubernetes components registered for %s", count, ctxName)
+	if genErr != nil {
+		eventSeverity = events.Warning
+		eventDescription = fmt.Sprintf("%d Kubernetes components registered with warnings for %s", count, ctxName)
+		eventMeta["partial"] = true
+		eventMeta["warning"] = genErr.Error()
+	}
+
+	event := events.NewEvent().ActedUpon(connectionUUID).WithCategory("kubernetes_components").WithAction("registration").FromSystem(mesheryInstanceID).FromOwner(userUUID).WithSeverity(eventSeverity).WithDescription(eventDescription).WithMetadata(eventMeta).Build()
 	_, err = helpers.FailedEventCompute("Kubernetes", mesheryInstanceID, provider, userID, ec)
 	if err != nil {
 		return err
 	}
 	//if want to log we can use the above function in future to log the error in terminal.
 
-	_ = (*provider).PersistSystemEvent(*event)
-	ec.Publish(userUUID, event)
-	return
+	_ = models.PersistAndPublishSystemEvent(*provider, ec, userUUID, event)
+	if genErr != nil {
+		return models.NewErrPartialRegistration(genErr)
+	}
+	return nil
 }
 
 func writeK8sMetadata(comp *component.ComponentDefinition, reg *registry.RegistryManager) {
@@ -132,26 +154,71 @@ type Entry struct {
 	URL string `json:"serverRelativeURL"`
 }
 
-func mergeAllAPIResults(content []byte, cli *kubernetes.Client) [][]byte {
+type apiResult struct {
+	path    string
+	content []byte
+}
+
+// mergeAllAPIResults fetches the OpenAPI v3 document of every API group listed
+// in the /openapi/v3 index. A group that cannot be fetched does not discard the
+// others: the documents that were fetched are returned together with an error
+// naming every group that failed.
+func mergeAllAPIResults(content []byte, cli *kubernetes.Client) ([]apiResult, error) {
 	var res OpenAPIV3Response
-	_ = json.Unmarshal(content, &res)
-	m := make([][]byte, 0)
+	if err := json.Unmarshal(content, &res); err != nil {
+		return nil, fmt.Errorf("failed to decode Kubernetes OpenAPI v3 index: %w", err)
+	}
+	m := make([]apiResult, 0)
+	var errs []error
 	for k, path := range res.Paths {
 		if !strings.HasPrefix(k, "api") {
 			continue
+		}
+		apiPath := path.URL
+		if apiPath == "" {
+			apiPath = k
 		}
 		req := cli.KubeClient.RESTClient().Get().RequestURI(path.URL)
 		res := req.Do(context.Background())
 		content, err := res.Raw()
 		if err != nil {
-			return nil
+			errs = append(errs, fmt.Errorf("failed to fetch OpenAPI document for API group %s: %w", apiPath, err))
+			continue
 		}
-		m = append(m, content)
+		m = append(m, apiResult{
+			path:    apiPath,
+			content: content,
+		})
 	}
-	return m
+	return m, errors.Join(errs...)
 }
 
-// move to meshmodel
+// extractCRDsFromManifests extracts CRD schemas from manifest responses, preserving
+// the API path for any failures so errors identify the specific failing API group.
+func extractCRDsFromManifests(contents []apiResult, arrAPIResources []string) ([]crdResponse, error) {
+	var crds []crdResponse
+	var errs []error
+	for _, res := range contents {
+		extractedCRDs, err := getCRDsFromManifest(string(res.content), arrAPIResources)
+		if err != nil {
+			if res.path != "" {
+				errs = append(errs, fmt.Errorf("%s: %w", res.path, err))
+			} else {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		crds = append(crds, extractedCRDs...)
+	}
+	if len(errs) > 0 {
+		return crds, patterncore.ErrGetK8sComponents(errors.Join(errs...))
+	}
+	return crds, nil
+}
+
+// GetK8sMeshModelComponents fetches Kubernetes CRDs and OpenAPI definitions using the given kubeconfig and converts them into MeshModel component definitions.
+// When only some API groups fail OpenAPI fetch or discovery, the components of the healthy groups
+// are returned together with the joined error; it fails with no components only when nothing is usable.
 func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefinition, error) {
 	cli, err := kubernetes.New(kubeconfig)
 	if err != nil {
@@ -181,10 +248,19 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
-	contents := mergeAllAPIResults(content, cli)
-	apiResources, err := getAPIRes(cli)
-	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+	contents, fetchErr := mergeAllAPIResults(content, cli)
+	if len(contents) == 0 {
+		if fetchErr == nil {
+			fetchErr = errors.New("the Kubernetes OpenAPI v3 index lists no API group documents")
+		}
+		return nil, patterncore.ErrGetK8sComponents(fetchErr)
+	}
+	apiResources, discoveryErr := getAPIRes(cli)
+	if len(apiResources) == 0 {
+		if discoveryErr == nil {
+			discoveryErr = errors.New("the Kubernetes API discovery returned no resources")
+		}
+		return nil, patterncore.ErrGetK8sComponents(errors.Join(fetchErr, discoveryErr))
 	}
 
 	var arrAPIResources []string
@@ -193,10 +269,7 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 		kindToNamespace[api.Kind] = api.Namespaced
 		arrAPIResources = append(arrAPIResources, res)
 	}
-	var crds []crdResponse
-	for _, content := range contents {
-		crds = append(crds, getCRDsFromManifest(string(content), arrAPIResources)...)
-	}
+	crds, extractErr := extractCRDsFromManifests(contents, arrAPIResources)
 	components := make([]component.ComponentDefinition, 0)
 	for _, crd := range crds {
 		m := make(map[string]interface{})
@@ -234,7 +307,20 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 		}
 		components = append(components, c)
 	}
-	return components, nil
+	if fetchErr != nil {
+		fetchErr = patterncore.ErrGetK8sComponents(fetchErr)
+	}
+	if discoveryErr != nil {
+		discoveryErr = patterncore.ErrGetK8sComponents(discoveryErr)
+	}
+	err = errors.Join(fetchErr, discoveryErr, extractErr)
+	if len(components) == 0 && err == nil {
+		return nil, patterncore.ErrGetK8sComponents(errors.New("no Kubernetes components could be generated from the fetched OpenAPI documents"))
+	}
+	// Components from the API groups that were fetched and discovered are
+	// returned alongside the error, so the caller can register them and report
+	// the failures.
+	return components, err
 }
 
 const customResourceKey = "isCustomResource"
@@ -243,11 +329,11 @@ const namespacedKey = "isNamespaced"
 func getResolvedManifest(manifest string) (string, error) {
 	cuectx := cuecontext.New()
 	cueParsedManExpr, err := cueJson.Extract("", []byte(manifest))
-	parsedManifest := cuectx.BuildExpr(cueParsedManExpr)
-	definitions := parsedManifest.LookupPath(cue.ParsePath("components.schemas"))
 	if err != nil {
 		return "", err
 	}
+	parsedManifest := cuectx.BuildExpr(cueParsedManExpr)
+	definitions := parsedManifest.LookupPath(cue.ParsePath("components.schemas"))
 	resol := manifests.ResolveOpenApiRefs{}
 	cache := make(map[string][]byte)
 	resolved, err := resol.ResolveReferences([]byte(manifest), definitions, cache)
@@ -265,27 +351,28 @@ type crdResponse struct {
 	schema     string
 }
 
-func getCRDsFromManifest(manifest string, arrAPIResources []string) []crdResponse {
+func getCRDsFromManifest(manifest string, arrAPIResources []string) ([]crdResponse, error) {
 	var err error
 	res := make([]crdResponse, 0)
 	manifest, err = getResolvedManifest(manifest)
 	if err != nil {
-		fmt.Printf("%v", err)
-		return nil
+		return nil, fmt.Errorf("failed to resolve manifest: %w", err)
 	}
 	cuectx := cuecontext.New()
 	cueParsedManExpr, err := cueJson.Extract("", []byte(manifest))
+	if err != nil {
+		return nil, fmt.Errorf("failed to extract cue json from manifest: %w", err)
+	}
 	parsedManifest := cuectx.BuildExpr(cueParsedManExpr)
 	definitions := parsedManifest.LookupPath(cue.ParsePath("components.schemas"))
-	if err != nil {
-		return nil
-	}
 	for _, name := range arrAPIResources {
 		resource := strings.ToLower(name)
 		fields, err := definitions.Fields()
 		if err != nil {
-			fmt.Printf("%v\n", err)
-			continue
+			if !definitions.Exists() {
+				continue
+			}
+			return nil, fmt.Errorf("failed to get schema fields: %w", err)
 		}
 		for fields.Next() {
 			fieldVal := fields.Value()
@@ -338,76 +425,23 @@ func getCRDsFromManifest(manifest string, arrAPIResources []string) []crdRespons
 			}
 		}
 	}
-	return res
+	return res, nil
 }
 
-// TODO: To be moved in meshkit
 // getAPIRes gets all the available api resources from kube-api server. It is equivalent to the output of `kubectl api-resources`
-// Returns a map of api resources with key as api-resource kind and value as api-resource object
+// Returns a map of api resources with key as api-resource kind and value as api-resource object.
+// When some API groups fail discovery, ServerPreferredResources still returns the lists of the
+// groups that succeeded; those are kept and returned together with the discovery error.
 func getAPIRes(cli *kubernetes.Client) (map[string]v1.APIResource, error) {
 	var apiRes = make(map[string]v1.APIResource)
 	lists, err := cli.KubeClient.ServerPreferredResources()
-	if err != nil {
-		return nil, err
-	}
 	for _, list := range lists {
+		if list == nil {
+			continue
+		}
 		for _, name := range list.APIResources {
 			apiRes[name.Kind] = name
 		}
 	}
-	return apiRes, nil
+	return apiRes, err
 }
-
-// TODO: To be moved in meshkit
-// func getGroupsFromResource(cli *kubernetes.Client) (hgv map[kind][]groupversion, err error) {
-// 	hgv = make(map[kind][]groupversion)
-// 	var gl v1.APIGroupList
-// 	gs, err := cli.KubeClient.RESTClient().Get().RequestURI("/apis").Do(context.Background()).Raw()
-// 	if err != nil {
-// 		return nil, err
-// 	}
-// 	err = json.Unmarshal(gs, &gl)
-// 	if err != nil {
-// 		return nil, err
-// 	}
-
-// 	for _, g := range gl.Groups {
-// 		groupName := g.Name
-// 		var apig v1.APIGroup
-// 		apigbytes, err := cli.KubeClient.RESTClient().Get().RequestURI("/apis/" + groupName).Do(context.Background()).Raw()
-// 		if err != nil {
-// 			return nil, err
-// 		}
-// 		err = json.Unmarshal(apigbytes, &apig)
-// 		if err != nil {
-// 			return nil, err
-// 		}
-// 		for _, v := range apig.Versions {
-// 			apiRes, err := cli.KubeClient.DiscoveryClient.ServerResourcesForGroupVersion(v.GroupVersion)
-// 			if err != nil {
-// 				return nil, err
-// 			}
-// 			if err != nil {
-// 				return nil, err
-// 			}
-// 			for _, res := range apiRes.APIResources {
-// 				if v.GroupVersion != "" {
-// 					hgv[kind(res.Kind)] = append(hgv[kind(res.Kind)], groupversion(v.GroupVersion))
-// 				} else {
-// 					hgv[kind(res.Kind)] = append(hgv[kind(res.Kind)], groupversion(v.Version))
-// 				}
-// 			}
-// 		}
-// 		apiRes, err := cli.KubeClient.DiscoveryClient.ServerResourcesForGroupVersion("v1")
-// 		if err != nil {
-// 			return nil, err
-// 		}
-// 		if err != nil {
-// 			return nil, err
-// 		}
-// 		for _, res := range apiRes.APIResources {
-// 			hgv[kind(res.Kind)] = append(hgv[kind(res.Kind)], groupversion("v1"))
-// 		}
-// 	}
-// 	return
-// }

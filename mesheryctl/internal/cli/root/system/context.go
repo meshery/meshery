@@ -35,7 +35,7 @@ type contextWithLocation struct {
 }
 
 var linkDocContextCreate = map[string]string{
-	"link":    "![context-create-usage](/reference/images/newcontext.png)",
+	"link":    "![context-create-usage](../../../../images/newcontext.png)",
 	"caption": "Usage of mesheryctl context create",
 }
 
@@ -43,7 +43,7 @@ type cmdContextCreateFlags struct {
 	URL        string   `json:"url" validate:"omitempty,url"`
 	Components []string `json:"components" validate:"omitempty"`
 	Platform   string   `json:"platform" validate:"omitempty,oneof=docker kubernetes"`
-	Provider   string   `json:"provider" validate:"omitempty,oneof=Layer5 None"`
+	Provider   string   `json:"provider" validate:"omitempty"`
 	Set        bool     `json:"set" validate:"boolean"`
 }
 
@@ -101,6 +101,9 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 		}
 
 		if len(contextCreateFlags.Components) >= 1 {
+			if err := validateComponents(contextCreateFlags.Components); err != nil {
+				return err
+			}
 			tempCntxt.Components = contextCreateFlags.Components
 		}
 
@@ -150,7 +153,10 @@ mesheryctl system context delete [context name]
 			if utils.SilentFlag {
 				res = true
 			} else {
-				res = utils.AskForConfirmation("Are you sure you want to delete the current context")
+				res, err = utils.AskForConfirmation("Are you sure you want to delete the current context")
+				if err != nil {
+					return err
+				}
 			}
 
 			if !res {
@@ -204,21 +210,25 @@ mesheryctl system context delete [context name]
 	},
 }
 
+var listContextUsageMsg = "Usage: mesheryctl system context list\nRun 'mesheryctl system context list --help' to see detailed help message"
+
 // listContextCmd represents the list command
 var listContextCmd = &cobra.Command{
 	Use:   "list",
-	Short: "list contexts",
+	Short: "List contexts",
 	Long: `List current context and available contexts.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/context/list`,
 	Example: `
 // List all contexts present
 mesheryctl system context list
 	`,
-	SilenceUsage: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
-			return utils.ErrInvalidArgument(errors.New(utils.SystemContextSubError("this command takes no arguments.\n", "list")))
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listContextUsageMsg))
 		}
+		return nil
+	},
+	RunE: func(cmd *cobra.Command, args []string) error {
 		err := viper.Unmarshal(&configuration)
 		if err != nil {
 			return utils.ErrUnmarshal(err)
@@ -259,9 +269,11 @@ mesheryctl system context list
 }
 
 var linkDocContextView = map[string]string{
-	"link":    "![context-view-usage](/reference/images/context-view.png)",
+	"link":    "![context-view-usage](../../../../images/context-view.png)",
 	"caption": "Usage of mesheryctl context view",
 }
+
+var contextViewUsageMsg = "Usage: mesheryctl system context view [context-name | --context context-name | --all]\nRun 'mesheryctl system context view --help' to see detailed help message"
 
 type cmdContextViewFlags struct {
 	Context string `json:"context" validate:"omitempty"`
@@ -295,6 +307,17 @@ mesheryctl system context view --all
 	SilenceUsage: true,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &contextViewFlags)
+	},
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", contextViewUsageMsg))
+		}
+		isContextSpecified := len(args) > 0 || (cmd != nil && cmd.Flags().Changed("context"))
+		isAllSpecified := contextViewFlags.All
+		if isAllSpecified && isContextSpecified {
+			return utils.ErrInvalidArgument(fmt.Errorf("--all flag cannot be used when context name is specified\n\n%s", contextViewUsageMsg))
+		}
+		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := viper.Unmarshal(&configuration)
@@ -330,8 +353,11 @@ mesheryctl system context view --all
 			return nil
 		}
 		if len(args) != 0 {
-			contextViewFlags.Context = strings.ToLower(args[0])
+			contextViewFlags.Context = args[0]
 		}
+		// Context names are stored in lowercase, so normalize the name given
+		// through --context the same way as the positional argument.
+		contextViewFlags.Context = strings.ToLower(contextViewFlags.Context)
 		if contextViewFlags.Context == "" {
 			contextViewFlags.Context = viper.GetString("current-context")
 		}
@@ -367,15 +393,15 @@ mesheryctl system context view --all
 }
 
 var linkDocContextSwitch = map[string]string{
-	"link":    "![context-switch-usage](/reference/images/contextswitch.png)",
+	"link":    "![context-switch-usage](../../../../images/contextswitch.png)",
 	"caption": "Usage of mesheryctl context switch",
 }
 
 // switchContextCmd represents the switch command
 var switchContextCmd = &cobra.Command{
 	Use:   "switch context-name",
-	Short: "switch context",
-	Long: `Configure mesheryctl to actively use one one context vs. another context.
+	Short: "Switch context",
+	Long: `Configure mesheryctl to actively use one context vs. another context.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/context/switch`,
 	Example: `
 // Switch to context named "sample"
@@ -471,7 +497,7 @@ func init() {
 	createContextCmd.Flags().BoolVarP(&contextCreateFlags.Set, "set", "s", false, "Set as current context")
 	createContextCmd.Flags().StringArrayVarP(&contextCreateFlags.Components, "components", "a", nil, "List of components")
 	createContextCmd.Flags().StringVarP(&contextCreateFlags.Platform, "platform", "p", "", "Platform to deploy Meshery (docker or kubernetes)")
-	createContextCmd.Flags().StringVar(&contextCreateFlags.Provider, "provider", "", "Provider to use with the Meshery server (Layer5 or None)")
+	createContextCmd.Flags().StringVar(&contextCreateFlags.Provider, "provider", "", "Provider to use with the Meshery server (run 'mesheryctl system provider list' to see options)")
 	deleteContextCmd.Flags().StringVarP(&contextDeleteFlags.Set, "set", "s", "", "New context to deploy Meshery")
 	viewContextCmd.Flags().StringVarP(&contextViewFlags.Context, "context", "c", "", "Show config for the context")
 	viewContextCmd.Flags().BoolVar(&contextViewFlags.All, "all", false, "Show configs for all of the context")

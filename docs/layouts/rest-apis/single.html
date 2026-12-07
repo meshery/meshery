@@ -1,3 +1,5 @@
+{{ define "td_content_class" }} rest-api-reference-content{{ end }}
+
 {{ define "main" }}
 {{ .Content }}
 {{ $data := .Params.data }}
@@ -9,7 +11,7 @@
 {{ $components := index $spec "components" | default dict }}
 {{ $securitySchemes := index $components "securitySchemes" | default dict }}
 {{ $tagGroups := index $spec "x-tagGroups" | default (slice) }}
-{{ $schemaURL := "https://raw.githubusercontent.com/meshery/meshery/refs/heads/master/docs/data/openapi.yml" }}
+{{ $schemaURL := "https://raw.githubusercontent.com/meshery/meshery/master/docs/data/openapi.yml" }}
 {{ $defaultOssServer := dict
   "url" "http://localhost:9081"
   "description" "Meshery Server default URL"
@@ -372,8 +374,8 @@
           <article class="rest-api-operation" data-operation-panel data-operation-id="{{ .id }}" data-path-id="{{ .pathId }}">
             <div class="rest-api-operation__header">
               <div class="rest-api-operation__labels">
-                <span class="rest-api-method-badge rest-api-method-badge--{{ .method }}">{{ upper .method }}</span>
                 <span class="rest-api-chip">{{ .tagLabel }}</span>
+                <span class="rest-api-method-badge rest-api-method-badge--{{ .method }}">{{ upper .method }}</span>
               </div>
               <h2 class="rest-api-operation__path" id="{{ .id }}">{{ .path }}</h2>
               <p class="rest-api-operation__summary">{{ .summary }}</p>
@@ -412,7 +414,9 @@
                   {{ $serverDescription := index $server "description" | default "Meshery Server URL" }}
                   <div class="rest-api-try-item">
                     <p class="rest-api-try-item__label">{{ $serverDescription }}</p>
-                    <code class="rest-api-try-item__url">{{ printf "%s%s" $serverUrl $operationPath }}</code>
+                    <div class="rest-api-try-item__url-wrap">
+                      <code class="rest-api-try-item__url clipboardjs">{{ printf "%s%s" $serverUrl $operationPath }}</code>
+                    </div>
                   </div>
                 {{ end }}
               </div>
@@ -470,10 +474,11 @@
 
             {{ with $operation.requestBody }}
               {{ $requestBody := . }}
-              {{ $requestContentCount := len $requestBody.content }}
+              {{ $requestContent := $requestBody.content | default dict }}
+              {{ $requestContentCount := len $requestContent }}
               {{ $singleRequestContentType := "" }}
               {{ if eq $requestContentCount 1 }}
-                {{ range $contentType, $_ := $requestBody.content }}
+                {{ range $contentType, $_ := $requestContent }}
                   {{ $singleRequestContentType = $contentType }}
                 {{ end }}
               {{ end }}
@@ -481,7 +486,7 @@
                 <div class="rest-api-section-heading rest-api-section-heading--request">
                   <div class="rest-api-section-header">
                     <h3 id="request-body-{{ $operationId }}">Request body</h3>
-                    {{ if eq $requestContentCount 1 }}
+                    {{ if le $requestContentCount 1 }}
                       <div class="rest-api-section-header__meta">
                         <span class="rest-api-section-header__type">{{ $singleRequestContentType }}</span>
                         <span class="rest-api-chip rest-api-chip--subtle">{{ if $requestBody.required }}Required{{ else }}Optional{{ end }}</span>
@@ -492,7 +497,7 @@
                     <div class="rest-api-section-heading__summary rest-api-prose">{{ . | markdownify }}</div>
                   {{ end }}
                 </div>
-                {{ range $contentType, $content := $requestBody.content }}
+                {{ range $contentType, $content := $requestContent }}
                   {{ $schema := index $content "schema" | default dict }}
                   {{ $schemaType := partial "rest-apis/schema-type.html" $schema }}
                   {{ $fields := partial "rest-apis/schema-properties.html" $schema }}
@@ -585,7 +590,9 @@
                         {{ end }}
                       </div>
                     {{ else }}
-                      <p class="rest-api-muted">Schema: <code>{{ $schemaType }}</code></p>
+                      {{ if index $schema "description" }}
+                        <p class="rest-api-muted">Schema: <code>{{ $schemaType }}</code></p>
+                      {{ end }}
                     {{ end }}
 
                     {{ if $example }}
@@ -738,7 +745,9 @@
                               {{ end }}
                             </div>
                           {{ else }}
-                            <p class="rest-api-muted">Schema: <code>{{ $schemaType }}</code></p>
+                            {{ if index $schema "description" }}
+                              <p class="rest-api-muted">Schema: <code>{{ $schemaType }}</code></p>
+                            {{ end }}
                           {{ end }}
 
                           {{ if $example }}

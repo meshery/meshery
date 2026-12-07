@@ -9,7 +9,8 @@ module.exports = {
     '@mui/icons-material/DesktopMac': require('@mui/icons-material/DesktopMac'),
     '@mui/icons-material/Traffic': require('@mui/icons-material/Traffic'),
     '@mui/icons-material/Security': require('@mui/icons-material/Security'),
-    '@mui/icons-material/HelpOutline': require('@mui/icons-material/HelpOutline'),
+    '@mui/icons-material/HelpOutline': require('@mui/icons-material/HelpOutlined'),
+    '@mui/icons-material/HelpOutlined': require('@mui/icons-material/HelpOutlined'),
     '@mui/icons-material/SwapCalls': require('@mui/icons-material/SwapCalls'),
     '@mui/icons-material/ChevronRight': require('@mui/icons-material/ChevronRight'),
     '@mui/icons-material/OpenInNew': require('@mui/icons-material/OpenInNew'),
@@ -145,7 +146,8 @@ module.exports = {
     'react-dom': require('react-dom'),
     '@xstate/react': require('@xstate/react'),
     yjs: require('yjs'),
-    '@mui/icons-material/AddCircleOutline': require('@mui/icons-material/AddCircleOutline'),
+    '@mui/icons-material/AddCircleOutline': require('@mui/icons-material/AddCircleOutlined'),
+    '@mui/icons-material/AddCircleOutlined': require('@mui/icons-material/AddCircleOutlined'),
     '@mui/icons-material/ArrowDropDown': require('@mui/icons-material/ArrowDropDown'),
     '@mui/icons-material/FileUpload': require('@mui/icons-material/FileUpload'),
     'ajv-formats/dist/formats': require('ajv-formats/dist/formats'),
@@ -192,6 +194,15 @@ module.exports = {
     // "does not exist in dependencies". The value is irrelevant because
     // plugin-side imports are side-effect only.
     '@xterm/xterm/css/xterm.css': {},
+
+    // Extension Point: Meshery's interactive terminal and log consoles.
+    // Extensions import `useConsole()` to launch a shell or log tail against a
+    // connection's resource, and `ConsolePanel` to embed one directly. Sharing
+    // the implementation is the point: the console panel, the WebSocket
+    // client, and the wire contract all live in Meshery, so an extension never
+    // carries a second copy of them. The provider is mounted app-wide in
+    // pages/_app.tsx, so useConsole() resolves from any extension surface.
+    '@meshery/console': require('./components/console'),
 
     // Extension Point: Shared runtime for extensions
     '@dnd-kit/core': require('@dnd-kit/core'),

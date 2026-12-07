@@ -3,6 +3,9 @@ title: mesheryctl-system-logs
 display_title: false
 command: system
 subcommand: logs
+categories: [mesheryctl-system]
+aliases:
+- /reference/references/mesheryctl/system/logs/
 ---
 
 # mesheryctl system logs
@@ -11,38 +14,48 @@ Print logs
 
 ## Synopsis
 
-Print history of Meshery's logs and begin tailing them.
+Print existing Meshery logs. Use --follow to continue streaming new log entries.
 
-It also shows the logs of a specific component.
+Pass a component name to print only that component's logs.
+If a component name matches multiple Kubernetes pods, use the full pod name.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-mesheryctl system logs [flags]
+<div class='clipboardjs'>
+mesheryctl system logs [component...] [flags]
 
+</div>
 </div>
 </pre> 
 
 ## Examples
 
-Show logs (without tailing)
+Print existing Meshery logs
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl system logs
 
 </div>
-</pre> 
-
-Starts tailing Meshery server debug logs (works with components also)
-<pre class='codeblock-pre'>
-<div class='codeblock'>
-mesheryctl system logs --follow
-
 </div>
 </pre> 
 
+Continue streaming new log entries (works with components also)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-mesheryctl system logs meshery-istio
+<div class='clipboardjs'>
+mesheryctl system logs --follow
 
+</div>
+</div>
+</pre> 
+
+Print existing logs for the named component, for example on a default Docker installation
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl system logs meshery
+
+</div>
 </div>
 </pre> 
 
@@ -60,7 +73,7 @@ mesheryctl system logs meshery-istio
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string    path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string    path to config file (default "~/.meshery/config.yaml")
   -c, --context string   (optional) temporarily change the current context.
   -v, --verbose          verbose output
   -y, --yes              (optional) assume yes for user interactive prompts.
@@ -70,4 +83,4 @@ mesheryctl system logs meshery-istio
 
 ## See Also
 
-Go back to [command reference index](/reference/mesheryctl/), if you want to add content manually to the CLI documentation, please refer to the [instruction](/project/contributing/contributing-cli#preserving-manually-added-documentation) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

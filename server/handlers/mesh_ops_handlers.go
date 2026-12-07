@@ -18,7 +18,7 @@ func init() {
 	gob.Register([]*models.Adapter{})
 }
 
-// AdaptersHandler is used to fetch all the adapters
+// AvailableAdaptersHandler returns the list of available adapters
 func (h *Handler) AvailableAdaptersHandler(w http.ResponseWriter, _ *http.Request) {
 	err := json.NewEncoder(w).Encode(models.ListAvailableAdapters)
 	if err != nil {
@@ -147,7 +147,7 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 	}
 
 	prefObj.MeshAdapters = meshAdapters
-	err = provider.RecordPreferences(req, user.UserId, prefObj)
+	err = provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil {
 		h.log.Error(ErrRecordPreferences(err))
 		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
@@ -182,7 +182,18 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 	}
 	mClient, err := meshes.CreateClient(ctx, meshLocationURL)
 	if err != nil {
-		h.log.Error(ErrMeshClient)
+		// Caller decides how loudly to surface this. SessionSyncHandler probes
+		// tracked adapters on every page load and these probes routinely fail
+		// for stale or never-deployed adapters (e.g., the Meshery Playground),
+		// which otherwise floods server logs with ERROR entries.
+		//
+		// Log both the raw transport `err` and the MeshKit error code so
+		// operators can distinguish DNS resolution from TLS handshake from
+		// dial timeout when troubleshooting, while still being able to grep
+		// the stable error code for cross-referencing with docs or support
+		// tickets. The wrapped ErrMeshClient is still what we return — the
+		// public error shape stays unchanged.
+		h.log.Debugf("adapter unreachable at %s (%s): %v", meshLocationURL, ErrMeshClientCode, err)
 		return meshAdapters, ErrMeshClient
 	}
 	h.log.Debug("created client for adapter: ", meshLocationURL)
@@ -191,13 +202,13 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 	}()
 	respOps, err := mClient.MClient.SupportedOperations(ctx, &meshes.SupportedOperationsRequest{})
 	if err != nil {
-		h.log.Error(ErrRetrieveMeshData(err))
+		h.log.Debugf("adapter %s did not return supported operations: %v", meshLocationURL, err)
 		return meshAdapters, err
 	}
 	h.log.Debug("retrieved supported ops for adapter: ", meshLocationURL)
 	meshInfo, err := mClient.MClient.ComponentInfo(ctx, &meshes.ComponentInfoRequest{})
 	if err != nil {
-		h.log.Error(ErrRetrieveMeshData(err))
+		h.log.Debugf("adapter %s did not return component info: %v", meshLocationURL, err)
 		return meshAdapters, err
 	}
 	h.log.Debug("retrieved name for adapter: ", meshLocationURL)
@@ -230,6 +241,10 @@ func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseW
 		h.log.Error(ErrValidAdapter)
 		writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
 		return meshAdapters, ErrValidAdapter
+	}
+
+	if h.config != nil && h.config.AdapterTracker != nil {
+		h.config.AdapterTracker.RemoveAdapter(req.Context(), *meshAdapters[aID])
 	}
 
 	newMeshAdapters := []*models.Adapter{}
@@ -305,6 +320,8 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		// Generate Kube Handler
 		kc, err := c.GenerateKubeConfig()
 		if err != nil {
+			h.log.Error(ErrInvalidKubeConfig(err, c.Name))
+			writeMeshkitError(w, ErrInvalidKubeConfig(err, c.Name), http.StatusBadRequest)
 			return
 		}
 		configs = append(configs, string(kc))
@@ -325,10 +342,13 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		writeMeshkitError(w, ErrGenerateUUID(err), http.StatusInternalServerError)
 		return
 	}
+	// Record the owner first: the adapter may send the operation's events
+	// before ApplyOperation returns.
+	h.adapterOperations.record(operationID.String(), user.ID.String())
 	_, err = mClient.MClient.ApplyOperation(req.Context(), &meshes.ApplyRuleRequest{
 		OperationId: operationID.String(),
 		OpName:      opName,
-		Username:    user.UserId,
+		Username:    user.ID.String(),
 		Namespace:   namespace,
 		CustomBody:  customBody,
 		DeleteOp:    (deleteOp != ""),
@@ -336,8 +356,21 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		Version:     version,
 	})
 	if err != nil {
+		h.adapterOperations.forget(operationID.String())
 		h.log.Error(ErrApplyChange(err))
 		writeMeshkitError(w, ErrApplyChange(err), http.StatusInternalServerError)
 		return
 	}
+
+	// Return the operation ID, so a client can pick its own operation's events
+	// out of the event stream.
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(adapterOperationResponse{OperationID: operationID.String()}); err != nil {
+		h.log.Error(ErrEncodeResponse(err))
+	}
+}
+
+// adapterOperationResponse is the response to POST /api/system/adapter/operation.
+type adapterOperationResponse struct {
+	OperationID string `json:"operationId"`
 }

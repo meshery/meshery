@@ -1,14 +1,24 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Grid2, Chip, Button, TextField, Tooltip, Avatar, styled } from '@sistent/sistent';
+import {
+  Grid2,
+  Chip,
+  Button,
+  TextField,
+  Tooltip,
+  Avatar,
+  styled,
+  PROMPT_VARIANTS,
+} from '@sistent/sistent';
 import { NoSsr } from '@sistent/sistent';
-import ReactSelectWrapper from './ReactSelectWrapper';
+import ReactSelectWrapper from './general/ReactSelectWrapper';
+import _PromptComponent, { PromptRef } from './general/PromptComponent';
 
-import changeAdapterState from './graphql/mutations/AdapterStatusMutation';
+import changeAdapterState from '@/graphql/mutations/AdapterStatusMutation';
 import { useNotification } from '../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../lib/event-types';
-import BadgeAvatars from './CustomAvatar';
-import { keys } from '@/utils/permission_constants';
-import CAN from '@/utils/can';
+import BadgeAvatars from './general/CustomAvatar';
+import { Keys } from '@meshery/schemas/permissions';
+
 import { iconMedium } from 'css/icons.styles';
 import {
   useGetAdaptersQuery,
@@ -58,8 +68,11 @@ const STATUS = {
 
 const MeshAdapterConfigComponent = () => {
   const labelRef = useRef(null);
-  const { meshAdapters: globalAdapters } = useSelector((state) => state.adapter);
-  const { meshAdaptersts: meshAdapterStates } = useSelector((state) => state.adapter);
+  const modalRef = useRef<PromptRef>(null);
+  const isDeletingRef = useRef(false);
+  const { meshAdapters: globalAdapters, meshAdaptersts: meshAdapterStates } = useSelector(
+    (state) => state.adapter,
+  );
   const [meshAdapters, setMeshAdapters] = useState(globalAdapters);
   const [ts, setTs] = useState(meshAdapterStates);
   const [meshLocationURLError, setMeshLocationURLError] = useState(false);
@@ -153,9 +166,11 @@ const MeshAdapterConfigComponent = () => {
       setSelectedAvailableAdapter(newValue);
       setSelectedAvailableAdapterError(false);
 
-      if (newValue !== null) {
+      if (newValue && !newValue.__isNew__) {
         setMeshDeployURL(newValue.value);
         setMeshDeployURLError(false);
+      } else {
+        setMeshDeployURL('');
       }
     }
   };
@@ -191,6 +206,32 @@ const MeshAdapterConfigComponent = () => {
   };
 
   const handleDelete = (adapterLoc) => async () => {
+    if (!modalRef.current) {
+      return;
+    }
+
+    let response: string;
+    try {
+      response = await modalRef.current.show({
+        title: 'Delete Adapter?',
+        subtitle: `Are you sure you want to delete adapter "${adapterLoc}"?`,
+        primaryOption: 'DELETE',
+        variant: PROMPT_VARIANTS.DANGER,
+      });
+    } catch (error) {
+      handleError('Failed to display confirmation prompt')(error);
+      return;
+    }
+
+    if (response !== 'DELETE') {
+      return;
+    }
+
+    if (isDeletingRef.current) {
+      return;
+    }
+
+    isDeletingRef.current = true;
     updateProgress({ showProgress: true });
 
     try {
@@ -208,6 +249,8 @@ const MeshAdapterConfigComponent = () => {
       }
     } catch (error) {
       handleError('Adapter was not removed due to an error')(error);
+    } finally {
+      isDeletingRef.current = false;
     }
   };
 
@@ -238,6 +281,7 @@ const MeshAdapterConfigComponent = () => {
     }
 
     const adapterLabel = selectedAvailableAdapter.label.replace(/^meshery-/, '').toUpperCase();
+    const stateBeforeDeploy = adapterStates[adapterLabel];
     setAdapterStates((prevState) => ({
       ...prevState,
       [adapterLabel]: STATUS.DEPLOYING,
@@ -259,12 +303,14 @@ const MeshAdapterConfigComponent = () => {
     changeAdapterState((response, errors) => {
       updateProgress({ showProgress: false });
 
-      if (errors !== undefined) {
-        handleError('Unable to Deploy adapter');
+      // Relay passes null for errors on success, so check for a value.
+      if (errors) {
+        handleError('Unable to deploy adapter')(errors);
         setAdapterStates((prevState) => ({
           ...prevState,
-          [adapterLabel]: STATUS.UNDEPLOYED,
+          [adapterLabel]: stateBeforeDeploy,
         }));
+        return;
       }
 
       setAdapterStates((prevState) => ({
@@ -316,6 +362,7 @@ const MeshAdapterConfigComponent = () => {
       .replace(/^meshery-/, '')
       .toUpperCase();
 
+    const stateBeforeUndeploy = adapterStates[adapterLabel];
     setAdapterStates((prevState) => ({
       ...prevState,
       [adapterLabel]: STATUS.UNDEPLOYING,
@@ -330,13 +377,13 @@ const MeshAdapterConfigComponent = () => {
     changeAdapterState((response, errors) => {
       updateProgress({ showProgress: false });
 
-      if (errors !== undefined) {
-        console.error(errors);
-        handleError('Unable to Deploy adapter');
+      if (errors) {
+        handleError('Unable to undeploy adapter')(errors);
         setAdapterStates((prevState) => ({
           ...prevState,
-          [adapterLabel]: STATUS.DEPLOYED,
+          [adapterLabel]: stateBeforeUndeploy,
         }));
+        return;
       }
 
       notify({
@@ -362,7 +409,7 @@ const MeshAdapterConfigComponent = () => {
       showAdapters = (
         <AlignRight>
           {meshAdapters.map((adapter) => {
-            let image = '/static/img/meshery-logo.png';
+            let image = '/static/img/meshery-logo/meshery-logo.png';
             if (adapter.name) {
               image = '/static/img/' + adapter.name.toLowerCase() + '.svg';
             }
@@ -423,12 +470,7 @@ const MeshAdapterConfigComponent = () => {
                 color="primary"
                 size="large"
                 onClick={handleAdapterUndeploy}
-                disabled={
-                  !CAN(
-                    keys.UNDEPLOY_CLOUD_NATIVE_INFRASTRUCTURE.action,
-                    keys.UNDEPLOY_CLOUD_NATIVE_INFRASTRUCTURE.subject,
-                  )
-                }
+                permissionKey={Keys.InfrastructureManagementUndeployCloudNativeInfrastructure}
               >
                 Undeploy
               </AdapterButton>
@@ -440,7 +482,7 @@ const MeshAdapterConfigComponent = () => {
                 size="large"
                 onClick={handleSubmit}
                 data-cy="btnSubmitMeshAdapter"
-                disabled={!CAN(keys.CONNECT_ADAPTER.action, keys.CONNECT_ADAPTER.subject)}
+                permissionKey={Keys.MesherySystemConnectAdapter}
               >
                 Connect
               </AdapterButton>
@@ -465,39 +507,40 @@ const MeshAdapterConfigComponent = () => {
               />
             </Grid2>
           </Grid2>
-          <Grid2 container spacing={1} alignItems="flex-end" justifyContent="flex-end" size="grow">
+          <Grid2
+            container
+            spacing={1}
+            alignItems="flex-end"
+            justifyContent="flex-end"
+            size="grow"
+            sx={{ pt: 4 }}
+          >
             <div ref={labelRef}>
               <TextField
                 id="deployPort"
                 type="text"
                 label="Enter Port"
                 variant="standard"
-                onChange={(e) => handleDeployPortChange(e.target)}
+                onChange={(e) => handleDeployPortChange(e.target as HTMLInputElement)}
                 value={meshDeployURL}
                 error={meshDeployURLError}
               />
             </div>
             <React.Fragment>
-              <AdapterButtons>
-                <AdapterButton
-                  type="submit"
-                  variant="contained"
-                  data-testid="adapter-deploy-button"
-                  color="primary"
-                  size="large"
-                  onClick={handleAdapterDeploy}
-                  disabled={
-                    !CAN(
-                      keys.DEPLOY_CLOUD_NATIVE_INFRASTRUCTURE.action,
-                      keys.DEPLOY_CLOUD_NATIVE_INFRASTRUCTURE.subject,
-                    )
-                  }
-                >
-                  Deploy
-                </AdapterButton>
-              </AdapterButtons>
+              <AdapterButton
+                type="submit"
+                variant="contained"
+                data-testid="adapter-deploy-button"
+                color="primary"
+                size="large"
+                onClick={handleAdapterDeploy}
+                permissionKey={Keys.InfrastructureManagementDeployCloudNativeInfrastructure}
+              >
+                Deploy
+              </AdapterButton>
             </React.Fragment>
           </Grid2>
+          <_PromptComponent ref={modalRef} />
         </WrapperStyledDiv>
       </NoSsr>
     );

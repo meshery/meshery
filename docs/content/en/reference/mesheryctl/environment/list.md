@@ -3,6 +3,9 @@ title: mesheryctl-environment-list
 display_title: false
 command: environment
 subcommand: list
+categories: [mesheryctl-environment]
+aliases:
+- /reference/references/mesheryctl/environment/list/
 ---
 
 # mesheryctl environment list
@@ -15,42 +18,62 @@ List detailed information of all registered environments
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl environment list [flags]
 
+</div>
 </div>
 </pre> 
 
 ## Examples
 
-List all registered environment
+List all registered environments
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl environment list --orgId [orgId]
 
 </div>
+</div>
 </pre> 
 
-List count of all registered environment
+List count of all registered environments
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl environment list --orgId [orgId] --count
 
 </div>
-</pre> 
-
-List all registered environment at a specific page
-<pre class='codeblock-pre'>
-<div class='codeblock'>
-mesheryctl environment list --orgId [orgId] --page [page]
-
 </div>
 </pre> 
 
-List all registered environment with a specific page size
+List all registered environments at a specific page
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment list --orgId [orgId] --page [page]
+
+</div>
+</div>
+</pre> 
+
+List all registered environments with a specific page size
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 
+</div>
+</div>
+</pre> 
+
+List environments as JSON for use in scripts
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment list --orgId [orgId] --output-format json
+
+</div>
 </div>
 </pre> 
 
@@ -58,11 +81,12 @@ mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -c, --count          (optional) Display count only
-  -h, --help           help for list
-      --orgId string   Organization ID
-      --page int       (optional) Page number of paginated results (default 1)
-      --pagesize int   (optional) Number of results per page (default 10)
+  -c, --count                  (optional) Display count only
+  -h, --help                   help for list
+      --orgId string           Organization ID
+  -o, --output-format string   (optional) format to display in [table|json|yaml] (default "table")
+      --page int               (optional) Page number of paginated results (default 1)
+      --pagesize int           (optional) Number of results per page (default 10)
 
 </div>
 </pre>
@@ -71,7 +95,7 @@ mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -79,4 +103,4 @@ mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 
 ## See Also
 
-Go back to [command reference index](/reference/mesheryctl/), if you want to add content manually to the CLI documentation, please refer to the [instruction](/project/contributing/contributing-cli#preserving-manually-added-documentation) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.
