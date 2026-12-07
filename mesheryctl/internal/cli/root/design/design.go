@@ -177,29 +177,13 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 	return content, nil
 }
 
-func parseGithubHostAndPort(fileURL string) (scheme, port string, ok bool) {
+func isGithubHost(fileURL string) bool {
 	u, err := url.Parse(fileURL)
 	if err != nil {
-		return "", "", false
-	}
-	host := strings.ToLower(u.Hostname())
-	if host != "github.com" && host != "raw.githubusercontent.com" {
-		return "", "", false
-	}
-	return strings.ToLower(u.Scheme), u.Port(), true
-}
-
-func isGithubHost(fileURL string) bool {
-	_, _, ok := parseGithubHostAndPort(fileURL)
-	return ok
-}
-
-func isGithubURL(fileURL string) bool {
-	scheme, port, ok := parseGithubHostAndPort(fileURL)
-	if !ok {
 		return false
 	}
-	return port == "" || (port == "443" && scheme == "https")
+	host := strings.ToLower(u.Hostname())
+	return host == "github.com" || host == "raw.githubusercontent.com"
 }
 
 // designFileName derives a clean file name from a file path or URL, stripping query parameters.
