@@ -181,7 +181,7 @@ func runChain(t *testing.T, act *stubActionProvider, components ...map[string]in
 
 	CreateChain().
 		Add(Format()).
-		Add(Filler(true)).
+		Add(Filler()).
 		Add(Validator(&stubInfoProvider{}, act, false)).
 		Add(Provision(&stubInfoProvider{}, act, log)).
 		Process(data)

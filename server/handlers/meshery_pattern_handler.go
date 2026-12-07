@@ -2052,7 +2052,7 @@ func (h *Handler) formatPatternOutput(rw http.ResponseWriter, content []byte, fo
 // 	chain := stages.CreateChain()
 // 	chain.
 // 		// Add(stages.Import(sip, sap)). enable this
-// 		Add(stages.Filler(false)).
+// 		Add(stages.Filler()).
 // 		Add(func(data *stages.Data, err error, next stages.ChainStageNextFunction) {
 // 			data.Lock.Lock()
 // 			newp = *data.Pattern

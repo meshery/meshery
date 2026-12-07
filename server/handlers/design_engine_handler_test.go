@@ -24,6 +24,7 @@ import (
 	meshkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
+	"github.com/sirupsen/logrus"
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -710,4 +711,56 @@ func TestPatternFileHandler_RejectsInvalidBoolQueryParams(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Terminate is handed the error that aborted a deploy, undeploy or dry-run. It
+// must log it unless the caller asked for a quiet run, and must record it in
+// every case.
+func TestServiceActionProviderTerminate(t *testing.T) {
+	abort := fmt.Errorf("terminate-test: the chain was aborted")
+
+	t.Run("logs the error by default", func(t *testing.T) {
+		var out bytes.Buffer
+		log, err := logger.New("terminate-test", logger.Options{Output: &out, ErrorOutput: &out, LogLevel: int(logrus.DebugLevel)})
+		if err != nil {
+			t.Fatalf("failed to build a logger: %v", err)
+		}
+
+		sap := &serviceActionProvider{log: log}
+		sap.Terminate(abort)
+
+		if !strings.Contains(out.String(), abort.Error()) {
+			t.Errorf("Terminate did not log the error; logged %q", out.String())
+		}
+		if sap.err != abort {
+			t.Errorf("Terminate recorded %v, want %v", sap.err, abort)
+		}
+	})
+
+	t.Run("stays quiet when asked to", func(t *testing.T) {
+		var out bytes.Buffer
+		log, err := logger.New("terminate-test", logger.Options{Output: &out, ErrorOutput: &out, LogLevel: int(logrus.DebugLevel)})
+		if err != nil {
+			t.Fatalf("failed to build a logger: %v", err)
+		}
+
+		sap := &serviceActionProvider{log: log, skipPrintLogs: true}
+		sap.Terminate(abort)
+
+		if strings.Contains(out.String(), abort.Error()) {
+			t.Errorf("Terminate logged the error on a quiet run: %q", out.String())
+		}
+		if sap.err != abort {
+			t.Errorf("Terminate recorded %v, want %v", sap.err, abort)
+		}
+	})
+
+	t.Run("does not panic without a logger", func(t *testing.T) {
+		sap := &serviceActionProvider{}
+		sap.Terminate(abort)
+
+		if sap.err != abort {
+			t.Errorf("Terminate recorded %v, want %v", sap.err, abort)
+		}
+	})
 }
