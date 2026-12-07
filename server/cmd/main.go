@@ -316,7 +316,7 @@ func main() {
 		log.Error(ErrInitializingKeysRegistration(err))
 		os.Exit(1)
 	}
-	//seed the local meshmodel components
+	// Seed the local model components into the registry
 	rego := policies.Rego{}
 
 	// Seeding runs off the request path, in its own goroutine, so a fault in
@@ -329,7 +329,7 @@ func main() {
 			krh.SeedKeys(viper.GetString("KEYS_PATH"))
 		})
 
-		// This is where models are seeded from meshmodel directory to registry
+		// Seed models into the registry
 		models.RunSeedStage(log, "models", func() {
 			models.SeedComponents(log, hc, regManager, dbHandler)
 		})
