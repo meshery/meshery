@@ -66,16 +66,23 @@ func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
 	if after == "" {
 		return query
 	}
-	cutoff, err := time.Parse(time.DateTime, after)
-	if err != nil {
-		cutoff, err = time.Parse(time.RFC3339Nano, after)
+	after = strings.Replace(after, " ", "T", 1)
+	var cutoff time.Time
+	var err error
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04Z07:00",
+		"2006-01-02T15:04",
+		time.DateOnly,
+	} {
+		cutoff, err = time.Parse(layout, after)
+		if err == nil {
+			break
+		}
 	}
 	if err != nil {
-		cutoff, err = time.Parse(time.DateTime+"-07:00", after)
-	}
-	if err != nil {
-		// Preserve the existing database comparison for other input formats.
-		return query.Where("updated_at > ?", after)
+		return query.Where("1 = 0")
 	}
 	if query.Dialector.Name() != "sqlite" {
 		return query.Where("updated_at > ?", cutoff)
