@@ -6,7 +6,12 @@ import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { formatApiError } from '../../utils/helpers/meshkitError';
 import { EVENT_TYPES } from '../../lib/event-types';
-import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
+import {
+  buildPerformanceRunUrl,
+  generateTestName,
+  generateUUID,
+  resolveDisplayedMesh,
+} from './helper';
 
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '@/components/general/error-404/index';
@@ -215,13 +220,15 @@ const MesheryPerformanceComponent_ = (props) => {
     closeModal && closeModal();
   };
 
+  const displayedMesh = resolveDisplayedMesh(meshNameState, selectedMeshState);
+
   const submitProfile = (cb) => {
     const profile = generatePerformanceProfile({
       name: profileNameState,
       loadGenerator: loadGeneratorState,
       additional_options: additionalOptionsState,
       endpoint: urlState,
-      serviceMesh: meshNameState,
+      serviceMesh: displayedMesh,
       concurrentRequest: +cState || 1,
       qps: +qpsState || 0,
       duration: tState,
@@ -285,7 +292,7 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const submitLoadTest = (id) => {
-    const computedTestName = generateTestName(testNameState, meshNameState);
+    const computedTestName = generateTestName(testNameState, displayedMesh);
     setTestName(computedTestName);
 
     const t1 = tState.substring(0, tState.length - 1);
@@ -293,7 +300,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const data = {
       name: computedTestName,
-      mesh: meshName === '' || meshName === 'None' ? '' : meshNameState, // to prevent None from getting to the DB
+      mesh: displayedMesh === '' || displayedMesh === 'None' ? '' : displayedMesh, // to prevent None from getting to the DB
       url: urlState,
       qps: qpsState,
       c: cState,
@@ -331,7 +338,7 @@ const MesheryPerformanceComponent_ = (props) => {
           updateLoadTest({
             loadTest: {
               testName: testNameState,
-              meshName: meshNameState,
+              meshName: displayedMesh === 'None' ? '' : displayedMesh,
               url: urlState,
               qps: qpsState,
               c: cState,

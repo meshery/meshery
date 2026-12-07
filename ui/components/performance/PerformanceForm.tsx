@@ -18,6 +18,7 @@ import {
   HelpOutlineOutlined as HelpOutlineOutlinedIcon,
 } from '@/assets/icons';
 import { durationOptions } from '../../lib/prePopulatedOptions';
+import { resolveDisplayedMesh } from './helper';
 import { CustomTextTooltip } from '../meshery-mesh-interface/PatternService/CustomTextTooltip';
 import { ExpansionPanelComponent, FormContainer, HelpIcon, RadioButton } from './style';
 import {
@@ -122,7 +123,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
           name="meshName"
           label="Technology"
           fullWidth
-          value={meshName === '' && selectedMesh !== '' ? selectedMesh : meshName}
+          value={resolveDisplayedMesh(meshName, selectedMesh)}
           margin="normal"
           variant="outlined"
           onChange={handleChange('meshName')}

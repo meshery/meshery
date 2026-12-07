@@ -2,6 +2,13 @@ import { v4 as uuid } from 'uuid';
 import { ctxUrl } from '../../utils/multi-ctx';
 
 /**
+ * Resolves the service mesh shown in the form: falls back to the discovered
+ * `selectedMesh` when no explicit `meshName` (including `'None'`) is set.
+ */
+export const resolveDisplayedMesh = (meshName: string, selectedMesh: string): string =>
+  meshName === '' && selectedMesh ? selectedMesh : meshName;
+
+/**
  * generateTestName takes in test name and service mesh name
  * and generates a random name (if test name is an empty string or is falsy) or
  * will return the given name
