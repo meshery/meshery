@@ -19,6 +19,8 @@ import (
 // of returning an error.
 const malformedProviderBaseURL = "http://\x7f"
 const unsupportedSchemeProviderBaseURL = "ftp://example.invalid"
+const queryProviderBaseURL = "http://host.example?tenant=1"
+const fragmentProviderBaseURL = "http://host.example#section"
 
 func TestShipResultsMalformedProviderBaseURLReturnsError(t *testing.T) {
 	provider := &DefaultLocalProvider{
@@ -52,7 +54,7 @@ func TestPublishMetricsMalformedProviderBaseURLReturnsError(t *testing.T) {
 	assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
 }
 
-func TestShipResultsUnsupportedSchemeReturnsDoRequestError(t *testing.T) {
+func TestShipResultsUnsupportedSchemeReturnsUrlParseError(t *testing.T) {
 	provider := &DefaultLocalProvider{
 		ProviderBaseURL: unsupportedSchemeProviderBaseURL,
 		Log:             newTestLogger(t),
@@ -60,10 +62,10 @@ func TestShipResultsUnsupportedSchemeReturnsDoRequestError(t *testing.T) {
 
 	_, err := provider.shipResults(httptest.NewRequest(http.MethodPost, "/", nil), []byte(`{"id":"ignored"}`))
 	require.Error(t, err)
-	assert.Equal(t, ErrDoRequestCode, meshkiterrors.GetCode(err))
+	assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
 }
 
-func TestPublishMetricsUnsupportedSchemeReturnsDoRequestError(t *testing.T) {
+func TestPublishMetricsUnsupportedSchemeReturnsUrlParseError(t *testing.T) {
 	provider := &DefaultLocalProvider{
 		ProviderBaseURL: unsupportedSchemeProviderBaseURL,
 		Log:             newTestLogger(t),
@@ -71,7 +73,26 @@ func TestPublishMetricsUnsupportedSchemeReturnsDoRequestError(t *testing.T) {
 
 	err := provider.PublishMetrics("", &MesheryResult{Name: "metrics", Result: map[string]interface{}{"qps": 1.0}})
 	require.Error(t, err)
-	assert.Equal(t, ErrDoRequestCode, meshkiterrors.GetCode(err))
+	assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
+}
+
+func TestProviderShippingPathsRejectQueryAndFragment(t *testing.T) {
+	for _, baseURL := range []string{queryProviderBaseURL, fragmentProviderBaseURL} {
+		t.Run(baseURL, func(t *testing.T) {
+			provider := &DefaultLocalProvider{
+				ProviderBaseURL: baseURL,
+				Log:             newTestLogger(t),
+			}
+
+			_, err := provider.shipResults(httptest.NewRequest(http.MethodPost, "/", nil), []byte(`{"id":"ignored"}`))
+			require.Error(t, err)
+			assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
+
+			err = provider.PublishMetrics("", &MesheryResult{Name: "metrics", Result: map[string]interface{}{"qps": 1.0}})
+			require.Error(t, err)
+			assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
+		})
+	}
 }
 
 // Shipping is best effort: an unshippable result must still be persisted
@@ -83,6 +104,8 @@ func TestPublishResultsUnshippableProviderStillPersistsLocally(t *testing.T) {
 	}{
 		{name: "malformed URL", baseURL: malformedProviderBaseURL},
 		{name: "unsupported scheme", baseURL: unsupportedSchemeProviderBaseURL},
+		{name: "query", baseURL: queryProviderBaseURL},
+		{name: "fragment", baseURL: fragmentProviderBaseURL},
 	}
 
 	for _, tt := range tests {
