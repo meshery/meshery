@@ -2315,6 +2315,33 @@
         "short_description": "Unable to scaffold the model source",
         "probable_cause": "An invalid model name, flag value or source URL was provided\nA model-source.yaml already exists for this model\nThe target directory cannot be written",
         "suggested_remediation": "Check the model name and flag values against `mesheryctl registry init --help`\nPass --force to overwrite an existing model-source.yaml\nEnsure the target directory is writable"
+      },
+      "1278": {
+        "name": "ErrConfirmClusterRemovalCode",
+        "code": "1278",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to read cluster removal confirmation. Pass --yes for non-interactive use",
+        "probable_cause": "Interactive confirmation could not be read",
+        "suggested_remediation": "Pass --yes for non-interactive use"
+      },
+      "1279": {
+        "name": "ErrNoConnectedClustersCode",
+        "code": "1279",
+        "severity": "Alert",
+        "long_description": "Removal targets every connected Kubernetes cluster, and none are connected",
+        "short_description": "No Kubernetes cluster is connected, so there is nothing to remove from",
+        "probable_cause": "Meshery has no connected Kubernetes clusters",
+        "suggested_remediation": "Connect a Kubernetes cluster using mesheryctl connection create --type <aks|eks|gke|minikube> or the Meshery UI and retry"
+      },
+      "1281": {
+        "name": "ErrClusterContextIDCode",
+        "code": "1281",
+        "severity": "Alert",
+        "long_description": "Removal can target only the connected Kubernetes clusters it can name, and the connection for one of them carries no Kubernetes context ID in its metadata",
+        "short_description": "A connected Kubernetes cluster carries no context ID in its connection metadata",
+        "probable_cause": "The connection was registered without the context ID Meshery Server targets\nThe cluster was connected by an older Meshery version",
+        "suggested_remediation": "Reconnect the cluster using 'mesheryctl connection create' or the Meshery UI so its connection metadata carries the context ID"
       }
     }
   }

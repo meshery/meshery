@@ -159,8 +159,12 @@ func parseAndValidateMesh(mctlCfg *config.MesheryCtlConfig, args []string) error
 	return validateAdapter(mctlCfg, meshName)
 }
 
-func sendOperationRequest(mctlCfg *config.MesheryCtlConfig, query string, delete bool, spec string) (string, error) {
-	path := mctlCfg.GetBaseMesheryURL() + "/api/system/adapter/operation"
+func sendOperationRequest(mctlCfg *config.MesheryCtlConfig, query string, delete bool, spec string, contextIDs []string) (string, error) {
+	contexts := utils.AllK8sContextsQuery
+	if len(contextIDs) > 0 {
+		contexts = utils.ContextsQuery(contextIDs)
+	}
+	path := mctlCfg.GetBaseMesheryURL() + "/api/system/adapter/operation?" + contexts
 	method := "POST"
 	data := url.Values{}
 	data.Set("adapter", adapterURL)

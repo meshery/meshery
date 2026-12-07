@@ -70,6 +70,9 @@ mesheryctl design delete [ID]
 
 // delete a design using --file
 mesheryctl design delete -f [file | URL]
+
+// delete a design file without an interactive prompt
+mesheryctl design delete -f [file | URL] --yes
 	`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var req *http.Request
@@ -118,8 +121,6 @@ mesheryctl design delete -f [file | URL]
 			utils.Log.Info("Design ", args[0], " deleted")
 			return nil
 		}
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
-
 		var patternFileByt []byte
 		// If file path not a valid URL, treat it like a local file path
 		if !utils.IsValidUrl(targetFile) {
@@ -136,6 +137,16 @@ mesheryctl design delete -f [file | URL]
 				return err
 			}
 		}
+
+		contextIDs, err := confirmClusterRemoval(targetFile, patternFileByt)
+		if err != nil {
+			return err
+		}
+		if len(contextIDs) == 0 {
+			utils.Log.Info("Delete cancelled")
+			return nil
+		}
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.ContextsQuery(contextIDs)
 
 		// The server decodes this endpoint's body as a JSON
 		// MesheryPatternFileDeployPayload, so send the design the same way
@@ -170,5 +181,6 @@ mesheryctl design delete -f [file | URL]
 }
 
 func init() {
+	deleteCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 	deleteCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
 }

@@ -12,9 +12,14 @@ import (
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const nonExistentID = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
+
+// removalContextsQuery is the explicit cluster set the removal flow must send
+// for the two clusters in removal.connections.response.golden.
+const removalContextsQuery = "contexts=east-context-id&contexts=west-context-id"
 
 func TestDeleteCmd(t *testing.T) {
 	// create a test helper
@@ -32,12 +37,13 @@ func TestDeleteCmd(t *testing.T) {
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{
 			Name:             "given valid file when design delete then design is deleted",
-			Args:             []string{"delete", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
+			Args:             []string{"delete", "--yes", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
 			ExpectedResponse: "delete.output.golden",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -46,12 +52,13 @@ func TestDeleteCmd(t *testing.T) {
 		},
 		{
 			Name:             "given valid file as positional argument when design delete then design is deleted",
-			Args:             []string{"delete", filepath.Join(fixturesDir, "sampleDesign.golden")},
+			Args:             []string{"delete", "--yes", filepath.Join(fixturesDir, "sampleDesign.golden")},
 			ExpectedResponse: "delete.output.golden",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -60,12 +67,13 @@ func TestDeleteCmd(t *testing.T) {
 		},
 		{
 			Name:             "given valid relative file as positional argument when design delete then design is deleted",
-			Args:             []string{"delete", filepath.Join("fixtures", "sampleDesign.golden")},
+			Args:             []string{"delete", "--yes", filepath.Join("fixtures", "sampleDesign.golden")},
 			ExpectedResponse: "delete.output.golden",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -193,7 +201,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -204,9 +212,10 @@ func TestDeleteCmd(t *testing.T) {
 		},
 		{
 			Name:             "given generic remote URL with -f flag when design delete then design is deleted",
-			Args:             []string{"delete", "-f", "https://example.com/designs/sample.yaml"},
+			Args:             []string{"delete", "--yes", "-f", "https://example.com/designs/sample.yaml"},
 			ExpectedResponse: "delete.output.golden",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "GET",
 					URL:          "https://example.com/designs/sample.yaml",
@@ -215,7 +224,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -224,9 +233,10 @@ func TestDeleteCmd(t *testing.T) {
 		},
 		{
 			Name:             "given generic remote URL as positional argument when design delete then design is deleted",
-			Args:             []string{"delete", "https://example.com/designs/sample.yaml"},
+			Args:             []string{"delete", "--yes", "https://example.com/designs/sample.yaml"},
 			ExpectedResponse: "delete.output.golden",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "GET",
 					URL:          "https://example.com/designs/sample.yaml",
@@ -235,7 +245,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -244,9 +254,10 @@ func TestDeleteCmd(t *testing.T) {
 		},
 		{
 			Name:             "given github URL with -f flag when design delete then design is deleted",
-			Args:             []string{"delete", "-f", "https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden"},
+			Args:             []string{"delete", "--yes", "-f", "https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden"},
 			ExpectedResponse: "delete.output.golden",
 			URLs: []utils.MockURL{
+				{Method: "GET", URL: "/" + connectedClustersPath, Response: "removal.connections.response.golden", ResponseCode: 200},
 				{
 					Method:       "GET",
 					URL:          "https://raw.githubusercontent.com/meshery/meshery/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden",
@@ -255,7 +266,7 @@ func TestDeleteCmd(t *testing.T) {
 				},
 				{
 					Method:       "DELETE",
-					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + removalContextsQuery,
 					Response:     "delete.response.golden",
 					ResponseCode: 200,
 				},
@@ -266,6 +277,39 @@ func TestDeleteCmd(t *testing.T) {
 
 	// Run tests
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, currDir, "design", resetVariables)
+}
+
+func TestRemovalNeverSendsAllContexts(t *testing.T) {
+	for _, command := range []string{"undeploy", "delete"} {
+		t.Run(command, func(t *testing.T) {
+			_, _, _, _, deletes, err := runRemovalPromptTest(t,
+				[]string{command, "--yes", "-f", filepath.Join("fixtures", "sampleDesign.golden")}, "")
+			require.NoError(t, err)
+			assert.Equal(t, 1, deletes)
+			for url := range httpmock.GetCallCountInfo() {
+				assert.NotContains(t, url, "contexts=all")
+			}
+		})
+	}
+}
+
+func TestDeleteFileConfirmation(t *testing.T) {
+	target := filepath.Join("fixtures", "sampleDesign.golden")
+	t.Run("decline", func(t *testing.T) {
+		output, prompt, gets, _, deletes, err := runRemovalPromptTest(t, []string{"delete", target}, "n\n")
+		require.NoError(t, err)
+		assert.Equal(t, 1, gets)
+		assert.Zero(t, deletes)
+		assert.Contains(t, prompt, "Design 'SampleApp' will be undeployed from 2 connected Kubernetes cluster(s): east, west.")
+		assert.Contains(t, output, "Delete cancelled")
+	})
+	t.Run("skip", func(t *testing.T) {
+		_, prompt, gets, _, deletes, err := runRemovalPromptTest(t, []string{"delete", "-f", target, "--yes"}, "")
+		require.NoError(t, err)
+		assert.Equal(t, 1, gets)
+		assert.Equal(t, 1, deletes)
+		assert.Empty(t, prompt)
+	})
 }
 
 // TestDeleteWithGenericURL verifies that mesheryctl design delete -f <generic-url>
@@ -284,11 +328,11 @@ func TestDeleteWithGenericURL(t *testing.T) {
 	}{
 		{
 			name: "delete with -f flag",
-			args: []string{"delete", "-f", genericURL},
+			args: []string{"delete", "--yes", "-f", genericURL},
 		},
 		{
 			name: "delete with positional URL",
-			args: []string{"delete", genericURL},
+			args: []string{"delete", "--yes", genericURL},
 		},
 	}
 
@@ -307,11 +351,14 @@ func TestDeleteWithGenericURL(t *testing.T) {
 			}
 
 			httpmock.Reset()
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/"+connectedClustersPath,
+				httpmock.NewStringResponder(http.StatusOK, utils.NewGoldenFile(t, "removal.connections.response.golden", "fixtures").Load()),
+			)
 			httpmock.RegisterResponder("GET", genericURL, func(req *http.Request) (*http.Response, error) {
 				getCalled = true
 				return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
 			})
-			httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+			httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+removalContextsQuery,
 				func(req *http.Request) (*http.Response, error) {
 					deleteCalled = true
 					if req.Body != nil {

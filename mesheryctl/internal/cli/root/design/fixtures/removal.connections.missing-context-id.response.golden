@@ -1,0 +1,1 @@
+{"page":0,"pageSize":100,"totalCount":2,"connections":[{"id":"3f2504e0-4f89-41d3-9a0c-0305e82c3301","name":"east","kind":"kubernetes","status":"connected","metadata":{"id":"east-context-id"}},{"id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","name":"north","kind":"kubernetes","status":"connected","metadata":{"server":"https://north.example.com"}}]}

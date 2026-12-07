@@ -32,7 +32,9 @@ import (
 	"github.com/meshery/meshery/server/models/pattern/core"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v2"
 )
 
 // githubDownloadTimeout bounds the download of a design file from GitHub.
@@ -175,6 +177,86 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 		return nil, utils.ErrReadFromBody(err)
 	}
 	return content, nil
+}
+
+const connectedClustersPath = "api/integrations/connections?kind=kubernetes&status=connected&pagesize=all"
+
+// contextIDKeys are the connection metadata keys Meshery Server reads a
+// Kubernetes context ID from for a kubernetes connection.
+var contextIDKeys = []string{"id", "contextId", "context_id", "k8sContextId", "k8s_context_id"}
+
+func contextIDFromConnection(conn *connection.Connection) string {
+	for _, key := range contextIDKeys {
+		if id, ok := conn.Metadata[key].(string); ok && id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func confirmClusterRemoval(target string, content []byte) ([]string, error) {
+	var design struct {
+		Name string `yaml:"name"`
+	}
+	if err := yaml.Unmarshal(content, &design); err != nil || strings.TrimSpace(design.Name) == "" {
+		if utils.IsValidUrl(target) {
+			if parsed, err := url.Parse(target); err == nil {
+				target = parsed.Path
+			}
+		}
+		design.Name = filepath.Base(target)
+	}
+	return ConfirmClusterRemoval(fmt.Sprintf("Design '%s' will be undeployed", design.Name))
+}
+
+// ConfirmClusterRemoval lists the connected Kubernetes clusters, prompts before
+// removal, and returns the IDs of exactly the clusters it listed so the caller
+// can target those and not a cluster connected while the prompt waited.
+func ConfirmClusterRemoval(action string) ([]string, error) {
+	var names, ids []string
+	requestPath := connectedClustersPath
+	for page := 0; ; page++ {
+		result, err := api.Fetch[connection.ConnectionPage](requestPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, conn := range result.Connections {
+			// Meshery Server matches each `contexts` value against K8sContext.ID,
+			// which it records in the connection metadata.
+			id := contextIDFromConnection(conn)
+			if id == "" {
+				return nil, fmt.Errorf("cluster %q: %w", conn.Name, ErrClusterContextIDNotFound())
+			}
+			names = append(names, conn.Name)
+			ids = append(ids, id)
+		}
+		if len(names) >= result.TotalCount {
+			break
+		}
+		if len(result.Connections) == 0 {
+			return nil, ErrDesignInvalidApiResponse("Connected Kubernetes cluster listing ended before reaching its total count")
+		}
+		// The server accepts pagesize=all but caps each page at 100.
+		requestPath = fmt.Sprintf("%s&page=%d", connectedClustersPath, page+1)
+	}
+	if len(ids) == 0 {
+		return nil, ErrNoConnectedClusters()
+	}
+	if utils.SilentFlag {
+		return ids, nil
+	}
+
+	confirmed, err := utils.AskForConfirmation(fmt.Sprintf(
+		"%s from %d connected Kubernetes cluster(s): %s. Are you sure you want to continue",
+		action, len(names), strings.Join(names, ", "),
+	))
+	if err != nil {
+		return nil, ErrConfirmClusterRemoval(err)
+	}
+	if !confirmed {
+		return nil, nil
+	}
+	return ids, nil
 }
 
 func isGithubURL(fileURL string) bool {

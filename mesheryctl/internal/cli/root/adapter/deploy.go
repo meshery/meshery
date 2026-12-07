@@ -33,8 +33,8 @@ var (
 	meshName  string
 	deployCmd = &cobra.Command{
 		Use:   "deploy",
-		Short: "Deploy infrastructure to the Kubernetes cluster",
-		Long:  `Deploy infrastructure to the connected Kubernetes cluster`,
+		Short: "Deploy infrastructure to the connected Kubernetes clusters",
+		Long:  `Deploy infrastructure to every Kubernetes cluster connected to Meshery Server`,
 		Example: `
 // Deploy infrastructure interactively in the default namespace
 mesheryctl adapter deploy
@@ -68,7 +68,7 @@ mesheryctl adapter deploy linkerd --watch
 			}
 			s := utils.CreateDefaultSpinner(fmt.Sprintf("Deploying %s", meshName), fmt.Sprintf("\n%s infrastructure deployed", meshName))
 			s.Start()
-			response, err := sendOperationRequest(mctlCfg, strings.ToLower(meshName), false, "null")
+			response, err := sendOperationRequest(mctlCfg, strings.ToLower(meshName), false, "null", nil)
 			if err != nil {
 				s.Stop()
 				return err

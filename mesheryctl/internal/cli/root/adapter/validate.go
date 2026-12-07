@@ -98,7 +98,7 @@ mesheryctl adapter validate istio --adapter meshery-istio --spec smi
 		}
 		s := utils.CreateDefaultSpinner(fmt.Sprintf("Validating %s", meshName), fmt.Sprintf("\n%s validation successful", meshName))
 		s.Start()
-		response, err := sendOperationRequest(mctlCfg, meshName, false, spec)
+		response, err := sendOperationRequest(mctlCfg, meshName, false, spec, nil)
 		if err != nil {
 			s.Stop()
 			return err
