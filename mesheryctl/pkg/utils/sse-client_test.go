@@ -36,6 +36,13 @@ func TestConvertRespToSSE_ResetsStateAfterInvalidEvent(t *testing.T) {
 				"data: {invalid-json-2\n\n" +
 				"data: {\"summary\":\"ok\"}\n\n",
 		},
+		{
+			name: "recovers after non-object JSON payload and clears stale metadata",
+			sseStream: "id: stale-id\n" +
+				"event: stale-event\n" +
+				"data: [1,2]\n\n" +
+				"data: {\"summary\":\"ok\"}\n\n",
+		},
 	}
 
 	for _, tt := range tests {
