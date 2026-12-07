@@ -19,7 +19,6 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
-	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 )
 
 // doctorCmd summarizes the active Meshery context and runs the full suite of
@@ -55,12 +54,10 @@ mesheryctl system doctor`,
 			return hcErr
 		}
 
-		currContext, err := hc.mctlCfg.GetCurrentContext()
-		if err != nil {
-			ctxErr := ErrGetCurrentContext(err)
-			utils.Log.Error(ctxErr)
-			return ctxErr
-		}
+		// Use the context NewHealthChecker already resolved, so a --platform
+		// override is honoured. GetCurrentContext would return a fresh copy of
+		// the saved context and silently drop the override.
+		currContext := hc.context
 		currPlatform := currContext.GetPlatform()
 		if currPlatform != platformDocker && currPlatform != platformKubernetes {
 			platErr := unsupportedPlatformError(currPlatform)
@@ -139,9 +136,6 @@ func doctorVerdict(failure int, checkErrors []error) (string, error) {
 	if issues == 0 {
 		return "\n--------------\n✓✓ All checks passed. Your Meshery setup looks healthy.", nil
 	}
-	if len(checkErrors) == 0 {
-		checkErrors = append(checkErrors, fmt.Errorf("%d issue(s) found", failure))
-	}
-	return fmt.Sprintf("\n--------------\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", issues),
-		utilerrors.NewAggregate(checkErrors)
+	summary := fmt.Sprintf("\n--------------\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", issues)
+	return summary, ErrDoctorIssuesFound(issues, checkErrors)
 }

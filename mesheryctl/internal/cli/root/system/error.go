@@ -87,6 +87,7 @@ const (
 	ErrSignupTimeoutCode                  = "mesheryctl-1274"
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
+	ErrDoctorIssuesFoundCode              = "mesheryctl-1277"
 )
 
 var (
@@ -143,6 +144,27 @@ func ErrHealthCheckFailed(err error) error {
 		[]string{"Failed to initialize healthchecker: " + err.Error()},
 		[]string{"Health checks execution failed in starting Meshery server"},
 		[]string{"Ensure Mesheryctl is running and has the right configurations."})
+}
+
+// ErrDoctorIssuesFound wraps the consolidated verdict of `mesheryctl system
+// doctor` in a MeshKit error, carrying the individual check failures as its
+// causes so the structured code, cause and remediation fields are populated.
+func ErrDoctorIssuesFound(issues int, causes []error) error {
+	causeStrings := make([]string, 0, len(causes))
+	for _, c := range causes {
+		if c != nil {
+			causeStrings = append(causeStrings, c.Error())
+		}
+	}
+	if len(causeStrings) == 0 {
+		causeStrings = append(causeStrings, "one or more health checks reported an issue (see the messages above)")
+	}
+	return errors.New(ErrDoctorIssuesFoundCode,
+		errors.Alert,
+		[]string{fmt.Sprintf("%d issue(s) found during Meshery diagnostics", issues)},
+		[]string{"mesheryctl system doctor completed with one or more failing health checks"},
+		causeStrings,
+		[]string{"Review the messages above, apply the suggested fixes, and re-run `mesheryctl system doctor`."})
 }
 
 func ErrSystemAwsCliNotFound(err error) error {

@@ -672,7 +672,6 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	}
 
 	if !operatorCheck {
-		failure++
 		utils.Log.Info("!! Meshery Operator is not running")
 	} else {
 		utils.Log.Info("✓ Meshery Operator is running")
@@ -745,6 +744,14 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 				}
 			}
 		}
+	}
+
+	// Return an error at the system check boundary so `mesheryctl system check`
+	// and `--operator` still exit non-zero when the operator is absent. doctor
+	// collects this single error (it does not also increment failure), so the
+	// issue is counted exactly once there.
+	if !operatorCheck {
+		return errors.New("!! Meshery Operator is not running")
 	}
 	return nil
 }
