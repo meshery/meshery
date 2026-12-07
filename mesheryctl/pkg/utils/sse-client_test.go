@@ -15,13 +15,25 @@ func TestConvertRespToSSE_ResetsStateAfterInvalidEvent(t *testing.T) {
 	}{
 		{
 			name: "recovers after malformed JSON and clears stale metadata",
-			sseStream: "event: stale-event\n" +
+			sseStream: "id: stale-id\n" +
+				"event: stale-event\n" +
 				"data: {invalid-json}\n\n" +
 				"data: {\"summary\":\"ok\"}\n\n",
 		},
 		{
 			name: "recovers after non-JSON data payload",
 			sseStream: "data: plain text\n\n" +
+				"data: {\"summary\":\"ok\"}\n\n",
+		},
+		{
+			name: "recovers after multiple consecutive invalid events",
+			sseStream: "id: stale-id-1\n" +
+				"event: stale-event-1\n" +
+				"data: {invalid-json-1}\n\n" +
+				"data: plain text\n\n" +
+				"id: stale-id-2\n" +
+				"event: stale-event-2\n" +
+				"data: {invalid-json-2\n\n" +
 				"data: {\"summary\":\"ok\"}\n\n",
 		},
 	}
@@ -47,6 +59,9 @@ func TestConvertRespToSSE_ResetsStateAfterInvalidEvent(t *testing.T) {
 				}
 				if ev.Name != "" {
 					t.Fatalf("expected empty event name, got %q", ev.Name)
+				}
+				if ev.ID != "" {
+					t.Fatalf("expected empty event ID, got %q", ev.ID)
 				}
 			case <-time.After(1 * time.Second):
 				t.Fatal("timed out waiting for valid event")
