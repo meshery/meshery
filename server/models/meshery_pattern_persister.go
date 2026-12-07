@@ -94,7 +94,7 @@ func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
    unixepoch(substr(updated_at, 1, 16)) -
      (CASE substr(updated_at, -6, 1) WHEN '+' THEN 1 WHEN '-' THEN -1 ELSE 0 END) *
      (CAST(substr(updated_at, -5, 2) AS INTEGER) * 3600 + CAST(substr(updated_at, -2) AS INTEGER) * 60),
-   CAST(substr(updated_at, 18) AS REAL)
+   CASE WHEN substr(updated_at, 17, 1) = ':' THEN CAST(substr(updated_at, 18) AS REAL) ELSE 0 END
  ) > (?, CAST(? AS REAL))`, cutoff.Truncate(time.Minute).Unix(), cutoff.Format("05.000000000"))
 }
 
