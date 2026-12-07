@@ -99,7 +99,6 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 			}
 			if *page == nil {
 				err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected a connections page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
-				utils.Log.Error(err)
 				return err
 			}
 
