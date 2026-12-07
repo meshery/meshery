@@ -726,7 +726,7 @@
         "Invalid profile name or no profile name provided"
       ],
       "suggestedRemediation": [
-        "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf/apply for more details"
+        "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf for more details"
       ]
     },
     {
