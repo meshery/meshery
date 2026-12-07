@@ -89,6 +89,9 @@ const (
 
 	// LoadTestSuccess - represents a success status
 	LoadTestSuccess LoadTestStatus = "success"
+
+	// LoadTestComplete - represents the end of a load-test execution
+	LoadTestComplete LoadTestStatus = "complete"
 )
 
 // LoadTestResponse - used to bundle the response with status to the client
