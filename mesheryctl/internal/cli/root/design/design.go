@@ -162,7 +162,7 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 	client := &http.Client{Timeout: githubDownloadTimeout}
 	resp, err := client.Get(rawURL)
 	if err != nil {
-		return nil, utils.ErrFailRequest(err)
+		return nil, utils.ErrFailRequest(sanitizeRequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -219,7 +219,7 @@ func fetchDesignFile(fileURL string) ([]byte, error) {
 	client := &http.Client{Timeout: githubDownloadTimeout}
 	resp, err := client.Get(fileURL)
 	if err != nil {
-		return nil, utils.ErrFailRequest(err)
+		return nil, utils.ErrFailRequest(sanitizeRequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -232,4 +232,26 @@ func fetchDesignFile(fileURL string) ([]byte, error) {
 		return nil, utils.ErrReadFromBody(err)
 	}
 	return content, nil
+}
+
+func sanitizeRequestError(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	sanitizedURL := "<redacted-url>"
+	if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		parsed.User = nil
+		sanitizedURL = parsed.String()
+	}
+	cause := urlErr.Err
+	if cause != nil {
+		msg := cause.Error()
+		if strings.ContainsAny(msg, "?#@") || strings.Contains(msg, "://") || strings.Contains(strings.ToLower(msg), "location") {
+			cause = errors.New("request failed due to invalid redirect or URL")
+		}
+	}
+	return &url.Error{Op: urlErr.Op, URL: sanitizedURL, Err: cause}
 }

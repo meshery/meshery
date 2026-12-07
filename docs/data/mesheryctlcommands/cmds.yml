@@ -699,7 +699,7 @@ design:
       flags:
         file:
           name: --file, -f
-          description: Path to design file
+          description: Path or URL to design file
           usage: mesheryctl design evaluate -f [filepath]
           example: mesheryctl design evaluate -f design.yaml
         output:
