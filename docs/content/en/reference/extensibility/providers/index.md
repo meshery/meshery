@@ -144,12 +144,12 @@ Name: **"Local"** (legacy alias: **"None"**)
 #### Filtering local designs by update time
 
 Use `updated_after` to list designs updated strictly after the cutoff. For
-example, a cutoff of `2025-01-02 03:04:00` excludes a design updated at
-`2025-01-02 08:34:00+05:30` because both represent the same instant. An update
-one nanosecond later qualifies. The response field `totalCount` includes all
-matching designs before pagination.
+example, a design with a stored update time of `2025-01-02 03:04+05:30` has
+zero seconds. A cutoff of `2025-01-01T21:34:00Z` excludes it because both
+represent the same instant. An update one nanosecond later qualifies. The
+response field `totalCount` includes all matching designs before pagination.
 
-The Local Provider reads timestamps without a time zone as UTC. Separate the
+The Local Provider treats a cutoff without a time zone as UTC. Separate the
 date and time with a space or `T`. Seconds are optional and can include a
 fraction. Place `Z` or the numeric offset immediately after the time, as in
 `03:04:00+05:30`. A date alone means midnight UTC. An empty cutoff leaves the
