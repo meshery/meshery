@@ -131,6 +131,37 @@ func TestGetMesheryPatternsUpdatedAfter(t *testing.T) {
 	}
 }
 
+func TestGetMesheryPatternsUpdatedAfterStoredMinute(t *testing.T) {
+	db, persister := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+	// Store the literal directly because the Go SQLite driver always writes seconds.
+	if err := db.Exec("UPDATE meshery_patterns SET updated_at = ? WHERE id = ?", "2025-01-02 03:04+05:30", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cutoff string
+		want   int
+	}{
+		{"2025-01-01 21:33:59", 1},
+		{"2025-01-01 21:34:00", 0},
+		{"2025-01-01 21:34:01", 0},
+	} {
+		t.Run(tc.cutoff, func(t *testing.T) {
+			data, err := persister.GetMesheryPatterns("", "", 0, 10, tc.cutoff, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var page MesheryPatternPage
+			if err := json.Unmarshal(data, &page); err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Patterns) != tc.want || page.TotalCount != tc.want {
+				t.Errorf("got %d designs, totalCount %d; want %d for both", len(page.Patterns), page.TotalCount, tc.want)
+			}
+		})
+	}
+}
+
 // seedImportedPattern stores a design as an import leaves it: original source,
 // source type, a creation time, visibility and catalog data.
 func seedImportedPattern(t *testing.T, db *gorm.DB) (uuid.UUID, MesheryPattern) {

@@ -151,9 +151,10 @@ matching designs before pagination.
 
 The Local Provider reads timestamps without a time zone as UTC. Separate the
 date and time with a space or `T`. Seconds are optional and can include a
-fraction. Use `Z` or a numeric offset to specify a time zone. A date alone means
-midnight UTC. An empty cutoff leaves the list unfiltered by time. An invalid
-cutoff returns an empty list and a count of zero.
+fraction. Place `Z` or the numeric offset immediately after the time, as in
+`03:04:00+05:30`. A date alone means midnight UTC. An empty cutoff leaves the
+list unfiltered by time. An invalid cutoff returns an empty list and a count of
+zero.
 
 #### Login Behavior
 
