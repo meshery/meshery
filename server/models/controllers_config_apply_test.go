@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
@@ -47,6 +48,8 @@ type ccFakeCluster struct {
 	mu      sync.Mutex
 	objects map[string]*ccStoredObject
 	applied map[string][]map[string]interface{}
+	calls   map[string]int
+	fault   func(method, path string, call int) (status int, reason, message string)
 	client  *mesherykube.Client
 }
 
@@ -61,6 +64,7 @@ func newCCFakeCluster(t *testing.T, present ...string) *ccFakeCluster {
 		t:       t,
 		objects: map[string]*ccStoredObject{},
 		applied: map[string][]map[string]interface{}{},
+		calls:   map[string]int{},
 	}
 	for _, path := range present {
 		switch path {
@@ -95,6 +99,15 @@ func newCCFakeCluster(t *testing.T, present ...string) *ccFakeCluster {
 func (c *ccFakeCluster) serve(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	callKey := r.Method + " " + r.URL.Path
+	c.calls[callKey]++
+	if c.fault != nil {
+		if status, reason, msg := c.fault(r.Method, r.URL.Path, c.calls[callKey]); status != 0 {
+			ccWriteStatusError(w, status, reason, msg)
+			return
+		}
+	}
 
 	stored, ok := c.objects[r.URL.Path]
 	if !ok {
@@ -224,17 +237,21 @@ func ccWriteJSON(w http.ResponseWriter, object map[string]interface{}) {
 	_ = json.NewEncoder(w).Encode(object)
 }
 
-func ccWriteNotFound(w http.ResponseWriter, path string) {
+func ccWriteStatusError(w http.ResponseWriter, status int, reason, message string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusNotFound)
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"kind":       "Status",
 		"apiVersion": "v1",
 		"status":     "Failure",
-		"reason":     "NotFound",
-		"code":       http.StatusNotFound,
-		"message":    path + " not found",
+		"reason":     reason,
+		"code":       status,
+		"message":    message,
 	})
+}
+
+func ccWriteNotFound(w http.ResponseWriter, path string) {
+	ccWriteStatusError(w, http.StatusNotFound, "NotFound", path+" not found")
 }
 
 func ccMeshSyncCR() map[string]interface{} {
@@ -763,5 +780,227 @@ func TestApplyControllersConfigRequiresAKubernetesClient(t *testing.T) {
 	}
 	if result == nil {
 		t.Fatalf("a result must be returned alongside the error so callers can report what was reached")
+	}
+	if result.Retryable {
+		t.Fatalf("missing kubernetes client must not be marked retryable: %+v", result)
+	}
+}
+
+func TestApplyControllersConfigPartialFailureConvergesOnRetry(t *testing.T) {
+	cluster := newCCFakeCluster(t, ccMeshSyncCRPath, ccBrokerCRPath, ccDeploymentPath)
+	cluster.fault = func(method, path string, call int) (int, string, string) {
+		if method == http.MethodPatch && path == ccBrokerCRPath && call == 1 {
+			return http.StatusServiceUnavailable, "ServiceUnavailable", "transient broker webhook outage"
+		}
+		return 0, "", ""
+	}
+
+	cfg := &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{
+			Version:      ccStr("v0.8.9"),
+			DebugLogging: ccBool(true),
+			WatchList: &controllersconfig.MeshSyncWatchList{
+				Blacklist: []string{"pods.v1."},
+			},
+		},
+		Broker: &controllersconfig.MesheryBrokerConfig{
+			Version: ccStr("v0.8.2"),
+		},
+	}
+
+	result, err := ApplyControllersConfigToClusterWithOptions(context.Background(), nil, cluster.client, cfg, ApplyControllersConfigOptions{
+		MaxAttempts:    3,
+		InitialBackoff: 5 * time.Millisecond,
+		MaxBackoff:     10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("expected retry pass to converge cleanly, got err=%v result=%+v", err, result)
+	}
+	if result.Attempts != 2 {
+		t.Fatalf("Attempts = %d, want 2", result.Attempts)
+	}
+	if !result.MeshSyncCRPatched || !result.BrokerCRPatched || !result.DeploymentOverlayApplied || !result.MeshSyncRestarted {
+		t.Fatalf("expected all targets converged and MeshSync restarted, got %+v", result)
+	}
+	if result.Retryable || len(result.Failed) != 0 {
+		t.Fatalf("expected clean converged state, got Failed=%v Retryable=%v", result.Failed, result.Retryable)
+	}
+	// MeshSync CR and MeshSync Deployment succeeded in pass 1 and must not be re-patched in pass 2.
+	if got := cluster.applyCount(ccMeshSyncCRPath); got != 1 {
+		t.Fatalf("MeshSync CR apply count = %d, want 1", got)
+	}
+	if got := cluster.applyCount(ccDeploymentPath); got != 1 {
+		t.Fatalf("MeshSync Deployment apply count = %d, want 1", got)
+	}
+	if got := cluster.applyCount(ccBrokerCRPath); got != 1 {
+		t.Fatalf("Broker CR successful apply count = %d, want 1", got)
+	}
+	if got := cluster.calls[http.MethodPatch+" "+ccBrokerCRPath]; got != 2 {
+		t.Fatalf("Broker CR patch attempts = %d, want 2 (1 failed + 1 converged)", got)
+	}
+	if len(result.Passes) != 2 {
+		t.Fatalf("len(Passes) = %d, want 2", len(result.Passes))
+	}
+	if result.Passes[0].Targets[1].Status != ControllersConfigTargetFailed || !result.Passes[0].Targets[1].Retryable {
+		t.Fatalf("pass 1 Broker CR outcome = %+v, want retryable failed", result.Passes[0].Targets[1])
+	}
+	if result.Passes[1].Targets[0].Status != ControllersConfigTargetAlreadyApplied ||
+		result.Passes[1].Targets[1].Status != ControllersConfigTargetPatched ||
+		result.Passes[1].Targets[2].Status != ControllersConfigTargetAlreadyApplied {
+		t.Fatalf("pass 2 target statuses unexpected: %+v", result.Passes[1].Targets)
+	}
+}
+
+func TestApplyControllersConfigPreservesWatchListRestartAcrossPasses(t *testing.T) {
+	cluster := newCCFakeCluster(t, ccMeshSyncCRPath, ccBrokerCRPath, ccDeploymentPath)
+	cluster.fault = func(method, path string, call int) (int, string, string) {
+		if method == http.MethodPatch && path == ccDeploymentPath && call == 1 {
+			return http.StatusInternalServerError, "InternalError", "apiserver transient error on deployment patch"
+		}
+		return 0, "", ""
+	}
+
+	cfg := &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{
+			WatchList: &controllersconfig.MeshSyncWatchList{
+				Blacklist: []string{"services.v1."},
+			},
+		},
+	}
+
+	result, err := ApplyControllersConfigToClusterWithOptions(context.Background(), nil, cluster.client, cfg, ApplyControllersConfigOptions{
+		MaxAttempts:    3,
+		InitialBackoff: 5 * time.Millisecond,
+		MaxBackoff:     10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("expected convergence, got %v", err)
+	}
+	if result.Attempts != 2 {
+		t.Fatalf("Attempts = %d, want 2", result.Attempts)
+	}
+	if !result.MeshSyncRestarted || result.PendingMeshSyncRestart {
+		t.Fatalf("watch-list restart must transfer across passes and complete cleanly: %+v", result)
+	}
+	if got := ccAt(t, cluster.lastApplied(ccDeploymentPath), "spec", "template", "metadata", "annotations", meshSyncRestartAnnotation); got == "" {
+		t.Fatalf("expected restart annotation on converged Deployment patch, got payload %+v", cluster.lastApplied(ccDeploymentPath))
+	}
+	if got := cluster.applyCount(ccMeshSyncCRPath); got != 1 {
+		t.Fatalf("MeshSync CR must not be re-patched on pass 2, count=%d", got)
+	}
+}
+
+func TestApplyControllersConfigDeduplicatesSkipsAndPreservesSeedState(t *testing.T) {
+	// Broker CR absent (404), MeshSync CR present, MeshSync Deployment transiently failing on first pass.
+	cluster := newCCFakeCluster(t, ccMeshSyncCRPath, ccDeploymentPath)
+	cluster.fault = func(method, path string, call int) (int, string, string) {
+		if method == http.MethodPatch && path == ccDeploymentPath && call == 1 {
+			return http.StatusServiceUnavailable, "ServiceUnavailable", "transient outage"
+		}
+		return 0, "", ""
+	}
+
+	cfg := &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{
+			DebugLogging: ccBool(true),
+			WatchList: &controllersconfig.MeshSyncWatchList{
+				Blacklist: []string{"deployments.apps"},
+			},
+		},
+	}
+
+	partial, err := ApplyControllersConfigToClusterWithOptions(context.Background(), nil, cluster.client, cfg, ApplyControllersConfigOptions{
+		MaxAttempts: 1,
+	})
+	if err == nil {
+		t.Fatalf("expected partial failure on single-attempt pass")
+	}
+	if !partial.MeshSyncCRPatched || partial.DeploymentOverlayApplied || !partial.PendingMeshSyncRestart || !partial.Retryable {
+		t.Fatalf("unexpected partial result state: %+v", partial)
+	}
+	if len(partial.Skipped) != 1 {
+		t.Fatalf("Skipped = %v, want 1 Broker skip", partial.Skipped)
+	}
+	if len(partial.Failed) != 1 || partial.Failed[0] != ControllersConfigTargetMeshSyncDeployment {
+		t.Fatalf("Failed = %v, want [MeshSync Deployment]", partial.Failed)
+	}
+
+	converged, err := ApplyControllersConfigToClusterWithOptions(context.Background(), nil, cluster.client, cfg, ApplyControllersConfigOptions{
+		MaxAttempts: 1,
+		SeedResult:  partial,
+	})
+	if err != nil {
+		t.Fatalf("expected seeded follow-up pass to converge, got %v", err)
+	}
+	if !converged.MeshSyncCRPatched || !converged.DeploymentOverlayApplied || !converged.MeshSyncRestarted || converged.PendingMeshSyncRestart {
+		t.Fatalf("unexpected converged seeded result: %+v", converged)
+	}
+	if len(converged.Skipped) != 1 {
+		t.Fatalf("Skipped must stay deduplicated, got %v", converged.Skipped)
+	}
+	if got := cluster.applyCount(ccMeshSyncCRPath); got != 1 {
+		t.Fatalf("seeded pass must not re-patch MeshSync CR, count=%d", got)
+	}
+}
+
+func TestApplyControllersConfigStopsImmediatelyOnNonRetryableError(t *testing.T) {
+	cluster := newCCFakeCluster(t, ccMeshSyncCRPath, ccBrokerCRPath, ccDeploymentPath)
+	cluster.fault = func(method, path string, _ int) (int, string, string) {
+		if method == http.MethodPatch && path == ccBrokerCRPath {
+			return http.StatusForbidden, "Forbidden", "RBAC denies updating brokers"
+		}
+		return 0, "", ""
+	}
+
+	result, err := ApplyControllersConfigToClusterWithOptions(context.Background(), nil, cluster.client, &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{DebugLogging: ccBool(true)},
+		Broker:   &controllersconfig.MesheryBrokerConfig{Version: ccStr("v0.8.2")},
+	}, ApplyControllersConfigOptions{
+		MaxAttempts:    3,
+		InitialBackoff: 5 * time.Millisecond,
+		MaxBackoff:     10 * time.Millisecond,
+	})
+	if err == nil {
+		t.Fatalf("expected non-retryable 403 error")
+	}
+	if result.Attempts != 1 {
+		t.Fatalf("Attempts = %d, want immediate stop on attempt 1", result.Attempts)
+	}
+	if result.Retryable {
+		t.Fatalf("403 Forbidden must not be marked retryable: %+v", result)
+	}
+	if !result.MeshSyncCRPatched || result.BrokerCRPatched || !result.DeploymentOverlayApplied {
+		t.Fatalf("sibling targets should still report accurate status: %+v", result)
+	}
+	if len(result.Failed) != 1 || result.Failed[0] != ControllersConfigTargetBrokerCR {
+		t.Fatalf("Failed = %v, want [Broker CR]", result.Failed)
+	}
+}
+
+func TestApplyControllersConfigStopsOnContextCancellationDuringBackoff(t *testing.T) {
+	cluster := newCCFakeCluster(t, ccMeshSyncCRPath, ccBrokerCRPath, ccDeploymentPath)
+	cluster.fault = func(method, path string, _ int) (int, string, string) {
+		if method == http.MethodPatch && path == ccBrokerCRPath {
+			return http.StatusServiceUnavailable, "ServiceUnavailable", "temporary failure"
+		}
+		return 0, "", ""
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+
+	result, err := ApplyControllersConfigToClusterWithOptions(ctx, nil, cluster.client, &controllersconfig.MesheryControllersConfig{}, ApplyControllersConfigOptions{
+		MaxAttempts:    3,
+		InitialBackoff: 200 * time.Millisecond,
+		MaxBackoff:     500 * time.Millisecond,
+	})
+	if err == nil {
+		t.Fatalf("expected context cancellation error")
+	}
+	if result.Attempts != 1 {
+		t.Fatalf("Attempts = %d, want stop before attempt 2", result.Attempts)
+	}
+	if result.Retryable {
+		t.Fatalf("cancelled run must not be marked retryable: %+v", result)
 	}
 }

@@ -111,23 +111,26 @@ func Initial() machines.State {
 }
 
 type MachineCtx struct {
-	K8sContext          models.K8sContext
-	MesheryCtrlsHelper  *models.MesheryControllersHelper
-	K8sCompRegHelper    *models.ComponentsRegistrationHelper
-	EventBroadcaster    *models.Broadcast
-	clientset           *kubernetes.Client
-	log                 logger.Handler
-	OperatorTracker     *models.OperatorTracker
-	K8scontextChannel   *models.K8scontextChan
-	RegistryManager     *meshmodel.RegistryManager
-	setupLock           sync.Mutex
-	lifecycleLock       sync.Mutex
-	setupInProgress     bool
-	retryPending        bool
-	disconnected        bool
-	lifecycleCtx        context.Context
-	lifecycleCancel     context.CancelFunc
-	detachFromClusterFn func(context.Context, models.K8sContext)
+	K8sContext            models.K8sContext
+	MesheryCtrlsHelper    *models.MesheryControllersHelper
+	K8sCompRegHelper      *models.ComponentsRegistrationHelper
+	EventBroadcaster      *models.Broadcast
+	clientset             *kubernetes.Client
+	log                   logger.Handler
+	OperatorTracker       *models.OperatorTracker
+	K8scontextChannel     *models.K8scontextChan
+	RegistryManager       *meshmodel.RegistryManager
+	setupLock             sync.Mutex
+	lifecycleLock         sync.Mutex
+	setupInProgress       bool
+	retryPending          bool
+	disconnected          bool
+	lifecycleCtx          context.Context
+	lifecycleCancel       context.CancelFunc
+	configReconcileMu     sync.Mutex
+	configReconcileGen    uint64
+	configReconcileCancel context.CancelFunc
+	detachFromClusterFn   func(context.Context, models.K8sContext)
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -226,6 +229,25 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 		m.resetLifecycleLocked()
 	}
 	m.setupLock.Unlock()
+	if disconnected {
+		m.CancelControllersConfigReconcile()
+	}
+}
+
+// CancelControllersConfigReconcile cancels any active background controllers
+// configuration convergence loop for this connection.
+func (m *MachineCtx) CancelControllersConfigReconcile() {
+	if m == nil {
+		return
+	}
+	m.configReconcileMu.Lock()
+	m.configReconcileGen++
+	cancel := m.configReconcileCancel
+	m.configReconcileCancel = nil
+	m.configReconcileMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // WithConnectedK8sContext runs fn with a consistent Kubernetes context snapshot

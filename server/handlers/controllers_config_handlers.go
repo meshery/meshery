@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/kubernetes"
@@ -297,6 +296,8 @@ func (h *Handler) buildConnectionControllersConfig(connection *connections.Conne
 	}, nil
 }
 
+var controllersConfigReconcilePolicy = kubernetes.DefaultControllersConfigReconcilePolicy()
+
 // applyControllersConfigToConnection propagates the resolved configuration
 // for one connection: operator mode patches the cluster's custom resources
 // and the MeshSync deployment overlay; embedded mode restarts the in-process
@@ -343,40 +344,46 @@ func (h *Handler) applyControllersConfigToConnection(
 	// it (see connections.ResolveDeploymentMode).
 	resolvedMode := connections.ResolveDeploymentMode(merged, metadata, h.MeshsyncDefaultDeploymentMode)
 
+	k8sCtx := machineCtx.K8sContextSnapshot()
 	switch resolvedMode.Mode {
 	case connections.MeshsyncDeploymentModeEmbedded:
+		machineCtx.CancelControllersConfigReconcile()
 		// Restart the in-process run so libmeshsync options (output
 		// filters) and, when the target cluster carries a MeshSync CR, the
 		// watch-list are re-read.
-		contextID := machineCtx.K8sContext.ID
+		contextID := k8sCtx.ID
 		ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
-		ctrlHelper.AddMeshsyncDataHandlers(ctx, machineCtx.K8sContext, userID, *h.SystemID, provider)
+		ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, *h.SystemID, provider)
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
 	case connections.MeshsyncDeploymentModeOperator:
 		// operator.version fixes the Helm chart version the operator is
 		// deployed at, and the controller handler captures it at construction,
 		// so a changed version has to be redeployed here rather than waiting
 		// for the connection to reconnect.
-		if chartVersion, redeployed, verr := ctrlHelper.ReconcileOperatorChartVersion(machineCtx.K8sContext, machineCtx.OperatorTracker); verr != nil {
+		if chartVersion, redeployed, verr := ctrlHelper.ReconcileOperatorChartVersion(k8sCtx, machineCtx.OperatorTracker); verr != nil {
 			h.log.Error(verr)
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
 		} else if redeployed {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
 		}
 
-		kubeClient, err := machineCtx.K8sContext.GenerateKubeHandler()
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
-			return
-		}
-		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		result, err := models.ApplyControllersConfigToCluster(applyCtx, h.log, kubeClient, merged)
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
-			return
-		}
-		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+		policy := controllersConfigReconcilePolicy
+		onInitial, onConverged, onExhausted := kubernetes.BuildControllersConfigEventCallbacks(
+			h.log,
+			connectionID,
+			true,
+			func(severity events.EventSeverity, description string, metadata map[string]interface{}) {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, severity, description, metadata)
+			},
+		)
+		_, _ = machineCtx.ApplyAndConvergeControllersConfig(kubernetes.ControllersConfigReconcileRequest{
+			K8sContext:   k8sCtx,
+			MergedConfig: merged,
+			Policy:       &policy,
+			OnInitial:    onInitial,
+			OnConverged:  onConverged,
+			OnExhausted:  onExhausted,
+		})
 	}
 }
 
