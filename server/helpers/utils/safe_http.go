@@ -42,7 +42,8 @@ var (
 )
 
 // IsRestrictedIP checks whether an IP address belongs to a private, loopback,
-// link-local, multicast, unspecified, CGNAT, benchmarking, or other special-use range.
+// link-local, transition, multicast, unspecified, CGNAT, benchmarking, or other
+// special-use range.
 // It explicitly unpacks IPv4-mapped IPv6 addresses so addresses such as
 // `::ffff:127.0.0.1` or `::ffff:169.254.169.254` are evaluated accurately.
 func IsRestrictedIP(ip net.IP) bool {
