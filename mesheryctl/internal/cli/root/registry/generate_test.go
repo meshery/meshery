@@ -565,6 +565,54 @@ func TestPreRunEPrerequisiteFailure(t *testing.T) {
 	err := generateCmd.PreRunE(generateCmd, []string{})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not in a git repository")
+	assert.Equal(t, ErrGeneratePrerequisitesCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, meshkiterrors.GetCause(err), "not a git repository")
+}
+
+func TestCheckRegistryPrerequisites_GoModFallbackAndCredentialRedaction(t *testing.T) {
+	tempRoot := t.TempDir()
+	tempRoot, err := filepath.EvalSymlinks(tempRoot)
+	require.NoError(t, err)
+
+	err = os.WriteFile(filepath.Join(tempRoot, "go.mod"), []byte("module github.com/meshery/meshery\n\ngo 1.26.0\n"), 0o644)
+	require.NoError(t, err)
+
+	emptyRemoteRunner := func(dir string, args ...string) ([]byte, error) {
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+			return []byte("true\n"), nil
+		}
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+			return []byte(tempRoot + "\n"), nil
+		}
+		return []byte(""), nil
+	}
+
+	assert.NoError(t, checkRegistryPrerequisites(tempRoot, emptyRemoteRunner))
+
+	// Without matching go.mod and with embedded credentials in remote URL,
+	// credentials must be redacted from the error message.
+	unrelatedRoot := t.TempDir()
+	unrelatedRoot, err = filepath.EvalSymlinks(unrelatedRoot)
+	require.NoError(t, err)
+
+	credRunner := func(dir string, args ...string) ([]byte, error) {
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+			return []byte("true\n"), nil
+		}
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+			return []byte(unrelatedRoot + "\n"), nil
+		}
+		if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+			return []byte("https://alice:s3cr3t-token@example.org/team/unrelated.git\n"), nil
+		}
+		return []byte(""), nil
+	}
+
+	err = checkRegistryPrerequisites(unrelatedRoot, credRunner)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "alice")
+	assert.NotContains(t, err.Error(), "s3cr3t-token")
+	assert.Contains(t, err.Error(), "https://example.org/team/unrelated.git")
 }
 
 func TestIsMesheryRepoURL(t *testing.T) {

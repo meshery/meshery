@@ -17,6 +17,7 @@ package registry
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,9 +97,6 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		if err := verifyRegistryPrerequisites(); err != nil {
-			if utils.Log != nil {
-				utils.Log.Error(err)
-			}
 			return err
 		}
 
@@ -345,6 +343,23 @@ func defaultGitRunner(dir string, args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
+func sanitizeRemoteURL(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	if parsed, err := url.Parse(trimmed); err == nil && parsed.Scheme != "" {
+		parsed.User = nil
+		return parsed.String()
+	}
+	if atIdx := strings.Index(trimmed, "@"); atIdx != -1 {
+		if colonIdx := strings.Index(trimmed[:atIdx], ":"); colonIdx != -1 {
+			return trimmed[atIdx+1:]
+		}
+	}
+	return trimmed
+}
+
 func isMesheryRepoURL(rawURL string) bool {
 	u := strings.TrimSpace(rawURL)
 	if u == "" {
@@ -438,7 +453,7 @@ func checkRegistryPrerequisites(dir string, runner gitCommandRunner) error {
 
 	if !isMesheryRemote {
 		return ErrGeneratePrerequisites(
-			fmt.Errorf("repository does not appear to be a fork of meshery/meshery: remote URL %q does not point to meshery", checkedURL),
+			fmt.Errorf("repository does not appear to be a fork of meshery/meshery: remote URL %q does not point to meshery", sanitizeRemoteURL(checkedURL)),
 			"Git remote does not point to a meshery/meshery repository fork",
 		)
 	}
