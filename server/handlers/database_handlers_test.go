@@ -229,3 +229,56 @@ func TestGetSystemDatabase_Ordering(t *testing.T) {
 		})
 	}
 }
+
+func TestGetSystemDatabase_NilGuards(t *testing.T) {
+	t.Run("nil handler receiver returns 500 without panicking", func(t *testing.T) {
+		var h *Handler
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler.DB returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: &database.Handler{}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil request returns 400 without panicking", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("failed to open in-memory sqlite: %v", err)
+		}
+		h := &Handler{dbHandler: &database.Handler{DB: db}}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, nil, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+		}
+	})
+}

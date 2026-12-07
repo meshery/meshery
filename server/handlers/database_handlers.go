@@ -18,6 +18,14 @@ import (
 )
 
 func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if h == nil || h.dbHandler == nil || h.dbHandler.DB == nil {
+		writeJSONError(w, "database handler not initialized", http.StatusInternalServerError)
+		return
+	}
+	if r == nil {
+		writeJSONError(w, "request is nil", http.StatusBadRequest)
+		return
+	}
 	var tables []system.SystemDatabaseTable
 	var recordCount int
 	var totalTables int64
@@ -74,7 +82,7 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 	if err != nil {
 		fmt.Println(err)
 	}
-	if _, err := fmt.Fprint(w, string(val)); err != nil {
+	if _, err := fmt.Fprint(w, string(val)); err != nil && h.log != nil {
 		h.log.Error(err)
 	}
 }
