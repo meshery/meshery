@@ -32,7 +32,7 @@ var linkDocReset = map[string]string{
 var resetCmd = &cobra.Command{
 	Use:   "reset",
 	Short: "Reset Meshery's configuration",
-	Long: `Reset Meshery to it's default configuration.
+	Long: `Reset Meshery to its default configuration.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/reset`,
 	Example: `
 // Resets meshery.yaml file with a copy from Meshery repo
