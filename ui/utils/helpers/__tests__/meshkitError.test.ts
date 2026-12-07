@@ -67,6 +67,88 @@ describe('formatMeshkitErrorMarkdown', () => {
     const md = formatMeshkitErrorMarkdown({ message: '' }, 'Failed to create workspace');
     expect(md).toBe('**Failed to create workspace**');
   });
+
+  it('does not throw when suggestedRemediation is not an array', () => {
+    const md = formatMeshkitErrorMarkdown({
+      message: 'Malformed remediation',
+      suggestedRemediation: 'try again' as unknown as string[],
+    });
+    expect(md).toBe('**Malformed remediation**');
+  });
+
+  it('ignores remediation entries whose getters throw', () => {
+    const suggestedRemediation = ['Unreadable', 'Retry the operation'];
+    Object.defineProperty(suggestedRemediation, '0', {
+      get() {
+        throw new Error('remediation unavailable');
+      },
+    });
+
+    const meshkit = { message: 'Readable message', suggestedRemediation };
+    expect(formatMeshkitErrorMarkdown(meshkit)).toBe(
+      '**Readable message**\n\n*Try:*\n- Retry the operation',
+    );
+    expect(formatApiError({ meshkit }, 'Fallback title').message).toBe(
+      '**Readable message**\n\n*Try:*\n- Retry the operation',
+    );
+  });
+
+  it('keeps the readable message when remediation array proxies throw', () => {
+    const lengthTrapping = new Proxy<string[]>([], {
+      get(target, property, receiver) {
+        if (property === 'length') throw new Error('remediation length unavailable');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const revoked = Proxy.revocable<string[]>([], {});
+    revoked.revoke();
+
+    for (const suggestedRemediation of [lengthTrapping, revoked.proxy]) {
+      const meshkit = { message: 'Readable message', suggestedRemediation };
+      expect(formatMeshkitErrorMarkdown(meshkit)).toBe('**Readable message**');
+      expect(formatApiError({ meshkit }, 'Fallback title').message).toBe('**Readable message**');
+    }
+  });
+
+  it('keeps the readable message when optional detail getters throw', () => {
+    const meshkit = { message: 'Readable message' };
+    Object.defineProperty(meshkit, 'suggestedRemediation', {
+      get() {
+        throw new Error('remediation unavailable');
+      },
+    });
+    Object.defineProperty(meshkit, 'code', {
+      get() {
+        throw new Error('code unavailable');
+      },
+    });
+
+    expect(formatMeshkitErrorMarkdown(meshkit)).toBe('**Readable message**');
+    expect(formatApiError({ meshkit }, 'Fallback title').message).toBe('**Readable message**');
+  });
+
+  it('uses the supplied fallback when the message getter throws', () => {
+    const meshkit: { message: string } = { message: 'Unreadable message' };
+    Object.defineProperty(meshkit, 'message', {
+      get() {
+        throw new Error('message unavailable');
+      },
+    });
+
+    expect(formatMeshkitErrorMarkdown(meshkit, 'Fallback title')).toBe('**Fallback title**');
+  });
+
+  it('omits whitespace-only or non-string meshkit.code values', () => {
+    expect(formatMeshkitErrorMarkdown({ message: 'Blank code', code: '   ' })).toBe(
+      '**Blank code**',
+    );
+    expect(
+      formatMeshkitErrorMarkdown({
+        message: 'Numeric code',
+        code: 1234 as unknown as string,
+      }),
+    ).toBe('**Numeric code**');
+  });
 });
 
 describe('formatApiError', () => {
@@ -149,5 +231,118 @@ describe('formatApiError', () => {
   it('uses a generic fallback when nothing is supplied', () => {
     const result = formatApiError(undefined);
     expect(result.message).toBe('An unexpected error occurred');
+  });
+
+  it('does not throw on a malformed MeshKit envelope with non-array suggestedRemediation', () => {
+    const result = formatApiError(
+      { status: 500, meshkit: { message: 'Server failed', suggestedRemediation: 'retry' } },
+      'Fallback title',
+    );
+    expect(result.message).toBe('**Server failed**');
+  });
+
+  it('ignores empty or whitespace-only error strings and falls back cleanly', () => {
+    expect(formatApiError({ status: 500, data: { message: '' } }, 'Failed to load').message).toBe(
+      'Failed to load',
+    );
+    expect(
+      formatApiError({ status: 500, data: { error: '   ', message: 'Real error' } }, 'Fallback')
+        .message,
+    ).toBe('Real error');
+    expect(formatApiError(new Error('   '), 'Operation failed').message).toBe('Operation failed');
+    expect(formatApiError('   ', '   ').message).toBe('An unexpected error occurred');
+  });
+
+  it('fails closed when error getters throw', () => {
+    const throwingMeshkit = {};
+    Object.defineProperty(throwingMeshkit, 'meshkit', {
+      get() {
+        throw new Error('meshkit getter failed');
+      },
+    });
+
+    const throwingData = {};
+    Object.defineProperty(throwingData, 'data', {
+      get() {
+        throw new Error('data getter failed');
+      },
+    });
+
+    const throwingMessage = {};
+    Object.defineProperty(throwingMessage, 'message', {
+      get() {
+        throw new Error('message getter failed');
+      },
+    });
+
+    expect(formatApiError(throwingMeshkit, 'Failed to save')).toEqual({
+      message: 'Failed to save',
+    });
+    expect(formatApiError(throwingMeshkit)).toEqual({
+      message: 'An unexpected error occurred',
+    });
+    expect(formatApiError(throwingData, 'Custom fallback')).toEqual({
+      message: 'Custom fallback',
+    });
+    expect(formatApiError(throwingMessage, '   ')).toEqual({
+      message: 'An unexpected error occurred',
+    });
+  });
+
+  it('uses the normalized default fallback when meshkit.message is blank', () => {
+    expect(formatApiError({ meshkit: { message: '   ' } }).message).toBe(
+      '**An unexpected error occurred**',
+    );
+    expect(formatApiError({ meshkit: { message: '   ' } }, '   ').message).toBe(
+      '**An unexpected error occurred**',
+    );
+    expect(formatApiError({ meshkit: { message: '   ' } }, 'Failed to save').message).toBe(
+      '**Failed to save**',
+    );
+  });
+
+  it('prefers the caller fallback over raw payload text for a blank MeshKit message', () => {
+    expect(
+      formatApiError(
+        {
+          status: 403,
+          data: { error: 'Raw server detail' },
+          meshkit: { message: ' ' },
+        },
+        'Unable to create environment',
+      ).message,
+    ).toBe('**Unable to create environment**');
+  });
+
+  it('reads a meshkit getter only once', () => {
+    const meshkit = { message: 'Readable message' };
+    let reads = 0;
+    const error = {};
+    Object.defineProperty(error, 'meshkit', {
+      get() {
+        reads += 1;
+        if (reads === 1) return meshkit;
+        throw new Error('second read unavailable');
+      },
+    });
+
+    expect(formatApiError(error, 'Fallback title').message).toBe('**Readable message**');
+    expect(reads).toBe(1);
+  });
+
+  it('uses the caller fallback instead of raw payload text when meshkit.message throws', () => {
+    const meshkit = { message: 'Unreadable message' };
+    Object.defineProperty(meshkit, 'message', {
+      get() {
+        throw new Error('message unavailable');
+      },
+    });
+
+    expect(
+      formatApiError(
+        { data: { error: 'Raw server detail' }, meshkit },
+        'Unable to create environment',
+      ).message,
+    ).toBe('**Unable to create environment**');
   });
 });
