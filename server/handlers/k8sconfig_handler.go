@@ -435,7 +435,9 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 						eventType = machines.Discovery
 					}
 					if local && eventType == machines.Discovery {
-						h.runBackgroundDiscovery(transitionCtx, inst, provider, token, userID, &connection)
+						if _, err := h.runBackgroundDiscovery(transitionCtx, inst, provider, token, userID, &connection); err != nil && h.log != nil {
+							h.log.Error(err)
+						}
 						return
 					}
 					event, err := inst.SendQueuedEvent(transitionCtx, eventType, &connection)

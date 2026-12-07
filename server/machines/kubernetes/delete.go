@@ -79,7 +79,11 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 	}
 
 	machinectx.detachFromClusterAsync(ctx, k8sCtx)
-	go flush()
+	go func() {
+		if err := flush(); err != nil {
+			log.Error(err)
+		}
+	}()
 	return machines.NoOp, nil, nil
 }
 

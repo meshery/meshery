@@ -596,7 +596,9 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 			// Discovery outlives the request but must not wait indefinitely on Kubernetes.
 			discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 			defer cancel()
-			h.runBackgroundDiscovery(discoveryCtx, inst, provider, token, userUUID, nil)
+			if _, err := h.runBackgroundDiscovery(discoveryCtx, inst, provider, token, userUUID, nil); err != nil && h.log != nil {
+				h.log.Error(err)
+			}
 		}(inst)
 	}
 	return ctx, nil

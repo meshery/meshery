@@ -256,7 +256,7 @@ func TestLocalKubeconfigImportRollsBackConnectionOnContextFailure(t *testing.T) 
 func TestKubernetesContextRejectsReplacementConnection(t *testing.T) {
 	db := newMigratedDB(t)
 	now := time.Now()
-	db.DB = db.DB.Session(&gorm.Session{NowFunc: func() time.Time { return now }})
+	db.DB = db.Session(&gorm.Session{NowFunc: func() time.Time { return now }})
 	provider := &DefaultLocalProvider{ConnectionPersister: &ConnectionPersister{DB: db}}
 	if err := db.AutoMigrate(&K8sContext{}); err != nil {
 		t.Fatal(err)

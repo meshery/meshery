@@ -428,10 +428,10 @@ func TestLocalRetirementFlushUsesPersistedClusterReferences(t *testing.T) {
 	t.Run("postgres", func(t *testing.T) {
 		testLocalRetirementFlushUsesPersistedClusterReferences(t, func(t *testing.T) *database.Handler {
 			persister, _ := newPostgresCorrelationTestPersister(t)
-			migrationDB := persister.DB.DB.Session(&gorm.Session{})
+			migrationDB := persister.DB.Session(&gorm.Session{})
 			// This fixture seeds independent child rows to exercise deletion
 			// order, so cyclic foreign keys are outside the fixture's scope.
-			migrationDB.Config.DisableForeignKeyConstraintWhenMigrating = true
+			migrationDB.DisableForeignKeyConstraintWhenMigrating = true
 			migrateMeshSyncTestDB(t, migrationDB)
 			return persister.DB
 		})
@@ -482,12 +482,16 @@ func testLocalRetirementFlushUsesPersistedClusterReferences(t *testing.T, newDB 
 					t.Fatalf("remaining resources = %d, want %d. error: %v", count, want, err)
 				}
 			}
-			FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil)
+			if err := FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
 			assertResources(1)
 			if err := db.Model(&sibling).Update("kubernetes_server_id", mustUUID(t)).Error; err != nil {
 				t.Fatal(err)
 			}
-			FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil)
+			if err := FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
 			assertResources(1)
 			if err := db.Delete(&sibling).Error; err != nil {
 				t.Fatal(err)

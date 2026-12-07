@@ -892,7 +892,9 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 					return
 				}
 				if recovery {
-					h.runManualDiscovery(detachedCtx, inst, provider, token, owner, updated, finish)
+					if _, err := h.runManualDiscovery(detachedCtx, inst, provider, token, owner, updated, finish); err != nil && h.log != nil {
+						h.log.Error(err)
+					}
 					return
 				}
 				defer func() { finish(completed) }()
