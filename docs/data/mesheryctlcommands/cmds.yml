@@ -153,13 +153,13 @@ system:
 
     logs:
       name: logs
-      description: Starts tailing Meshery server debug logs
+      description: Prints existing Meshery logs; use --follow to stream new entries
       usage: |
         # View logs for specific component
-        mesheryctl system logs [component-name]
+        mesheryctl system logs [component...]
       example: |
         mesheryctl system logs --verbose
-          mesheryctl system logs meshery-istio
+          mesheryctl system logs meshery
       flags:
         follow:
           name: --follow, -f
@@ -1253,6 +1253,10 @@ connection:
           name: -k, --kind
           description: (optional) Filter by kind (repeatable)
           usage: mesheryctl connection list --kind [kind] --kind [kind]
+        output-format:
+          name: -o, --output-format
+          description: (optional) format to display in [table|json|yaml] (default "table")
+          usage: mesheryctl connection list --output-format [table|json|yaml]
         page:
           name: -p, --page
           description: "(optional) List a set of connection in specific page (default=1)."

@@ -1159,7 +1159,7 @@ Before submitting a PR, verify:
   - Update `<construct>.json` if new properties are needed
   - Run:
   ```bash 
-  make generate-types
+  make generate-ts
   make golang-generate 
   ```
   - Implement the CLI logic
@@ -1181,7 +1181,7 @@ Before submitting a PR, verify:
   - Update `<construct>.json` if new properties are needed
   - Run:
   ```bash 
-  make generate-types
+  make generate-ts
   make golang-generate 
   ```
   - Update the CLI logic
@@ -1211,7 +1211,7 @@ make golang-generate
 - Wait for the backend to regenerate and expose the property
 - Use RTK + TypeScript types to access and render data
 
-> **Note**: `make generate-types` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
+> **Note**: `make generate-ts` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
 
 *Why it matters:* UI stays in sync with the backend - fewer bugs, fewer mismatches, easier onboarding.
 
