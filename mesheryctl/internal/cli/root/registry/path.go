@@ -56,9 +56,6 @@ func isRepoRootDir(dir string) bool {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		return true
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil && isMesheryGoMod(string(data)) {
-		return true
-	}
 	return false
 }
 

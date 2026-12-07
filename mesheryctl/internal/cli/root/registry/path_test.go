@@ -37,6 +37,13 @@ func TestDefaultModelsLocation(t *testing.T) {
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatalf("mkdir mesheryctl: %v", err)
 	}
+	subDirWithGoMod := filepath.Join(root, "subwithgomod")
+	if err := os.MkdirAll(subDirWithGoMod, 0o755); err != nil {
+		t.Fatalf("mkdir subwithgomod: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(subDirWithGoMod, "go.mod"), []byte("module github.com/meshery/meshery\n"), 0o644); err != nil {
+		t.Fatalf("write go.mod: %v", err)
+	}
 	emptyDir := t.TempDir() // no models directory anywhere
 
 	// Parent has a models directory while repoRoot has .git and no models/.
@@ -71,6 +78,11 @@ func TestDefaultModelsLocation(t *testing.T) {
 		{
 			name: "from subdirectory",
 			cwd:  subDir,
+			want: filepath.Join("..", "models"),
+		},
+		{
+			name: "from subdirectory containing go.mod resolves to parent models",
+			cwd:  subDirWithGoMod,
 			want: filepath.Join("..", "models"),
 		},
 		{
