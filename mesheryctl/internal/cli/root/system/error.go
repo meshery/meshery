@@ -87,7 +87,7 @@ const (
 	ErrSignupTimeoutCode                  = "mesheryctl-1274"
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
-	ErrDoctorIssuesFoundCode              = "mesheryctl-1277"
+	ErrDoctorIssuesFoundCode              = "mesheryctl-1278"
 )
 
 var (

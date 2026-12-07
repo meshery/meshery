@@ -21,6 +21,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func init() {
+	// Register --platform so `mesheryctl system doctor --platform <docker|kubernetes>`
+	// is accepted; NewHealthChecker reads utils.PlatformFlag to resolve the
+	// effective platform for the run.
+	doctorCmd.Flags().StringVarP(&utils.PlatformFlag, "platform", "p", "", "Platform to run diagnostics against (docker or kubernetes)")
+}
+
 // doctorCmd summarizes the active Meshery context and runs the full suite of
 // platform-appropriate health checks in a single command, then prints a
 // consolidated verdict. It lets users diagnose a broken Meshery setup without
