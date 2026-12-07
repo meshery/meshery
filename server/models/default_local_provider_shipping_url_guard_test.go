@@ -22,6 +22,8 @@ const unsupportedSchemeProviderBaseURL = "ftp://example.invalid"
 const missingHostnameProviderBaseURL = "http://:8080"
 const queryProviderBaseURL = "http://host.example?tenant=1"
 const fragmentProviderBaseURL = "http://host.example#section"
+const nonNumericPortProviderBaseURL = "http://host.example:not-a-port"
+const outOfRangePortProviderBaseURL = "http://host.example:99999"
 
 func TestShipResultsMalformedProviderBaseURLReturnsError(t *testing.T) {
 	provider := &DefaultLocalProvider{
@@ -107,6 +109,8 @@ func TestProviderShippingPathsRejectInvalidBaseURL(t *testing.T) {
 		{name: "missing hostname", baseURL: missingHostnameProviderBaseURL},
 		{name: "query", baseURL: queryProviderBaseURL},
 		{name: "fragment", baseURL: fragmentProviderBaseURL},
+		{name: "non-numeric port", baseURL: nonNumericPortProviderBaseURL},
+		{name: "out-of-range port", baseURL: outOfRangePortProviderBaseURL},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			provider := &DefaultLocalProvider{
@@ -137,6 +141,8 @@ func TestPublishResultsUnshippableProviderStillPersistsLocally(t *testing.T) {
 		{name: "missing hostname", baseURL: missingHostnameProviderBaseURL},
 		{name: "query", baseURL: queryProviderBaseURL},
 		{name: "fragment", baseURL: fragmentProviderBaseURL},
+		{name: "non-numeric port", baseURL: nonNumericPortProviderBaseURL},
+		{name: "out-of-range port", baseURL: outOfRangePortProviderBaseURL},
 	}
 
 	for _, tt := range tests {
