@@ -777,9 +777,31 @@ func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, err
 	return key.String(), nil
 }
 
+func providerShippingURL(baseURL, endpoint string) (*url.URL, error) {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, fmt.Errorf("provider base URL has unsupported scheme %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return nil, fmt.Errorf("provider base URL has no host")
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(baseURL, "#") {
+		return nil, fmt.Errorf("provider base URL must not contain a query or fragment")
+	}
+
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/" + strings.TrimLeft(endpoint, "/")
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed, nil
+}
+
 func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string, error) {
 	bf := bytes.NewBuffer(data)
-	remoteProviderURL, err := url.Parse(l.ProviderBaseURL + "/api/performance/results")
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "api/performance/results")
 	if err != nil {
 		l.Log.Warn(ErrUrlParse(err))
 		return "", ErrUrlParse(err)
@@ -837,7 +859,7 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, err := url.Parse(l.ProviderBaseURL + "/result/metrics")
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "result/metrics")
 	if err != nil {
 		l.Log.Warn(ErrUrlParse(err))
 		return ErrUrlParse(err)
