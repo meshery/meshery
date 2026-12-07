@@ -541,7 +541,7 @@ func (h *Handler) EvaluateDesign(
 	currentTime := time.Now()
 	lastEvaluationResponse.Timestamp = &currentTime
 
-	// Deduplicate actions by (op, id) to avoid duplicates from re-evaluation iterations.
+	// Deduplicate actions by (op, id, path) to avoid duplicates from re-evaluation iterations.
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
 
 	// dehydrate the design file components to remove unnecessary details.
