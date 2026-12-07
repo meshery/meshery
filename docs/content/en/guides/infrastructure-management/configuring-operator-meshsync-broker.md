@@ -43,14 +43,16 @@ The first and most consequential choice is *where MeshSync runs*. Meshery suppor
 
 The deployment mode is resolved per connection, in this order:
 
-1. **Per-connection setting** - the `meshsync_deployment_mode` entry in the connection's metadata. You set this in the UI when [importing a cluster]({{< ref "guides/infrastructure-management/registering-a-connection.md#meshsync-deployment-mode" >}}) and can change it later from the Connections page (open the connection's action menu and choose **Configure**). Switching modes redeploys MeshSync accordingly: operator to embedded stops Meshery Server's subscription to the in-cluster Broker and starts the in-server routine, leaving the Operator installed because other connections to the cluster may share it; embedded to operator stops the in-server routine and installs the Operator if the cluster does not have it yet.
-2. **Server-wide default** - the `MESHSYNC_DEFAULT_DEPLOYMENT_MODE` environment variable on Meshery Server (`operator` or `embedded`). Connections without an explicit per-connection mode use this value.
-3. **Built-in default** - `embedded`.
+1. **Per-connection override** - `operator.deploymentMode` in the connection's controllers configuration (the `controllers_config` entry in the connection's metadata). Choosing a mode when [importing a cluster]({{< ref "guides/infrastructure-management/registering-a-connection.md#meshsync-deployment-mode" >}}) records an override only if it differs from the mode the connection would otherwise inherit. You can set or change it later from the Connections page (open the connection's action menu and choose **Configure** or **Configure Controllers**). Switching modes redeploys MeshSync accordingly: operator to embedded stops Meshery Server's subscription to the in-cluster Broker and starts the in-server routine, leaving the Operator installed because other connections to the cluster may share it; embedded to operator stops the in-server routine and installs the Operator if the cluster does not have it yet.
+2. **Server-wide default** - the deployment mode saved on the **Operator, MeshSync & Broker** tab of **Settings**. Connections without a per-connection override follow it, and saving a new default moves those connections to the new mode.
+3. **Recorded mode** - the `meshsync_deployment_mode` entry in the connection's metadata. Meshery writes it when the connection is registered and refreshes it with the mode the connection runs. It applies only when neither layer above sets a mode, which keeps the mode of connections registered before the controllers configuration existed.
+4. **Server environment default** - the `MESHSYNC_DEFAULT_DEPLOYMENT_MODE` environment variable on Meshery Server (`operator` or `embedded`). Because every Kubernetes connection gets a recorded mode at registration, changing this variable affects connections registered afterwards, not existing ones; use the Settings default to change existing connections.
+5. **Built-in default** - `embedded`.
 
 Additionally, setting `DISABLE_OPERATOR=true` on Meshery Server prevents the server from deploying Meshery Operator to any cluster, regardless of connection settings. Use it for environments where installing cluster components is prohibited.
 
 {{% alert color="info" title="Precedence in one line" %}}
-Connection metadata overrides the server-wide default, which overrides the built-in default: <code>meshsync_deployment_mode</code> (per connection) &gt; <code>MESHSYNC_DEFAULT_DEPLOYMENT_MODE</code> (server) &gt; <code>embedded</code> (built in).
+Per-connection override &gt; Settings default &gt; recorded <code>meshsync_deployment_mode</code> &gt; <code>MESHSYNC_DEFAULT_DEPLOYMENT_MODE</code> (server environment) &gt; <code>embedded</code> (built in).
 {{% /alert %}}
 
 Two lifecycle behaviors are worth knowing when you change modes or connections:
@@ -239,7 +241,7 @@ The `MeshSync` resource's `status` reports where MeshSync is publishing (`publis
 MeshSync serves two HTTP endpoints on port `11000` from the moment the process starts:
 
 - `GET /healthz` - liveness. Returns `200` while the process is alive, even before (or without) a Broker connection.
-- `GET /readyz` - readiness. Returns `503` until MeshSync has established its Broker connection, then `200`.
+- `GET /readyz` - startup readiness; see below for its semantics.
 
 ```bash
 kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
@@ -247,7 +249,11 @@ curl -sS http://127.0.0.1:11000/healthz
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
 ```
 
-`/readyz` means "connected to the Broker", not "informer caches fully primed". Right after a restart, MeshSync can be ready while its cluster snapshot is still filling in.
+`/readyz` means "initial Broker connection established", not "currently
+connected to the Broker" or "informer caches fully primed". After the initial
+connection, NATS reconnects are handled independently. Use the connection's
+**Diagnostics** section and MeshSync/Meshery Server logs to check current
+Broker connectivity.
 
 The operator-managed Deployment currently ships an exec-based liveness probe (it periodically runs `./meshery-meshsync -h`) and intentionally no readiness probe, since no Kubernetes Service routes traffic to MeshSync. If you run MeshSync under your own management (outside the Operator), wire HTTP probes to port `11000`: `/healthz` for liveness and, if you want Broker-connection state surfaced in pod conditions, `/readyz` for readiness.
 
@@ -255,7 +261,13 @@ The port is fixed at `11000` and is not configurable.
 
 ### Broker connectivity at startup
 
-Before opening its NATS connection, MeshSync verifies the Broker is reachable by polling the Broker's HTTP monitoring endpoint, `http://<broker-host>:8222/connz`, once per second for up to 5 minutes (each probe times out after 5 seconds). While this retry loop runs, `/readyz` reports `503`. If the Broker never becomes reachable, MeshSync exits with an error; in operator mode, Kubernetes restarts the pod with backoff, so a Broker that comes up late is tolerated.
+Before opening its NATS connection, MeshSync verifies the Broker is reachable
+by polling its HTTP monitoring endpoint,
+`http://<broker-host>:8222/connz`, once per second for up to 5 minutes (each
+probe times out after 5 seconds). While this initial retry loop runs, `/readyz`
+reports `503`. If the Broker never becomes reachable, MeshSync exits with an
+error; in operator mode, Kubernetes restarts the pod with backoff, so a Broker
+that comes up late is tolerated.
 
 After a successful connection, reconnection is handled by the NATS client automatically (2-second reconnect intervals, up to 60 attempts). None of these timings are configurable.
 
@@ -324,21 +336,21 @@ Messages are held in memory and delivered at-most-once (core NATS): if Meshery S
 
 ## Configuring from Meshery UI
 
-Meshery UI exposes this configuration surface in two places today, with a broader configuration experience in active development.
+Meshery UI exposes this configuration surface in the connection wizard, on the Connections page, and in **Settings**.
 
-**Available today:**
+**Deployment mode and diagnostics:**
 
 - **Deployment mode at import** - the connection wizard lets you choose Operator or Embedded per kubeconfig context when [importing a cluster]({{< ref "guides/infrastructure-management/registering-a-connection.md#meshsync-deployment-mode" >}}).
 - **Deployment mode per connection** - the Connections table shows each Kubernetes connection's current mode. Open a connection's action menu, choose **Configure**, select the other mode, and **Apply**; Meshery tears down and re-establishes discovery for that connection in the new mode.
 - **Diagnostics in Settings** - **Settings** provides ad hoc connectivity tests for the Operator, Broker (NATS), and MeshSync, and database reset/flush actions. Meshery UI has no Operator on/off switch; uninstalling the Operator is the cluster-wide GraphQL request described in [Configuring Meshery Operator](#configuring-meshery-operator).
 
-**Landing in an upcoming release** (tracked in [meshery/meshery#20487](https://github.com/meshery/meshery/issues/20487); the names below follow the implementation plan recorded on that issue and may evolve until it ships):
+**Operator, MeshSync & Broker configuration** (added for [meshery/meshery#20487](https://github.com/meshery/meshery/issues/20487)):
 
-- **Server-wide defaults in Settings** - a new **Operator, MeshSync & Broker** tab on the Settings page, alongside Overview, Adapters, Registry, and Reset, where an administrator declares the default configuration applied to every managed cluster that does not override it: deployment mode, MeshSync version, replicas, watch-list, output filters, secret redaction, content deduplication, and debug logging, plus Broker version, replicas, and service networking.
-- **Per-connection overrides on the Connections page** - a **Configure Controllers** action on each Kubernetes connection opens an **Operator, MeshSync & Broker Configuration** modal showing the connection's effective configuration, with a per-field **Inherited (server default)** vs **Override** indicator and a per-field reset back to inherit.
-- **Visible precedence and safe apply** - effective configuration resolves as connection override, else server-wide default, else built-in default. For the deployment mode specifically, a default saved in Settings supersedes the `MESHSYNC_DEFAULT_DEPLOYMENT_MODE` environment variable (which remains the deploy-time bootstrap), and `DISABLE_OPERATOR` continues to be honored. Fields whose application restarts MeshSync pods (watch-list, the environment-variable knobs, version) are labeled as such, and Meshery performs the required restart automatically.
+- **Server-wide defaults in Settings** - the **Operator, MeshSync & Broker** tab on the Settings page, alongside Overview, Adapters, Registry, and Reset, holds the default configuration applied to every managed cluster that does not override it: deployment mode, Operator version, MeshSync version, replicas, watch-list, output filters, secret redaction, content deduplication, and debug logging, plus Broker version, replicas, and service networking. **Save defaults** stores them and re-applies the configuration to connected Kubernetes clusters.
+- **Per-connection overrides on the Connections page** - the **Configure Controllers** action on each Kubernetes connection opens the **Operator, MeshSync & Broker Configuration** modal. Each field can stay on **Inherit** or be overridden, and a chip beside it shows where its value comes from: **Override**, **Server default**, or **Built-in default**. **Save & Apply** stores the override and applies it to that cluster.
+- **Precedence and apply behavior** - each field resolves as connection override, else server-wide default, else built-in default; the deployment mode follows the order in [Where the mode is set, and precedence](#where-the-mode-is-set-and-precedence), and `DISABLE_OPERATOR` is still honored. On a connection running in embedded mode, the settings that configure in-cluster objects are shown as inert. Applying a watch-list change restarts MeshSync pods automatically.
 
-Until that ships, the `kubectl` and environment variable mechanisms in this guide are the way to change these settings, and the per-connection deployment mode remains the one setting already manageable end to end from the UI.
+The `kubectl` mechanisms in this guide still work, but Meshery writes the settings saved in Meshery UI to the cluster with server-side apply under the `meshery-server` field manager. It re-applies them on the next save or reconnect, replacing a manual `kubectl` edit of the same field.
 
 ## Performance tuning for large clusters
 
@@ -376,7 +388,7 @@ mesheryctl system check --operator
 kubectl -n meshery get broker meshery-broker -o jsonpath='{.status.conditions}{"\n"}'
 kubectl -n meshery get meshsync meshery-meshsync -o jsonpath='{.status.conditions}{"\n"}'
 
-# MeshSync readiness (connected to Broker)
+# MeshSync startup readiness (after initial Broker connection)
 kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
 ```

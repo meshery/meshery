@@ -19,7 +19,8 @@ vi.mock('next/router', () => ({
   useRouter: () => ({ back, pathname: '/foo', push: vi.fn() }),
 }));
 
-vi.mock('@sistent/sistent', () => {
+vi.mock('@sistent/sistent', async (importOriginal) => {
+  const { useResourceCleanData } = await importOriginal<typeof import('@sistent/sistent')>();
   return {
     ArrowBackIcon: () => <svg data-testid="arrow-back" />,
     Box: ({ children }: any) => <div>{children}</div>,
@@ -31,9 +32,13 @@ vi.mock('@sistent/sistent', () => {
     styled: (Component: any) => () => Component,
     Typography: ({ children }: any) => <span>{children}</span>,
     useHasPermission: (key: unknown) => canSpy(key),
-    useResourceCleanData: () => ({ getResourceCleanData: ({ resource }: any) => resource }),
+    useResourceCleanData,
   };
 });
+
+vi.mock('@/components/console/ConsoleActionsCell', () => ({
+  default: () => <div data-testid="console-actions" />,
+}));
 
 vi.mock('@/constants/common', () => ({
   FALLBACK_MESHERY_IMAGE_PATH: '/fallback.svg',
@@ -174,6 +179,51 @@ describe('View', () => {
     await user.click(screen.getByTestId('tooltip-button'));
     expect(back).toHaveBeenCalled();
     expect(setView).toHaveBeenCalledWith('all');
+  });
+
+  // Preserves Node readiness status and condition reason/message details when present
+  it.each([
+    ['True', 'Ready'],
+    ['False', 'NotReady'],
+    ['Unknown', 'Unknown'],
+  ])('shows Node readiness %s as %s and preserves condition values', (ready, status) => {
+    const conditions = [
+      { type: 'MemoryPressure', status: 'False' },
+      { type: 'Ready', status: ready, reason: 'KubeletStatus', message: 'node check' },
+    ];
+    const resource = { kind: 'Node', status: { attribute: JSON.stringify({ conditions }) } };
+    render(<View setView={setView} resource={resource} k8sConfig={{}} />);
+    const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
+    expect(details).toMatchObject({
+      status,
+      conditions: ['MemoryPressure: False', `Ready: ${ready} - KubeletStatus - node check`],
+    });
+  });
+
+  // Falls back safely without blanking the detail view when Node status.attribute is malformed or non-array
+  it.each(['{not-json', JSON.stringify({ conditions: 'not-an-array' })])(
+    'handles malformed Node status.attribute (%s) safely',
+    (attribute) => {
+      const resource = { kind: 'Node', status: { attribute } };
+      render(<View setView={setView} resource={resource} k8sConfig={{}} />);
+      const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
+      expect(details).toMatchObject({ status: 'Unknown', conditions: [] });
+    },
+  );
+
+  // Filters null and malformed condition entries while preserving valid Node readiness entries
+  it('filters null and invalid Node condition entries before readiness lookup', () => {
+    const resource = {
+      kind: 'Node',
+      status: {
+        attribute: JSON.stringify({
+          conditions: [null, { type: 'Ready', status: 'True' }, { type: 123 }],
+        }),
+      },
+    };
+    render(<View setView={setView} resource={resource} k8sConfig={{}} />);
+    const details = JSON.parse(screen.getByTestId('op-formatter').textContent!);
+    expect(details).toMatchObject({ status: 'Ready', conditions: ['Ready: True'] });
   });
 
   it('renders cleanly without crashing when connection data is loading (undefined)', () => {
