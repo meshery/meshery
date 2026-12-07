@@ -98,6 +98,7 @@ const MesheryPerformanceComponent_ = (props) => {
   );
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
+  const meshScanSubscriptionRef = useRef<{ unsubscribe?: () => void } | null>(null);
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [availableAdaptersState, setAvailableAdapters] = useState([]);
@@ -408,6 +409,9 @@ const MesheryPerformanceComponent_ = (props) => {
     getLoadTestPrefs();
     getSMPMeshes();
     if (props.runTestOnMount) handleSubmit();
+    return () => {
+      meshScanSubscriptionRef.current?.unsubscribe?.();
+    };
   }, [userData, isUserDataFetched, smpMeshes, hasPermission]);
 
   const getLoadTestPrefs = () => {
@@ -427,10 +431,13 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const scanForMeshes = () => {
+    meshScanSubscriptionRef.current?.unsubscribe?.();
     const isClusterConfigured = Array.isArray(k8sConfig)
       ? k8sConfig.length > 0
       : Boolean(k8sConfig?.clusterConfigured);
     if (!isClusterConfigured) {
+      setAvailableAdapters([]);
+      setSelectedMesh('');
       return;
     }
     /**
@@ -443,31 +450,44 @@ const MesheryPerformanceComponent_ = (props) => {
       k8sClusterIDs: getK8sClusterIds(),
     };
 
-    fetchControlPlanes(ALL_MESH).subscribe({
+    let active = true;
+    const subscription = fetchControlPlanes(ALL_MESH).subscribe({
       next: (res) => {
+        if (!active) return;
         let result = res?.controlPlanesState;
         if (typeof result !== 'undefined' && Object.keys(result).length > 0) {
           const adaptersList = [];
+          let discoveredMesh = '';
           result.forEach((mesh) => {
-            if (mesh?.members.length > 0) {
+            if (mesh?.members?.length > 0) {
               let name = mesh?.name;
-              adaptersList.push(
-                // Capatilize First Letter and replace undersocres
-                name
-                  .split(/ |_/i)
-                  .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-                  .join(' '),
-              );
+              if (name) {
+                discoveredMesh = name;
+                adaptersList.push(
+                  // Capatilize First Letter and replace undersocres
+                  name
+                    .split(/ |_/i)
+                    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+                    .join(' '),
+                );
+              }
             }
           });
           setAvailableAdapters(adaptersList);
-          result.forEach((mesh) => {
-            setSelectedMesh(mesh?.name);
-          });
+          setSelectedMesh(discoveredMesh);
+        } else {
+          setAvailableAdapters([]);
+          setSelectedMesh('');
         }
       },
       error: (err) => console.error(err),
     });
+    meshScanSubscriptionRef.current = {
+      unsubscribe: () => {
+        active = false;
+        subscription?.unsubscribe?.();
+      },
+    };
   };
 
   const getSMPMeshes = () => {

@@ -6,6 +6,7 @@ const {
   saveProfileMock,
   eventSourceUrls,
   dispatchSpy,
+  fetchControlPlanesMock,
   USER_PREF_RESULT,
   MESH_QUERY_RESULT,
   REDUX_STATE,
@@ -13,6 +14,7 @@ const {
   saveProfileMock: vi.fn(),
   eventSourceUrls: [] as string[],
   dispatchSpy: vi.fn(),
+  fetchControlPlanesMock: vi.fn(),
   USER_PREF_RESULT: { data: undefined, isSuccess: false },
   MESH_QUERY_RESULT: { data: undefined, isSuccess: false, isError: false, error: undefined },
   REDUX_STATE: {
@@ -58,14 +60,7 @@ vi.mock('@/api/meshmodel', () => ({
 }));
 
 vi.mock('@/graphql/queries/ControlPlanesQuery', () => ({
-  default: () => ({
-    subscribe: ({ next }: { next: (res: unknown) => void }) => {
-      next({
-        controlPlanesState: [{ name: 'istio', members: [{ name: 'istiod' }] }],
-      });
-      return { unsubscribe: vi.fn() };
-    },
-  }),
+  default: (vars: unknown) => fetchControlPlanesMock(vars),
 }));
 
 vi.mock('@meshery/schemas/permissions', () => ({
@@ -131,6 +126,15 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
   beforeEach(() => {
     eventSourceUrls.length = 0;
     dispatchSpy.mockClear();
+    fetchControlPlanesMock.mockReset();
+    fetchControlPlanesMock.mockImplementation(() => ({
+      subscribe: ({ next }: { next: (res: unknown) => void }) => {
+        next({
+          controlPlanesState: [{ name: 'istio', members: [{ name: 'istiod' }] }],
+        });
+        return { unsubscribe: vi.fn() };
+      },
+    }));
     saveProfileMock.mockReset();
     saveProfileMock.mockImplementation(() => ({
       unwrap: () => Promise.resolve({ id: 'profile-1', name: 'perf-profile' }),
@@ -236,5 +240,74 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
     const runUrl = new URL(eventSourceUrls[0], 'http://localhost');
     expect(runUrl.searchParams.get('mesh')).toBe('linkerd');
     expect(runUrl.searchParams.get('name')).toMatch(/^linkerd_/);
+  });
+
+  it('ignores control-plane entries without members and clears selectedMesh when none have members', async () => {
+    fetchControlPlanesMock.mockImplementationOnce(() => ({
+      subscribe: ({ next }: { next: (res: unknown) => void }) => {
+        next({
+          controlPlanesState: [
+            { name: 'istio', members: [{ name: 'istiod' }] },
+            { name: 'cilium_service_mesh', members: [] },
+          ],
+        });
+        return { unsubscribe: vi.fn() };
+      },
+    }));
+
+    const { unmount } = render(<MesheryPerformanceComponent url="https://example.com" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('displayed-mesh')).toHaveTextContent('istio');
+    });
+
+    unmount();
+
+    fetchControlPlanesMock.mockImplementationOnce(() => ({
+      subscribe: ({ next }: { next: (res: unknown) => void }) => {
+        next({
+          controlPlanesState: [
+            { name: 'istio', members: [] },
+            { name: 'cilium_service_mesh', members: [] },
+          ],
+        });
+        return { unsubscribe: vi.fn() };
+      },
+    }));
+
+    render(<MesheryPerformanceComponent url="https://example.com" />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save Profile'));
+    });
+
+    expect(saveProfileMock).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        serviceMesh: '',
+      }),
+    });
+  });
+
+  it('cancels the in-flight mesh scan subscription on unmount', () => {
+    const unsubscribeSpy = vi.fn();
+    let emitLateResponse: ((res: unknown) => void) | undefined;
+
+    fetchControlPlanesMock.mockImplementationOnce(() => ({
+      subscribe: ({ next }: { next: (res: unknown) => void }) => {
+        emitLateResponse = next;
+        return { unsubscribe: unsubscribeSpy };
+      },
+    }));
+
+    const { unmount } = render(<MesheryPerformanceComponent url="https://example.com" />);
+    unmount();
+
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+    // Calling the stale callback after unmount must not throw or update state.
+    expect(() =>
+      emitLateResponse?.({
+        controlPlanesState: [{ name: 'istio', members: [{ name: 'istiod' }] }],
+      }),
+    ).not.toThrow();
   });
 });
