@@ -42,13 +42,16 @@ mesheryctl system check
 
 ## Diagnose a running deployment
 
-For a single consolidated diagnostic, run:
+For a consolidated diagnostic, run:
 
 ```bash
 mesheryctl system doctor
 ```
 
-The command prints the active context, endpoint, platform, provider, and token status, then runs the platform-appropriate Docker or Kubernetes checks, Meshery components and version checks, and Meshery Operator checks for Kubernetes contexts. It finishes with a consolidated issue count or a healthy verdict and exits with a non-zero status if any issue is found. Docker and Kubernetes are the supported platforms.
+Use `--platform docker` or `--platform kubernetes` to override the active
+context for this run. See the
+[doctor reference]({{< ref "reference/mesheryctl/system/doctor.md" >}})
+for the checks and verdict.
 
 ## Check one part of a deployment
 
