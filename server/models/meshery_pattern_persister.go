@@ -86,13 +86,14 @@ func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
 	if query.Name() != "sqlite" {
 		return query.Where("updated_at > ?", cutoff)
 	}
-	// SQLite stores the original offset. Normalize the minute without passing
-	// fractional seconds through SQLite's millisecond-resolution date functions.
+	// Apply the stored offset numerically: Go can persist offsets outside the
+	// range SQLite accepts in a date literal. Normalize only the whole minute.
 	// Seconds within a minute retain all nine Go fractional digits in a REAL.
 	cutoff = cutoff.UTC()
 	return query.Where(`(
-   unixepoch(substr(updated_at, 1, 16) ||
-     CASE WHEN substr(updated_at, -6, 1) IN ('+', '-') THEN substr(updated_at, -6) ELSE '' END),
+   unixepoch(substr(updated_at, 1, 16)) -
+     (CASE substr(updated_at, -6, 1) WHEN '+' THEN 1 WHEN '-' THEN -1 ELSE 0 END) *
+     (CAST(substr(updated_at, -5, 2) AS INTEGER) * 3600 + CAST(substr(updated_at, -2) AS INTEGER) * 60),
    CAST(substr(updated_at, 18) AS REAL)
  ) > (?, CAST(? AS REAL))`, cutoff.Truncate(time.Minute).Unix(), cutoff.Format("05.000000000"))
 }

@@ -71,21 +71,22 @@ func newPatternPersisterTestDB(t *testing.T) (*gorm.DB, *MesheryPatternPersister
 }
 
 func TestGetMesheryPatternsUpdatedAfter(t *testing.T) {
-	db, persister := newPatternPersisterTestDB(t)
+	_, persister := newPatternPersisterTestDB(t)
 	// Exercise a minute boundary as well as a change of calendar date across zones.
 	cutoff := time.Date(2025, 1, 2, 3, 4, 0, 0, time.UTC)
 	east := time.FixedZone("east", 5*3600+30*60)
-	west := time.FixedZone("west", -5*3600)
+	// Go and the SQLite driver accept offsets beyond SQLite's date parser limit.
+	west := time.FixedZone("west", -(15*3600 + 30*60))
 	for name, stamp := range map[string]time.Time{
 		"before":      cutoff.Add(-time.Nanosecond),
 		"equal":       cutoff,
 		"equal-east":  cutoff.In(east),
 		"microsecond": cutoff.Add(time.Microsecond).In(west),
 		"millisecond": cutoff.Add(100 * time.Millisecond),
-		"next":        cutoff.Add(time.Second),
+		"next":        cutoff.Add(time.Second).In(time.FixedZone("east15", 15*3600)),
 	} {
-		id := uuid.Must(uuid.NewV4())
-		if err := db.Create(&MesheryPattern{ID: &id, Name: name, UpdatedAt: &stamp}).Error; err != nil {
+		_, err := persister.SaveMesheryPattern(&MesheryPattern{Name: name, PatternFile: persisterTestDesign, UpdatedAt: &stamp})
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
