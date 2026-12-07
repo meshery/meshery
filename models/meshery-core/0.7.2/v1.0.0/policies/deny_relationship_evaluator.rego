@@ -22,8 +22,8 @@ any_selector_matches(declaration, selector) if {
 	is_selector_and_declaration_model_matches(selector, declaration)
 }
 
-# If properties are not present in the relationship selector, then the rule evaluates to undefined.
-# and the expression "not is_relationship_denied" in other rules evaluates to true. And the relationship gets created.
+# Pass null for an absent declaration kind so an explicit "*" deny selector
+# can still match that endpoint.
 is_selector_and_declaration_kind_matches(selector, declaration) if {
 	is_relationship_feasible(selector, object.get(declaration, ["component", "kind"], null))
 }
