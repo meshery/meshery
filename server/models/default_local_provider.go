@@ -788,6 +788,12 @@ func providerShippingURL(baseURL, endpoint string) (*url.URL, error) {
 	if parsed.Hostname() == "" {
 		return nil, fmt.Errorf("provider base URL has no host")
 	}
+	if port := parsed.Port(); port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			return nil, fmt.Errorf("provider base URL has invalid port %q", port)
+		}
+	}
 	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(baseURL, "#") {
 		return nil, fmt.Errorf("provider base URL must not contain a query or fragment")
 	}
