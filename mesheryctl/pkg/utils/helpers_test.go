@@ -1689,3 +1689,67 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
 }
+
+func TestParseURLGithub(t *testing.T) {
+	tests := []struct {
+		name         string
+		url          string
+		wantRepoURL  string
+		wantFilePath string
+		wantErr      bool
+	}{
+		{
+			name:         "standard github blob URL",
+			url:          "https://github.com/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "github blob URL with explicit default HTTPS port 443",
+			url:          "https://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "raw github URL",
+			url:          "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:         "raw github URL with explicit default HTTPS port 443",
+			url:          "https://raw.githubusercontent.com:443/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:    "github URL with non-default port is rejected",
+			url:     "https://github.com:8443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "http github URL with port 443 is rejected",
+			url:     "http://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "non-github URL is rejected",
+			url:     "https://example.com/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repoURL, filePath, err := ParseURLGithub(tt.url)
+			if tt.wantErr {
+				assert.Error(t, err)
+				assert.Contains(t, err.Error(), "only github urls are supported")
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantRepoURL, repoURL)
+			assert.Equal(t, tt.wantFilePath, filePath)
+		})
+	}
+}

@@ -266,4 +266,107 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unsupported URL scheme")
 	})
+
+	t.Run("undeploy with explicit :443 github blob URL", func(t *testing.T) {
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		const port443BlobURL = "https://github.com:443/meshery/meshery/blob/master/design.yaml"
+		const rawURL = "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml"
+
+		var rawCalled, postCalled, deleteCalled bool
+		var sentK8sManifest string
+
+		httpmock.Reset()
+		httpmock.RegisterResponder("GET", rawURL, func(req *http.Request) (*http.Response, error) {
+			rawCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
+		})
+		httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern",
+			func(req *http.Request) (*http.Response, error) {
+				postCalled = true
+				if req.Body != nil {
+					defer func() { _ = req.Body.Close() }()
+					bodyBytes, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					var payload struct {
+						K8sManifest string `json:"K8sManifest"`
+					}
+					require.NoError(t, json.Unmarshal(bodyBytes, &payload))
+					sentK8sManifest = payload.K8sManifest
+				}
+				return httpmock.NewStringResponse(http.StatusOK, `[{"name":"sampleDesign","patternFile":"name: sampleDesign\n"}]`), nil
+			},
+		)
+		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+			func(req *http.Request) (*http.Response, error) {
+				deleteCalled = true
+				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			},
+		)
+
+		DesignCmd.SetArgs([]string{"undeploy", "-f", port443BlobURL})
+		err := DesignCmd.Execute()
+		assert.NoError(t, err)
+		assert.True(t, rawCalled, "expected GET request to raw.githubusercontent.com")
+		assert.True(t, postCalled, "expected POST request to /api/pattern")
+		assert.True(t, deleteCalled, "expected DELETE request to /api/pattern/deploy")
+		assert.Equal(t, expectedContent, sentK8sManifest)
+	})
+
+	t.Run("undeploy with github release-asset URL follows redirect without raw rewrite", func(t *testing.T) {
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		const assetURL = "https://github.com/example/designs/releases/download/v1/design.yaml"
+		const redirectURL = "https://objects.githubusercontent.com/github-production-release-asset/design.yaml"
+
+		var assetCalled, redirectCalled, postCalled, deleteCalled bool
+		var sentK8sManifest string
+
+		httpmock.Reset()
+		httpmock.RegisterResponder("GET", assetURL, func(req *http.Request) (*http.Response, error) {
+			assetCalled = true
+			resp := httpmock.NewStringResponse(http.StatusFound, "")
+			resp.Header.Set("Location", redirectURL)
+			return resp, nil
+		})
+		httpmock.RegisterResponder("GET", redirectURL, func(req *http.Request) (*http.Response, error) {
+			redirectCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
+		})
+		httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern",
+			func(req *http.Request) (*http.Response, error) {
+				postCalled = true
+				if req.Body != nil {
+					defer func() { _ = req.Body.Close() }()
+					bodyBytes, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					var payload struct {
+						K8sManifest string `json:"K8sManifest"`
+					}
+					require.NoError(t, json.Unmarshal(bodyBytes, &payload))
+					sentK8sManifest = payload.K8sManifest
+				}
+				return httpmock.NewStringResponse(http.StatusOK, `[{"name":"sampleDesign","patternFile":"name: sampleDesign\n"}]`), nil
+			},
+		)
+		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+			func(req *http.Request) (*http.Response, error) {
+				deleteCalled = true
+				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			},
+		)
+
+		DesignCmd.SetArgs([]string{"undeploy", "-f", assetURL})
+		err := DesignCmd.Execute()
+		assert.NoError(t, err)
+		assert.True(t, assetCalled, "expected GET request to release-asset URL")
+		assert.True(t, redirectCalled, "expected redirect follow to release-asset target")
+		assert.True(t, postCalled, "expected POST request to /api/pattern")
+		assert.True(t, deleteCalled, "expected DELETE request to /api/pattern/deploy")
+		assert.Equal(t, expectedContent, sentK8sManifest)
+	})
 }
