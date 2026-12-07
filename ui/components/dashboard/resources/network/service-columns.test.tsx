@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import MUIDataTable from '@sistent/mui-datatables';
+import { render, screen, within } from '@testing-library/react';
 
 vi.mock('../../../../utils/k8s-utils', () => ({
   getStatus: (v: any) => `STATUS:${v}`,
@@ -25,36 +26,38 @@ vi.mock('../../../../utils/Enum', () => ({
   },
 }));
 vi.mock('@/components/data-formatter', () => ({ FormatId: () => null }));
-vi.mock('../../view', () => ({ Title: () => null }));
+vi.mock('../../view', () => ({ Title: ({ value }: { value: string }) => value }));
 vi.mock('../config', () => ({ SINGLE_VIEW: 'single' }));
 
 import { buildServiceColumns } from './service-columns';
 
 describe('buildServiceColumns', () => {
+  const cfg = buildServiceColumns({
+    switchView: () => {},
+    meshSyncResources: [],
+    k8sConfig: {},
+    connectionMetadataState: {},
+    workloadType: 'Service',
+    ping: () => {},
+  });
+
   it('returns the Service name and a non-empty columns array', () => {
-    const cfg = buildServiceColumns({
-      switchView: () => {},
-      meshSyncResources: [],
-      k8sConfig: {},
-      connectionMetadataState: {},
-      workloadType: 'Service',
-      ping: () => {},
-    });
     expect(cfg.name).toBe('Service');
     expect(cfg.columns.length).toBeGreaterThan(0);
   });
 
-  const renderExternalIP = (attribute: unknown) => {
-    const cfg = buildServiceColumns({
-      switchView: () => {},
-      meshSyncResources: [],
-      k8sConfig: {},
-      connectionMetadataState: {},
-      workloadType: 'Service',
-      ping: () => {},
+  const renderExternalIP = (status?: object, spec?: object) => {
+    const attributes: Record<string, string | undefined> = {
+      'status.attribute': JSON.stringify(status),
+      'spec.attribute': JSON.stringify(spec),
+    };
+    const rowData = cfg.columns.map(({ name }) => attributes[name]);
+    const index = cfg.columns.findIndex(({ label }) => label === 'External IP');
+    const cell = cfg.columns[index]!.options.customBodyRender!(rowData[index], {
+      rowData,
+      rowIndex: 0,
     });
-    const column = cfg.columns.find((c) => c.label === 'External IP');
-    return render(<>{column?.options.customBodyRender(JSON.stringify(attribute))}</>);
+    return render(<>{cell}</>);
   };
 
   it('shows load balancer ingress IPs and hostnames from status.loadBalancer', () => {
@@ -64,8 +67,60 @@ describe('buildServiceColumns', () => {
     expect(container).toHaveTextContent('203.0.113.10,abc.elb.amazonaws.com');
   });
 
-  it('renders nothing when the Service has no load balancer ingress', () => {
-    const { container } = renderExternalIP({ loadBalancer: {} });
-    expect(container).toBeEmptyDOMElement();
+  it('renders nothing when the Service has no external addresses', () => {
+    expect(renderExternalIP({ loadBalancer: {} }).container).toBeEmptyDOMElement();
+    expect(renderExternalIP().container).toBeEmptyDOMElement();
+  });
+
+  it('shows the DNS target of an ExternalName Service without status', () => {
+    const spec = { type: 'ExternalName', externalName: 'my.database.example.com' };
+    expect(renderExternalIP(undefined, spec).container.textContent).toBe(spec.externalName);
+  });
+
+  it.each(['ClusterIP', 'NodePort'])('shows configured external IPs for %s', (type) => {
+    const spec = { type, externalIPs: ['198.51.100.32', '2001:db8::1'] };
+    expect(renderExternalIP({}, spec).container.textContent).toBe('198.51.100.32,2001:db8::1');
+  });
+
+  it('shows both ingress and configured addresses for LoadBalancer Services', () => {
+    const spec = { type: 'LoadBalancer', externalIPs: ['198.51.100.32'] };
+    const status = { loadBalancer: { ingress: [{ hostname: 'lb.example.com' }] } };
+    expect(renderExternalIP(status, spec).container.textContent).toBe(
+      'lb.example.com,198.51.100.32',
+    );
+  });
+
+  it('keeps the external address with its Service after a server-side sort', () => {
+    const service = (name: string, spec: object) => ({
+      metadata: { name },
+      cluster_id: name,
+      spec: { attribute: JSON.stringify(spec) },
+      status: { attribute: '{}' },
+    });
+    const a = service('a', { type: 'ExternalName', externalName: 'db.example.com' });
+    const b = service('b', { type: 'NodePort', externalIPs: ['198.51.100.32'] });
+    const table = (rows: (typeof a)[], direction: 'asc' | 'desc') => (
+      <MUIDataTable
+        columns={cfg.columns}
+        data={rows}
+        options={{
+          enableNestedDataAccess: '.',
+          serverSide: true,
+          onTableChange: () => {},
+          sortOrder: { name: 'cluster_id', direction },
+          selectableRows: 'none',
+        }}
+      />
+    );
+    const addressInRow = (name: string, address: string) => {
+      const row = screen.getByText(name).closest('tr')!;
+      expect(within(row).getByText(address)).toBeInTheDocument();
+    };
+    const view = render(table([a, b], 'asc'));
+    addressInRow('a', 'db.example.com');
+    addressInRow('b', '198.51.100.32');
+    view.rerender(table([b, a], 'desc'));
+    addressInRow('b', '198.51.100.32');
+    addressInRow('a', 'db.example.com');
   });
 });

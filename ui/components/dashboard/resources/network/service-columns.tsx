@@ -15,22 +15,8 @@ export const buildServiceColumns = ({
   connectionMetadataState,
   workloadType,
   ping,
-}) => ({
-  name: 'Service',
-  colViews: [
-    ['id', 'na'],
-    ['metadata.name', 'xs'],
-    ['apiVersion', 'na'],
-    ['spec.attribute', 's'],
-    ['spec.attribute', 's'],
-    ['status.attribute', 'na'],
-    ['spec.attribute', 'm'],
-    ['metadata.namespace', 'm'],
-    ['cluster_id', 'xs'],
-    ['metadata.creationTimestamp', 'l'],
-    ['status.attribute', 's'],
-  ],
-  columns: [
+}) => {
+  const columns = [
     {
       name: 'id',
       label: 'ID',
@@ -117,22 +103,19 @@ export const buildServiceColumns = ({
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
         },
-        customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let loadBalancer = attribute?.loadBalancer;
-          let ingresses = loadBalancer?.ingress;
-          return (
-            <>
-              {ingresses?.map((ingress, i) => {
-                return (
-                  <React.Fragment key={i}>
-                    {ingress.ip || ingress.hostname}
-                    {i < ingresses.length - 1 && ','}
-                  </React.Fragment>
-                );
-              })}
-            </>
-          );
+        customBodyRender: function CustomBody(value, tableMeta) {
+          const spec = JSON.parse(tableMeta.rowData[specColumnIndex] ?? 'null');
+          if (spec?.type === 'ExternalName') return spec.externalName ?? '';
+
+          const externalIPs = spec?.externalIPs ?? [];
+          if (spec?.type === 'ClusterIP' || spec?.type === 'NodePort') return externalIPs.join(',');
+
+          const status = JSON.parse(value ?? 'null');
+          const ingress = status?.loadBalancer?.ingress ?? [];
+          return [
+            ...ingress.map(({ ip, hostname }) => ip || hostname).filter(Boolean),
+            ...externalIPs,
+          ].join(',');
         },
       },
     },
@@ -251,5 +234,24 @@ export const buildServiceColumns = ({
         },
       },
     },
-  ],
-});
+  ];
+  const specColumnIndex = columns.findIndex(({ name }) => name === 'spec.attribute');
+
+  return {
+    name: 'Service',
+    colViews: [
+      ['id', 'na'],
+      ['metadata.name', 'xs'],
+      ['apiVersion', 'na'],
+      ['spec.attribute', 's'],
+      ['spec.attribute', 's'],
+      ['status.attribute', 'na'],
+      ['spec.attribute', 'm'],
+      ['metadata.namespace', 'm'],
+      ['cluster_id', 'xs'],
+      ['metadata.creationTimestamp', 'l'],
+      ['status.attribute', 's'],
+    ],
+    columns,
+  };
+};
