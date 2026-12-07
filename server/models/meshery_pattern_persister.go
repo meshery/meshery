@@ -65,7 +65,7 @@ func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
 	if after == "" {
 		return query
 	}
-	after = strings.Replace(after, " ", "T", 1)
+	after = strings.Replace(strings.TrimSpace(after), " ", "T", 1)
 	var cutoff time.Time
 	var err error
 	for _, layout := range []string{
