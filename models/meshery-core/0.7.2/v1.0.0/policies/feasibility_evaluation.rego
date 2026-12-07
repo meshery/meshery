@@ -2,6 +2,8 @@ package feasibility_evaluation_utils
 
 import rego.v1
 
+import data.relationship_evaluation_policy.is_selector_and_declaration_kind_matches
+
 # wildcard_match ( if match is '*', then it matches any name )
 match_name(name, match) if {
 	match == "*"
@@ -19,7 +21,10 @@ match_name(name, match) if {
 
 is_relationship_feasible(selector, comp) if {
 	# print("is_relationship_feasible", comp.component.kind, comp.model.name, "-->", selector.kind, selector.model.name)
-	match_name(comp.component.kind, selector.kind)
+	# Null or absent kinds are missing selectors. Only "*" matches every kind.
+	is_string(selector.kind)
+	selector.kind != ""
+	is_selector_and_declaration_kind_matches(selector, comp)
 	match_name(comp.model.name, selector.model.name)
 }
 
