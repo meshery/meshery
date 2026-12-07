@@ -105,7 +105,7 @@ Some common failure situations that Meshery users might face are described below
       - Inspect MeshSync logs:
 
         ```bash
-        kubectl -n meshery logs -f deploy/meshery-meshsync
+        kubectl -n meshery logs deploy/meshery-meshsync
         ```
 
       - Check MeshSync startup readiness with `/readyz` (see the
@@ -142,7 +142,7 @@ Some common failure situations that Meshery users might face are described below
    1. **Probable cause:** Some Meshery Operator versions inject the NATS token into `nats.conf` **unquoted** (`token: $NATS_TOKEN`). When the generated token happens to look like a number, the NATS config parser rejects it and the pod crash-loops. Confirm with `kubectl logs -n meshery meshery-nats-0 -c nats` (look for a `variable reference for 'NATS_TOKEN' ... could not be parsed` error). The fix belongs in the Operator (quote it: `token: "$NATS_TOKEN"`); redeploying often generates a token that parses.
 1. **Situation:** The `meshery-operator` pod never becomes ready after connecting a cluster. Its `kube-rbac-proxy` container is in `ImagePullBackOff`, and/or its `manager` container crash-loops with `open /tmp/k8s-webhook-server/serving-certs/tls.crt: no such file or directory`.
    1. **Probable cause:** An old Meshery Operator Helm chart was installed. See [Meshery Operator will not start: ImagePullBackOff and a missing webhook certificate](#meshery-operator-will-not-start-imagepullbackoff-and-a-missing-webhook-certificate).
-1. **Situation:** MeshSync is running and ready, but Meshery shows no resources for the cluster, and `kubectl -n meshery logs -f deploy/meshery-meshsync` repeats `forbidden: User "system:serviceaccount:meshery:meshery-operator" cannot list resource ...`.
+1. **Situation:** MeshSync is running and ready, but Meshery shows no resources for the cluster, and `kubectl -n meshery logs deploy/meshery-meshsync` repeats `forbidden: User "system:serviceaccount:meshery:meshery-operator" cannot list resource ...`.
    1. **Probable cause:** Meshery Operator runs MeshSync under the operator's own ServiceAccount, and `meshery-operator` charts from `v1.0.0` on grant that ServiceAccount only what the operator itself needs. MeshSync has no read access to the resources it watches. Confirm with `kubectl auth can-i list <resource> -A --as=system:serviceaccount:meshery:meshery-operator` (`no`), using the resource named in the `forbidden` error (for example `deployments.apps`); checking only `pods` can return `yes` while another watched resource is still denied.
    2. **Remediation (interim):** Grant MeshSync read-only access until a chart that gives MeshSync its own ServiceAccount is installed, then restart the MeshSync Pod:
       ```bash
@@ -210,7 +210,7 @@ kubectl -n meshery describe pod -l app=meshery-operator | grep -A2 kube-rbac-pro
 # ...older charts name the same sidecar under the other registry:
 # Failed to pull image "gcr.io/kubebuilder/kube-rbac-proxy:v0.16.0"
 
-kubectl -n meshery logs -f deploy/meshery-operator -c manager
+kubectl -n meshery logs deploy/meshery-operator -c manager
 # open /tmp/k8s-webhook-server/serving-certs/tls.crt: no such file or directory
 ```
 
@@ -344,7 +344,7 @@ When the CLI and UI clients don't explain *why* data is missing or stale, inspec
 **Read MeshSync logs** (enable debug logging for detail):
 
 ```bash
-kubectl -n meshery logs -f deploy/meshery-meshsync
+kubectl -n meshery logs deploy/meshery-meshsync
 # For verbose output, set DEBUG=true on the Deployment and let it restart:
 kubectl -n meshery set env deploy/meshery-meshsync DEBUG=true
 ```
