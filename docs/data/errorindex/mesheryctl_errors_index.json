@@ -4347,6 +4347,24 @@
         "Pass --force to overwrite an existing model-source.yaml",
         "Ensure the target directory is writable"
       ]
+    },
+    {
+      "code": "mesheryctl-1280",
+      "moniker": "ErrDesignValidationFailedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1280",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not deploy the design",
+      "probableCause": [
+        "Meshery Server rejected the design during validation, or hit an internal error while deploying it"
+      ],
+      "suggestedRemediation": [
+        "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation",
+        "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
+      ]
     }
   ],
   "schemaVersion": 2
