@@ -24,6 +24,7 @@ const queryProviderBaseURL = "http://host.example?tenant=1"
 const fragmentProviderBaseURL = "http://host.example#section"
 const nonNumericPortProviderBaseURL = "http://host.example:not-a-port"
 const outOfRangePortProviderBaseURL = "http://host.example:99999"
+const emptyPortProviderBaseURL = "http://127.0.0.1:"
 
 func TestShipResultsMalformedProviderBaseURLReturnsError(t *testing.T) {
 	provider := &DefaultLocalProvider{
@@ -111,6 +112,7 @@ func TestProviderShippingPathsRejectInvalidBaseURL(t *testing.T) {
 		{name: "fragment", baseURL: fragmentProviderBaseURL},
 		{name: "non-numeric port", baseURL: nonNumericPortProviderBaseURL},
 		{name: "out-of-range port", baseURL: outOfRangePortProviderBaseURL},
+		{name: "empty port", baseURL: emptyPortProviderBaseURL},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			provider := &DefaultLocalProvider{
@@ -143,6 +145,7 @@ func TestPublishResultsUnshippableProviderStillPersistsLocally(t *testing.T) {
 		{name: "fragment", baseURL: fragmentProviderBaseURL},
 		{name: "non-numeric port", baseURL: nonNumericPortProviderBaseURL},
 		{name: "out-of-range port", baseURL: outOfRangePortProviderBaseURL},
+		{name: "empty port", baseURL: emptyPortProviderBaseURL},
 	}
 
 	for _, tt := range tests {

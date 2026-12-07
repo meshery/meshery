@@ -788,6 +788,9 @@ func providerShippingURL(baseURL, endpoint string) (*url.URL, error) {
 	if parsed.Hostname() == "" {
 		return nil, fmt.Errorf("provider base URL has no host")
 	}
+	if strings.HasSuffix(parsed.Host, ":") {
+		return nil, fmt.Errorf("provider base URL has an empty port")
+	}
 	if port := parsed.Port(); port != "" {
 		portNumber, err := strconv.Atoi(port)
 		if err != nil || portNumber < 1 || portNumber > 65535 {
