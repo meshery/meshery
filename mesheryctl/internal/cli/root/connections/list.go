@@ -29,9 +29,10 @@ var connectionListFlagsProvided connectionListFlags
 var listConnectionsCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List all the connections",
-	Long: `List all available connections.
-JSON and YAML output contain one page of results.
-Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/list`,
+	Long: "List all available connections.\n" +
+		"JSON and YAML output contain one page of results.\n" +
+		"--count takes precedence over the selected format.\n" +
+		"Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/list",
 	Example: `
 // List all the connections
 mesheryctl connection list

@@ -16,6 +16,7 @@ List all the connections
 
 List all available connections.
 JSON and YAML output contain one page of results.
+--count takes precedence over the selected format.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
