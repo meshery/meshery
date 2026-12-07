@@ -77,6 +77,28 @@ func TestPublishMetricsUnsupportedSchemeReturnsUrlParseError(t *testing.T) {
 	assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
 }
 
+func TestShipResultsTransportFailureReturnsDoRequestError(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := remote.URL
+	remote.Close()
+
+	provider := &DefaultLocalProvider{
+		ProviderBaseURL: closedURL,
+		Log:             newTestLogger(t),
+	}
+
+	var (
+		resultID string
+		err      error
+	)
+	require.NotPanics(t, func() {
+		resultID, err = provider.shipResults(httptest.NewRequest(http.MethodPost, "/", nil), []byte(`{"id":"ignored"}`))
+	})
+	require.Error(t, err)
+	assert.Equal(t, ErrDoRequestCode, meshkiterrors.GetCode(err))
+	assert.Empty(t, resultID)
+}
+
 func TestProviderShippingPathsRejectInvalidBaseURL(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
