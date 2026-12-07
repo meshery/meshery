@@ -25,8 +25,7 @@ import (
 	"github.com/meshery/meshkit/models/patterns"
 )
 
-// MesheryPatternPersister is the persister for persisting
-// performance profiles on the database
+// MesheryPatternPersister stores and retrieves local designs.
 type MesheryPatternPersister struct {
 	DB *database.Handler
 }
@@ -53,7 +52,7 @@ func stampLocalProviderOwner(p *MesheryPattern) {
 	p.User = LocalProviderContentUser()
 }
 
-// MesheryPatternPage represents a page of performance profiles
+// MesheryPatternPage represents a page of designs.
 type MesheryPatternPage struct {
 	Page       uint64            `json:"page"`
 	PageSize   uint64            `json:"pageSize"`
@@ -98,8 +97,7 @@ func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
  ) > (?, CAST(? AS REAL))`, cutoff.Truncate(time.Minute).Unix(), cutoff.Format("05.000000000"))
 }
 
-// GetMesheryPatterns returns all of the 'private' patterns. Though private has no meaning here since there is only
-// one local user. We make this distinction to be consistent with the remote provider
+// GetMesheryPatterns returns a page of local designs matching the supplied filters.
 func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, page, pageSize uint64, updatedAfter string, visibility []string) ([]byte, error) {
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
