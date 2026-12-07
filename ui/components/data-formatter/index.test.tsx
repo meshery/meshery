@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
   CustomTooltip: ({ children, title }: any) => (
@@ -99,13 +99,23 @@ describe('FormattedDate', () => {
 
 describe('FormatId', () => {
   let writeTextSpy: ReturnType<typeof vi.fn>;
+  let originalClipboard: Clipboard | undefined;
 
   beforeEach(() => {
+    originalClipboard = window.navigator.clipboard;
     writeTextSpy = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(window.navigator, 'clipboard', {
       configurable: true,
       writable: true,
       value: { writeText: writeTextSpy },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: originalClipboard,
     });
   });
 
@@ -209,9 +219,13 @@ describe('FormatId', () => {
     expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
   });
 
-  it('does not write when the id is empty or clipboard is unavailable', () => {
+  it('does not write when the id is empty, nullish, or clipboard is unavailable, and handles sync throw', async () => {
     const { rerender } = render(<FormatId id="" />);
     fireEvent.click(screen.getByTestId('icon-button'));
+    expect(writeTextSpy).not.toHaveBeenCalled();
+
+    rerender(<FormatId id={undefined as any} />);
+    expect(() => fireEvent.click(screen.getByTestId('icon-button'))).not.toThrow();
     expect(writeTextSpy).not.toHaveBeenCalled();
 
     rerender(<FormatId id="abc-xyz" />);
@@ -222,6 +236,21 @@ describe('FormatId', () => {
     });
     fireEvent.click(screen.getByTestId('icon-button'));
     expect(writeTextSpy).not.toHaveBeenCalled();
+
+    Object.defineProperty(window.navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: {
+        writeText: vi.fn(() => {
+          throw new Error('blocked');
+        }),
+      },
+    });
+    await act(async () => {
+      expect(() => fireEvent.click(screen.getByTestId('icon-button'))).not.toThrow();
+      await Promise.resolve();
+    });
+    expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
   });
 });
 
@@ -240,6 +269,13 @@ describe('createColumnUiSchema', () => {
     const schema = createColumnUiSchema({ metadata: { a: {} }, numCols: {} });
     expect(schema.a).toEqual({});
   });
+
+  it('returns empty schema safely for nullish metadata or numCols', () => {
+    expect(createColumnUiSchema(undefined as any)).toEqual({});
+    expect(createColumnUiSchema(null as any)).toEqual({});
+    expect(createColumnUiSchema({ metadata: null, numCols: { md: 2 } } as any)).toEqual({});
+    expect(createColumnUiSchema({ metadata: { a: {} }, numCols: null } as any)).toEqual({});
+  });
 });
 
 describe('Link / LinkFormatters', () => {
@@ -257,10 +293,10 @@ describe('Link / LinkFormatters', () => {
   });
 
   it('LinkFormatters.DEFAULT produces a truncated link title', () => {
-    const { container } = render(
-      <>{LinkFormatters.DEFAULT.formatter('https://example.com/foo')}</>,
-    );
-    expect(container.textContent).toContain('example.com');
+    const longUrl = 'https://example.com/very/long/path/that/exceeds/thirty/characters';
+    const { container } = render(<>{LinkFormatters.DEFAULT.formatter(longUrl)}</>);
+    expect(container.textContent).toContain('...');
+    expect(container.textContent).not.toContain('characters');
   });
 });
 
@@ -270,9 +306,15 @@ describe('TextWithLinks', () => {
     expect(screen.getByText(/hello world/)).toBeInTheDocument();
   });
 
-  it('converts an http URL into a Link element', () => {
-    const { container } = render(<TextWithLinks text="see https://docs.meshery.io/x for more" />);
-    expect(container.textContent).toContain('Doc');
+  it('converts an http URL into a Link element without React key warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = render(<TextWithLinks text="see https://docs.meshery.io/x for more" />);
+      expect(container.textContent).toContain('Doc');
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('handles undefined / non-string input without crashing', () => {
@@ -285,6 +327,11 @@ describe('KeyValue', () => {
   it('renders the key with underscores replaced by spaces', () => {
     render(<KeyValue Key="some_key_here" Value="123" />);
     expect(screen.getByText(/some key here/)).toBeInTheDocument();
+  });
+
+  it('handles nullish Key values without throwing', () => {
+    const { container } = render(<KeyValue Key={undefined as any} Value="val" />);
+    expect(container.textContent).toContain('val');
   });
 
   it('renders the value as-is when it is a React element', () => {
@@ -310,6 +357,27 @@ describe('ArrayFormatter', () => {
     const { container } = render(<ArrayFormatter items={['one', 'two', 'three']} />);
     const lis = container.querySelectorAll('li');
     expect(lis).toHaveLength(3);
+  });
+
+  it('renders duplicate items and object arrays without duplicate React key warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = render(
+        <ArrayFormatter items={['dup', 'dup', { count: 1 }, { count: 2 }] as any} />,
+      );
+      expect(container.querySelectorAll('li')).toHaveLength(4);
+      const keyWarnings = errorSpy.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === 'string' && arg.toLowerCase().includes('key')),
+      );
+      expect(keyWarnings).toHaveLength(0);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('handles non-array items safely without crashing', () => {
+    const { container } = render(<ArrayFormatter items={null as any} style={{}} />);
+    expect(container.querySelectorAll('li')).toHaveLength(0);
   });
 });
 
