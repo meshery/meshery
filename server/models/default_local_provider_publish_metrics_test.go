@@ -85,11 +85,8 @@ func TestDefaultLocalProviderPublishMetrics_HTTPSuccess(t *testing.T) {
 	}
 
 	err := provider.PublishMetrics("ignored-token", testPublishMetricsResult())
-	if err == nil {
-		t.Fatal("PublishMetrics() expected transport error, got nil")
-	}
-	if code := meshkiterrors.GetCode(err); code != ErrDoRequestCode {
-		t.Fatalf("PublishMetrics() error code = %q, want %q (err: %v)", code, ErrDoRequestCode, err)
+	if err != nil {
+		t.Fatalf("PublishMetrics() unexpected error: %v", err)
 	}
 
 	var got capturedRequest
@@ -402,8 +399,12 @@ func TestDefaultLocalProviderPublishMetrics_TransportFailure(t *testing.T) {
 		Log:             spy,
 	}
 
-	if err := provider.PublishMetrics("ignored-token", testPublishMetricsResult()); err != nil {
-		t.Fatalf("PublishMetrics() unexpected error: %v", err)
+	err := provider.PublishMetrics("ignored-token", testPublishMetricsResult())
+	if err == nil {
+		t.Fatal("PublishMetrics() expected transport error, got nil")
+	}
+	if code := meshkiterrors.GetCode(err); code != ErrDoRequestCode {
+		t.Fatalf("PublishMetrics() error code = %q, want %q (err: %v)", code, ErrDoRequestCode, err)
 	}
 
 	warnings := spy.recordedWarnings()
