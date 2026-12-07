@@ -91,7 +91,7 @@ func validURI(s string) error {
 		return errors.New("not a valid URI: missing scheme")
 	}
 	for _, r := range s {
-		if r <= ' ' || unicode.IsControl(r) {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
 			return errors.New("not a valid URI: contains a space or control character")
 		}
 	}

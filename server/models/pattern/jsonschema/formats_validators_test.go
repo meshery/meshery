@@ -14,6 +14,7 @@ func TestValidIPv4RejectsIPv6Mapped(t *testing.T) {
 func TestValidURIRejectsWhitespaceAndControls(t *testing.T) {
 	for _, uri := range []string{
 		"http://x/a b",
+		"http://x/a\u00a0b",
 		"http://x/a\u0085b",
 		"http://x/a\u007fb",
 	} {
