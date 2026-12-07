@@ -2,8 +2,11 @@ package model
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"testing"
 
@@ -70,6 +73,150 @@ func TestImportModelReturnsErrorForURLImportFailure(t *testing.T) {
 	}
 
 	utils.AssertMeshkitErrorsEqual(t, err, utils.ErrMesheryServerInternalError(errors.New(errMessage)))
+}
+
+func setupModelImportTest(t *testing.T) (*utils.TestHelper, *bytes.Buffer) {
+	t.Helper()
+	t.Cleanup(func() {
+		utils.ResetCommandFlags(ModelCmd, t)
+	})
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+	})
+	oldToken := utils.TokenFlag
+	t.Cleanup(func() {
+		utils.TokenFlag = oldToken
+	})
+	utils.TokenFlag = utils.GetToken(t)
+	mesheryctlflags.InitValidators(ModelCmd)
+
+	buf := utils.SetupMeshkitLoggerTesting(t, false)
+	ModelCmd.SetOut(buf)
+	return testContext, buf
+}
+
+func TestImportModelArgsValidation(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		expectedErr error
+	}{
+		{
+			name:        "missing --file flag and positional argument",
+			args:        []string{"import"},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "both --file flag and positional argument provided",
+			args:        []string{"import", "--file", "a.tar", "b.tar"},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "both -f flag and positional argument provided",
+			args:        []string{"import", "-f", "https://example.com/a", "https://example.com/b"},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "whitespace-only --file flag with positional argument",
+			args:        []string{"import", "--file", "   ", "b.tar"},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "empty --file flag",
+			args:        []string{"import", "--file", ""},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("file path cannot be empty\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "whitespace-only --file flag",
+			args:        []string{"import", "--file", "   "},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("file path cannot be empty\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "empty positional argument",
+			args:        []string{"import", ""},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "whitespace-only positional argument",
+			args:        []string{"import", "   "},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg)),
+		},
+		{
+			name:        "too many positional arguments",
+			args:        []string{"import", "a.tar", "b.tar"},
+			expectedErr: utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errImportUsageMsg)),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setupModelImportTest(t)
+			ModelCmd.SetArgs(tc.args)
+
+			err := ModelCmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error %v, got nil", tc.expectedErr)
+			}
+
+			utils.AssertMeshkitErrorsEqual(t, err, tc.expectedErr)
+			assert.Equal(t, 0, httpmock.GetTotalCallCount())
+		})
+	}
+}
+
+func TestImportModelTrimsWhitespaceInputs(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		expectedURL string
+	}{
+		{
+			name:        "trims whitespace around --file URL",
+			args:        []string{"import", "--file", "  https://example.com/model  "},
+			expectedURL: "https://example.com/model",
+		},
+		{
+			name:        "trims whitespace around positional URL",
+			args:        []string{"import", "  https://example.com/model  "},
+			expectedURL: "https://example.com/model",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testContext, _ := setupModelImportTest(t)
+
+			var capturedURL string
+			var capturedUploadType string
+			httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/registry/register",
+				func(req *http.Request) (*http.Response, error) {
+					body, err := io.ReadAll(req.Body)
+					if err != nil {
+						return nil, err
+					}
+					var payload struct {
+						UploadType string `json:"uploadType"`
+						ImportBody struct {
+							Url string `json:"url"`
+						} `json:"importBody"`
+					}
+					if err := json.Unmarshal(body, &payload); err != nil {
+						return nil, err
+					}
+					capturedUploadType = payload.UploadType
+					capturedURL = payload.ImportBody.Url
+					return httpmock.NewStringResponse(200, `{"entityCount":{"modelCount":1},"entityTypeSummary":{"successfulModels":[{"DisplayName":"Test","Model":"test","Version":"v1.0.0"}]},"modelName":["test"]}`), nil
+				})
+
+			ModelCmd.SetArgs(tc.args)
+
+			err := ModelCmd.Execute()
+			assert.NoError(t, err)
+			assert.Equal(t, "urlImport", capturedUploadType)
+			assert.Equal(t, tc.expectedURL, capturedURL)
+		})
+	}
 }
 
 func TestDisplaySuccessfulRelationships_PanicGuards(t *testing.T) {
