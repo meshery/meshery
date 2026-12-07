@@ -73,7 +73,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 			SubType:        "k8s",
 			Status:         CONNECTED,
 			CredentialID:   credID,
-			MetaData:       existingMeta,
+			Metadata:       existingMeta,
 		}
 
 		// Issue #8716: Partial PUT update sending only status must not wipe name or kind
@@ -105,7 +105,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 			SubType:        "k8s",
 			Status:         CONNECTED,
 			CredentialID:   credID1,
-			MetaData:       meta1,
+			Metadata:       meta1,
 		}
 
 		payload := &ConnectionPayload{
@@ -115,7 +115,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 			SubType:      "custom-sub",
 			Status:       DISCONNECTED,
 			CredentialID: credID2,
-			MetaData:     meta2,
+			Metadata:     meta2,
 		}
 
 		MergePayloadOntoExisting(payload, existing)
