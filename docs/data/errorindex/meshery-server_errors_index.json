@@ -8073,6 +8073,23 @@
         "Request a command that exists in the image with the `command` query parameter.",
         "Attach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
       ]
+    },
+    {
+      "code": "meshery-server-1520",
+      "moniker": "ErrMigrateConnectionTypeColumnCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1520",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not copy connection types into the column it now reads them from",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2

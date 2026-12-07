@@ -184,6 +184,7 @@ const (
 	ErrInvalidPerformanceProfileCode      = "meshery-server-1502"
 	ErrInvalidWorkspaceCode               = "meshery-server-1504"
 	ErrInvalidEnvironmentCode             = "meshery-server-1505"
+	ErrMigrateConnectionTypeColumnCode    = "meshery-server-1520"
 )
 
 var (
@@ -1071,6 +1072,17 @@ func ErrMigrateEventIndexes(err error) error {
 		ErrMigrateEventIndexesCode,
 		errors.Alert,
 		[]string{"Meshery Server could not create the indexes the Notification Center queries use"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrMigrateConnectionTypeColumn(err error) error {
+	return errors.New(
+		ErrMigrateConnectionTypeColumnCode,
+		errors.Alert,
+		[]string{"Meshery Server could not copy connection types into the column it now reads them from"},
 		[]string{err.Error()},
 		[]string{"The database is read-only, locked by another process or not reachable"},
 		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},

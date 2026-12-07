@@ -133,6 +133,28 @@ func soleConnection(t *testing.T, byKind map[string][]connectionv1beta3.Connecti
 	return connectionv1beta3.Connection{}
 }
 
+func connectionByID(t *testing.T, conns []connectionv1beta3.Connection, id core.Uuid) connectionv1beta3.Connection {
+	t.Helper()
+	for _, c := range conns {
+		if c.ID == id {
+			return c
+		}
+	}
+	t.Fatalf("no connection with id %s", id)
+	return connectionv1beta3.Connection{}
+}
+
+// assertNotRewritten compares with the row as registration left it rather than
+// with an empty type: from meshery/schemas v1.3.135 the canonical and legacy
+// halves share the type column, so an untouched registrant reads "registry".
+func assertNotRewritten(t *testing.T, before, after connectionv1beta3.Connection) {
+	t.Helper()
+	if after.ConnectionType != before.ConnectionType || after.SubType != before.SubType {
+		t.Errorf("%s registrant %s was rewritten: type %q -> %q, subType %q -> %q",
+			after.Kind, after.ID, before.ConnectionType, after.ConnectionType, before.SubType, after.SubType)
+	}
+}
+
 // legacyConnection reads the duplicated v1beta1 columns (`type`, `user_id`) of a
 // row, so a test can assert that both halves of the split schema were written.
 func legacyConnection(t *testing.T, db *database.Handler, id core.Uuid) connectionv1beta1.Connection {
@@ -193,15 +215,13 @@ func TestSeedConnectionsMaterializesDefinitionBackedConnections(t *testing.T) {
 
 	// Registration alone leaves the registrant rows disagreeing with the
 	// definitions; assert that starting point so the test proves seeding did
-	// the work rather than the registrant blobs happening to be right. The
-	// registrant is written through the v1beta1 model, so the canonical
-	// `connection_type` column is not populated at all.
+	// the work rather than the registrant blobs happening to be right.
 	before := connectionsByKind(t, db)
 	if got := soleConnection(t, before, "github").Name; got != "Github" {
 		t.Fatalf("precondition: expected registrant name %q, got %q", "Github", got)
 	}
-	if got := soleConnection(t, before, "artifacthub").ConnectionType; got != "" {
-		t.Fatalf("precondition: expected an unset canonical connection type, got %q", got)
+	if got := soleConnection(t, before, "artifacthub").ConnectionType; got == "source" {
+		t.Fatalf("precondition: registrant already carries the definition's connection type %q", got)
 	}
 	if got := legacyConnection(t, db, soleConnection(t, before, "artifacthub").ID).Type; got != "registry" {
 		t.Fatalf("precondition: expected legacy registrant type %q, got %q", "registry", got)
@@ -379,9 +399,7 @@ func TestSeedConnectionsStampsOneCanonicalRegistrantPerKind(t *testing.T) {
 			continue
 		}
 		// The sibling is left exactly as registration wrote it.
-		if conn.ConnectionType != "" || conn.SubType != "" {
-			t.Errorf("sibling registrant %s was rewritten: type=%q subType=%q", conn.ID, conn.ConnectionType, conn.SubType)
-		}
+		assertNotRewritten(t, connectionByID(t, before["artifacthub"], conn.ID), conn)
 		if legacy.Type != "registry" {
 			t.Errorf("sibling registrant %s: legacy type = %q, want %q", conn.ID, legacy.Type, "registry")
 		}
@@ -543,6 +561,7 @@ func TestSeedConnectionsSkipsKubernetesRegistrant(t *testing.T) {
 	db, regm := seedTestRegistry(t, mesheryCoreModelDir(t), artifactHubRegistrantModelDir)
 
 	registerRegistrant(t, db, "kubernetes", entity.Model)
+	before := soleConnection(t, connectionsByKind(t, db), "kubernetes")
 
 	SeedConnections(newSeedTestLogger(t), db, regm)
 
@@ -550,9 +569,7 @@ func TestSeedConnectionsSkipsKubernetesRegistrant(t *testing.T) {
 	k8s := soleConnection(t, after, "kubernetes")
 	// Untouched: still the registrant identity, not the definition's
 	// platform/orchestration identity.
-	if k8s.ConnectionType != "" || k8s.SubType != "" {
-		t.Errorf("kubernetes registrant was seeded: connection_type=%q subType=%q", k8s.ConnectionType, k8s.SubType)
-	}
+	assertNotRewritten(t, before, k8s)
 	if got := legacyConnection(t, db, k8s.ID).Type; got != "registry" {
 		t.Errorf("kubernetes registrant was seeded: legacy type = %q, want %q", got, "registry")
 	}
@@ -585,12 +602,12 @@ func TestSeedConnectionsIgnoresConnectionDefinitionOnlyRegistrant(t *testing.T) 
 		t.Errorf("a registrant owning only a connection definition must not count as a registrant, got %d row(s)", len(registrants["grafana"]))
 	}
 
+	before := soleConnection(t, connectionsByKind(t, db), "grafana")
+
 	SeedConnections(newSeedTestLogger(t), db, regm)
 
 	grafana := soleConnection(t, connectionsByKind(t, db), "grafana")
-	if grafana.ConnectionType != "" || grafana.SubType != "" {
-		t.Errorf("grafana was seeded from an externally created registrant: connection_type=%q subType=%q", grafana.ConnectionType, grafana.SubType)
-	}
+	assertNotRewritten(t, before, grafana)
 	if got := legacyConnection(t, db, grafana.ID).Type; got != "registry" {
 		t.Errorf("grafana was seeded from an externally created registrant: legacy type = %q, want %q", got, "registry")
 	}
@@ -719,7 +736,7 @@ func TestSeedUpdatesForWritesBothSchemaHalves(t *testing.T) {
 		legacy := connectionv1beta1.Connection{Kind: "artifacthub", Type: "registry"}
 
 		updates := seedUpdatesFor(conn, legacy, def)
-		if updates["type"] != "source" || updates["connection_type"] != "source" {
+		if updates["type"] != "source" || updates[connectionTypeColumn()] != "source" {
 			t.Errorf("both halves must be rewritten, got %v", updates)
 		}
 	})
@@ -731,7 +748,7 @@ func TestSeedUpdatesForWritesBothSchemaHalves(t *testing.T) {
 		legacy := connectionv1beta1.Connection{Kind: "artifacthub", Type: "source"}
 
 		updates := seedUpdatesFor(conn, legacy, def)
-		if updates["type"] != "source" || updates["connection_type"] != "source" {
+		if updates["type"] != "source" || updates[connectionTypeColumn()] != "source" {
 			t.Errorf("both halves must be rewritten, got %v", updates)
 		}
 	})
