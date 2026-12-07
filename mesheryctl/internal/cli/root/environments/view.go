@@ -54,6 +54,7 @@ mesheryctl environment view --orgId [orgId]
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		environmentViewFlagsProvided.orgId = strings.TrimSpace(environmentViewFlagsProvided.orgId)
 		if environmentViewFlagsProvided.orgId == "" {
 			errMsg := "[ orgId ] isn't specified\n\n" + viewUsageMsg
 			return utils.ErrInvalidArgument(errors.New(errMsg))
