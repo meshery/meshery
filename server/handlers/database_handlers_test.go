@@ -302,17 +302,14 @@ func TestGetSystemDatabase_NilGuards(t *testing.T) {
 }
 
 type failingDBResponseWriter struct {
-	header     http.Header
-	statusCode int
+	header http.Header
 }
 
 func (f *failingDBResponseWriter) Header() http.Header {
 	return f.header
 }
 
-func (f *failingDBResponseWriter) WriteHeader(statusCode int) {
-	f.statusCode = statusCode
-}
+func (f *failingDBResponseWriter) WriteHeader(int) {}
 
 func (f *failingDBResponseWriter) Write(_ []byte) (int, error) {
 	return 0, http.ErrHandlerTimeout
