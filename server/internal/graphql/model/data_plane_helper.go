@@ -101,6 +101,18 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 }
 
 func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*DataPlane, error) {
+	if len(selectors) > 0 {
+		seenSel := make(map[MeshType]struct{}, len(selectors))
+		uniqSel := make([]MeshType, 0, len(selectors))
+		for _, s := range selectors {
+			if _, ok := seenSel[s]; !ok {
+				seenSel[s] = struct{}{}
+				uniqSel = append(uniqSel, s)
+			}
+		}
+		selectors = uniqSel
+	}
+
 	dataPlaneList := make([]*DataPlane, 0)
 	cidMap := make(map[string]bool)
 

@@ -288,6 +288,54 @@ func TestGetDataPlaneState_AggregatesPodsPerMeshWithoutDuplicatesOrPhantoms(t *t
 	assert.ElementsMatch(t, []string{"productpage-v1", "reviews-v1", "details-v1"}, podNames)
 }
 
+func TestGetDataPlaneState_DuplicateSelectors(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	istioSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	}
+	istioStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true), Ready: true},
+		},
+	}
+	linkerdSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14"},
+		},
+	}
+	linkerdStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14", Started: boolPtr(true), Ready: true},
+		},
+	}
+
+	seedDataPlanePod(t, db, "istio-dup-1", "cluster-1", "istio-app-1", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "linkerd-dup-1", "cluster-1", "linkerd-app-1", "linkerd-system", linkerdSpec, linkerdStatus)
+
+	provider := &mockPersister{dbHandler: db}
+	res, err := model.GetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio, model.MeshTypeLinkerd, model.MeshTypeIstio, model.MeshTypeLinkerd},
+		provider,
+		[]string{"cluster-1"},
+	)
+
+	require.NoError(t, err)
+	require.Len(t, res, 2)
+	assert.Equal(t, "istio", res[0].Name)
+	require.Len(t, res[0].Proxies, 1)
+	assert.Equal(t, "istio-app-1", res[0].Proxies[0].ControlPlaneMemberName)
+	assert.Equal(t, "linkerd", res[1].Name)
+	require.Len(t, res[1].Proxies, 1)
+	assert.Equal(t, "linkerd-app-1", res[1].Proxies[0].ControlPlaneMemberName)
+}
+
 func TestGetDataPlaneState_MultipleMeshesIsolated(t *testing.T) {
 	db := setupTestDB(t)
 	t.Cleanup(func() {
