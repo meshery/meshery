@@ -194,6 +194,8 @@ func TestDataPlaneStateLinkerdProxyPlacement(t *testing.T) {
 	native := proxy
 	always := corev1.ContainerRestartPolicyAlways
 	native.RestartPolicy = &always
+	other := corev1.Container{Name: "istio-proxy", Image: "docker.io/istio/proxyv2", RestartPolicy: &always}
+	otherStatus := corev1.ContainerStatus{Name: other.Name, Image: other.Image, Ready: true}
 	appStatus := corev1.ContainerStatus{Name: app.Name, Image: app.Image, Ready: true}
 	setupStatus := corev1.ContainerStatus{Name: setup.Name, Image: setup.Image,
 		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"}},
@@ -213,6 +215,8 @@ func TestDataPlaneStateLinkerdProxyPlacement(t *testing.T) {
 			corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{appStatus}, InitContainerStatuses: []corev1.ContainerStatus{setupStatus, proxyStatus}}},
 		{"native before app status", corev1.PodSpec{Containers: []corev1.Container{app}, InitContainers: []corev1.Container{native, setup}},
 			corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{proxyStatus}}},
+		{"native with another restartable proxy", corev1.PodSpec{Containers: []corev1.Container{app}, InitContainers: []corev1.Container{other, native}},
+			corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{proxyStatus, otherStatus}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupTestDB(t)

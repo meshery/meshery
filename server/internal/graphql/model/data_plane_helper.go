@@ -38,14 +38,11 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 	}
 
 	// Native sidecars report status alongside one-shot init containers, even before app containers start.
-	var sidecars []corev1.Container
 	for _, container := range objspec.InitContainers {
-		if container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
-			sidecars = append(sidecars, container)
+		if container.Name == "linkerd-proxy" && container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses)
+			break
 		}
-	}
-	if len(sidecars) > 0 {
-		proxies = appendProxyContainers(proxies, podName, sidecars, objstatus.InitContainerStatuses)
 	}
 	return proxies, nil
 }
