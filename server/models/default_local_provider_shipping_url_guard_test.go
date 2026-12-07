@@ -19,6 +19,7 @@ import (
 // of returning an error.
 const malformedProviderBaseURL = "http://\x7f"
 const unsupportedSchemeProviderBaseURL = "ftp://example.invalid"
+const missingHostnameProviderBaseURL = "http://:8080"
 const queryProviderBaseURL = "http://host.example?tenant=1"
 const fragmentProviderBaseURL = "http://host.example#section"
 
@@ -76,11 +77,18 @@ func TestPublishMetricsUnsupportedSchemeReturnsUrlParseError(t *testing.T) {
 	assert.Equal(t, ErrUrlParseCode, meshkiterrors.GetCode(err))
 }
 
-func TestProviderShippingPathsRejectQueryAndFragment(t *testing.T) {
-	for _, baseURL := range []string{queryProviderBaseURL, fragmentProviderBaseURL} {
-		t.Run(baseURL, func(t *testing.T) {
+func TestProviderShippingPathsRejectInvalidBaseURL(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		baseURL string
+	}{
+		{name: "missing hostname", baseURL: missingHostnameProviderBaseURL},
+		{name: "query", baseURL: queryProviderBaseURL},
+		{name: "fragment", baseURL: fragmentProviderBaseURL},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			provider := &DefaultLocalProvider{
-				ProviderBaseURL: baseURL,
+				ProviderBaseURL: tt.baseURL,
 				Log:             newTestLogger(t),
 			}
 
@@ -104,6 +112,7 @@ func TestPublishResultsUnshippableProviderStillPersistsLocally(t *testing.T) {
 	}{
 		{name: "malformed URL", baseURL: malformedProviderBaseURL},
 		{name: "unsupported scheme", baseURL: unsupportedSchemeProviderBaseURL},
+		{name: "missing hostname", baseURL: missingHostnameProviderBaseURL},
 		{name: "query", baseURL: queryProviderBaseURL},
 		{name: "fragment", baseURL: fragmentProviderBaseURL},
 	}
