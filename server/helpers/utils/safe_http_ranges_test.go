@@ -20,4 +20,8 @@ func TestIsRestrictedIP_TransitionRanges(t *testing.T) {
 			t.Errorf("%s: IsRestrictedIP(%s) = false; want true", name, s)
 		}
 	}
+	// Negative control: a public IPv6 address must not be restricted.
+	if ip := net.ParseIP("2606:4700:4700::1111"); IsRestrictedIP(ip) {
+		t.Errorf("IsRestrictedIP(%s) = true; want false", ip)
+	}
 }
