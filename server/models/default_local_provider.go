@@ -2208,8 +2208,10 @@ func genericHTTPFilterFile(fileURL string, _ logger.Handler) ([]MesheryFilter, e
 // every entry must be a real column: one the table lacks fails the whole query.
 var eventSortColumns = []string{"created_at", "updated_at", "severity", "category", "action", "status"}
 
-// defaultEventSort orders events newest first when the caller names no sort
-// column or one outside eventSortColumns, matching what the UI requests.
+// defaultEventSort orders events newest first when the caller names a sort
+// column outside eventSortColumns, matching what the UI requests. Note the
+// HTTP layer defaults a missing sort to updated_at, so over HTTP this
+// fallback fires only for unknown columns.
 const defaultEventSort = "created_at desc"
 
 func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*EventsResponse, error) {
