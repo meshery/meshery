@@ -84,11 +84,11 @@ func TestAcceptedConnectionWorkCancelsAtSupersedingWrite(t *testing.T) {
 	unlock := LockConnectionTransition(conn.ID)
 	work := persister.ConnectionTransitionContext(conn)
 	unlock()
-	edited, _, _, err := provider.UpdateKubernetesConnection(conn, &connections.ConnectionPayload{Name: "new name"}, uuid.Nil)
+	edited, _, _, err := provider.UpdateConnectionRequest(conn, &connections.ConnectionPayload{Name: "new name"}, uuid.Nil)
 	if err != nil || work.Err() != nil {
 		t.Fatalf("metadata edit interrupted accepted work: update=%v, work=%v", err, work.Err())
 	}
-	retried, prior, changed, err := provider.UpdateKubernetesConnection(edited, &connections.ConnectionPayload{
+	retried, prior, changed, err := provider.UpdateConnectionRequest(edited, &connections.ConnectionPayload{
 		Status: connections.DISCONNECTED, Name: "renamed on retry",
 	}, uuid.Nil)
 	if err != nil {
@@ -186,7 +186,7 @@ func TestDiscoveryRepairRejectsSupersededTransition(t *testing.T) {
 		if applied, _, err := provider.CommitDiscoveredK8sConnection(observed, connections.CONNECTED, K8sContext{Name: "stale name", KubernetesServerID: &serverID}); err != nil || applied {
 			t.Fatalf("stale repair after %q returned %v", status, err)
 		}
-		applied, _, err := persister.UpdateConnectionInstanceStatusIf(observed, connections.NOTFOUND)
+		applied, _, err := persister.UpdateConnectionInstanceStatusIf(observed, connections.NOTFOUND, false)
 		if err != nil || applied {
 			t.Fatalf("stale status write after %q applied=%t, error %v", status, applied, err)
 		}
@@ -348,9 +348,14 @@ func TestDiscoveryRepairSkipsIneligibleConnections(t *testing.T) {
 				t.Fatal(err)
 			}
 			serverID := mustUUID(t)
-			applied, _, err := provider.CommitDiscoveredK8sConnection(original, connections.CONNECTED, K8sContext{Name: "cluster", KubernetesServerID: &serverID})
-			if err == nil || applied {
-				t.Fatal("discovery accepted an ineligible connection")
+			context := K8sContext{ID: mustUUID(t).String(), ConnectionID: original.ID.String(), Name: "cluster"}
+			if err := provider.ConnectionPersister.DB.Create(&context).Error; err != nil {
+				t.Fatal(err)
+			}
+			context.KubernetesServerID = &serverID
+			applied, _, err := provider.CommitDiscoveredK8sConnection(original, connections.CONNECTED, context)
+			if !errors.Is(err, gorm.ErrRecordNotFound) || applied {
+				t.Fatalf("discovery applied=%t, error=%v for ineligible connection", applied, err)
 			}
 			stored, err := provider.ConnectionPersister.GetConnection(original.ID, "")
 			if err != nil || stored.Kind != original.Kind || stored.Status != original.Status ||
@@ -371,20 +376,26 @@ func TestDiscoveryRepairSkipsReplacementWithSameID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	context := K8sContext{ID: mustUUID(t).String(), ConnectionID: id.String(), Name: "cluster"}
+	if err := persister.DB.Create(&context).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := persister.DB.Delete(original).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := persister.SaveConnection(&connections.Connection{
-		ID: id, Name: "replacement", Kind: "kubernetes", Status: connections.DISCOVERED,
-	}); err != nil {
+	replacement := *original
+	replacement.CreatedAt = original.CreatedAt.Add(time.Second)
+	if err := persister.DB.Create(&replacement).Error; err != nil {
 		t.Fatal(err)
 	}
 	serverID := mustUUID(t)
-	if applied, _, err := provider.CommitDiscoveredK8sConnection(original, connections.CONNECTED, K8sContext{KubernetesServerID: &serverID}); err != nil || applied {
+	context.KubernetesServerID = &serverID
+	if applied, _, err := provider.CommitDiscoveredK8sConnection(original, connections.CONNECTED, context); err != nil || applied {
 		t.Fatal("discovery accepted a replacement connection")
 	}
 	stored, err := persister.GetConnection(id, "")
-	if err != nil || stored.Name != "replacement" || len(stored.Metadata) != 0 {
+	if err != nil || stored.Status != replacement.Status || !stored.UpdatedAt.Equal(replacement.UpdatedAt) ||
+		!stored.CreatedAt.Equal(replacement.CreatedAt) || len(stored.Metadata) != 0 {
 		t.Fatalf("discovery changed the replacement: %+v, error %v", stored, err)
 	}
 }

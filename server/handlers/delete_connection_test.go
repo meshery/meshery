@@ -1265,7 +1265,7 @@ func TestKubernetesTeardownSerializesReplacementWrites(t *testing.T) {
 					writeDone <- err
 					return
 				}
-				_, _, _, err := provider.UpdateKubernetesConnection(retired, &connections.ConnectionPayload{Status: connections.CONNECTED}, uuid.Nil)
+				_, _, _, err := provider.UpdateConnectionRequest(retired, &connections.ConnectionPayload{Status: connections.CONNECTED}, uuid.Nil)
 				writeDone <- err
 			}()
 			<-writerStarted

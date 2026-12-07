@@ -400,15 +400,6 @@ func resolveConnectionConditions(tx *gorm.DB, event events.Event, cutoff time.Ti
 	return resolved, nil
 }
 
-// IsKubernetesConnection also recognizes older rows that only have a persisted
-// kubeconfig link. A supplied or stored non-Kubernetes kind never qualifies.
-func (l *DefaultLocalProvider) IsKubernetesConnection(connection *connections.Connection) (bool, error) {
-	if connection == nil {
-		return false, nil
-	}
-	return isPersistedKubernetesConnection(l.ConnectionPersister.DB.DB, connection)
-}
-
 func isPersistedKubernetesConnection(tx *gorm.DB, connection *connections.Connection) (bool, error) {
 	if connection.Kind != "" {
 		return strings.EqualFold(connection.Kind, "kubernetes"), nil

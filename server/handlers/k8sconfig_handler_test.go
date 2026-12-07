@@ -819,6 +819,13 @@ users:
 			if _, _, err := provider.UpdateConnectionStatusByID("", conn.ID, initialStatus); err != nil {
 				t.Fatalf("set initial connection status: %v", err)
 			}
+			var initiator uuid.UUID
+			if initialStatus == connections.NOTFOUND {
+				initiator = uuid.Must(uuid.NewV4())
+				if _, _, _, err := provider.UpdateConnectionRequest(&conn, &connections.ConnectionPayload{Status: connections.DISCOVERED}, initiator); err != nil {
+					t.Fatalf("accept a rediscovery request before re-import: %v", err)
+				}
+			}
 			owner := uuid.Must(uuid.NewV4())
 			key := models.KubernetesUnreachableConditionKey(conn.ID)
 			opened, err := provider.PersistEvent(*events.NewEvent().FromOwner(owner).WithCategory("connection").
@@ -859,6 +866,20 @@ users:
 			wantServerID := uuid.FromStringOrNil("ac8a696c-5139-4722-bf39-67e531d6eb3c")
 			if stored.KubernetesServerID == nil || *stored.KubernetesServerID != wantServerID || stored.Version != "v1.32.0" {
 				t.Fatalf("reloaded context has server ID %v and version %q, want %s and v1.32.0", stored.KubernetesServerID, stored.Version, wantServerID)
+			}
+			recovered, err := provider.ConnectionPersister.GetConnection(conn.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if recovered.Metadata["kubernetesServerId"] != wantServerID.String() || recovered.Metadata["version"] != "v1.32.0" {
+				t.Fatalf("reloaded connection metadata = %v, want server ID %s and v1.32.0", recovered.Metadata, wantServerID)
+			}
+			if initiator != uuid.Nil {
+				var completion events.Event
+				if err := provider.EventsPersister.DB.Take(&completion,
+					"acted_upon = ? AND owner = ? AND description = ?", conn.ID, initiator, "kubernetes connection changed to connected").Error; err != nil {
+					t.Fatalf("re-import did not complete the pending request for its initiator: %v", err)
+				}
 			}
 		})
 	}

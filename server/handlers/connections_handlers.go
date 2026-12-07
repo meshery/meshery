@@ -719,18 +719,14 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	var retiredContext *models.K8sContext
 	var retirementEvents []events.Event
 	local, isLocal := provider.(*models.DefaultLocalProvider)
-	var localKubernetes bool
 	var localKubernetesRetirement bool
 	notifyStatus := connection.Status != ""
-	if isLocal && connection.Status != connections.DELETED {
-		localKubernetes, err = local.IsKubernetesConnection(existing)
-	}
 	if isLocal && connection.Status == connections.DELETED {
 		deletion := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("delete").Build()
 		updatedConnection, retiredContext, retirementEvents, localKubernetesRetirement, err = local.RetireConnection(*deletion, existing.CreatedAt, connection, nil)
-	} else if err == nil && localKubernetes {
-		updatedConnection, _, _, err = local.UpdateKubernetesConnection(existing, connection, userID)
-	} else if err == nil {
+	} else if isLocal {
+		updatedConnection, _, _, err = local.UpdateConnectionRequest(existing, connection, userID)
+	} else {
 		updatedConnection, err = provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	}
 	if err != nil {
@@ -895,14 +891,11 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 				if finish == nil {
 					return
 				}
-				defer func() { finish(completed) }()
 				if recovery {
-					discoveryCtx := context.WithValue(detachedCtx, models.UserCtxKey, &models.User{ID: owner})
-					event, observed, err := inst.SendManualDiscovery(discoveryCtx, updated)
-					h.reportDiscoveryOutcome(provider, token, owner, event, err, observed, true)
-					completed = err == nil && observed != nil
+					h.runManualDiscovery(detachedCtx, inst, provider, token, owner, updated, finish)
 					return
 				}
+				defer func() { finish(completed) }()
 			}
 			event, err := inst.SendQueuedEvent(detachedCtx, eventType, updated)
 			completed = err == nil

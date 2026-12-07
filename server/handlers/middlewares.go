@@ -596,8 +596,7 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 			// Discovery outlives the request but must not wait indefinitely on Kubernetes.
 			discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 			defer cancel()
-			event, observed, err := inst.SendDiscovery(discoveryCtx, nil)
-			h.reportBackgroundDiscovery(provider, token, userUUID, event, err, observed)
+			h.runBackgroundDiscovery(discoveryCtx, inst, provider, token, userUUID, nil)
 		}(inst)
 	}
 	return ctx, nil
@@ -614,15 +613,45 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 	h.reportDiscoveryOutcome(provider, token, userUUID, event, err, observed, false)
 }
 
-func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, observed *connections.Connection, manual bool) {
+func (h *Handler) runBackgroundDiscovery(ctx context.Context, inst *machines.StateMachine, provider models.Provider, token string, userUUID core.Uuid, expected *connections.Connection) (*events.Event, error) {
+	if local, ok := provider.(*models.DefaultLocalProvider); ok {
+		candidate := expected
+		if candidate == nil {
+			current, _, err := local.GetConnectionByID(token, inst.ID)
+			if err == nil {
+				candidate = current
+			}
+		}
+		if candidate != nil {
+			owner, finish := local.ConnectionPersister.ClaimKubernetesRecovery(candidate)
+			if finish != nil {
+				return h.runManualDiscovery(ctx, inst, provider, token, owner, candidate, finish)
+			}
+		}
+	}
+	event, observed, err := inst.SendDiscovery(ctx, expected)
+	h.reportBackgroundDiscovery(provider, token, userUUID, event, err, observed)
+	return event, err
+}
+
+func (h *Handler) runManualDiscovery(ctx context.Context, inst *machines.StateMachine, provider models.Provider, token string, owner core.Uuid, expected *connections.Connection, finish func(bool)) (*events.Event, error) {
+	completed := false
+	defer func() { finish(completed) }()
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: owner})
+	event, observed, err := inst.SendManualDiscovery(ctx, expected)
+	completed = h.reportDiscoveryOutcome(provider, token, owner, event, err, observed, true)
+	return event, err
+}
+
+func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string, userUUID core.Uuid, event *events.Event, err error, observed *connections.Connection, manual bool) bool {
 	if provider == nil || event == nil {
-		return
+		return false
 	}
 	recurrence := machines.IsRecurrence(event, err)
 	if local, ok := provider.(*models.DefaultLocalProvider); ok {
 		key := models.KubernetesUnreachableConditionKey(event.ActedUpon)
 		if event.ResolvedAt != nil {
-			return
+			return false
 		}
 		if event.CorrelationKey != nil && *event.CorrelationKey == key {
 			persisted, persistErr := local.PersistKubernetesConnectionFailure(*event, observed)
@@ -634,12 +663,12 @@ func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string,
 				h.config != nil && h.config.EventBroadcaster != nil {
 				h.config.EventBroadcaster.Publish(userUUID, persisted.Event)
 			}
-			return
+			return persistErr == nil && persisted.Event != nil
 		}
 
 		if err == nil && !recurrence {
 			if observed == nil || observed.Status != connections.CONNECTED || event.CreatedAt.IsZero() {
-				return
+				return false
 			}
 			recovery := *event
 			observedAt := recovery.CreatedAt
@@ -658,21 +687,22 @@ func (h *Handler) reportDiscoveryOutcome(provider models.Provider, token string,
 				if h.log != nil {
 					h.log.Error(persistErr)
 				}
-				return
+				return false
 			}
 			if verified {
 				h.notFoundProbeThrottleOrDefault().forget(event.ActedUpon)
 			}
 			h.publishConnectionEvents(stored)
-			return
+			return verified
 		}
 	}
 	if err == nil && !recurrence {
 		if event.ResolvedAt == nil || !discoveryResolutionStillCurrent(provider, token, event) {
-			return
+			return false
 		}
 	}
 	h.reportMachineOutcome(provider, token, userUUID, event, err)
+	return false
 }
 
 // discoveryResolutionStillCurrent reports whether a Discovery resolution
@@ -1019,8 +1049,7 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 	go func(inst *machines.StateMachine) {
 		discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 		defer cancel()
-		event, observed, err := inst.SendDiscovery(discoveryCtx, nil)
-		h.reportBackgroundDiscovery(provider, token, userUUID, event, err, observed)
+		event, err := h.runBackgroundDiscovery(discoveryCtx, inst, provider, token, userUUID, nil)
 		if afterProbe != nil {
 			afterProbe(event, err)
 		}

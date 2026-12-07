@@ -333,7 +333,7 @@ func TeardownKubernetesConnection(
 		_, current, err := readRetirement()
 		return current, err
 	})
-	if ran && trackedInstance != nil {
+	if ran && trackedInstance != nil && (hardDelete || err == nil) {
 		tracker.CompareAndDelete(id, trackedInstance)
 	}
 	return event, err

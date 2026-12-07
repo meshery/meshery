@@ -647,7 +647,7 @@ func (sm *StateMachine) sendEventLocked(ctx context.Context, eventType EventType
 					connection, connections.ConnectionStatus(targetState), *transition.K8sContext)
 			} else if local {
 				applied, updated, uerr = localProvider.ConnectionPersister.UpdateConnectionInstanceStatusIf(
-					connection, connections.ConnectionStatus(targetState))
+					connection, connections.ConnectionStatus(targetState), localDiscovery)
 			} else {
 				applied, updated, uerr = sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
 			}

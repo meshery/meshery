@@ -541,13 +541,14 @@ func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, addit
 
 	defer LockConnectionTransition(defaults.ID)()
 	var stored connections.Connection
+	var beforeRepair *connections.Connection
 	err = connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		createdAt := nextLocalKubeconfigCreationTime(tx.NowFunc())
 		defaults.CreatedAt, defaults.UpdatedAt = createdAt, createdAt
 		storedContext.CreatedAt, storedContext.UpdatedAt = &createdAt, &createdAt
 		var created bool
 		var err error
-		stored, created, err = saveConnectionIfMissing(tx, &defaults)
+		stored, created, beforeRepair, err = saveConnectionIfMissing(tx, &defaults)
 		if err != nil {
 			return err
 		}
@@ -588,6 +589,9 @@ func (l *DefaultLocalProvider) SaveLocalK8sContext(k8sContext *K8sContext, addit
 	})
 	if err != nil {
 		return connections.Connection{}, ErrPersistConnection(err)
+	}
+	if beforeRepair != nil && beforeRepair.Status == stored.Status && l.ConnectionPersister.KubernetesRecoveryPending(beforeRepair) {
+		recordConnectionMetadataEdit(beforeRepair, &stored)
 	}
 	l.ConnectionPersister.discardSupersededWork(stored.ID, &stored)
 	k8sContext.ID, k8sContext.ConnectionID = storedContext.ID, storedContext.ConnectionID
@@ -1590,11 +1594,12 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	return l.UpdateConnection(nil, &connection)
 }
 
-func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.Connection, update *connections.ConnectionPayload, owner core.Uuid) (*connections.Connection, connections.ConnectionStatus, bool, error) {
+func (l *DefaultLocalProvider) UpdateConnectionRequest(observed *connections.Connection, update *connections.ConnectionPayload, owner core.Uuid) (*connections.Connection, connections.ConnectionStatus, bool, error) {
 	defer LockConnectionTransition(observed.ID)()
 	var updated connections.Connection
 	var prior connections.ConnectionStatus
 	var transitionChanged bool
+	var kubernetes bool
 	err := connectionConditionTransaction(l.ConnectionPersister.DB.DB, func(tx *gorm.DB) error {
 		current, err := connectionForUpdate(tx, observed.ID)
 		if err != nil {
@@ -1606,6 +1611,16 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 		}
 		payload := *update
 		payload.ID = observed.ID
+		kubernetes, err = isPersistedKubernetesConnection(tx, &current)
+		if err != nil {
+			return err
+		}
+		if kubernetes && payload.Status != "" && (payload.Kind == "" || payload.Kind == current.Kind) {
+			work := l.ConnectionPersister.currentTransitionWork(&current)
+			if work != nil && work.request != nil && work.request.recovery && !work.request.completed && payload.Status == work.request.status {
+				payload.Status = current.Status
+			}
+		}
 		prior = current.Status
 		before := current
 		updated = connectionFromPayload(&payload, &current)
@@ -1618,7 +1633,7 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 			return err
 		}
 		transitionChanged = before.Kind != updated.Kind || before.Status != updated.Status
-		if !transitionChanged {
+		if kubernetes && !transitionChanged {
 			recordConnectionMetadataEdit(&before, &updated)
 		}
 		return nil
@@ -1630,11 +1645,12 @@ func (l *DefaultLocalProvider) UpdateKubernetesConnection(observed *connections.
 		connectionMetadataEdits.Delete(observed.ID)
 		l.ConnectionPersister.discardSupersededWork(observed.ID, &updated)
 	}
-	if update.Status != "" {
+	if kubernetes && update.Status != "" && (updated.Kind == "" || strings.EqualFold(updated.Kind, "kubernetes")) {
 		work := l.ConnectionPersister.workForTransition(&updated)
 		if work.request == nil {
 			work.request = &kubernetesStatusRequest{
-				owner: owner,
+				owner:  owner,
+				status: update.Status,
 				recovery: updated.Status == connections.DISCOVERED ||
 					(updated.Status == connections.CONNECTED && prior == connections.NOTFOUND),
 			}

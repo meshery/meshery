@@ -495,7 +495,31 @@ func testLocalRetirementFlushUsesPersistedClusterReferences(t *testing.T, newDB 
 			if err := db.Delete(&siblingConnection).Error; err != nil {
 				t.Fatal(err)
 			}
-			FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil)
+			unrelated := mustUUID(t)
+			if err := db.Create(&connections.Connection{ID: unrelated, Kind: "kubernetes", Status: connections.DELETED}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(&K8sContext{ID: unrelated.String(), ConnectionID: unrelated.String()}).Error; err != nil {
+				t.Fatal(err)
+			}
+			flushErr := errors.New("temporary resource deletion failure")
+			if err := db.Callback().Delete().Before("gorm:delete").Register("test:flush_failure", func(tx *gorm.DB) {
+				if _, ok := tx.Statement.Model.(*meshsyncmodel.KubernetesResource); ok {
+					_ = tx.AddError(flushErr)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil); !errors.Is(err, flushErr) {
+				t.Fatalf("failed flush returned %v, want %v", err, flushErr)
+			}
+			assertResources(1)
+			if err := db.Callback().Delete().Remove("test:flush_failure"); err != nil {
+				t.Fatal(err)
+			}
+			if err := FlushMeshSyncData(ctx, retired, provider, nil, "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
 			assertResources(0)
 		})
 	}

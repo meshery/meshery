@@ -183,7 +183,7 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 	defer LockConnectionTransition(connection.ID)()
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
-		*connection, _, err = saveConnectionIfMissing(tx, connection)
+		*connection, _, _, err = saveConnectionIfMissing(tx, connection)
 		return err
 	})
 	if err == nil {
@@ -192,23 +192,24 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 	return connection, err
 }
 
-func saveConnectionIfMissing(tx *gorm.DB, defaults *connections.Connection) (connections.Connection, bool, error) {
+func saveConnectionIfMissing(tx *gorm.DB, defaults *connections.Connection) (connections.Connection, bool, *connections.Connection, error) {
 	stored, err := connectionForUpdate(tx, defaults.ID)
 	created := false
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(defaults)
 		if result.Error != nil {
-			return stored, false, result.Error
+			return stored, false, nil, result.Error
 		}
 		created = result.RowsAffected != 0
 		stored, err = connectionForUpdate(tx, defaults.ID)
 	}
+	before := stored
 	if err != nil || !repairMissingConnectionFields(&stored, defaults) {
-		return stored, created, err
+		return stored, created, nil, err
 	}
 	stored.UpdatedAt = nextConnectionUpdate(stored.UpdatedAt)
 	err = tx.Model(&stored).Select("Kind", "Name", "ConnectionType", "SubType", "Status", "Metadata", "UpdatedAt").UpdateColumns(&stored).Error
-	return stored, created, err
+	return stored, created, &before, err
 }
 
 // DeleteConnectionById deletes a connection by its ID.
@@ -359,6 +360,7 @@ type connectionTransitionWork struct {
 
 type kubernetesStatusRequest struct {
 	owner     core.Uuid
+	status    connections.ConnectionStatus
 	recovery  bool
 	claimed   bool
 	completed bool
@@ -381,10 +383,19 @@ func (cp *ConnectionPersister) ConnectionTransitionContext(connection *connectio
 }
 
 func (cp *ConnectionPersister) ClaimKubernetesStatusDispatch(connection *connections.Connection) (core.Uuid, bool, func(bool)) {
+	return cp.claimKubernetesStatusDispatch(connection, false)
+}
+
+func (cp *ConnectionPersister) ClaimKubernetesRecovery(connection *connections.Connection) (core.Uuid, func(bool)) {
+	owner, _, finish := cp.claimKubernetesStatusDispatch(connection, true)
+	return owner, finish
+}
+
+func (cp *ConnectionPersister) claimKubernetesStatusDispatch(connection *connections.Connection, recoveryOnly bool) (core.Uuid, bool, func(bool)) {
 	unlock := LockConnectionTransition(connection.ID)
 	defer unlock()
 	work := cp.currentTransitionWork(connection)
-	if work == nil || work.request == nil || work.request.claimed || work.request.completed {
+	if work == nil || work.request == nil || work.request.claimed || work.request.completed || (recoveryOnly && !work.request.recovery) {
 		return uuid.Nil, false, nil
 	}
 	request := work.request
@@ -580,6 +591,10 @@ func (l *DefaultLocalProvider) CommitDiscoveredK8sConnection(observed *connectio
 		if serverID != nil && !serverID.IsNil() && (persisted.KubernetesServerID == nil || *persisted.KubernetesServerID != *serverID) {
 			contextUpdates["kubernetes_server_id"] = serverID
 		}
+		if k8sContext.Version != "" && connection.Metadata["version"] != k8sContext.Version {
+			connection.Metadata["version"] = k8sContext.Version
+			healed = true
+		}
 		if k8sContext.Version != "" && k8sContext.Version != persisted.Version {
 			contextUpdates["version"] = k8sContext.Version
 		}
@@ -593,7 +608,7 @@ func (l *DefaultLocalProvider) CommitDiscoveredK8sConnection(observed *connectio
 		}
 		return tx.Model(connection).Select("Kind", "Name", "ConnectionType", "SubType", "Metadata").UpdateColumns(connection).Error
 	}
-	return l.ConnectionPersister.updateConnectionStatus(observed.ID, observed, nil, status, repair)
+	return l.ConnectionPersister.updateConnectionStatus(observed.ID, observed, nil, status, true, repair)
 }
 
 func (cp *ConnectionPersister) fetchUserDetails() *User {
@@ -602,7 +617,7 @@ func (cp *ConnectionPersister) fetchUserDetails() *User {
 
 func (cp *ConnectionPersister) UpdateConnectionStatusByID(connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, error) {
 	defer LockConnectionTransition(connectionID)()
-	_, updated, err := cp.updateConnectionStatus(connectionID, nil, nil, connectionStatus, nil)
+	_, updated, err := cp.updateConnectionStatus(connectionID, nil, nil, connectionStatus, false, nil)
 	return updated, err
 }
 
@@ -611,16 +626,16 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 		return false, nil, nil
 	}
 	defer LockConnectionTransition(connectionID)()
-	return cp.updateConnectionStatus(connectionID, nil, fromStatuses, newStatus, nil)
+	return cp.updateConnectionStatus(connectionID, nil, fromStatuses, newStatus, false, nil)
 }
 
 // UpdateConnectionInstanceStatusIf only updates the row originally observed by
 // a local state machine. The read-back shares the write transaction.
-func (cp *ConnectionPersister) UpdateConnectionInstanceStatusIf(observed *connections.Connection, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
-	return cp.updateConnectionStatus(observed.ID, observed, nil, newStatus, nil)
+func (cp *ConnectionPersister) UpdateConnectionInstanceStatusIf(observed *connections.Connection, newStatus connections.ConnectionStatus, discovery bool) (bool, *connections.Connection, error) {
+	return cp.updateConnectionStatus(observed.ID, observed, nil, newStatus, discovery, nil)
 }
 
-func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *connections.Connection, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus, repair func(*gorm.DB, *connections.Connection) error) (bool, *connections.Connection, error) {
+func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *connections.Connection, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus, discovery bool, repair func(*gorm.DB, *connections.Connection) error) (bool, *connections.Connection, error) {
 	var updated connections.Connection
 	var applied, advanced bool
 	err := connectionConditionTransaction(cp.DB.DB, func(tx *gorm.DB) error {
@@ -666,8 +681,17 @@ func (cp *ConnectionPersister) updateConnectionStatus(id core.Uuid, observed *co
 		return false, nil, err
 	}
 	if advanced {
+		var request *kubernetesStatusRequest
+		if discovery {
+			if work := cp.currentTransitionWork(observed); work != nil && work.request != nil && work.request.recovery && work.request.claimed {
+				request = work.request
+			}
+		}
 		connectionMetadataEdits.Delete(id)
 		cp.discardSupersededWork(id, &updated)
+		if request != nil {
+			cp.workForTransition(&updated).request = request
+		}
 	}
 	return true, &updated, nil
 }

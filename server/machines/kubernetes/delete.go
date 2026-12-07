@@ -66,21 +66,20 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 	}
 
 	flushBaseCtx := context.WithoutCancel(ctx)
-	flush := func() {
+	flush := func() error {
 		flushCtx, cancelFlush := context.WithTimeout(flushBaseCtx, 30*time.Second)
 		defer cancelFlush()
-		models.FlushMeshSyncData(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
+		return models.FlushMeshSyncData(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 	}
 	// Local retirement already runs in a background task. Finish cleanup
 	// before releasing its lock so it cannot affect a replacement machine.
 	if _, local := provider.(*models.DefaultLocalProvider); local {
 		machinectx.detachFromCluster(ctx, k8sCtx)
-		flush()
-	} else {
-		machinectx.detachFromClusterAsync(ctx, k8sCtx)
-		go flush()
+		return machines.NoOp, nil, flush()
 	}
 
+	machinectx.detachFromClusterAsync(ctx, k8sCtx)
+	go flush()
 	return machines.NoOp, nil, nil
 }
 

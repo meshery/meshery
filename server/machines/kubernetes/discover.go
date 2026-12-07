@@ -78,6 +78,9 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 			return machines.NoOp, nil, ctx.Err()
 		}
 		machinectx.log.Info("unable to set kubernes server version, continuing without assigning version")
+		if local {
+			k8sContext.Version = ""
+		}
 	}
 	token, _ := ctx.Value(models.TokenCtxKey).(string)
 
@@ -94,7 +97,9 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 			machinectx.setupLock.Lock()
 			machinectx.K8sContext.ConnectionID = k8sContext.ConnectionID
 			machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
-			machinectx.K8sContext.Version = k8sContext.Version
+			if k8sContext.Version != "" {
+				machinectx.K8sContext.Version = k8sContext.Version
+			}
 			machinectx.setupLock.Unlock()
 		})
 		return machines.Register, nil, nil

@@ -769,7 +769,7 @@ func ReconcileK8sContextServerID(provider Provider, token string, k8sContext K8s
 // FlushMeshSyncData will flush the meshsync data for the passed kubernetes contextID.
 // Resource deletion proceeds even when no active user ID is present in context,
 // preventing stale cluster resources from leaking on background or unauthenticated deletions.
-func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Provider, eventsChan *Broadcast, userID string, mesheryInstanceID *core.Uuid, log logger.Handler) {
+func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Provider, eventsChan *Broadcast, userID string, mesheryInstanceID *core.Uuid, log logger.Handler) error {
 	var mesheryInstanceUUID core.Uuid
 	if mesheryInstanceID != nil {
 		mesheryInstanceUUID = *mesheryInstanceID
@@ -809,7 +809,7 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 	_, local := provider.(*DefaultLocalProvider)
 	if local {
 		if sid == "" || sid == uuid.Nil.String() {
-			return
+			return nil
 		}
 	} else {
 		// Retrieve contexts from context; if missing (e.g. background context or connection deletion),
@@ -820,7 +820,7 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 				if log != nil {
 					log.Error(err)
 				}
-				return
+				return err
 			} else if len(loaded) > 0 {
 				k8sctxs = loaded
 				ok = true
@@ -854,7 +854,7 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 				builtEvent := event.Build()
 				persistAndPublish(builtEvent)
 			}
-			return
+			return nil
 		}
 
 		for _, k8ctx := range k8sctxs {
@@ -862,21 +862,22 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 				continue
 			}
 			if k8ctx.KubernetesServerID != nil && k8ctx.KubernetesServerID.String() == sid {
-				return
+				return nil
 			}
 		}
 	}
 
 	if provider == nil || provider.GetGenericPersister() == nil {
+		err := ErrEmptyMeshSyncHandler()
 		event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("Error flushing MeshSync data for %s", ctxName)).WithMetadata(map[string]interface{}{
-			"error": ErrEmptyMeshSyncHandler(),
+			"error": err,
 		})
 		if userUUID != uuid.Nil {
 			event = event.FromOwner(userUUID)
 		}
 		builtEvent := event.Build()
 		persistAndPublish(builtEvent)
-		return
+		return err
 	}
 
 	dbHandler := provider.GetGenericPersister()
@@ -898,10 +899,10 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 		}
 		builtEvent := event.Build()
 		persistAndPublish(builtEvent)
-		return
+		return err
 	}
 	if !flushed {
-		return
+		return nil
 	}
 
 	event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Informational).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("MeshSync data flushed for context %s", ctxName))
@@ -911,6 +912,7 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 	builtEvent := event.Build()
 	// Also add context name, as id is not helpful
 	persistAndPublish(builtEvent)
+	return nil
 }
 
 func flushRetiredCluster(ctx context.Context, db *database.Handler, retired K8sContext, clusterID string) (bool, error) {
@@ -933,7 +935,7 @@ func flushRetiredCluster(ctx context.Context, db *database.Handler, retired K8sC
 		if err := lockKubernetesClusterData(tx, retired.KubernetesServerID); err != nil {
 			return err
 		}
-		refs := tx.Model(&K8sContext{}).Where("(kubernetes_server_id = ? OR kubernetes_server_id IS NULL OR kubernetes_server_id = ?)", clusterID, uuid.Nil)
+		refs := tx.Model(&K8sContext{}).Where("kubernetes_server_id = ?", clusterID)
 		if err == nil {
 			linked := kubernetesContextsForConnection(tx, connectionID).Model(&K8sContext{}).Select("id").Where("id = ?", retired.ID)
 			refs = refs.Where("id NOT IN (?)", linked)
