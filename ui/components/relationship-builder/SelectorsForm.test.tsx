@@ -129,6 +129,40 @@ describe('SelectorsForm', () => {
     expect(lastCall.selectors.allow.from).toHaveLength(1);
   });
 
+  it('clears the selected model when its category changes', () => {
+    const onChange = vi.fn();
+    render(
+      <SelectorsForm
+        selectorsSchema={selectorsSchema}
+        formData={{
+          selectors: {
+            allow: {
+              from: [{ kind: 'Pod', model: { name: '', registrant: { kind: '' } } }],
+              to: [],
+            },
+            deny: { from: [], to: [] },
+          },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId('select-Model Category'), {
+      target: { value: 'Kubernetes' },
+    });
+    fireEvent.change(screen.getByTestId('select-Model Name'), { target: { value: 'pod' } });
+    expect(onChange.mock.calls.at(-1)![0].selectors.allow.from[0].model.name).toBe('pod');
+
+    fireEvent.change(screen.getByTestId('select-Model Category'), {
+      target: { value: 'Networking' },
+    });
+
+    expect(onChange.mock.calls.at(-1)![0].selectors.allow.from[0].model).toEqual({
+      name: '',
+      registrant: { kind: '' },
+    });
+  });
+
   it('switches to the Deny tab', () => {
     render(<SelectorsForm selectorsSchema={selectorsSchema} formData={{}} onChange={vi.fn()} />);
 

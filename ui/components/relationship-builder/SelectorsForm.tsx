@@ -54,10 +54,23 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
 
   const handleCategoryChange = (type, direction, index, event) => {
     const category = event.target.value;
+    const panelKey = `${type}.${direction}.${index}`;
+    const updatedSelectors = cloneDeep(selectorsData);
+    updatedSelectors[type][direction][index].model = {
+      name: '',
+      registrant: { kind: '' },
+    };
+
+    setSelectorsData(updatedSelectors);
+    onChange({
+      ...formData,
+      selectors: updatedSelectors,
+    });
+
     setCategorySelections((prev) => ({
       ...prev,
-      [`${type}.${direction}.${index}`]: {
-        ...prev[`${type}.${direction}.${index}`],
+      [panelKey]: {
+        ...prev[panelKey],
         category,
         model: null,
       },
