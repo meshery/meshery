@@ -27,7 +27,7 @@ func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, req *http.Request, 
 		return
 	}
 
-	if h == nil || h.registryManager == nil {
+	if h == nil || h.GetRegistryManager() == nil {
 		err := fmt.Errorf("registry manager not initialized")
 		if h != nil && h.log != nil {
 			h.log.Error(ErrRetrieveData(err))
@@ -36,7 +36,7 @@ func (h *Handler) GetSMPServiceMeshes(w http.ResponseWriter, req *http.Request, 
 		return
 	}
 
-	entities, _, _, err := h.registryManager.GetEntities(&regv1beta1.ModelFilter{})
+	entities, _, _, err := h.GetRegistryManager().GetEntities(&regv1beta1.ModelFilter{})
 	if err != nil {
 		if h != nil && h.log != nil {
 			h.log.Error(ErrRetrieveData(err))

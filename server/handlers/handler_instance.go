@@ -32,6 +32,7 @@ type Handler struct {
 	SystemID                                *core.Uuid
 	dbHandler                               *database.Handler
 	registryManager                         *meshmodel.RegistryManager
+	registryManagerMu                       sync.RWMutex
 	EventsBuffer                            *events.EventStreamer
 	Rego                                    *policies.Rego
 	GoEngine                                *gopolicies.GoEngine
@@ -86,4 +87,18 @@ func NewHandlerInstance(
 	}
 
 	return h
+}
+
+// GetRegistryManager returns the handler's current RegistryManager safely for concurrent readers.
+func (h *Handler) GetRegistryManager() *meshmodel.RegistryManager {
+	h.registryManagerMu.RLock()
+	defer h.registryManagerMu.RUnlock()
+	return h.registryManager
+}
+
+// SetRegistryManager updates the handler's RegistryManager safely while concurrent readers are active.
+func (h *Handler) SetRegistryManager(rm *meshmodel.RegistryManager) {
+	h.registryManagerMu.Lock()
+	defer h.registryManagerMu.Unlock()
+	h.registryManager = rm
 }

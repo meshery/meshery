@@ -374,8 +374,8 @@ func (h *Handler) EvaluateDesign(
 	// via a typed shallow copy and fold the hydrated fields back onto the
 	// v1beta1 design before the policy passes run.
 	if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&relationshipPolicyEvalPayload.Design); bridgeErr == nil && bridged != nil {
-		if h.registryManager != nil {
-			if hydrateErrs := patternHelpers.HydratePattern(bridged, h.registryManager); len(hydrateErrs) > 0 {
+		if h.GetRegistryManager() != nil {
+			if hydrateErrs := patternHelpers.HydratePattern(bridged, h.GetRegistryManager()); len(hydrateErrs) > 0 {
 				if h.log != nil {
 					h.log.Warnf("failed to hydrate pattern for evaluation: %v", hydrateErrs)
 				}
@@ -405,8 +405,8 @@ func (h *Handler) EvaluateDesign(
 
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
-	if useGoEngine && h.GoEngine != nil && h.registryManager != nil {
-		registeredRels, _, _, relErr := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{})
+	if useGoEngine && h.GoEngine != nil && h.GetRegistryManager() != nil {
+		registeredRels, _, _, relErr := h.GetRegistryManager().GetEntities(&regv1alpha3.RelationshipFilter{})
 		if relErr != nil {
 			return lastEvaluationResponse, fmt.Errorf("failed to get relationships for Go engine: %w", relErr)
 		}
@@ -446,7 +446,7 @@ func (h *Handler) EvaluateDesign(
 		evaluationResponse.Trace = pattern.Trace{
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
-		_ = processEvaluationResponse(h.registryManager, relationshipPolicyEvalPayload, &evaluationResponse)
+		_ = processEvaluationResponse(h.GetRegistryManager(), relationshipPolicyEvalPayload, &evaluationResponse)
 		evaluationResponse.Trace = savedTrace
 
 		evaluatedAliases := ResolveAliasesInDesign(evaluationResponse.Design)
@@ -1053,7 +1053,7 @@ func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context,
 // This should load policies identified by relationship declarations in the design file.
 
 // func (h *Handler) verifyEvaluationQueries(evaluationQueries []string) (verifiedEvaluationQueries []string) {
-// 	registeredRelationships, _, _, _ := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{})
+// 	registeredRelationships, _, _, _ := h.GetRegistryManager().GetEntities(&regv1alpha3.RelationshipFilter{})
 
 // 	var relationships []relationship.RelationshipDefinition
 // 	for _, entity := range registeredRelationships {
@@ -1097,7 +1097,7 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 		greedy = true
 	}
 
-	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.PolicyFilter{
 		Kind:      name,
 		ModelName: typ,
 		Greedy:    greedy,
@@ -1141,7 +1141,7 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 		greedy = true
 	}
 
-	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.PolicyFilter{
 		ModelName: typ,
 		Greedy:    greedy,
 		Limit:     limit,

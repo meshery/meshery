@@ -827,7 +827,7 @@ const wasmFilterModelName = "meshery-core"
 // generateFilterComponent wraps a filter's configuration in a WASMFilter
 // component, which is what a filter save persists as its filterResource.
 func (h *Handler) generateFilterComponent(config string) (string, error) {
-	if h.registryManager == nil {
+	if h.GetRegistryManager() == nil {
 		if config == "" {
 			return "", nil
 		}
@@ -839,7 +839,7 @@ func (h *Handler) generateFilterComponent(config string) (string, error) {
 	// (core.meshery.io/v1alpha1) and Version against its model's version, so
 	// constraining them to the component schema version never matched and
 	// every filter configuration was silently dropped.
-	res, _, _, err := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	res, _, _, err := h.GetRegistryManager().GetEntities(&regv1beta1.ComponentFilter{
 		Name:      "WASMFilter",
 		ModelName: wasmFilterModelName,
 		Trim:      false,

@@ -186,7 +186,7 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 			writeMeshkitError(w, ErrMigrateDatabaseTables(err), http.StatusInternalServerError)
 			return
 		}
-		h.registryManager = rm
+		h.SetRegistryManager(rm)
 
 		krh, err := models.NewKeysRegistrationHelper(dbHandler, h.log)
 		if err != nil {
@@ -217,7 +217,7 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 				}
 			})
 			models.RunSeedStage(h.log, "models", func() {
-				models.SeedComponents(h.log, h.config, h.registryManager, dbHandler)
+				models.SeedComponents(h.log, h.config, rm, dbHandler)
 			})
 		}()
 		writeJSONMessage(w, system.SystemMessageResponse{Message: "Database reset successful"}, http.StatusOK)

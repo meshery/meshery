@@ -135,7 +135,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 					OperatorTracker:    operatorTracker,
 					K8scontextChannel:  k8scontextChannel,
 					EventBroadcaster:   eventBroadcaster,
-					RegistryManager:    h.registryManager,
+					RegistryManager:    h.GetRegistryManager(),
 				}
 				initFunc = kubernetes.AssignInitialCtx
 			}
@@ -252,7 +252,7 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 		Name:  fmt.Sprintf("%sConnection", event.Kind),
 		Limit: 1,
 	}
-	connectionComponent, _, _, err := h.registryManager.GetEntities(compFilter)
+	connectionComponent, _, _, err := h.GetRegistryManager().GetEntities(compFilter)
 	if err != nil {
 		h.log.Error(ErrWriteResponse(err))
 		writeMeshkitError(w, ErrWriteResponse(err), http.StatusInternalServerError)
@@ -279,7 +279,7 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 		ID:         uuid.Must(uuid.NewV4()),
 	}
 
-	credential, _, _, err := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	credential, _, _, err := h.GetRegistryManager().GetEntities(&regv1beta1.ComponentFilter{
 		Name:  fmt.Sprintf("%sCredential", event.Kind),
 		Limit: 1,
 	})
@@ -765,7 +765,7 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 			OperatorTracker:    h.config.OperatorTracker,
 			K8scontextChannel:  h.config.K8scontextChannel,
 			EventBroadcaster:   h.config.EventBroadcaster,
-			RegistryManager:    h.registryManager,
+			RegistryManager:    h.GetRegistryManager(),
 		}
 
 		inst, err := helpers.InitializeMachineWithContext(
@@ -958,7 +958,7 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 						OperatorTracker:    operatorTracker,
 						K8scontextChannel:  k8scontextChannel,
 						EventBroadcaster:   eventBroadcaster,
-						RegistryManager:    h.registryManager,
+						RegistryManager:    h.GetRegistryManager(),
 					}
 					var initErr error
 					inst, initErr = helpers.InitializeMachineWithContext(
