@@ -104,13 +104,13 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(value, tableMeta) {
-          const spec = JSON.parse(tableMeta.rowData[specColumnIndex] ?? 'null');
+          const spec = JSON.parse(tableMeta.rowData[specColumnIndex]?.trim() || 'null');
           if (spec?.type === 'ExternalName') return spec.externalName ?? '';
 
           const externalIPs = spec?.externalIPs ?? [];
           if (spec?.type === 'ClusterIP' || spec?.type === 'NodePort') return externalIPs.join(',');
 
-          const status = JSON.parse(value ?? 'null');
+          const status = JSON.parse(value?.trim() || 'null');
           const ingress = status?.loadBalancer?.ingress ?? [];
           return [
             ...ingress.map(({ ip, hostname }) => ip || hostname).filter(Boolean),

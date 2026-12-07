@@ -46,10 +46,10 @@ describe('buildServiceColumns', () => {
     expect(cfg.columns.length).toBeGreaterThan(0);
   });
 
-  const renderExternalIP = (status?: object, spec?: object) => {
+  const renderExternalIP = (status?: object | string, spec?: object | string) => {
     const attributes: Record<string, string | undefined> = {
-      'status.attribute': JSON.stringify(status),
-      'spec.attribute': JSON.stringify(spec),
+      'status.attribute': typeof status === 'string' ? status : JSON.stringify(status),
+      'spec.attribute': typeof spec === 'string' ? spec : JSON.stringify(spec),
     };
     const rowData = cfg.columns.map(({ name }) => attributes[name]);
     const index = cfg.columns.findIndex(({ label }) => label === 'External IP');
@@ -88,6 +88,16 @@ describe('buildServiceColumns', () => {
     expect(renderExternalIP(status, spec).container.textContent).toBe(
       'lb.example.com,198.51.100.32',
     );
+  });
+
+  it.each(['', ' \t\n'])('shows configured IPs when status is blank (%j)', (blank) => {
+    const spec = { type: 'LoadBalancer', externalIPs: ['198.51.100.32'] };
+    expect(renderExternalIP(blank, spec).container.textContent).toBe('198.51.100.32');
+  });
+
+  it.each(['', ' \t\n'])('shows ingress when spec is blank (%j)', (blank) => {
+    const status = { loadBalancer: { ingress: [{ hostname: 'lb.example.com' }] } };
+    expect(renderExternalIP(status, blank).container.textContent).toBe('lb.example.com');
   });
 
   it('keeps the external address with its Service after a server-side sort', () => {
