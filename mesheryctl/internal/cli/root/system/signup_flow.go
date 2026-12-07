@@ -353,7 +353,7 @@ func describeUnexpectedBody(b []byte, contentType string) string {
 // included) from text the provider sent before it is printed.
 func sanitizeForDisplay(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
