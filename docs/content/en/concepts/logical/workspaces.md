@@ -34,16 +34,16 @@ After creating a Workspace, one of your next steps is to resource that Workspace
 
 - Environments are a central part of a workspace. They serve as a logical grouping for managing connections. A connection, in this context, can be either managed or discovered by Meshery. Examples of connections include Kubernetes clusters, Prometheus instances, Jaeger traces, Nginx servers, and more.
 - One or more environments can be assigned to a workspace.
-- Same environment can be assigned to multiple workspaces.
+- The same environment can be assigned to multiple workspaces.
 
 See "[Environments]({{< ref "concepts/logical/environments.md" >}})" section for more information.
 
 ### Designs
 
 - Infrastructure Designs are essential for creating reusable deployment templates. Users belonging to teams with access to a workspace can utilize these designs to deploy resources in the Kubernetes clusters associated with that workspace.
-- Like a shared drive (or or shared collection of files), Workspaces are your Google Drive, while Meshery Designs are your Google Docs.
+- Like a shared drive (or shared collection of files), Workspaces are your Google Drive, while Meshery Designs are your Google Docs.
 - One or more designs can be assigned to a workspace.
-- Same design can be assigned to multiple workspaces.
+- The same design can be assigned to multiple workspaces.
 
 See "[Meshery Designs]({{< ref "concepts/logical/designs.md" >}})" section for more information.
 
@@ -72,7 +72,7 @@ See "[Teams](https://docs.meshery.io/extensions/team-management)" section for mo
 
 - Connections in Meshery refer to various resources that can be either managed or unmanaged, but are discovered and made accessible for use. Examples of Connections include Kubernetes clusters, Prometheus instances, Jaeger services, Nginx deployments, and more. These Connections serve as a fundamental part of Workspaces, as users can deploy infrastructure designs within the context of these Connections.
 - Connections can be assigned to one or more environments.
-- Same connection can be assigned to multiple environments.
+- The same connection can be assigned to multiple environments.
 
 See "[Connections]({{< ref "concepts/logical/connections/index.md" >}})" section for more information.
 
