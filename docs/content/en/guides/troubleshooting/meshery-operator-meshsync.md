@@ -306,6 +306,30 @@ The following commands are available to troubleshoot Meshery Operator, MeshSync,
 
 - `mesheryctl system check --operator` shows whether Meshery Operator, MeshSync, and Broker are running in the cluster of your kubeconfig's current context. It works only when your `mesheryctl` context's platform is `kubernetes`.
 
+### Exporting a connection diagnostics report
+
+To print a shareable JSON report for one Kubernetes connection, run:
+
+```sh
+mesheryctl connection view <name-or-id> --diagnostics
+```
+
+Use the Kubernetes connection UUID or its exact name, including any
+whitespace. Quote names with spaces so the shell passes them as one
+argument. Use the UUID if multiple Kubernetes connections share the name
+or if a single response cannot confirm uniqueness, including when it
+fills the 100-result page.
+
+If you specify `--output-format`, use `json` (case-insensitive). For
+`--save`, see the
+[command reference]({{< ref "reference/mesheryctl/connection/view.md" >}}).
+
+The report includes recognized Operator, MeshSync, and Broker statuses,
+release versions and conventional prerelease versions when available,
+and recognized diagnostic codes with predefined next steps. The report
+omits connection names, IDs, endpoints, credentials, kubeconfig contents,
+Kubernetes Secrets, environment variables, raw logs, and raw errors.
+
 ## Troubleshooting using Meshery UI
 
 Meshery UI lets you do the following from a Kubernetes connection:
@@ -323,24 +347,6 @@ Meshery UI lets you do the following from a Kubernetes connection:
 Click a Kubernetes connection's row in the Connections table to open its detail view. Below the Operator / MeshSync / Broker status chips, a **Diagnostics** section lists actionable problems and remediation, derived from the live controller status and Meshery's actual Broker connection. Every code it reports, and the remedy for each, is listed in [Diagnostics]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#diagnostics" >}}).
 
 The same data is available at `GET /api/system/controllers/diagnostics?connectionId=<id>`.
-
-To print a shareable JSON report for one Kubernetes connection, run:
-
-```sh
-mesheryctl connection view <name-or-id> --diagnostics
-```
-
-Use the exact Kubernetes connection name or UUID. Use the UUID if
-multiple Kubernetes connections share that name or a single response
-cannot confirm uniqueness, including when it fills the 100-result page.
-JSON is the only diagnostics format. For the option to save a local copy,
-see [command reference]({{< ref "reference/mesheryctl/connection/view.md" >}}).
-
-The report includes recognized Operator, MeshSync, and Broker statuses,
-release versions and conventional prerelease versions when available,
-and recognized diagnostic codes with predefined next steps. The report
-omits connection names, IDs, endpoints, credentials, kubeconfig contents,
-Kubernetes Secrets, environment variables, raw logs, and raw errors.
 
 ## Inspecting MeshSync Directly
 
