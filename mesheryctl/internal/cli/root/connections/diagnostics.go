@@ -142,7 +142,7 @@ func resolveDiagnosticConnection(target string) (uuid.UUID, error) {
 	}
 
 	const pageSize = 100
-	query := url.Values{"kind": {"kubernetes"}, "page": {"0"}, "pageSize": {strconv.Itoa(pageSize)}}
+	query := url.Values{"page": {"0"}, "pageSize": {strconv.Itoa(pageSize)}}
 	if strings.IndexFunc(target, func(r rune) bool {
 		return r > unicode.MaxASCII && unicode.ToLower(r) != r
 	}) == -1 {

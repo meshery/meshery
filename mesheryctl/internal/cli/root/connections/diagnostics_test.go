@@ -76,10 +76,15 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 			brokerStatus: "Connected private.example:4222", brokerVersion: "v2.11.0+fake-credential",
 			wantBroker: `{"status":"CONNECTED"}`, wantDiagnostics: "[" + networkingStep + "]", healthy: true,
 		},
+		{name: "unsupported JSON lookalike", outputFormat: "JſON", wantError: "diagnostics output format must be JSON"},
 		{name: "partial match", pages: []string{partial}, wantError: "no matching Kubernetes connection"},
 		{
 			name: "duplicate exact names", wantError: "use the connection UUID",
 			pages: []string{exact + "," + duplicate},
+		},
+		{
+			name: "duplicate exact names with mixed-case Kubernetes kind", wantError: "use the connection UUID",
+			pages: []string{exact + "," + strings.Replace(duplicate, `"kind":"kubernetes"`, `"kind":"Kubernetes"`, 1)},
 		},
 		{
 			name: "UUID miss falls through to exact name", target: uuidName, idStatus: http.StatusNotFound,
@@ -168,7 +173,7 @@ func TestConnectionDiagnosticsExport(t *testing.T) {
 				}
 				total := (len(tt.pages)-1)*100 + strings.Count(tt.pages[len(tt.pages)-1], `"id":`)
 				for page, records := range tt.pages {
-					listPath := fmt.Sprintf("%s?kind=kubernetes&page=%d&pageSize=100", connectionApiPath, page)
+					listPath := fmt.Sprintf("%s?page=%d&pageSize=100", connectionApiPath, page)
 					if !tt.unfiltered {
 						listPath += "&search=" + url.QueryEscape(target)
 					}
