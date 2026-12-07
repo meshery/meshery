@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid"
-	"github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/logger"
 	registry "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -153,14 +152,17 @@ func NewPatternFile(yml []byte) (patternFile pattern.PatternFile, err error) {
 	if err != nil {
 		return patternFile, err
 	}
-	for _, component := range patternFile.Components {
+	for i, component := range patternFile.Components {
+		if component == nil {
+			return patternFile, fmt.Errorf("component at index %d of the design is empty", i)
+		}
 		// If an explicit name is not given to the service then use
 		// the service identifier as its name
 		if component.DisplayName == "" {
 			component.DisplayName = component.ID.String()
 		}
 
-		component.Configuration = utils.RecursiveCastMapStringInterfaceToMapStringInterface(component.Configuration)
+		component.Configuration = mutils.RecursiveCastMapStringInterfaceToMapStringInterface(component.Configuration)
 
 		if component.Configuration == nil {
 			component.Configuration = map[string]interface{}{}
@@ -391,7 +393,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 			continue
 		}
 
-		manifest = utils.RecursiveCastMapStringInterfaceToMapStringInterface(manifest)
+		manifest = mutils.RecursiveCastMapStringInterfaceToMapStringInterface(manifest)
 		if manifest == nil {
 			if ignoreErrors {
 				continue
