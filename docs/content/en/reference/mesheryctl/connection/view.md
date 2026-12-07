@@ -67,7 +67,7 @@ mesheryctl connection view [connection-name|connection-id] --diagnostics --outpu
 
 </div>
 </div>
-</pre>
+</pre> 
 
 ## Options
 
