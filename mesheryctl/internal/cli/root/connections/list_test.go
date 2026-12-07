@@ -148,8 +148,8 @@ func TestConnectionListOutputFormats(t *testing.T) {
 		},
 		{
 			Name:             "YAML output fetches one requested page with all filters",
-			Args:             []string{"list", "-o", "yaml", "--page", "2", "--pagesize", "1", "--kind", "kubernetes", "--kind", "meshery", "--status", "connected"},
-			URL:              "/api/integrations/connections?kind=kubernetes&kind=meshery&page=1&pagesize=1&status=connected",
+			Args:             []string{"list", "-o", "yaml", "--page", "2", "--pagesize", "1", "--kind", "kubernetes", "--kind", "meshery", "--status", "connected", "--status", "disconnected"},
+			URL:              "/api/integrations/connections?kind=kubernetes&kind=meshery&page=1&pagesize=1&status=connected&status=disconnected",
 			Fixture:          "list.connection.structured.page.api.response.golden",
 			ExpectedResponse: "list.connection.yaml.golden",
 		},
