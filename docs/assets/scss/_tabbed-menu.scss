@@ -36,14 +36,14 @@ section[class*="tabbed"] {
   align-items: center;
   padding: 15px 25px 15px 15px;
   font-weight: 600;
-  color: var(--background-primary);
+  color: var(--color-secondary-dark);
   cursor: pointer;
   position: relative;
   z-index: 1;
   gap: 10px;
 
   &:hover {
-    color: #888;
+    color: var(--color-secondary-dark);
     background-color: var(--brand-color-secondary-50);
   }
 }
@@ -67,8 +67,8 @@ section[class*="tabbed"] {
   color: var(--color-secondary-dark);
   border: 1px solid #ddd;
   border-top: 2px solid var(--brand-color);
-  border-bottom: 1px solid var(--background-primary);
-  background-color: var(--background-primary);
+  border-bottom: 1px solid var(--color-primary-light);
+  background-color: var(--color-primary-light);
   margin-bottom: -1px;
   z-index: 1;
 }
@@ -82,7 +82,7 @@ section[class*="tabbed"] {
 section[class*="tabbed"] [class*="tab-container"] > input:checked + label {
   font-size: 0.95em;
   padding: 10px 20px 10px 10px;
-  border-bottom-color: #fff;  /* Match content background */
+  border-bottom-color: var(--color-primary-light);  /* Match content background */
   position: relative;
   z-index: 2;  /* Ensure tab appears above content border */
 }

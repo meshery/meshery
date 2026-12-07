@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -110,20 +111,76 @@ func Initial() machines.State {
 }
 
 type MachineCtx struct {
-	K8sContext         models.K8sContext
-	MesheryCtrlsHelper *models.MesheryControllersHelper
-	K8sCompRegHelper   *models.ComponentsRegistrationHelper
-	EventBroadcaster   *models.Broadcast
-	clientset          *kubernetes.Client
-	log                logger.Handler
-	OperatorTracker    *models.OperatorTracker
-	K8scontextChannel  *models.K8scontextChan
-	RegistryManager    *meshmodel.RegistryManager
-	setupLock          sync.Mutex
-	lifecycleLock      sync.Mutex
-	setupInProgress    bool
-	retryPending       bool
-	disconnected       bool
+	K8sContext          models.K8sContext
+	MesheryCtrlsHelper  *models.MesheryControllersHelper
+	K8sCompRegHelper    *models.ComponentsRegistrationHelper
+	EventBroadcaster    *models.Broadcast
+	clientset           *kubernetes.Client
+	log                 logger.Handler
+	OperatorTracker     *models.OperatorTracker
+	K8scontextChannel   *models.K8scontextChan
+	RegistryManager     *meshmodel.RegistryManager
+	setupLock           sync.Mutex
+	lifecycleLock       sync.Mutex
+	setupInProgress     bool
+	retryPending        bool
+	disconnected        bool
+	lifecycleCtx        context.Context
+	lifecycleCancel     context.CancelFunc
+	detachFromClusterFn func(context.Context, models.K8sContext)
+}
+
+// resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
+func (m *MachineCtx) resetLifecycleLocked() {
+	if m.lifecycleCancel != nil {
+		m.lifecycleCancel()
+	}
+	m.lifecycleCtx, m.lifecycleCancel = context.WithCancel(context.Background())
+}
+
+// lifecycleContextLocked returns the current lifecycle context; callers must hold setupLock.
+func (m *MachineCtx) lifecycleContextLocked() context.Context {
+	if m.disconnected {
+		if m.lifecycleCtx == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			m.lifecycleCtx = ctx
+			m.lifecycleCancel = nil
+		}
+		return m.lifecycleCtx
+	}
+	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.resetLifecycleLocked()
+	}
+	return m.lifecycleCtx
+}
+
+// LifecycleContext returns a context that is cancelled when the connection transitions
+// to disconnected or deleted.
+func (m *MachineCtx) LifecycleContext() context.Context {
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	return m.lifecycleContextLocked()
+}
+
+func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K8sContext) {
+	detachBaseCtx := context.WithoutCancel(ctx)
+	go func() {
+		m.setupLock.Lock()
+		defer m.setupLock.Unlock()
+		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
+		defer cancelDetach()
+		if m.detachFromClusterFn != nil {
+			m.detachFromClusterFn(detachCtx, k8sCtx)
+			return
+		}
+		if m.MesheryCtrlsHelper != nil {
+			// Releases this connection's claim on the cluster's Meshery Operator
+			// without uninstalling it: the operator is cluster-scoped and other
+			// connections may still depend on it.
+			m.MesheryCtrlsHelper.DetachFromCluster(detachCtx, m.OperatorTracker, k8sCtx)
+		}
+	}()
 }
 
 // IsSetupInProgress reports whether background connection setup is currently running.
@@ -157,6 +214,16 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
 		m.retryPending = false
+		if m.lifecycleCancel != nil {
+			m.lifecycleCancel()
+			m.lifecycleCancel = nil
+		} else if m.lifecycleCtx == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			m.lifecycleCtx = ctx
+		}
+	} else if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.resetLifecycleLocked()
 	}
 	m.setupLock.Unlock()
 }

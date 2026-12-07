@@ -82,13 +82,16 @@ func GetAddonsState(ctx context.Context, selectors []MeshType, provider models.G
 	return addonlist, nil
 }
 
-// BatchGetAddonsState fetches addon data for multiple clusters in a single batched query
-// grouping results by clusterID.
+// BatchGetAddonsState fetches addon data for multiple clusters and mesh selectors in a single
+// batched SQL query with cluster_id and namespace pushdown, grouping results by clusterID.
 func BatchGetAddonsState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*AddonList, error) {
 	if len(clusterIDs) > 0 {
 		seen := make(map[string]struct{}, len(clusterIDs))
 		uniq := make([]string, 0, len(clusterIDs))
 		for _, c := range clusterIDs {
+			if c == "" {
+				continue
+			}
 			if _, ok := seen[c]; !ok {
 				seen[c] = struct{}{}
 				uniq = append(uniq, c)
@@ -96,51 +99,69 @@ func BatchGetAddonsState(ctx context.Context, selectors []MeshType, provider mod
 		}
 		clusterIDs = uniq
 	}
+	if len(selectors) > 0 {
+		seenSel := make(map[MeshType]struct{}, len(selectors))
+		uniqSel := make([]MeshType, 0, len(selectors))
+		for _, s := range selectors {
+			if _, ok := seenSel[s]; !ok {
+				seenSel[s] = struct{}{}
+				uniqSel = append(uniqSel, s)
+			}
+		}
+		selectors = uniqSel
+	}
 
-	resultMap := make(map[string][]*AddonList)
+	resultMap := make(map[string][]*AddonList, len(clusterIDs))
 	for _, cid := range clusterIDs {
 		resultMap[cid] = make([]*AddonList, 0)
 	}
 
-	if provider == nil || provider.GetGenericPersister() == nil {
+	if provider == nil || provider.GetGenericPersister() == nil || len(clusterIDs) == 0 || len(selectors) == 0 {
 		return resultMap, nil
 	}
 
-	cidMap := make(map[string]bool, len(clusterIDs))
-	for _, cid := range clusterIDs {
-		cidMap[cid] = true
+	nsSeen := make(map[string]struct{})
+	allNamespaces := make([]string, 0)
+	nsToMeshTypes := make(map[string][]MeshType)
+	for _, selector := range selectors {
+		for _, ns := range controlPlaneNamespace[selector] {
+			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
+			if _, ok := nsSeen[ns]; !ok {
+				nsSeen[ns] = struct{}{}
+				allNamespaces = append(allNamespaces, ns)
+			}
+		}
 	}
 
-	for _, selector := range selectors {
-		objects := make([]meshsyncmodel.KubernetesResource, 0)
-		query := provider.GetGenericPersister().Model(&meshsyncmodel.KubernetesResource{}).
-			WithContext(ctx).
-			Preload("KubernetesResourceMeta", "namespace IN ?", controlPlaneNamespace[selector]).
-			Preload("KubernetesResourceMeta.Labels", "kind = ?", meshsyncmodel.KindLabel).
-			Preload("KubernetesResourceMeta.Annotations", "kind = ?", meshsyncmodel.KindAnnotation).
-			Preload("Spec").
-			Preload("Status")
+	if len(allNamespaces) == 0 {
+		return resultMap, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
-		if len(clusterIDs) > 0 {
-			query = query.Where("cluster_id IN (?)", clusterIDs)
+	var objects []meshsyncmodel.KubernetesResource
+	result := provider.GetGenericPersister().WithContext(ctx).Model(&meshsyncmodel.KubernetesResource{}).
+		Preload("KubernetesResourceMeta", "namespace IN ?", allNamespaces).
+		Where("cluster_id IN (?)", clusterIDs).
+		Where("EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)", allNamespaces).
+		Find(&objects, "kind = ?", "Service")
+	if result.Error != nil {
+		return nil, ErrQuery(result.Error)
+	}
+
+	for _, obj := range objects {
+		if !meshsyncmodel.IsObject(obj) || len(addonPortSelector[obj.KubernetesResourceMeta.Name]) == 0 {
+			continue
 		}
-
-		result := query.Find(&objects, "kind = ?", "Service")
-		if result.Error != nil {
-			return nil, ErrQuery(result.Error)
+		if _, ok := resultMap[obj.ClusterID]; !ok {
+			continue
 		}
-
-		for _, obj := range objects {
-			if len(clusterIDs) > 0 && !cidMap[obj.ClusterID] {
-				continue
-			}
-			if meshsyncmodel.IsObject(obj) && len(addonPortSelector[obj.KubernetesResourceMeta.Name]) > 0 {
-				addon := &AddonList{
-					Name:  obj.KubernetesResourceMeta.Name,
-					Owner: selector.String(),
-				}
-				resultMap[obj.ClusterID] = append(resultMap[obj.ClusterID], addon)
-			}
+		for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
+			resultMap[obj.ClusterID] = append(resultMap[obj.ClusterID], &AddonList{
+				Name:  obj.KubernetesResourceMeta.Name,
+				Owner: meshType.String(),
+			})
 		}
 	}
 
