@@ -101,6 +101,8 @@ func TestGetMesheryPatternsUpdatedAfter(t *testing.T) {
 		{"before all", "2025-01-02 03:03:59", 0, 10, all, 6},
 		{"strict cutoff", "2025-01-02 03:04:00", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
 		{"UTC suffix", "2025-01-02 03:04:00Z", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"padded cutoff", " \t2025-01-02T03:04:00Z \n", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"whitespace only", " \t ", 0, 10, nil, 0},
 		{"minute cutoff", "2025-01-02T03:04", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
 		{"zoned minute cutoff", "2025-01-01 22:04-05:00", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
 		{"date cutoff", "2025-01-02", 0, 10, all, 6},
@@ -131,32 +133,39 @@ func TestGetMesheryPatternsUpdatedAfter(t *testing.T) {
 	}
 }
 
-func TestGetMesheryPatternsUpdatedAfterStoredMinute(t *testing.T) {
+func TestGetMesheryPatternsUpdatedAfterStoredFormats(t *testing.T) {
 	db, persister := newPatternPersisterTestDB(t)
 	id, _ := seedImportedPattern(t, db)
-	// Store the literal directly because the Go SQLite driver always writes seconds.
-	if err := db.Exec("UPDATE meshery_patterns SET updated_at = ? WHERE id = ?", "2025-01-02 03:04+05:30", id).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		cutoff string
-		want   int
-	}{
-		{"2025-01-01 21:33:59", 1},
-		{"2025-01-01 21:34:00", 0},
-		{"2025-01-01 21:34:01", 0},
+	for _, row := range []struct{ name, stored, utc string }{
+		{"minute with offset", "2025-01-02 03:04+05:30", "2025-01-01T21:34:00Z"},
+		{"UTC suffix", "2025-01-02T03:04:00Z", "2025-01-02T03:04:00Z"},
+		{"fractional UTC suffix", "2025-01-02T03:04:00.000001Z", "2025-01-02T03:04:00.000001Z"},
 	} {
-		t.Run(tc.cutoff, func(t *testing.T) {
-			data, err := persister.GetMesheryPatterns("", "", 0, 10, tc.cutoff, nil)
+		t.Run(row.name, func(t *testing.T) {
+			// Preserve the stored spelling instead of letting the Go driver format it.
+			if err := db.Exec("UPDATE meshery_patterns SET updated_at = ? WHERE id = ?", row.stored, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			instant, err := time.Parse(time.RFC3339Nano, row.utc)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var page MesheryPatternPage
-			if err := json.Unmarshal(data, &page); err != nil {
-				t.Fatal(err)
-			}
-			if len(page.Patterns) != tc.want || page.TotalCount != tc.want {
-				t.Errorf("got %d designs, totalCount %d; want %d for both", len(page.Patterns), page.TotalCount, tc.want)
+			for _, tc := range []struct {
+				offset time.Duration
+				want   int
+			}{{-time.Nanosecond, 1}, {0, 0}, {time.Nanosecond, 0}} {
+				cutoff := instant.Add(tc.offset).Format(time.RFC3339Nano)
+				data, err := persister.GetMesheryPatterns("", "", 0, 10, cutoff, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var page MesheryPatternPage
+				if err := json.Unmarshal(data, &page); err != nil {
+					t.Fatal(err)
+				}
+				if len(page.Patterns) != tc.want || page.TotalCount != tc.want {
+					t.Errorf("cutoff %s: got %d designs, totalCount %d; want %d for both", cutoff, len(page.Patterns), page.TotalCount, tc.want)
+				}
 			}
 		})
 	}
