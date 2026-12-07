@@ -276,4 +276,13 @@ The workflow regenerates both. The docs build publishes every component's codes 
 
 ### Rendering errors to the user
 
-Only `utils.Log.Error(err)` renders a MeshKit error's code, cause and remediation; cobra's default print shows just the message. In `mesheryctl` commands, log the structured error for the user *and* return it for the exit path.
+In `mesheryctl` commands, return the MeshKit error from `RunE` and let the root command render it. Do not also call `utils.Log.Error(err)` on an error you return - the user then sees it twice.
+
+The rendering is split across two places, both in the root command's error path:
+
+- A MeshKit error's `Error()` string already embeds its probable cause and suggested remediation, so cobra's default `Error: <message>` line shows both.
+- The error code is the one field that line drops. `mesheryctl`'s terminal log formatter drops it as well, so `utils.Log.Error(err)` would only repeat the message. `root.Execute` therefore prints an `Error code: <code>` line beneath cobra's output for any error that `errors.GetCode` recognises, including one wrapped with `%w`. Plain Go errors get cobra's line only.
+
+`SilenceErrors` stays off on the root command: cobra also prints the `Run '<command> --help' for usage.` hint for unknown commands, and that hint would be lost with it on.
+
+A command that logs an error and then returns `nil` renders no code and exits `0`; prefer returning the error.
