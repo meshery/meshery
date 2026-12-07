@@ -4358,6 +4358,9 @@
       "numericCode": "1278",
       "severity": "alert",
       "shortDescription": "Prerequisite check failed for registry generate",
+      "probableCause": [
+        "Prerequisites to run registry generate were not met"
+      ],
       "suggestedRemediation": [
         "Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery",
         "Check your git remote configuration with 'git remote -v'",

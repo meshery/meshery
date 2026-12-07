@@ -34,18 +34,19 @@ func errString(err error) string {
 }
 
 func ErrGeneratePrerequisites(err error, cause string) error {
-	if cause == "" {
-		cause = "Prerequisites to run registry generate were not met"
-	}
-	return errors.New(ErrGeneratePrerequisitesCode, errors.Alert,
+	meshErr := errors.New(ErrGeneratePrerequisitesCode, errors.Alert,
 		[]string{"Prerequisite check failed for registry generate"},
 		[]string{errString(err)},
-		[]string{cause},
+		[]string{"Prerequisites to run registry generate were not met"},
 		[]string{
 			"Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery",
 			"Check your git remote configuration with 'git remote -v'",
 			"Navigate to the root directory of your Meshery fork before running this command",
 		})
+	if cause != "" {
+		meshErr.ProbableCause = []string{cause}
+	}
+	return meshErr
 }
 
 func ErrUpdateRegistry(err error, path string) error {
