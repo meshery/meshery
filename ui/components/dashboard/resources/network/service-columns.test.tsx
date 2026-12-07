@@ -124,6 +124,7 @@ describe('buildServiceColumns', () => {
       ...service('d', { type: 'LoadBalancer', externalIPs: ['198.51.100.64'] }),
       status: { attribute: '' },
     };
+    const e = service('e', { type: 'ClusterIP', externalIPs: ['198.51.100.96'] });
     const table = (rows: (typeof a)[], direction: 'asc' | 'desc') => (
       <MUIDataTable
         columns={cfg.columns}
@@ -141,13 +142,14 @@ describe('buildServiceColumns', () => {
       const row = screen.getByText(name).closest('tr')!;
       expect(within(row).getByText(address)).toBeInTheDocument();
     };
-    const serviceNames = () => screen.getAllByText(/^[abcd]$/).map((name) => name.textContent);
-    const view = render(table([a, b, c, d], 'asc'));
-    expect(serviceNames()).toEqual(['a', 'b', 'c', 'd']);
+    const serviceNames = () => screen.getAllByText(/^[a-e]$/).map((name) => name.textContent);
+    const view = render(table([a, b, c, d, e], 'asc'));
+    expect(serviceNames()).toEqual(['a', 'b', 'c', 'd', 'e']);
     addressInRow('a', 'db.example.com');
     addressInRow('b', '198.51.100.32');
     addressInRow('c', 'lb.example.com');
     addressInRow('d', '198.51.100.64');
+    addressInRow('e', '198.51.100.96');
     const malformedStatus = {
       ...service('d', { type: 'LoadBalancer', externalIPs: ['198.51.100.65'] }),
       status: { attribute: '{' },
@@ -159,8 +161,11 @@ describe('buildServiceColumns', () => {
         attribute: JSON.stringify({ loadBalancer: { ingress: [{ hostname: 'new.example.com' }] } }),
       },
     };
-    view.rerender(table([malformedStatus, malformedSpec, b, a], 'desc'));
-    expect(serviceNames()).toEqual(['d', 'c', 'b', 'a']);
+    const bothMalformed = { ...e, spec: { attribute: '{' }, status: { attribute: '{' } };
+    view.rerender(table([bothMalformed, malformedStatus, malformedSpec, b, a], 'desc'));
+    expect(serviceNames()).toEqual(['e', 'd', 'c', 'b', 'a']);
+    const row = screen.getByText('e').closest('tr')!;
+    expect(within(row).getByText('External IP').closest('td')).toHaveTextContent(/^External IP$/);
     addressInRow('d', '198.51.100.65');
     addressInRow('c', 'new.example.com');
     addressInRow('b', '198.51.100.32');
