@@ -100,6 +100,11 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 	return proxies
 }
 
+// GetDataPlaneState fetches data-plane proxy containers for the given mesh
+// selectors (deduplicated, preserving order) and cluster IDs. It emits at
+// most one entry per selector, and only when at least one pod matched the
+// mesh namespace and cluster filter; such an entry may have no proxies when
+// matched pods yield no extracted proxy containers.
 func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*DataPlane, error) {
 	if len(selectors) > 0 {
 		seenSel := make(map[MeshType]struct{}, len(selectors))
