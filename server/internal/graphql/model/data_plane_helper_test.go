@@ -186,3 +186,57 @@ func TestGetDataPlaneState_ContainerStartedStates(t *testing.T) {
 		})
 	}
 }
+
+func TestDataPlaneStateLinkerdProxyPlacement(t *testing.T) {
+	app := corev1.Container{Name: "web", Image: "emojivoto/web"}
+	setup := corev1.Container{Name: "linkerd-init", Image: "cr.l5d.io/linkerd/proxy-init"}
+	proxy := corev1.Container{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy"}
+	native := proxy
+	always := corev1.ContainerRestartPolicyAlways
+	native.RestartPolicy = &always
+	appStatus := corev1.ContainerStatus{Name: app.Name, Image: app.Image, Ready: true}
+	setupStatus := corev1.ContainerStatus{Name: setup.Name, Image: setup.Image,
+		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"}},
+	}
+	proxyStatus := corev1.ContainerStatus{Name: proxy.Name, Image: proxy.Image, Ready: true,
+		Started: boolPtr(true), State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}
+
+	for _, tc := range []struct {
+		name   string
+		spec   corev1.PodSpec
+		status corev1.PodStatus
+	}{
+		{"classic", corev1.PodSpec{Containers: []corev1.Container{app, proxy}, InitContainers: []corev1.Container{setup}},
+			corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{appStatus, proxyStatus}, InitContainerStatuses: []corev1.ContainerStatus{setupStatus}}},
+		{"native", corev1.PodSpec{Containers: []corev1.Container{app}, InitContainers: []corev1.Container{setup, native}},
+			corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{appStatus}, InitContainerStatuses: []corev1.ContainerStatus{setupStatus, proxyStatus}}},
+		{"native before app status", corev1.PodSpec{Containers: []corev1.Container{app}, InitContainers: []corev1.Container{native, setup}},
+			corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{proxyStatus}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTestDB(t)
+			t.Cleanup(func() { _ = db.DBClose() })
+			seedDataPlanePod(t, db, "pod-1", "cluster-1", "web", "linkerd-system", tc.spec, tc.status)
+			provider := &mockPersister{dbHandler: db}
+			selectors := []model.MeshType{model.MeshTypeLinkerd}
+			clusters := []string{"cluster-1"}
+			ctx := context.Background()
+			legacy, err := model.GetDataPlaneState(ctx, selectors, provider, clusters)
+			require.NoError(t, err)
+			batch, err := model.BatchGetDataPlaneState(ctx, selectors, provider, clusters)
+			require.NoError(t, err)
+			for path, planes := range map[string][]*model.DataPlane{"legacy": legacy, "batch": batch[clusters[0]]} {
+				t.Run(path, func(t *testing.T) {
+					require.Len(t, planes, 1)
+					require.Len(t, planes[0].Proxies, 1)
+					got := planes[0].Proxies[0]
+					assert.Equal(t, proxy.Name, got.ContainerName)
+					require.NotNil(t, got.Status)
+					assert.True(t, got.Status.Ready)
+					assert.Equal(t, proxyStatus.State, got.Status.State)
+				})
+			}
+		})
+	}
+}
