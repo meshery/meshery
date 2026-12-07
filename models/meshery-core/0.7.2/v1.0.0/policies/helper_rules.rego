@@ -154,6 +154,8 @@ is_relationship_feasible(selector, comp_type) if {
 }
 
 is_relationship_feasible(selector, comp_type) if {
+	is_string(selector.kind)
+	selector.kind != ""
 	selector.kind == comp_type
 }
 

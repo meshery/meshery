@@ -29,3 +29,8 @@ test_missing_kind_is_not_a_wildcard if {
 	not is_relationship_feasible(selector(""), {"component": {"kind": ""}, "model": api_mapping.model})
 	not is_relationship_feasible({"model": api_mapping.model}, api_mapping)
 }
+
+test_wildcard_requires_declared_kind if {
+	not is_relationship_feasible(selector("*"), {"component": {}, "model": api_mapping.model})
+	not is_relationship_feasible(selector("*"), {"model": api_mapping.model})
+}
