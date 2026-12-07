@@ -236,6 +236,25 @@ describe('FormatConnectionMetadata', () => {
     });
   });
 
+  it('still opens the broker console when the capabilities probe rejects', async () => {
+    probeCapabilities.mockRejectedValueOnce(new Error('network down'));
+
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'View Broker logs' }));
+
+    await waitFor(() => expect(openConsole).toHaveBeenCalledTimes(1));
+    // A rejection is not a not-found answer, so the search stays on meshery-nats
+    // and the panel is left to report the failure.
+    expect(probeCapabilities).toHaveBeenCalledTimes(1);
+    expect(openConsole).toHaveBeenCalledWith({
+      connectionId: 'connection-1',
+      kind: 'logs',
+      target: { resource: 'statefulset', namespace: 'meshery', name: 'meshery-nats' },
+    });
+  });
+
   it('offers no controller logs for a controller that is not deployed', () => {
     getControllerStatesByConnectionID.mockReturnValue({
       operatorState: 'UNDEPLOYED',

@@ -62,6 +62,12 @@ describe('resolveControllerTarget', () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
+  it('rejects an empty candidate list rather than resolving to nothing', async () => {
+    const probe = vi.fn();
+    await expect(resolveControllerTarget([], probe)).rejects.toThrow(/at least one candidate/);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it('takes the first candidate that exists', async () => {
     const probe = vi.fn().mockResolvedValue({});
     await expect(resolveControllerTarget(broker, probe)).resolves.toBe(broker[0]);

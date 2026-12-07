@@ -104,7 +104,10 @@ export const resolveControllerTarget = async (
   candidates: ConsoleTarget[],
   probe: (target: ConsoleTarget) => Promise<{ error?: unknown }>,
 ): Promise<ConsoleTarget> => {
-  if (candidates.length <= 1) return candidates[0];
+  if (candidates.length === 0) {
+    throw new Error('resolveControllerTarget requires at least one candidate');
+  }
+  if (candidates.length === 1) return candidates[0];
 
   for (const candidate of candidates) {
     const { error } = await probe(candidate);
@@ -139,8 +142,14 @@ export const ControllerLogsButton: React.FC<ControllerLogsButtonProps> = ({
       const target = await resolveControllerTarget(
         controllerTargetCandidates(controller),
         async (candidate) => {
-          const { error } = await probeCapabilities({ connectionId, ...candidate });
-          return { error };
+          // A probe that rejects is still an answer about this candidate: hand it
+          // on as an error so the panel opens and reports the real failure.
+          try {
+            const { error } = await probeCapabilities({ connectionId, ...candidate });
+            return { error };
+          } catch (error) {
+            return { error };
+          }
         },
       );
       openConsole({ connectionId, kind: 'logs', target });
