@@ -141,16 +141,28 @@ describe('buildServiceColumns', () => {
       const row = screen.getByText(name).closest('tr')!;
       expect(within(row).getByText(address)).toBeInTheDocument();
     };
+    const serviceNames = () => screen.getAllByText(/^[abcd]$/).map((name) => name.textContent);
     const view = render(table([a, b, c, d], 'asc'));
+    expect(serviceNames()).toEqual(['a', 'b', 'c', 'd']);
     addressInRow('a', 'db.example.com');
     addressInRow('b', '198.51.100.32');
     addressInRow('c', 'lb.example.com');
     addressInRow('d', '198.51.100.64');
-    const malformedStatus = { ...d, status: { attribute: '{' } };
-    const malformedSpec = { ...c, spec: { attribute: '{' } };
+    const malformedStatus = {
+      ...service('d', { type: 'LoadBalancer', externalIPs: ['198.51.100.65'] }),
+      status: { attribute: '{' },
+    };
+    const malformedSpec = {
+      ...c,
+      spec: { attribute: '{' },
+      status: {
+        attribute: JSON.stringify({ loadBalancer: { ingress: [{ hostname: 'new.example.com' }] } }),
+      },
+    };
     view.rerender(table([malformedStatus, malformedSpec, b, a], 'desc'));
-    addressInRow('d', '198.51.100.64');
-    addressInRow('c', 'lb.example.com');
+    expect(serviceNames()).toEqual(['d', 'c', 'b', 'a']);
+    addressInRow('d', '198.51.100.65');
+    addressInRow('c', 'new.example.com');
     addressInRow('b', '198.51.100.32');
     addressInRow('a', 'db.example.com');
   });
