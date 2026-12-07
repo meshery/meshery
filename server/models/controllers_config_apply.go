@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	goerrors "errors"
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -51,14 +52,72 @@ var (
 	brokerGVR   = schema.GroupVersionResource{Group: "meshery.io", Version: "v1alpha1", Resource: "brokers"}
 )
 
+// ControllersConfigTargetStatus describes the outcome of applying configuration
+// to a single cluster target within an apply pass.
+type ControllersConfigTargetStatus string
+
+const (
+	ControllersConfigTargetPatched        ControllersConfigTargetStatus = "patched"
+	ControllersConfigTargetSkipped        ControllersConfigTargetStatus = "skipped"
+	ControllersConfigTargetFailed         ControllersConfigTargetStatus = "failed"
+	ControllersConfigTargetAlreadyApplied ControllersConfigTargetStatus = "already_applied"
+)
+
+// Canonical target names reported in ControllersConfigApplyResult.
+const (
+	ControllersConfigTargetMeshSyncCR         = "MeshSync CR"
+	ControllersConfigTargetBrokerCR           = "Broker CR"
+	ControllersConfigTargetMeshSyncDeployment = "MeshSync Deployment"
+)
+
+// ControllersConfigTargetOutcome reports the outcome of a single target during
+// one apply pass.
+type ControllersConfigTargetOutcome struct {
+	Target    string                        `json:"target"`
+	Status    ControllersConfigTargetStatus `json:"status"`
+	Message   string                        `json:"message,omitempty"`
+	Retryable bool                          `json:"retryable,omitempty"`
+}
+
+// ControllersConfigApplyPass records per-target outcomes for a single apply pass.
+type ControllersConfigApplyPass struct {
+	Attempt int                              `json:"attempt"`
+	Targets []ControllersConfigTargetOutcome `json:"targets"`
+}
+
+// ApplyControllersConfigOptions configures bounded retry behavior and seed state
+// for ApplyControllersConfigToClusterWithOptions.
+type ApplyControllersConfigOptions struct {
+	MaxAttempts    int
+	InitialBackoff time.Duration
+	MaxBackoff     time.Duration
+	SeedResult     *ControllersConfigApplyResult
+}
+
+// DefaultApplyControllersConfigOptions returns the bounded retry policy used
+// for synchronous controllers config apply passes.
+func DefaultApplyControllersConfigOptions() ApplyControllersConfigOptions {
+	return ApplyControllersConfigOptions{
+		MaxAttempts:    3,
+		InitialBackoff: 200 * time.Millisecond,
+		MaxBackoff:     2 * time.Second,
+	}
+}
+
 // ControllersConfigApplyResult reports which propagation targets a
-// configuration apply reached on a cluster.
+// configuration apply reached on a cluster, along with per-pass convergence
+// details when partial failures occur.
 type ControllersConfigApplyResult struct {
-	MeshSyncCRPatched        bool     `json:"meshSyncCRPatched"`
-	BrokerCRPatched          bool     `json:"brokerCRPatched"`
-	DeploymentOverlayApplied bool     `json:"deploymentOverlayApplied"`
-	MeshSyncRestarted        bool     `json:"meshSyncRestarted"`
-	Skipped                  []string `json:"skipped,omitempty"`
+	MeshSyncCRPatched        bool                         `json:"meshSyncCRPatched"`
+	BrokerCRPatched          bool                         `json:"brokerCRPatched"`
+	DeploymentOverlayApplied bool                         `json:"deploymentOverlayApplied"`
+	MeshSyncRestarted        bool                         `json:"meshSyncRestarted"`
+	PendingMeshSyncRestart   bool                         `json:"pendingMeshSyncRestart,omitempty"`
+	Retryable                bool                         `json:"retryable,omitempty"`
+	Attempts                 int                          `json:"attempts,omitempty"`
+	Skipped                  []string                     `json:"skipped,omitempty"`
+	Failed                   []string                     `json:"failed,omitempty"`
+	Passes                   []ControllersConfigApplyPass `json:"passes,omitempty"`
 }
 
 // ApplyControllersConfigToCluster propagates the merged (explicitly-set)
@@ -81,43 +140,250 @@ type ControllersConfigApplyResult struct {
 // restart of the MeshSync Deployment. Absent CRs or Deployment (operator not
 // deployed yet, or embedded-mode cluster) are skipped and reported, not
 // treated as errors: configuration re-applies when the connection
-// reconnects.
+// reconnects. Transient target failures are retried with bounded backoff
+// without re-patching targets that already succeeded.
 func ApplyControllersConfigToCluster(
 	ctx context.Context,
 	log logger.Handler,
 	kubeClient *mesherykube.Client,
 	merged *controllersconfig.MesheryControllersConfig,
 ) (*ControllersConfigApplyResult, error) {
+	return ApplyControllersConfigToClusterWithOptions(ctx, log, kubeClient, merged, DefaultApplyControllersConfigOptions())
+}
+
+type controllersConfigRunState struct {
+	patched                map[string]bool
+	skipsByTarget          map[string]string
+	pendingMeshSyncRestart bool
+	meshSyncRestarted      bool
+}
+
+type controllersConfigTargetSpec struct {
+	name string
+	run  func(ctx context.Context, state *controllersConfigRunState) (skipReason string, err error)
+}
+
+// ApplyControllersConfigToClusterWithOptions runs bounded convergence passes
+// across all controllers configuration targets according to opts. When
+// opts.SeedResult is supplied from an earlier partial pass, targets that already
+// succeeded are skipped as already_applied unless a pending MeshSync restart still
+// needs to be carried into the MeshSync Deployment overlay.
+func ApplyControllersConfigToClusterWithOptions(
+	ctx context.Context,
+	log logger.Handler,
+	kubeClient *mesherykube.Client,
+	merged *controllersconfig.MesheryControllersConfig,
+	opts ApplyControllersConfigOptions,
+) (*ControllersConfigApplyResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if opts.MaxAttempts <= 0 {
+		opts.MaxAttempts = 1
+	}
+
 	result := &ControllersConfigApplyResult{}
-	if kubeClient == nil {
+	if kubeClient == nil || kubeClient.KubeClient == nil || kubeClient.DynamicKubeClient == nil {
 		return result, ErrApplyControllersConfig(k8serrors.NewBadRequest("no kubernetes client available for the connection"))
 	}
 	if merged == nil {
 		merged = &controllersconfig.MesheryControllersConfig{}
 	}
 
-	var applyErrs []error
-
-	watchListChanged, err := applyMeshSyncCR(ctx, kubeClient, merged.Meshsync, result)
-	if err != nil {
-		applyErrs = append(applyErrs, err)
+	state := &controllersConfigRunState{
+		patched:       map[string]bool{},
+		skipsByTarget: map[string]string{},
+	}
+	if seed := opts.SeedResult; seed != nil {
+		state.patched[ControllersConfigTargetMeshSyncCR] = seed.MeshSyncCRPatched
+		state.patched[ControllersConfigTargetBrokerCR] = seed.BrokerCRPatched
+		state.patched[ControllersConfigTargetMeshSyncDeployment] = seed.DeploymentOverlayApplied
+		state.pendingMeshSyncRestart = seed.PendingMeshSyncRestart
+		state.meshSyncRestarted = seed.MeshSyncRestarted
 	}
 
-	if err := applyBrokerCR(ctx, kubeClient, merged.Broker, result); err != nil {
-		applyErrs = append(applyErrs, err)
+	targets := []controllersConfigTargetSpec{
+		{
+			name: ControllersConfigTargetMeshSyncCR,
+			run: func(ctx context.Context, s *controllersConfigRunState) (string, error) {
+				skipReason, watchListChanged, err := applyMeshSyncCR(ctx, kubeClient, merged.Meshsync)
+				if err == nil && skipReason == "" && watchListChanged {
+					s.pendingMeshSyncRestart = true
+				}
+				return skipReason, err
+			},
+		},
+		{
+			name: ControllersConfigTargetBrokerCR,
+			run: func(ctx context.Context, _ *controllersConfigRunState) (string, error) {
+				return applyBrokerCR(ctx, kubeClient, merged.Broker)
+			},
+		},
+		{
+			name: ControllersConfigTargetMeshSyncDeployment,
+			run: func(ctx context.Context, s *controllersConfigRunState) (string, error) {
+				skipReason, restarted, err := applyMeshSyncDeploymentOverlay(ctx, kubeClient, merged.Meshsync, s.pendingMeshSyncRestart)
+				if err == nil && skipReason == "" {
+					s.pendingMeshSyncRestart = false
+					if restarted {
+						s.meshSyncRestarted = true
+					}
+				}
+				return skipReason, err
+			},
+		},
 	}
 
-	if err := applyMeshSyncDeploymentOverlay(ctx, kubeClient, merged.Meshsync, watchListChanged, result); err != nil {
-		applyErrs = append(applyErrs, err)
+	for attempt := 1; attempt <= opts.MaxAttempts; attempt++ {
+		pass := ControllersConfigApplyPass{
+			Attempt: attempt,
+			Targets: make([]ControllersConfigTargetOutcome, 0, len(targets)),
+		}
+		var passErrs []error
+		var passFailed []string
+		anyRetryable := false
+
+		for _, target := range targets {
+			if state.patched[target.name] {
+				pass.Targets = append(pass.Targets, ControllersConfigTargetOutcome{
+					Target: target.name,
+					Status: ControllersConfigTargetAlreadyApplied,
+				})
+				continue
+			}
+
+			skipReason, err := target.run(ctx, state)
+			switch {
+			case err != nil:
+				retryable := !isNonRetryableApplyError(err)
+				if retryable {
+					anyRetryable = true
+				}
+				passFailed = append(passFailed, target.name)
+				passErrs = append(passErrs, fmt.Errorf("%s: %w", target.name, err))
+				pass.Targets = append(pass.Targets, ControllersConfigTargetOutcome{
+					Target:    target.name,
+					Status:    ControllersConfigTargetFailed,
+					Message:   err.Error(),
+					Retryable: retryable,
+				})
+			case skipReason != "":
+				state.skipsByTarget[target.name] = skipReason
+				pass.Targets = append(pass.Targets, ControllersConfigTargetOutcome{
+					Target:  target.name,
+					Status:  ControllersConfigTargetSkipped,
+					Message: skipReason,
+				})
+			default:
+				delete(state.skipsByTarget, target.name)
+				state.patched[target.name] = true
+				pass.Targets = append(pass.Targets, ControllersConfigTargetOutcome{
+					Target: target.name,
+					Status: ControllersConfigTargetPatched,
+				})
+			}
+		}
+
+		result.MeshSyncCRPatched = state.patched[ControllersConfigTargetMeshSyncCR]
+		result.BrokerCRPatched = state.patched[ControllersConfigTargetBrokerCR]
+		result.DeploymentOverlayApplied = state.patched[ControllersConfigTargetMeshSyncDeployment]
+		result.MeshSyncRestarted = state.meshSyncRestarted
+		result.PendingMeshSyncRestart = state.pendingMeshSyncRestart
+		result.Skipped = orderedControllersConfigSkips(targets, state.skipsByTarget)
+		result.Failed = passFailed
+		result.Attempts = attempt
+		result.Passes = append(result.Passes, pass)
+
+		if len(passErrs) == 0 {
+			result.Retryable = false
+			if log != nil {
+				log.Debugf("controllers config applied: %+v", result)
+			}
+			return result, nil
+		}
+
+		result.Retryable = anyRetryable && ctx.Err() == nil
+		if !anyRetryable || attempt == opts.MaxAttempts || ctx.Err() != nil {
+			return result, ErrApplyControllersConfig(goerrors.Join(passErrs...))
+		}
+
+		delay := controllersConfigBackoff(opts.InitialBackoff, opts.MaxBackoff, attempt-1)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				result.Retryable = false
+				passErrs = append(passErrs, ctx.Err())
+				return result, ErrApplyControllersConfig(goerrors.Join(passErrs...))
+			case <-timer.C:
+			}
+		}
 	}
 
-	if len(applyErrs) > 0 {
-		return result, ErrApplyControllersConfig(goerrors.Join(applyErrs...))
-	}
-	if log != nil {
-		log.Debugf("controllers config applied: %+v", result)
-	}
 	return result, nil
+}
+
+func orderedControllersConfigSkips(targets []controllersConfigTargetSpec, skips map[string]string) []string {
+	if len(skips) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(skips))
+	for _, target := range targets {
+		if msg, ok := skips[target.name]; ok && msg != "" {
+			ordered = append(ordered, msg)
+		}
+	}
+	return ordered
+}
+
+func controllersConfigBackoff(initial, max time.Duration, retryIndex int) time.Duration {
+	if initial <= 0 {
+		return 0
+	}
+	delay := initial
+	for i := 0; i < retryIndex; i++ {
+		if max > 0 && delay >= max {
+			return max
+		}
+		if delay > max/2 && max > 0 {
+			return max
+		}
+		delay *= 2
+	}
+	if max > 0 && delay > max {
+		return max
+	}
+	return delay
+}
+
+func isNonRetryableApplyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if goerrors.Is(err, context.Canceled) || goerrors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var syntaxErr *json.SyntaxError
+	var unsupportedType *json.UnsupportedTypeError
+	var unsupportedValue *json.UnsupportedValueError
+	var invalidUnmarshal *json.InvalidUnmarshalError
+	var marshalerErr *json.MarshalerError
+	if goerrors.As(err, &syntaxErr) ||
+		goerrors.As(err, &unsupportedType) ||
+		goerrors.As(err, &unsupportedValue) ||
+		goerrors.As(err, &invalidUnmarshal) ||
+		goerrors.As(err, &marshalerErr) {
+		return true
+	}
+	return k8serrors.IsBadRequest(err) ||
+		k8serrors.IsUnauthorized(err) ||
+		k8serrors.IsForbidden(err) ||
+		k8serrors.IsMethodNotSupported(err) ||
+		k8serrors.IsNotAcceptable(err) ||
+		k8serrors.IsRequestEntityTooLargeError(err) ||
+		k8serrors.IsUnsupportedMediaType(err) ||
+		k8serrors.IsInvalid(err)
 }
 
 // applyMeshSyncCR server-side-applies the explicitly-set MeshSync fields
@@ -131,16 +397,14 @@ func applyMeshSyncCR(
 	ctx context.Context,
 	kubeClient *mesherykube.Client,
 	cfg *controllersconfig.MeshSyncConfig,
-	result *ControllersConfigApplyResult,
-) (bool, error) {
+) (string, bool, error) {
 	crClient := kubeClient.DynamicKubeClient.Resource(meshSyncGVR).Namespace(controllersNamespace)
 	before, err := crClient.Get(ctx, meshSyncCRName, metav1.GetOptions{})
 	if err != nil {
 		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
-			result.Skipped = append(result.Skipped, "MeshSync custom resource not present; watch-list, version, and replica settings apply when the Meshery Operator is deployed")
-			return false, nil
+			return "MeshSync custom resource not present; watch-list, version, and replica settings apply when the Meshery Operator is deployed", false, nil
 		}
-		return false, err
+		return "", false, err
 	}
 
 	spec := map[string]interface{}{}
@@ -161,14 +425,14 @@ func applyMeshSyncCR(
 			if len(cfg.WatchList.Whitelist) > 0 {
 				encoded, err := json.Marshal(watchListWhitelistWireEntries(cfg.WatchList.Whitelist))
 				if err != nil {
-					return false, err
+					return "", false, err
 				}
 				data["whitelist"] = string(encoded)
 			}
 			if len(cfg.WatchList.Blacklist) > 0 {
 				encoded, err := json.Marshal(cfg.WatchList.Blacklist)
 				if err != nil {
-					return false, err
+					return "", false, err
 				}
 				data["blacklist"] = string(encoded)
 			}
@@ -187,15 +451,14 @@ func applyMeshSyncCR(
 	}
 	payload, err := json.Marshal(applyConfig)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	force := true
 	after, err := crClient.Patch(ctx, meshSyncCRName, types.ApplyPatchType, payload, metav1.PatchOptions{FieldManager: controllersConfigFieldManager, Force: &force})
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	result.MeshSyncCRPatched = true
-	return !watchListDataEqual(before.Object, after.Object), nil
+	return "", !watchListDataEqual(before.Object, after.Object), nil
 }
 
 // watchListWhitelistWireEntries converts schema whitelist entries into the
@@ -267,15 +530,13 @@ func applyBrokerCR(
 	ctx context.Context,
 	kubeClient *mesherykube.Client,
 	cfg *controllersconfig.MesheryBrokerConfig,
-	result *ControllersConfigApplyResult,
-) error {
+) (string, error) {
 	crClient := kubeClient.DynamicKubeClient.Resource(brokerGVR).Namespace(controllersNamespace)
 	if _, err := crClient.Get(ctx, brokerCRName, metav1.GetOptions{}); err != nil {
 		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
-			result.Skipped = append(result.Skipped, "Broker custom resource not present; broker settings apply when the Meshery Operator is deployed")
-			return nil
+			return "Broker custom resource not present; broker settings apply when the Meshery Operator is deployed", nil
 		}
-		return err
+		return "", err
 	}
 
 	spec := map[string]interface{}{}
@@ -320,14 +581,13 @@ func applyBrokerCR(
 	}
 	payload, err := json.Marshal(applyConfig)
 	if err != nil {
-		return err
+		return "", err
 	}
 	force := true
 	if _, err := crClient.Patch(ctx, brokerCRName, types.ApplyPatchType, payload, metav1.PatchOptions{FieldManager: controllersConfigFieldManager, Force: &force}); err != nil {
-		return err
+		return "", err
 	}
-	result.BrokerCRPatched = true
-	return nil
+	return "", nil
 }
 
 // applyMeshSyncDeploymentOverlay server-side-applies Meshery Server's
@@ -343,15 +603,13 @@ func applyMeshSyncDeploymentOverlay(
 	kubeClient *mesherykube.Client,
 	cfg *controllersconfig.MeshSyncConfig,
 	restartMeshSync bool,
-	result *ControllersConfigApplyResult,
-) error {
+) (string, bool, error) {
 	deployment, err := kubeClient.KubeClient.AppsV1().Deployments(controllersNamespace).Get(ctx, meshSyncDeploymentName, metav1.GetOptions{})
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
-			result.Skipped = append(result.Skipped, "MeshSync deployment not present; env and output-filter settings apply when the Meshery Operator has deployed MeshSync")
-			return nil
+			return "MeshSync deployment not present; env and output-filter settings apply when the Meshery Operator has deployed MeshSync", false, nil
 		}
-		return err
+		return "", false, err
 	}
 
 	env := []map[string]interface{}{}
@@ -384,10 +642,11 @@ func applyMeshSyncDeploymentOverlay(
 
 	templateMeta := map[string]interface{}{}
 	previousRestartValue := deployment.Spec.Template.Annotations[meshSyncRestartAnnotation]
+	restarted := false
 	switch {
 	case restartMeshSync:
 		templateMeta["annotations"] = map[string]interface{}{meshSyncRestartAnnotation: time.Now().UTC().Format(time.RFC3339)}
-		result.MeshSyncRestarted = true
+		restarted = true
 	case previousRestartValue != "":
 		// Carry the previously-applied annotation forward: dropping it from
 		// this manager's applied set would remove it from the pod template,
@@ -418,14 +677,13 @@ func applyMeshSyncDeploymentOverlay(
 
 	payload, err := json.Marshal(applyConfig)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	force := true
 	if _, err := kubeClient.KubeClient.AppsV1().Deployments(controllersNamespace).Patch(ctx, meshSyncDeploymentName, types.ApplyPatchType, payload, metav1.PatchOptions{FieldManager: controllersConfigFieldManager, Force: &force}); err != nil {
-		return err
+		return "", false, err
 	}
-	result.DeploymentOverlayApplied = true
-	return nil
+	return "", restarted, nil
 }
 
 // isNoKindMatch reports whether the error indicates the CRD itself is not
