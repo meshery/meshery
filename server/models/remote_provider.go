@@ -2133,11 +2133,7 @@ func (l *RemoteProvider) MarkAllEventsRead(ctx context.Context, token string, _ 
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		wrappedErr := ErrUnreachableRemoteProvider(err)
-		if status, ok := httputil.ProviderStatusCode(err); ok {
-			return httputil.WithProviderStatus(wrappedErr, status)
-		}
-		return wrappedErr
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -2145,11 +2141,15 @@ func (l *RemoteProvider) MarkAllEventsRead(ctx context.Context, token string, _ 
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return ErrPost(
+		providerErr := ErrPost(
 			errors.New("error marking all events as read with the remote provider"),
 			"mark all events read",
 			resp.StatusCode,
 		)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+		}
+		return providerErr
 	}
 
 	return nil

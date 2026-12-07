@@ -47,6 +47,9 @@ func writeJSONError(w http.ResponseWriter, message string, status int) {
 }
 
 func writeMeshkitError(w http.ResponseWriter, err error, status int) {
+	if status == http.StatusTooManyRequests {
+		forwardProviderRetryAfter(w, err)
+	}
 	httputil.WriteMeshkitError(w, err, status)
 }
 
@@ -108,6 +111,14 @@ func providerStatus(err error) int {
 // whole point of reading it back.
 func providerStatusOrInternal(err error) int {
 	return httputil.StatusForProviderError(err, http.StatusInternalServerError)
+}
+
+// forwardProviderRetryAfter copies the validated delta-seconds form of the
+// provider's Retry-After header onto the downstream response.
+func forwardProviderRetryAfter(w http.ResponseWriter, err error) {
+	if retryAfter, ok := httputil.ProviderRetryAfterSeconds(err); ok {
+		w.Header().Set("Retry-After", retryAfter)
+	}
 }
 
 const (

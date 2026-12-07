@@ -60,6 +60,9 @@ func TestRemoteProviderMarkAllEventsReadPreservesFailureStatus(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if status == http.StatusTooManyRequests {
+					w.Header().Set("Retry-After", "23")
+				}
 				w.WriteHeader(status)
 			}))
 			defer server.Close()
@@ -72,6 +75,13 @@ func TestRemoteProviderMarkAllEventsReadPreservesFailureStatus(t *testing.T) {
 			}
 			if got := httputil.StatusForProviderError(err, 0); got != status {
 				t.Errorf("provider status = %d, want %d", got, status)
+			}
+			wantRetryAfter := ""
+			if status == http.StatusTooManyRequests {
+				wantRetryAfter = "23"
+			}
+			if got, _ := httputil.ProviderRetryAfterSeconds(err); got != wantRetryAfter {
+				t.Errorf("provider Retry-After = %q, want %q", got, wantRetryAfter)
 			}
 		})
 	}
@@ -361,6 +371,35 @@ func TestRemoteProviderMarkAllEventsReadPreservesRefreshFailureStatus(t *testing
 	}
 	if got := httputil.StatusForProviderError(err, 0); got != http.StatusUnauthorized {
 		t.Fatalf("provider status = %d, want %d", got, http.StatusUnauthorized)
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadPreservesRefreshRetryAfter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/mark-all-read":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			w.Header().Set("Retry-After", "29")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+	err := provider.MarkAllEventsRead(context.Background(), token, uuid.Nil)
+	if err == nil {
+		t.Fatal("MarkAllEventsRead returned nil, want refresh failure")
+	}
+	if got := httputil.StatusForProviderError(err, 0); got != http.StatusTooManyRequests {
+		t.Fatalf("provider status = %d, want %d", got, http.StatusTooManyRequests)
+	}
+	if got, ok := httputil.ProviderRetryAfterSeconds(err); !ok || got != "29" {
+		t.Fatalf("provider Retry-After = %q, %v; want %q, true", got, ok, "29")
 	}
 }
 

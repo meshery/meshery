@@ -19,6 +19,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -185,9 +186,10 @@ func TestMarkAllEventsRead(t *testing.T) {
 
 func TestMarkAllEventsReadPropagatesProviderStatus(t *testing.T) {
 	tests := []struct {
-		name        string
-		providerErr error
-		wantStatus  int
+		name           string
+		providerErr    error
+		wantStatus     int
+		wantRetryAfter string
 	}{
 		{
 			name:        "remote bad request",
@@ -200,9 +202,13 @@ func TestMarkAllEventsReadPropagatesProviderStatus(t *testing.T) {
 			wantStatus:  http.StatusUnauthorized,
 		},
 		{
-			name:        "remote rate limited",
-			providerErr: models.ErrPost(stderrors.New("rate limited"), "mark all events read", http.StatusTooManyRequests),
-			wantStatus:  http.StatusTooManyRequests,
+			name: "remote rate limited",
+			providerErr: httputil.WithProviderRetryAfter(
+				models.ErrPost(stderrors.New("rate limited"), "mark all events read", http.StatusTooManyRequests),
+				"17",
+			),
+			wantStatus:     http.StatusTooManyRequests,
+			wantRetryAfter: "17",
 		},
 		{
 			name:        "local database failure",
@@ -226,6 +232,9 @@ func TestMarkAllEventsReadPropagatesProviderStatus(t *testing.T) {
 
 			if recorder.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+			if got := recorder.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+				t.Fatalf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
 			}
 		})
 	}

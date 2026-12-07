@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -262,7 +263,7 @@ func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, pr
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	if err := provider.MarkAllEventsRead(req.Context(), token, user.ID); err != nil {
 		status := providerStatusOrInternal(err)
-		markAllErr := ErrMarkAllRead(err)
+		markAllErr := httputil.PreserveProviderResponseMetadata(ErrMarkAllRead(err), err)
 		h.log.Error(markAllErr)
 		writeMeshkitError(w, markAllErr, status)
 		return

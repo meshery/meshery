@@ -73,11 +73,7 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 		l.Log.Warn(ErrTokenRetry)
 		newToken, err := l.refreshToken(req.Context(), tokenString)
 		if err != nil {
-			refreshErr := ErrTokenRefresh(err)
-			if status, ok := httputil.ProviderStatusCode(err); ok {
-				refreshErr = httputil.WithProviderStatus(refreshErr, status)
-			}
-			return nil, refreshErr
+			return nil, httputil.PreserveProviderResponseMetadata(ErrTokenRefresh(err), err)
 		}
 		l.Log.Info("token refresh successful")
 		retryReq, err := cloneRequestForRetry(req)
@@ -189,13 +185,17 @@ func (l *RemoteProvider) requestTokenRefresh(ctx context.Context, tokenString st
 	defer SafeClose(r.Body, l.Log)
 	if r.StatusCode != http.StatusOK {
 		body, readErr := io.ReadAll(r.Body)
+		var refreshErr error
 		if readErr != nil {
-			return "", httputil.WithProviderStatus(fmt.Errorf("failed to refresh token: %w", readErr), r.StatusCode)
+			refreshErr = fmt.Errorf("failed to refresh token: %w", readErr)
+		} else {
+			refreshErr = fmt.Errorf("failed to refresh token. status code %d: %s", r.StatusCode, strings.TrimSpace(string(body)))
 		}
-		return "", httputil.WithProviderStatus(
-			fmt.Errorf("failed to refresh token. status code %d: %s", r.StatusCode, strings.TrimSpace(string(body))),
-			r.StatusCode,
-		)
+		refreshErr = httputil.WithProviderStatus(refreshErr, r.StatusCode)
+		if r.StatusCode == http.StatusTooManyRequests {
+			refreshErr = httputil.WithProviderRetryAfter(refreshErr, r.Header.Get("Retry-After"))
+		}
+		return "", refreshErr
 	}
 
 	var target map[string]string

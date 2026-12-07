@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
@@ -51,6 +52,19 @@ func TestHandlerWrappers_ForwardToHttputil(t *testing.T) {
 		}
 		if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
 			t.Errorf("expected JSON Content-Type, got %q", ct)
+		}
+	})
+
+	t.Run("writeMeshkitError forwards provider retry delay", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		providerErr := httputil.WithProviderRetryAfter(errors.New("rate limited"), "31")
+		writeMeshkitError(rec, providerErr, http.StatusTooManyRequests)
+
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected 429, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Retry-After"); got != "31" {
+			t.Fatalf("Retry-After = %q, want %q", got, "31")
 		}
 	})
 
