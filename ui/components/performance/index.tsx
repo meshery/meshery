@@ -403,15 +403,23 @@ const MesheryPerformanceComponent_ = (props) => {
       eventStream = null;
     }
   }
+  const k8sClusterKey = Array.isArray(k8sConfig)
+    ? `${k8sConfig.length}:${getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig).join(',')}`
+    : `legacy:${Boolean(k8sConfig?.clusterConfigured)}`;
+
   useEffect(() => {
     if (!hasPermission) return;
     scanForMeshes();
-    getLoadTestPrefs();
-    getSMPMeshes();
-    if (props.runTestOnMount) handleSubmit();
     return () => {
       meshScanSubscriptionRef.current?.unsubscribe?.();
     };
+  }, [hasPermission, k8sClusterKey]);
+
+  useEffect(() => {
+    if (!hasPermission) return;
+    getLoadTestPrefs();
+    getSMPMeshes();
+    if (props.runTestOnMount) handleSubmit();
   }, [userData, isUserDataFetched, smpMeshes, hasPermission]);
 
   const getLoadTestPrefs = () => {
@@ -436,8 +444,8 @@ const MesheryPerformanceComponent_ = (props) => {
       ? k8sConfig.length > 0
       : Boolean(k8sConfig?.clusterConfigured);
     if (!isClusterConfigured) {
-      setAvailableAdapters([]);
-      setSelectedMesh('');
+      setAvailableAdapters((prev) => (prev.length === 0 ? prev : []));
+      setSelectedMesh((prev) => (prev === '' ? prev : ''));
       return;
     }
     /**
@@ -476,8 +484,8 @@ const MesheryPerformanceComponent_ = (props) => {
           setAvailableAdapters(adaptersList);
           setSelectedMesh(discoveredMesh);
         } else {
-          setAvailableAdapters([]);
-          setSelectedMesh('');
+          setAvailableAdapters((prev) => (prev.length === 0 ? prev : []));
+          setSelectedMesh((prev) => (prev === '' ? prev : ''));
         }
       },
       error: (err) => console.error(err),

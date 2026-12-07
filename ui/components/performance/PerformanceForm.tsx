@@ -117,27 +117,43 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
       </Grid2>
 
       <Grid2 size={{ xs: 12, md: 6 }}>
-        <TextField
-          select
-          id="meshName"
-          name="meshName"
-          label="Technology"
-          fullWidth
-          value={resolveDisplayedMesh(meshName, selectedMesh)}
-          margin="normal"
-          variant="outlined"
-          onChange={handleChange('meshName')}
-        >
-          <MenuItem key="mh_-_none" value="None">
-            None
-          </MenuItem>
-          {meshModels &&
-            meshModels.map((mesh) => (
-              <MenuItem key={`mh_-_${mesh}`} value={mesh.toLowerCase()}>
-                {mesh}
+        {(() => {
+          const displayedMesh = resolveDisplayedMesh(meshName, selectedMesh);
+          const modelValues = (meshModels || []).map((mesh) => mesh.toLowerCase());
+          const hasMatchingOption =
+            displayedMesh === '' ||
+            displayedMesh === 'None' ||
+            modelValues.includes(displayedMesh.toLowerCase());
+
+          return (
+            <TextField
+              select
+              id="meshName"
+              name="meshName"
+              label="Technology"
+              fullWidth
+              value={displayedMesh}
+              margin="normal"
+              variant="outlined"
+              onChange={handleChange('meshName')}
+            >
+              <MenuItem key="mh_-_none" value="None">
+                None
               </MenuItem>
-            ))}
-        </TextField>
+              {!hasMatchingOption && (
+                <MenuItem key={`mh_-_${displayedMesh}`} value={displayedMesh}>
+                  {displayedMesh}
+                </MenuItem>
+              )}
+              {meshModels &&
+                meshModels.map((mesh) => (
+                  <MenuItem key={`mh_-_${mesh}`} value={mesh.toLowerCase()}>
+                    {mesh}
+                  </MenuItem>
+                ))}
+            </TextField>
+          );
+        })()}
       </Grid2>
       <Grid2 size={{ xs: 12 }}>
         <TextField

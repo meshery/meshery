@@ -242,9 +242,11 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
     expect(runUrl.searchParams.get('name')).toMatch(/^linkerd_/);
   });
 
-  it('ignores control-plane entries without members and clears selectedMesh when none have members', async () => {
+  it('ignores control-plane entries without members and clears selectedMesh on the same instance when none have members', async () => {
+    let emitControlPlanes: ((res: unknown) => void) | undefined;
     fetchControlPlanesMock.mockImplementationOnce(() => ({
       subscribe: ({ next }: { next: (res: unknown) => void }) => {
+        emitControlPlanes = next;
         next({
           controlPlanesState: [
             { name: 'istio', members: [{ name: 'istiod' }] },
@@ -255,27 +257,24 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
       },
     }));
 
-    const { unmount } = render(<MesheryPerformanceComponent url="https://example.com" />);
+    render(<MesheryPerformanceComponent url="https://example.com" />);
 
     await waitFor(() => {
       expect(screen.getByTestId('displayed-mesh')).toHaveTextContent('istio');
     });
 
-    unmount();
+    await act(async () => {
+      emitControlPlanes?.({
+        controlPlanesState: [
+          { name: 'istio', members: [] },
+          { name: 'cilium_service_mesh', members: [] },
+        ],
+      });
+    });
 
-    fetchControlPlanesMock.mockImplementationOnce(() => ({
-      subscribe: ({ next }: { next: (res: unknown) => void }) => {
-        next({
-          controlPlanesState: [
-            { name: 'istio', members: [] },
-            { name: 'cilium_service_mesh', members: [] },
-          ],
-        });
-        return { unsubscribe: vi.fn() };
-      },
-    }));
-
-    render(<MesheryPerformanceComponent url="https://example.com" />);
+    await waitFor(() => {
+      expect(screen.getByTestId('displayed-mesh')).toHaveTextContent('');
+    });
 
     await act(async () => {
       fireEvent.click(screen.getByText('Save Profile'));
