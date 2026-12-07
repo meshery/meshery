@@ -1,16 +1,30 @@
 package registry
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/api/sheets/v4"
 )
 
 // resetGenerateFlags resets all flags to their default values
@@ -650,6 +664,183 @@ func TestGenerateCmdArgs(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestGenerateCmd_InvalidCredentials(t *testing.T) {
+	prevLog := utils.Log
+	t.Cleanup(func() { utils.Log = prevLog })
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origCred := spreadsheeetCred
+	origID := spreadsheeetID
+	origCSVDir := csvDirectory
+	origOutputLocation := outputLocation
+	origRegistryLocation := registryLocation
+	defer func() {
+		spreadsheeetCred = origCred
+		spreadsheeetID = origID
+		csvDirectory = origCSVDir
+		outputLocation = origOutputLocation
+		registryLocation = origRegistryLocation
+	}()
+
+	spreadsheeetCred = "invalid-token"
+	spreadsheeetID = "some-id"
+	csvDirectory = ""
+
+	err := generateCmd.RunE(generateCmd, []string{})
+	assert.Error(t, err, "generateCmd.RunE must return an error when credentials are invalid")
+	assert.Contains(t, err.Error(), "Invalid JWT Token")
+}
+
+func TestRequiredGenerationTabIDsAcceptZero(t *testing.T) {
+	for _, tc := range []generationTabIDs{{0, 7, 9}, {7, 0, 9}, {7, 9, 0}} {
+		t.Run(fmt.Sprintf("Models=%d Components=%d Relationships=%d", tc.models, tc.components, tc.relationships), func(t *testing.T) {
+			sheet := &sheets.Spreadsheet{Sheets: []*sheets.Sheet{
+				{Properties: &sheets.SheetProperties{Title: "Relationships", SheetId: tc.relationships}},
+				{Properties: &sheets.SheetProperties{Title: "Components", SheetId: tc.components}},
+				{Properties: &sheets.SheetProperties{Title: "Models", SheetId: tc.models}},
+			}}
+			tabs, err := requiredGenerationTabIDs(sheet)
+			require.NoError(t, err)
+			assert.Equal(t, tc, tabs)
+		})
+	}
+}
+
+func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
+	const tokenURL = "https://oauth.example/token"
+	const metadataURL = "https://sheets.googleapis.com/v4/spreadsheets/test-sheet"
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	credential, err := json.Marshal(map[string]string{
+		"type":         "service_account",
+		"client_email": "registry@example.com",
+		"private_key":  string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
+		"token_uri":    tokenURL,
+	})
+	require.NoError(t, err)
+
+	// Run in spreadsheet mode regardless of which command tests ran first.
+	for _, input := range []*string{&csvDirectory, &pathToRegistrantConnDefinition, &modelCSVFlag, &componentCSVFlag} {
+		previous := *input
+		t.Cleanup(func() { *input = previous })
+		*input = ""
+	}
+
+	oldID, oldCred, oldService := spreadsheeetID, spreadsheeetCred, srv
+	oldCWD, oldOutput, oldRegistry := cwd, outputLocation, registryLocation
+	oldModels, oldComponents, oldRelationships := sheetGID, componentSpredsheetGID, relationshipSpredsheetGID
+	oldLog, oldRegistryLog := utils.Log, meshkitRegistryUtils.Log
+	t.Cleanup(func() {
+		spreadsheeetID, spreadsheeetCred, srv = oldID, oldCred, oldService
+		cwd, outputLocation, registryLocation = oldCWD, oldOutput, oldRegistry
+		sheetGID, componentSpredsheetGID, relationshipSpredsheetGID = oldModels, oldComponents, oldRelationships
+		utils.Log, meshkitRegistryUtils.Log = oldLog, oldRegistryLog
+	})
+	spreadsheeetID, spreadsheeetCred = "test-sheet", base64.StdEncoding.EncodeToString(credential)
+	var logOutput bytes.Buffer
+	utils.Log = utils.SetupMeshkitLogger("mesheryctl-test", false, &logOutput)
+	meshkitRegistryUtils.Log = utils.Log
+
+	for _, missing := range []string{"Models", "Components", "Relationships"} {
+		t.Run("missing "+missing, func(t *testing.T) {
+			httpmock.Activate()
+			t.Cleanup(httpmock.DeactivateAndReset)
+			httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+				"access_token": "test-token", "token_type": "Bearer",
+			}))
+			// Malformed entries should not hide valid tabs that follow them.
+			metadata := sheets.Spreadsheet{Sheets: []*sheets.Sheet{nil, {}}}
+			for id, title := range []string{"Models", "Components", "Relationships"} {
+				if title != missing {
+					metadata.Sheets = append(metadata.Sheets, &sheets.Sheet{
+						Properties: &sheets.SheetProperties{Title: title, SheetId: int64(id)},
+					})
+				}
+			}
+			httpmock.RegisterResponder(http.MethodGet, metadataURL, httpmock.NewJsonResponderOrPanic(200, metadata))
+			httpmock.RegisterNoResponder(func(req *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected request after spreadsheet lookup: %s", req.URL)
+				return nil, fmt.Errorf("unexpected request: %s", req.URL)
+			})
+
+			err := generateCmd.RunE(generateCmd, nil)
+			message := fmt.Sprintf("missing the required %q tab", missing)
+			require.ErrorContains(t, err, message)
+			assert.NotContains(t, logOutput.String(), message, "Cobra prints the returned error")
+			assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+metadataURL])
+		})
+	}
+}
+
+func TestHandleSpreadsheetResponseError(t *testing.T) {
+	const testLocation = "./models"
+
+	tests := []struct {
+		name         string
+		resp         *sheets.Spreadsheet
+		err          error
+		expectedCode string
+		containsDiag string
+	}{
+		{
+			name:         "Direct network or request error preserved",
+			resp:         nil,
+			err:          fmt.Errorf("connection refused"),
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "connection refused",
+		},
+		{
+			name: "Non-200 HTTP status code 403 preserved",
+			resp: func() *sheets.Spreadsheet {
+				r := &sheets.Spreadsheet{}
+				r.HTTPStatusCode = 403
+				return r
+			}(),
+			err:          nil,
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "HTTP status 403",
+		},
+		{
+			name: "Non-200 HTTP status code 404 preserved",
+			resp: func() *sheets.Spreadsheet {
+				r := &sheets.Spreadsheet{}
+				r.HTTPStatusCode = 404
+				return r
+			}(),
+			err:          nil,
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "HTTP status 404",
+		},
+		{
+			name:         "Nil response with nil error formats empty response diagnostic",
+			resp:         nil,
+			err:          nil,
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "empty response",
+		},
+		{
+			name: "Non-nil error with non-200 HTTP status code appends status",
+			resp: func() *sheets.Spreadsheet {
+				r := &sheets.Spreadsheet{}
+				r.HTTPStatusCode = 404
+				return r
+			}(),
+			err:          fmt.Errorf("spreadsheet not found on remote"),
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "spreadsheet not found on remote (HTTP status 404)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resErr := handleSpreadsheetResponseError(tt.resp, tt.err, testLocation)
+			assert.Error(t, resErr)
+			assert.Equal(t, tt.expectedCode, meshkiterrors.GetCode(resErr))
+			assert.Contains(t, resErr.Error(), tt.containsDiag)
 		})
 	}
 }

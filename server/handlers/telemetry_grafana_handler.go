@@ -47,8 +47,10 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 
 	baseURL, _ := connection.Metadata["url"].(string)
 	secret := ""
-	if connection.CredentialID != nil {
-		cred, sc, cerr := p.GetCredentialByID(token, core.UUIDOrUUIDNil(connection.CredentialID))
+	// DefaultLocalProvider.SaveConnection persists a nil CredentialID as the
+	// zero UUID for compatibility, so treat both nil and uuid.Nil as anonymous.
+	if credID := core.UUIDOrUUIDNil(connection.CredentialID); !credID.IsNil() {
+		cred, sc, cerr := p.GetCredentialByID(token, credID)
 		if cerr != nil {
 			return nil, connection, sc, cerr
 		}
@@ -59,13 +61,36 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 	return grafana.New(baseURL, secret, h.log), connection, http.StatusOK, nil
 }
 
+// maxTelemetryPayloadSize bounds request bodies accepted by telemetry
+// batch-query and panel/pinned-board persistence endpoints (1 MiB), preventing
+// unbounded memory allocation from oversized payloads.
+const maxTelemetryPayloadSize = 1 << 20
+
+// readTelemetryRequestBody reads a bounded request body, returning an HTTP
+// status code and error if the body is nil, unreadable, or exceeds
+// maxTelemetryPayloadSize.
+func readTelemetryRequestBody(w http.ResponseWriter, req *http.Request) ([]byte, int, error) {
+	if req == nil || req.Body == nil {
+		return nil, http.StatusBadRequest, ErrRequestBody(errors.New("request body is empty"))
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxTelemetryPayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			return nil, http.StatusRequestEntityTooLarge, ErrRequestBody(err)
+		}
+		return nil, http.StatusBadRequest, ErrRequestBody(err)
+	}
+	return body, http.StatusOK, nil
+}
+
 // writeJSON serializes v as the JSON response body with a 200 status.
 func (h *Handler) writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		// The body may already be partially written, so a fresh error response
 		// would corrupt the stream — log only.
-		h.log.Error(models.ErrMarshal(err, "telemetry grafana payload"))
+		h.logErr(models.ErrMarshal(err, "telemetry grafana payload"))
 	}
 }
 
@@ -87,13 +112,13 @@ func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.R
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 	if connectionID.IsNil() {
 		invalidID := models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
-		h.log.Error(invalidID)
+		h.logErr(invalidID)
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
 
 	sysID := uuid.Nil
-	if h.SystemID != nil {
+	if h != nil && h.SystemID != nil {
 		sysID = *h.SystemID
 	}
 	eventBuilder := events.NewEvent().
@@ -148,7 +173,7 @@ func (h *Handler) emitGrafanaPingFailure(p models.Provider, token string, userID
 		WithMetadata(map[string]interface{}{"error": err}).
 		Build()
 	h.persistAndPublish(p, token, userID, event)
-	h.log.Error(err)
+	h.logErr(err)
 }
 
 // connectionLabel returns a human-friendly label for a connection, falling back
@@ -304,14 +329,14 @@ func (h *Handler) GrafanaTelemetryQueryRangeBatchHandler(w http.ResponseWriter, 
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 	if connectionID.IsNil() {
 		invalidID := models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
-		h.log.Error(invalidID)
+		h.logErr(invalidID)
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
 
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readTelemetryRequestBody(w, req)
 	if err != nil {
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, err, statusCode)
 		return
 	}
 	var request grafanaBatchRequest
@@ -378,7 +403,7 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 	if connectionID.IsNil() {
 		invalidID := models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
-		h.log.Error(invalidID)
+		h.logErr(invalidID)
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
@@ -406,9 +431,9 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 		return
 	}
 
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readTelemetryRequestBody(w, req)
 	if err != nil {
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, err, statusCode)
 		return
 	}
 	boards := []grafana.PinnedBoard{}

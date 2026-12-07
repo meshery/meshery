@@ -13,9 +13,12 @@ import (
 	meshkitErrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
+	"github.com/meshery/schemas/models/core"
+	capabilityv1beta1 "github.com/meshery/schemas/models/v1beta1/capability"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -25,12 +28,17 @@ type testMeshsyncBroker struct {
 	subscriptions []chan *meshkitBroker.Message
 	// subjects counts the active subscriptions per subject, so a test can
 	// tell whether a handler is paused (unsubscribed) or receiving.
-	subjects map[string]int
-	closed   bool
+	subjects   map[string]int
+	closed     bool
+	published  int
+	publishErr error
 }
 
 func (b *testMeshsyncBroker) Publish(_ string, _ *meshkitBroker.Message) error {
-	return nil
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.published++
+	return b.publishErr
 }
 
 func (b *testMeshsyncBroker) PublishWithChannel(_ string, _ chan *meshkitBroker.Message) error {
@@ -144,7 +152,7 @@ func newTestMeshsyncHandler(t *testing.T, broker meshkitBroker.Handler, stopFunc
 
 	return NewMeshsyncDataHandler(
 		broker,
-		database.Handler{DB: db},
+		database.Handler{DB: db, Mutex: &sync.Mutex{}},
 		mockLogger,
 		nil,
 		uuid.Nil,
@@ -310,6 +318,77 @@ func TestGetComponentMetadataReturnsAssociatedModelName(t *testing.T) {
 
 	if got := modelData["name"]; got != "kubernetes" {
 		t.Fatalf("expected returned metadata to include model name %q, got %#v", "kubernetes", got)
+	}
+}
+
+func TestGetComponentMetadataOmitsComponentSchema(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("Failed to create in-memory database: %v", err)
+	}
+
+	if err := db.AutoMigrate(&modelv1beta1.ModelDefinition{}, &component.ComponentDefinition{}); err != nil {
+		t.Fatalf("Failed to migrate schema: %v", err)
+	}
+
+	modelID := uuid.FromStringOrNil("11111111-1111-1111-1111-111111111111")
+	if err := db.Create(&modelv1beta1.ModelDefinition{ID: modelID, Name: "kubernetes"}).Error; err != nil {
+		t.Fatalf("Failed to create model definition: %v", err)
+	}
+
+	componentDef := component.ComponentDefinition{
+		ID:      uuid.FromStringOrNil("22222222-2222-2222-2222-222222222222"),
+		ModelID: &modelID,
+		Component: component.Component{
+			Kind:    "Pod",
+			Version: "v1",
+			Schema:  `{"type":"object","properties":{"spec":{"type":"object"}}}`,
+		},
+		Styles:       &core.ComponentStyles{SvgColor: "<svg></svg>"},
+		Capabilities: &[]capabilityv1beta1.Capability{{Kind: "action", DisplayName: "Connect"}},
+	}
+	if err := db.Create(&componentDef).Error; err != nil {
+		t.Fatalf("Failed to create component definition: %v", err)
+	}
+
+	mockLogger, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("Failed to create logger: %v", err)
+	}
+
+	handler := &MeshsyncDataHandler{
+		dbHandler: database.Handler{DB: db},
+		log:       mockLogger,
+	}
+
+	data, modelName := handler.getComponentMetadata("v1", "Pod")
+	if modelName != "kubernetes" {
+		t.Fatalf("expected associated model name to be returned, got %q", modelName)
+	}
+
+	componentData, ok := data["component"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected returned metadata to include the component, got %#v", data["component"])
+	}
+
+	if got := componentData["schema"]; got != "" {
+		t.Fatalf("expected the component schema to be left out of MeshSync metadata, got %#v", got)
+	}
+	if componentData["kind"] != "Pod" || componentData["version"] != "v1" {
+		t.Fatalf("expected component kind and version to be kept, got %#v", componentData)
+	}
+
+	// The UI reads styles and capabilities from the row, so the strip must leave them alone.
+	styles, ok := data["styles"].(map[string]interface{})
+	if !ok || styles["svgColor"] != "<svg></svg>" {
+		t.Fatalf("expected component styles to be kept, got %#v", data["styles"])
+	}
+	capabilities, ok := data["capabilities"].([]interface{})
+	if !ok || len(capabilities) != 1 {
+		t.Fatalf("expected component capabilities to be kept, got %#v", data["capabilities"])
+	}
+	if capability, ok := capabilities[0].(map[string]interface{}); !ok || capability["displayName"] != "Connect" {
+		t.Fatalf("expected capability display name to be kept, got %#v", capabilities[0])
 	}
 }
 
@@ -731,6 +810,40 @@ func TestReplaceMeshsyncResourceMetadata(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Key != "app" || rows[0].Value != "v2" {
 		t.Fatalf("unexpected metadata: %+v", rows)
+	}
+}
+
+func TestReplaceMeshsyncResourceConfigMapContent(t *testing.T) {
+	db := newMeshSyncTestDB(t)
+	handler := &MeshsyncDataHandler{dbHandler: *db}
+	obj := &meshsyncmodel.KubernetesResource{
+		APIVersion: "v1", Kind: "ConfigMap", ClusterID: "cluster",
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			Name: "settings", Namespace: "default", ResourceVersion: "1",
+		},
+		Data: `{"mode":"red"}`, BinaryData: `{"logo":"AQ=="}`,
+	}
+	require.NoError(t, db.Create(obj).Error)
+
+	for _, update := range []struct {
+		version, data, binaryData string
+	}{
+		{"2", `{"mode":"blue"}`, `{"logo":"Ag=="}`},
+		{"3", "", `{"logo":"Ag=="}`},
+		{"4", `{"mode":"green"}`, ""},
+		{"5", "", `{"logo":"Aw=="}`},
+		{"6", "", ""},
+	} {
+		obj.Data, obj.BinaryData = update.data, update.binaryData
+		obj.KubernetesResourceMeta.ResourceVersion = update.version
+		require.NoError(t, handler.replaceMeshsyncResource(obj))
+
+		var stored meshsyncmodel.KubernetesResource
+		require.NoError(t, db.Preload("KubernetesResourceMeta").First(&stored, "id = ?", obj.ID).Error)
+		assert.Equal(t, update.data, stored.Data, "data at version %s", update.version)
+		assert.Equal(t, update.binaryData, stored.BinaryData, "binaryData at version %s", update.version)
+		require.NotNil(t, stored.KubernetesResourceMeta)
+		assert.Equal(t, update.version, stored.KubernetesResourceMeta.ResourceVersion)
 	}
 }
 

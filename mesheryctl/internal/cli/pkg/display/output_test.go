@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	ghodssyaml "github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"gopkg.in/yaml.v3"
@@ -194,4 +195,91 @@ func Test_Given_UnsupportedFormat_When_Factories_New_Then_Error_Is_Returned(t *t
 	saverFactory := OutputFormatterSaverFactory[testStruct]{}
 	_, err = saverFactory.New("XML", NewJSONOutputFormatter(data))
 	assert.Error(t, err)
+}
+
+// testMetadata mirrors the schema metadata types (for example
+// ComponentDefinition_Metadata): unknown keys live in AdditionalProperties,
+// which is hidden from YAML encoders and written only by MarshalJSON.
+type testMetadata struct {
+	Genealogy            string                 `json:"genealogy" yaml:"genealogy"`
+	AdditionalProperties map[string]interface{} `json:"-" yaml:"-"`
+}
+
+func (m testMetadata) MarshalJSON() ([]byte, error) {
+	object := map[string]interface{}{"genealogy": m.Genealogy}
+	for key, value := range m.AdditionalProperties {
+		object[key] = value
+	}
+	return json.Marshal(object)
+}
+
+type testEntityWithMetadata struct {
+	Name     string       `json:"name" yaml:"name"`
+	Metadata testMetadata `json:"metadata" yaml:"metadata"`
+}
+
+var entityWithAdditionalProperties = testEntityWithMetadata{
+	Name: "Valid",
+	Metadata: testMetadata{
+		Genealogy: "parent",
+		AdditionalProperties: map[string]interface{}{
+			"source_uri":     "models/example/v1.0.0/components/Example.json",
+			"styleOverrides": map[string]interface{}{"fill": "#ffffff", "visible": true},
+		},
+	},
+}
+
+func Test_Given_AdditionalProperties_When_YAML_Display_Then_Output_Matches_JSON(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	var jsonBuf, yamlBuf bytes.Buffer
+	assert.NoError(t, NewJSONOutputFormatter(entityWithAdditionalProperties).WithOutput(&jsonBuf).Display())
+	assert.NoError(t, NewYAMLOutputFormatter(entityWithAdditionalProperties).WithOutput(&yamlBuf).Display())
+
+	assert.Contains(t, yamlBuf.String(), "source_uri")
+	assert.Contains(t, yamlBuf.String(), "styleOverrides")
+
+	yamlAsJSON, err := ghodssyaml.YAMLToJSON(yamlBuf.Bytes())
+	assert.NoError(t, err)
+	assert.JSONEq(t, jsonBuf.String(), string(yamlAsJSON))
+}
+
+func Test_Given_AdditionalProperties_When_YAML_Save_Then_File_Matches_JSON(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	filePath := t.TempDir() + "/entity.yaml"
+
+	var jsonBuf bytes.Buffer
+	assert.NoError(t, NewJSONOutputFormatter(entityWithAdditionalProperties).WithOutput(&jsonBuf).Display())
+
+	saver := NewYAMLOutputFormatterSaver(YAMLOutputFormatter[testEntityWithMetadata]{
+		Data: entityWithAdditionalProperties,
+	}).WithFilePath(filePath)
+	assert.NoError(t, saver.Save())
+
+	content, err := os.ReadFile(filePath)
+	assert.NoError(t, err)
+	assert.Contains(t, string(content), "source_uri")
+	assert.Contains(t, string(content), "styleOverrides")
+
+	yamlAsJSON, err := ghodssyaml.YAMLToJSON(content)
+	assert.NoError(t, err)
+	assert.JSONEq(t, jsonBuf.String(), string(yamlAsJSON))
+}
+
+// Raw runes that a YAML reader folds into line breaks or rejects must survive
+// the JSON to YAML conversion unchanged.
+func Test_Given_YAML_Unsafe_Runes_When_YAML_Display_Then_Values_Round_Trip(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	input := testStruct{
+		Name:    "nel\u0085del\u007fc1\u0090nonchar\uffff<&>",
+		Content: "line one\nline two",
+	}
+
+	var buf bytes.Buffer
+	assert.NoError(t, NewYAMLOutputFormatter(input).WithOutput(&buf).Display())
+
+	var got testStruct
+	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, input, got)
 }

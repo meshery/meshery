@@ -73,9 +73,17 @@ func registerRegistryRoute(gMux *mux.Router, subpath string, handler http.Handle
 }
 
 // NewRouter returns a new ServeMux with app routes.
-func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Handler, gp http.Handler) *Router {
+func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Handler, gp http.Handler, opts ...Option) *Router {
+	var options routerOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	gMux := mux.NewRouter()
 	gMux.Use(otelmux.Middleware("meshery-server"))
+	// Registered after otelmux so a contained panic is traced as the 500 it
+	// was answered with.
+	gMux.Use(recoveryMiddleware(options.log))
 
 	// shuttingDown is cancelled when the HTTP server starts shutting down.
 	// Every SSE stream that serves until its client leaves is wrapped with
@@ -592,6 +600,18 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		Methods("GET")
 	gMux.Handle("/api/integrations/connections/{connectionId}/controllers/config", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateConnectionControllersConfig), models.ProviderAuth))).
 		Methods("PUT")
+
+	// Interactive consoles against the resources of a connection. The terminal
+	// and log routes upgrade to a WebSocket; the browser sends its session
+	// cookie on the handshake, so the usual auth chain applies unchanged. The
+	// console kinds a given resource admits are discovered via /capabilities
+	// before either socket is opened.
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/capabilities", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetConsoleCapabilities), models.ProviderAuth))).
+		Methods("GET")
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/terminal", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.TerminalConsoleHandler), models.ProviderAuth)))).
+		Methods("GET")
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/logs", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.LogConsoleHandler), models.ProviderAuth)))).
+		Methods("GET")
 
 	gMux.HandleFunc("/auth/redirect", func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")

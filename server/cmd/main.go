@@ -19,7 +19,6 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/helpers"
@@ -97,7 +96,9 @@ func main() {
 		log.SetLevel(logrus.Level(viper.GetInt("LOG_LEVEL")))
 	})
 
-	instanceID, err := uuid.NewV4()
+	// Use INSTANCE_ID from the environment or config when it is a valid UUID,
+	// else generate one, and store it for every reader (see configureInstanceID).
+	instanceID, err := configureInstanceID(viper.GetViper(), log)
 	if err != nil {
 		log.Error(ErrCreatingUUIDInstance(err))
 		os.Exit(1)
@@ -118,7 +119,6 @@ func main() {
 	viper.SetDefault("OS", "meshery")
 	viper.SetDefault("COMMITSHA", commitsha)
 	viper.SetDefault("RELEASE_CHANNEL", releasechannel)
-	viper.SetDefault("INSTANCE_ID", &instanceID)
 	viper.SetDefault(constants.ProviderENV, "")
 	// Seed the canonical active remote-provider list (install/providers.env) so a
 	// server started without PROVIDER_BASE_URLS still registers the default providers.
@@ -226,7 +226,11 @@ func main() {
 	}
 	defer preferencePersister.ClosePersister()
 
-	dbHandler := models.GetNewDBInstance()
+	dbHandler, err := models.GetNewDBInstance()
+	if err != nil {
+		log.Error(err)
+		os.Exit(1)
+	}
 	regManager, err := meshmodel.NewRegistryManager(dbHandler)
 	if err != nil {
 		log.Error(ErrInitializingRegistryManager(err))
@@ -484,7 +488,7 @@ func main() {
 		dbHandler,
 		hc.EventBroadcaster,
 		nil,
-		&instanceID,
+		instanceID,
 	)
 	connToInstanceTracker := machines.ConnectionToStateMachineInstanceTracker{
 		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine, 0),
@@ -517,7 +521,7 @@ func main() {
 	})
 
 	port := viper.GetInt("PORT")
-	r := router.NewRouter(ctx, h, port, g, gp)
+	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
 	shutdown, stopShutdownNotify := notifyShutdown()
 
 	go func() {
@@ -547,6 +551,31 @@ func main() {
 	defer cancelShutdown()
 	if err := r.Shutdown(shutdownCtx); err != nil {
 		log.Error(fmt.Errorf("failed to shut down HTTP server gracefully: %w", err))
+	}
+	models.GetMeshSyncRegistrationQueue().Close()
+	if arh := mhelpers.GetAutoRegistrationSingleton(); arh != nil {
+		shutdownDeadline, _ := shutdownCtx.Deadline()
+		const (
+			shutdownCleanupReserve = 5 * time.Second
+			workerJoinReserve      = 2 * time.Second
+		)
+		drainBudget := time.Until(shutdownDeadline) - shutdownCleanupReserve - workerJoinReserve
+		if drainBudget < 0 {
+			drainBudget = 0
+		}
+		drainCtx, cancelDrain := context.WithTimeout(shutdownCtx, drainBudget)
+		drainErr := arh.Stop(drainCtx)
+		cancelDrain()
+		if drainErr != nil {
+			joinCtx, cancelJoin := context.WithTimeout(context.Background(), workerJoinReserve)
+			joinErr := arh.Stop(joinCtx)
+			cancelJoin()
+			if joinErr != nil {
+				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
+				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+				return
+			}
+		}
 	}
 	regManager.Cleanup()
 	log.Info("Doing seeded content cleanup...")
@@ -584,7 +613,8 @@ func main() {
 }
 
 // httpShutdownTimeout bounds how long the HTTP listener drains in-flight
-// requests after the shutdown signal before it is forced closed.
+// requests after the shutdown signal before it is forced closed, and how long
+// auto-registration workers are given to drain before cleanup proceeds.
 const httpShutdownTimeout = 30 * time.Second
 
 // shutdownSignals start a graceful shutdown: Ctrl-C (SIGINT) interactively,

@@ -2,6 +2,7 @@ package filter
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -11,8 +12,30 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 )
+
+func TestFetchFiltersPreservesUnauthenticatedError(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(tokenPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	originalTokenFlag := utils.TokenFlag
+	utils.TokenFlag = tokenPath
+	t.Cleanup(func() {
+		utils.TokenFlag = originalTokenFlag
+	})
+
+	_, err := fetchFilters("http://127.0.0.1", "", 25, 0)
+	if err == nil {
+		t.Fatal("fetchFilters succeeded with an empty token file")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrUnauthenticatedCode {
+		t.Fatalf("fetchFilters error code = %q, want %q (error: %v)", got, utils.ErrUnauthenticatedCode, err)
+	}
+}
 
 func TestListCmd(t *testing.T) {
 	// get current directory
@@ -181,12 +204,21 @@ func TestProcessFilterData(t *testing.T) {
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
+			name:       "remote non-verbose truncates id, owner, and timestamp",
+			isVerbose:  false,
+			isLocal:    false,
+			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "short-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678", "user1234", "short-filter", "1-2-2025", "1-2-2025"},
+			wantFooter: []string{"Total", "1", "", "", ""},
+		},
+		{
 			name:       "remote verbose formats full owner and timestamp",
 			isVerbose:  true,
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "full-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{

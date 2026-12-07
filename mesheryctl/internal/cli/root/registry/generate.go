@@ -96,6 +96,9 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		if err := verifyRegistryPrerequisites(); err != nil {
+			if utils.Log != nil {
+				utils.Log.Error(err)
+			}
 			return err
 		}
 
@@ -154,7 +157,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		if !cmd.Flags().Changed("output") {
 			outputLocation = defaultModelsLocation()
 		}
-		registryLocation = filepath.Join(cwd, outputLocation)
+		registryLocation = resolveOutputLocation(cwd, outputLocation)
 
 		if pathToRegistrantConnDefinition != "" {
 			utils.Log.Info("Model generation from Registrant definitions not yet supported.")
@@ -207,15 +210,18 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 
 			resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()
-			if err != nil || resp.HTTPStatusCode != 200 {
-				utils.Log.Error(ErrUpdateRegistry(err, outputLocation))
-				return err
+			if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
+				return handleSpreadsheetResponseError(resp, err, outputLocation)
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			sheetGID = GetSheetIDFromTitle(resp, "Models")
-			componentSpredsheetGID = GetSheetIDFromTitle(resp, "Components")
-			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
+			tabs, err := requiredGenerationTabIDs(resp)
+			if err != nil {
+				return err
+			}
+			sheetGID = tabs.models
+			componentSpredsheetGID = tabs.components
+			relationshipSpredsheetGID = tabs.relationships
 			fmt.Println()
 		} else {
 			// Using directory with CSV files
@@ -256,6 +262,45 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 
 		return err
 	},
+}
+
+type generationTabIDs struct {
+	models, components, relationships int64
+}
+
+func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, error) {
+	tabs := generationTabIDs{
+		models:        GetSheetIDFromTitle(sheet, "Models"),
+		components:    GetSheetIDFromTitle(sheet, "Components"),
+		relationships: GetSheetIDFromTitle(sheet, "Relationships"),
+	}
+	var missing string
+	switch {
+	case tabs.models < 0:
+		missing = "Models"
+	case tabs.components < 0:
+		missing = "Components"
+	case tabs.relationships < 0:
+		missing = "Relationships"
+	default:
+		return tabs, nil
+	}
+	return generationTabIDs{}, utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", missing))
+}
+
+// handleSpreadsheetResponseError processes Google Spreadsheet request failures,
+// ensuring non-nil errors, preserving request diagnostics, and wrapping them with ErrUpdateRegistry.
+func handleSpreadsheetResponseError(resp *sheets.Spreadsheet, err error, location string) error {
+	if err == nil {
+		if resp != nil {
+			err = fmt.Errorf("request to Google Spreadsheet returned HTTP status %d", resp.HTTPStatusCode)
+		} else {
+			err = fmt.Errorf("request to Google Spreadsheet returned empty response")
+		}
+	} else if resp != nil && resp.HTTPStatusCode != 0 {
+		err = fmt.Errorf("%w (HTTP status %d)", err, resp.HTTPStatusCode)
+	}
+	return ErrUpdateRegistry(err, location)
 }
 
 func init() {
