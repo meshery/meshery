@@ -4347,6 +4347,23 @@
         "Pass --force to overwrite an existing model-source.yaml",
         "Ensure the target directory is writable"
       ]
+    },
+    {
+      "code": "mesheryctl-1278",
+      "moniker": "ErrDesignInvalidSelectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1278",
+      "severity": "alert",
+      "shortDescription": "Invalid design selection",
+      "probableCause": [
+        "The selection prompt returned a design that was not offered"
+      ],
+      "suggestedRemediation": [
+        "Please run the command again and select one of the listed designs"
+      ]
     }
   ],
   "schemaVersion": 2

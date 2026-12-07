@@ -2315,6 +2315,15 @@
         "short_description": "Unable to scaffold the model source",
         "probable_cause": "An invalid model name, flag value or source URL was provided\nA model-source.yaml already exists for this model\nThe target directory cannot be written",
         "suggested_remediation": "Check the model name and flag values against `mesheryctl registry init --help`\nPass --force to overwrite an existing model-source.yaml\nEnsure the target directory is writable"
+      },
+      "1278": {
+        "name": "ErrDesignInvalidSelectionCode",
+        "code": "1278",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid design selection",
+        "probable_cause": "The selection prompt returned a design that was not offered",
+        "suggested_remediation": "Please run the command again and select one of the listed designs"
       }
     }
   }
