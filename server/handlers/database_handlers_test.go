@@ -268,14 +268,7 @@ func TestGetSystemDatabase_NilGuards(t *testing.T) {
 	})
 
 	t.Run("nil request returns 400 without panicking", func(t *testing.T) {
-		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-		if err != nil {
-			if strings.Contains(err.Error(), "requires cgo") {
-				t.Skip("skipping database test: sqlite requires cgo")
-			}
-			t.Fatalf("failed to open in-memory sqlite: %v", err)
-		}
-		h := &Handler{dbHandler: &database.Handler{DB: db}}
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
 		w := httptest.NewRecorder()
 
 		h.GetSystemDatabase(w, nil, nil, nil, nil)
@@ -285,24 +278,33 @@ func TestGetSystemDatabase_NilGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("nil logger with failing ResponseWriter does not panic", func(t *testing.T) {
-		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-		if err != nil {
-			if strings.Contains(err.Error(), "requires cgo") {
-				t.Skip("skipping database test: sqlite requires cgo")
-			}
-			t.Fatalf("failed to open in-memory sqlite: %v", err)
+	t.Run("request with nil URL returns 400 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, &http.Request{}, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
 		}
-		h := &Handler{dbHandler: &database.Handler{DB: db}}
+	})
+
+	t.Run("nil logger with failing ResponseWriter does not panic", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
 		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
 		w := &failingDBResponseWriter{header: make(http.Header)}
 
 		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.writes < 1 {
+			t.Fatalf("Expected handler to attempt writing the response body at least once, got %d writes", w.writes)
+		}
 	})
 }
 
 type failingDBResponseWriter struct {
 	header http.Header
+	writes int
 }
 
 func (f *failingDBResponseWriter) Header() http.Header {
@@ -312,5 +314,6 @@ func (f *failingDBResponseWriter) Header() http.Header {
 func (f *failingDBResponseWriter) WriteHeader(int) {}
 
 func (f *failingDBResponseWriter) Write(_ []byte) (int, error) {
+	f.writes++
 	return 0, http.ErrHandlerTimeout
 }
