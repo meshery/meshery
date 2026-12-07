@@ -244,3 +244,226 @@ func TestDataPlaneStateLinkerdProxyPlacement(t *testing.T) {
 		})
 	}
 }
+
+func TestGetDataPlaneState_AggregatesPodsPerMeshWithoutDuplicatesOrPhantoms(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	istioSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	}
+	istioStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true), Ready: true},
+		},
+	}
+
+	seedDataPlanePod(t, db, "istio-pod-1", "cluster-1", "productpage-v1", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "istio-pod-2", "cluster-1", "reviews-v1", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "istio-pod-3", "cluster-1", "details-v1", "istio-system", istioSpec, istioStatus)
+	// Pod in another cluster must be ignored by cluster ID filter.
+	seedDataPlanePod(t, db, "istio-pod-other-cluster", "cluster-2", "ratings-v1", "istio-system", istioSpec, istioStatus)
+
+	provider := &mockPersister{dbHandler: db}
+	res, err := model.GetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio, model.MeshTypeLinkerd},
+		provider,
+		[]string{"cluster-1"},
+	)
+
+	require.NoError(t, err)
+	require.Len(t, res, 1, "expected a single DataPlane entry for istio and no phantom entry for linkerd")
+	assert.Equal(t, "istio", res[0].Name)
+	require.Len(t, res[0].Proxies, 3)
+
+	podNames := make([]string, 0, len(res[0].Proxies))
+	for _, proxy := range res[0].Proxies {
+		podNames = append(podNames, proxy.ControlPlaneMemberName)
+	}
+	assert.ElementsMatch(t, []string{"productpage-v1", "reviews-v1", "details-v1"}, podNames)
+}
+
+func TestGetDataPlaneState_DuplicateSelectors(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	istioSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	}
+	istioStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true), Ready: true},
+		},
+	}
+	linkerdSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14"},
+		},
+	}
+	linkerdStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14", Started: boolPtr(true), Ready: true},
+		},
+	}
+
+	seedDataPlanePod(t, db, "istio-dup-1", "cluster-1", "istio-app-1", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "linkerd-dup-1", "cluster-1", "linkerd-app-1", "linkerd-system", linkerdSpec, linkerdStatus)
+
+	provider := &mockPersister{dbHandler: db}
+	res, err := model.GetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio, model.MeshTypeLinkerd, model.MeshTypeIstio, model.MeshTypeLinkerd},
+		provider,
+		[]string{"cluster-1"},
+	)
+
+	require.NoError(t, err)
+	require.Len(t, res, 2)
+	assert.Equal(t, "istio", res[0].Name)
+	require.Len(t, res[0].Proxies, 1)
+	assert.Equal(t, "istio-app-1", res[0].Proxies[0].ControlPlaneMemberName)
+	assert.Equal(t, "linkerd", res[1].Name)
+	require.Len(t, res[1].Proxies, 1)
+	assert.Equal(t, "linkerd-app-1", res[1].Proxies[0].ControlPlaneMemberName)
+}
+
+func TestGetDataPlaneState_MultipleMeshesIsolated(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	istioSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	}
+	istioStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true), Ready: true},
+		},
+	}
+	linkerdSpec := corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14"},
+		},
+	}
+	linkerdStatus := corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy:stable-2.14", Started: boolPtr(true), Ready: true},
+		},
+	}
+
+	seedDataPlanePod(t, db, "istio-1", "cluster-1", "istio-app-1", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "istio-2", "cluster-1", "istio-app-2", "istio-system", istioSpec, istioStatus)
+	seedDataPlanePod(t, db, "linkerd-1", "cluster-1", "linkerd-app-1", "linkerd-system", linkerdSpec, linkerdStatus)
+	seedDataPlanePod(t, db, "linkerd-2", "cluster-1", "linkerd-app-2", "linkerd-system", linkerdSpec, linkerdStatus)
+
+	provider := &mockPersister{dbHandler: db}
+	res, err := model.GetDataPlaneState(
+		context.Background(),
+		[]model.MeshType{model.MeshTypeIstio, model.MeshTypeLinkerd, model.MeshTypeConsul},
+		provider,
+		[]string{"cluster-1"},
+	)
+
+	require.NoError(t, err)
+	require.Len(t, res, 2, "expected one entry each for istio and linkerd, and none for consul")
+
+	assert.Equal(t, "istio", res[0].Name)
+	require.Len(t, res[0].Proxies, 2)
+	assert.ElementsMatch(t, []string{"istio-app-1", "istio-app-2"}, []string{
+		res[0].Proxies[0].ControlPlaneMemberName,
+		res[0].Proxies[1].ControlPlaneMemberName,
+	})
+
+	assert.Equal(t, "linkerd", res[1].Name)
+	require.Len(t, res[1].Proxies, 2)
+	assert.ElementsMatch(t, []string{"linkerd-app-1", "linkerd-app-2"}, []string{
+		res[1].Proxies[0].ControlPlaneMemberName,
+		res[1].Proxies[1].ControlPlaneMemberName,
+	})
+}
+
+func TestGetDataPlaneState_MatchedPodsWithNoExtractedProxiesEmitSingleEmptyEntry(t *testing.T) {
+	t.Run("multiple matched pods with mismatched container and status lengths", func(t *testing.T) {
+		db := setupTestDB(t)
+		t.Cleanup(func() {
+			_ = db.DBClose()
+		})
+
+		spec := corev1.PodSpec{
+			Containers: []corev1.Container{
+				{Name: "app", Image: "nginx:1.25"},
+				{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+			},
+		}
+		status := corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: boolPtr(true)},
+			},
+		}
+
+		seedDataPlanePod(t, db, "mismatch-1", "cluster-1", "app-1", "istio-system", spec, status)
+		seedDataPlanePod(t, db, "mismatch-2", "cluster-1", "app-2", "istio-system", spec, status)
+
+		provider := &mockPersister{dbHandler: db}
+		res, err := model.GetDataPlaneState(
+			context.Background(),
+			[]model.MeshType{model.MeshTypeIstio},
+			provider,
+			[]string{"cluster-1"},
+		)
+
+		require.NoError(t, err)
+		require.Len(t, res, 1)
+		assert.Equal(t, "istio", res[0].Name)
+		assert.Empty(t, res[0].Proxies)
+	})
+
+	t.Run("matched pod whose container statuses do not match proxy filter", func(t *testing.T) {
+		db := setupTestDB(t)
+		t.Cleanup(func() {
+			_ = db.DBClose()
+		})
+
+		// "proxy" appears in spec/status attributes (matching the SQL EXISTS filter),
+		// while no container status Name or Image contains "proxy".
+		spec := corev1.PodSpec{
+			ServiceAccountName: "proxy-sa",
+			Containers: []corev1.Container{
+				{Name: "app", Image: "nginx:1.25"},
+			},
+		}
+		status := corev1.PodStatus{
+			Message: "proxy init complete",
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "app", Image: "nginx:1.25", Started: boolPtr(true), Ready: true},
+			},
+		}
+
+		seedDataPlanePod(t, db, "non-proxy-1", "cluster-1", "app-1", "istio-system", spec, status)
+
+		provider := &mockPersister{dbHandler: db}
+		res, err := model.GetDataPlaneState(
+			context.Background(),
+			[]model.MeshType{model.MeshTypeIstio},
+			provider,
+			[]string{"cluster-1"},
+		)
+
+		require.NoError(t, err)
+		require.Len(t, res, 1)
+		assert.Equal(t, "istio", res[0].Name)
+		assert.Empty(t, res[0].Proxies)
+	})
+}
