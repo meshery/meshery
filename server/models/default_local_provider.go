@@ -782,6 +782,7 @@ func providerShippingURL(baseURL, endpoint string) (*url.URL, error) {
 	if err != nil {
 		return nil, err
 	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, fmt.Errorf("provider base URL has unsupported scheme %q", parsed.Scheme)
 	}
