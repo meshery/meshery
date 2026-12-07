@@ -26,30 +26,6 @@ Fields that are deprecated are marked with **{warning-solid}**.
 
 The `Query` type contains the API's top-level entry points for all executable queries.
 
-### `Query.connectToNats`
-
-Check is Meshey Server is connected to NATS, if not connect to the NATS Server.
-
-###### **Returns** [`Status!`](#status).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="queryconnecttonatsk8scontextid"></a>`k8scontextID` | [`String!`](#string) |  |
-
-### `Query.deployMeshsync`
-
-Check the Meshsync Status and deploy if not enabled.
-
-###### **Returns** [`Status!`](#status).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="querydeploymeshsynck8scontextid"></a>`k8scontextID` | [`String!`](#string) | what to do in-order to deploy meshsync on multiple clusters/contexts. |
-
 ### `Query.fetchAllResults`
 
 Query for fetching all results for profile ID.
@@ -147,19 +123,6 @@ Query available Namespaces in your cluster.
 | ---- | ---- | ----------- |
 | <a id="querygetavailablenamespacesk8sclusterids"></a>`k8sClusterIDs` | [`[String!]`](#string) |  |
 
-### `Query.getClusterResources`
-
-Query for getting cluster info.
-
-###### **Returns** [`ClusterResources!`](#clusterresources).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="querygetclusterresourcesk8scontextids"></a>`k8scontextIDs` | [`[String!]`](#string) |  |
-| <a id="querygetclusterresourcesnamespace"></a>`namespace` | [`String!`](#string) |  |
-
 ### `Query.getControlPlanes`
 
 Query Control Plane data for a Service Mesh (or all) in your cluster.
@@ -175,6 +138,12 @@ Query Control Plane data for a Service Mesh (or all) in your cluster.
 ### `Query.getDataPlanes`
 
 Query Data Plane information for a Service Mesh (or all) in your cluster.
+
+For Linkerd, the proxy list includes both classic and native sidecars. When
+`linkerd-proxy` runs as an init container with `restartPolicy: Always`, it can
+appear as soon as Kubernetes reports its matching init container status, even
+before application container statuses are available. Discovery skips one-shot
+init containers such as `linkerd-init`.
 
 ###### **Returns** [`[DataPlane!]!`](#dataplane).
 
@@ -200,7 +169,7 @@ Query for getting kubectl describe details with meshkit.
 
 ### `Query.getMeshModelSummary`
 
-Query for meshmodel summary.
+Query for MeshModel summary.
 
 ###### **Returns** [`MeshModelSummary!`](#meshmodelsummary).
 
@@ -209,42 +178,6 @@ Query for meshmodel summary.
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | <a id="querygetmeshmodelsummaryselector"></a>`selector` | [`MeshModelSummarySelector!`](#meshmodelsummaryselector) |  |
-
-### `Query.getMeshsyncStatus`
-
-Check the Meshsync Status.
-
-###### **Returns** [`OperatorControllerStatus!`](#operatorcontrollerstatus).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="querygetmeshsyncstatusk8scontextid"></a>`k8scontextID` | [`String!`](#string) |  |
-
-### `Query.getNatsStatus`
-
-Check is Meshey Server is connected to NATS.
-
-###### **Returns** [`OperatorControllerStatus!`](#operatorcontrollerstatus).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="querygetnatsstatusk8scontextid"></a>`k8scontextID` | [`String!`](#string) |  |
-
-### `Query.getOperatorStatus`
-
-Query status of Meshery Operator in your cluster.
-
-###### **Returns** [`OperatorStatus`](#operatorstatus).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="querygetoperatorstatusk8scontextid"></a>`k8scontextID` | [`String!`](#string) |  |
 
 ### `Query.getPerfResult`
 
@@ -328,132 +261,23 @@ them in `affectedConnectionIDs`. See
 
 ###### **Returns** [`Status!`](#status).
 
-## `Subscription` type
+## Retired subscriptions and removed queries
 
-The `Subscription` type contains all the Subscriptions you can listen to.
+GraphQL subscriptions (`type Subscription`) and the associated WebSocket transport have been retired from Meshery Server, along with the removed queries listed below (`server/internal/graphql/schema/schema.graphql`). Real-time surfaces now use Server-Sent Events (SSE), and other queries are served by the [REST API]({{< ref "reference/rest-apis/_index.md" >}}):
 
-### `Subscription.listenToMeshSyncEvents`
-
-Listen to changes in the list of available Namespaces in your cluster.
-
-###### **Returns** [`OperatorControllerStatusPerK8sContext`](#operatorcontrollerstatusperk8scontext).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionlistentomeshsynceventsk8scontextids"></a>`k8scontextIDs` | [`[String!]`](#string) |  |
-
-### `Subscription.listenToOperatorState`
-
-Listen to changes in status of Meshery Operator in your cluster.
-
-###### **Returns** [`OperatorStatusPerK8sContext`](#operatorstatusperk8scontext).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionlistentooperatorstatek8scontextids"></a>`k8scontextIDs` | [`[String!]`](#string) |  |
-
-### `Subscription.subscribeBrokerConnection`
-
-Listen to changes in Broker (NATS) Connection.
-
-###### **Returns** [`Boolean!`](#boolean).
-
-### `Subscription.subscribeClusterResources`
-
-###### **Returns** [`ClusterResources!`](#clusterresources).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribeclusterresourcesk8scontextids"></a>`k8scontextIDs` | [`[String!]`](#string) |  |
-| <a id="subscriptionsubscribeclusterresourcesnamespace"></a>`namespace` | [`String!`](#string) |  |
-
-### `Subscription.subscribeConfiguration`
-
-###### **Returns** [`ConfigurationPage!`](#configurationpage).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribeconfigurationapplicationselector"></a>`applicationSelector` | [`PageFilter!`](#pagefilter) |  |
-| <a id="subscriptionsubscribeconfigurationfilterselector"></a>`filterSelector` | [`PageFilter!`](#pagefilter) |  |
-| <a id="subscriptionsubscribeconfigurationpatternselector"></a>`patternSelector` | [`PageFilter!`](#pagefilter) |  |
-
-### `Subscription.subscribeK8sContext`
-
-###### **Returns** [`K8sContextsPage!`](#k8scontextspage).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribek8scontextselector"></a>`selector` | [`PageFilter!`](#pagefilter) |  |
-
-### `Subscription.subscribeMeshModelSummary`
-
-###### **Returns** [`MeshModelSummary!`](#meshmodelsummary).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribemeshmodelsummaryselector"></a>`selector` | [`MeshModelSummarySelector!`](#meshmodelsummaryselector) |  |
-
-### `Subscription.subscribeMeshSyncEvents`
-
-Listen to the events that MeshSync is sending through Meshery Broker.
-Note: It does not listen to the changes in meshery database, but to meshsync events.
-
-###### **Returns** [`MeshSyncEvent!`](#meshsyncevent).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribemeshsynceventsk8scontextids"></a>`k8scontextIDs` | [`[String!]`](#string) |  |
-
-### `Subscription.subscribeMesheryControllersStatus`
-
-Listen to changes in the status of meshery controllers.
-
-###### **Returns** [`[MesheryControllersStatusListItem!]!`](#mesherycontrollersstatuslistitem).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribemesherycontrollersstatusk8scontextids"></a>`k8scontextIDs` | [`[String!]`](#string) |  |
-
-### `Subscription.subscribePerfProfiles`
-
-Listen to changes in Performance Profiles.
-
-###### **Returns** [`PerfPageProfiles!`](#perfpageprofiles).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribeperfprofilesselector"></a>`selector` | [`PageFilter!`](#pagefilter) |  |
-
-### `Subscription.subscribePerfResults`
-
-Listen to all results for profile ID.
-
-###### **Returns** [`PerfPageResult!`](#perfpageresult).
-
-#### **Arguments**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="subscriptionsubscribeperfresultsprofileid"></a>`profileID` | [`String!`](#string) |  |
-| <a id="subscriptionsubscribeperfresultsselector"></a>`selector` | [`PageFilter!`](#pagefilter) |  |
+| Retired / Removed GraphQL Operation | Replacement Endpoint |
+| ------------------------------------- | -------------------- |
+| `Subscription.subscribeEvents` | `GET /api/system/events/subscribe` (SSE) |
+| `Subscription.listenToMeshSyncEvents`, `Subscription.subscribeMeshSyncEvents` | No direct stream replacement exists (`GET /api/system/events/subscribe` streams user `events.Event` records only); use `GET /api/system/meshsync/resources` for a one-time resource snapshot |
+| `Subscription.listenToOperatorState`, `Subscription.subscribeBrokerConnection`, `Subscription.subscribeMesheryControllersStatus` | `GET /api/system/controllers/status/subscribe` (SSE) |
+| `Subscription.subscribeClusterResources`, `Query.getClusterResources` | `GET /api/system/meshsync/resources` and `GET /api/system/meshsync/resources/summary` (snapshot responses; clients must poll for changes) |
+| `Subscription.subscribeConfiguration` | `GET /api/pattern` (designs/applications), `GET /api/filter` (no separate `/api/application` endpoint; poll for updates) |
+| `Subscription.subscribeK8sContext` | `GET /api/integrations/connections?kind=kubernetes` (snapshot; refetch or poll for updates) |
+| `Subscription.subscribeMeshModelSummary` | `GET /api/registry/components`, `GET /api/registry/relationships` (or deprecated `/api/meshmodels/{components,relationships}`; snapshot responses - refetch or poll for updates) |
+| `Subscription.subscribePerfProfiles`, `Subscription.subscribePerfResults` | `GET /api/user/performance/profiles`, `GET /api/user/performance/profiles/{id}/results` (REST snapshots; clients must poll for updates - no live stream replacement exists) |
+| `Query.getOperatorStatus` | `GET /api/system/controllers/operator/status` |
+| `Query.getMeshsyncStatus`, `Query.deployMeshsync` | `GET /api/system/controllers/meshsync/status` (status); no direct REST replacement for `deployMeshsync` (see `PUT /api/integrations/connections/{connectionId}/controllers/config` or `POST /api/integrations/connections/{connectionId}/actions` with `setMeshsyncMode`) |
+| `Query.getNatsStatus`, `Query.connectToNats` | `GET /api/system/controllers/broker/status` for status; `Query.connectToNats` has no direct REST replacement (`POST /api/integrations/connections/{connectionId}/actions` only accepts `setMeshsyncMode` and `flushMeshsync`) |
 
 ## Object types
 
@@ -478,33 +302,6 @@ Details about the Addon Component.
 | ---- | ---- | ----------- |
 | <a id="addonlistname"></a>`name` | [`String!`](#string) | Name. |
 | <a id="addonlistowner"></a>`owner` | [`String!`](#string) | Owner. |
-
-### `ApplicationPage`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="applicationpageapplications"></a>`applications` | [`[ApplicationResult]`](#applicationresult) |  |
-| <a id="applicationpagepage"></a>`page` | [`Int!`](#int) |  |
-| <a id="applicationpagepage_size"></a>`page_size` | [`Int!`](#int) |  |
-| <a id="applicationpagetotal_count"></a>`total_count` | [`Int!`](#int) |  |
-
-### `ApplicationResult`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="applicationresultapplication_file"></a>`application_file` | [`String!`](#string) |  |
-| <a id="applicationresultcreated_at"></a>`created_at` | [`String`](#string) |  |
-| <a id="applicationresultid"></a>`id` | [`ID!`](#id) |  |
-| <a id="applicationresultlocation"></a>`location` | [`Location!`](#location) |  |
-| <a id="applicationresultname"></a>`name` | [`String!`](#string) |  |
-| <a id="applicationresulttype"></a>`type` | [`NullString!`](#nullstring) |  |
-| <a id="applicationresultupdated_at"></a>`updated_at` | [`String`](#string) |  |
-| <a id="applicationresultuser_id"></a>`user_id` | [`String!`](#string) |  |
-| <a id="applicationresultvisibility"></a>`visibility` | [`String!`](#string) |  |
 
 ### `CatalogFilter`
 
@@ -537,26 +334,6 @@ Details about the Addon Component.
 | <a id="catalogpatternupdated_at"></a>`updated_at` | [`String`](#string) |  |
 | <a id="catalogpatternuser_id"></a>`user_id` | [`String!`](#string) |  |
 | <a id="catalogpatternvisibility"></a>`visibility` | [`String!`](#string) |  |
-
-### `ClusterResources`
-
-Details about discovered workloads.
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="clusterresourcesresources"></a>`resources` | [`[Resource!]!`](#resource) |  |
-
-### `ConfigurationPage`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="configurationpageapplications"></a>`applications` | [`ApplicationPage`](#applicationpage) |  |
-| <a id="configurationpagefilters"></a>`filters` | [`FilterPage`](#filterpage) |  |
-| <a id="configurationpagepatterns"></a>`patterns` | [`PatternPageResult`](#patternpageresult) |  |
 
 ### `Container`
 
@@ -641,33 +418,6 @@ Data Plane for a particular Mesh.
 | ---- | ---- | ----------- |
 | <a id="errorcode"></a>`code` | [`String!`](#string) | Error Code. |
 | <a id="errordescription"></a>`description` | [`String!`](#string) | Error Details. |
-
-### `FilterPage`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="filterpagefilters"></a>`filters` | [`[FilterResult]`](#filterresult) |  |
-| <a id="filterpagepage"></a>`page` | [`Int!`](#int) |  |
-| <a id="filterpagepage_size"></a>`page_size` | [`Int!`](#int) |  |
-| <a id="filterpagetotal_count"></a>`total_count` | [`Int!`](#int) |  |
-
-### `FilterResult`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="filterresultcatalog_data"></a>`catalog_data` | [`Map`](#map) |  |
-| <a id="filterresultcreated_at"></a>`created_at` | [`String`](#string) |  |
-| <a id="filterresultfilter_file"></a>`filter_file` | [`String!`](#string) |  |
-| <a id="filterresultid"></a>`id` | [`ID!`](#id) |  |
-| <a id="filterresultlocation"></a>`location` | [`Location!`](#location) |  |
-| <a id="filterresultname"></a>`name` | [`String!`](#string) |  |
-| <a id="filterresultupdated_at"></a>`updated_at` | [`String`](#string) |  |
-| <a id="filterresultuser_id"></a>`user_id` | [`String!`](#string) |  |
-| <a id="filterresultvisibility"></a>`visibility` | [`String!`](#string) |  |
 
 ### `K8sContext`
 
@@ -831,38 +581,6 @@ Controllers of Meshery Operator.
 | <a id="operatorcontrollerstatusname"></a>`name` | [`String!`](#string) | Controller Name. |
 | <a id="operatorcontrollerstatusstatus"></a>`status` | [`Status!`](#status) | Controller Status. |
 | <a id="operatorcontrollerstatusversion"></a>`version` | [`String!`](#string) | Controller Version. |
-
-### `OperatorControllerStatusPerK8sContext`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="operatorcontrollerstatusperk8scontextoperatorcontrollerstatus"></a>`OperatorControllerStatus` | [`OperatorControllerStatus!`](#operatorcontrollerstatus) |  |
-| <a id="operatorcontrollerstatusperk8scontextcontextid"></a>`contextID` | [`String!`](#string) |  |
-
-### `OperatorStatus`
-
-Status of Meshery Operator and its controllers.
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="operatorstatuscontextid"></a>`contextID` | [`String!`](#string) |  |
-| <a id="operatorstatuscontrollers"></a>`controllers` | [`[OperatorControllerStatus!]!`](#operatorcontrollerstatus) | Details about various Controllers of Meshery Operator. |
-| <a id="operatorstatuserror"></a>`error` | [`Error`](#error) | Error Logs encountered by Meshery Operator. |
-| <a id="operatorstatusstatus"></a>`status` | [`Status!`](#status) | Status of Meshery Operator. |
-| <a id="operatorstatusversion"></a>`version` | [`String!`](#string) | Version of Meshery Operator. |
-
-### `OperatorStatusPerK8sContext`
-
-#### **Fields**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| <a id="operatorstatusperk8scontextcontextid"></a>`contextID` | [`String!`](#string) |  |
-| <a id="operatorstatusperk8scontextoperatorstatus"></a>`operatorStatus` | [`OperatorStatus!`](#operatorstatus) |  |
 
 ### `PatternPageResult`
 

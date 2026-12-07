@@ -1159,7 +1159,7 @@ Before submitting a PR, verify:
   - Update `<construct>.json` if new properties are needed
   - Run:
   ```bash 
-  make generate-types
+  make generate-ts
   make golang-generate 
   ```
   - Implement the CLI logic
@@ -1181,7 +1181,7 @@ Before submitting a PR, verify:
   - Update `<construct>.json` if new properties are needed
   - Run:
   ```bash 
-  make generate-types
+  make generate-ts
   make golang-generate 
   ```
   - Update the CLI logic
@@ -1211,7 +1211,7 @@ make golang-generate
 - Wait for the backend to regenerate and expose the property
 - Use RTK + TypeScript types to access and render data
 
-> **Note**: `make generate-types` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
+> **Note**: `make generate-ts` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
 
 *Why it matters:* UI stays in sync with the backend - fewer bugs, fewer mismatches, easier onboarding.
 
@@ -1233,7 +1233,7 @@ Any new or changed HTTP API - a new endpoint, a new or renamed query parameter, 
 1. **Define** the path and schemas in the matching construct's `api.yml` - for example `schemas/constructs/v1beta1/system/api.yml` for `/api/system/*`, or `.../connection/api.yml` for `/api/integrations/connections*`. Follow the conventions above: `operationId` is lower-camel `verbNoun`, wire params and properties are camelCase, Meshery-only endpoints carry `x-internal: ["meshery"]`, objects set `additionalProperties: false`, and strings set `maxLength`.
 2. **Regenerate**: `make bundle-openapi generate-rtk generate-golang` (or `make build` for the full dist). Verify the new `useXQuery` / `mesheryApi.endpoints.X` hooks appear.
 3. **Validate**: `make validate-schemas && make consumer-audit`.
-4. **Consume** the generated hook in the UI, importing from `@meshery/schemas/mesheryApi`. Wrap it in `ui/rtk-query/*` only for thin ergonomics such as bare-id arguments or cache tags - never to re-declare the request. See [Schema-Driven UI Development](/project/contributing/ui/schemas) for the RTK Query rules, including why a local endpoint that shadows a generated one is dead code.
+4. **Consume** the generated hook in the UI, importing from `@meshery/schemas/mesheryApi`. Wrap it in `ui/rtk-query/*` only for thin ergonomics such as bare-id arguments or cache tags - never to re-declare the request. See [Schema-Driven UI Development]({{< ref "project/contributing/ui/schemas.md" >}}) for the RTK Query rules, including why a local endpoint that shadows a generated one is dead code.
 5. **Release coupling**: schemas releases are automated - do not manually create releases. Until a new `@meshery/schemas` is published and the consumer's dependency is bumped, development uses a local link (`ui/package.json` → `"@meshery/schemas": "file:../schemas"`, and the `replace github.com/meshery/schemas => ../schemas` directive in `go.mod`). Both the version bump and reverting that local link are part of the normal release flow - never commit the local link as the permanent dependency.
 
 ### Narrow exceptions
