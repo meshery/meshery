@@ -3,9 +3,16 @@ package connections
 import (
 	"testing"
 
+	"github.com/gofrs/uuid"
+	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 )
+
+func uuidPtr() *core.Uuid {
+	id := core.Uuid(uuid.Must(uuid.NewV4()))
+	return &id
+}
 
 // TestBuildMesheryConnectionPayloadEmitsCanonicalCamelCaseKeys locks in
 // the canonical camelCase wire-format contract for the four
@@ -56,7 +63,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 	})
 
 	t.Run("preserves existing fields when omitted in payload", func(t *testing.T) {
-		credID := uuid.New()
+		credID := uuidPtr()
 		existingMeta := map[string]interface{}{"env": "production"}
 
 		existing := &Connection{
@@ -65,7 +72,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 			ConnectionType: "platform",
 			SubType:        "k8s",
 			Status:         CONNECTED,
-			CredentialID:   &credID,
+			CredentialID:   credID,
 			MetaData:       existingMeta,
 		}
 
@@ -81,13 +88,13 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 		assert.Equal(t, "platform", payload.Type)
 		assert.Equal(t, "k8s", payload.SubType)
 		assert.Equal(t, DISCONNECTED, payload.Status)
-		assert.Equal(t, &credID, payload.CredentialID)
+		assert.Equal(t, credID, payload.CredentialID)
 		assert.Equal(t, existingMeta, payload.MetaData)
 	})
 
 	t.Run("does not overwrite explicitly supplied fields", func(t *testing.T) {
-		credID1 := uuid.New()
-		credID2 := uuid.New()
+		credID1 := uuidPtr()
+		credID2 := uuidPtr()
 		meta1 := map[string]interface{}{"env": "production"}
 		meta2 := map[string]interface{}{"env": "staging"}
 
@@ -97,7 +104,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 			ConnectionType: "platform",
 			SubType:        "k8s",
 			Status:         CONNECTED,
-			CredentialID:   &credID1,
+			CredentialID:   credID1,
 			MetaData:       meta1,
 		}
 
@@ -107,7 +114,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 			Type:         "custom-type",
 			SubType:      "custom-sub",
 			Status:       DISCONNECTED,
-			CredentialID: &credID2,
+			CredentialID: credID2,
 			MetaData:     meta2,
 		}
 
@@ -118,7 +125,7 @@ func TestMergePayloadOntoExisting(t *testing.T) {
 		assert.Equal(t, "custom-type", payload.Type)
 		assert.Equal(t, "custom-sub", payload.SubType)
 		assert.Equal(t, DISCONNECTED, payload.Status)
-		assert.Equal(t, &credID2, payload.CredentialID)
+		assert.Equal(t, credID2, payload.CredentialID)
 		assert.Equal(t, meta2, payload.MetaData)
 	})
 }
