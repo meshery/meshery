@@ -119,8 +119,7 @@ Omit `patch` entirely when the relationship only matches (tagsets, annotation).
 - One selector-set item = one independent matchmaking rule (OR across items).
 - Inside one item, every `from` entry relates to every `to` entry - a cross-product, not 1:many.
 - `deny` subtracts matches. `allow` and `deny` must not describe the same pair.
-- Use the exact, case-sensitive component kind for a selector that works across match sites. The Go kind matcher and Rego feasibility predicate accept a standalone `"*"` as the only wildcard. An omitted, null, or empty `kind` matches nothing in either predicate.
-- Use literal kinds for both `allow.from` and `allow.to` when identifying binding relationships in Go. The binding endpoint indexes use literal keys, and the endpoint comparisons in `eval_rules.rego` also use literal equality. Model and version values remain case-sensitive.
+- Use literal endpoint kinds for Go binding identification and the endpoint comparisons in `eval_rules.rego`. See the [selector scoping rules](../../../docs/content/en/project/contributing/models/relationships.md#scoping) for where `"*"` is supported.
 - `model.name: "*"` on a selector item lets the relationship span models; the relationship-level `model` still names the owning model.
 
 Wrong names you will see in stale docs: `selector` (singular), `core.meshery.io/v1alpha2`. Use `selectors` and `relationships.meshery.io/v1beta3`.
