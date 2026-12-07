@@ -9,7 +9,11 @@ import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
 
 function parseServiceAttribute(value?: string | null) {
-  return JSON.parse(value?.trim() || 'null');
+  try {
+    return JSON.parse(value?.trim() || 'null');
+  } catch {
+    return null;
+  }
 }
 
 export const buildServiceColumns = ({

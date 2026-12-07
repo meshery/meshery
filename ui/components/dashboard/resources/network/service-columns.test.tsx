@@ -100,6 +100,10 @@ describe('buildServiceColumns', () => {
     expect(renderExternalIP(status, blank).container.textContent).toBe('lb.example.com');
   });
 
+  it('renders no external address when neither attribute contains valid JSON', () => {
+    expect(renderExternalIP('{', '{').container).toBeEmptyDOMElement();
+  });
+
   it('keeps the external address with its Service after a server-side sort', () => {
     const service = (name: string, spec: object) => ({
       metadata: { name },
@@ -142,7 +146,9 @@ describe('buildServiceColumns', () => {
     addressInRow('b', '198.51.100.32');
     addressInRow('c', 'lb.example.com');
     addressInRow('d', '198.51.100.64');
-    view.rerender(table([d, c, b, a], 'desc'));
+    const malformedStatus = { ...d, status: { attribute: '{' } };
+    const malformedSpec = { ...c, spec: { attribute: '{' } };
+    view.rerender(table([malformedStatus, malformedSpec, b, a], 'desc'));
     addressInRow('d', '198.51.100.64');
     addressInRow('c', 'lb.example.com');
     addressInRow('b', '198.51.100.32');
