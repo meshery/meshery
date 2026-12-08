@@ -27,6 +27,7 @@ import type { ConsoleClosed } from './consoleSocket';
  */
 export const CONSOLE_ERROR_CODES = {
   targetNotFound: 'meshery-server-1509',
+  driverInit: 'meshery-server-1514',
 } as const;
 
 /**
@@ -79,6 +80,7 @@ const describeTargetNotFound = (
 };
 
 export function isTransientCapabilityError(error: object): boolean {
+  if (hasMeshkitError(error) && error.meshkit.code === CONSOLE_ERROR_CODES.driverInit) return false;
   const status =
     'originalStatus' in error ? error.originalStatus : 'status' in error ? error.status : undefined;
   return (
