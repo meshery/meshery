@@ -67,12 +67,18 @@ tags:
     description: Operations related to Meshery Academy content and curriculum
   - name: AccountSignup_accountSignups
     description: Programmatic, unauthenticated account sign-up with email verification.
-  - name: BlowhornHealth_blowhornHealth
-    description: Operations related to Blowhorn health.
+  - name: Activity_Metrics_analytics
+    description: Typed reads over the organization's analytics ledgers.
+  - name: ActivityResult_analytics
+    description: Typed reads over the organization's analytics ledgers.
+  - name: Analytics_History_analytics
+    description: Typed reads over the organization's analytics ledgers.
   - name: Claim_claims
     description: Operations related to claims on resources.
   - name: ContentItem_contentItems
     description: Operations related to content items.
+  - name: Content_Metrics_analytics
+    description: Typed reads over the organization's analytics ledgers.
   - name: Design_designs
     description: Operations related to designs and infrastructure patterns
   - name: Design_github
@@ -83,6 +89,10 @@ tags:
     description: APIs for Meshery Cloud events.
   - name: Filter_filters
     description: Operations related to Meshery filters.
+  - name: Follower_Demographics_analytics
+    description: Typed reads over the organization's analytics ledgers.
+  - name: Follower_Metrics_analytics
+    description: Typed reads over the organization's analytics ledgers.
   - name: GitHub_github
     description: >-
       GitHub App connection status and authorization, installation repositories, repository trees and the Kanvas
@@ -117,8 +127,12 @@ tags:
     description: Operations related to peer recognition.
   - name: Request_requests
     description: Operations related to requests for a decision.
+  - name: Run_Record_runs
+    description: Typed reads over the posting client's run records.
   - name: Schedule_schedules
     description: Operations related to organization schedules.
+  - name: Schedule_Stop_schedules
+    description: Operations related to the organization schedule stop.
   - name: Subscription_Subscriptions
     description: Operations related to subscriptions
   - name: Subscription_Plans
@@ -68460,9 +68474,43 @@ paths:
       security:
         - Organization_jwt: []
       summary: Read organizations
-      description: Returns organizations for the current user.
+      description: >-
+        Returns organizations for the current user. `all` widens the list to every organization of the deployment and
+        needs View All Organizations; without it the call answers 403. The list does not depend on an acting
+        organization: `X-Current-Orgid` is accepted and does not narrow it. An `X-Current-Orgid` that is not a UUID
+        answers 400.
       operationId: getOrgs
+      x-mcp:
+        expose: true
+        title: List my organizations
+        scope: account:read
+        outputSchema: '#/components/schemas/OrganizationSummaryPage'
+        description: >-
+          Read-only. Returns a page of the organizations the caller is a live member of, each with its `id`, `name` and
+          `description` only. Use an `id` as the `organizationId` argument of another tool to act in that organization,
+          and ask the person which one they mean when more than one could fit. The list does not depend on the
+          organization a call acts in. `search` matches the name. Never send `all`: it lists organizations the caller is
+          not a member of, needs a key no scope carries, and answers 403. An `X-Current-Orgid` that is not a UUID
+          answers 400.
       parameters:
+        - name: X-Current-Orgid
+          in: header
+          required: false
+          description: >-
+            Organization the call acts in, by ID (a UUID). When present, the server resolves the session organization
+            from it instead of the caller's selected organization, and runs its membership and permission checks there.
+            A caller who is not a live member of the named organization receives the same 404 as an unknown resource.
+            Omitted, a path or query `orgId` the operation takes names the organization when sent; otherwise the
+            caller's selected organization applies when it is not nil; otherwise the server defaults among the caller's
+            live organizations, using the only one when exactly one qualifies. When the call needs an acting
+            organization and several qualify, an operation that declares the OrganizationSelectionRequired response
+            answers 409 `organization_selection_required`. The resolution order is in docs/mcp-operation-contract.md,
+            the organization selector.
+          schema:
+            type: string
+            minLength: 36
+            maxLength: 36
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
         - name: page
           in: query
           description: Zero-based index of the result page to return.
@@ -68848,12 +68896,79 @@ paths:
                           x-go-type-skip-optional-pointer: true
         '204':
           description: No content
+        '400':
+          description: Invalid request body or request param
+          content:
+            text/plain:
+              schema:
+                type: string
         '401':
           description: Expired JWT token used or insufficient privilege
           content:
             text/plain:
               schema:
                 type: string
+        '403':
+          description: Forbidden
+          content:
+            text/plain:
+              schema:
+                type: string
+        '409':
+          description: >-
+            Conflict - the call needs an organization, none was named, and more than one of the caller's organizations
+            qualifies. Pass one of `choices[].id` as `X-Current-Orgid` (the `organizationId` tool argument). The body's
+            `code` is `organization_selection_required`.
+          content:
+            application/json:
+              schema:
+                type: object
+                description: >-
+                  The call needs an acting organization, the caller named none, and more than one of the caller's live
+                  organizations qualifies. Nothing was done by this request. Repeat it naming one of `choices` as
+                  `X-Current-Orgid` (the `organizationId` tool argument).
+                required:
+                  - code
+                  - message
+                  - choices
+                additionalProperties: false
+                properties:
+                  code:
+                    type: string
+                    description: Machine-readable reason. Always `organization_selection_required` for this body.
+                    enum:
+                      - organization_selection_required
+                  message:
+                    type: string
+                    minLength: 1
+                    description: The sentence the caller is shown.
+                  choices:
+                    type: array
+                    minItems: 2
+                    description: The caller's own live organizations the call could act in. Pass one `id` as `X-Current-Orgid`.
+                    items:
+                      type: object
+                      description: An organization the call could act in. Same fields as AvailableOrganization.
+                      required:
+                        - id
+                        - name
+                        - description
+                      additionalProperties: false
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                          x-go-type: uuid.UUID
+                          x-go-type-import:
+                            path: github.com/gofrs/uuid
+                          description: Organization ID.
+                          x-go-name: ID
+                        name:
+                          type: string
+                          description: Name of the organization.
+                        description:
+                          type: string
+                          description: Description of the organization.
         '500':
           description: Internal server error
           content:
@@ -74555,7 +74670,16 @@ paths:
         expose: true
         title: Get the current user profile
         scope: account:read
-        description: Read-only. Returns the profile of the signed-in user. An `X-Current-Orgid` that is not a UUID answers 400.
+        outputSchema: '#/components/schemas/UserIdentity'
+        description: >-
+          Read-only. Returns who the signed-in user is and where they may act: their `id`, `firstName` and `lastName`,
+          the organization they last selected (`preferences.selectedOrganizationId`), and every organization they are a
+          live member of with the names of their roles in it (`organizations.organizationsWithRoles`, each with `id`,
+          `name`, `description` and `roleNames`). Use an organization `id` as the `organizationId` argument of another
+          tool, and the user `id` as `userId` of `getProfiles` to find the profile that represents the user. A null
+          `organizationsWithRoles` means the memberships could not be read, not that there are none. No email address,
+          social account, login time or other personal detail reaches this tool. It needs no organization. An
+          `X-Current-Orgid` that is not a UUID answers 400.
       summary: Get current user profile
       description: |
         Returns the profile of the signed-in user. An `X-Current-Orgid` that is not a UUID answers 400.
@@ -89476,6 +89600,8 @@ paths:
                       `SuggestedRemediation` as lists); readers fall back to those keys when `code` is absent and treat
                       their flat lists as unpaired. Older Meshery Cloud rows may carry the legacy `design_name` and
                       `view_link` keys; readers should fall back to them when `designName` and `viewLink` are absent.
+                      `metadata.actors` is an optional list of EventActor entries naming the participants shown for the
+                      event; readers that find none fall back to `owner` (person) and `systemId` (system).
                     additionalProperties: true
                     nullable: true
                     x-go-type: core.Map
@@ -89840,6 +89966,8 @@ paths:
                       `SuggestedRemediation` as lists); readers fall back to those keys when `code` is absent and treat
                       their flat lists as unpaired. Older Meshery Cloud rows may carry the legacy `design_name` and
                       `view_link` keys; readers should fall back to them when `designName` and `viewLink` are absent.
+                      `metadata.actors` is an optional list of EventActor entries naming the participants shown for the
+                      event; readers that find none fall back to `owner` (person) and `systemId` (system).
                     additionalProperties: true
                     nullable: true
                     x-go-type: core.Map
@@ -92531,12 +92659,46 @@ paths:
       tags:
         - Workspace_workspaces
       operationId: getWorkspaces
+      x-mcp:
+        expose: true
+        title: List workspaces
+        scope: profiles:read
+        outputSchema: '#/components/schemas/WorkspaceSummaryPage'
+        description: >-
+          Read-only. Returns a page of the workspaces the caller can see. A workspace groups an organization's work, and
+          assigning a publishing profile to a workspace is what lets the workspace's members read that profile;
+          `getProfilesOfWorkspace` lists them. Each workspace is a summary: `id`, `name`, `description`,
+          `organizationId` and its timestamps; owner details and metadata never reach this tool. Name an organization
+          with `X-Current-Orgid` (the `organizationId` argument) or the `orgId` query to list its workspaces; when both
+          are sent they must name the same organization, and a mismatch answers 400 (the organization selector in
+          docs/mcp-operation-contract.md). With neither, the listing spans every organization the caller is a member of.
+          `search` matches the name. An `X-Current-Orgid` or `orgId` that is not a UUID answers 400.
       summary: Get all workspaces
       description: >-
         Gets all workspaces accessible to the current user, optionally scoped to a specific organization. Without orgId
         the listing spans every organization the caller is a member of, so a caller with one organization (an anonymous
-        user, for example) gets that organization's workspaces. An orgId that is not a UUID is answered 400.
+        user, for example) gets that organization's workspaces. An orgId that is not a UUID is answered 400. When
+        `X-Current-Orgid` is also sent, it must name the same organization as the `orgId` query; a mismatch is refused
+        with a 400 (the organization selector in docs/mcp-operation-contract.md).
       parameters:
+        - name: X-Current-Orgid
+          in: header
+          required: false
+          description: >-
+            Organization the call acts in, by ID (a UUID). When present, the server resolves the session organization
+            from it instead of the caller's selected organization, and runs its membership and permission checks there.
+            A caller who is not a live member of the named organization receives the same 404 as an unknown resource.
+            Omitted, a path or query `orgId` the operation takes names the organization when sent; otherwise the
+            caller's selected organization applies when it is not nil; otherwise the server defaults among the caller's
+            live organizations, using the only one when exactly one qualifies. When the call needs an acting
+            organization and several qualify, an operation that declares the OrganizationSelectionRequired response
+            answers 409 `organization_selection_required`. The resolution order is in docs/mcp-operation-contract.md,
+            the organization selector.
+          schema:
+            type: string
+            minLength: 36
+            maxLength: 36
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
         - name: orgId
           in: query
           description: Organization ID used to scope the workspace listing.
@@ -92753,6 +92915,67 @@ paths:
             text/plain:
               schema:
                 type: string
+        '403':
+          description: Forbidden
+          content:
+            text/plain:
+              schema:
+                type: string
+        '409':
+          description: >-
+            Conflict - the call needs an organization, none was named, and more than one of the caller's organizations
+            qualifies. Pass one of `choices[].id` as `X-Current-Orgid` (the `organizationId` tool argument). The body's
+            `code` is `organization_selection_required`.
+          content:
+            application/json:
+              schema:
+                type: object
+                description: >-
+                  The call needs an acting organization, the caller named none, and more than one of the caller's live
+                  organizations qualifies. Nothing was done by this request. Repeat it naming one of `choices` as
+                  `X-Current-Orgid` (the `organizationId` tool argument).
+                required:
+                  - code
+                  - message
+                  - choices
+                additionalProperties: false
+                properties:
+                  code:
+                    type: string
+                    description: Machine-readable reason. Always `organization_selection_required` for this body.
+                    enum:
+                      - organization_selection_required
+                  message:
+                    type: string
+                    minLength: 1
+                    description: The sentence the caller is shown.
+                  choices:
+                    type: array
+                    minItems: 2
+                    description: The caller's own live organizations the call could act in. Pass one `id` as `X-Current-Orgid`.
+                    items:
+                      type: object
+                      description: An organization the call could act in. Same fields as AvailableOrganization.
+                      required:
+                        - id
+                        - name
+                        - description
+                      additionalProperties: false
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                          x-go-type: uuid.UUID
+                          x-go-type-import:
+                            path: github.com/gofrs/uuid
+                          description: Organization ID.
+                          x-go-name: ID
+                        name:
+                          type: string
+                          description: Name of the organization.
+                        description:
+                          type: string
+                          description: Description of the organization.
         '500':
           description: Internal server error
           content:
@@ -92949,8 +93172,23 @@ paths:
       tags:
         - Workspace_workspaces
       operationId: getWorkspaceById
+      x-mcp:
+        expose: true
+        title: Get a workspace
+        scope: profiles:read
+        outputSchema: '#/components/schemas/WorkspaceSummary'
+        description: >-
+          Read-only. Returns the workspace with the given ID as a summary: `id`, `name`, `description`, `organizationId`
+          and its timestamps; its owner and metadata never reach this tool. `getProfilesOfWorkspace` lists the
+          publishing profiles assigned to it. The call acts in the organization `X-Current-Orgid` (the `organizationId`
+          argument) names, or the caller's selected organization; a workspace outside that organization answers the same
+          404 as an unknown one. When the caller named no organization and several qualify, the call answers 409 with
+          `choices`: repeat it with one `choices[].id` as the `organizationId` argument. A `workspaceId` or
+          `X-Current-Orgid` that is not a UUID answers 400.
       summary: Get a workspace by ID
-      description: Gets a workspace by its ID.
+      description: >-
+        Gets a workspace by its ID. With `X-Current-Orgid`, a workspace outside the named organization answers the same
+        404 as an unknown one.
       parameters:
         - name: workspaceId
           in: path
@@ -92967,6 +93205,24 @@ paths:
             x-go-type-name: WorkspaceId
             x-go-type-skip-optional-pointer: true
           required: true
+        - name: X-Current-Orgid
+          in: header
+          required: false
+          description: >-
+            Organization the call acts in, by ID (a UUID). When present, the server resolves the session organization
+            from it instead of the caller's selected organization, and runs its membership and permission checks there.
+            A caller who is not a live member of the named organization receives the same 404 as an unknown resource.
+            Omitted, a path or query `orgId` the operation takes names the organization when sent; otherwise the
+            caller's selected organization applies when it is not nil; otherwise the server defaults among the caller's
+            live organizations, using the only one when exactly one qualifies. When the call needs an acting
+            organization and several qualify, an operation that declares the OrganizationSelectionRequired response
+            answers 409 `organization_selection_required`. The resolution order is in docs/mcp-operation-contract.md,
+            the organization selector.
+          schema:
+            type: string
+            minLength: 36
+            maxLength: 36
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
       responses:
         '200':
           description: Workspace
@@ -93091,12 +93347,73 @@ paths:
             text/plain:
               schema:
                 type: string
+        '403':
+          description: Forbidden
+          content:
+            text/plain:
+              schema:
+                type: string
         '404':
           description: Result not found
           content:
             text/plain:
               schema:
                 type: string
+        '409':
+          description: >-
+            Conflict - the call needs an organization, none was named, and more than one of the caller's organizations
+            qualifies. Pass one of `choices[].id` as `X-Current-Orgid` (the `organizationId` tool argument). The body's
+            `code` is `organization_selection_required`.
+          content:
+            application/json:
+              schema:
+                type: object
+                description: >-
+                  The call needs an acting organization, the caller named none, and more than one of the caller's live
+                  organizations qualifies. Nothing was done by this request. Repeat it naming one of `choices` as
+                  `X-Current-Orgid` (the `organizationId` tool argument).
+                required:
+                  - code
+                  - message
+                  - choices
+                additionalProperties: false
+                properties:
+                  code:
+                    type: string
+                    description: Machine-readable reason. Always `organization_selection_required` for this body.
+                    enum:
+                      - organization_selection_required
+                  message:
+                    type: string
+                    minLength: 1
+                    description: The sentence the caller is shown.
+                  choices:
+                    type: array
+                    minItems: 2
+                    description: The caller's own live organizations the call could act in. Pass one `id` as `X-Current-Orgid`.
+                    items:
+                      type: object
+                      description: An organization the call could act in. Same fields as AvailableOrganization.
+                      required:
+                        - id
+                        - name
+                        - description
+                      additionalProperties: false
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                          x-go-type: uuid.UUID
+                          x-go-type-import:
+                            path: github.com/gofrs/uuid
+                          description: Organization ID.
+                          x-go-name: ID
+                        name:
+                          type: string
+                          description: Name of the organization.
+                        description:
+                          type: string
+                          description: Description of the organization.
         '500':
           description: Internal server error
           content:
