@@ -16,6 +16,11 @@ jobs:
         uses: actions/checkout@v6
         with:
           token: ${{ secrets.MESHERY_CI }}
+      # Sync before generating so master's latest data is what the feeds are
+      # compared against; with no local changes yet, nothing needs stashing.
+      - name: Pull changes from remote
+        run: git pull --rebase origin master
+
       - name: Fetch and validate discussion tag feeds
         shell: bash
         run: |
@@ -30,16 +35,13 @@ jobs:
               rm -f "$tmp"
               exit 1
             fi
-            if ! jq -e '.topic_list.topics | type == "array" and length > 0 and all(has("id") and has("slug") and has("title"))' "$tmp" >/dev/null; then
-              echo "::error::Fetched payload from ${url} is missing expected .topic_list.topics entries; refusing to overwrite ${dest}."
+            if ! jq -e '.topic_list.topics | type == "array" and length > 0 and all((.id | type == "number") and (.slug | type == "string" and length > 0) and (.title | type == "string" and length > 0))' "$tmp" >/dev/null; then
+              echo "::error::Fetched payload from ${url} does not have a non-empty .topic_list.topics array with numeric id and non-empty slug and title; refusing to overwrite ${dest}."
               rm -f "$tmp"
               exit 1
             fi
             mv "$tmp" "$dest"
           done
-
-      - name: Pull changes from remote
-        run: git pull --rebase --autostash origin master
 
       - name: Commit changes
         uses: stefanzweifel/git-auto-commit-action@v7
