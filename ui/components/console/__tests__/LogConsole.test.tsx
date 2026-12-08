@@ -6,6 +6,7 @@ import { mesheryApi } from '@meshery/schemas/mesheryApi';
 import { Terminal } from '@xterm/xterm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConsoleSocketHandlers } from 'lib/console/consoleSocket';
+import type { ConsoleKind } from 'lib/console/protocol';
 import ConsolePanel from '../ConsolePanel';
 import LogConsole from '../LogConsole';
 
@@ -14,12 +15,18 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-const sockets: { url: URL; handlers: ConsoleSocketHandlers }[] = [];
+const sockets: {
+  url: URL;
+  handlers: ConsoleSocketHandlers;
+  close: ReturnType<typeof vi.fn>;
+  send: ReturnType<typeof vi.fn>;
+}[] = [];
 vi.mock('lib/console/consoleSocket', () => ({
   ConsoleSocket: class {
     close = vi.fn();
+    send = vi.fn();
     constructor(url: string, handlers: ConsoleSocketHandlers) {
-      sockets.push({ url: new URL(url), handlers });
+      sockets.push({ url: new URL(url), handlers, close: this.close, send: this.send });
     }
   },
 }));
@@ -27,12 +34,16 @@ vi.mock('lib/console/consoleSocket', () => ({
 // Use xterm's actual buffer and write queue without mounting its browser renderer.
 let terminal: Terminal;
 let ready: boolean;
+let onShellInput: ((data: string) => void) | undefined;
 const write = (bytes: Uint8Array) => {
   if (ready) terminal.write(bytes);
 };
 const clear = () => terminal.clear();
 vi.mock('../useXTerm', () => ({
-  useXTerm: () => ({ ready, write, clear }),
+  useXTerm: (options: { onInput?: (data: string) => void }) => {
+    onShellInput = options.onInput;
+    return { ready, write, clear };
+  },
 }));
 
 function sendLog(text: string) {
@@ -52,6 +63,33 @@ const workerProps = {
   target: { resource: 'pod', namespace: 'default', name: 'example', container: 'worker' },
   containers: ['worker', 'sidecar'],
 };
+
+const workerCapabilities = {
+  terminal: true,
+  logs: true,
+  defaultContainer: 'worker',
+  containers: workerProps.containers,
+};
+
+function podPanel(kind: ConsoleKind, name: string, container?: string) {
+  return (
+    <ConsolePanel
+      connectionId="cluster"
+      kind={kind}
+      target={{ resource: 'pod', namespace: 'default', name, container }}
+    />
+  );
+}
+
+function delayCapabilityLookup() {
+  const pending = Promise.withResolvers<Response>();
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json(workerCapabilities))
+    .mockReturnValueOnce(pending.promise)
+    .mockImplementation(async () => Response.json(workerCapabilities));
+  return { pending, fetch };
+}
 
 function openWorker() {
   return render(<LogConsole {...workerProps} />);
@@ -133,21 +171,14 @@ describe('Pod log streams', () => {
   });
 
   it('keeps log options while waiting for the new pod’s capabilities', async () => {
-    const worker = { logs: true, defaultContainer: 'worker', containers: ['worker'] };
     const api = { logs: true, defaultContainer: 'api', containers: ['api'] };
-    const panel = (name: string) => (
-      <ConsolePanel connectionId="cluster" kind="logs" target={{ resource: 'pod', name }} />
-    );
-    const pending = Promise.withResolvers<Response>();
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(Response.json(worker))
-      .mockReturnValue(pending.promise);
-    const { rerender } = renderPanel(panel('worker-pod'));
+    const { pending } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
     await screen.findByRole('combobox', { name: 'Tail' });
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
     fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
     fireEvent.click(screen.getByTitle('Logs of the previous container instance'));
-    rerender(panel('api-pod'));
+    rerender(podPanel('logs', 'api-pod'));
     expect(screen.getByRole('combobox', { name: 'Tail' })).toHaveTextContent('1000 lines');
     expect(sockets.every(({ url }) => url.searchParams.get('name') === 'worker-pod')).toBe(true);
     pending.resolve(Response.json(api));
@@ -158,37 +189,119 @@ describe('Pod log streams', () => {
     ]);
   });
 
-  it('keeps the shell attached across equivalent container targets and switches on a real change', async () => {
-    const worker = {
-      terminal: true,
-      defaultContainer: 'worker',
-      containers: ['worker', 'sidecar'],
-    };
-    const panel = (container?: string) => (
-      <ConsolePanel
-        connectionId="cluster"
-        kind="terminal"
-        target={{ resource: 'pod', name: 'worker-pod', container }}
-      />
-    );
+  it.each([
+    ['terminal', undefined, 'worker'],
+    ['terminal', 'worker', undefined],
+    ['logs', undefined, 'worker'],
+    ['logs', 'worker', undefined],
+  ] as const)(
+    'keeps the live %s socket when %s and %s resolve to the same container',
+    async (kind, from, to) => {
+      const { pending, fetch } = delayCapabilityLookup();
+      const { rerender } = renderPanel(podPanel(kind, 'worker-pod', from));
+      await screen.findByRole('combobox', { name: 'Container' });
+      const [original] = sockets;
+      rerender(podPanel(kind, 'worker-pod', to));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      expect(new URL((fetch.mock.lastCall![0] as Request).url).searchParams.get('container')).toBe(
+        to ?? null,
+      );
+      expect(sockets).toHaveLength(1);
+      expect(original.close).not.toHaveBeenCalled();
+      sendLog('still attached');
+      expect(await lines()).toEqual(['still attached']);
+      pending.resolve(Response.json(workerCapabilities));
+      await screen.findByRole('combobox', { name: 'Container' });
+      expect(sockets).toHaveLength(1);
+      expect(original.close).not.toHaveBeenCalled();
+
+      rerender(podPanel(kind, 'worker-pod', 'sidecar'));
+      await waitFor(() =>
+        expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual([
+          'worker',
+          'sidecar',
+        ]),
+      );
+    },
+  );
+
+  it.each(['terminal', 'logs'] as const)(
+    'honors an explicit host container after a manual %s selection',
+    async (kind) => {
+      const { pending } = delayCapabilityLookup();
+      const { rerender } = renderPanel(podPanel(kind, 'worker-pod'));
+      fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Container' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'sidecar' }));
+      const sidecar = sockets.at(-1)!;
+      expect(sidecar.url.searchParams.get('container')).toBe('sidecar');
+      rerender(podPanel(kind, 'worker-pod', 'worker'));
+      expect(sidecar.close).toHaveBeenCalledTimes(1);
+      const live = sockets.filter(({ close }) => close.mock.calls.length === 0);
+      expect(live.map(({ url }) => url.searchParams.get('container'))).toEqual(
+        kind === 'terminal' ? ['worker'] : [],
+      );
+      if (kind === 'terminal') {
+        onShellInput!('pwd\n');
+        expect(live[0].send).toHaveBeenCalledWith(new TextEncoder().encode('pwd\n'));
+        expect(sidecar.send).not.toHaveBeenCalled();
+      }
+
+      pending.resolve(Response.json(workerCapabilities));
+      expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
+        'worker',
+      );
+      expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual([
+        'worker',
+        'sidecar',
+        'worker',
+      ]);
+    },
+  );
+
+  it('refreshes shell eligibility for an explicit container after viewing logs', async () => {
     const fetch = vi
       .spyOn(globalThis, 'fetch')
-      .mockImplementation(async () => Response.json(worker));
-    const { rerender } = renderPanel(panel());
-    await waitFor(() => expect(sockets).toHaveLength(1));
-    rerender(panel('worker'));
-    rerender(panel());
-    expect(sockets).toHaveLength(1);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    sendLog('shell still attached');
-    expect(await lines()).toEqual(['shell still attached']);
-
-    rerender(panel('sidecar'));
-    expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual([
-      'worker',
+      .mockResolvedValueOnce(Response.json({ ...workerCapabilities, terminal: false }))
+      .mockResolvedValueOnce(Response.json(workerCapabilities));
+    const { rerender } = renderPanel(podPanel('logs', 'example'));
+    await screen.findByRole('combobox', { name: 'Tail' });
+    rerender(podPanel('terminal', 'example', 'sidecar'));
+    expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent('sidecar');
+    expect(new URL((fetch.mock.lastCall![0] as Request).url).searchParams.get('container')).toBe(
       'sidecar',
-    ]);
+    );
+    expect(sockets.at(-1)!.url.pathname).toMatch(/\/console\/terminal$/);
+    expect(sockets.at(-1)!.url.searchParams.get('container')).toBe('sidecar');
   });
+
+  it.each(['api', undefined])(
+    'keeps a shell socket available on an uncached pod retarget (container=%s)',
+    async (container) => {
+      const { pending } = delayCapabilityLookup();
+      const { rerender } = renderPanel(podPanel('terminal', 'worker-pod', 'worker'));
+      await screen.findByRole('combobox', { name: 'Container' });
+      const [original] = sockets;
+      rerender(podPanel('terminal', 'api-pod', container));
+      expect(original.close).toHaveBeenCalledTimes(1);
+      const live = sockets.filter(({ close }) => close.mock.calls.length === 0);
+      expect(
+        live.map(({ url }) => [url.searchParams.get('name'), url.searchParams.get('container')]),
+      ).toEqual([['api-pod', container ?? null]]);
+      expect(screen.getByText('Opening a shell…')).toBeInTheDocument();
+      expect(screen.queryByText('Exited')).toBeNull();
+
+      pending.resolve(
+        Response.json({
+          ...workerCapabilities,
+          defaultContainer: 'api',
+          containers: ['api', 'helper'],
+        }),
+      );
+      expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent('api');
+      expect(sockets).toHaveLength(2);
+      expect(live[0].close).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([false, true])(
     'keeps the initial tail when paused before attachment (ready=%s)',
