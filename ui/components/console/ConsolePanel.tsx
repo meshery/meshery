@@ -9,7 +9,7 @@ import {
   Tooltip,
 } from '@sistent/sistent';
 import type { ConsoleKind, ConsoleTarget } from 'lib/console/protocol';
-import { describeConsoleError } from 'lib/console/errors';
+import { describeConsoleError, isTransientCapabilityError } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import TerminalConsole from './TerminalConsole';
 import { LogConsolePane } from './LogConsole';
@@ -61,21 +61,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   const lookupError = error && (
     <ConsoleErrorAlert error={describeConsoleError(error, target?.name)} />
   );
-  if (error) {
-    const status =
-      'originalStatus' in error
-        ? error.originalStatus
-        : 'status' in error
-          ? error.status
-          : undefined;
-    const transient =
-      status === 'FETCH_ERROR' ||
-      status === 'TIMEOUT_ERROR' ||
-      status === 408 ||
-      status === 429 ||
-      (typeof status === 'number' && status >= 500);
-    if (!data || !transient) return lookupError;
-  }
+  if (error && (!data || !isTransientCapabilityError(error))) return lookupError;
 
   const supported = kind === 'terminal' ? capabilities?.terminal : capabilities?.logs;
   const awaitingCapabilities = Boolean(error) || pending;
