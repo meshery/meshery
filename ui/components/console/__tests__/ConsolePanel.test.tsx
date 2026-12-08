@@ -316,6 +316,50 @@ describe('Console panel retargeting', () => {
     expect(await lines()).toEqual(['new tail']);
   });
 
+  it('loads one fresh tail if Follow is turned off while the paused target is being confirmed', async () => {
+    const { pending, fetch } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    const [original] = sockets;
+    act(() => original.handlers.onReady?.(workerCapabilities));
+    sendLog('old worker output');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    rerender(podPanel('logs', 'worker-pod', 'worker'));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByTitle('Follow the stream'));
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(1);
+    expect(await lines()).toEqual(['old worker output']);
+
+    pending.resolve(Response.json(workerCapabilities));
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+      container: 'worker',
+      follow: 'false',
+      tailLines: '500',
+    });
+    sendLog('one-time tail');
+    expect(await lines()).toEqual(['one-time tail']);
+  });
+
+  it('explains how to recover when the confirmed container list is empty', async () => {
+    const { pending } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    const [original] = sockets;
+    rerender(podPanel('logs', 'worker-pod', 'worker'));
+    pending.resolve(Response.json({ logs: true, containers: [] }));
+
+    expect(
+      await screen.findByText(
+        'No containers are available for logs. Reopen the console to check again.',
+      ),
+    ).toBeVisible();
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(1);
+    expect(screen.queryByRole('combobox', { name: 'Container' })).toBeNull();
+  });
+
   it('waits for a valid selection when Resume finds the pinned container gone', async () => {
     const { pending, fetch } = delayCapabilityLookup();
     const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
