@@ -172,6 +172,27 @@ describe('Pod log streams', () => {
     expect(await lines()).toEqual(['api output']);
   });
 
+  it('uses the current default for an implicit log stream and subsequent tail changes', async () => {
+    const target = { resource: 'pod', namespace: 'default', name: 'example' };
+    const { rerender } = render(
+      <LogConsole {...workerProps} target={target} defaultContainer="worker" />,
+    );
+    sendLog('worker output');
+    rerender(
+      <LogConsole {...workerProps} target={target} containers={['api']} defaultContainer="api" />,
+    );
+    expect(sockets.at(-1)!.url.searchParams.get('container')).toBe('api');
+    sendLog('api output');
+    expect(await lines()).toEqual(['api output']);
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
+    fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
+    expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
+      container: 'api',
+      tailLines: '1000',
+    });
+  });
+
   it('keeps log options while waiting for the new pod’s capabilities', async () => {
     const api = { logs: true, defaultContainer: 'api', containers: ['api'] };
     const { pending } = delayCapabilityLookup();
@@ -309,6 +330,10 @@ describe('Pod log streams', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
         expect(sockets.at(-1)).toBe(original);
         expect(original.close).toHaveBeenCalledOnce();
+        expect(screen.getByTestId('console-error')).toBeVisible();
+        expect(screen.getByText('Log stream unavailable')).toBeVisible();
+        expect(screen.queryByRole('progressbar')).toBeNull();
+        expect(screen.queryAllByText('Opening the log stream…')).toHaveLength(0);
       }
     },
   );
@@ -445,6 +470,17 @@ describe('Pod log streams', () => {
       expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('500');
     },
   );
+
+  it('resumes without history when Pause lands in the same turn as ready', () => {
+    openWorker();
+    const pause = screen.getByRole('button', { name: 'Pause' });
+    act(() => {
+      sockets[0]!.handlers.onReady?.(workerCapabilities);
+      fireEvent.click(pause);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('0');
+  });
 
   it.each([false, true])(
     'resumes without history after ready and zero bytes (closed=%s)',

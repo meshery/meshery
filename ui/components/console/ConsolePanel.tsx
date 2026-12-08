@@ -13,7 +13,7 @@ import type { ConsoleKind, ConsoleTarget } from 'lib/console/protocol';
 import { describeConsoleError } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import TerminalConsole from './TerminalConsole';
-import LogConsole from './LogConsole';
+import { LogConsolePane } from './LogConsole';
 import { ConsolePaneHost } from './console-styles';
 
 export interface ConsolePanelProps {
@@ -138,13 +138,14 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
         focused={focused}
       />
     ) : (
-      <LogConsole
+      <LogConsolePane
         connectionId={connectionId}
         target={target}
         defaultContainer={capabilities?.defaultContainer}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
         awaitingCapabilities={awaitingCapabilities}
+        lookupFailed={Boolean(error) && !isFetching}
         focused={focused}
       />
     );

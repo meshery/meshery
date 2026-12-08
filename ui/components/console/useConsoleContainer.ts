@@ -35,13 +35,15 @@ export function useConsoleContainer(
   const pendingDefault = !requested && awaitingCapabilities;
   const next = {
     resourceKey,
-    requested: pendingDefault && kind === 'logs' ? null : requested,
+    requested,
     container: requested || (!awaitingCapabilities && defaultContainer) || '',
   };
   const [attachment, setAttachment] = useState(next);
   if (
     attachment.resourceKey !== resourceKey ||
-    (!pendingDefault && attachment.requested !== requested)
+    (!pendingDefault &&
+      (attachment.requested !== requested ||
+        (kind === 'logs' && attachment.container !== next.container)))
   ) {
     setAttachment(next);
   }
