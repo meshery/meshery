@@ -486,7 +486,11 @@ const MesheryPerformanceComponent_ = (props) => {
     });
     meshScanSubscriptionRef.current = {
       unsubscribe: () => {
+        if (!active) return;
         active = false;
+        if (meshScanSubscriptionRef.current) {
+          meshScanSubscriptionRef.current = null;
+        }
         subscription?.unsubscribe?.();
       },
     };

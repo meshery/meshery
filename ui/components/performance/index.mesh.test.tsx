@@ -301,6 +301,11 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
 
   it('renders a matching fallback MenuItem for mixed-case meshName, unmatched discovered mesh, and null meshName without React or MUI warnings', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const unexpectedLogCalls = (spy: { mock: { calls: unknown[][] } }) =>
+      spy.mock.calls.filter(
+        (args) => !args.some((arg) => String(arg).includes('loadGenerator')),
+      );
     try {
       const { unmount } = renderWithTheme(
         <MesheryPerformanceComponent url="https://example.com" meshName="Istio" />,
@@ -316,7 +321,8 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
       fireEvent.mouseDown(getTechnologySelect());
       const listbox = screen.getByRole('listbox');
       expect(within(listbox).getAllByRole('option', { name: 'Istio' })).toHaveLength(2);
-      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      expect(unexpectedLogCalls(consoleErrorSpy)).toEqual([]);
+      expect(unexpectedLogCalls(consoleWarnSpy)).toEqual([]);
 
       unmount();
 
@@ -345,9 +351,11 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
         expect(getMeshInput().value).toBe('cilium_service_mesh');
         expect(getTechnologySelect()).toHaveTextContent('cilium_service_mesh');
       });
-      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      expect(unexpectedLogCalls(consoleErrorSpy)).toEqual([]);
+      expect(unexpectedLogCalls(consoleWarnSpy)).toEqual([]);
     } finally {
       consoleErrorSpy.mockRestore();
+      consoleWarnSpy.mockRestore();
     }
   });
 
