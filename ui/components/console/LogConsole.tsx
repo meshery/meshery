@@ -50,14 +50,7 @@ const TAIL_OPTIONS = [100, 500, 1000, 5000];
 // RIS (ESC c) resets the terminal, including scrollback and the cursor line.
 const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
 
-/**
- * A log tail for the target container.
- *
- * Changing any stream parameter — container, follow, tail depth, previous
- * instance — rebuilds the URL, which tears down the old stream and opens a new
- * one. That is not a shortcut: the Kubernetes API fixes these when the log
- * stream is created and offers no way to renegotiate them on a live stream.
- */
+/** A log tail for the target container. */
 export const LogConsolePane: React.FC<
   LogConsoleProps & { retryCapabilityLookup?: (() => void) | undefined }
 > = (props) => {
@@ -87,8 +80,8 @@ export const LogConsolePane: React.FC<
     setPlayback('playing');
   }
 
-  // Pause/resume keeps the current buffer. A change to the target or log options
-  // starts a different stream, even if the host reuses this console.
+  // Keep the paused stream's history if Follow is toggled off and back on
+  // while its capability lookup is unresolved.
   const streamKey = JSON.stringify([
     connectionId,
     resource,
