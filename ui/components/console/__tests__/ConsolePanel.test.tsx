@@ -253,6 +253,12 @@ describe('Console panel retargeting', () => {
         expect(screen.getByTestId('console-error')).toBeVisible();
         expect(screen.queryByRole('progressbar')).toBeNull();
         expect(screen.queryAllByText('Opening the log stream…')).toHaveLength(0);
+        const follow = screen.getByTitle('Follow the stream');
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+        expect(fetch).toHaveBeenCalledTimes(3);
         expect(sockets.at(-1)).toBe(original);
         fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
         await waitFor(() => expect(sockets.at(-1)).not.toBe(original));
