@@ -48,8 +48,10 @@ var (
 // Example publishing to mesheryio docs
 // mesheryctl registry publish website $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw meshery.io/integrations meshery.io/assets/images/integration -o js
 
-// Example publishing to a remote provider
-// mesheryctl registry publish remote-provider $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw [models-output-path] [imgs-output-path]
+// Example publishing to a remote provider from /home/alice/project. These paths
+// write model definitions under /home/alice/project/models and icons under
+// /home/alice/project/assets/images.
+// mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID project/models project/assets/images
 
 // publishCmd represents the command for publishing model metadata to a website or remote provider.
 var publishCmd = &cobra.Command{
@@ -61,8 +63,9 @@ Remote-provider publishing writes each model definition to <model-name>/model.js
 For remote-provider and website md or mdx publishing, relative model and icon paths resolve from the parent of the current working directory. For website js publishing, image paths use that parent-relative base, while data.js and collection Markdown paths derive from the models output path relative to the current working directory.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/publish`,
 	Example: `
-// Publish To Remote Provider
-mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID [models-output-path] [imgs-output-path]
+// Publish to a remote provider from /home/alice/project. These paths resolve
+// to /home/alice/project/models and /home/alice/project/assets/images.
+mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID project/models project/assets/images
 
 // Publish To Website
 mesheryctl registry publish website GoogleCredential GoogleSheetID [models-output-path] [imgs-output-path] -o [md|mdx|js]

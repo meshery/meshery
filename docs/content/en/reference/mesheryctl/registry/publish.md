@@ -37,11 +37,11 @@ mesheryctl registry publish remote-provider [google-sheet-credential] [sheet-id]
 </div>
 </pre> 
 
-Publish To Remote Provider
+From `/home/alice/project`, these paths keep both output roots under that project: model definitions in `/home/alice/project/models` and icons in `/home/alice/project/assets/images`.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID [models-output-path] [imgs-output-path]
+mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID project/models project/assets/images
 
 </div>
 </div>
