@@ -71,7 +71,7 @@ var resultCmd = &cobra.Command{
 	Short: "List performance test results",
 	Long: `List all the available test results of a performance profile.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/result`,
-	Args: cobra.MinimumNArgs(0),
+	Args: validatePerfProfileArgs,
 	Example: `
 // List Test results (maximum 25 results)
 mesheryctl perf result saturday-profile
@@ -106,11 +106,6 @@ mesheryctl perf result saturday-profile --view
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
 			return err
-		}
-
-		// Throw error if a profile name is not provided
-		if len(args) == 0 {
-			return ErrNoProfileName()
 		}
 
 		rawProfileName := strings.Join(args, " ")
