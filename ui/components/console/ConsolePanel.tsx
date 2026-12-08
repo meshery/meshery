@@ -55,8 +55,8 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   // nested. RTK serializes the argument for its cache key, so an object literal
   // here does not re-fetch on every render.
   const {
-    data: capabilities,
-    isLoading,
+    currentData: capabilities,
+    isFetching,
     error,
   } = useGetConsoleCapabilitiesQuery(
     {
@@ -71,7 +71,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
 
   if (!active) return null;
 
-  if (isLoading) {
+  if (isFetching && !capabilities) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
         <CircularProgress size={24} />

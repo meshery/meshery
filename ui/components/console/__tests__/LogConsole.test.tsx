@@ -1,12 +1,22 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Terminal } from '@xterm/xterm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useConsoleSocket } from 'lib/console/useConsoleSocket';
+import type { ConsoleSocketHandlers } from 'lib/console/consoleSocket';
+import ConsolePanel from '../ConsolePanel';
 import LogConsole from '../LogConsole';
 
-vi.mock('lib/console/useConsoleSocket', () => ({
-  useConsoleSocket: vi.fn(() => ({ status: 'open', closed: null })),
+const getCapabilities = vi.hoisted(() => vi.fn());
+vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetConsoleCapabilitiesQuery: getCapabilities }));
+
+const sockets: { url: URL; handlers: ConsoleSocketHandlers }[] = [];
+vi.mock('lib/console/consoleSocket', () => ({
+  ConsoleSocket: class {
+    close = vi.fn();
+    constructor(url: string, handlers: ConsoleSocketHandlers) {
+      sockets.push({ url: new URL(url), handlers });
+    }
+  },
 }));
 
 // Use xterm's actual buffer and write queue without mounting its browser renderer.
@@ -21,9 +31,7 @@ vi.mock('../useXTerm', () => ({
 }));
 
 function sendLog(text: string) {
-  const socket = vi.mocked(useConsoleSocket).mock.lastCall?.[0];
-  expect(socket?.url).toBeTruthy();
-  socket?.onData?.(new TextEncoder().encode(text));
+  sockets.at(-1)!.handlers.onData?.(new TextEncoder().encode(text));
 }
 
 async function lines() {
@@ -46,6 +54,7 @@ function openWorker() {
 
 describe('Pod log streams', () => {
   beforeEach(() => {
+    sockets.length = 0;
     ready = true;
     terminal = new Terminal({ convertEol: true });
   });
@@ -64,7 +73,7 @@ describe('Pod log streams', () => {
       const sidecar = await screen.findByRole('option', { name: 'sidecar' });
       sendLog('pending worker output' + end);
       fireEvent.click(sidecar);
-      expect(vi.mocked(useConsoleSocket).mock.lastCall?.[0].url).toContain('container=sidecar');
+      expect(sockets.at(-1)!.url.searchParams.get('container')).toBe('sidecar');
       sendLog('sidecar: ready\n');
       expect(await lines()).toEqual(['sidecar: ready']);
     },
@@ -75,18 +84,74 @@ describe('Pod log streams', () => {
     const { rerender } = openWorker();
     fireEvent.mouseDown(screen.getByText('worker'));
     fireEvent.click(await screen.findByRole('option', { name: 'sidecar' }));
-    expect(vi.mocked(useConsoleSocket).mock.lastCall?.[0].enabled).toBe(false);
+    expect(sockets).toHaveLength(0);
 
     // Queue old bytes at creation, before React observes the ready terminal.
     terminal.write('pending worker output');
     ready = true;
     rerender(<LogConsole {...workerProps} />);
-    const socket = vi.mocked(useConsoleSocket).mock.lastCall?.[0];
-    expect(socket?.enabled).toBe(true);
-    expect(socket?.url).toContain('container=sidecar');
+    expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual(['sidecar']);
     sendLog('first sidecar line');
     expect(await lines()).toEqual(['first sidecar line']);
   });
+
+  it('uses the resolved container on the first request for a different pod', async () => {
+    const { rerender } = openWorker();
+    fireEvent.mouseDown(screen.getByText('worker'));
+    fireEvent.click(await screen.findByRole('option', { name: 'sidecar' }));
+    rerender(<LogConsole {...workerProps} target={{ ...workerProps.target }} />);
+    expect(screen.getByRole('combobox', { name: 'Container' })).toHaveTextContent('sidecar');
+    sendLog('old sidecar output');
+
+    rerender(
+      <LogConsole
+        {...workerProps}
+        target={{ ...workerProps.target, name: 'api-pod', container: 'api' }}
+        containers={['api']}
+      />,
+    );
+    const requests = sockets.filter(({ url }) => url.searchParams.get('name') === 'api-pod');
+    expect(requests.map(({ url }) => url.searchParams.get('container'))).toEqual(['api']);
+    sendLog('api output');
+    expect(await lines()).toEqual(['api output']);
+  });
+
+  it('waits for the new pod’s capabilities before opening its log socket', () => {
+    const worker = { logs: true, defaultContainer: 'worker', containers: ['worker'] };
+    const api = { logs: true, defaultContainer: 'api', containers: ['api'] };
+    const panel = (name: string) => (
+      <ConsolePanel connectionId="cluster" kind="logs" target={{ resource: 'pod', name }} />
+    );
+    getCapabilities.mockReturnValue({ data: worker, currentData: worker, isFetching: false });
+    const { rerender } = render(panel('worker-pod'));
+    getCapabilities.mockReturnValue({ data: worker, currentData: undefined, isFetching: true });
+    rerender(panel('api-pod'));
+    getCapabilities.mockReturnValue({ data: api, currentData: api, isFetching: false });
+    rerender(panel('api-pod'));
+    expect(
+      sockets.map(({ url }) => [url.searchParams.get('name'), url.searchParams.get('container')]),
+    ).toEqual([
+      ['worker-pod', 'worker'],
+      ['api-pod', 'api'],
+    ]);
+  });
+
+  it.each([false, true])(
+    'keeps the initial tail when paused before attachment (ready=%s)',
+    (initialReady) => {
+      ready = initialReady;
+      const { rerender } = openWorker();
+      expect(screen.getAllByText('Opening the log stream…')).toHaveLength(2);
+      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      ready = true;
+      rerender(<LogConsole {...workerProps} />);
+      expect(screen.getByText('Paused — the upstream stream is closed')).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+      expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('500');
+    },
+  );
 
   it.each([
     ['connection', { ...workerProps, connectionId: 'another-cluster' }],
@@ -95,19 +160,21 @@ describe('Pod log streams', () => {
     ['name', { ...workerProps, target: { ...workerProps.target, name: 'another-pod' } }],
   ] as const)('resets output and replays history when the %s changes', async (_field, props) => {
     const { rerender } = openWorker();
+    act(() => sockets.at(-1)!.handlers.onReady?.({ terminal: false, logs: true }));
     sendLog('original target');
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
-    expect(vi.mocked(useConsoleSocket).mock.lastCall?.[0].url).toContain('tailLines=0');
+    expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('0');
 
     rerender(<LogConsole {...props} />);
-    expect(vi.mocked(useConsoleSocket).mock.lastCall?.[0].url).toContain('tailLines=500');
+    expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('500');
     sendLog('new target');
     expect(await lines()).toEqual(['new target']);
   });
 
   it('preserves the unfinished line when resuming the same stream', async () => {
     openWorker();
+    act(() => sockets.at(-1)!.handlers.onReady?.({ terminal: false, logs: true }));
     sendLog('worker: ');
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));

@@ -65,7 +65,12 @@ const LogConsole: React.FC<LogConsoleProps> = ({
 }) => {
   const { resource, namespace, name } = target;
 
-  const [container, setContainer] = useState(target.container ?? '');
+  const address = [connectionId, resource, namespace ?? '', name];
+  const targetKey = JSON.stringify([...address, target.container ?? '']);
+  const [selection, setSelection] = useState<{ targetKey: string; container: string } | null>(null);
+  const selected = selection?.targetKey === targetKey && containers.includes(selection.container);
+  const container = selected ? selection.container : (target.container ?? '');
+  if (selection && !selected) setSelection(null);
   const [follow, setFollow] = useState(true);
   const [timestamps, setTimestamps] = useState(false);
   const [previous, setPrevious] = useState(false);
@@ -76,10 +81,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   // Pause/resume keeps the current buffer. A change to the target or log options
   // starts a different stream, even if the host reuses this console.
   const streamKey = JSON.stringify([
-    connectionId,
-    resource,
-    namespace ?? '',
-    name,
+    ...address,
     container,
     follow,
     timestamps,
@@ -141,11 +143,12 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   // Subscribe after the reset so the first frame always has a ready, clean terminal.
   const { status, closed } = useConsoleSocket({ url, enabled: ready, onData: write });
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
+  const opening = active && !paused && (!ready || (status !== 'open' && !closed));
 
   const togglePaused = useCallback(() => {
-    if (!paused) setResumeStreamKey(streamKey);
+    if (!paused && ready && (status === 'open' || closed?.opened)) setResumeStreamKey(streamKey);
     setPaused(!paused);
-  }, [paused, streamKey]);
+  }, [paused, ready, status, closed, streamKey]);
 
   const activeToggles = useMemo(
     () =>
@@ -165,7 +168,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
 
   const statusText = () => {
     if (paused) return 'Paused — the upstream stream is closed';
-    if (status === 'connecting') return 'Opening the log stream…';
+    if (opening) return 'Opening the log stream…';
     if (status === 'open') return follow ? 'Streaming…' : 'Loaded';
     if (failure) return 'Log stream failed';
     return follow ? 'Stream ended' : 'End of logs';
@@ -178,7 +181,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
         <ConsoleControls
           containers={containers}
           container={container}
-          onContainerChange={setContainer}
+          onContainerChange={(container) => setSelection({ targetKey, container })}
           query={query}
           onQueryChange={setQuery}
           onSearch={search}
@@ -255,7 +258,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
 
       <ConsoleSurface>
         <TerminalMount ref={containerRef} />
-        {status === 'connecting' && (
+        {opening && (
           <Box
             sx={{
               position: 'absolute',
