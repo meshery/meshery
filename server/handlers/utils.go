@@ -47,6 +47,9 @@ func writeJSONError(w http.ResponseWriter, message string, status int) {
 }
 
 func writeMeshkitError(w http.ResponseWriter, err error, status int) {
+	if status == http.StatusTooManyRequests {
+		forwardProviderRetryAfter(w, err)
+	}
 	httputil.WriteMeshkitError(w, err, status)
 }
 
@@ -108,6 +111,20 @@ func providerStatus(err error) int {
 // whole point of reading it back.
 func providerStatusOrInternal(err error) int {
 	return httputil.StatusForProviderError(err, http.StatusInternalServerError)
+}
+
+const defaultProviderRetryAfterSeconds = "1"
+
+// forwardProviderRetryAfter copies the validated delta-seconds form of the
+// provider's Retry-After header onto the downstream response. The API contract
+// requires every 429 response to include a positive delay, so a missing or
+// invalid provider value falls back to one second.
+func forwardProviderRetryAfter(w http.ResponseWriter, err error) {
+	retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+	if !ok {
+		retryAfter = defaultProviderRetryAfterSeconds
+	}
+	w.Header().Set("Retry-After", retryAfter)
 }
 
 const (
