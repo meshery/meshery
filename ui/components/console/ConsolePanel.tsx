@@ -47,6 +47,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
     currentData: capabilities,
     isFetching,
     error,
+    refetch,
   } = useConsoleCapabilities(connectionId, target, active);
   if (!active) return null;
 
@@ -119,7 +120,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
         awaitingCapabilities={awaitingCapabilities}
-        lookupFailed={Boolean(error)}
+        retryCapabilityLookup={error && !isFetching ? refetch : undefined}
         focused={focused}
       />
     );

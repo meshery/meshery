@@ -58,7 +58,9 @@ const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
  * one. That is not a shortcut: the Kubernetes API fixes these when the log
  * stream is created and offers no way to renegotiate them on a live stream.
  */
-export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean }> = (props) => {
+export const LogConsolePane: React.FC<LogConsoleProps & { retryCapabilityLookup?: () => void }> = (
+  props,
+) => {
   const {
     connectionId,
     target,
@@ -66,7 +68,7 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
     toolbarEnd,
     active = true,
     awaitingCapabilities = false,
-    lookupFailed = false,
+    retryCapabilityLookup,
     focused = true,
   } = props;
   const { resource, namespace, name } = target;
@@ -156,12 +158,18 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
   const opening =
     active &&
     !paused &&
-    ((!enabled && !lookupFailed && (!ready || awaitingCapabilities)) || status === 'connecting');
+    ((!enabled && !retryCapabilityLookup && (!ready || awaitingCapabilities)) ||
+      status === 'connecting');
 
+  const canResume = paused || Boolean(retryCapabilityLookup && !enabled);
   const togglePaused = useCallback(() => {
-    if (!paused && hasReceivedReady()) setResumeStreamKey(streamKey);
-    setPaused(!paused);
-  }, [paused, hasReceivedReady, streamKey]);
+    if (canResume) {
+      retryCapabilityLookup?.();
+    } else if (hasReceivedReady()) {
+      setResumeStreamKey(streamKey);
+    }
+    setPaused(!canResume);
+  }, [canResume, retryCapabilityLookup, hasReceivedReady, streamKey]);
 
   const activeToggles = useMemo(
     () =>
@@ -184,7 +192,7 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
     if (opening) return 'Opening the log stream…';
     if (status === 'open') return follow ? 'Streaming…' : 'Loaded';
     if (failure) return 'Log stream failed';
-    if (!container || (lookupFailed && !enabled)) return 'Log stream unavailable';
+    if (!container || (retryCapabilityLookup && !enabled)) return 'Log stream unavailable';
     return follow ? 'Stream ended' : 'End of logs';
   };
 
@@ -242,7 +250,7 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
 
         <Tooltip
           title={
-            paused
+            canResume
               ? 'Resume streaming (output produced while paused is not backfilled)'
               : 'Pause: close the upstream log stream'
           }
@@ -250,7 +258,7 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
           {/* Pausing is meaningless without follow: there is no live stream to stop. */}
           <Box component="span" sx={{ display: 'inline-flex' }}>
             <Button size="small" variant="outlined" onClick={togglePaused} disabled={!follow}>
-              {paused ? 'Resume' : 'Pause'}
+              {canResume ? 'Resume' : 'Pause'}
             </Button>
           </Box>
         </Tooltip>
@@ -295,7 +303,7 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
 const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
   const { connectionId, target, containers = [], defaultContainer, active = true } = props;
   const needsDefault = !target.container && !defaultContainer && containers.length !== 1;
-  const { currentData, isFetching, error } = useConsoleCapabilities(
+  const { currentData, isFetching, error, refetch } = useConsoleCapabilities(
     connectionId,
     target,
     active && needsDefault && !props.awaitingCapabilities,
@@ -317,7 +325,7 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
         }
         defaultContainer={capabilities?.defaultContainer ?? defaultContainer}
         awaitingCapabilities={props.awaitingCapabilities || awaitingDefault}
-        lookupFailed={Boolean(error) && !isFetching}
+        retryCapabilityLookup={error && !isFetching ? refetch : undefined}
       />
     </>
   );

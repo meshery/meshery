@@ -218,7 +218,7 @@ describe('Console panel retargeting', () => {
   it.each(['terminal', 'logs'] as const)(
     'keeps the live %s pane after a transient capability error',
     async (kind) => {
-      const { pending } = delayCapabilityLookup();
+      const { pending, fetch } = delayCapabilityLookup();
       const { rerender } = renderPanel(podPanel(kind, 'worker-pod'));
       await screen.findByRole('combobox', { name: 'Container' });
       if (kind === 'logs') {
@@ -240,14 +240,25 @@ describe('Console panel retargeting', () => {
         expect(original.send).toHaveBeenCalledWith(new TextEncoder().encode('pwd\n'));
       } else {
         expect(screen.getByRole('combobox', { name: 'Tail' })).toHaveTextContent('1000 lines');
+        const retry = Promise.withResolvers<Response>();
+        fetch.mockReturnValueOnce(retry.promise);
         fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
         fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
         expect(sockets.at(-1)).toBe(original);
         expect(original.close).toHaveBeenCalledOnce();
-        expect(screen.getByTestId('console-error')).toBeVisible();
-        expect(screen.getByText('Log stream unavailable')).toBeVisible();
-        expect(screen.queryByRole('progressbar')).toBeNull();
-        expect(screen.queryAllByText('Opening the log stream…')).toHaveLength(0);
+
+        retry.resolve(Response.json({}, { status: 503 }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+        await waitFor(() => expect(sockets.at(-1)).not.toBe(original));
+        expect(fetch).toHaveBeenCalledTimes(4);
+        expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
+          name: 'worker-pod',
+          container: 'worker',
+          tailLines: '0',
+        });
+        sendLog(' and recovery');
+        expect(await lines()).toEqual(['before lookup', 'after failure and recovery']);
       }
     },
   );
