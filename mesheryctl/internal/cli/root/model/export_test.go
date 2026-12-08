@@ -102,7 +102,8 @@ func TestExportModelToFile(t *testing.T) {
 
 	for _, tc := range []struct{ name, version string }{
 		{"default", ""},
-		{"bare", "0.7.2"},
+		{"bare 0.7.1", "0.7.1"},
+		{"bare 0.7.2", "0.7.2"},
 		{"prefixed", "v0.7.2"},
 		{"prerelease and build metadata", "0.7.2-rc.1+build.3"},
 	} {
