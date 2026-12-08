@@ -13,7 +13,7 @@ import { describeConsoleError, isTransientCapabilityError } from 'lib/console/er
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import TerminalConsole from './TerminalConsole';
 import { LogConsolePane } from './LogConsole';
-import { useConsoleCapabilities } from './useConsoleCapabilities';
+import { getLogContainers, useConsoleCapabilities } from './useConsoleCapabilities';
 import { ConsolePaneHost } from './console-styles';
 
 export interface ConsolePanelProps {
@@ -117,7 +117,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
         connectionId={connectionId}
         target={target}
         defaultContainer={capabilities?.defaultContainer}
-        containers={capabilities?.containers}
+        containers={getLogContainers(capabilities)}
         toolbarEnd={fullScreenControl}
         awaitingCapabilities={awaitingCapabilities}
         retryCapabilityLookup={error && !isFetching ? refetch : undefined}

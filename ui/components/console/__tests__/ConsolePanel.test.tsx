@@ -342,23 +342,28 @@ describe('Console panel retargeting', () => {
     expect(await lines()).toEqual(['one-time tail']);
   });
 
-  it('explains how to recover when the confirmed container list is empty', async () => {
-    const { pending } = delayCapabilityLookup();
-    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
-    await screen.findByRole('combobox', { name: 'Container' });
-    const [original] = sockets;
-    rerender(podPanel('logs', 'worker-pod', 'worker'));
-    pending.resolve(Response.json({ logs: true, containers: [] }));
+  it.each([{ logs: true }, { logs: true, containers: [] }])(
+    'closes the pinned stream and explains the empty container list for %j',
+    async (capabilities) => {
+      const { pending } = delayCapabilityLookup();
+      const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+      await screen.findByRole('combobox', { name: 'Container' });
+      const [original] = sockets;
+      rerender(podPanel('logs', 'worker-pod', 'worker'));
+      pending.resolve(Response.json(capabilities));
 
-    expect(
-      await screen.findByText(
-        'No containers are available for logs. Reopen the console to check again.',
-      ),
-    ).toBeVisible();
-    expect(original.close).toHaveBeenCalledOnce();
-    expect(sockets).toHaveLength(1);
-    expect(screen.queryByRole('combobox', { name: 'Container' })).toBeNull();
-  });
+      expect(
+        await screen.findByText(
+          'No containers are available for logs. Check the workload’s container list.',
+        ),
+      ).toBeVisible();
+      expect(original.close).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+      expect(sockets).toHaveLength(1);
+      expect(screen.queryByRole('combobox', { name: 'Container' })).toBeNull();
+    },
+  );
 
   it('waits for a valid selection when Resume finds the pinned container gone', async () => {
     const { pending, fetch } = delayCapabilityLookup();

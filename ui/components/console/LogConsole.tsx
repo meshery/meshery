@@ -27,7 +27,7 @@ import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
 import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
-import { useConsoleCapabilities } from './useConsoleCapabilities';
+import { getLogContainers, useConsoleCapabilities } from './useConsoleCapabilities';
 import ConsoleControls from './ConsoleControls';
 import {
   ConsoleSurface,
@@ -194,7 +194,7 @@ export const LogConsolePane: React.FC<
 
   const statusText = () => {
     if (!awaitingCapabilities && props.containers?.length === 0) {
-      return 'No containers are available for logs. Reopen the console to check again.';
+      return 'No containers are available for logs. Check the workload’s container list.';
     }
     if (paused) return 'Paused — the upstream stream is closed';
     if (opening) return 'Opening the log stream…';
@@ -335,9 +335,7 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
       {lookupError}
       <LogConsolePane
         {...props}
-        containers={
-          currentData && !currentData.logs ? [] : (capabilities?.containers ?? containers)
-        }
+        containers={getLogContainers(currentData) ?? containers}
         defaultContainer={capabilities?.defaultContainer ?? defaultContainer}
         awaitingCapabilities={props.awaitingCapabilities || awaitingDefault}
         retryCapabilityLookup={error && !isFetching ? refetch : undefined}
