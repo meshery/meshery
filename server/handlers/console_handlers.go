@@ -50,7 +50,7 @@ func (h *Handler) GetConsoleCapabilities(w http.ResponseWriter, req *http.Reques
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(caps); err != nil {
+	if err := json.NewEncoder(w).Encode(caps); err != nil && !isNilLogger(h.log) {
 		h.log.Error(models.ErrMarshal(err, "console capabilities"))
 	}
 }
@@ -83,6 +83,11 @@ func (h *Handler) TerminalConsoleHandler(w http.ResponseWriter, req *http.Reques
 // `follow=true` the socket stays open until the client leaves; otherwise it
 // closes once the available history has been sent.
 func (h *Handler) LogConsoleHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		h.rejectConsole(w, req, ErrRetrieveUserToken(errors.New("user unauthorized")), http.StatusUnauthorized)
+		return
+	}
+
 	opts, err := logOptionsFromQuery(req)
 	if err != nil {
 		h.rejectConsole(w, req, err, http.StatusBadRequest)
@@ -131,6 +136,11 @@ type runConsole func(ctx context.Context, driver console.Driver, target console.
 // is handed to the driver, and reported through rejectConsole, so the client
 // receives the same coded error whether it failed then or mid-stream.
 func (h *Handler) serveConsole(w http.ResponseWriter, req *http.Request, user *models.User, provider models.Provider, kind console.Kind, run runConsole) {
+	if user == nil {
+		h.rejectConsole(w, req, ErrRetrieveUserToken(errors.New("user unauthorized")), http.StatusUnauthorized)
+		return
+	}
+
 	driver, target, status, err := h.resolveConsoleDriver(req, provider)
 	if err != nil {
 		h.rejectConsole(w, req, err, status)
@@ -157,7 +167,9 @@ func (h *Handler) serveConsole(w http.ResponseWriter, req *http.Request, user *m
 	socket, err := console.Upgrade(w, req, h.log)
 	if err != nil {
 		// The upgrader has already written an HTTP error response.
-		h.log.Error(err)
+		if !isNilLogger(h.log) {
+			h.log.Error(err)
+		}
 		return
 	}
 
@@ -169,7 +181,9 @@ func (h *Handler) serveConsole(w http.ResponseWriter, req *http.Request, user *m
 		Type:         console.ControlReady,
 		Capabilities: &caps,
 	}); err != nil {
-		h.log.Debug("console client vanished before it was ready: " + err.Error())
+		if !isNilLogger(h.log) {
+			h.log.Debug("console client vanished before it was ready: " + err.Error())
+		}
 		socket.Close(console.CloseConsoleFailed, "client went away")
 		return
 	}
@@ -232,6 +246,9 @@ func (h *Handler) rejectConsole(w http.ResponseWriter, req *http.Request, err er
 // request the client got wrong, or a resource it may not touch, is not a server
 // fault.
 func (h *Handler) logConsoleError(err error, status int) {
+	if isNilLogger(h.log) {
+		return
+	}
 	if status < http.StatusInternalServerError {
 		h.log.Warn(err)
 		return
@@ -350,6 +367,9 @@ func consoleErrorStatus(err error) int {
 // can serve consoles is the registry's call, not this function's, which is what
 // keeps the handler free of Kubernetes.
 func fetchConnection(req *http.Request, token string, provider models.Provider) (*connections.Connection, int, error) {
+	if isNilProvider(provider) {
+		return nil, http.StatusInternalServerError, ErrNilProvider()
+	}
 	connectionID, err := uuid.FromString(mux.Vars(req)["connectionId"])
 	if err != nil || connectionID == uuid.Nil {
 		return nil, http.StatusBadRequest, ErrEmptyConnectionID()
@@ -360,6 +380,12 @@ func fetchConnection(req *http.Request, token string, provider models.Provider) 
 			statusCode = http.StatusInternalServerError
 		}
 		return nil, statusCode, err
+	}
+	if connection == nil {
+		if statusCode < http.StatusBadRequest {
+			statusCode = http.StatusNotFound
+		}
+		return nil, statusCode, ErrGetConnections(errors.New("connection not found"))
 	}
 	return connection, http.StatusOK, nil
 }
