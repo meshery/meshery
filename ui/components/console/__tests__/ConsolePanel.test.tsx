@@ -280,6 +280,42 @@ describe('Console panel retargeting', () => {
     },
   );
 
+  it('retries a blocked lookup after changing Tail before Pause', async () => {
+    const { pending, fetch } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    const [original] = sockets;
+    act(() => original.handlers.onReady?.(workerCapabilities));
+    sendLog('old tail');
+    rerender(podPanel('logs', 'worker-pod', 'worker'));
+    pending.resolve(Response.json({}, { status: 503 }));
+    await screen.findByTestId('console-error');
+    expect(original.close).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
+    fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    fireEvent.click(screen.getByTitle('Follow the stream'));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(sockets).toHaveLength(1);
+
+    const retry = Promise.withResolvers<Response>();
+    fetch.mockReturnValueOnce(retry.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(sockets).toHaveLength(1);
+    retry.resolve(Response.json(workerCapabilities));
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+      container: 'worker',
+      follow: 'false',
+      tailLines: '1000',
+    });
+    sendLog('new tail');
+    expect(await lines()).toEqual(['new tail']);
+  });
+
   it('waits for a valid selection when Resume finds the pinned container gone', async () => {
     const { pending, fetch } = delayCapabilityLookup();
     const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
