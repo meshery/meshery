@@ -478,7 +478,11 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 	page, _ := strconv.Atoi(q.Get("page"))
 	order := q.Get("order")
 	search := q.Get("search")
-	pageSize, _ := strconv.Atoi(q.Get("pagesize"))
+	pageSizeStr := q.Get("pageSize")
+	if pageSizeStr == "" {
+		pageSizeStr = q.Get("pagesize")
+	}
+	pageSize, _ := strconv.Atoi(pageSizeStr)
 
 	if pageSize > 25 {
 		pageSize = 25
