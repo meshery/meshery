@@ -249,7 +249,12 @@ describe('Console panel retargeting', () => {
         expect(original.close).toHaveBeenCalledOnce();
 
         retry.resolve(Response.json({}, { status: 503 }));
-        fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+        expect(await screen.findByText('Log stream unavailable')).toBeVisible();
+        expect(screen.getByTestId('console-error')).toBeVisible();
+        expect(screen.queryByRole('progressbar')).toBeNull();
+        expect(screen.queryAllByText('Opening the log stream…')).toHaveLength(0);
+        expect(sockets.at(-1)).toBe(original);
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
         await waitFor(() => expect(sockets.at(-1)).not.toBe(original));
         expect(fetch).toHaveBeenCalledTimes(4);
         expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
@@ -262,6 +267,31 @@ describe('Console panel retargeting', () => {
       }
     },
   );
+
+  it('waits for a valid selection when Resume finds the pinned container gone', async () => {
+    const { pending, fetch } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    act(() => sockets[0].handlers.onReady?.(workerCapabilities));
+    sendLog('worker history');
+    rerender(podPanel('logs', 'worker-pod', 'worker'));
+    pending.resolve(Response.json({}, { status: 503 }));
+    await screen.findByTestId('console-error');
+    fetch.mockResolvedValueOnce(Response.json({ logs: true, containers: ['api'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Container' }));
+    const api = await screen.findByRole('option', { name: 'api' });
+    expect(sockets).toHaveLength(1);
+    fireEvent.click(api);
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+      container: 'api',
+      tailLines: '500',
+    });
+    sendLog('api history');
+    expect(await lines()).toEqual(['api history']);
+  });
 
   it.each(['terminal', 'logs'] as const)(
     'honors an explicit host container after a manual %s selection',

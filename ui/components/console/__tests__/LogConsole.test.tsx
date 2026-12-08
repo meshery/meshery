@@ -137,6 +137,15 @@ describe('Pod log streams', () => {
     expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual(['sidecar']);
   });
 
+  it('does not offer Resume after the first capability lookup fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    render(<LogConsole connectionId="cluster" target={podAddress} />);
+    expect(await screen.findByTestId('console-error')).toBeVisible();
+    expect(screen.getByText('Log stream unavailable')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(sockets).toHaveLength(0);
+  });
+
   it('resolves standalone logs inside an extension with its own Redux store', async () => {
     const host = configureStore({ reducer: () => ({ label: 'Extension tools' }) });
     const HostToolbar = () => <span>{useSelector((state: { label: string }) => state.label)}</span>;
