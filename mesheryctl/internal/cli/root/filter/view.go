@@ -185,6 +185,9 @@ mesheryctl filter view "filter name"
 
 // fetchFilterSearch collects every page so that selection can consider exact
 // matches and duplicates even when the provider caps the requested page size.
+// Repeated non-zero filter IDs from overlapping pages are dropped; if a page
+// adds no new filter without reaching TotalCount, the search fails instead of
+// looping. Distinct filters that share a name are retained.
 func fetchFilterSearch(name string, fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
 	const requestedPageSize = 10000
 	result := &models.MesheryFilterPage{}
