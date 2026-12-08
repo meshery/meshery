@@ -51,7 +51,7 @@ func (fv *FlagValidator) Validate(s interface{}) error {
 	return nil
 }
 
-// IsSemver returns true if the string matches Meshery's supported model-version format (^vMAJOR.MINOR.PATCH...).
+// IsSemver reports whether version is a semantic version with a leading v.
 func IsSemver(version string) bool {
 	return vSemverRegex.MatchString(version)
 }
