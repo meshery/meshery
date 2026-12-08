@@ -467,3 +467,53 @@ func TestDeleteCmdByUUIDRejectsInvalidProfileResponses(t *testing.T) {
 		})
 	}
 }
+
+// TestDeleteCmdEncodesSearchTerm pins that `perf delete <name>` sends a name
+// with reserved characters to the server as exactly one search value, encoded
+// once: fetchPerformanceProfiles escapes it, so the caller must pass it raw or
+// the server receives "a%26b%23c%25" instead of "a&b#c%".
+func TestDeleteCmdEncodesSearchTerm(t *testing.T) {
+	const name = "a&b#c%"
+	const profileID = "a947dff3-1415-4ca6-8922-e35b3232bd78"
+
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	resetVariables()
+	t.Cleanup(resetVariables)
+
+	previousSilent := utils.SilentFlag
+	t.Cleanup(func() { utils.SilentFlag = previousSilent })
+
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	testToken := filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
+
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+	var searches [][]string
+	httpmock.RegisterResponder(http.MethodGet, profileURL,
+		func(req *http.Request) (*http.Response, error) {
+			searches = append(searches, req.URL.Query()["search"])
+			return httpmock.NewStringResponse(http.StatusOK,
+				fmt.Sprintf(`{"page":0,"pageSize":25,"totalCount":1,"profiles":[{"id":%q,"name":%q}]}`, profileID, name)), nil
+		})
+	httpmock.RegisterResponder(http.MethodDelete, profileURL+"/"+profileID,
+		httpmock.NewStringResponder(http.StatusOK, `{}`))
+
+	PerfCmd.SetArgs([]string{"delete", name, "--yes", "--token", testToken})
+	if err := PerfCmd.Execute(); err != nil {
+		t.Fatalf("perf delete %q: %v", name, err)
+	}
+
+	if len(searches) != 1 {
+		t.Fatalf("expected 1 profile search, got %d", len(searches))
+	}
+	if got := searches[0]; len(got) != 1 || got[0] != name {
+		t.Errorf("search = %q, want [%q]", got, name)
+	}
+	if calls := httpmock.GetCallCountInfo()["DELETE "+profileURL+"/"+profileID]; calls != 1 {
+		t.Errorf("expected the matching profile to be deleted once, got %d DELETE request(s)", calls)
+	}
+}

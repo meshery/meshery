@@ -16,7 +16,6 @@ package perf
 
 import (
 	"fmt"
-	"net/url"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -60,7 +59,7 @@ mesheryctl perf delete test-3 --yes
 			}
 			profile = *p
 		} else {
-			profiles, err := fetchAllPerformanceProfiles(baseURL, url.QueryEscape(args[0]))
+			profiles, err := fetchAllPerformanceProfiles(baseURL, args[0])
 			if err != nil {
 				utils.Log.Error(err)
 				return err

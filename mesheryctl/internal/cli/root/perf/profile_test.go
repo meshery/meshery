@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
@@ -259,6 +262,63 @@ func TestFormatAdditionalOptions(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 				assert.Equal(t, tt.expected, result)
+			}
+		})
+	}
+}
+
+// TestProfileSearchEncoding pins that `perf profile` and `perf result` send the
+// profile name to the server as exactly one, intact search value: reserved
+// characters must not inject parameters (&), truncate the query (#) or make the
+// URL unparseable (%), and unquoted words are joined with a plain space.
+func TestProfileSearchEncoding(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantSearch string
+	}{
+		{"profile with reserved characters", []string{"profile", "a&b#c%"}, "a&b#c%"},
+		{"profile with injected parameter", []string{"profile", "a&page=99"}, "a&page=99"},
+		{"profile with unquoted words", []string{"profile", "my", "profile"}, "my profile"},
+		{"result with reserved characters", []string{"result", "a&b#c%"}, "a&b#c%"},
+		{"result with quoted space", []string{"result", "my profile"}, "my profile"},
+	}
+
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	testToken := filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			resetVariables()
+			t.Cleanup(resetVariables)
+
+			var queries []url.Values
+			httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/performance/profiles",
+				func(req *http.Request) (*http.Response, error) {
+					queries = append(queries, req.URL.Query())
+					return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+				})
+
+			// No profile matches, so `perf result` fails with ErrNoProfileFound;
+			// only the request it made is under test.
+			PerfCmd.SetArgs(append(tt.args, "--token", testToken))
+			_ = PerfCmd.Execute()
+
+			if len(queries) != 1 {
+				t.Fatalf("expected 1 request, got %d", len(queries))
+			}
+			q := queries[0]
+			if got := q["search"]; len(got) != 1 || got[0] != tt.wantSearch {
+				t.Errorf("search = %q, want [%q]", got, tt.wantSearch)
+			}
+			if got := q["page"]; len(got) != 1 || got[0] != "0" {
+				t.Errorf("page = %q, want [\"0\"]", got)
 			}
 		})
 	}
