@@ -280,6 +280,9 @@ enable = false
     [[module.imports.mounts]]
       source = "layouts/partials/page-markdown-link.html"
       target = "layouts/partials/page-markdown-link.html"
+    [[module.imports.mounts]]
+      source = "layouts/_default/sitemap.xml"
+      target = "layouts/_default/sitemap.xml"
 
   [[module.mounts]]
     source = "static"
