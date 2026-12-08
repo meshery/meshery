@@ -457,7 +457,7 @@ const MesheryPerformanceComponent_ = (props) => {
       next: (res) => {
         if (!active) return;
         let result = res?.controlPlanesState;
-        if (typeof result !== 'undefined' && Object.keys(result).length > 0) {
+        if (Array.isArray(result) && result.length > 0) {
           const adaptersList = [];
           let discoveredMesh = '';
           result.forEach((mesh) => {

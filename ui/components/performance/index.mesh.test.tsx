@@ -386,6 +386,26 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
     });
 
     await act(async () => {
+      emitControlPlanes?.({
+        controlPlanesState: [{ name: 'istio', members: [{ name: 'istiod' }] }],
+      });
+    });
+
+    await waitFor(() => {
+      expect(getMeshInput().value).toBe('istio');
+    });
+
+    await act(async () => {
+      emitControlPlanes?.({
+        controlPlanesState: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(getMeshInput().value).toBe('');
+    });
+
+    await act(async () => {
       fireEvent.click(screen.getByText('Save Profile'));
     });
 
