@@ -525,3 +525,59 @@ func TestFill_NamespaceValueContainingReferenceIsResolvedAgainByConfiguration(t 
 		t.Errorf("expected dependsOn ['$(#ref.region)-x'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
 	}
 }
+
+func TestPatternHasFillerReferences_SkipsCleanDesigns(t *testing.T) {
+	cleanJSON := `{
+		"name": "clean-design",
+		"components": [
+			{
+				"id": "11111111-1111-1111-1111-111111111111",
+				"displayName": "web",
+				"component": {"kind": "Deployment", "version": "apps/v1"},
+				"model": {"name": "kubernetes", "model": {"version": "v1.25.0"}},
+				"configuration": {
+					"metadata": {"namespace": "default"},
+					"spec": {"env": ["$(POD_NAME)", "$HOME"]}
+				}
+			}
+		]
+	}`
+	var cleanPattern pattern.PatternFile
+	if err := json.Unmarshal([]byte(cleanJSON), &cleanPattern); err != nil {
+		t.Fatalf("unmarshal clean design: %v", err)
+	}
+	if patternHasFillerReferences(&cleanPattern) {
+		t.Fatal("expected clean design without $(#ref...) to bypass full-design flattening")
+	}
+
+	var stageErr error
+	nextCalled := false
+	Filler(false)(&Data{Pattern: &cleanPattern}, nil, func(_ *Data, err error) {
+		nextCalled = true
+		stageErr = err
+	})
+	if !nextCalled || stageErr != nil {
+		t.Fatalf("Filler on clean design: nextCalled=%v err=%v", nextCalled, stageErr)
+	}
+
+	// Verify detection across each supported reference target field.
+	refJSON := `{
+		"name": "ref-design",
+		"components": [
+			{
+				"id": "22222222-2222-2222-2222-222222222222",
+				"displayName": "worker",
+				"component": {"kind": "Deployment", "version": "apps/v1"},
+				"model": {"name": "kubernetes", "model": {"version": "v1.25.0"}},
+				"metadata": {"dependsOn": ["$(#ref.components.0.displayName)"]}
+			}
+		]
+	}`
+	var refPattern pattern.PatternFile
+	if err := json.Unmarshal([]byte(refJSON), &refPattern); err != nil {
+		t.Fatalf("unmarshal ref design: %v", err)
+	}
+	if !patternHasFillerReferences(&refPattern) {
+		t.Fatal("expected $(#ref...) inside dependsOn to be detected")
+	}
+}

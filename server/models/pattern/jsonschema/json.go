@@ -75,6 +75,9 @@ func Load(schemaBytes []byte) (*openapi3.Schema, error) {
 	return s, nil
 }
 
+// Schema is a compiled OpenAPI 3.0 schema object used for component validation.
+type Schema = openapi3.Schema
+
 // ValidateBytes validates the JSON document dataBytes against the schema in
 // schemaBytes. It returns an error wrapping ErrSchemaCreate if the schema
 // cannot be loaded, a *ValidationError if the document does not match the
@@ -85,6 +88,15 @@ func ValidateBytes(_ context.Context, schemaBytes, dataBytes []byte) error {
 	s, err := Load(schemaBytes)
 	if err != nil {
 		return err
+	}
+	return ValidateBytesWithSchema(s, dataBytes)
+}
+
+// ValidateBytesWithSchema validates the JSON document dataBytes against a
+// pre-loaded schema s without re-hashing or looking up the schema bytes.
+func ValidateBytesWithSchema(s *Schema, dataBytes []byte) error {
+	if s == nil {
+		return fmt.Errorf("%w: schema is nil", ErrSchemaCreate)
 	}
 	var data interface{}
 	if err := json.Unmarshal(dataBytes, &data); err != nil {
