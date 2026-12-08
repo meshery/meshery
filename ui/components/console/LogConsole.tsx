@@ -1,7 +1,6 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactReduxContext } from 'react-redux';
 import {
-  Alert,
   Box,
   Button,
   CachedIcon,
@@ -59,7 +58,10 @@ const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
  * parameters when it opens a log stream and cannot change them on a live one.
  */
 export const LogConsolePane: React.FC<
-  LogConsoleProps & { retryCapabilityLookup?: (() => void) | undefined }
+  LogConsoleProps & {
+    retryCapabilityLookup?: (() => void) | undefined;
+    unsupportedReason?: string | undefined;
+  }
 > = (props) => {
   const {
     connectionId,
@@ -69,6 +71,7 @@ export const LogConsolePane: React.FC<
     active = true,
     awaitingCapabilities = false,
     retryCapabilityLookup,
+    unsupportedReason,
     focused = true,
   } = props;
   const { resource, namespace, name } = target;
@@ -164,6 +167,7 @@ export const LogConsolePane: React.FC<
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
   const opening =
     active &&
+    !unsupportedReason &&
     !paused &&
     ((!enabled && !retryCapabilityLookup && (!ready || awaitingCapabilities)) ||
       status === 'connecting');
@@ -194,6 +198,7 @@ export const LogConsolePane: React.FC<
   }, []);
 
   const statusText = () => {
+    if (unsupportedReason) return unsupportedReason;
     if (!awaitingCapabilities && props.containers?.length === 0) {
       return 'No containers are available for logs. Check the workload’s container list.';
     }
@@ -328,14 +333,11 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
     <ConsoleErrorAlert error={describeConsoleError(error, target.name)} />
   );
   if (error && !isTransientCapabilityError(error)) return lookupError;
-  if (!error && currentData && !currentData.logs) {
-    return (
-      <Alert severity="info" variant="outlined">
-        {currentData.reason || 'Logs are unavailable for this resource.'}
-      </Alert>
-    );
-  }
 
+  const unsupportedReason =
+    !error && currentData && !currentData.logs
+      ? currentData.reason || 'Logs are unavailable for this resource.'
+      : undefined;
   const capabilities = currentData?.logs ? currentData : undefined;
   const awaitingDefault = needsDefault && (!active || isFetching || Boolean(error));
   return (
@@ -343,6 +345,7 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
       {lookupError}
       <LogConsolePane
         {...props}
+        unsupportedReason={unsupportedReason}
         containers={getLogContainers(currentData) ?? containers}
         defaultContainer={capabilities?.defaultContainer ?? defaultContainer}
         awaitingCapabilities={props.awaitingCapabilities || awaitingDefault}
