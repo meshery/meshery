@@ -186,11 +186,13 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		// could not be queued. Keep the runtime tracker consistent with it.
 		applyTrackerUpdate()
 		h.log.Error(ErrRecordPreferences(err))
-		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusServiceUnavailable)
-		return
+		if req.Method != http.MethodDelete {
+			writeMeshkitError(w, ErrRecordPreferences(err), http.StatusServiceUnavailable)
+			return
+		}
+	} else {
+		applyTrackerUpdate()
 	}
-
-	applyTrackerUpdate()
 
 	err = json.NewEncoder(w).Encode(meshAdapters)
 	if err != nil {

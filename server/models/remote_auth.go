@@ -117,6 +117,49 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 	return l.refreshTokenWithContext(ctx, tokenString)
 }
 
+// tokenForExport returns a refreshed token when one is already cached or
+// waits for an in-flight refresh. It never starts a refresh itself.
+func (l *RemoteProvider) tokenForExport(ctx context.Context, tokenString string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	refreshKey := tokenRefreshKey(tokenString)
+
+	l.TokenStoreMut.Lock()
+	if cached := strings.TrimSpace(l.TokenStore[tokenString]); cached != "" {
+		l.TokenStoreMut.Unlock()
+		return cached, nil
+	}
+
+	call := l.refreshCalls[refreshKey]
+	if call == nil {
+		l.TokenStoreMut.Unlock()
+		return tokenString, nil
+	}
+	if call.outcomeUnknown {
+		l.TokenStoreMut.Unlock()
+		return "", errTokenRefreshOutcomeUnknown
+	}
+	l.TokenStoreMut.Unlock()
+
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return "", call.err
+		}
+		if strings.TrimSpace(call.token) == "" {
+			return "", errors.New("token refresh completed without a replacement token")
+		}
+		return call.token, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
 // refreshTokenWithContext refreshes a token without holding TokenStoreMut
 // during network I/O. Concurrent refreshes for the same token share one
 // in-flight request under a detached bounded context, and every caller can
@@ -239,6 +282,11 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 		return "", ErrMarshal(err, "refreshing token")
 	}
 
+	refreshURL, err := url.JoinPath(l.RemoteProviderURL, "refresh")
+	if err != nil {
+		return "", fmt.Errorf("failed to build token refresh URL: %w", err)
+	}
+
 	client := l.refreshHTTPClient
 	if client == nil {
 		client = &http.Client{}
@@ -267,7 +315,7 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 		req, reqErr := http.NewRequestWithContext(
 			attemptCtx,
 			http.MethodPost,
-			l.RemoteProviderURL+"/refresh",
+			refreshURL,
 			bytes.NewReader(jsonString),
 		)
 		if reqErr != nil {

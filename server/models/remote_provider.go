@@ -481,7 +481,7 @@ func (l *ProviderProperties) DownloadProviderExtensionPackage(log logger.Handler
 // PackageLocation returns the location of where the package for the current
 // provider is located
 func (l *ProviderProperties) PackageLocation() string {
-	return path.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
+	return filepath.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
 }
 
 // DownloadProviderExtensionPackage downloads an extension package from one
@@ -4751,35 +4751,50 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	http.Redirect(w, r, redirectURL, http.StatusFound)
 }
 
-// UpdateToken - in case the token was refreshed, this routine updates the response with the new token
-func (l *RemoteProvider) UpdateToken(w http.ResponseWriter, r *http.Request) string {
-	l.TokenStoreMut.Lock()
-	defer l.TokenStoreMut.Unlock()
-
-	tokenString, _ := l.GetToken(r)
-	newts := l.TokenStore[tokenString]
-	if newts != "" {
-		l.Log.Debug("set updated token: ", newts)
-		l.SetJWTCookie(w, newts)
-		return newts
+// UpdateTokenWithError returns the current token, waiting for an already
+// running refresh so an older credential is never injected into the request.
+func (l *RemoteProvider) UpdateTokenWithError(w http.ResponseWriter, r *http.Request) (string, error) {
+	tokenString, err := l.GetToken(r)
+	if err != nil {
+		return "", err
 	}
 
-	return tokenString
+	newToken, err := l.tokenForExport(r.Context(), tokenString)
+	if err != nil {
+		return "", ErrTokenRefresh(err)
+	}
+	if newToken != tokenString {
+		l.Log.Debug("set updated token: ", newToken)
+		l.SetJWTCookie(w, newToken)
+	}
+	return newToken, nil
+}
+
+// UpdateToken preserves the Provider interface for existing implementations.
+func (l *RemoteProvider) UpdateToken(w http.ResponseWriter, r *http.Request) string {
+	token, err := l.UpdateTokenWithError(w, r)
+	if err != nil {
+		l.Log.Error(err)
+		return ""
+	}
+	return token
 }
 
 // ExtractToken - Returns the auth token and the provider type
 func (l *RemoteProvider) ExtractToken(w http.ResponseWriter, r *http.Request) {
-	l.TokenStoreMut.Lock()
-	defer l.TokenStoreMut.Unlock()
-
 	tokenString, err := l.GetToken(r)
 	if err != nil {
-		l.Log.Error(ErrGetToken(err))
+		l.Log.Error(err)
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
 		return
 	}
-	newts := l.TokenStore[tokenString]
-	if newts != "" {
-		tokenString = newts
+
+	tokenString, err = l.tokenForExport(r.Context(), tokenString)
+	if err != nil {
+		err = ErrTokenRefresh(err)
+		l.Log.Error(err)
+		httputil.WriteMeshkitError(w, err, httputil.StatusForProviderError(err, http.StatusBadGateway))
+		return
 	}
 
 	resp := map[string]interface{}{

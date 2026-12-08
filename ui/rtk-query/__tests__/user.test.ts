@@ -139,6 +139,45 @@ describe('user endpoints', () => {
     expect(mod.getAllUsers).toBeTypeOf('function');
   });
 
+  it('recognizes locally saved preferences when remote sync enqueueing fails', async () => {
+    const { userMod } = await setupStore();
+    const message =
+      'preference saved locally but remote synchronization was not queued: queue full';
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
+        data: { error: message },
+      }),
+    ).toBe(true);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        error: {
+          status: 503,
+          data: { error: message },
+        },
+      }),
+    ).toBe(true);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
+        data: { error: 'an unrelated service error' },
+      }),
+    ).toBe(false);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 500,
+        data: { error: message },
+      }),
+    ).toBe(false);
+
+    expect(userMod.isPreferenceSavedLocallyError(null)).toBe(false);
+    expect(userMod.isPreferenceSavedLocallyError('service unavailable')).toBe(false);
+  });
+
   it('getLoadTestPrefs GETs /api/user/prefs with context query and coerces legacy wrk2 to fortio', async () => {
     fetchMock.mockResolvedValue(
       okResponse({

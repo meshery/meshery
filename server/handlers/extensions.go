@@ -5,7 +5,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/http"
-	"path"
+	"path/filepath"
 	"plugin"
 	"sync"
 
@@ -54,7 +54,7 @@ func (h *Handler) LoadExtensionFromPackage(_ http.ResponseWriter, _ *http.Reques
 	if len(props.Extensions.GraphQL) > 0 {
 		packagePath = props.Extensions.GraphQL[0].Path
 	}
-	pluginPath := path.Join(props.PackageLocation(), packagePath)
+	pluginPath := filepath.Join(props.PackageLocation(), packagePath)
 
 	if err, loaded := loadedExtensionPackages[pluginPath]; loaded {
 		return err

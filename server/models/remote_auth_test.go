@@ -607,8 +607,9 @@ type initialErrObservedContext struct {
 }
 
 func (c *initialErrObservedContext) Err() error {
+	err := c.Context.Err()
 	c.once.Do(func() { close(c.checked) })
-	return c.Context.Err()
+	return err
 }
 
 // doneObservedContext signals when the caller begins waiting on an existing
@@ -737,6 +738,173 @@ func TestRemoteProviderRefreshTokenCoalescesConcurrentCalls(t *testing.T) {
 
 	if got := atomic.LoadInt32(&refreshCalls); got != 1 {
 		t.Errorf("expected exactly one HTTP refresh request, got %d", got)
+	}
+}
+
+func TestRemoteProviderUpdateTokenWaitsForInFlightRefresh(t *testing.T) {
+	release := make(chan struct{})
+	requestStart := make(chan struct{})
+	var releaseOnce sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requestStart)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"refreshed-token"}`)
+	}))
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	type refreshResult struct {
+		token string
+		err   error
+	}
+	ownerResult := make(chan refreshResult, 1)
+	go func() {
+		token, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+		ownerResult <- refreshResult{token: token, err: err}
+	}()
+
+	select {
+	case <-requestStart:
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner refresh request did not start")
+	}
+
+	waiterCtx := &doneObservedContext{
+		Context:  context.Background(),
+		observed: make(chan struct{}),
+	}
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/user/token", nil).WithContext(waiterCtx)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "original-token"})
+
+	exportResult := make(chan refreshResult, 1)
+	go func() {
+		token, err := provider.UpdateTokenWithError(recorder, req)
+		exportResult <- refreshResult{token: token, err: err}
+	}()
+
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("token export did not wait on the in-flight refresh")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+
+	select {
+	case got := <-ownerResult:
+		if got.err != nil {
+			t.Fatalf("owner refresh returned error: %v", got.err)
+		}
+		if got.token != "refreshed-token" {
+			t.Fatalf("owner refresh returned %q, want refreshed-token", got.token)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner refresh did not complete")
+	}
+
+	select {
+	case got := <-exportResult:
+		if got.err != nil {
+			t.Fatalf("token export returned error: %v", got.err)
+		}
+		if got.token != "refreshed-token" {
+			t.Fatalf("token export returned %q, want refreshed-token", got.token)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("token export did not complete")
+	}
+
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != TokenCookieName || cookies[0].Value != "refreshed-token" {
+		t.Fatalf("token export cookie = %#v, want refreshed token cookie", cookies)
+	}
+}
+
+func TestRemoteProviderUpdateTokenDoesNotExportAfterAmbiguousRefreshFailure(t *testing.T) {
+	release := make(chan struct{})
+	requestStart := make(chan struct{})
+	var releaseOnce sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requestStart)
+		<-release
+		http.Error(w, "refresh outcome unavailable", http.StatusInternalServerError)
+	}))
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	ownerResult := make(chan error, 1)
+	go func() {
+		_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+		ownerResult <- err
+	}()
+
+	select {
+	case <-requestStart:
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner refresh request did not start")
+	}
+
+	waiterCtx := &doneObservedContext{
+		Context:  context.Background(),
+		observed: make(chan struct{}),
+	}
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/user/token", nil).WithContext(waiterCtx)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "original-token"})
+
+	type exportResult struct {
+		token string
+		err   error
+	}
+	result := make(chan exportResult, 1)
+	go func() {
+		token, err := provider.UpdateTokenWithError(recorder, req)
+		result <- exportResult{token: token, err: err}
+	}()
+
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("token export did not wait on the in-flight refresh")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+
+	select {
+	case err := <-ownerResult:
+		if err == nil {
+			t.Fatal("owner refresh unexpectedly succeeded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner refresh did not complete")
+	}
+
+	select {
+	case got := <-result:
+		if got.err == nil {
+			t.Fatal("token export unexpectedly succeeded after ambiguous refresh failure")
+		}
+		if got.token != "" {
+			t.Fatalf("token export returned stale token %q", got.token)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("token export did not return after refresh failure")
+	}
+
+	if cookies := recorder.Result().Cookies(); len(cookies) != 0 {
+		t.Fatalf("token export set cookies after refresh failure: %#v", cookies)
 	}
 }
 
@@ -1491,6 +1659,28 @@ func TestRemoteProviderRefreshDoesNotRetryDialErrorAfterConnectionAcquired(t *te
 	}
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("HTTP attempts after second caller = %d, want exactly 1", got)
+	}
+}
+
+func TestRemoteProviderRefreshNormalizesTrailingSlash(t *testing.T) {
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"refreshed-token"}`)
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL+"/")
+	token, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if err != nil {
+		t.Fatalf("refresh with trailing slash in provider URL failed: %v", err)
+	}
+	if token != "refreshed-token" {
+		t.Fatalf("refreshed token = %q, want %q", token, "refreshed-token")
+	}
+	if gotPath != "/refresh" {
+		t.Fatalf("refresh request path = %q, want %q", gotPath, "/refresh")
 	}
 }
 

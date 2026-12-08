@@ -52,6 +52,7 @@ import {
   useGetUserPrefQuery,
   useUpdateUserPrefMutation,
   useUpdateUserPrefWithContextMutation,
+  isPreferenceSavedLocallyError,
 } from '@/rtk-query/user';
 import { ThemeTogglerCore } from '@/theme/hooks';
 import { SecondaryTab, SecondaryTabs } from '../dashboard/style';
@@ -263,7 +264,20 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
           notify({ message: msg, event_type: val ? EVENT_TYPES.SUCCESS : EVENT_TYPES.INFO });
         }
       })
-      .catch(() => {
+      .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          // The backend committed this preference locally. Keep the UI in
+          // sync with that saved value, while warning that remote sync is pending.
+          lastSavedAnalyticsRef.current = JSON.parse(requestBody);
+          updateProgress({ showProgress: false });
+          notify({
+            message:
+              'Your preference was saved locally, but remote synchronization was not queued.',
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
+
         // The switch was flipped before the request; put it back so it
         // matches the preference that is still saved.
         const saved = lastSavedAnalyticsRef.current;

@@ -147,7 +147,7 @@ vi.mock('../../css/icons.styles', () => ({
 }));
 
 vi.mock('../../lib/event-types', () => ({
-  EVENT_TYPES: { SUCCESS: 'success', ERROR: 'error' },
+  EVENT_TYPES: { SUCCESS: 'success', WARNING: 'warning', ERROR: 'error' },
 }));
 
 vi.mock('../../utils/hooks/useNotification', () => ({
@@ -163,6 +163,16 @@ vi.mock('@/rtk-query/user', () => ({
   useGetUserPrefQuery: (...args: any[]) => mockUseGetUserPrefQuery(...args),
   useUpdateUserPrefMutation: () => [updateUserPref, catalogMutationReturn],
   useUpdateUserPrefWithContextMutation: () => [updateUserPrefWithContext],
+  isPreferenceSavedLocallyError: (error: any) => {
+    const response = error?.error ?? error;
+    return (
+      response?.status === 503 &&
+      typeof response?.data?.error === 'string' &&
+      response.data.error.includes(
+        'preference saved locally but remote synchronization was not queued',
+      )
+    );
+  },
 }));
 
 vi.mock('@/theme/hooks', () => ({
@@ -281,6 +291,33 @@ describe('UserPreference', () => {
         }),
       );
       expect(toggle).not.toBeChecked();
+    },
+  );
+
+  it.each(['UsageStatsPreference', 'PerfResultPreference'])(
+    'keeps the %s switch on when it was saved locally but remote sync was not queued',
+    async (testId) => {
+      updateUserPrefWithContext.mockImplementationOnce(() => ({
+        unwrap: () =>
+          Promise.reject({
+            status: 503,
+            data: {
+              error:
+                'preference saved locally but remote synchronization was not queued: queue full',
+            },
+          }),
+      }));
+      render(<UserPreference anonymousStats={false} perfResultStats={false} />);
+      const toggle = screen.getByTestId(testId);
+      fireEvent.click(toggle);
+
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith({
+          message: 'Your preference was saved locally, but remote synchronization was not queued.',
+          event_type: 'warning',
+        }),
+      );
+      expect(toggle).toBeChecked();
     },
   );
 
