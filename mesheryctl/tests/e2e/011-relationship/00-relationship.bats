@@ -1,5 +1,15 @@
 #!/usr/bin/env bats
 
+# Import the fixture model so the registry holds at least one relationship,
+# whatever the server was seeded with.
+setup_file() {
+  load "$E2E_HELPERS_PATH/bats_libraries"
+  _load_bats_libraries
+
+  run $MESHERYCTL_BIN model import -f "$BATS_TEST_DIRNAME/fixtures/relationship-model/valid-model"
+  assert_success
+}
+
 setup() {
   load "$E2E_HELPERS_PATH/bats_libraries"
   _load_bats_libraries
