@@ -20,6 +20,7 @@ import { useConsoleSocket } from 'lib/console/useConsoleSocket';
 import { describeConsoleClosed } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
+import { useConsoleContainer } from './useConsoleContainer';
 import ConsoleControls from './ConsoleControls';
 import {
   ConsoleSurface,
@@ -37,6 +38,7 @@ export interface LogConsoleProps {
   /** Rendered at the right of the toolbar, e.g. the host's fullscreen control. */
   toolbarEnd?: React.ReactNode;
   active?: boolean;
+  awaitingCapabilities?: boolean;
   /** Whether this console is the one on show, and so owns the panel's header. */
   focused?: boolean;
 }
@@ -61,16 +63,12 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   containers = [],
   toolbarEnd,
   active = true,
+  awaitingCapabilities = false,
   focused = true,
 }) => {
   const { resource, namespace, name } = target;
 
-  const address = [connectionId, resource, namespace ?? '', name];
-  const targetKey = JSON.stringify([...address, target.container ?? '']);
-  const [selection, setSelection] = useState<{ targetKey: string; container: string } | null>(null);
-  const selected = selection?.targetKey === targetKey && containers.includes(selection.container);
-  const container = selected ? selection.container : (target.container ?? '');
-  if (selection && !selected) setSelection(null);
+  const [container, setContainer] = useConsoleContainer(connectionId, target, containers);
   const [follow, setFollow] = useState(true);
   const [timestamps, setTimestamps] = useState(false);
   const [previous, setPrevious] = useState(false);
@@ -81,7 +79,10 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   // Pause/resume keeps the current buffer. A change to the target or log options
   // starts a different stream, even if the host reuses this console.
   const streamKey = JSON.stringify([
-    ...address,
+    connectionId,
+    resource,
+    namespace ?? '',
+    name,
     container,
     follow,
     timestamps,
@@ -141,9 +142,14 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   }, [ready, streamKey, write]);
 
   // Subscribe after the reset so the first frame always has a ready, clean terminal.
-  const { status, closed } = useConsoleSocket({ url, enabled: ready, onData: write });
+  const { status, closed } = useConsoleSocket({
+    url,
+    enabled: ready && !awaitingCapabilities,
+    onData: write,
+  });
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
-  const opening = active && !paused && (!ready || (status !== 'open' && !closed));
+  const opening =
+    active && !paused && (awaitingCapabilities || !ready || (status !== 'open' && !closed));
 
   const togglePaused = useCallback(() => {
     if (!paused && ready && (status === 'open' || closed?.opened)) setResumeStreamKey(streamKey);
@@ -181,7 +187,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
         <ConsoleControls
           containers={containers}
           container={container}
-          onContainerChange={(container) => setSelection({ targetKey, container })}
+          onContainerChange={setContainer}
           query={query}
           onQueryChange={setQuery}
           onSearch={search}
