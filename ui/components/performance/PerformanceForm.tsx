@@ -30,8 +30,8 @@ import {
 
 interface PerformanceFormProps {
   profileName: string;
-  meshName: string;
-  selectedMesh: string;
+  meshName?: string | null;
+  selectedMesh?: string | null;
   meshModels: string[];
   url: string;
   urlError: boolean;
@@ -123,7 +123,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
           const hasMatchingOption =
             displayedMesh === '' ||
             displayedMesh === 'None' ||
-            modelValues.includes(displayedMesh.toLowerCase());
+            modelValues.includes(displayedMesh);
 
           return (
             <TextField
@@ -141,7 +141,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                 None
               </MenuItem>
               {!hasMatchingOption && (
-                <MenuItem key={`mh_-_${displayedMesh}`} value={displayedMesh}>
+                <MenuItem key={`mh_-_custom_${displayedMesh}`} value={displayedMesh}>
                   {displayedMesh}
                 </MenuItem>
               )}

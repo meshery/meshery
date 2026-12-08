@@ -5,8 +5,16 @@ import { ctxUrl } from '../../utils/multi-ctx';
  * Resolves the service mesh shown in the form: falls back to the discovered
  * `selectedMesh` when no explicit `meshName` (including `'None'`) is set.
  */
-export const resolveDisplayedMesh = (meshName: string, selectedMesh: string): string =>
-  meshName === '' && selectedMesh ? selectedMesh : meshName;
+export const resolveDisplayedMesh = (
+  meshName?: string | null,
+  selectedMesh?: string | null,
+): string => {
+  const normalizedMeshName = meshName ?? '';
+  const normalizedSelectedMesh = selectedMesh ?? '';
+  return normalizedMeshName === '' && normalizedSelectedMesh
+    ? normalizedSelectedMesh
+    : normalizedMeshName;
+};
 
 /**
  * generateTestName takes in test name and service mesh name

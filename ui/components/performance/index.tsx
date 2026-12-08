@@ -403,9 +403,10 @@ const MesheryPerformanceComponent_ = (props) => {
       eventStream = null;
     }
   }
-  const k8sClusterKey = Array.isArray(k8sConfig)
-    ? `${k8sConfig.length}:${getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig).join(',')}`
-    : `legacy:${Boolean(k8sConfig?.clusterConfigured)}`;
+  const k8sClusterIDs = Array.isArray(k8sConfig)
+    ? getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig)
+    : [];
+  const k8sClusterKey = k8sClusterIDs.join(',');
 
   useEffect(() => {
     if (!hasPermission) return;
@@ -434,16 +435,9 @@ const MesheryPerformanceComponent_ = (props) => {
     setLoadGenerator(loadTestPrefs.gen);
   };
 
-  const getK8sClusterIds = () => {
-    return getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig);
-  };
-
   const scanForMeshes = () => {
     meshScanSubscriptionRef.current?.unsubscribe?.();
-    const isClusterConfigured = Array.isArray(k8sConfig)
-      ? k8sConfig.length > 0
-      : Boolean(k8sConfig?.clusterConfigured);
-    if (!isClusterConfigured) {
+    if (k8sClusterIDs.length === 0) {
       setAvailableAdapters((prev) => (prev.length === 0 ? prev : []));
       setSelectedMesh((prev) => (prev === '' ? prev : ''));
       return;
@@ -455,7 +449,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const ALL_MESH = {
       type: 'ALL_MESH',
-      k8sClusterIDs: getK8sClusterIds(),
+      k8sClusterIDs,
     };
 
     let active = true;
