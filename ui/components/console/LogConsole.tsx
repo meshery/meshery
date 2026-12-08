@@ -312,7 +312,9 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
       {lookupError}
       <LogConsolePane
         {...props}
-        containers={currentData && !currentData.logs ? [] : (capabilities?.containers ?? containers)}
+        containers={
+          currentData && !currentData.logs ? [] : (capabilities?.containers ?? containers)
+        }
         defaultContainer={capabilities?.defaultContainer ?? defaultContainer}
         awaitingCapabilities={props.awaitingCapabilities || awaitingDefault}
         lookupFailed={Boolean(error) && !isFetching}

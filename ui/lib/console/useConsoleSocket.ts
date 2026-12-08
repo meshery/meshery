@@ -12,7 +12,7 @@ export interface UseConsoleSocketOptions {
 }
 
 export interface UseConsoleSocket {
-  /** `open` means the server has attached to the target, not merely that TCP is up. */
+  /** The socket becomes `open` when it receives the server's `ready` frame. */
   status: ConsoleStatus;
   /** Resolved by the server's `ready` frame; null until then. */
   capabilities: ConsoleCapabilities | null;
