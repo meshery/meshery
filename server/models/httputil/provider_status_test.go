@@ -86,6 +86,51 @@ func TestWithProviderStatus_NilPassesThrough(t *testing.T) {
 	}
 }
 
+func TestWithProviderRetryAfter(t *testing.T) {
+	tests := []struct {
+		name       string
+		retryAfter string
+		want       string
+		wantOK     bool
+	}{
+		{name: "positive seconds", retryAfter: "17", want: "17", wantOK: true},
+		{name: "whitespace is normalized", retryAfter: " 23 ", want: "23", wantOK: true},
+		{name: "zero is rejected", retryAfter: "0"},
+		{name: "negative is rejected", retryAfter: "-1"},
+		{name: "HTTP date is outside the contract", retryAfter: "Wed, 21 Oct 2015 07:28:00 GMT"},
+		{name: "header injection is rejected", retryAfter: "10\r\nX-Test: injected"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tagged := WithProviderRetryAfter(newMeshkitError("meshery-server-1271"), tc.retryAfter)
+			got, gotOK := ProviderRetryAfterSeconds(tagged)
+			if gotOK != tc.wantOK {
+				t.Fatalf("ProviderRetryAfterSeconds ok = %v, want %v", gotOK, tc.wantOK)
+			}
+			if gotOK && got != tc.want {
+				t.Fatalf("ProviderRetryAfterSeconds = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPreserveProviderResponseMetadata(t *testing.T) {
+	source := WithProviderStatus(errors.New("provider rejected request"), http.StatusTooManyRequests)
+	source = WithProviderRetryAfter(source, "19")
+	wrapped := PreserveProviderResponseMetadata(newMeshkitError("meshery-server-1271"), source)
+
+	if got, ok := ProviderStatusCode(wrapped); !ok || got != http.StatusTooManyRequests {
+		t.Fatalf("ProviderStatusCode = %d, %v; want %d, true", got, ok, http.StatusTooManyRequests)
+	}
+	if got, ok := ProviderRetryAfterSeconds(wrapped); !ok || got != "19" {
+		t.Fatalf("ProviderRetryAfterSeconds = %q, %v; want %q, true", got, ok, "19")
+	}
+	if got := meshkiterrors.GetCode(wrapped); got != "meshery-server-1271" {
+		t.Fatalf("GetCode = %q, want meshery-server-1271", got)
+	}
+}
+
 // TestStatusForProviderError_FallsBackWhenUnknown covers the failures that never
 // produced an upstream HTTP status (unreachable provider, unsupported
 // capability, marshalling error): the caller's fallback wins, and it is never
