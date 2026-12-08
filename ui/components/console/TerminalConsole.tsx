@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, CircularProgress, Typography } from '@sistent/sistent';
-import { consoleSocketUrl, type ConsoleTarget } from 'lib/console/protocol';
+import { consoleSocketUrl } from 'lib/console/protocol';
 import { useConsoleSocket } from 'lib/console/useConsoleSocket';
 import { describeConsoleClosed } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
-import { useConsoleContainer } from './useConsoleContainer';
+import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
 import ConsoleControls from './ConsoleControls';
 import {
   ConsoleSurface,
@@ -15,16 +15,9 @@ import {
   ToolbarEnd,
 } from './console-styles';
 
-export interface TerminalConsoleProps {
-  connectionId: string;
-  target: ConsoleTarget;
-  defaultContainer?: string | undefined;
-  /** Containers the user may attach to; from the capabilities endpoint. */
-  containers?: string[];
+export interface TerminalConsoleProps extends ConsoleContainerProps {
   /** Rendered at the right of the toolbar, e.g. the host's fullscreen control. */
   toolbarEnd?: React.ReactNode;
-  /** Held false while the pane is hidden, so a background tab holds no shell. */
-  active?: boolean;
   /** Whether this console is the one on show, and so owns the panel's header. */
   focused?: boolean;
 }
@@ -39,29 +32,20 @@ const encoder = new TextEncoder();
  * with its socket, and quietly replacing it would give the user a fresh shell
  * still showing the dead one's scrollback.
  */
-const TerminalConsole: React.FC<TerminalConsoleProps> = ({
-  connectionId,
-  target,
-  defaultContainer,
-  containers = [],
-  toolbarEnd,
-  active = true,
-  focused = true,
-}) => {
+const TerminalConsole: React.FC<TerminalConsoleProps> = (props) => {
+  const {
+    connectionId,
+    target,
+    containers = [],
+    toolbarEnd,
+    active = true,
+    focused = true,
+  } = props;
   const { resource, namespace, name } = target;
 
   // Switching container opens a shell in a different process namespace, so it is
   // a new console, not a reconfiguration of the running one.
-  const [requestedContainer, setContainer] = useConsoleContainer(connectionId, target, containers);
-  const resourceKey = active
-    ? JSON.stringify([connectionId, resource, namespace ?? '', name])
-    : null;
-  const [attachment, setAttachment] = useState({
-    resourceKey,
-    requestedContainer,
-    socketContainer: requestedContainer || defaultContainer || '',
-  });
-  const { socketContainer } = attachment;
+  const [socketContainer, setContainer] = useConsoleContainer('terminal', props);
   const [query, setQuery] = useState('');
 
   // Depend on the target's fields, not on the object: callers pass an object
@@ -86,22 +70,7 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
   const terminalRef = useRef<((chunk: Uint8Array) => void) | null>(null);
   const onData = useCallback((chunk: Uint8Array) => terminalRef.current?.(chunk), []);
 
-  const { status, capabilities, closed, send, resize } = useConsoleSocket({ url, onData });
-  const attachedContainer = socketContainer || capabilities?.defaultContainer || '';
-  const sameResource = attachment.resourceKey === resourceKey;
-  if (!sameResource || requestedContainer !== attachment.requestedContainer) {
-    const nextContainer =
-      requestedContainer ||
-      defaultContainer ||
-      (sameResource && capabilities?.defaultContainer) ||
-      '';
-    setAttachment({
-      resourceKey,
-      requestedContainer,
-      socketContainer:
-        sameResource && attachedContainer === nextContainer ? socketContainer : nextContainer,
-    });
-  }
+  const { status, closed, send, resize } = useConsoleSocket({ url, onData });
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
 
   const handleInput = useCallback((data: string) => send(encoder.encode(data)), [send]);
@@ -147,7 +116,7 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
         {/* Container and search render in the panel's header; see ConsoleControls. */}
         <ConsoleControls
           containers={containers}
-          container={attachedContainer}
+          container={socketContainer}
           onContainerChange={setContainer}
           query={query}
           onQueryChange={setQuery}
@@ -158,8 +127,10 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
         <StatusText $error={Boolean(failure)}>
           {failure
             ? 'Console failed'
-            : status === 'open' && attachedContainer
-              ? `Attached to ${attachedContainer}`
+            : status === 'open'
+              ? socketContainer
+                ? `Attached to ${socketContainer}`
+                : 'Attached (container unconfirmed)'
               : status === 'closed'
                 ? `Exited${closed?.exitCode !== undefined ? ` (${closed.exitCode})` : ''}`
                 : 'Connecting…'}
