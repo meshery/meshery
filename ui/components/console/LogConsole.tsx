@@ -44,6 +44,9 @@ export interface LogConsoleProps {
 /** Tail depths offered in the toolbar. */
 const TAIL_OPTIONS = [100, 500, 1000, 5000];
 
+// RIS (ESC c) resets the terminal, including scrollback and the cursor line.
+const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
+
 /**
  * A log tail for the target container.
  *
@@ -83,6 +86,8 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   // and replays from the top.
   const streamKey = `${container}|${follow}|${timestamps}|${previous}|${tailLines}`;
 
+  const previousStreamKey = useRef(streamKey);
+
   const url = useMemo(
     () =>
       active && !paused
@@ -115,7 +120,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   const { status, closed } = useConsoleSocket({ url, onData });
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
 
-  const { containerRef, write, clear, search, ready } = useXTerm({
+  const { containerRef, write, clear, search } = useXTerm({
     readOnly: true,
     // Logs are the reason someone opens this pane; keep far more history than a
     // shell needs.
@@ -128,10 +133,12 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   // on the user's parameters, not on the URL, so a pause/resume cycle — which
   // does change the URL — keeps its scrollback.
   useEffect(() => {
-    if (!ready) return;
-    clear();
+    if (previousStreamKey.current === streamKey) return;
+    previousStreamKey.current = streamKey;
+    // Queue the reset behind pending output from the old stream and ahead of new log bytes.
+    write(RESET_TERMINAL);
     setReplayHistory(true);
-  }, [ready, streamKey, clear]);
+  }, [streamKey, write]);
 
   const togglePaused = useCallback(() => {
     setPaused((current) => {
