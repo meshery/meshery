@@ -55,8 +55,8 @@ const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
  * A log tail for the target container.
  *
  * Changing the container, Follow, tail depth, timestamps, or previous-instance
- * option rebuilds the URL and opens a new stream. Kubernetes fixes these
- * parameters when it opens a log stream and cannot change them on a live one.
+ * option requires a new stream URL because Kubernetes fixes these parameters
+ * when it opens the stream.
  */
 export const LogConsolePane: React.FC<
   LogConsoleProps & {
