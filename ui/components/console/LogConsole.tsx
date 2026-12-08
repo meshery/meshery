@@ -15,12 +15,12 @@ import {
   Tooltip,
   Typography,
 } from '@sistent/sistent';
-import { consoleSocketUrl, type ConsoleTarget } from 'lib/console/protocol';
+import { consoleSocketUrl } from 'lib/console/protocol';
 import { useConsoleSocket } from 'lib/console/useConsoleSocket';
 import { describeConsoleClosed } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
-import { useConsoleContainer } from './useConsoleContainer';
+import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
 import ConsoleControls from './ConsoleControls';
 import {
   ConsoleSurface,
@@ -30,16 +30,9 @@ import {
   ToolbarEnd,
 } from './console-styles';
 
-export interface LogConsoleProps {
-  connectionId: string;
-  target: ConsoleTarget;
-  defaultContainer?: string | undefined;
-  /** Containers the user may switch between; from the capabilities endpoint. */
-  containers?: string[];
+export interface LogConsoleProps extends ConsoleContainerProps {
   /** Rendered at the right of the toolbar, e.g. the host's fullscreen control. */
   toolbarEnd?: React.ReactNode;
-  active?: boolean;
-  awaitingCapabilities?: boolean;
   /** Whether this console is the one on show, and so owns the panel's header. */
   focused?: boolean;
 }
@@ -58,20 +51,19 @@ const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
  * one. That is not a shortcut: the Kubernetes API fixes these when the log
  * stream is created and offers no way to renegotiate them on a live stream.
  */
-const LogConsole: React.FC<LogConsoleProps> = ({
-  connectionId,
-  target,
-  defaultContainer,
-  containers = [],
-  toolbarEnd,
-  active = true,
-  awaitingCapabilities = false,
-  focused = true,
-}) => {
+const LogConsole: React.FC<LogConsoleProps> = (props) => {
+  const {
+    connectionId,
+    target,
+    containers = [],
+    toolbarEnd,
+    active = true,
+    awaitingCapabilities = false,
+    focused = true,
+  } = props;
   const { resource, namespace, name } = target;
 
-  const [requestedContainer, setContainer] = useConsoleContainer(connectionId, target, containers);
-  const container = requestedContainer || defaultContainer || '';
+  const [container, setContainer] = useConsoleContainer('logs', props);
   const [follow, setFollow] = useState(true);
   const [timestamps, setTimestamps] = useState(false);
   const [previous, setPrevious] = useState(false);

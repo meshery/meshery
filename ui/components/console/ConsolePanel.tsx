@@ -61,15 +61,6 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
     },
     { skip: !active || !connectionId || !target?.name || !target?.resource },
   );
-  const resourceKey = JSON.stringify([
-    connectionId,
-    target?.resource,
-    target?.namespace ?? '',
-    target?.name,
-  ]);
-  const [lastResolvedResource, setLastResolvedResource] = useState(resourceKey);
-  if (capabilities && resourceKey !== lastResolvedResource) setLastResolvedResource(resourceKey);
-
   if (!active) return null;
 
   if (isLoading) {
@@ -80,19 +71,27 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
     );
   }
 
+  const lookupError = error && (
+    <ConsoleErrorAlert error={describeConsoleError(error, target?.name)} />
+  );
   if (error) {
-    // Surface what the server actually said. A stale MeshSync view routinely
-    // offers consoles on resources the cluster has already deleted, and
-    // "something went wrong" sends the user looking for a bug that isn't there.
-    return <ConsoleErrorAlert error={describeConsoleError(error, target?.name)} />;
+    const status =
+      'originalStatus' in error
+        ? error.originalStatus
+        : 'status' in error
+          ? error.status
+          : undefined;
+    const transient =
+      status === 'FETCH_ERROR' ||
+      status === 'TIMEOUT_ERROR' ||
+      status === 408 ||
+      status === 429 ||
+      (typeof status === 'number' && status >= 500);
+    if (!data || !transient) return lookupError;
   }
 
   const supported = kind === 'terminal' ? capabilities?.terminal : capabilities?.logs;
-  const awaitingCapabilities = isFetching && !capabilities;
-  const defaultContainer =
-    awaitingCapabilities && resourceKey === lastResolvedResource
-      ? data?.defaultContainer
-      : capabilities?.defaultContainer;
+  const awaitingCapabilities = Boolean(error) || (isFetching && !capabilities);
   if (!supported && !awaitingCapabilities) {
     return (
       <Alert severity="info" variant="outlined">
@@ -132,7 +131,8 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
       <TerminalConsole
         connectionId={connectionId}
         target={target}
-        defaultContainer={defaultContainer}
+        defaultContainer={capabilities?.defaultContainer}
+        awaitingCapabilities={awaitingCapabilities}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
         focused={focused}
@@ -141,7 +141,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
       <LogConsole
         connectionId={connectionId}
         target={target}
-        defaultContainer={defaultContainer}
+        defaultContainer={capabilities?.defaultContainer}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
         awaitingCapabilities={awaitingCapabilities}
@@ -153,7 +153,12 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   // wrapper element instead would move the console in the element tree, and
   // React would unmount and remount it — killing a live shell every time the
   // user hit fullscreen.
-  return <ConsolePaneHost $fullScreen={fullScreen}>{pane}</ConsolePaneHost>;
+  return (
+    <ConsolePaneHost $fullScreen={fullScreen}>
+      {lookupError}
+      {pane}
+    </ConsolePaneHost>
+  );
 };
 
 export default ConsolePanel;
