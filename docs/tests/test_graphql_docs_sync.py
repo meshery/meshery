@@ -80,6 +80,27 @@ class GraphQLDocsSyncTests(unittest.TestCase):
             any("Query.fetchResults: missing field `profileID`" in e for e in errors)
         )
 
+    def test_rejects_field_with_arguments(self) -> None:
+        schema_with_arguments = self.schema_text.replace(
+            "  concurrent_request: Int!\n",
+            "  concurrent_request(limit: Int): Int!\n",
+            1,
+        )
+        self.assertNotEqual(schema_with_arguments, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "cannot parse"):
+            check_sync(schema_with_arguments, self.doc_text)
+
+    def test_rejects_unsupported_definitions(self) -> None:
+        definitions = {
+            "interface": "interface Node {\n  id: ID!\n}",
+            "union": "union SearchResult = PerfProfile | TelemetryComp",
+            "extend": "extend type PerfProfile {\n  extra: String\n}",
+        }
+        for keyword, definition in definitions.items():
+            with self.subTest(keyword=keyword):
+                with self.assertRaisesRegex(ValueError, "Unsupported GraphQL definition"):
+                    check_sync(f"{self.schema_text}\n{definition}\n", self.doc_text)
+
 
 if __name__ == "__main__":
     unittest.main()
