@@ -125,10 +125,12 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
   exec request can resolve a different default from the one announced at startup.
   Selecting a named container opens a new shell pinned to that name.
 - **Switching log targets clears the pane.** Changing the Connection, resource
-  type, namespace, resource name, or container clears the previous output. When
-  the new stream opens, it requests the number of recent lines selected in
-  **Tail**. Changing Tail, Follow, timestamps, or the previous-instance option
-  also starts a fresh stream.
+  type, namespace, resource name, or resolved container clears the previous
+  output. Switching between the default and its explicit name keeps the output
+  when both resolve to the same container. A new target keeps the pane’s log
+  options and requests the number of recent lines selected in **Tail**. Changing
+  Tail, Follow, timestamps, or the previous-instance option also starts a fresh
+  stream.
 - **Pausing pod logs closes the stream.** If you pause before the first
   `ready` frame for the selected log stream, Resume requests the selected
   number of recent lines. After that first `ready`, every resume of the same
