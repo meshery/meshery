@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -8,7 +8,7 @@ import {
   IconButton,
   Tooltip,
 } from '@sistent/sistent';
-import { useGetConsoleCapabilitiesQuery } from '@meshery/schemas/mesheryApi';
+import { mesheryApi } from '@meshery/schemas/mesheryApi';
 import type { ConsoleKind, ConsoleTarget } from 'lib/console/protocol';
 import { describeConsoleError } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
@@ -42,28 +42,27 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   const [fullScreen, setFullScreen] = useState(false);
   const toggleFullScreen = useCallback(() => setFullScreen((current) => !current), []);
 
-  // The generated argument type is flat, so the target is spread rather than
-  // nested. RTK serializes the argument for its cache key, so an object literal
-  // here does not re-fetch on every render.
-  const {
-    data,
-    currentData: capabilities,
-    isLoading,
-    isFetching,
-    error,
-  } = useGetConsoleCapabilitiesQuery(
-    {
-      connectionId,
-      resource: target?.resource,
-      name: target?.name,
-      namespace: target?.namespace,
-      container: target?.container,
-    },
-    { skip: !active || !connectionId || !target?.name || !target?.resource },
+  const { resource, name, namespace, container } = target ?? {};
+  const lookup = useMemo(
+    () =>
+      active && connectionId && resource && name
+        ? { connectionId, resource, name, namespace, container }
+        : null,
+    [active, connectionId, resource, name, namespace, container],
   );
+  const [getCapabilities, result, { lastArg }] =
+    mesheryApi.endpoints.getConsoleCapabilities.useLazyQuery();
+  useEffect(() => {
+    if (!lookup) return undefined;
+    const request = getCapabilities(lookup);
+    return () => request.unsubscribe();
+  }, [getCapabilities, lookup]);
   if (!active) return null;
 
-  if (isLoading) {
+  const pending = lookup !== null && (lastArg !== lookup || result.isFetching);
+  const error = lookup && !pending ? result.error : undefined;
+  const capabilities = lookup && !pending && !error ? result.currentData : undefined;
+  if (pending && !result.data) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
         <CircularProgress size={24} />
@@ -87,11 +86,11 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
       status === 408 ||
       status === 429 ||
       (typeof status === 'number' && status >= 500);
-    if (!data || !transient) return lookupError;
+    if (!result.data || !transient) return lookupError;
   }
 
   const supported = kind === 'terminal' ? capabilities?.terminal : capabilities?.logs;
-  const awaitingCapabilities = Boolean(error) || (isFetching && !capabilities);
+  const awaitingCapabilities = Boolean(error) || pending;
   if (!supported && !awaitingCapabilities) {
     return (
       <Alert severity="info" variant="outlined">
@@ -145,7 +144,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
         awaitingCapabilities={awaitingCapabilities}
-        lookupFailed={Boolean(error) && !isFetching}
+        lookupFailed={Boolean(error)}
         focused={focused}
       />
     );
