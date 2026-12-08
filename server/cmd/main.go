@@ -24,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql"
+	"github.com/meshery/meshery/server/internal/guest"
 	"github.com/meshery/meshery/server/internal/store"
 	"github.com/meshery/meshery/server/machines"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
@@ -128,6 +129,7 @@ func main() {
 	viper.SetDefault("SKIP_DOWNLOAD_EXTENSIONS", false)
 	viper.SetDefault("SKIP_COMP_GEN", false)
 	viper.SetDefault("PLAYGROUND", false)
+	viper.SetDefault("GUEST_MODE", false)
 	viper.SetDefault("MESHSYNC_DEFAULT_DEPLOYMENT_MODE", connections.MeshsyncDeploymentModeDefault)
 	store.Initialize()
 
@@ -284,6 +286,21 @@ func main() {
 	// Local remote provider is initalized here.
 	lProv.Initialize()
 
+	guestSigner, guestKeyGenerated, err := guest.Config{
+		Enabled: viper.GetBool("GUEST_MODE"),
+		Secret:  viper.GetString("GUEST_COOKIE_SECRET"),
+	}.NewSigner()
+	if err != nil {
+		log.Error(ErrInvalidGuestModeConfig(err))
+		os.Exit(1)
+	}
+	if guestSigner != nil {
+		log.Info("Guest mode is on")
+		if guestKeyGenerated {
+			log.Warnf("GUEST_COOKIE_SECRET is not set: guest sessions use a key generated at start, so they end when the server restarts and are not shared between replicas")
+		}
+	}
+
 	hc := &models.HandlerConfig{
 		Providers:              provs,
 		ProviderCookieName:     "meshery-provider",
@@ -293,6 +310,7 @@ func main() {
 		// `provs` map. The handlers must not access it before that
 		// assignment, but every route is registered after.
 		PlaygroundBuild: viper.GetBool("PLAYGROUND"),
+		GuestSigner:     guestSigner,
 		AdapterTracker:  adapterTracker,
 
 		KubeConfigFolder: viper.GetString("KUBECONFIG_FOLDER"),
@@ -441,6 +459,13 @@ func main() {
 	} else if providerEnvVar != "" {
 		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). Set PROVIDER to a registered name, or unset it to keep the chooser", providerEnvVar))
 		os.Exit(1)
+	}
+
+	if guestSigner != nil {
+		if err := checkGuestModeProviders(provs); err != nil {
+			log.Error(err)
+			os.Exit(1)
+		}
 	}
 
 	// Remaining providers are registered. Build the tracker now and kick off
