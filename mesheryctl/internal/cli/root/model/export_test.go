@@ -59,12 +59,14 @@ func TestExportModel(t *testing.T) {
 			ExpectError:   true,
 			ExpectedError: utils.ErrFlagsInvalid(errors.New("Invalid value for --output-type 'invalid-type': valid values are oci tar")),
 		},
-		{
-			Name:          "given an invalid version when model export then throw error",
-			Args:          []string{"export", modelName, "--version", "1.0"},
+	}
+	for _, version := range []string{"1.0", "vv0.7.2", "01.7.2", "v01.7.2"} {
+		tests = append(tests, utils.MesheryCommandTest{
+			Name:          "reject malformed export version " + version,
+			Args:          []string{"export", modelName, "--version", version},
 			ExpectError:   true,
-			ExpectedError: utils.ErrFlagsInvalid(errors.New("Invalid value for --version '1.0': version must be in format X.X.X or vX.X.X")),
-		},
+			ExpectedError: utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --version '%s': version must be in format X.X.X or vX.X.X", version)),
+		})
 	}
 
 	mesheryctlflags.InitValidators(ModelCmd)
