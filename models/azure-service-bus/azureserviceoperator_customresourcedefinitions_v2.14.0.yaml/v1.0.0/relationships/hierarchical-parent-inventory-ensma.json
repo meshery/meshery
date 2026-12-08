@@ -60,7 +60,7 @@
         "to": [
           {
             "id": null,
-            "kind": "NamespacesTopic",
+            "kind": "NamespaceTopic",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",
