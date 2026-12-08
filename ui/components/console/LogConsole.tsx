@@ -73,19 +73,21 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
 
-  // Whether the next stream should replay history. It must not after a resume:
-  // the pane already holds everything the previous stream sent, and re-tailing
-  // would duplicate the last `tailLines` of it beneath itself.
-  const [replayHistory, setReplayHistory] = useState(true);
-
-  const terminalWriteRef = useRef<((chunk: Uint8Array) => void) | null>(null);
-  const onData = useCallback((chunk: Uint8Array) => terminalWriteRef.current?.(chunk), []);
-
-  // Identifies the stream the *user* asked for. A pause is not a new stream, so
-  // it is deliberately absent here: only a change to one of these wipes the pane
-  // and replays from the top.
-  const streamKey = `${container}|${follow}|${timestamps}|${previous}|${tailLines}`;
-
+  // Pause/resume keeps the current buffer. A change to the target or log options
+  // starts a different stream, even if the host reuses this console.
+  const streamKey = JSON.stringify([
+    connectionId,
+    resource,
+    namespace ?? '',
+    name,
+    container,
+    follow,
+    timestamps,
+    previous,
+    tailLines,
+  ]);
+  const [resumeStreamKey, setResumeStreamKey] = useState<string | null>(null);
+  const replayHistory = resumeStreamKey !== streamKey;
   const previousStreamKey = useRef(streamKey);
 
   const url = useMemo(
@@ -117,37 +119,33 @@ const LogConsole: React.FC<LogConsoleProps> = ({
     ],
   );
 
-  const { status, closed } = useConsoleSocket({ url, onData });
-  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
-
-  const { containerRef, write, clear, search } = useXTerm({
+  const { containerRef, write, clear, search, ready } = useXTerm({
     readOnly: true,
     // Logs are the reason someone opens this pane; keep far more history than a
     // shell needs.
     scrollback: 20000,
   });
-  terminalWriteRef.current = write;
 
   // A genuinely new stream replays history from the top, so the pane must start
   // empty or the replay would land beneath the previous stream's output. Keyed
   // on the user's parameters, not on the URL, so a pause/resume cycle — which
   // does change the URL — keeps its scrollback.
   useEffect(() => {
-    if (previousStreamKey.current === streamKey) return;
+    if (!ready || previousStreamKey.current === streamKey) return;
     previousStreamKey.current = streamKey;
     // Queue the reset behind pending output from the old stream and ahead of new log bytes.
     write(RESET_TERMINAL);
-    setReplayHistory(true);
-  }, [streamKey, write]);
+    setResumeStreamKey(null);
+  }, [ready, streamKey, write]);
+
+  // Subscribe after the reset so the first frame always has a ready, clean terminal.
+  const { status, closed } = useConsoleSocket({ url, enabled: ready, onData: write });
+  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
 
   const togglePaused = useCallback(() => {
-    setPaused((current) => {
-      // Closing the socket makes the server cancel the upstream log stream, so
-      // this is real backpressure rather than a frozen viewport.
-      if (!current) setReplayHistory(false);
-      return !current;
-    });
-  }, []);
+    if (!paused) setResumeStreamKey(streamKey);
+    setPaused(!paused);
+  }, [paused, streamKey]);
 
   const activeToggles = useMemo(
     () =>
