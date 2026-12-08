@@ -354,24 +354,66 @@ func activeTokenRefreshCall(t *testing.T, provider *RemoteProvider, token string
 
 func TestRefreshTokenWaiterPreservesProviderRejectionAfterLeaderCancellation(t *testing.T) {
 	const token = "expired-token"
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/refresh" {
+			refreshCalls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
 	leaderErr := httputil.WithProviderStatus(context.Canceled, http.StatusTooManyRequests)
 	leaderErr = httputil.WithProviderRetryAfter(leaderErr, "17")
 	call := &tokenRefreshCall{
-		done: make(chan struct{}),
-		err:  leaderErr,
+		done:         make(chan struct{}),
+		waiterJoined: make(chan struct{}, 1),
 	}
-	close(call.done)
 
-	provider := &RemoteProvider{
-		TokenStore: map[string]string{},
-		tokenRefreshes: map[string]*tokenRefreshCall{
-			token: call,
-		},
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.tokenRefreshes = map[string]*tokenRefreshCall{
+		token: call,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_, err := provider.refreshToken(ctx, token)
+	type refreshResult struct {
+		token string
+		err   error
+	}
+	result := make(chan refreshResult, 1)
+	go func() {
+		refreshedToken, err := provider.refreshToken(ctx, token)
+		result <- refreshResult{token: refreshedToken, err: err}
+	}()
+
+	select {
+	case <-call.waiterJoined:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for caller to join the in-flight refresh")
+	}
+
+	provider.TokenStoreMut.Lock()
+	call.err = leaderErr
+	delete(provider.tokenRefreshes, token)
+	close(call.done)
+	provider.TokenStoreMut.Unlock()
+
+	var refreshed refreshResult
+	select {
+	case refreshed = <-result:
+	case <-time.After(time.Second):
+		t.Fatal("refreshToken remained blocked after the shared refresh completed")
+	}
+	if got := refreshCalls.Load(); got != 0 {
+		t.Fatalf("refresh calls = %d, want 0", got)
+	}
+	if refreshed.token != "" {
+		t.Fatalf("refreshToken returned token %q, want empty", refreshed.token)
+	}
+	err := refreshed.err
 	if err == nil {
 		t.Fatal("refreshToken returned nil, want provider rejection")
 	}
