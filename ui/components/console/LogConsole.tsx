@@ -82,8 +82,10 @@ export const LogConsolePane: React.FC<
   const [tailLines, setTailLines] = useState(500);
   const [query, setQuery] = useState('');
   const [playback, setPlayback] = useState<'playing' | 'paused' | 'resuming'>('playing');
-  if (playback === 'resuming' && !awaitingCapabilities) setPlayback('playing');
   const paused = playback === 'paused';
+  if (!awaitingCapabilities && (playback === 'resuming' || (paused && !follow))) {
+    setPlayback('playing');
+  }
 
   // Pause/resume keeps the current buffer. A change to the target or log options
   // starts a different stream, even if the host reuses this console.
@@ -93,7 +95,7 @@ export const LogConsolePane: React.FC<
     namespace ?? '',
     name,
     container,
-    follow || playback === 'resuming',
+    follow || (awaitingCapabilities && playback !== 'playing'),
     timestamps,
     previous,
     tailLines,
@@ -185,16 +187,11 @@ export const LogConsolePane: React.FC<
     [follow, timestamps, previous],
   );
 
-  const handleToggle = useCallback(
-    (_event: React.MouseEvent, next: string[]) => {
-      const nextFollow = next.includes('follow');
-      setFollow(nextFollow);
-      if (!nextFollow && paused) setPlayback('playing');
-      setTimestamps(next.includes('timestamps'));
-      setPrevious(next.includes('previous'));
-    },
-    [paused],
-  );
+  const handleToggle = useCallback((_event: React.MouseEvent, next: string[]) => {
+    setFollow(next.includes('follow'));
+    setTimestamps(next.includes('timestamps'));
+    setPrevious(next.includes('previous'));
+  }, []);
 
   const statusText = () => {
     if (paused) return 'Paused — the upstream stream is closed';
