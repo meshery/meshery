@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-
-	mkerrors "github.com/meshery/meshkit/errors"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/gofrs/uuid"
+	mkerrors "github.com/meshery/meshkit/errors"
 
 	"github.com/meshery/meshery/server/models"
 
@@ -136,4 +138,70 @@ func TestFilterViewNotFoundReturnsTypedError(t *testing.T) {
 	if err == nil || mkerrors.GetCode(err) != ErrFilterNotFoundCode {
 		t.Fatalf("got %v, want %s", err, ErrFilterNotFoundCode)
 	}
+}
+
+func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
+	id1 := uuid.Must(uuid.NewV4())
+	id2 := uuid.Must(uuid.NewV4())
+	id3 := uuid.Must(uuid.NewV4())
+
+	t.Run("rejects overlapping page that adds no new filter IDs", func(t *testing.T) {
+		calls := 0
+		_, err := fetchFilterSearch("dup", func(string) (*models.MesheryFilterPage, error) {
+			calls++
+			if calls == 1 {
+				return &models.MesheryFilterPage{
+					PageSize:   2,
+					TotalCount: 3,
+					Filters: []*models.MesheryFilter{
+						{ID: &id1, Name: "dup"},
+						{ID: &id2, Name: "dup-other"},
+					},
+				}, nil
+			}
+			// Page 1 repeats an already-seen filter due to concurrent update shift.
+			return &models.MesheryFilterPage{
+				PageSize:   2,
+				TotalCount: 3,
+				Filters:    []*models.MesheryFilter{{ID: &id1, Name: "dup"}},
+			}, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "incomplete filter search results") {
+			t.Fatalf("expected incomplete filter search results error, got %v", err)
+		}
+	})
+
+	t.Run("deduplicates repeated IDs while preserving distinct same-name filters", func(t *testing.T) {
+		calls := 0
+		got, err := fetchFilterSearch("dup", func(string) (*models.MesheryFilterPage, error) {
+			calls++
+			if calls == 1 {
+				return &models.MesheryFilterPage{
+					PageSize:   2,
+					TotalCount: 3,
+					Filters: []*models.MesheryFilter{
+						{ID: &id1, Name: "dup"},
+						{ID: &id2, Name: "dup"},
+					},
+				}, nil
+			}
+			return &models.MesheryFilterPage{
+				PageSize:   2,
+				TotalCount: 3,
+				Filters: []*models.MesheryFilter{
+					{ID: &id2, Name: "dup"},
+					{ID: &id3, Name: "dup"},
+				},
+			}, nil
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got.Filters) != 3 {
+			t.Fatalf("got %d filters, want 3 unique filters", len(got.Filters))
+		}
+		if *got.Filters[0].ID != id1 || *got.Filters[1].ID != id2 || *got.Filters[2].ID != id3 {
+			t.Fatalf("unexpected filter IDs order/set: %v, %v, %v", *got.Filters[0].ID, *got.Filters[1].ID, *got.Filters[2].ID)
+		}
+	})
 }
