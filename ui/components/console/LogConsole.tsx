@@ -51,7 +51,7 @@ const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
  * one. That is not a shortcut: the Kubernetes API fixes these when the log
  * stream is created and offers no way to renegotiate them on a live stream.
  */
-const LogConsole: React.FC<LogConsoleProps> = (props) => {
+export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean }> = (props) => {
   const {
     connectionId,
     target,
@@ -59,6 +59,7 @@ const LogConsole: React.FC<LogConsoleProps> = (props) => {
     toolbarEnd,
     active = true,
     awaitingCapabilities = false,
+    lookupFailed = false,
     focused = true,
   } = props;
   const { resource, namespace, name } = target;
@@ -142,18 +143,18 @@ const LogConsole: React.FC<LogConsoleProps> = (props) => {
   useEffect(() => {
     subscribedUrl.current = enabled ? url : null;
   }, [enabled, url]);
-  const { status, closed } = useConsoleSocket({
+  const { status, closed, hasReceivedReady } = useConsoleSocket({
     url,
     enabled,
     onData: write,
   });
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
-  const opening = active && !paused && (!enabled || (status !== 'open' && !closed));
+  const opening = active && !paused && ((!enabled && !lookupFailed) || status === 'connecting');
 
   const togglePaused = useCallback(() => {
-    if (!paused && ready && (status === 'open' || closed?.opened)) setResumeStreamKey(streamKey);
+    if (!paused && hasReceivedReady()) setResumeStreamKey(streamKey);
     setPaused(!paused);
-  }, [paused, ready, status, closed, streamKey]);
+  }, [paused, hasReceivedReady, streamKey]);
 
   const activeToggles = useMemo(
     () =>
@@ -176,6 +177,7 @@ const LogConsole: React.FC<LogConsoleProps> = (props) => {
     if (opening) return 'Opening the log stream…';
     if (status === 'open') return follow ? 'Streaming…' : 'Loaded';
     if (failure) return 'Log stream failed';
+    if (lookupFailed && !enabled) return 'Log stream unavailable';
     return follow ? 'Stream ended' : 'End of logs';
   };
 
@@ -283,4 +285,5 @@ const LogConsole: React.FC<LogConsoleProps> = (props) => {
   );
 };
 
+const LogConsole: React.FC<LogConsoleProps> = LogConsolePane;
 export default LogConsole;
