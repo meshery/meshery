@@ -179,28 +179,40 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 		CredentialID: connection.CredentialID,
 	}
 
-	// A deployment-mode change tears down and reattaches the controller
-	// machinery for the connection (deploy the operator if the cluster lacks
-	// it, or release this connection's claim on it - never uninstall - and
-	// restart the MeshSync data pipeline). Delegated to the existing mode-change path so
-	// both entry points behave identically.
-	if _, _, modeChanged, err := h.handleMeshSyncDeploymentModeChange(req.Context(), connectionID, payload, token, userID, provider); err != nil {
+	// Persist the updated metadata and reconcile the deployment mode
+	// within the same setup-operation boundary.
+	_, _, modeChanged, err := h.handleMeshSyncDeploymentModeChange(
+		req.Context(),
+		connectionID,
+		payload,
+		token,
+		userID,
+		provider,
+		func() error {
+			_, err := provider.UpdateConnectionById(
+				token,
+				payload,
+				connectionID.String(),
+			)
+			return err
+		},
+	)
+	if err != nil {
 		h.log.Error(err)
-		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to apply MeshSync deployment mode change.").WithMetadata(map[string]interface{}{"error": err}).Build()
+		event := newEvent().
+			WithSeverity(events.Error).
+			WithDescription("Failed to persist or apply MeshSync deployment mode change.").
+			WithMetadata(map[string]interface{}{"error": err}).
+			Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
 	} else if modeChanged {
-		event := newEvent().WithSeverity(events.Informational).WithDescription("MeshSync deployment mode changed as part of the controllers configuration update.").Build()
+		event := newEvent().
+			WithSeverity(events.Informational).
+			WithDescription("MeshSync deployment mode changed as part of the controllers configuration update.").
+			Build()
 		h.persistAndPublish(provider, token, userID, event)
-	}
-
-	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
-		h.log.Error(err)
-		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist the connection's controllers configuration override.").WithMetadata(map[string]interface{}{"error": err}).Build()
-		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(w, err, http.StatusInternalServerError)
-		return
 	}
 
 	// Apply the resolved configuration to this connection's cluster (or
