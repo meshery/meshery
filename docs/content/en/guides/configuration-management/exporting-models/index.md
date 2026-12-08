@@ -23,7 +23,7 @@ By default, `mesheryctl` writes an OCI image with YAML definitions to the curren
 | `-o, --output-type <oci\|tar>` | Package as an OCI image (`oci`, the default) or a compressed archive (`tar`). |
 | `-t, --output-format <yaml\|json>` | Write the definitions as YAML (the default) or JSON. |
 | `-l, --output-location <dir>` | Write the file to this directory instead of the current one. |
-| `--version <vX.Y.Z>` | Export this version of the model instead of the latest. |
+| `--version <version>` | Select a model version (default is latest). |
 | `-c, --discard-components` | Leave out the components. |
 | `-r, --discard-relationships` | Leave out the relationships. |
 
