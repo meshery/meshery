@@ -64,8 +64,11 @@ def _parse_fields(body: str) -> dict[str, str]:
         if not line:
             continue
         m = re.match(r"^([A-Za-z0-9_]+)\s*:\s*(.+)$", line)
-        if m:
-            fields[m.group(1)] = _strip_directive(m.group(2))
+        if not m:
+            raise ValueError(
+                f"Unsupported field definition the docs parity check cannot parse: {line!r}"
+            )
+        fields[m.group(1)] = _strip_directive(m.group(2))
     return fields
 
 
@@ -82,6 +85,13 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     )
     for sm in re.finditer(r"^\s*scalar\s+([A-Za-z0-9_]+)", uncommented, re.M):
         scalars.add(sm.group(1))
+
+    unsupported = re.search(r"^\s*(interface|union|extend)\b", uncommented, re.M)
+    if unsupported:
+        raise ValueError(
+            f"Unsupported GraphQL definition '{unsupported.group(1)}' - "
+            "extend the docs parity check before adding it to the schema"
+        )
 
     block_re = re.compile(
         r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)\s*\{([^}]*)\}",
