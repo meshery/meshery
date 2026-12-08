@@ -103,9 +103,6 @@ mesheryctl design undeploy -f [file | URL]
 		if utils.IsValidUrl(trimmedFile) {
 			content, err := fetchDesignFile(trimmedFile)
 			if err != nil {
-				if utils.Log != nil {
-					utils.Log.Error(err)
-				}
 				return err
 			}
 			designFile = string(content)
