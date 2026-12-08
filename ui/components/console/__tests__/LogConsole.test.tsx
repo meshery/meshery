@@ -155,7 +155,7 @@ describe('Pod log streams', () => {
     'handles a %i lookup error on a live standalone log stream',
     async (status) => {
       const pending = Promise.withResolvers<Response>();
-      vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise);
+      const fetch = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise);
       const { rerender } = openWorker();
       const [original] = sockets;
       act(() => original.handlers.onReady?.(workerCapabilities));
@@ -174,6 +174,20 @@ describe('Pod log streams', () => {
         expect(original.close).not.toHaveBeenCalled();
         expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
         expect(await lines()).toEqual(['before lookup', 'later frame']);
+        const retry = Promise.withResolvers<Response>();
+        fetch.mockReturnValueOnce(retry.promise);
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+        expect(sockets).toHaveLength(1);
+        retry.resolve(Response.json({ logs: true, defaultContainer: 'api', containers: ['api'] }));
+        await waitFor(() => expect(sockets).toHaveLength(2));
+        expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+          container: 'api',
+          tailLines: '500',
+        });
+        sendLog('api history');
+        expect(await lines()).toEqual(['api history']);
       }
     },
   );
