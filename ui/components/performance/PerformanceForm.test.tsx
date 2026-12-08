@@ -50,10 +50,10 @@ describe('PerformanceForm upload controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Advanced Options' }));
 
     const optionsUpload = screen.getByRole('button', {
-      name: 'Upload additional options JSON file',
+      name: 'Browse to upload additional options JSON file',
     });
     const certificateUpload = screen.getByRole('button', {
-      name: 'Upload SSL CA certificate file',
+      name: 'Browse to upload SSL CA certificate file',
     });
 
     expect(optionsUpload).not.toBe(certificateUpload);
