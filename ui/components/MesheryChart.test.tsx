@@ -59,9 +59,18 @@ vi.mock('../lib/chartjs-formatter', () => ({
     ],
     raw: data,
   }),
+  // Mirrors the real overlay shape: metadata is an array and there are no
+  // top-level percentiles.
   makeOverlayChart: () => ({
     data: { datasets: [] },
-    options: { scales: {}, title: { text: [] } },
+    options: {
+      scales: {},
+      title: { text: [] },
+      metadata: [
+        { qps: { display: { value: 'rps 100' } } },
+        { qps: { display: { value: 'rps 200' } } },
+      ],
+    },
   }),
   makeMultiChart: () => ({
     data: { datasets: [], labels: [] },
@@ -110,6 +119,24 @@ describe('MesheryChart', () => {
   it('opens the share popper when the share button is clicked', () => {
     render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
     fireEvent.click(screen.getByLabelText('Share'));
+    expect(screen.getByTestId('popper')).toBeInTheDocument();
+  });
+
+  it('opens the share popper for overlay (2-result) charts without throwing', () => {
+    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }, { StartTime: 2 }]} />);
+    expect(() => fireEvent.click(screen.getByLabelText('Share'))).not.toThrow();
+    expect(screen.getByTestId('popper')).toBeInTheDocument();
+  });
+
+  it('opens the share popper for multi (3+ result) charts without throwing', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[{ StartTime: 1 }, { StartTime: 2 }, { StartTime: 3 }]}
+      />,
+    );
+    expect(() => fireEvent.click(screen.getByLabelText('Share'))).not.toThrow();
     expect(screen.getByTestId('popper')).toBeInTheDocument();
   });
 

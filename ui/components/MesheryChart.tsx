@@ -97,18 +97,22 @@ function MesheryChart(props) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [socialMessage, setSocialMessage] = useState('');
 
-  const getSocialMessageForPerformanceTest = (rps, percentile) => {
-    return `I achieved ${rps.trim()} RPS running my service at a P99.9 of ${percentile} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
+  const getSocialMessageForPerformanceTest = (chartData) => {
+    // Overlay (2 results) and multi (3+) charts carry metadata as an array or
+    // not at all, and have no top-level percentiles, so only a single-result
+    // chart can produce the RPS/P99.9 message.
+    const qpsValue = chartData?.options?.metadata?.qps?.display?.value;
+    const rps = typeof qpsValue === 'string' ? qpsValue.split(' ')[1]?.trim() : undefined;
+    const percentile = chartData?.percentiles?.[4]?.Value;
+    if (!rps || percentile === undefined) {
+      return 'I ran a performance test on my service using @mesheryio with @smp_spec! Find out how fast your service is with';
+    }
+    return `I achieved ${rps} RPS running my service at a P99.9 of ${percentile} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
   };
 
   const handleSocialExpandClick = (e, chartData) => {
     setAnchorEl(e.currentTarget);
-    setSocialMessage(
-      getSocialMessageForPerformanceTest(
-        chartData.options.metadata.qps.display.value.split(' ')[1],
-        chartData.percentiles[4].Value,
-      ),
-    );
+    setSocialMessage(getSocialMessageForPerformanceTest(chartData));
     e.stopPropagation();
     setSocialExpand((prevState) => !prevState);
   };
