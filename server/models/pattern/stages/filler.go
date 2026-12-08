@@ -128,7 +128,7 @@ func fillVersion(component *component.ComponentDefinition, flattenedPattern map[
 
 	val, ok, err := fillMapString(*modelVersion, flattenedPattern)
 	if err != nil {
-		return fmt.Errorf("failed to resolve reference \"%s\": %w", "version", err)
+		return fmt.Errorf("failed to resolve reference \"%s\": %w", "model version", err)
 	}
 	if ok {
 		*modelVersion = val
@@ -136,7 +136,7 @@ func fillVersion(component *component.ComponentDefinition, flattenedPattern map[
 
 	val, ok, err = fillMapString(component.Component.Version, flattenedPattern)
 	if err != nil {
-		return fmt.Errorf("failed to resolve reference \"%s\": %w", "version", err)
+		return fmt.Errorf("failed to resolve reference \"%s\": %w", "component version", err)
 	}
 	if ok {
 		component.Component.Version = val
@@ -169,7 +169,7 @@ func fillNamespace(component *component.ComponentDefinition, flattenedPattern ma
 
 	namespace, ok, err := fillMapString(namespaceKey, flattenedPattern)
 	if err != nil {
-		return err
+		return errors.Wrapf(err, "failed to resolve namespace reference for \"%s: %s\"", component.DisplayName, component.Component.Kind)
 	}
 	if !ok {
 		return nil
@@ -297,16 +297,4 @@ func fillMapString(str string, flattenedPattern map[string]interface{}) (string,
 	}
 
 	return result, true, nil
-}
-
-// matchPattern takes in a string and tests it against the pattern
-// if match is successful it returns the string after removing the pattern
-// specific details from it
-func matchPattern(str string) (string, bool) {
-	sub := FillerRegex.FindStringSubmatch(str)
-	if len(sub) < 2 {
-		return "", false
-	}
-
-	return sub[1], true
 }
