@@ -43,7 +43,7 @@ assert_invalid_view_args() {
 test_view_format() {
   local format=$1 validator=$2
 
-  run bash -c "printf '\n' | $MESHERYCTL_BIN relationship view $FIXTURE_MODEL_NAME -o $format \
+  run bash -o pipefail -c "printf '\n' | $MESHERYCTL_BIN relationship view $FIXTURE_MODEL_NAME -o $format \
     | $validator -e '$REQUIRED_FIELDS'"
 
   assert_success
@@ -92,7 +92,7 @@ test_view_save() {
 }
 
 @test "[cut=Relationship][tg=Relationship View] given a model with one relationship when running mesheryctl relationship view model-name then the relationship is displayed in yaml by default" {
-  run bash -c "printf '\n' | $MESHERYCTL_BIN relationship view $FIXTURE_MODEL_NAME \
+  run bash -o pipefail -c "printf '\n' | $MESHERYCTL_BIN relationship view $FIXTURE_MODEL_NAME \
     | yq -e '$REQUIRED_FIELDS'"
 
   assert_success
