@@ -33,8 +33,8 @@ For example:
 # OCI image with JSON definitions
 mesheryctl model export istio-base -t json
 
-# Compressed archive of version v1.20.0 in ./exports
-mesheryctl model export istio-base -o tar --version v1.20.0 -l ./exports
+# Compressed archive of the registered istio-base version 1.16.0 in ./exports
+mesheryctl model export istio-base -o tar --version 1.16.0 -l ./exports
 
 # Only the model definition
 mesheryctl model export istio-base --discard-components --discard-relationships
