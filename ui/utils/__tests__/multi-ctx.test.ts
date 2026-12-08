@@ -27,6 +27,8 @@ describe('ctxUrl', () => {
     expect(ctxUrl('/api/foo', [])).toBe('/api/foo');
     expect(ctxUrl('/api/foo', null)).toBe('/api/foo');
     expect(ctxUrl('/api/foo', undefined)).toBe('/api/foo');
+    expect(ctxUrl('/api/foo', {})).toBe('/api/foo');
+    expect(ctxUrl('/api/foo', [null, undefined])).toBe('/api/foo');
   });
 
   it('appends each context as its own query parameter joined by &', () => {
@@ -43,6 +45,9 @@ describe('getK8sClusterIdsFromCtxId', () => {
     expect(getK8sClusterIdsFromCtxId([], sampleConfig)).toEqual([]);
     expect(getK8sClusterIdsFromCtxId(null, sampleConfig)).toEqual([]);
     expect(getK8sClusterIdsFromCtxId(['ctx-1'], null)).toEqual([]);
+    expect(getK8sClusterIdsFromCtxId({}, sampleConfig)).toEqual([]);
+    expect(getK8sClusterIdsFromCtxId(['all'], {})).toEqual([]);
+    expect(getK8sClusterIdsFromCtxId(['all'], null)).toEqual([]);
   });
 
   it('returns every cluster id when "all" is selected', () => {
@@ -55,6 +60,15 @@ describe('getK8sClusterIdsFromCtxId', () => {
 
   it('skips contexts not found in the config', () => {
     expect(getK8sClusterIdsFromCtxId(['ctx-1', 'missing'], sampleConfig)).toEqual(['srv-1']);
+  });
+
+  it('skips nullish entries in contexts and configuration', () => {
+    expect(
+      getK8sClusterIdsFromCtxId(
+        [null, 'ctx-2', undefined] as any,
+        [null, sampleConfig[1], undefined] as any,
+      ),
+    ).toEqual(['srv-2']);
   });
 
   it('omits configs without a resolved kubernetesServerId under "all"', () => {
@@ -74,6 +88,17 @@ describe('getFirstCtxIdFromSelectedCtxIds', () => {
   it('returns an empty string when no contexts are selected', () => {
     expect(getFirstCtxIdFromSelectedCtxIds([], sampleConfig)).toBe('');
     expect(getFirstCtxIdFromSelectedCtxIds(undefined, sampleConfig)).toBe('');
+    expect(getFirstCtxIdFromSelectedCtxIds({}, sampleConfig)).toBe('');
+  });
+
+  it('returns an empty string for invalid configuration or nullish selected entries', () => {
+    expect(getFirstCtxIdFromSelectedCtxIds(['all'], null)).toBe('');
+    expect(getFirstCtxIdFromSelectedCtxIds(['all'], {})).toBe('');
+    expect(getFirstCtxIdFromSelectedCtxIds(['ctx-1'], undefined)).toBe('');
+    expect(getFirstCtxIdFromSelectedCtxIds([null] as any, sampleConfig)).toBe('');
+    expect(getFirstCtxIdFromSelectedCtxIds([null, 'ctx-2'] as any, sampleConfig)).toBe('ctx-2');
+    expect(getFirstCtxIdFromSelectedCtxIds(['all'], [null] as any)).toBe('');
+    expect(getFirstCtxIdFromSelectedCtxIds(['all'], [null, sampleConfig[1]] as any)).toBe('ctx-2');
   });
 
   it('returns the first config id when "all" is selected', () => {
@@ -94,6 +119,10 @@ describe('getK8sConfigIdsFromK8sConfig', () => {
     expect(getK8sConfigIdsFromK8sConfig([])).toEqual([]);
     expect(getK8sConfigIdsFromK8sConfig(null)).toEqual([]);
     expect(getK8sConfigIdsFromK8sConfig(undefined)).toEqual([]);
+    expect(getK8sConfigIdsFromK8sConfig({})).toEqual([]);
+    expect(getK8sConfigIdsFromK8sConfig([null, sampleConfig[1], undefined] as any)).toEqual([
+      'ctx-2',
+    ]);
   });
 });
 
@@ -106,10 +135,10 @@ describe('getK8sClusterNamesFromCtxId', () => {
     expect(getK8sClusterNamesFromCtxId(['all'], sampleConfig)).toEqual(['all']);
   });
 
-  it('returns ["all"] for an all selection even when k8sconfig is nullish or non-array', () => {
-    expect(getK8sClusterNamesFromCtxId(['all'], null)).toEqual(['all']);
-    expect(getK8sClusterNamesFromCtxId(['all'], undefined)).toEqual(['all']);
-    expect(getK8sClusterNamesFromCtxId(['all'], {})).toEqual(['all']);
+  it('returns an empty array for an all selection with invalid k8sconfig', () => {
+    expect(getK8sClusterNamesFromCtxId(['all'], null)).toEqual([]);
+    expect(getK8sClusterNamesFromCtxId(['all'], undefined)).toEqual([]);
+    expect(getK8sClusterNamesFromCtxId(['all'], {})).toEqual([]);
   });
 
   it('returns an empty array for invalid selected context inputs', () => {
@@ -159,6 +188,12 @@ describe('getK8sContextFromClusterId', () => {
     expect(getK8sContextFromClusterId('srv-1', null)).toEqual({});
     expect(getK8sContextFromClusterId('srv-1', {})).toEqual({});
   });
+
+  it('skips nullish config entries', () => {
+    expect(getK8sContextFromClusterId('srv-2', [null, sampleConfig[1]] as any)).toBe(
+      sampleConfig[1],
+    );
+  });
 });
 
 describe('getClusterNameFromClusterId', () => {
@@ -173,6 +208,10 @@ describe('getClusterNameFromClusterId', () => {
   it('returns an empty string when k8sConfig is not an array', () => {
     expect(getClusterNameFromClusterId('srv-1', undefined)).toBe('');
     expect(getClusterNameFromClusterId('srv-1', {})).toBe('');
+  });
+
+  it('skips nullish config entries', () => {
+    expect(getClusterNameFromClusterId('srv-2', [null, sampleConfig[1]] as any)).toBe('gke-prod');
   });
 });
 
@@ -261,10 +300,15 @@ describe('getConnectionIDsFromContextIds', () => {
     ).toEqual(['conn-2']);
   });
 
-  it('preserves mapped connection ids from matching configs', () => {
+  it('omits missing or falsy connection ids from matching configs', () => {
     expect(
-      getConnectionIDsFromContextIds(['ctx-2', 'ctx-4'], [sampleConfig[1], { id: 'ctx-4' }] as any),
-    ).toEqual(['conn-2', undefined]);
+      getConnectionIDsFromContextIds(['ctx-2', 'ctx-4', 'ctx-5', 'ctx-6'], [
+        sampleConfig[1],
+        { id: 'ctx-4' },
+        { id: 'ctx-5', connectionId: null },
+        { id: 'ctx-6', connectionId: '' },
+      ] as any),
+    ).toEqual(['conn-2']);
   });
 });
 
@@ -319,6 +363,17 @@ describe('getControllerPollConnectionIDsFromContextIds', () => {
 
   it('respects the context filter', () => {
     expect(getControllerPollConnectionIDsFromContextIds(['ctx-1'], pollConfig)).toEqual(['conn-1']);
+  });
+
+  it('returns an empty array for invalid inputs and skips nullish entries', () => {
+    expect(getControllerPollConnectionIDsFromContextIds(null, pollConfig)).toEqual([]);
+    expect(getControllerPollConnectionIDsFromContextIds(['ctx-1'], {})).toEqual([]);
+    expect(
+      getControllerPollConnectionIDsFromContextIds(
+        [null, 'ctx-1', undefined] as any,
+        [null, pollConfig[0], undefined] as any,
+      ),
+    ).toEqual(['conn-1']);
   });
 });
 

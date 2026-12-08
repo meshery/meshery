@@ -52,8 +52,14 @@ export function persistSelectedK8sContexts(selectedK8sContexts: string[]): void 
  * @returns {string} The final query-parametrised URL
  */
 export function ctxUrl(url, ctx) {
-  if (ctx?.length) {
-    const contextQuery = ctx.map((context) => `contexts=${context}`).join('&');
+  if (Array.isArray(ctx) && ctx.length) {
+    const contextQuery = ctx
+      .filter((context) => context != null)
+      .map((context) => `contexts=${context}`)
+      .join('&');
+    if (!contextQuery) {
+      return url;
+    }
     return `${url}?${contextQuery}`;
   }
   return url;
@@ -68,7 +74,11 @@ export function ctxUrl(url, ctx) {
  * @returns
  */
 export const getK8sClusterIdsFromCtxId = (selectedContexts, k8sconfig) => {
-  if (!selectedContexts || !k8sconfig || selectedContexts.length === 0) {
+  if (
+    !Array.isArray(selectedContexts) ||
+    !Array.isArray(k8sconfig) ||
+    selectedContexts.length === 0
+  ) {
     return [];
   }
 
@@ -82,7 +92,10 @@ export const getK8sClusterIdsFromCtxId = (selectedContexts, k8sconfig) => {
   }
   const clusterIds = [];
   selectedContexts.forEach((context) => {
-    const clusterId = k8sconfig.find((cfg) => cfg.id === context)?.kubernetesServerId;
+    if (context == null) {
+      return;
+    }
+    const clusterId = k8sconfig.find((cfg) => cfg?.id === context)?.kubernetesServerId;
     if (clusterId) {
       clusterIds.push(clusterId);
     }
@@ -98,15 +111,19 @@ export const getK8sClusterIdsFromCtxId = (selectedContexts, k8sconfig) => {
  * @returns {string} The context ID
  */
 export function getFirstCtxIdFromSelectedCtxIds(selectedK8sContexts, k8sConfig) {
-  if (!selectedK8sContexts?.length) {
+  if (
+    !Array.isArray(selectedK8sContexts) ||
+    !Array.isArray(k8sConfig) ||
+    !selectedK8sContexts.length
+  ) {
     return '';
   }
 
-  if (selectedK8sContexts?.includes('all')) {
-    return k8sConfig[0]?.id;
+  if (selectedK8sContexts.includes('all')) {
+    return k8sConfig.find((config) => config != null)?.id ?? '';
   }
 
-  return selectedK8sContexts[0];
+  return selectedK8sContexts.find((context) => context != null) ?? '';
 }
 
 /**
@@ -115,11 +132,11 @@ export function getFirstCtxIdFromSelectedCtxIds(selectedK8sContexts, k8sConfig) 
  * @returns
  */
 export function getK8sConfigIdsFromK8sConfig(k8sConfig) {
-  if (!k8sConfig || !k8sConfig.length) {
+  if (!Array.isArray(k8sConfig) || !k8sConfig.length) {
     return [];
   }
 
-  return k8sConfig.map((cfg) => cfg.id);
+  return k8sConfig.filter((cfg) => cfg != null).map((cfg) => cfg.id);
 }
 
 export const getK8sClusterNamesFromCtxId = (selectedContexts, k8sconfig) => {
@@ -127,17 +144,20 @@ export const getK8sClusterNamesFromCtxId = (selectedContexts, k8sconfig) => {
     return [];
   }
 
-  if (selectedContexts.includes('all')) {
-    return ['all'];
-  }
-
   if (!Array.isArray(k8sconfig)) {
     return [];
+  }
+
+  if (selectedContexts.includes('all')) {
+    return ['all'];
   }
 
   const clusterNames = [];
 
   selectedContexts.forEach((context) => {
+    if (context == null) {
+      return;
+    }
     const name = k8sconfig.find((cfg) => cfg?.id === context)?.name;
     if (name) {
       clusterNames.push(name);
@@ -157,7 +177,7 @@ export function getK8sContextFromClusterId(clusterId, k8sConfig) {
   if (!Array.isArray(k8sConfig)) {
     return {};
   }
-  const cluster = k8sConfig.find((cfg) => cfg.kubernetesServerId === clusterId);
+  const cluster = k8sConfig.find((cfg) => cfg?.kubernetesServerId === clusterId);
   if (!cluster) {
     return {};
   }
@@ -174,7 +194,7 @@ export function getClusterNameFromClusterId(clusterId, k8sConfig) {
   if (!Array.isArray(k8sConfig)) {
     return '';
   }
-  const cluster = k8sConfig.find((cfg) => cfg.kubernetesServerId === clusterId);
+  const cluster = k8sConfig.find((cfg) => cfg?.kubernetesServerId === clusterId);
   if (!cluster) {
     return '';
   }
@@ -246,7 +266,7 @@ export function getConnectionIDsFromContextIds(contexts, k8sConfig) {
     (config) =>
       config != null && contexts.some((context) => context != null && context == config.id),
   );
-  return filteredK8sConnfigs.map((config) => config.connectionId);
+  return filteredK8sConnfigs.map((config) => config.connectionId).filter(Boolean);
 }
 
 // Reads the MeshSync deployment mode from a k8sConfig/context entry, tolerating
@@ -284,7 +304,10 @@ export function getControllerPollConnectionIDsFromContextIds(contexts, k8sConfig
     return [];
   }
   return k8sConfig
-    .filter((config) => contexts.some((context) => context == config.id))
+    .filter(
+      (config) =>
+        config != null && contexts.some((context) => context != null && context == config.id),
+    )
     .filter((config) => getMeshsyncDeploymentMode(config) === MESHSYNC_DEPLOYMENT_TYPE.OPERATOR)
     .filter((config) => getConnectionStatus(config) === CONNECTION_STATES.CONNECTED)
     .map((config) => config.connectionId);
