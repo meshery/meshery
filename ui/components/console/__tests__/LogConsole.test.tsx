@@ -103,7 +103,7 @@ describe('Pod log streams', () => {
       render(<LogConsole connectionId="cluster" target={podAddress} />);
       await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
       expect(sockets).toHaveLength(0);
-      lookup.resolve(Response.json({ ...workerCapabilities, containers: ['worker'] }));
+      lookup.resolve(Response.json({ logs: true, defaultContainer: 'worker' }));
       await waitFor(() => expect(sockets).toHaveLength(1));
       const [original] = sockets;
       expect(Object.fromEntries(original.url.searchParams)).toMatchObject({
@@ -135,6 +135,14 @@ describe('Pod log streams', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
     fireEvent.click(await screen.findByRole('option', { name: 'sidecar' }));
     expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual(['sidecar']);
+  });
+
+  it('clears host container choices when the lookup confirms none', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ logs: true }));
+    render(<LogConsole {...workerProps} target={podAddress} />);
+    expect(await screen.findByText(/No containers are available for logs/)).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'Container' })).toBeNull();
+    expect(sockets).toHaveLength(0);
   });
 
   it('does not offer Resume after the first capability lookup fails', async () => {
