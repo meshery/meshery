@@ -243,6 +243,13 @@ describe('Console panel retargeting', () => {
         const retry = Promise.withResolvers<Response>();
         fetch.mockReturnValueOnce(retry.promise);
         fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+        const follow = screen.getByTitle('Follow the stream');
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(await lines()).toEqual(['before lookup', 'after failure']);
         fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
         await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
         expect(sockets.at(-1)).toBe(original);
@@ -253,7 +260,6 @@ describe('Console panel retargeting', () => {
         expect(screen.getByTestId('console-error')).toBeVisible();
         expect(screen.queryByRole('progressbar')).toBeNull();
         expect(screen.queryAllByText('Opening the log stream…')).toHaveLength(0);
-        const follow = screen.getByTitle('Follow the stream');
         fireEvent.click(follow);
         expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
         fireEvent.click(follow);
