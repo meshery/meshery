@@ -2307,6 +2307,9 @@ func (l *DefaultLocalProvider) BulkUpdateEventStatus(token string, eventIDs []*c
 }
 
 func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, userID core.Uuid) error {
+	if l.EventsPersister == nil || l.EventsPersister.DB == nil {
+		return ErrDBConnection
+	}
 	return l.EventsPersister.DB.WithContext(ctx).
 		Model(&events.Event{Status: events.Read}).
 		Where("owner = ? AND status = ?", userID, events.Unread).

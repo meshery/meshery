@@ -113,12 +113,18 @@ func providerStatusOrInternal(err error) int {
 	return httputil.StatusForProviderError(err, http.StatusInternalServerError)
 }
 
+const defaultProviderRetryAfterSeconds = "1"
+
 // forwardProviderRetryAfter copies the validated delta-seconds form of the
-// provider's Retry-After header onto the downstream response.
+// provider's Retry-After header onto the downstream response. The API contract
+// requires every 429 response to include a positive delay, so a missing or
+// invalid provider value falls back to one second.
 func forwardProviderRetryAfter(w http.ResponseWriter, err error) {
-	if retryAfter, ok := httputil.ProviderRetryAfterSeconds(err); ok {
-		w.Header().Set("Retry-After", retryAfter)
+	retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+	if !ok {
+		retryAfter = defaultProviderRetryAfterSeconds
 	}
+	w.Header().Set("Retry-After", retryAfter)
 }
 
 const (

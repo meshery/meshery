@@ -351,6 +351,37 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 	}
 }
 
+func TestRefreshTokenWaiterPreservesProviderRejectionAfterLeaderCancellation(t *testing.T) {
+	const token = "expired-token"
+	leaderErr := httputil.WithProviderStatus(context.Canceled, http.StatusTooManyRequests)
+	leaderErr = httputil.WithProviderRetryAfter(leaderErr, "17")
+	call := &tokenRefreshCall{
+		done: make(chan struct{}),
+		err:  leaderErr,
+	}
+	close(call.done)
+
+	provider := &RemoteProvider{
+		TokenStore: map[string]string{},
+		tokenRefreshes: map[string]*tokenRefreshCall{
+			token: call,
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	_, err := provider.refreshToken(ctx, token)
+	if err == nil {
+		t.Fatal("refreshToken returned nil, want provider rejection")
+	}
+	if got, ok := httputil.ProviderStatusCode(err); !ok || got != http.StatusTooManyRequests {
+		t.Fatalf("ProviderStatusCode = %d, %v; want %d, true", got, ok, http.StatusTooManyRequests)
+	}
+	if got, ok := httputil.ProviderRetryAfterSeconds(err); !ok || got != "17" {
+		t.Fatalf("ProviderRetryAfterSeconds = %q, %v; want %q, true", got, ok, "17")
+	}
+}
+
 func TestRemoteProviderMarkAllEventsReadPreservesRefreshFailureStatus(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

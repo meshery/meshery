@@ -55,16 +55,41 @@ func TestHandlerWrappers_ForwardToHttputil(t *testing.T) {
 		}
 	})
 
-	t.Run("writeMeshkitError forwards provider retry delay", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		providerErr := httputil.WithProviderRetryAfter(errors.New("rate limited"), "31")
-		writeMeshkitError(rec, providerErr, http.StatusTooManyRequests)
-
-		if rec.Code != http.StatusTooManyRequests {
-			t.Fatalf("expected 429, got %d", rec.Code)
+	t.Run("writeMeshkitError supplies provider retry delay", func(t *testing.T) {
+		tests := []struct {
+			name string
+			err  error
+			want string
+		}{
+			{
+				name: "valid upstream delay is preserved",
+				err:  httputil.WithProviderRetryAfter(errors.New("rate limited"), "31"),
+				want: "31",
+			},
+			{
+				name: "missing upstream delay uses fallback",
+				err:  errors.New("rate limited"),
+				want: defaultProviderRetryAfterSeconds,
+			},
+			{
+				name: "invalid upstream delay uses fallback",
+				err:  httputil.WithProviderRetryAfter(errors.New("rate limited"), "invalid"),
+				want: defaultProviderRetryAfterSeconds,
+			},
 		}
-		if got := rec.Header().Get("Retry-After"); got != "31" {
-			t.Fatalf("Retry-After = %q, want %q", got, "31")
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				writeMeshkitError(rec, tc.err, http.StatusTooManyRequests)
+
+				if rec.Code != http.StatusTooManyRequests {
+					t.Fatalf("expected 429, got %d", rec.Code)
+				}
+				if got := rec.Header().Get("Retry-After"); got != tc.want {
+					t.Fatalf("Retry-After = %q, want %q", got, tc.want)
+				}
+			})
 		}
 	})
 

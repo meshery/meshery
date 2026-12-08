@@ -130,7 +130,8 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-call.done:
-			if ctx.Err() == nil && (errors.Is(call.err, context.Canceled) || errors.Is(call.err, context.DeadlineExceeded)) {
+			_, providerRejected := httputil.ProviderStatusCode(call.err)
+			if !providerRejected && ctx.Err() == nil && (errors.Is(call.err, context.Canceled) || errors.Is(call.err, context.DeadlineExceeded)) {
 				continue
 			}
 			return call.token, call.err

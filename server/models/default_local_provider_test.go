@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -243,6 +244,33 @@ func TestMarkAllEventsReadUpdatesOnlyAuthenticatedUsersUnreadEvents(t *testing.T
 		if stored.Status != wantStatuses[i] {
 			t.Errorf("event %s status = %q, want %q", testEvent.ID, stored.Status, wantStatuses[i])
 		}
+	}
+}
+
+func TestMarkAllEventsReadRejectsMissingEventsPersister(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider *DefaultLocalProvider
+	}{
+		{
+			name:     "nil events persister",
+			provider: &DefaultLocalProvider{},
+		},
+		{
+			name: "nil events database",
+			provider: &DefaultLocalProvider{
+				EventsPersister: &EventsPersister{},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.provider.MarkAllEventsRead(context.Background(), "test-token", uuid.Nil)
+			if !errors.Is(err, ErrDBConnection) {
+				t.Fatalf("MarkAllEventsRead error = %v, want ErrDBConnection", err)
+			}
+		})
 	}
 }
 
