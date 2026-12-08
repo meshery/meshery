@@ -1,4 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiProvider } from '@reduxjs/toolkit/query/react';
+import { ReactReduxContext } from 'react-redux';
+import { mesheryApi } from '@meshery/schemas/mesheryApi';
 import {
   Box,
   Button,
@@ -17,10 +20,11 @@ import {
 } from '@sistent/sistent';
 import { consoleSocketUrl } from 'lib/console/protocol';
 import { useConsoleSocket } from 'lib/console/useConsoleSocket';
-import { describeConsoleClosed } from 'lib/console/errors';
+import { describeConsoleClosed, describeConsoleError } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
 import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
+import { useConsoleCapabilities } from './useConsoleCapabilities';
 import ConsoleControls from './ConsoleControls';
 import {
   ConsoleSurface,
@@ -87,15 +91,15 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
   ]);
   const [resumeStreamKey, setResumeStreamKey] = useState<string | null>(null);
   const replayHistory = resumeStreamKey !== streamKey;
-  const previousStreamKey = useRef(streamKey);
+  const bufferStreamKey = useRef<string | null>(streamKey);
 
   const url = useMemo(
     () =>
-      active && !paused
+      active && !paused && container
         ? consoleSocketUrl(
             connectionId,
             'logs',
-            { resource, namespace, name, container: container || undefined },
+            { resource, namespace, name, container },
             { follow, timestamps, previous, tailLines: replayHistory ? tailLines : 0 },
           )
         : null,
@@ -124,32 +128,37 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
 
   // Subscribe after the reset so the first frame always has a ready, clean terminal.
   const subscribedUrl = useRef<string | null>(null);
-  const enabled = ready && (!awaitingCapabilities || url === subscribedUrl.current);
+  const enabled = ready && !!url && (!awaitingCapabilities || url === subscribedUrl.current);
   useEffect(() => {
     const nextUrl = enabled ? url : null;
     if (
       ready &&
-      (previousStreamKey.current !== streamKey ||
-        (!container && nextUrl && nextUrl !== subscribedUrl.current))
+      bufferStreamKey.current !== null &&
+      (bufferStreamKey.current !== streamKey ||
+        (replayHistory && nextUrl && nextUrl !== subscribedUrl.current))
     ) {
       write(RESET_TERMINAL);
-      previousStreamKey.current = streamKey;
+      bufferStreamKey.current = null;
       setResumeStreamKey(null);
     }
+    if (nextUrl) bufferStreamKey.current = streamKey;
     subscribedUrl.current = nextUrl;
-  }, [ready, enabled, url, streamKey, container, write]);
+  }, [ready, enabled, url, streamKey, replayHistory, write]);
   const { status, closed, hasReceivedReady } = useConsoleSocket({
     url,
     enabled,
     onData: write,
   });
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
-  const opening = active && !paused && ((!enabled && !lookupFailed) || status === 'connecting');
+  const opening =
+    active &&
+    !paused &&
+    ((!enabled && !lookupFailed && (!ready || awaitingCapabilities)) || status === 'connecting');
 
   const togglePaused = useCallback(() => {
-    if (!paused && container && hasReceivedReady()) setResumeStreamKey(streamKey);
+    if (!paused && hasReceivedReady()) setResumeStreamKey(streamKey);
     setPaused(!paused);
-  }, [paused, container, hasReceivedReady, streamKey]);
+  }, [paused, hasReceivedReady, streamKey]);
 
   const activeToggles = useMemo(
     () =>
@@ -172,7 +181,7 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
     if (opening) return 'Opening the log stream…';
     if (status === 'open') return follow ? 'Streaming…' : 'Loaded';
     if (failure) return 'Log stream failed';
-    if (lookupFailed && !enabled) return 'Log stream unavailable';
+    if (!container || (lookupFailed && !enabled)) return 'Log stream unavailable';
     return follow ? 'Stream ended' : 'End of logs';
   };
 
@@ -280,5 +289,38 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
   );
 };
 
-const LogConsole: React.FC<LogConsoleProps> = LogConsolePane;
+const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
+  const { connectionId, target, containers = [], defaultContainer, active = true } = props;
+  const needsDefault = !target.container && !defaultContainer && containers.length !== 1;
+  const { currentData, isFetching, error } = useConsoleCapabilities(
+    connectionId,
+    target,
+    active && needsDefault && !props.awaitingCapabilities,
+  );
+  const capabilities = currentData?.logs ? currentData : undefined;
+  const awaitingDefault = needsDefault && (!active || isFetching || Boolean(error));
+  return (
+    <>
+      {error && <ConsoleErrorAlert error={describeConsoleError(error, target.name)} />}
+      <LogConsolePane
+        {...props}
+        containers={currentData && !currentData.logs ? [] : (capabilities?.containers ?? containers)}
+        defaultContainer={capabilities?.defaultContainer ?? defaultContainer}
+        awaitingCapabilities={props.awaitingCapabilities || awaitingDefault}
+        lookupFailed={Boolean(error) && !isFetching}
+      />
+    </>
+  );
+};
+
+const LogConsole: React.FC<LogConsoleProps> = (props) => {
+  const context = useContext(ReactReduxContext);
+  const pane = <StandaloneLogConsole {...props} />;
+  if (context) return pane;
+  return (
+    <ApiProvider api={mesheryApi} setupListeners={false}>
+      {pane}
+    </ApiProvider>
+  );
+};
 export default LogConsole;
