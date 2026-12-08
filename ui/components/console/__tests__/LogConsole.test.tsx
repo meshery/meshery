@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
-import { Provider } from 'react-redux';
+import { Provider, useSelector } from 'react-redux';
 import { mesheryApi } from '@meshery/schemas/mesheryApi';
 import { Terminal } from '@xterm/xterm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -235,6 +235,47 @@ describe('Pod log streams', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'sidecar' }));
     expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual(['sidecar']);
   });
+
+  it('resolves standalone logs inside an extension with its own Redux store', async () => {
+    const host = configureStore({ reducer: () => ({ label: 'Extension tools' }) });
+    const HostToolbar = () => <span>{useSelector((state: { label: string }) => state.label)}</span>;
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(workerCapabilities));
+    render(
+      <Provider store={host}>
+        <LogConsole connectionId="cluster" target={podAddress} toolbarEnd={<HostToolbar />} />
+      </Provider>,
+    );
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    expect(sockets[0].url.searchParams.get('container')).toBe('worker');
+    expect(screen.getByText('Extension tools')).toBeVisible();
+  });
+
+  it.each([403, 503])(
+    'handles a %i lookup error on a live standalone log stream',
+    async (status) => {
+      const pending = Promise.withResolvers<Response>();
+      vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise);
+      const { rerender } = openWorker();
+      const [original] = sockets;
+      act(() => original.handlers.onReady?.(workerCapabilities));
+      sendLog('before lookup\n');
+      rerender(<LogConsole connectionId="cluster" target={podAddress} />);
+      expect(original.close).not.toHaveBeenCalled();
+      pending.resolve(Response.json({}, { status }));
+      expect(await screen.findByTestId('console-error')).toBeVisible();
+      original.handlers.onData?.(new TextEncoder().encode('later frame'));
+      expect(sockets).toHaveLength(1);
+      if (status === 403) {
+        expect(original.close).toHaveBeenCalledOnce();
+        expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+        expect(await lines()).toEqual(['before lookup']);
+      } else {
+        expect(original.close).not.toHaveBeenCalled();
+        expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
+        expect(await lines()).toEqual(['before lookup', 'later frame']);
+      }
+    },
+  );
 
   it.each([true, false])(
     'replaces the displayed tail on reactivation (explicit container=%s)',
@@ -540,6 +581,44 @@ describe('Pod log streams', () => {
     expect(sockets.at(-1)!.url.pathname).toMatch(/\/console\/terminal$/);
     expect(sockets.at(-1)!.url.searchParams.get('container')).toBe('sidecar');
   });
+
+  it.each(['terminal', 'logs'] as const)(
+    'keeps the live %s while rechecking a previously unsupported explicit target',
+    async (kind) => {
+      const other = kind === 'terminal' ? 'logs' : 'terminal';
+      const pending = Promise.withResolvers<Response>();
+      const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json({ ...workerCapabilities, [kind]: false }))
+        .mockResolvedValueOnce(Response.json(workerCapabilities))
+        .mockReturnValueOnce(pending.promise);
+      const { rerender } = renderPanel(podPanel(other, 'example', 'worker'));
+      await screen.findByRole('combobox', { name: 'Container' });
+      rerender(podPanel(other, 'example'));
+      await screen.findByRole('combobox', { name: 'Container' });
+      rerender(podPanel(kind, 'example'));
+      const live = sockets.at(-1)!;
+      expect(live.url.pathname).toBe(`/api/integrations/connections/cluster/console/${kind}`);
+      expect(live.url.searchParams.get('container')).toBe('worker');
+      act(() => live.handlers.onReady?.(workerCapabilities));
+      rerender(podPanel(kind, 'example', 'worker'));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+      const request = new URL((fetch.mock.lastCall![0] as Request).url);
+      expect(Object.fromEntries(request.searchParams)).toEqual({
+        resource: 'pod',
+        name: 'example',
+        namespace: 'default',
+        container: 'worker',
+      });
+      expect(live.close).not.toHaveBeenCalled();
+      pending.resolve(Response.json(workerCapabilities));
+      await screen.findByRole('combobox', { name: 'Container' });
+      expect(sockets.at(-1)).toBe(live);
+      expect(live.close).not.toHaveBeenCalled();
+      sendLog('still attached');
+      expect(await lines()).toEqual(['still attached']);
+    },
+  );
 
   it.each([
     ['api', 'worker', true],

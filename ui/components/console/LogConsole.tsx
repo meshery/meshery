@@ -1,7 +1,5 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiProvider } from '@reduxjs/toolkit/query/react';
 import { ReactReduxContext } from 'react-redux';
-import { mesheryApi } from '@meshery/schemas/mesheryApi';
 import {
   Box,
   Button,
@@ -20,7 +18,12 @@ import {
 } from '@sistent/sistent';
 import { consoleSocketUrl } from 'lib/console/protocol';
 import { useConsoleSocket } from 'lib/console/useConsoleSocket';
-import { describeConsoleClosed, describeConsoleError } from 'lib/console/errors';
+import {
+  describeConsoleClosed,
+  describeConsoleError,
+  isTransientCapabilityError,
+} from 'lib/console/errors';
+import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
 import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
@@ -297,11 +300,16 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
     target,
     active && needsDefault && !props.awaitingCapabilities,
   );
+  const lookupError = error && (
+    <ConsoleErrorAlert error={describeConsoleError(error, target.name)} />
+  );
+  if (error && !isTransientCapabilityError(error)) return lookupError;
+
   const capabilities = currentData?.logs ? currentData : undefined;
   const awaitingDefault = needsDefault && (!active || isFetching || Boolean(error));
   return (
     <>
-      {error && <ConsoleErrorAlert error={describeConsoleError(error, target.name)} />}
+      {lookupError}
       <LogConsolePane
         {...props}
         containers={currentData && !currentData.logs ? [] : (capabilities?.containers ?? containers)}
@@ -314,13 +322,18 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
 };
 
 const LogConsole: React.FC<LogConsoleProps> = (props) => {
-  const context = useContext(ReactReduxContext);
-  const pane = <StandaloneLogConsole {...props} />;
-  if (context) return pane;
+  const hostContext = useContext(ReactReduxContext);
   return (
-    <ApiProvider api={mesheryApi} setupListeners={false}>
-      {pane}
-    </ApiProvider>
+    <ProviderStoreWrapper>
+      <StandaloneLogConsole
+        {...props}
+        toolbarEnd={
+          <ReactReduxContext.Provider value={hostContext}>
+            {props.toolbarEnd}
+          </ReactReduxContext.Provider>
+        }
+      />
+    </ProviderStoreWrapper>
   );
 };
 export default LogConsole;

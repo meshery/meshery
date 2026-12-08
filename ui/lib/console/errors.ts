@@ -78,6 +78,18 @@ const describeTargetNotFound = (
   });
 };
 
+export function isTransientCapabilityError(error: object): boolean {
+  const status =
+    'originalStatus' in error ? error.originalStatus : 'status' in error ? error.status : undefined;
+  return (
+    status === 'FETCH_ERROR' ||
+    status === 'TIMEOUT_ERROR' ||
+    status === 408 ||
+    status === 429 ||
+    (typeof status === 'number' && status >= 500)
+  );
+}
+
 /** Describes why resolving a target's capabilities failed. */
 export const describeConsoleError = (
   error: unknown,
