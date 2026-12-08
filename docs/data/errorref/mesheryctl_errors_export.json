@@ -397,7 +397,7 @@
         "long_description": "No profile found with given name",
         "short_description": "No profile found",
         "probable_cause": "Invalid profile name or no profile name provided",
-        "suggested_remediation": "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf/apply for more details"
+        "suggested_remediation": "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf for more details"
       },
       "1047": {
         "name": "ErrInvalidOutputChoiceCode",
