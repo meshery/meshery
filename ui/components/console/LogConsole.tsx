@@ -122,24 +122,22 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
     scrollback: 20000,
   });
 
-  // A genuinely new stream replays history from the top, so the pane must start
-  // empty or the replay would land beneath the previous stream's output. Keyed
-  // on the user's parameters, not on the URL, so a pause/resume cycle — which
-  // does change the URL — keeps its scrollback.
-  useEffect(() => {
-    if (!ready || previousStreamKey.current === streamKey) return;
-    previousStreamKey.current = streamKey;
-    // Queue the reset behind pending output from the old stream and ahead of new log bytes.
-    write(RESET_TERMINAL);
-    setResumeStreamKey(null);
-  }, [ready, streamKey, write]);
-
   // Subscribe after the reset so the first frame always has a ready, clean terminal.
   const subscribedUrl = useRef<string | null>(null);
   const enabled = ready && (!awaitingCapabilities || url === subscribedUrl.current);
   useEffect(() => {
-    subscribedUrl.current = enabled ? url : null;
-  }, [enabled, url]);
+    const nextUrl = enabled ? url : null;
+    if (
+      ready &&
+      (previousStreamKey.current !== streamKey ||
+        (!container && nextUrl && nextUrl !== subscribedUrl.current))
+    ) {
+      write(RESET_TERMINAL);
+      previousStreamKey.current = streamKey;
+      setResumeStreamKey(null);
+    }
+    subscribedUrl.current = nextUrl;
+  }, [ready, enabled, url, streamKey, container, write]);
   const { status, closed, hasReceivedReady } = useConsoleSocket({
     url,
     enabled,
@@ -149,9 +147,9 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
   const opening = active && !paused && ((!enabled && !lookupFailed) || status === 'connecting');
 
   const togglePaused = useCallback(() => {
-    if (!paused && hasReceivedReady()) setResumeStreamKey(streamKey);
+    if (!paused && container && hasReceivedReady()) setResumeStreamKey(streamKey);
     setPaused(!paused);
-  }, [paused, hasReceivedReady, streamKey]);
+  }, [paused, container, hasReceivedReady, streamKey]);
 
   const activeToggles = useMemo(
     () =>
