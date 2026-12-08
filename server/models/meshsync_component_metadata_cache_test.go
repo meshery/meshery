@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
+	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
 	"github.com/meshery/schemas/models/core"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -255,5 +257,226 @@ func TestGetComponentMetadata_SeededSuccessAndTransientError(t *testing.T) {
 	_, _ = mh.getComponentMetadata("v1", "Service")
 	if got := queryCount.Load(); got <= afterErr {
 		t.Fatalf("expected lookup after transient error to re-query DB, got before=%d after=%d", afterErr, got)
+	}
+}
+
+func TestGetComponentMetadata_FallbackTTLOnComponentAndModelMiss(t *testing.T) {
+	db, queryCount := setupComponentMetadataTestDB(t)
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	if err := db.Exec(`CREATE TABLE model_dbs (id TEXT PRIMARY KEY, name TEXT)`).Error; err != nil {
+		t.Fatalf("failed to create model_dbs: %v", err)
+	}
+	if err := db.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT)`).Error; err != nil {
+		t.Fatalf("failed to create component_definition_dbs: %v", err)
+	}
+	// Seed kubernetes model + Pod, and Deployment pointing to a not-yet-seeded model_id.
+	if err := db.Exec(`INSERT INTO model_dbs (id, name) VALUES ('11111111-1111-1111-1111-111111111111', 'kubernetes')`).Error; err != nil {
+		t.Fatalf("failed to insert model: %v", err)
+	}
+	if err := db.Exec(`INSERT INTO component_definition_dbs (id, model_id, component) VALUES ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', '{"version":"v1","kind":"Pod","schema":"{\"type\":\"object\"}"}')`).Error; err != nil {
+		t.Fatalf("failed to insert Pod component: %v", err)
+	}
+	if err := db.Exec(`INSERT INTO component_definition_dbs (id, model_id, component) VALUES ('33333333-3333-3333-3333-333333333333', '44444444-4444-4444-4444-444444444444', '{"version":"apps/v1","kind":"Deployment"}')`).Error; err != nil {
+		t.Fatalf("failed to insert Deployment component: %v", err)
+	}
+
+	now := time.Unix(1_700_000_000, 0)
+	mh := NewMeshsyncDataHandler(nil, database.Handler{DB: db}, log, nil, core.Uuid{}, core.Uuid{}, core.Uuid{}, "", nil)
+	mh.componentMetadataCache.now = func() time.Time { return now }
+
+	// 1. Full hit (Pod), model miss (Deployment), component miss (Widget).
+	podData, podModel := mh.getComponentMetadata("v1", "Pod")
+	if podModel != "kubernetes" || podData == nil {
+		t.Fatalf("expected kubernetes model for Pod, got model=%q", podModel)
+	}
+	// Schema must be omitted.
+	if compMap, ok := podData["component"].(map[string]interface{}); !ok || compMap["schema"] != "" {
+		t.Fatalf("expected omitted schema for Pod, got %v", podData["component"])
+	}
+
+	_, deployModel := mh.getComponentMetadata("apps/v1", "Deployment")
+	if deployModel != "" {
+		t.Fatalf("expected empty model on missing model_dbs row, got %q", deployModel)
+	}
+	_, widgetModel := mh.getComponentMetadata("example.io/v1alpha1", "Widget")
+	if widgetModel != "" {
+		t.Fatalf("expected empty model on missing component, got %q", widgetModel)
+	}
+
+	// Seed the missing model and missing component in DB while cache holds them.
+	if err := db.Exec(`INSERT INTO model_dbs (id, name) VALUES ('44444444-4444-4444-4444-444444444444', 'apps-model')`).Error; err != nil {
+		t.Fatalf("failed to insert delayed model: %v", err)
+	}
+	if err := db.Exec(`INSERT INTO component_definition_dbs (id, model_id, component) VALUES ('55555555-5555-5555-5555-555555555555', '44444444-4444-4444-4444-444444444444', '{"version":"example.io/v1alpha1","kind":"Widget"}')`).Error; err != nil {
+		t.Fatalf("failed to insert delayed Widget component: %v", err)
+	}
+
+	// Before fallbackTTL (30s): all 3 remain cached (0 new SQL queries).
+	now = now.Add(30 * time.Second)
+	beforeQueries := queryCount.Load()
+	_, _ = mh.getComponentMetadata("v1", "Pod")
+	_, deployModel30 := mh.getComponentMetadata("apps/v1", "Deployment")
+	_, widgetModel30 := mh.getComponentMetadata("example.io/v1alpha1", "Widget")
+	if queryCount.Load() != beforeQueries || deployModel30 != "" || widgetModel30 != "" {
+		t.Fatalf("expected cache hits before fallbackTTL, queries delta=%d deploy=%q widget=%q", queryCount.Load()-beforeQueries, deployModel30, widgetModel30)
+	}
+
+	// Advance past fallbackTTL (1m) but before hit TTL (5m): Deployment and Widget expire and refresh; Pod stays cached.
+	now = now.Add(40 * time.Second) // total +70s
+	podBefore := queryCount.Load()
+	_, podModel70 := mh.getComponentMetadata("v1", "Pod")
+	if queryCount.Load() != podBefore || podModel70 != "kubernetes" {
+		t.Fatalf("expected Pod hit to stay cached past 1m fallbackTTL, delta=%d", queryCount.Load()-podBefore)
+	}
+	_, deployModel70 := mh.getComponentMetadata("apps/v1", "Deployment")
+	_, widgetModel70 := mh.getComponentMetadata("example.io/v1alpha1", "Widget")
+	if deployModel70 != "apps-model" || widgetModel70 != "apps-model" {
+		t.Fatalf("expected Deployment and Widget to refresh after fallbackTTL, got deploy=%q widget=%q", deployModel70, widgetModel70)
+	}
+
+	// Advance past full hit TTL (5m from initial set): Pod expires and re-queries DB.
+	now = now.Add(4 * time.Minute) // total +5m10s
+	podBeforeExpire := queryCount.Load()
+	_, podModelExpired := mh.getComponentMetadata("v1", "Pod")
+	if queryCount.Load() <= podBeforeExpire || podModelExpired != "kubernetes" {
+		t.Fatalf("expected Pod to expire after 5m TTL and re-query DB, before=%d after=%d", podBeforeExpire, queryCount.Load())
+	}
+}
+
+func TestGetComponentMetadata_Bounded512EvictionViaHandler(t *testing.T) {
+	db, queryCount := setupComponentMetadataTestDB(t)
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	mh := NewMeshsyncDataHandler(nil, database.Handler{DB: db}, log, nil, core.Uuid{}, core.Uuid{}, core.Uuid{}, "", nil)
+
+	// Populate 512 distinct keys (0..511); key 0 is oldest.
+	for i := 0; i < componentMetadataCacheMaxEntries; i++ {
+		_, _ = mh.getComponentMetadata("v1", fmt.Sprintf("Kind-%03d", i))
+	}
+	// Touch Kind-000 so Kind-001 becomes the LRU entry.
+	beforeTouch := queryCount.Load()
+	_, _ = mh.getComponentMetadata("v1", "Kind-000")
+	if queryCount.Load() != beforeTouch {
+		t.Fatalf("expected Kind-000 cache hit, got %d extra queries", queryCount.Load()-beforeTouch)
+	}
+
+	// Insert 513th distinct key; Kind-001 must be evicted while Kind-000 and Kind-512 stay cached.
+	_, _ = mh.getComponentMetadata("v1", "Kind-512")
+
+	beforeKeep := queryCount.Load()
+	_, _ = mh.getComponentMetadata("v1", "Kind-000")
+	_, _ = mh.getComponentMetadata("v1", "Kind-512")
+	if queryCount.Load() != beforeKeep {
+		t.Fatalf("expected Kind-000 and Kind-512 to stay cached, got %d extra queries", queryCount.Load()-beforeKeep)
+	}
+
+	beforeEvicted := queryCount.Load()
+	_, _ = mh.getComponentMetadata("v1", "Kind-001")
+	if queryCount.Load() != beforeEvicted+1 {
+		t.Fatalf("expected Kind-001 to have been evicted by 512-entry LRU, query delta=%d", queryCount.Load()-beforeEvicted)
+	}
+}
+
+func TestMeshsyncEventsAccumulator_MutationIsolationAndValueCopy(t *testing.T) {
+	dbHandler := newMeshSyncTestDB(t)
+	if err := dbHandler.Exec(`CREATE TABLE model_dbs (id TEXT PRIMARY KEY, name TEXT)`).Error; err != nil {
+		t.Fatalf("failed to create model_dbs: %v", err)
+	}
+	if err := dbHandler.Exec(`CREATE TABLE component_definition_dbs (id TEXT PRIMARY KEY, model_id TEXT, component TEXT)`).Error; err != nil {
+		t.Fatalf("failed to create component_definition_dbs: %v", err)
+	}
+	if err := dbHandler.Exec(`INSERT INTO model_dbs (id, name) VALUES ('11111111-1111-1111-1111-111111111111', 'kubernetes')`).Error; err != nil {
+		t.Fatalf("failed to insert model: %v", err)
+	}
+	if err := dbHandler.Exec(`INSERT INTO component_definition_dbs (id, model_id, component) VALUES ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', '{"version":"v1","kind":"Pod","schema":"{\"type\":\"object\"}"}')`).Error; err != nil {
+		t.Fatalf("failed to insert Pod component: %v", err)
+	}
+
+	var metaQueries atomic.Int64
+	if err := dbHandler.Callback().Query().Before("gorm:query").Register("count_meta_queries", func(tx *gorm.DB) {
+		if tx.Statement != nil && (tx.Statement.Table == "component_definition_dbs" || tx.Statement.Table == "model_dbs") {
+			metaQueries.Add(1)
+		}
+	}); err != nil {
+		t.Fatalf("failed to register query callback: %v", err)
+	}
+
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	mh := NewMeshsyncDataHandler(nil, *dbHandler, log, nil, core.Uuid{}, core.Uuid{}, core.Uuid{}, "", nil)
+
+	// Event 1 carries pre-existing ComponentMetadata keys (including nested map);
+	// MergeMaps mutates obj.ComponentMetadata and must not pollute cached entries.
+	res1 := meshsyncmodel.KubernetesResource{
+		APIVersion: "v1",
+		Kind:       "Pod",
+		ClusterID:  "cluster-1",
+		ComponentMetadata: map[string]interface{}{
+			"customTag": "only-on-pod-1",
+			"nested":    map[string]interface{}{"flag": true},
+		},
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			Name: "pod-1", Namespace: "default", UID: "uid-1",
+		},
+	}
+	if err := mh.meshsyncEventsAccumulator(&broker.Message{EventType: broker.Add, Object: res1}); err != nil {
+		t.Fatalf("meshsyncEventsAccumulator Add pod-1 failed: %v", err)
+	}
+
+	// Copy MeshsyncDataHandler by value (as MeshSyncRegistrationData does) and process pod-2.
+	copied := *mh
+	res2 := meshsyncmodel.KubernetesResource{
+		APIVersion: "v1",
+		Kind:       "Pod",
+		ClusterID:  "cluster-1",
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			Name: "pod-2", Namespace: "default", UID: "uid-2",
+		},
+	}
+	if err := copied.meshsyncEventsAccumulator(&broker.Message{EventType: broker.Add, Object: res2}); err != nil {
+		t.Fatalf("meshsyncEventsAccumulator Add pod-2 on value copy failed: %v", err)
+	}
+	if err := copied.persistStoreUpdate(&meshsyncmodel.KubernetesResource{
+		APIVersion: "v1",
+		Kind:       "Pod",
+		ClusterID:  "cluster-1",
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			Name: "pod-3", Namespace: "default", UID: "uid-3",
+		},
+	}); err != nil {
+		t.Fatalf("persistStoreUpdate pod-3 failed: %v", err)
+	}
+
+	if got := metaQueries.Load(); got != 2 {
+		t.Fatalf("expected exactly 2 metadata SQL queries (1 component + 1 model) across 3 Pod events and value copy, got %d", got)
+	}
+
+	var stored []meshsyncmodel.KubernetesResource
+	if err := dbHandler.Preload("KubernetesResourceMeta").Order("id asc").Find(&stored).Error; err != nil {
+		t.Fatalf("failed to load persisted resources: %v", err)
+	}
+	if len(stored) != 3 {
+		t.Fatalf("expected 3 persisted resources, got %d", len(stored))
+	}
+	for _, r := range stored {
+		if r.Model != "kubernetes" {
+			t.Fatalf("expected model=kubernetes on %s, got %q", r.KubernetesResourceMeta.Name, r.Model)
+		}
+		if r.KubernetesResourceMeta.Name != "pod-1" {
+			if _, leaked := r.ComponentMetadata["customTag"]; leaked {
+				t.Fatalf("customTag from pod-1 leaked into %s ComponentMetadata: %v", r.KubernetesResourceMeta.Name, r.ComponentMetadata)
+			}
+		}
+		if comp, ok := r.ComponentMetadata["component"].(map[string]interface{}); !ok || comp["schema"] != "" {
+			t.Fatalf("expected omitted schema on %s, got %v", r.KubernetesResourceMeta.Name, r.ComponentMetadata["component"])
+		}
 	}
 }
