@@ -5,7 +5,7 @@ export interface ConsoleContainerProps {
   connectionId: string;
   target: ConsoleTarget;
   /** Containers the user may switch between; from the capabilities endpoint. */
-  containers?: string[];
+  containers?: string[] | undefined;
   defaultContainer?: string | undefined;
   awaitingCapabilities?: boolean;
   active?: boolean;
