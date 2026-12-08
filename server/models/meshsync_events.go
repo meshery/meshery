@@ -268,7 +268,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 	switch event.EventType {
 	case broker.Add:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
-		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
+		obj.ComponentMetadata = mergeComponentMetadata(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		result := mh.dbHandler.Create(&obj)
 		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
@@ -280,7 +280,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		}
 	case broker.Update:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
-		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
+		obj.ComponentMetadata = mergeComponentMetadata(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		if err := mh.replaceMeshsyncResource(&obj); err != nil {
 			return ErrDBPut(err)
@@ -301,7 +301,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.KubernetesResource) error {
 	defer lockDatabaseHandler(&mh.dbHandler)()
 	compMetadata, model := mh.getComponentMetadata(object.APIVersion, object.Kind)
-	object.ComponentMetadata = utils.MergeMaps(object.ComponentMetadata, compMetadata)
+	object.ComponentMetadata = mergeComponentMetadata(object.ComponentMetadata, compMetadata)
 	object.Model = model
 	result := mh.dbHandler.Create(object)
 	regQueue := GetMeshSyncRegistrationQueue()
@@ -390,6 +390,36 @@ func (mh *MeshsyncDataHandler) requestMeshsyncStore() error {
 		return ErrRequestMeshsyncStore(err)
 	}
 	return nil
+}
+
+// mergeComponentMetadata merges registry component metadata onto MeshSync-populated
+// metadata while preserving meaningful MeshSync capabilities (such as Service
+// connection discovery metadata) that ComponentDefinition.Capabilities would
+// otherwise overwrite.
+func mergeComponentMetadata(existing, compMetadata map[string]interface{}) map[string]interface{} {
+	existingCapabilities, hasExistingCapabilities := existing["capabilities"]
+	merged := utils.MergeMaps(existing, compMetadata)
+	if hasExistingCapabilities && hasMeaningfulMeshSyncCapabilities(existingCapabilities) {
+		merged["capabilities"] = existingCapabilities
+		if registryCapabilities, ok := compMetadata["capabilities"]; ok {
+			merged["registry_capabilities"] = registryCapabilities
+		}
+	}
+	return merged
+}
+
+func hasMeaningfulMeshSyncCapabilities(value interface{}) bool {
+	m, ok := value.(map[string]interface{})
+	if !ok || len(m) == 0 {
+		return false
+	}
+	if conn, ok := m["connection"].(bool); ok && conn {
+		return true
+	}
+	if urls, ok := m["urls"].([]interface{}); ok && len(urls) > 0 {
+		return true
+	}
+	return false
 }
 
 // Returns metadata for the component identified by apiVersion and kind.
