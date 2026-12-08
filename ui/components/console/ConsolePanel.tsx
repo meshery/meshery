@@ -31,15 +31,6 @@ export interface ConsolePanelProps {
   focused?: boolean;
 }
 
-/**
- * Renders one console of the requested kind, once the server confirms the
- * target admits it.
- *
- * Capabilities are resolved before the socket is opened so an unsupported
- * target produces a readable explanation instead of a WebSocket that opens and
- * immediately closes. The server checks again on the handshake — this is a UX
- * affordance, not the authorization boundary.
- */
 const ConsolePanel: React.FC<ConsolePanelProps> = ({
   connectionId,
   target,
@@ -55,6 +46,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   // nested. RTK serializes the argument for its cache key, so an object literal
   // here does not re-fetch on every render.
   const {
+    data,
     currentData: capabilities,
     isLoading,
     isFetching,
@@ -65,9 +57,18 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
       resource: target?.resource,
       name: target?.name,
       namespace: target?.namespace,
+      container: target?.container,
     },
     { skip: !active || !connectionId || !target?.name || !target?.resource },
   );
+  const resourceKey = JSON.stringify([
+    connectionId,
+    target?.resource,
+    target?.namespace ?? '',
+    target?.name,
+  ]);
+  const [lastResolvedResource, setLastResolvedResource] = useState(resourceKey);
+  if (capabilities && resourceKey !== lastResolvedResource) setLastResolvedResource(resourceKey);
 
   if (!active) return null;
 
@@ -88,6 +89,10 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
 
   const supported = kind === 'terminal' ? capabilities?.terminal : capabilities?.logs;
   const awaitingCapabilities = isFetching && !capabilities;
+  const defaultContainer =
+    awaitingCapabilities && resourceKey === lastResolvedResource
+      ? data?.defaultContainer
+      : capabilities?.defaultContainer;
   if (!supported && !awaitingCapabilities) {
     return (
       <Alert severity="info" variant="outlined">
@@ -95,11 +100,6 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
       </Alert>
     );
   }
-
-  const resolved: ConsoleTarget = {
-    ...target,
-    container: target.container || capabilities?.defaultContainer,
-  };
 
   // The fullscreen control lives at the right of the console's own toolbar. It
   // used to float over the top-right of the pane, where it sat on top of the log
@@ -131,16 +131,17 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
     kind === 'terminal' ? (
       <TerminalConsole
         connectionId={connectionId}
-        target={resolved}
+        target={target}
+        defaultContainer={defaultContainer}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
-        active={!awaitingCapabilities}
         focused={focused}
       />
     ) : (
       <LogConsole
         connectionId={connectionId}
-        target={resolved}
+        target={target}
+        defaultContainer={defaultContainer}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
         awaitingCapabilities={awaitingCapabilities}

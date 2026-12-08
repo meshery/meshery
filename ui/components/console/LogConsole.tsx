@@ -33,6 +33,7 @@ import {
 export interface LogConsoleProps {
   connectionId: string;
   target: ConsoleTarget;
+  defaultContainer?: string | undefined;
   /** Containers the user may switch between; from the capabilities endpoint. */
   containers?: string[];
   /** Rendered at the right of the toolbar, e.g. the host's fullscreen control. */
@@ -60,6 +61,7 @@ const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
 const LogConsole: React.FC<LogConsoleProps> = ({
   connectionId,
   target,
+  defaultContainer,
   containers = [],
   toolbarEnd,
   active = true,
@@ -68,7 +70,8 @@ const LogConsole: React.FC<LogConsoleProps> = ({
 }) => {
   const { resource, namespace, name } = target;
 
-  const [container, setContainer] = useConsoleContainer(connectionId, target, containers);
+  const [requestedContainer, setContainer] = useConsoleContainer(connectionId, target, containers);
+  const container = requestedContainer || defaultContainer || '';
   const [follow, setFollow] = useState(true);
   const [timestamps, setTimestamps] = useState(false);
   const [previous, setPrevious] = useState(false);
@@ -142,14 +145,18 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   }, [ready, streamKey, write]);
 
   // Subscribe after the reset so the first frame always has a ready, clean terminal.
+  const subscribedUrl = useRef<string | null>(null);
+  const enabled = ready && (!awaitingCapabilities || url === subscribedUrl.current);
+  useEffect(() => {
+    subscribedUrl.current = enabled ? url : null;
+  }, [enabled, url]);
   const { status, closed } = useConsoleSocket({
     url,
-    enabled: ready && !awaitingCapabilities,
+    enabled,
     onData: write,
   });
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
-  const opening =
-    active && !paused && (awaitingCapabilities || !ready || (status !== 'open' && !closed));
+  const opening = active && !paused && (!enabled || (status !== 'open' && !closed));
 
   const togglePaused = useCallback(() => {
     if (!paused && ready && (status === 'open' || closed?.opened)) setResumeStreamKey(streamKey);

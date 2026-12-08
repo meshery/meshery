@@ -18,6 +18,7 @@ import {
 export interface TerminalConsoleProps {
   connectionId: string;
   target: ConsoleTarget;
+  defaultContainer?: string | undefined;
   /** Containers the user may attach to; from the capabilities endpoint. */
   containers?: string[];
   /** Rendered at the right of the toolbar, e.g. the host's fullscreen control. */
@@ -41,6 +42,7 @@ const encoder = new TextEncoder();
 const TerminalConsole: React.FC<TerminalConsoleProps> = ({
   connectionId,
   target,
+  defaultContainer,
   containers = [],
   toolbarEnd,
   active = true,
@@ -50,7 +52,21 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
 
   // Switching container opens a shell in a different process namespace, so it is
   // a new console, not a reconfiguration of the running one.
-  const [container, setContainer] = useConsoleContainer(connectionId, target, containers);
+  const [requestedContainer, setContainer] = useConsoleContainer(connectionId, target, containers);
+  const container = requestedContainer || defaultContainer || '';
+  const resourceKey = JSON.stringify([connectionId, resource, namespace ?? '', name]);
+  const [attachment, setAttachment] = useState({
+    resourceKey,
+    socketContainer: container,
+    resolvedContainer: container,
+  });
+  const sameAttachment =
+    resourceKey === attachment.resourceKey &&
+    (attachment.resolvedContainer || defaultContainer || '') === container;
+  const socketContainer = sameAttachment ? attachment.socketContainer : container;
+  if (!sameAttachment || attachment.resolvedContainer !== container) {
+    setAttachment({ resourceKey, socketContainer, resolvedContainer: container });
+  }
   const [query, setQuery] = useState('');
 
   // Depend on the target's fields, not on the object: callers pass an object
@@ -63,10 +79,10 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
             resource,
             namespace,
             name,
-            container: container || undefined,
+            container: socketContainer || undefined,
           })
         : null,
-    [active, connectionId, resource, namespace, name, container],
+    [active, connectionId, resource, namespace, name, socketContainer],
   );
 
   // The socket is created first so its stable `send`/`resize` can back the
