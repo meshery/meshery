@@ -523,8 +523,7 @@ func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, cal
 	defer spinner.Stop()
 
 	if err := utils.CreateManifestsFolder(); err != nil {
-		utils.Log.Error(utils.ErrCreateManifestsFolder(err))
-		return err
+		return utils.ErrCreateManifestsFolder(err)
 	}
 
 	if err = applyHelmCharts(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.INSTALL, callbackURL, providerURL); err != nil {
