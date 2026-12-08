@@ -42,6 +42,7 @@ func (m *lifecycleTestMockProvider) UpdateConnectionById(token string, conn *con
 		return nil, m.updateConnErr
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if conn != nil {
 		m.connection = &connections.Connection{
 			ID:     conn.ID,
@@ -49,7 +50,6 @@ func (m *lifecycleTestMockProvider) UpdateConnectionById(token string, conn *con
 			Status: conn.Status,
 		}
 	}
-	m.mu.Unlock()
 
 	name := "test-connection"
 	if m.connection != nil && m.connection.Name != "" {
@@ -65,18 +65,26 @@ func (m *lifecycleTestMockProvider) GetK8sContext(token string, contextID string
 	return m.k8sContext, nil
 }
 
-func (m *lifecycleTestMockProvider) PersistEvent(event events.Event, token string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.events = append(m.events, event)
-	return nil
+func (m *lifecycleTestMockProvider) GetK8sContexts(_, _, _, _, _, _ string, _ bool) ([]byte, error) {
+	return []byte(`{"contexts":[],"total_count":0}`), nil
 }
 
-func (m *lifecycleTestMockProvider) PersistSystemEvent(event events.Event) error {
+func (m *lifecycleTestMockProvider) LoadAllK8sContext(token string) ([]*models.K8sContext, error) {
+	return nil, nil
+}
+
+func (m *lifecycleTestMockProvider) PersistEvent(event events.Event, token string) (models.PersistedEvent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.events = append(m.events, event)
-	return nil
+	return models.PersistedEvent{}, nil
+}
+
+func (m *lifecycleTestMockProvider) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.events = append(m.events, event)
+	return models.PersistedEvent{}, nil
 }
 
 func (m *lifecycleTestMockProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
@@ -105,7 +113,7 @@ func newLifecycleTestHandler(t *testing.T, provider *lifecycleTestMockProvider) 
 }
 
 // TestUpdateConnectionById_FailsOnLifecycleError verifies that when NotifySmOfConnectionStatusChange fails,
-// UpdateConnectionById propagates the error as HTTP 500 and persists/publishes the failure event.
+// UpdateConnectionById keeps HTTP 200 (after persisting the connection status update) and persists/publishes the failure event.
 func TestUpdateConnectionById_FailsOnLifecycleError(t *testing.T) {
 	connID := uuid.Must(uuid.NewV4())
 	provider := &lifecycleTestMockProvider{
@@ -124,8 +132,8 @@ func TestUpdateConnectionById_FailsOnLifecycleError(t *testing.T) {
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 	h.UpdateConnectionById(rec, req, nil, user, provider)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected status 500 on lifecycle transition error, got: %d (body: %s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200 after persisting status update despite lifecycle transition error, got: %d (body: %s)", rec.Code, rec.Body.String())
 	}
 
 	provider.mu.Lock()
@@ -203,8 +211,8 @@ func TestUpdateConnectionById_StatusOnlyUsesURLConnectionID(t *testing.T) {
 	}
 }
 
-// TestDeleteContext_FailsOnSendEventError verifies that when SendEvent fails during DeleteContext,
-// the error is propagated with HTTP 500 and the machine is NOT removed from smInstanceTracker.
+// TestDeleteContext_FailsOnSendEventError verifies that when SendEvent fails asynchronously during DeleteContext,
+// DeleteContext returns HTTP 200, persists the failure event, and evicts the machine from smInstanceTracker.
 func TestDeleteContext_FailsOnSendEventError(t *testing.T) {
 	connID := uuid.Must(uuid.NewV4())
 	log := newTestLogger(t)
@@ -248,19 +256,27 @@ func TestDeleteContext_FailsOnSendEventError(t *testing.T) {
 	tracker.Add(core.Uuid(connID), sm)
 
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	cleanupDone := make(chan struct{})
 	req := httptest.NewRequest(http.MethodDelete, "/api/system/kubernetes/contexts/"+connID.String(), nil)
 	req = mux.SetURLVars(req, map[string]string{"id": connID.String()})
 	reqCtx := req.Context()
 	reqCtx = context.WithValue(reqCtx, models.TokenCtxKey, "test-token")
 	reqCtx = context.WithValue(reqCtx, models.UserCtxKey, user)
 	reqCtx = context.WithValue(reqCtx, models.SystemIDKey, &sysID)
+	reqCtx = context.WithValue(reqCtx, trackerCleanupDoneKey, cleanupDone)
 	req = req.WithContext(reqCtx)
 	rec := httptest.NewRecorder()
 
 	h.DeleteContext(rec, req, nil, user, provider)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected status 500 on SendEvent error, got: %d (body: %s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200 on async DeleteContext, got: %d (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	select {
+	case <-cleanupDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for async DeleteContext cleanup")
 	}
 
 	// Verify failure event was persisted
@@ -276,9 +292,9 @@ func TestDeleteContext_FailsOnSendEventError(t *testing.T) {
 		t.Fatal("expected failure event to be persisted on DeleteContext SendEvent failure, but none was found")
 	}
 
-	// Verify machine was NOT removed from tracker
-	if _, ok := tracker.Get(core.Uuid(connID)); !ok {
-		t.Fatal("expected machine to remain in tracker after SendEvent failure, but it was removed")
+	// Verify machine was evicted from tracker even after SendEvent failure
+	if _, ok := tracker.Get(core.Uuid(connID)); ok {
+		t.Fatal("expected machine to be removed from tracker after SendEvent failure, but it remained")
 	}
 }
 

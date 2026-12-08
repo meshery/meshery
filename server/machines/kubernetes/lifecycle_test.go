@@ -33,6 +33,14 @@ func (m *mockProvider) UpdateConnectionById(token string, conn *connections.Conn
 	return &connections.Connection{}, nil
 }
 
+func (m *mockProvider) LoadAllK8sContext(token string) ([]*models.K8sContext, error) {
+	return nil, nil
+}
+
+func (m *mockProvider) GetK8sContext(token string, contextID string) (models.K8sContext, error) {
+	return models.K8sContext{}, nil
+}
+
 func getTestLogger() logger.Handler {
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat, LogLevel: 5})
 	return log
@@ -143,11 +151,11 @@ type serializeProvider struct {
 	onPersist func()
 }
 
-func (p *serializeProvider) PersistSystemEvent(event events.Event) error {
+func (p *serializeProvider) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
 	if p.onPersist != nil {
 		p.onPersist()
 	}
-	return nil
+	return models.PersistedEvent{}, nil
 }
 
 // TestActionMutexSerialization ensures that conflicting lifecycle operations
@@ -271,6 +279,7 @@ func TestStaleConnectWorkerCancellation(t *testing.T) {
 	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: core.Uuid(uuid.Must(uuid.NewV4()))})
 	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
 	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
 
 	flushCalled := make(chan struct{})
 	p := &serializeProvider{
@@ -299,7 +308,7 @@ func TestStaleConnectWorkerCancellation(t *testing.T) {
 	machineCtx := &MachineCtx{
 		ActionMutex:        &sync.Mutex{},
 		MesheryCtrlsHelper: models.NewMesheryControllersHelper(spyLog, controllers.OperatorDeploymentConfig{}, nil, nil, p, nil),
-		K8sContext:         models.K8sContext{ID: "test-id"},
+		K8sContext:         models.K8sContext{ID: "test-id", ConnectionID: uuid.Must(uuid.NewV4()).String()},
 		OperatorTracker:    models.NewOperatorTracker(false),
 		log:                spyLog,
 		EventBroadcaster:   models.NewBroadcaster("test"),
@@ -312,10 +321,7 @@ func TestStaleConnectWorkerCancellation(t *testing.T) {
 
 	connectCtx, cancelConnect := context.WithCancel(ctx)
 
-	// Using DeleteAction as a proxy for a stale Connect worker: it
-	// deterministically calls FlushMeshSyncData (observable via the mock
-	// provider) if the ctx.Err() guard does not abort it.
-	staleWorker := &DeleteAction{}
+	staleWorker := &ConnectAction{}
 	_, _, err := staleWorker.Execute(connectCtx, machineCtx, nil)
 	if err != nil {
 		t.Fatalf("failed to execute stale worker action: %v", err)

@@ -1,3 +1,15 @@
+# No-mistakes required for functional pull requests
+
+Functional pull requests must be pushed through no-mistakes, which writes the `## Pipeline` attestation the merge check requires:
+
+```sh
+no-mistakes axi run --intent "<goal>"
+# or
+git push no-mistakes <branch>
+```
+
+A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
+
 # Project Overview
 
 Meshery is a self-service engineering platform and open source cloud native manager for Kubernetes infrastructure. A CNCF project supporting 300+ integrations with visual GitOps, multi-cluster management, and workspace collaboration.
@@ -185,6 +197,12 @@ The build needs a real **Dart Sass** first on `PATH` - `make -C docs check-deps`
 `TOCSS-DART ... unexpected EOF` error that blames permissions. See
 [build environment gotchas](./docs/content/en/project/contributing/contributing-build-environment.md).
 
+docs.meshery.io deploys from a GitHub Actions Pages artifact (`hugo.yml`); PR previews publish to the
+separate `meshery/docs-preview` Pages site. Every Pages site is capped at 1 GB and the docs have ~4,600
+pages, so never inline large, page-independent markup into every page (the sidebar tree is published
+once and fetched for this reason), and never put previews back on the production site. See
+[Publishing Meshery Docs](./docs/content/en/project/contributing/build-and-release.md#publishing-meshery-docs).
+
 A docs page that carries an image belongs in a leaf bundle (`<page>/index.md` plus
 `<page>/images/`) - a plain `<page>.md` publishes one level down, so its relative image paths
 404. See [contributing to Meshery Docs](./docs/content/en/project/contributing/contributing-docs/docs.md).
@@ -222,18 +240,24 @@ make helm-docs      # Generate Helm chart docs
   event raised outside a user request through `HandlerConfig.SystemEventPersister`; index
   `Providers` only with the comma-ok form, and only on the request path. Boot-time work
   that can fault belongs inside `models.RunSeedStage` so it degrades the server rather
-  than terminating it. Detail:
+  than terminating it - but its `recover` reaches only the stage's own goroutine, so a
+  stage that spawns one must defer its own recover at the spawn site (as `SeedKeys` does)
+  instead of widening the wrapper. Detail:
   [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md).
-- Only `utils.Log.Error(err)` renders a MeshKit error's code, cause and remediation; cobra's
-  default print shows just the message. In `mesheryctl` commands, log the structured error
-  for the user *and* return it for the exit path.
+- In `mesheryctl` commands, **return** a MeshKit error from `RunE` and do not also
+  `utils.Log.Error` it: cobra prints its message (cause and remediation included) and
+  `root.Execute` adds its code, so logging it as well prints it twice. Detail:
+  [writing MeshKit errors](./docs/content/en/project/contributing/contributing-error.md).
 - Tests in `*_test.go`; manage deps with `go mod tidy`.
 
 ### JavaScript/React
 
 - ESLint + Prettier (config: `ui/.eslintrc.js`).
 - Functional components with hooks; no class components.
-- Use `@sistent/sistent` design system; fall back to MUI.
+- Use `@sistent/sistent` design system; fall back to MUI. Consult
+  `node_modules/@sistent/sistent/DESIGN.md` when available (relative to whichever UI
+  package you are working in: `ui/`, `provider-ui/`, or `install/docker-extension/ui/`),
+  or the Sistent release matching the version resolved by that package, rather than `master`.
 - Redux Toolkit for global state; GraphQL via Relay; REST via Axios.
 - Playwright for E2E tests.
 - **Every content-bearing page needs an *access* gate, not just gated controls.**
@@ -365,7 +389,7 @@ the sheet↔code map `ui/tests/e2e/connections.testmap.ts`). Contract docs:
 
 ## Security & Compliance
 
-- Report vulnerabilities: [security@meshery.dev](mailto:security@meshery.dev) — acknowledged in 10 business days.
+- Report vulnerabilities: [security@meshery.io](mailto:security@meshery.io) — acknowledged in 10 business days.
 - Never commit secrets; use env vars (`PROVIDER_BASE_URLS`, `KEYS_PATH`) and GitHub Secrets.
 - CodeQL runs on every PR; OpenSSF Scorecard tracks security posture.
 - Apache 2.0 license — verify dependency compatibility.
@@ -442,8 +466,13 @@ NATS topics: `meshsync.request`, `meshery.broker`. MeshSync publishes cluster st
   commits git routes through it: a checkout without `make ui-setup`, and any harness
   that repoints `core.hooksPath` at its own hooks directory, bypass it silently. Always
   `git commit -s`; never rely on the hook to catch the omission.
-- Repairing a pushed commit that lacks the trailer: DCO wants a sign-off naming that
-  commit's **author**, so derive it per commit
+- Repairing a pushed commit that lacks the trailer, first choice: a **remediation commit**
+  (`.github/dco.yml` allows individual ones). The same author adds one commit, signed off,
+  whose message has a line per unsigned commit: `I, <Name> <email>, hereby add my
+  Signed-off-by to this commit: <full sha>`. No history is rewritten. The no-mistakes
+  pipeline's own fix commits carry no sign-off, so this is the usual repair for them.
+- Repairing by rewriting instead (only when the branch is yours and unshared): DCO wants a
+  sign-off naming that commit's **author**, so derive it per commit
   (`git rebase <base> --exec 'git commit --amend --no-edit --trailer
   "Signed-off-by=$(git log -1 --pretty="%an <%ae>")"'`). Plain `git rebase --signoff`
   stamps whoever runs it, which leaves DCO red on a branch carrying more than one
@@ -469,6 +498,47 @@ touching any of them.
 - Hooks in `.agents/hooks/`: `format-frontend.sh` (post-edit Prettier) and
   `block-lockfiles.sh` (pre-edit lock-file guard).
 
+## Worktrees and landing a change
+
+- **Work in a treehouse worktree, never in the main clone.** Other agent sessions and the
+  no-mistakes pipeline share the main clone. Take a worktree with
+  `treehouse get --lease -b <branch>` (it prints the path; `--base <branch>` starts it from
+  another branch), work there, and release it with `treehouse return <path>` once the change
+  has merged. `treehouse status` lists the pool. Never make one with `git worktree add` or a
+  second clone.
+- **Land every change through no-mistakes.** Commit in
+  the worktree, then run `no-mistakes axi run --intent "<goal>"` (a clone without a
+  `no-mistakes` remote needs `no-mistakes init` once). `no-mistakes axi status` shows the step
+  and its findings, and `no-mistakes axi respond` answers a review gate. The pipeline reviews,
+  tests, pushes and opens the pull request. Drive it with the vendored skill at
+  `.agents/skills/no-mistakes/SKILL.md`. Re-running the pipeline does not waive the
+  merge gate. If issues remain unresolved, review the findings, make the necessary
+  corrections, and rerun the pipeline. Coordinate with a maintainer if further guidance is needed.
+- **A pull request that changes any path outside documentation, the docs website, and CI merges only with a green no-mistakes run on its current head.** Documentation and the docs website are `docs/**`, the root `CNAME`, and markdown (`*.md` / `*.markdown`) outside the product code trees (`server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, `models/`). CI is `.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`. The check is `PR must be raised via no-mistakes`: `review`, `test`, and `document` must each be `completed` in a head-bound attestation. Detail: [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate).
+
+## Reusable Workflows Consumed by Other Repos
+
+`.github/workflows/*.{yml,yaml}` here are called by repos across `meshery` and
+`meshery-extensions` via `uses: meshery/meshery/.github/workflows/<file>@master`. Two traps,
+both of which have shipped as silent no-ops:
+
+- **`with:` values are not evaluated by a shell.** Only `${{ ... }}` expressions are evaluated; `${GITHUB_REF/refs\/tags\//}` or a
+  bare `${GITHUB_SHA}` in a `with:` value is forwarded verbatim - GitHub never evaluates it.
+  Use `${{ github.ref_name }}` / `${{ github.sha }}`. The same substitution inside a `run:`
+  step is correct, because a shell evaluates it there; don't "fix" those.
+  `build-and-release-stable.yml` shows the correct `run:` form; the `with:` form it once
+  carried was fixed in `7eac7cd01a7a`.
+- **`if: github.repository == 'meshery/meshery'` disables the job for every external caller.**
+  In a reusable workflow the `github` context is the *caller's*, so this guard is false from
+  any other repo. Jobs in caller files carry it too, and a job whose `needs:` dependency is
+  skipped is itself skipped. Changing such a guard activates dormant deploys - a product
+  decision, not a repair.
+
+Before editing a shared workflow, find its callers:
+`gh-axi api -X GET search/code --field q='<workflow-file> path:.github/workflows'`. A caller having
+zero runs (no matching tags/releases) means changes there are untested by CI - verify by
+reading, not by waiting for a green check.
+
 ## Further Reading
 
 The rules above are complete on their own. These files hold the reasoning, evidence and
@@ -482,7 +552,9 @@ worked detail behind them — open the one that matches what you are working on.
 | A build that fails for an unrelated-looking reason | [Build Environment Gotchas](./docs/content/en/project/contributing/contributing-build-environment.md) |
 | MeshKit error codes | [How to write MeshKit compatible errors](./docs/content/en/project/contributing/contributing-error.md) |
 | A Go lint rule firing, or adding one | [Go Lint Rules](./docs/content/en/project/contributing/contributing-lint.md) |
-| Releases, CI secrets, the QA dashboard | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md) |
+| Releases, CI secrets, the QA dashboard, the no-mistakes merge gate | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md) |
+| Docs deployment, PR previews, the 1 GB Pages limit | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#publishing-meshery-docs) |
+| A reusable workflow called from another repo | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md) |
 | Connections and credential secrets | [Connections](./docs/content/en/project/contributing/models/connections.md) |
 | A permission-gated page, control or key | [Extensibility: Authorization](./docs/content/en/reference/extensibility/authorization/index.md) |
 | Providers, `PROVIDER` enforcement, boot-time seeding | [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md) |

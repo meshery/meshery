@@ -12,8 +12,11 @@ import {
   DeleteIcon,
   DragIcon,
   type Theme,
+  useMediaQuery,
 } from '@sistent/sistent';
+import { useSelector } from 'react-redux';
 
+import type { RootState } from '../../store';
 import { iconMedium } from 'css/icons.styles';
 import { ActionButton } from './style';
 
@@ -164,10 +167,11 @@ type LayoutActionButtonProps = {
     width?: string | number;
     height?: string | number;
   }>;
-  label: React.ReactNode;
+  label: string;
   action: () => void;
   description: React.ReactNode;
   isShown: boolean;
+  alwaysShowLabel?: boolean;
 };
 
 export const LayoutActionButton = ({
@@ -176,17 +180,38 @@ export const LayoutActionButton = ({
   action,
   description,
   isShown,
+  alwaysShowLabel = false,
 }: LayoutActionButtonProps) => {
   const theme = useTheme();
   const iconsProps = actionIconProps(theme);
+  const { isDrawerCollapsed } = useSelector((state: RootState) => state.ui);
+  const isSmallTablet = useMediaQuery(theme.breakpoints.down('md'));
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
   if (!isShown) {
     return null;
   }
 
+  // `describeChild` makes the tooltip the button's accessible description, not
+  // its name. Without it, CustomTooltip (which passes MUI a non-string title)
+  // sets aria-labelledby on the child while the tooltip is open, so hovering
+  // "Cancel" renames the button to its description text.
+  if (!alwaysShowLabel && ((isSmallTablet && !isDrawerCollapsed) || isMobile)) {
+    return (
+      <CustomTooltip title={description} variant="standard" describeChild>
+        <ActionButton
+          variant="text"
+          onClick={action}
+          aria-label={label}
+          endIcon={<Icon {...iconsProps} />}
+        ></ActionButton>
+      </CustomTooltip>
+    );
+  }
+
   return (
     <ActionButton variant="text" onClick={action} endIcon={<Icon {...iconsProps} />}>
-      <CustomTooltip title={description} variant="standard">
+      <CustomTooltip title={description} variant="standard" describeChild>
         <div>{label}</div>
       </CustomTooltip>
     </ActionButton>

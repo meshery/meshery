@@ -212,8 +212,7 @@ func (h *Handler) sendErrorEvent(userID core.Uuid, provider models.Provider, des
 	event := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(*h.SystemID).WithAction("register").WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
 		"error": err,
 	}).Build()
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 }
 
 func ModelNames(response *models.RegistryAPIResponse) string {
@@ -233,24 +232,27 @@ func ModelNames(response *models.RegistryAPIResponse) string {
 	}
 	return builder.String()
 }
-func CreateTemp(filename string, data []byte) (*os.File, error) {
+
+// CreateTemp writes data to a new temporary file whose name is derived from
+// filename and returns the file's path. The file is closed before returning, so
+// callers own only its removal; on any failure the partial file is removed.
+func CreateTemp(filename string, data []byte) (string, error) {
 	tempFile, err := os.CreateTemp("", filename)
 	if err != nil {
-		err = meshkitutils.ErrCreateFile(err, "Error creating temp file")
-		return nil, err
+		return "", meshkitutils.ErrCreateFile(err, "Error creating temp file")
 	}
+	path := tempFile.Name()
 
-	_, err = tempFile.Write(data)
-	if err != nil {
-		err = meshkitutils.ErrWriteFile(err, filename)
-		return nil, err
+	if _, err = tempFile.Write(data); err != nil {
+		_ = tempFile.Close()
+		_ = os.Remove(path)
+		return "", meshkitutils.ErrWriteFile(err, filename)
 	}
-	err = tempFile.Close()
-	if err != nil {
-		err = meshkitutils.ErrCloseFile(err)
-		return nil, err
+	if err = tempFile.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", meshkitutils.ErrCloseFile(err)
 	}
-	return tempFile, nil
+	return path, nil
 }
 func (h *Handler) handleRegistrationAndError(registrationHelper registration.RegistrationHelper, mu *sync.Mutex, response *models.RegistryAPIResponse, regErrorStore *models.RegistrationFailureLog) {
 	for _, pkg := range registrationHelper.PkgUnits {
@@ -353,10 +355,7 @@ func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, resp
 	} else if response.EntityCount.TotalErrCount == 0 {
 		eventType = events.Success
 	}
-	description := getFirst42Chars(response.ErrMsg)
-	if len(description) == 42 {
-		description = description + "..."
-	}
+	description := truncateEventDescription(response.ErrMsg)
 
 	event := events.NewEvent().
 		ActedUpon(userID).
@@ -368,14 +367,24 @@ func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, resp
 		WithMetadata(metadata).
 		Build()
 
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 }
-func getFirst42Chars(s string) string {
-	if len(s) > 42 {
-		return s[:42]
+
+// maxEventDescriptionChars is how many characters of a registration message
+// the import event shows before shortening it.
+const maxEventDescriptionChars = 42
+
+// truncateEventDescription keeps the first maxEventDescriptionChars characters
+// of s and appends "..." only when something was actually cut. It counts runes,
+// not bytes, so a multibyte character is never split, and it rebuilds the
+// result from the decoded runes so malformed input bytes come out as U+FFFD
+// and the description is always valid UTF-8.
+func truncateEventDescription(s string) string {
+	runes := []rune(s)
+	if len(runes) <= maxEventDescriptionChars {
+		return string(runes)
 	}
-	return s
+	return string(runes[:maxEventDescriptionChars]) + "..."
 }
 func (h *Handler) sendEventForImport(userID core.Uuid, provider models.Provider, compsCount int, modelName string, isCsv bool, token string) {
 
@@ -400,8 +409,7 @@ func (h *Handler) sendEventForImport(userID core.Uuid, provider models.Provider,
 		WithSeverity(events.Informational).
 		WithMetadata(metadata).
 		Build()
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 }
 func writeMessageString(response *models.RegistryAPIResponse) string {
 	var message strings.Builder

@@ -4,16 +4,16 @@ description: How to set up Meshery Development Environment on Windows
 categories: [contributing]
 --- 
 
-You can use one of the following three approaches to setup a Meshery development environment in Windows:
+You can use one of the following three approaches to set up a Meshery development environment in Windows:
 1. Using WSL or WSL2 (Recommended)
 2. Natively (directly) on Windows
 3. Using Hyper-V to create a Linux VM
 
 Setting up a Meshery development environment on WSL(2) or Hyper-V is not much different from setting up on a native Linux platform. The same instructions can be followed as already documented.
 
-All three methods require the same prerequisites mentioned below in the [Prerequisites](#prerequisites) section but the Linux-based methods/platforms come with some of the prerequisites pre-installed and have no issues with Linux style commands making it easier to setup the environment.
+All three methods require the same prerequisites mentioned below in the [Prerequisites](#prerequisites) section but the Linux-based methods/platforms come with some of the prerequisites pre-installed and have no issues with Linux style commands making it easier to set up the environment.
 
-Additionally, all three require methods will require access to a Kubernetes cluster which can be a kind, minikube, Kubernetes in Docker or a cluster elsewhere with network access.
+Additionally, all three methods will require access to a Kubernetes cluster which can be a kind, minikube, Kubernetes in Docker or a cluster elsewhere with network access.
 
 ## Prerequisites
 
@@ -34,11 +34,11 @@ The following minimum Windows build versions are required:
     <th id="model">Version</th> 
   </tr>
   <tr>
-    <td><a href="#wsl1">WSL1</a></td>
+    <td>WSL1</td>
     <td><b>x64</b> - Windows 7 </td>
   </tr>
   <tr>
-    <td><a href="#wsl2">WSL2</a></td>
+    <td><a href="#using-wsl2">WSL2</a></td>
     <td><b>x64</b> - Version 1903, Build 18362; <b>ARM 64</b> - Version 2004, Build 19041</td>
   </tr>
   <tr>
@@ -61,7 +61,7 @@ Note
 
 Here is a link to setting up WSL2: [https://learn.microsoft.com/en-us/windows/wsl/install](https://learn.microsoft.com/en-us/windows/wsl/install)
 
-Once WSL is setup, login to the WSL distribution and use the steps for Linux to setup the development environment. 
+Once WSL is set up, log in to the WSL distribution and use the steps for Linux to set up the development environment.
 
 ### Steps
 Perform the following steps in order:
@@ -109,16 +109,16 @@ The Docker Desktop application for Windows includes a comprehensive set of tools
   </tr>
   <tr>
     <td>Home</td>
-    <td><a href="https://docs.docker.com/docker-for-windows/install-windows-home/">Docker Desktop for Windows Home</a></td>
+    <td><a href="https://docs.docker.com/desktop/install/windows-install/">Docker Desktop for Windows</a></td>
   </tr>
 </table>
 
 ## Natively on Windows
 
-This approach can be the most challenging to setup among all and is recommended for users that are very conversant with setting up development environments in Windows.
+This approach can be the most challenging to set up among all and is recommended for users that are very conversant with setting up development environments in Windows.
 make, gcc and the other prerequisites do not come pre-installed on Windows and hence these need to be installed manually. You will also need to set the **Path** in _Environment Variables_ for some of them like _make_ and _gcc_. 
 
-### Installing prerequsites:
+### Installing prerequisites:
 Here are some links and recommendations to install the prerequisites:
 
 #### - make 
@@ -168,7 +168,7 @@ Launch Git Bash, PowerShell or VS Code Terminal and run the following commands t
 <div class="clipboardjs">go version</div></div>
 </pre>
 
-If any of these result in command not found error, check if the PATH in environment variables has been set properly. To launch the environment variables window Here's an example:
+If any of these result in command not found error, check if the PATH in environment variables has been set properly. To launch the environment variables window, here's an example:
 <a href="images/win-environment-variables.png">
   <img style= "max-width: 450px;" src="images/win-environment-variables.png" />
 </a>
@@ -176,9 +176,9 @@ If any of these result in command not found error, check if the PATH in environm
 You are now ready to [contribute]({{< ref "project/contributing/_index.md" >}}) to Meshery.
 
 
-## Using Hyper-V to install a linux VM
+## Using Hyper-V to install a Linux VM
 
-Here is a link to install linux VM using Hyper-V: [https://wiki.ubuntu.com/Hyper-V](https://wiki.ubuntu.com/Hyper-V)
+Here is a link to create a virtual machine using Hyper-V: [Create a virtual machine in Hyper-V](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/get-started/create-a-virtual-machine-in-hyper-v). Create a **Generation 2** VM, attach your Linux ISO at the **Installation Options** step, and, before its first boot, select **Microsoft UEFI Certificate Authority** as the Secure Boot template so the Linux installer can start.
 
 
 ## Get the code
