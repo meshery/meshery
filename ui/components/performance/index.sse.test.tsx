@@ -142,12 +142,13 @@ describe('MesheryPerformanceComponent SSE completion lifecycle', () => {
     act(() => stream.send({ status: 'success', result: firstResult }));
     expect(stream.closeCalls).toBe(0);
     expect(screen.getByTestId('run-test')).toBeDisabled();
-    expect(screen.queryByTestId('result-count')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('meshery-chart')).not.toBeInTheDocument();
 
     act(() => stream.send({ status: 'error', message: 'one target failed' }));
     act(() => stream.send({ status: 'success', result: secondResult }));
     expect(stream.closeCalls).toBe(0);
     expect(screen.getByTestId('run-test')).toBeDisabled();
+    expect(screen.queryByTestId('meshery-chart')).not.toBeInTheDocument();
     expect(updateLoadTestSpy).toHaveBeenCalledTimes(2);
     expect(updateLoadTestSpy.mock.calls[1][0].loadTest.result).toEqual(secondResult);
     expect(updateLoadTestSpy.mock.calls[1][0].loadTest).not.toHaveProperty('results');
