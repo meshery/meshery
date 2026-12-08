@@ -25,9 +25,12 @@ export const DarkBackdrop = styled('div')(({ open }) => ({
 export const SideList = styled('div')(({ theme }) => ({
   width: '45rem',
   maxWidth: '95vw',
+  boxSizing: 'border-box',
+  overflowX: 'hidden',
 
   [theme.breakpoints.down('md')]: {
     width: '100%',
+    maxWidth: '100vw',
   },
 }));
 export const StyledSubtitle = styled(Typography)(() => ({
@@ -58,8 +61,16 @@ export const StyledNotificationDrawer = styled(Drawer)(({ theme, isNotificationC
     boxShadow: theme.shadows[2],
     zIndex: 1205,
     position: 'absolute',
+    maxWidth: '100vw',
+    boxSizing: 'border-box',
+    overflowX: 'hidden',
     right: isNotificationCenterOpen ? 0 : '-42.8rem', // Dynamically handle full and peek views
     transition: 'right 0.3s ease-in-out',
+    [theme.breakpoints.down('sm')]: {
+      width: '100%',
+      maxWidth: '100%',
+      right: isNotificationCenterOpen ? 0 : '-100%',
+    },
   },
 }));
 
@@ -149,6 +160,8 @@ export const DetailsContainer = styled(Box)(({ theme }) => ({
   paddingInline: '0.5rem',
   paddingBlock: '0.25rem',
   width: '12.5rem',
+  maxWidth: '100%',
+  boxSizing: 'border-box',
 }));
 
 export const ListDetails = styled('div')(({ theme }) => ({
@@ -225,6 +238,8 @@ export const MenuPaper = styled(Box)(({ theme }) => ({
   paddingInline: '0.5rem',
   paddingBlock: '0.25rem',
   width: '12.5rem',
+  maxWidth: '100%',
+  boxSizing: 'border-box',
 }));
 export const OptionList = styled(Box)(({ theme }) => ({
   display: 'flex',
