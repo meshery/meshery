@@ -120,6 +120,25 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
 ## Caveats and limitations
 
+- **A shell can open before Meshery knows the default container.** In that case
+  the terminal shows “Attached (container unconfirmed)”. During a rollout the
+  exec request can resolve a different default from the one announced at startup.
+  Selecting a named container opens a new shell pinned to that name.
+- **Switching log targets clears the pane.** Changing the Connection, resource
+  type, namespace, resource name, or resolved container clears the previous
+  output. Switching between the default and its explicit name keeps the output
+  when both resolve to the same container. A new target keeps the pane’s log
+  options and requests the number of recent lines selected in **Tail**. Changing
+  Tail, Follow, timestamps, or the previous-instance option also starts a fresh
+  stream.
+- **Pausing pod logs closes the stream.** If you pause before the first
+  `ready` frame for the selected log stream, Resume requests the selected
+  number of recent lines. After that first `ready`, every resume of the same
+  stream keeps the displayed lines and follows only new output, even if you
+  pause again while reconnecting. Pausing between `ready` and delivery of the
+  initial tail can therefore miss earlier lines. Guaranteeing their recovery
+  while excluding output produced during the pause would require the server to
+  signal when it has finished delivering the initial tail.
 - **Discovery is read-only, with one active-operation exception.** MeshSync itself never creates, updates, or deletes cluster resources. Separately from discovery, Meshery's pod-level troubleshooting features (interactive `exec` sessions and log streaming, available in operator mode via the Broker) are active operations inside your workloads - user-initiated and on demand. Log streaming needs `get` on `pods/log`, which the chart grants; `exec` needs `create` on `pods/exec`, which it does not - add it with the chart value `meshsync.rbac.extraRules` if you want Meshery's interactive terminal.
 - **Inventory freshness is best-effort between syncs.** MeshSync publishes over core NATS (at-most-once delivery). If Meshery Server is disconnected when an event fires, that event is not replayed; the snapshot is rebuilt on the next resync or re-list. Treat the inventory as an operational cache, not an audit log.
 - **Disconnecting is non-destructive; deleting flushes.** Disconnecting a cluster (or undeploying Meshery's components) leaves every workload untouched and retains the collected inventory - which then goes stale. Deleting the Connection removes the collected inventory from Meshery, though only when it is the last Connection referencing that cluster (several kubeconfig contexts can point at the same cluster). Either way, the cluster itself is unaffected.
