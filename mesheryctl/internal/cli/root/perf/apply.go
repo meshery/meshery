@@ -253,7 +253,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			}
 		}
 
-		profileName = strings.Join(args, " ")
+		profileName = strings.TrimSpace(strings.Join(args, " "))
 		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
