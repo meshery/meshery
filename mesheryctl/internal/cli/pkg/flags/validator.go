@@ -60,6 +60,11 @@ func isSemver(fl validator.FieldLevel) bool {
 	return IsSemver(fl.Field().String())
 }
 
+// Registered models can use either spelling. Add a prefix only for validation.
+func isRegistrySemver(fl validator.FieldLevel) bool {
+	return IsSemver("v" + strings.TrimPrefix(fl.Field().String(), "v"))
+}
+
 func isRelativePath(fl validator.FieldLevel) bool {
 	path := fl.Field().String()
 	if path == "" {
@@ -113,6 +118,8 @@ func (fv *FlagValidator) ReadValidationErrorMessages(err validator.ValidationErr
 		switch e.Tag() {
 		case "semver":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': version must be in format vX.X.X", e.Field(), e.Value()))
+		case "registrysemver":
+			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': version must be in format X.X.X or vX.X.X", e.Field(), e.Value()))
 		case "oneof":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': valid values are %s", strings.ToLower(e.Field()), e.Value(), e.Param()))
 		case "uuid":
@@ -147,6 +154,10 @@ func GetFlagValidator() *FlagValidator {
 		// Register the custom validation function with a tag name "semver"
 		err := validate.RegisterValidation("semver", isSemver)
 		if err != nil {
+			log.Fatalf("Error registering validation: %v", err)
+		}
+
+		if err := validate.RegisterValidation("registrysemver", isRegistrySemver); err != nil {
 			log.Fatalf("Error registering validation: %v", err)
 		}
 
