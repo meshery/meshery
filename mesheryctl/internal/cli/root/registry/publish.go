@@ -48,24 +48,28 @@ var (
 // Example publishing to mesheryio docs
 // mesheryctl registry publish website $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw meshery.io/integrations meshery.io/assets/images/integration -o js
 
-// Example publishing to remove provider docs
-// mesheryctl registry publish website $CRED 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw /src/collections/integrations /src/collections/integrations -o mdx
+// Example publishing to a remote provider from /home/alice/project. These paths
+// write model definitions under /home/alice/project/models and icons under
+// /home/alice/project/assets/images.
+// mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID project/models project/assets/images
 
-// publishCmd represents the publish command to publish Meshery Models to Websites, Remote Provider
+// publishCmd represents the command for publishing model metadata to a website or remote provider.
 var publishCmd = &cobra.Command{
-	Use:   "publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]",
-	Short: "Publish Meshery Models to Websites or Remote Provider",
-	Long: `Publishes metadata about Meshery Models to Websites or Remote Provider, including model and component icons by reading from a Google Spreadsheet and outputting to markdown or json format.
+	Use:   "publish [meshery|remote-provider|website] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]",
+	Short: "Publish registry data to a website or remote provider",
+	Long: `Publishes registry data from a Google Spreadsheet to a website or remote provider.
+For website publishing, -o is required and selects md, mdx, or js output. Website md and js output includes model, component, and relationship metadata; mdx output includes model and component data.
+Remote-provider publishing writes each model definition to <model-name>/model.json and writes model and component icons to the supplied output paths.
+The meshery target is recognized, but direct publishing to Meshery is currently unsupported.
+For remote-provider and website md or mdx publishing, relative model and icon paths resolve from the parent of the current working directory. For website js publishing, image paths use that parent-relative base, while data.js and collection Markdown paths derive from the models output path relative to the current working directory.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/publish`,
 	Example: `
-// Publish To System
-mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [output-format]
-
-// Publish To Remote Provider
-mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID [repo]/meshmodels/models [repo]/ui/public/img/meshmodels
+// Publish to a remote provider from /home/alice/project. These paths resolve
+// to /home/alice/project/models and /home/alice/project/assets/images.
+mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID project/models project/assets/images
 
 // Publish To Website
-mesheryctl registry publish website GoogleCredential GoogleSheetID [repo]/integrations [repo]/ui/public/img/meshmodels
+mesheryctl registry publish website GoogleCredential GoogleSheetID [models-output-path] [imgs-output-path] -o [md|mdx|js]
 
 // Publishing to meshery docs
 cd docs;
@@ -80,7 +84,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 
 		if len(args) != 5 {
-			return errors.New(utils.RegistryError("[ system, google sheet credential, sheet-id, models output path, imgs output path] are required\n\nUsage: \nmesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]\nmesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [output-format]\nRun 'mesheryctl registry publish --help'", "publish"))
+			return errors.New(utils.RegistryError("[meshery|remote-provider|website], google sheet credential, sheet-id, models output path, imgs output path are required\n\nUsage:\nmesheryctl registry publish [meshery|remote-provider|website] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]\nmesheryctl registry publish [meshery|remote-provider|website] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [md|mdx|js]\nNote: -o applies only to website publishing. The meshery target is recognized, but direct Meshery publishing is unsupported.\nRun 'mesheryctl registry publish --help'", "publish"))
 		}
 
 		return nil
@@ -298,7 +302,7 @@ func init() {
 	// publishCmd.Flags().StringVarP(&modelsOutputPath, "models-output-path", "m", "", "models output path")
 	// publishCmd.Flags().StringVarP(&imgsOutputPath, "imgs-output-path", "p", "", "images output path")
 
-	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "output format [md | mdx | js]")
+	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "website output format [md | mdx | js] (required for website publishing)")
 
 	// publishCmd.MarkFlagRequired("system")
 	// publishCmd.MarkFlagRequired("google-sheet-credential")
