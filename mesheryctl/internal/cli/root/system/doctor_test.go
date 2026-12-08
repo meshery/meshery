@@ -16,8 +16,14 @@ package system
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/spf13/viper"
 )
 
 // TestDoctorVerdict exercises the consolidated verdict decision without any
@@ -92,11 +98,63 @@ func TestDoctorVerdict(t *testing.T) {
 	}
 }
 
-// TestUnsupportedPlatformErrorRejects guards the doctor pre-condition that a
-// configured platform other than Docker or Kubernetes is rejected rather than
-// reported as a successful health summary.
 func TestUnsupportedPlatformErrorRejects(t *testing.T) {
-	if err := unsupportedPlatformError("openshift"); err == nil {
-		t.Fatal("expected unsupportedPlatformError to reject an unsupported platform, got nil")
+	tests := []struct {
+		name          string
+		savedPlatform string
+		platformFlag  string
+	}{
+		{
+			name:          "saved platform",
+			savedPlatform: "openshift",
+		},
+		{
+			name:          "platform flag",
+			savedPlatform: "docker",
+			platformFlag:  "openshift",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			config := "contexts:\n" +
+				"  local:\n" +
+				"    endpoint: http://localhost:9081\n" +
+				"    platform: " + tt.savedPlatform + "\n" +
+				"current-context: local\n"
+			if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			viper.SetConfigFile(configPath)
+			if err := viper.ReadInConfig(); err != nil {
+				t.Fatal(err)
+			}
+
+			oldCfgFile := utils.CfgFile
+			oldPlatformFlag := utils.PlatformFlag
+			oldTempContext := tempContext
+			utils.CfgFile = configPath
+			utils.PlatformFlag = tt.platformFlag
+			tempContext = ""
+			t.Cleanup(func() {
+				utils.CfgFile = oldCfgFile
+				utils.PlatformFlag = oldPlatformFlag
+				tempContext = oldTempContext
+			})
+
+			utils.SetupMeshkitLoggerTesting(t, false)
+			err := doctorCmd.RunE(doctorCmd, nil)
+			if err == nil {
+				t.Fatal("expected doctor to reject an unsupported platform")
+			}
+			if got := meshkiterrors.GetCode(err); got != ErrUnsupportedPlatformCode {
+				t.Fatalf("expected error code %s, got %s from %v", ErrUnsupportedPlatformCode, got, err)
+			}
+		})
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 )
 
@@ -56,6 +57,9 @@ mesheryctl system doctor`,
 			Subcommand: cmd.Use,
 		})
 		if err != nil {
+			if meshkiterrors.GetCode(err) == ErrUnsupportedPlatformCode {
+				return err
+			}
 			hcErr := ErrHealthCheckFailed(err)
 			utils.Log.Error(hcErr)
 			return hcErr
