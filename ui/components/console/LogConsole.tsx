@@ -96,9 +96,6 @@ export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean
             connectionId,
             'logs',
             { resource, namespace, name, container: container || undefined },
-            // Resuming asks for zero history: pausing tore the upstream stream
-            // down, so anything produced while paused is gone either way, and
-            // replaying the tail would duplicate what is already on screen.
             { follow, timestamps, previous, tailLines: replayHistory ? tailLines : 0 },
           )
         : null,
