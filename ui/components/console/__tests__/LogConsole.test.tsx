@@ -145,6 +145,26 @@ describe('Pod log streams', () => {
     expect(sockets).toHaveLength(0);
   });
 
+  it('closes a live stream and shows why a deployment no longer supports logs', async () => {
+    const target = { ...podAddress, resource: 'deployment' };
+    const reason = "The deployment 'example' has no pods to attach to.";
+    const pending = Promise.withResolvers<Response>();
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise);
+    const { rerender } = render(
+      <LogConsole {...workerProps} target={{ ...target, container: 'worker' }} />,
+    );
+    const [original] = sockets;
+    act(() => original.handlers.onReady?.(workerCapabilities));
+    rerender(<LogConsole connectionId="cluster" target={target} />);
+    expect(original.close).not.toHaveBeenCalled();
+
+    pending.resolve(Response.json({ logs: false, reason }));
+    expect(await screen.findByText(reason)).toBeVisible();
+    expect(screen.queryByText(/No containers are available for logs/)).toBeNull();
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(1);
+  });
+
   it('does not offer Resume after the first capability lookup fails', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({}, { status: 503 }));
     render(<LogConsole connectionId="cluster" target={podAddress} />);
