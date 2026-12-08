@@ -36,7 +36,7 @@ type contextWithLocation struct {
 
 var linkDocContextCreate = map[string]string{
 	"link":    "![context-create-usage](../../../../images/newcontext.png)",
-	"caption": "Usage of mesheryctl context create",
+	"caption": "Usage of mesheryctl system context create",
 }
 
 type cmdContextCreateFlags struct {
@@ -270,7 +270,7 @@ mesheryctl system context list
 
 var linkDocContextView = map[string]string{
 	"link":    "![context-view-usage](../../../../images/context-view.png)",
-	"caption": "Usage of mesheryctl context view",
+	"caption": "Usage of mesheryctl system context view",
 }
 
 var contextViewUsageMsg = "Usage: mesheryctl system context view [context-name | --context context-name | --all]\nRun 'mesheryctl system context view --help' to see detailed help message"
@@ -394,7 +394,7 @@ mesheryctl system context view --all
 
 var linkDocContextSwitch = map[string]string{
 	"link":    "![context-switch-usage](../../../../images/contextswitch.png)",
-	"caption": "Usage of mesheryctl context switch",
+	"caption": "Usage of mesheryctl system context switch",
 }
 
 // switchContextCmd represents the switch command
