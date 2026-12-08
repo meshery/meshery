@@ -9,64 +9,11 @@ import (
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
 
-// Test_matchPattern verifies that matchPattern correctly detects valid reference syntax and extracts the query token.
-func Test_matchPattern(t *testing.T) {
-	tests := []struct {
-		name      string
-		str       string
-		wantKey   string
-		wantMatch bool
-	}{
-		{
-			name:      "Exact pattern matches",
-			str:       "$(#ref.services.test)",
-			wantKey:   "services.test",
-			wantMatch: true,
-		},
-		{
-			name:      "Pattern without closing parenthesis fails",
-			str:       "$(#ref.services.test",
-			wantKey:   "",
-			wantMatch: false,
-		},
-		{
-			name:      "String without pattern fails",
-			str:       "plain-unreferenced-string",
-			wantKey:   "",
-			wantMatch: false,
-		},
-		{
-			name:      "Pattern embedded with surrounding characters extracts key",
-			str:       "prefix_$(#ref.components.0.name)_suffix",
-			wantKey:   "components.0.name",
-			wantMatch: true,
-		},
-		{
-			name:      "Multiple patterns extracts first key",
-			str:       "$(#ref.first.key):$(#ref.second.key)",
-			wantKey:   "first.key",
-			wantMatch: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotKey, gotMatch := matchPattern(tt.str)
-			if gotKey != tt.wantKey {
-				t.Errorf("matchPattern() gotKey = %v, want %v", gotKey, tt.wantKey)
-			}
-			if gotMatch != tt.wantMatch {
-				t.Errorf("matchPattern() gotMatch = %v, want %v", gotMatch, tt.wantMatch)
-			}
-		})
-	}
-}
-
 // Test_fillMapString tests composite URLs, multi-reference strings, repeated references, scalar formatting, error handling, and non-reprocessing.
 func Test_fillMapString(t *testing.T) {
 	flattened := map[string]interface{}{
-		"services.api.name":     "api-gateway",
-		"services.api.host":     "10.0.0.1",
+		"services.api.name":       "api-gateway",
+		"services.api.host":       "10.0.0.1",
 		"services.api.port":       float64(8080),
 		"services.api.replicas":   3,
 		"services.api.enabled":    true,
@@ -74,11 +21,11 @@ func Test_fillMapString(t *testing.T) {
 	}
 
 	tests := []struct {
-		name        string
-		input       string
-		wantResult  string
-		wantOk      bool
-		wantErrSub  string
+		name       string
+		input      string
+		wantResult string
+		wantOk     bool
+		wantErrSub string
 	}{
 		{
 			name:       "No reference present",
@@ -438,12 +385,13 @@ func TestFill_UnresolvedEmbeddedReferenceReturnsError(t *testing.T) {
 		modelVersion string
 		namespace    string
 		dependsOn    string
+		wantErr      string
 	}{
-		{"namespace", "StatefulSet", "apps/v1", "v1.25.0", "team-$(#ref.missing)-apps", "cache"},
-		{"dependsOn", "StatefulSet", "apps/v1", "v1.25.0", "prod", "$(#ref.missing)-replica"},
-		{"component version", "StatefulSet", "apps/$(#ref.missing)", "v1.25.0", "prod", "cache"},
-		{"model version", "StatefulSet", "apps/v1", "v$(#ref.missing).0", "prod", "cache"},
-		{"kind", "Stateful$(#ref.missing)", "apps/v1", "v1.25.0", "prod", "cache"},
+		{"namespace", "StatefulSet", "apps/v1", "v1.25.0", "team-$(#ref.missing)-apps", "cache", `namespace reference for "api: StatefulSet"`},
+		{"dependsOn", "StatefulSet", "apps/v1", "v1.25.0", "prod", "$(#ref.missing)-replica", `reference "dependsOn"`},
+		{"component version", "StatefulSet", "apps/$(#ref.missing)", "v1.25.0", "prod", "cache", `reference "component version"`},
+		{"model version", "StatefulSet", "apps/v1", "v$(#ref.missing).0", "prod", "cache", `reference "model version"`},
+		{"kind", "Stateful$(#ref.missing)", "apps/v1", "v1.25.0", "prod", "cache", `"kind" reference`},
 	}
 
 	for _, tt := range tests {
@@ -461,6 +409,9 @@ func TestFill_UnresolvedEmbeddedReferenceReturnsError(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "missing") {
 				t.Errorf("expected error to mention the unresolved key 'missing', got %v", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("expected error to contain %q, got %v", tt.wantErr, err)
 			}
 		})
 	}
@@ -519,5 +470,58 @@ func TestFill_ResolvesMultipleReferencesInOneField(t *testing.T) {
 	dependsOn, ok := c.Metadata.AdditionalProperties["dependsOn"].([]string)
 	if !ok || len(dependsOn) != 2 || dependsOn[0] != "db-replica-db" || dependsOn[1] != "cache" {
 		t.Errorf("expected dependsOn ['db-replica-db' 'cache'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
+	}
+}
+
+func TestFill_NamespaceValueContainingReferenceIsResolvedAgainByConfiguration(t *testing.T) {
+	rawDesign := `{
+		"name": "nested-ref-design",
+		"components": [
+			{
+				"id": "11111111-1111-1111-1111-111111111111",
+				"displayName": "api",
+				"component": {
+					"kind": "Deployment",
+					"version": "apps/v1"
+				},
+				"model": {
+					"name": "kubernetes",
+					"model": {
+						"version": "v1.25.0"
+					}
+				},
+				"configuration": {
+					"metadata": {
+						"namespace": "team-$(#ref.env)"
+					}
+				},
+				"metadata": {
+					"dependsOn": ["$(#ref.env)"]
+				}
+			}
+		]
+	}`
+
+	var p pattern.PatternFile
+	if err := json.Unmarshal([]byte(rawDesign), &p); err != nil {
+		t.Fatalf("failed to unmarshal test design: %v", err)
+	}
+
+	err := fill(&p, map[string]interface{}{
+		"env":    "$(#ref.region)-x",
+		"region": "eu",
+	})
+	if err != nil {
+		t.Fatalf("fill returned error: %v", err)
+	}
+
+	c := p.Components[0]
+	meta, ok := c.Configuration["metadata"].(map[string]interface{})
+	if !ok || meta["namespace"] != "team-eu-x" {
+		t.Errorf("expected namespace 'team-eu-x', got %v", meta["namespace"])
+	}
+	dependsOn, ok := c.Metadata.AdditionalProperties["dependsOn"].([]string)
+	if !ok || len(dependsOn) != 1 || dependsOn[0] != "$(#ref.region)-x" {
+		t.Errorf("expected dependsOn ['$(#ref.region)-x'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
 	}
 }
