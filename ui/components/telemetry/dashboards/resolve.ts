@@ -7,6 +7,20 @@ export { resolveExpr } from '../common/promql';
 // Grafana's "all" sentinel for template variables.
 const ALL_VALUE = '$__all';
 
+// Escapes regex metacharacters so multi-value selections match literally inside
+// PromQL regex matchers (`=~` / `!~`). Character classes (`[.]`, `[$]`, ...)
+// avoid invalid single-backslash PromQL string escapes and `String.replace` `$`
+// expansion; `^`, `]`, and `\` use PromQL-escaped backslashes so both RE2 and
+// JS `RegExp` accept them.
+const escapePromqlRegexLiteral = (value: string): string =>
+  value
+    .replace(/[.*+?^${}()|[\]\\]/g, (ch) => {
+      if (ch === '\\') return '\\\\\\\\';
+      if (ch === '^' || ch === ']') return `\\\\${ch}`;
+      return `[${ch}]`;
+    })
+    .replace(/"/g, '\\"');
+
 /**
  * buildVarValues resolves each dashboard template variable to the string that
  * should be substituted into a panel query, using the variable's currently
@@ -25,8 +39,8 @@ export function buildVarValues(templateVars: TemplateVar[] = []): Record<string,
     } else if (current.length === 1) {
       values[v.name] = current[0];
     } else {
-      // multi-value -> regex alternation for `=~` matchers
-      values[v.name] = current.join('|');
+      // multi-value -> regex alternation for `=~` / `!~` matchers
+      values[v.name] = current.map(escapePromqlRegexLiteral).join('|');
     }
   }
   return values;
