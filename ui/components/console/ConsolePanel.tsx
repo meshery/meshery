@@ -42,11 +42,12 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   const [fullScreen, setFullScreen] = useState(false);
   const toggleFullScreen = useCallback(() => setFullScreen((current) => !current), []);
 
-  const { data, currentData: capabilities, isFetching, error } = useConsoleCapabilities(
-    connectionId,
-    target,
-    active,
-  );
+  const {
+    data,
+    currentData: capabilities,
+    isFetching,
+    error,
+  } = useConsoleCapabilities(connectionId, target, active);
   if (!active) return null;
 
   const pending = isFetching && !capabilities;
