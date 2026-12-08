@@ -255,8 +255,12 @@ describe('resources-table fetch errors', () => {
   it.each([
     ['an empty server message', { status: 500, data: { message: '' } }],
     [
-      'a malformed MeshKit envelope',
-      { status: 500, meshkit: { message: 'boom', suggestedRemediation: 'not a list' } },
+      'a throwing error payload',
+      Object.defineProperty({}, 'meshkit', {
+        get() {
+          throw new Error('unexpected getter failure');
+        },
+      }),
     ],
   ])('falls back to the action error message for %s', async (_label, rejection) => {
     fetchResources.mockImplementationOnce(() => ({
@@ -276,5 +280,29 @@ describe('resources-table fetch errors', () => {
 
     await waitFor(() => expect(notify).toHaveBeenCalled());
     expect(notify.mock.calls[0][0].message).toBe(ACTION_TYPES.FETCH_MESHSYNC_RESOURCES.error_msg);
+  });
+
+  it('preserves the MeshKit message when suggestedRemediation is malformed', async () => {
+    fetchResources.mockImplementationOnce(() => ({
+      unwrap: () =>
+        Promise.reject({
+          status: 500,
+          meshkit: { message: 'boom', suggestedRemediation: 'not a list' },
+        }),
+    }));
+
+    render(
+      <ResourcesTable
+        updateProgress={vi.fn()}
+        k8sConfig={{}}
+        useResourceConfig={() => ({ name: 'Pod', columns: [], options: {} })}
+        submenu={false}
+        workloadType="pods"
+        selectedK8sContexts={[]}
+      />,
+    );
+
+    await waitFor(() => expect(notify).toHaveBeenCalled());
+    expect(notify.mock.calls[0][0].message).toBe('**boom**');
   });
 });
