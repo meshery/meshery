@@ -57,7 +57,9 @@ describe('Pod log streams', () => {
       expect(await lines()).toEqual(['older worker line', 'worker: waiting']);
 
       fireEvent.mouseDown(screen.getByText('worker'));
-      fireEvent.click(await screen.findByRole('option', { name: 'sidecar' }));
+      const sidecar = await screen.findByRole('option', { name: 'sidecar' });
+      sendLog('pending worker output' + end);
+      fireEvent.click(sidecar);
       expect(vi.mocked(useConsoleSocket).mock.lastCall?.[0].url).toContain('container=sidecar');
       sendLog('sidecar: ready\n');
       expect(await lines()).toEqual(['sidecar: ready']);
