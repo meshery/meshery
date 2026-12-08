@@ -24,7 +24,7 @@ export function useConsoleContainer(
 ) {
   const { resource, namespace, name } = target;
   const address = JSON.stringify([connectionId, resource, namespace ?? '', name]);
-  const resourceKey = active ? address : null;
+  const resourceKey = kind === 'terminal' && !active ? null : address;
   const targetKey = JSON.stringify([address, target.container ?? '']);
   const [selection, setSelection] = useState<{ targetKey: string; container: string } | null>(null);
   const selected =

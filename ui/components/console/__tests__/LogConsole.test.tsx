@@ -60,9 +60,10 @@ async function lines() {
   ).filter(Boolean);
 }
 
+const podAddress = { resource: 'pod', namespace: 'default', name: 'example' };
 const workerProps = {
   connectionId: 'cluster',
-  target: { resource: 'pod', namespace: 'default', name: 'example', container: 'worker' },
+  target: { ...podAddress, container: 'worker' },
   containers: ['worker', 'sidecar'],
 };
 
@@ -193,31 +194,67 @@ describe('Pod log streams', () => {
     });
   });
 
-  it.each(['resume', 'reactivate'] as const)(
-    'starts fresh on %s when the standalone log container is unknown',
-    async (action) => {
-      const props = {
-        ...workerProps,
-        target: { resource: 'pod', namespace: 'default', name: 'example' },
-      };
-      const { rerender } = render(<LogConsole {...props} />);
+  it.each([false, true])(
+    'pins an address-only log target before opening and resumes after ready (has output=%s)',
+    async (hasOutput) => {
+      const lookup = Promise.withResolvers<Response>();
+      const fetch = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(lookup.promise);
+      render(<LogConsole connectionId="cluster" target={podAddress} />);
+      await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      expect(sockets).toHaveLength(0);
+      lookup.resolve(Response.json({ ...workerCapabilities, containers: ['worker'] }));
+      await waitFor(() => expect(sockets).toHaveLength(1));
       const [original] = sockets;
-      expect(original.url.searchParams.has('container')).toBe(false);
+      expect(Object.fromEntries(original.url.searchParams)).toMatchObject({
+        container: 'worker',
+        tailLines: '500',
+      });
       act(() => original.handlers.onReady?.(workerCapabilities));
-      sendLog('worker history');
-      if (action === 'resume') {
-        fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
-        expect(await lines()).toEqual(['worker history']);
-        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
-      } else {
-        rerender(<LogConsole {...props} active={false} />);
-        rerender(<LogConsole {...props} />);
-      }
+      if (hasOutput) sendLog('worker: ');
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
       expect(sockets).toHaveLength(2);
-      expect(sockets[1].url.searchParams.has('container')).toBe(false);
-      expect(sockets[1].url.searchParams.get('tailLines')).toBe('500');
-      sendLog('sidecar history');
-      expect(await lines()).toEqual(['sidecar history']);
+      expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+        container: 'worker',
+        tailLines: '0',
+      });
+      sendLog('ready');
+      expect(await lines()).toEqual([hasOutput ? 'worker: ready' : 'ready']);
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('keeps an unresolved log socket closed until the user selects a container', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ logs: true, containers: ['worker', 'sidecar'] }),
+    );
+    render(<LogConsole connectionId="cluster" target={podAddress} />);
+    expect(await screen.findByText('Log stream unavailable')).toBeVisible();
+    expect(sockets).toHaveLength(0);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'sidecar' }));
+    expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual(['sidecar']);
+  });
+
+  it.each([true, false])(
+    'replaces the displayed tail on reactivation (explicit container=%s)',
+    async (explicit) => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+        Response.json(workerCapabilities),
+      );
+      const props = explicit ? workerProps : { connectionId: 'cluster', target: podAddress };
+      const { rerender } = render(<LogConsole {...props} />);
+      await waitFor(() => expect(sockets).toHaveLength(1));
+      sendLog('worker history\n');
+      rerender(<LogConsole {...props} active={false} />);
+      rerender(<LogConsole {...props} />);
+      await waitFor(() => expect(sockets).toHaveLength(2));
+      expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+        container: 'worker',
+        tailLines: '500',
+      });
+      sendLog('worker history\nnew line');
+      expect(await lines()).toEqual(['worker history', 'new line']);
     },
   );
 
@@ -343,20 +380,30 @@ describe('Pod log streams', () => {
     expect(sockets[0].close).toHaveBeenCalledOnce();
   });
 
-  it.each(['terminal', 'logs'] as const)(
-    'revalidates a cached implicit target before redirecting the %s pane',
-    async (kind) => {
+  it.each([
+    ['terminal', 'cached'],
+    ['logs', 'cached'],
+    ['terminal', 'pending'],
+    ['logs', 'pending'],
+  ] as const)(
+    'revalidates the %s default when its prior implicit lookup is %s',
+    async (kind, prior) => {
+      const first = Promise.withResolvers<Response>();
       const pending = Promise.withResolvers<Response>();
-      const cached = { ...workerCapabilities, defaultContainer: 'sidecar' };
+      const stale = { ...workerCapabilities, defaultContainer: 'sidecar' };
       const fetch = vi
         .spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce(Response.json(cached))
+        .mockReturnValueOnce(first.promise)
         .mockResolvedValueOnce(Response.json(workerCapabilities))
         .mockReturnValueOnce(pending.promise);
       const { rerender } = renderPanel(podPanel(kind, 'worker-pod'));
-      expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
-        'sidecar',
-      );
+      await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      if (prior === 'cached') {
+        first.resolve(Response.json(stale));
+        expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
+          'sidecar',
+        );
+      }
       rerender(podPanel(kind, 'worker-pod', 'worker'));
       expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
         'worker',
@@ -371,9 +418,15 @@ describe('Pod log streams', () => {
 
       rerender(podPanel(kind, 'worker-pod'));
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
-      expect(new URL((fetch.mock.lastCall![0] as Request).url).searchParams.has('container')).toBe(
-        false,
-      );
+      const request = new URL((fetch.mock.lastCall![0] as Request).url);
+      expect(request.pathname).toBe('/api/integrations/connections/cluster/console/capabilities');
+      expect(Object.fromEntries(request.searchParams)).toEqual({
+        resource: 'pod',
+        name: 'worker-pod',
+        namespace: 'default',
+      });
+      if (prior === 'pending') await act(async () => first.resolve(Response.json(stale)));
+      expect(sockets.at(-1)).toBe(worker);
       if (kind === 'logs') expect(await lines()).toEqual(['worker history']);
       pending.resolve(Response.json(workerCapabilities));
       expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
