@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactReduxContext } from 'react-redux';
 import {
+  Alert,
   Box,
   Button,
   CachedIcon,
@@ -327,6 +328,13 @@ const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
     <ConsoleErrorAlert error={describeConsoleError(error, target.name)} />
   );
   if (error && !isTransientCapabilityError(error)) return lookupError;
+  if (!error && currentData && !currentData.logs) {
+    return (
+      <Alert severity="info" variant="outlined">
+        {currentData.reason || 'Logs are unavailable for this resource.'}
+      </Alert>
+    );
+  }
 
   const capabilities = currentData?.logs ? currentData : undefined;
   const awaitingDefault = needsDefault && (!active || isFetching || Boolean(error));
