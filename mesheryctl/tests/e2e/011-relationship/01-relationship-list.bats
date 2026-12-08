@@ -1,5 +1,15 @@
 #!/usr/bin/env bats
 
+# Import the fixture model so the registry holds at least one relationship,
+# whatever the server was seeded with.
+setup_file() {
+  load "$E2E_HELPERS_PATH/bats_libraries"
+  _load_bats_libraries
+
+  run $MESHERYCTL_BIN model import -f "$BATS_TEST_DIRNAME/fixtures/relationship-model/valid-model"
+  assert_success
+}
+
 setup() {
   load "$E2E_HELPERS_PATH/bats_libraries"
   _load_bats_libraries
@@ -34,13 +44,20 @@ setup() {
   assert_line --index 3 --regexp "$UUID_ROW_REGEX"
 }
 
-@test "[cut=Relationship][tg=Relationship List] given --pagesize flag when running mesheryctl relationship list --page 1 --pagesize 2 then only two relationships are displayed" {
+@test "[cut=Relationship][tg=Relationship List] given --pagesize flag when running mesheryctl relationship list --page 1 --pagesize 2 then no more than two relationships are displayed" {
+  run $MESHERYCTL_BIN relationship list --count
+  assert_success
+  assert_output --regexp "$LIST_COMMAND_OUTPUT_REGEX_PATTERN"
+  local total
+  total=$(echo "$output" | grep -oE '[0-9]+$' | tail -n 1)
+  # setup_file imported the fixture, so there is at least one relationship.
+  assert [ "$total" -ge 1 ]
+  local expected_rows=$(( total < 2 ? total : 2 ))
+
   run $MESHERYCTL_BIN relationship list --page 1 --pagesize 2
 
   assert_success
-  assert_line --index 3 --regexp "$UUID_ROW_REGEX"
-  assert_line --index 4 --regexp "$UUID_ROW_REGEX"
-  refute_line --index 5 --regexp "$UUID_ROW_REGEX"
+  assert_equal "$(echo "$output" | grep -cE "$UUID_ROW_REGEX")" "$expected_rows"
 }
 
 @test "[cut=Relationship][tg=Relationship List] given an extra argument when running mesheryctl relationship list extra-arg then an error message is displayed" {
