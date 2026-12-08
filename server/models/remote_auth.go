@@ -91,9 +91,10 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 }
 
 type tokenRefreshCall struct {
-	done  chan struct{}
-	token string
-	err   error
+	done         chan struct{}
+	waiterJoined chan struct{}
+	token        string
+	err          error
 }
 
 // refreshToken takes a tokenString and returns a new tokenString. Only one
@@ -120,12 +121,19 @@ func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (
 		}
 		call, ok := l.tokenRefreshes[tokenString]
 		if !ok {
-			call = &tokenRefreshCall{done: make(chan struct{})}
+			call = &tokenRefreshCall{
+				done:         make(chan struct{}),
+				waiterJoined: make(chan struct{}, 1),
+			}
 			l.tokenRefreshes[tokenString] = call
 			l.TokenStoreMut.Unlock()
 			return l.runTokenRefresh(ctx, tokenString, call)
 		}
 		l.TokenStoreMut.Unlock()
+		select {
+		case call.waiterJoined <- struct{}{}:
+		default:
+		}
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()

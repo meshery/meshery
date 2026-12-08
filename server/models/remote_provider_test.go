@@ -178,14 +178,12 @@ func TestRemoteProviderMarkAllEventsReadCancelsTokenRefresh(t *testing.T) {
 }
 
 func TestRemoteProviderMarkAllEventsReadCancelsWhileRefreshInFlight(t *testing.T) {
-	markAllStarted := make(chan struct{}, 2)
 	refreshStarted := make(chan struct{})
 	cleanup := make(chan struct{})
 	var refreshCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/events/mark-all-read":
-			markAllStarted <- struct{}{}
 			w.WriteHeader(http.StatusUnauthorized)
 		case "/refresh":
 			if refreshCalls.Add(1) == 1 {
@@ -220,23 +218,20 @@ func TestRemoteProviderMarkAllEventsReadCancelsWhileRefreshInFlight(t *testing.T
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for first token refresh")
 	}
+	refreshCall := activeTokenRefreshCall(t, provider, token)
 
 	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	defer cancelSecond()
 	secondDone := make(chan error, 1)
 	go func() {
 		secondDone <- provider.MarkAllEventsRead(secondCtx, token, uuid.Nil)
 	}()
 	select {
-	case <-markAllStarted:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for first mark-all request")
-	}
-	select {
-	case <-markAllStarted:
+	case <-refreshCall.waiterJoined:
 		cancelSecond()
 	case <-time.After(time.Second):
 		cancelSecond()
-		t.Fatal("timed out waiting for second mark-all request")
+		t.Fatal("timed out waiting for second caller to join the in-flight refresh")
 	}
 
 	select {
@@ -263,7 +258,6 @@ func TestRemoteProviderMarkAllEventsReadCancelsWhileRefreshInFlight(t *testing.T
 }
 
 func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t *testing.T) {
-	markAllStarted := make(chan struct{}, 2)
 	firstRefreshStarted := make(chan struct{})
 	cleanup := make(chan struct{})
 	var refreshCalls atomic.Int32
@@ -274,7 +268,6 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 				w.WriteHeader(http.StatusOK)
 				return
 			}
-			markAllStarted <- struct{}{}
 			w.WriteHeader(http.StatusUnauthorized)
 		case "/refresh":
 			if refreshCalls.Add(1) == 1 {
@@ -312,20 +305,16 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for leader token refresh")
 	}
+	refreshCall := activeTokenRefreshCall(t, provider, token)
 
 	waiterDone := make(chan error, 1)
 	go func() {
 		waiterDone <- provider.MarkAllEventsRead(context.Background(), token, uuid.Nil)
 	}()
 	select {
-	case <-markAllStarted:
+	case <-refreshCall.waiterJoined:
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for leader mark-all request")
-	}
-	select {
-	case <-markAllStarted:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for waiter mark-all request")
+		t.Fatal("timed out waiting for second caller to join the in-flight refresh")
 	}
 
 	cancelLeader()
@@ -349,6 +338,18 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 	if got := refreshCalls.Load(); got != 2 {
 		t.Fatalf("refresh calls = %d, want 2", got)
 	}
+}
+
+func activeTokenRefreshCall(t *testing.T, provider *RemoteProvider, token string) *tokenRefreshCall {
+	t.Helper()
+
+	provider.TokenStoreMut.Lock()
+	defer provider.TokenStoreMut.Unlock()
+	call := provider.tokenRefreshes[token]
+	if call == nil {
+		t.Fatal("expected an in-flight token refresh")
+	}
+	return call
 }
 
 func TestRefreshTokenWaiterPreservesProviderRejectionAfterLeaderCancellation(t *testing.T) {
