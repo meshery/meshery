@@ -53,20 +53,15 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
   // Switching container opens a shell in a different process namespace, so it is
   // a new console, not a reconfiguration of the running one.
   const [requestedContainer, setContainer] = useConsoleContainer(connectionId, target, containers);
-  const container = requestedContainer || defaultContainer || '';
-  const resourceKey = JSON.stringify([connectionId, resource, namespace ?? '', name]);
+  const resourceKey = active
+    ? JSON.stringify([connectionId, resource, namespace ?? '', name])
+    : null;
   const [attachment, setAttachment] = useState({
     resourceKey,
-    socketContainer: container,
-    resolvedContainer: container,
+    requestedContainer,
+    socketContainer: requestedContainer || defaultContainer || '',
   });
-  const sameAttachment =
-    resourceKey === attachment.resourceKey &&
-    (attachment.resolvedContainer || defaultContainer || '') === container;
-  const socketContainer = sameAttachment ? attachment.socketContainer : container;
-  if (!sameAttachment || attachment.resolvedContainer !== container) {
-    setAttachment({ resourceKey, socketContainer, resolvedContainer: container });
-  }
+  const { socketContainer } = attachment;
   const [query, setQuery] = useState('');
 
   // Depend on the target's fields, not on the object: callers pass an object
@@ -92,6 +87,21 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
   const onData = useCallback((chunk: Uint8Array) => terminalRef.current?.(chunk), []);
 
   const { status, capabilities, closed, send, resize } = useConsoleSocket({ url, onData });
+  const attachedContainer = socketContainer || capabilities?.defaultContainer || '';
+  const sameResource = attachment.resourceKey === resourceKey;
+  if (!sameResource || requestedContainer !== attachment.requestedContainer) {
+    const nextContainer =
+      requestedContainer ||
+      defaultContainer ||
+      (sameResource && capabilities?.defaultContainer) ||
+      '';
+    setAttachment({
+      resourceKey,
+      requestedContainer,
+      socketContainer:
+        sameResource && attachedContainer === nextContainer ? socketContainer : nextContainer,
+    });
+  }
   const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
 
   const handleInput = useCallback((data: string) => send(encoder.encode(data)), [send]);
@@ -131,17 +141,13 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
     }
   }, [closed, failure, ready, writeln]);
 
-  // The user's pick wins; the server's default names the container only when none was
-  // asked for, since it is resolved without regard to the requested one.
-  const attachedContainer = container || capabilities?.defaultContainer;
-
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <ConsoleToolbar>
         {/* Container and search render in the panel's header; see ConsoleControls. */}
         <ConsoleControls
           containers={containers}
-          container={container}
+          container={attachedContainer}
           onContainerChange={setContainer}
           query={query}
           onQueryChange={setQuery}
