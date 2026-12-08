@@ -145,7 +145,7 @@ describe('Pod log streams', () => {
     expect(sockets).toHaveLength(0);
   });
 
-  it('closes a live stream and shows why a deployment no longer supports logs', async () => {
+  it('preserves log options across a deployment that no longer supports logs', async () => {
     const target = { ...podAddress, resource: 'deployment' };
     const reason = "The deployment 'example' has no pods to attach to.";
     const pending = Promise.withResolvers<Response>();
@@ -153,16 +153,29 @@ describe('Pod log streams', () => {
     const { rerender } = render(
       <LogConsole {...workerProps} target={{ ...target, container: 'worker' }} />,
     );
-    const [original] = sockets;
+    fireEvent.click(screen.getByTitle('Follow the stream'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
+    fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
+    const original = sockets.at(-1)!;
+    const streamCount = sockets.length;
     act(() => original.handlers.onReady?.(workerCapabilities));
-    rerender(<LogConsole connectionId="cluster" target={target} />);
+    rerender(<LogConsole connectionId="cluster" target={target} toolbarEnd="Extension tools" />);
     expect(original.close).not.toHaveBeenCalled();
 
     pending.resolve(Response.json({ logs: false, reason }));
     expect(await screen.findByText(reason)).toBeVisible();
     expect(screen.queryByText(/No containers are available for logs/)).toBeNull();
+    expect(screen.getByText('Extension tools')).toBeVisible();
     expect(original.close).toHaveBeenCalledOnce();
-    expect(sockets).toHaveLength(1);
+    expect(sockets).toHaveLength(streamCount);
+
+    rerender(<LogConsole {...workerProps} />);
+    expect(sockets).toHaveLength(streamCount + 1);
+    expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
+      resource: 'pod',
+      follow: 'false',
+      tailLines: '1000',
+    });
   });
 
   it('does not offer Resume after the first capability lookup fails', async () => {
