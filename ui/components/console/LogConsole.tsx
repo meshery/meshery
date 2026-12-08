@@ -255,25 +255,26 @@ export const LogConsolePane: React.FC<
           </ToggleButton>
         </ToggleButtonGroup>
 
-        <Tooltip
-          title={
-            canResume
-              ? 'Resume streaming (output produced while paused is not backfilled)'
-              : 'Pause: close the upstream log stream'
-          }
-        >
-          {/* Pausing is meaningless without follow: there is no live stream to stop. */}
-          <Box component="span" sx={{ display: 'inline-flex' }}>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={togglePaused}
-              disabled={!follow || (!canResume && !!retryCapabilityLookup && !enabled)}
-            >
-              {canResume ? 'Resume' : 'Pause'}
-            </Button>
-          </Box>
-        </Tooltip>
+        {!enabled && !canResume && retryCapabilityLookup ? (
+          <Button size="small" variant="outlined" onClick={retryCapabilityLookup}>
+            Retry
+          </Button>
+        ) : (
+          <Tooltip
+            title={
+              canResume
+                ? 'Resume streaming (output produced while paused is not backfilled)'
+                : 'Pause: close the upstream log stream'
+            }
+          >
+            {/* Pausing is meaningless without follow: there is no live stream to stop. */}
+            <Box component="span" sx={{ display: 'inline-flex' }}>
+              <Button size="small" variant="outlined" onClick={togglePaused} disabled={!follow}>
+                {canResume ? 'Resume' : 'Pause'}
+              </Button>
+            </Box>
+          </Tooltip>
+        )}
         <Button size="small" variant="outlined" onClick={clear}>
           Clear
         </Button>
