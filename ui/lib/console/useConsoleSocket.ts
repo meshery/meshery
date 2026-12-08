@@ -18,6 +18,7 @@ export interface UseConsoleSocket {
   capabilities: ConsoleCapabilities | null;
   /** Why the console ended; null while it is live. */
   closed: ConsoleClosed | null;
+  hasReceivedReady: () => boolean;
   send: (bytes: Uint8Array) => void;
   resize: (cols: number, rows: number) => void;
   close: () => void;
@@ -44,6 +45,7 @@ export const useConsoleSocket = ({
   } | null>(null);
 
   const socketRef = useRef<ConsoleSocket | null>(null);
+  const readyUrl = useRef<string | null>(null);
 
   // Held in a ref so a caller may pass an inline callback without forcing the
   // socket to be torn down and reopened on every render.
@@ -64,6 +66,7 @@ export const useConsoleSocket = ({
     const socket = new ConsoleSocket(socketUrl, {
       onReady: (caps) => {
         if (!current) return;
+        readyUrl.current = socketUrl;
         setSession({ url: socketUrl, capabilities: caps, closed: null });
       },
       onData: (chunk) => {
@@ -83,6 +86,7 @@ export const useConsoleSocket = ({
 
     return () => {
       current = false;
+      readyUrl.current = null;
       socket.close();
       socketRef.current = null;
     };
@@ -94,10 +98,14 @@ export const useConsoleSocket = ({
     [],
   );
   const close = useCallback(() => socketRef.current?.close(), []);
+  const hasReceivedReady = useCallback(
+    () => socketUrl !== null && readyUrl.current === socketUrl,
+    [socketUrl],
+  );
 
   const current = session?.url === socketUrl ? session : null;
   const capabilities = current?.capabilities ?? null;
   const closed = current?.closed ?? null;
   const status = !socketUrl || closed ? 'closed' : capabilities ? 'open' : 'connecting';
-  return { status, capabilities, closed, send, resize, close };
+  return { status, capabilities, closed, hasReceivedReady, send, resize, close };
 };
