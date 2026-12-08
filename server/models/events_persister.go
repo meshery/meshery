@@ -277,6 +277,38 @@ func PersistAndPublishSystemEvent(persister SystemEventPersister, broadcaster *B
 	return nil
 }
 
+// PersistAndPublishEvent persists a user event through provider and broadcasts
+// it to userID as stored, with the stored row's ID. When persisting fails, the
+// error is logged and the broadcast is skipped to prevent ghost notifications.
+// A nil provider or event does nothing; a nil broadcaster skips the broadcast.
+//
+// It is the user-event counterpart of PersistAndPublishSystemEvent, shared by
+// the handlers' persistAndPublish and the GraphQL resolvers.
+func PersistAndPublishEvent(log logger.Handler, provider Provider, token string, broadcaster *Broadcast, userID core.Uuid, event *events.Event) {
+	if provider == nil || event == nil {
+		return
+	}
+	// Prepare the event here, not only on the provider's copy, so the
+	// preparation mints the ID for the persisted copy.
+	prepared := PrepareEventForPersistence(*event, log)
+	event = &prepared
+	persisted, err := provider.PersistEvent(*event, token)
+	if err != nil {
+		if log != nil {
+			log.Error(err)
+		}
+		return
+	}
+	if persisted.Event == nil {
+		// Nothing new was recorded and the stored event is unknown.
+		return
+	}
+	event = persisted.Event
+	if broadcaster != nil {
+		broadcaster.Publish(userID, event)
+	}
+}
+
 // correlatedEventsMu serializes correlated creates within this process when
 // backed by SQLite. The local provider's persister and the system event sink
 // are separate EventsPersister values over one SQLite database, and SQLite

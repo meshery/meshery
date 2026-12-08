@@ -739,28 +739,7 @@ func (h *Handler) persistAndPublish(provider models.Provider, token string, user
 // A nil event reports nothing: SendEvent returns none for a background
 // Discovery whose failure it suppressed.
 func persistAndPublishEvent(log logger.Handler, provider models.Provider, token string, broadcaster *models.Broadcast, userID core.Uuid, event *events.Event) {
-	if provider == nil || event == nil {
-		return
-	}
-	// Prepare the event here, not only on the provider's copy, so the
-	// preparation mints the ID for the persisted copy.
-	prepared := models.PrepareEventForPersistence(*event, log)
-	event = &prepared
-	persisted, err := provider.PersistEvent(*event, token)
-	if err != nil {
-		if log != nil {
-			log.Error(err)
-		}
-		return
-	}
-	if persisted.Event == nil {
-		// Nothing new was recorded and the stored event is unknown.
-		return
-	}
-	event = persisted.Event
-	if broadcaster != nil {
-		broadcaster.Publish(userID, event)
-	}
+	models.PersistAndPublishEvent(log, provider, token, broadcaster, userID, event)
 }
 
 // K8sFSMMiddleware wraps an HTTP handler function with Kubernetes finite state machine
