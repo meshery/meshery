@@ -358,6 +358,10 @@ const MesheryPerformanceComponent_ = (props) => {
     runActiveRef.current = true;
     setTestResult(undefined);
     setTestResultsOpen(false);
+    // The stream is deliberately not tied to this component's lifetime: the
+    // wizard closes (and unmounts us) right after submit, and the run must keep
+    // reporting results until the server's terminal `complete` event, which
+    // (like a transport error) closes the stream.
     try {
       const stream = new EventSource(url);
       eventStreamRef.current = stream;
@@ -445,14 +449,6 @@ const MesheryPerformanceComponent_ = (props) => {
     getSMPMeshes();
     if (props.runTestOnMount) handleSubmit();
   }, [userData, isUserDataFetched, smpMeshes, hasPermission]);
-
-  useEffect(
-    () => () => {
-      runActiveRef.current = false;
-      closeEventStream();
-    },
-    [],
-  );
 
   const getLoadTestPrefs = () => {
     if (!isUserDataFetched || !userData) return;

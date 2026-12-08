@@ -185,4 +185,39 @@ describe('MesheryPerformanceComponent SSE completion lifecycle', () => {
     );
     expect(MockEventSource.instances).toHaveLength(2);
   });
+
+  it('keeps the run streaming after the wizard closes on submit', async () => {
+    const Wizard = () => {
+      const [open, setOpen] = React.useState(true);
+      return open ? (
+        <MesheryPerformanceComponent
+          url="http://target.example"
+          t="1s"
+          performanceProfileID="profile-id"
+          closeModal={() => setOpen(false)}
+        />
+      ) : (
+        <div data-testid="wizard-closed" />
+      );
+    };
+    render(<Wizard />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByTestId('run-test'));
+    expect(screen.getByTestId('wizard-closed')).toBeInTheDocument();
+    const stream = MockEventSource.instances[0];
+    expect(stream).toBeDefined();
+    expect(stream.closeCalls).toBe(0);
+
+    const result = { mesheryId: 'result-1', runnerResults: { StartTime: 'one' } };
+    act(() => stream.send({ status: 'success', result }));
+    expect(updateLoadTestSpy).toHaveBeenCalledTimes(1);
+    expect(updateLoadTestSpy.mock.calls[0][0].loadTest.result).toEqual(result);
+    expect(stream.closeCalls).toBe(0);
+
+    act(() => stream.send({ status: 'complete' }));
+    expect(stream.closeCalls).toBe(1);
+  });
 });
