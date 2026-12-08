@@ -4347,6 +4347,25 @@
         "Pass --force to overwrite an existing model-source.yaml",
         "Ensure the target directory is writable"
       ]
+    },
+    {
+      "code": "mesheryctl-1278",
+      "moniker": "ErrGeneratePrerequisitesCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1278",
+      "severity": "alert",
+      "shortDescription": "Prerequisite check failed for registry generate",
+      "probableCause": [
+        "Prerequisites to run registry generate were not met"
+      ],
+      "suggestedRemediation": [
+        "Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery",
+        "Check your git remote configuration with 'git remote -v'",
+        "Navigate to the root directory of your Meshery fork before running this command"
+      ]
     }
   ],
   "schemaVersion": 2
