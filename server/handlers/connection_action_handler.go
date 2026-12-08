@@ -366,32 +366,27 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
 
-	connected, err := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
-		// Tear down the previous MeshSync setup for this context.
-		// The cluster's Meshery Operator stays installed.
-		ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
+	return machineCtx.WithSetupOperationLock(func() error {
+		_, err := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
+			// Tear down the previous MeshSync setup for this context.
+			// The cluster's Meshery Operator stays installed.
+			ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
 
-		// Deploy MeshSync for the new mode.
-		if merged != nil {
-			ctrlHelper.SetControllersConfig(merged)
-		}
+			// Deploy MeshSync for the new mode.
+			if merged != nil {
+				ctrlHelper.SetControllersConfig(merged)
+			}
 
-		ctrlHelper.
-			SetMeshsyncDeploymentMode(newMode).
-			AddCtxControllerHandlers(k8sCtx).
-			UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
-			DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+			ctrlHelper.
+				SetMeshsyncDeploymentMode(newMode).
+				AddCtxControllerHandlers(k8sCtx).
+				UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
+				DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
+				AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
 
-		return nil
-	})
-	if err != nil {
+			return nil
+		})
+
 		return err
-	}
-
-	if !connected {
-		return nil
-	}
-
-	return nil
+	})
 }

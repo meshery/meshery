@@ -111,23 +111,30 @@ func Initial() machines.State {
 }
 
 type MachineCtx struct {
-	K8sContext          models.K8sContext
-	MesheryCtrlsHelper  *models.MesheryControllersHelper
-	K8sCompRegHelper    *models.ComponentsRegistrationHelper
-	EventBroadcaster    *models.Broadcast
-	clientset           *kubernetes.Client
-	log                 logger.Handler
-	OperatorTracker     *models.OperatorTracker
-	K8scontextChannel   *models.K8scontextChan
-	RegistryManager     *meshmodel.RegistryManager
-	setupLock           sync.Mutex
-	lifecycleLock       sync.Mutex
+	K8sContext         models.K8sContext
+	MesheryCtrlsHelper *models.MesheryControllersHelper
+	K8sCompRegHelper   *models.ComponentsRegistrationHelper
+	EventBroadcaster   *models.Broadcast
+	clientset          *kubernetes.Client
+	log                logger.Handler
+	OperatorTracker    *models.OperatorTracker
+	K8scontextChannel  *models.K8scontextChan
+	RegistryManager    *meshmodel.RegistryManager
+	setupLock          sync.Mutex
+	lifecycleLock      sync.Mutex
+	// setupOperationLock serializes complete connection setup operations,
+	// including the operator configuration apply, against mode teardown.
+	setupOperationLock  sync.Mutex
 	setupInProgress     bool
 	retryPending        bool
 	disconnected        bool
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
+
+	// applyControllersConfigFn allows tests to control the configuration-apply
+	// phase without requiring a live Kubernetes client.
+	applyControllersConfigFn func(context.Context, models.K8sContext) error
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -252,9 +259,22 @@ func (m *MachineCtx) WithConnectedK8sContext(fn func(models.K8sContext) error) (
 	return true, nil
 }
 
-// WithSetupLock serializes an operation against Kubernetes connection setup.
-// The callback receives a consistent Kubernetes context snapshot and executes
-// while setupLock remains held.
+// WithSetupOperationLock serializes a complete setup or mode-transition
+// operation against the background Kubernetes connection setup worker.
+func (m *MachineCtx) WithSetupOperationLock(fn func() error) error {
+	m.setupOperationLock.Lock()
+	defer m.setupOperationLock.Unlock()
+
+	if fn != nil {
+		return fn()
+	}
+
+	return nil
+}
+
+// WithSetupLock protects the Kubernetes context while the callback executes.
+// Callers coordinating a mode transition with connection setup should hold
+// WithSetupOperationLock around the larger operation.
 func (m *MachineCtx) WithSetupLock(fn func(models.K8sContext) error) (bool, error) {
 	m.setupLock.Lock()
 	defer m.setupLock.Unlock()
