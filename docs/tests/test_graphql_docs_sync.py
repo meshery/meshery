@@ -1,0 +1,85 @@
+"""Tests for GraphQL schema vs docs/content/en/reference/graphql-apis.md parity (Issue #21171)."""
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_graphql_docs_sync import check_sync, get_repo_root  # noqa: E402
+
+
+class GraphQLDocsSyncTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = get_repo_root()
+        cls.schema_text = (
+            root / "server" / "internal" / "graphql" / "schema" / "schema.graphql"
+        ).read_text(encoding="utf-8")
+        cls.doc_text = (
+            root / "docs" / "content" / "en" / "reference" / "graphql-apis.md"
+        ).read_text(encoding="utf-8")
+
+    def test_live_schema_and_docs_are_in_sync(self) -> None:
+        errors = check_sync(self.schema_text, self.doc_text)
+        self.assertEqual(errors, [])
+
+    def test_detects_missing_field(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="perfprofilemetadata"></a>`metadata` | [`Map`](#map) |  |\n',
+            "",
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(any("PerfProfile: missing field `metadata`" in e for e in errors))
+
+    def test_detects_stale_renamed_field(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="perfprofileowner"></a>`owner` | [`String!`](#string) |  |',
+            '| <a id="perfprofileuser_id"></a>`user_id` | [`String!`](#string) |  |',
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(any("PerfProfile: missing field `owner`" in e for e in errors))
+        self.assertTrue(any("PerfProfile: stale field `user_id`" in e for e in errors))
+
+    def test_detects_field_type_mismatch(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="perfprofileowner"></a>`owner` | [`String!`](#string) |  |',
+            '| <a id="perfprofileowner"></a>`owner` | [`String`](#string) |  |',
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(
+            any("PerfProfile.owner: documented type `String` != schema `String!`" in e for e in errors)
+        )
+
+    def test_detects_stale_removed_object_type(self) -> None:
+        stale_section = (
+            "\n### `Resource`\n\n#### **Fields**\n\n"
+            "| Name | Type | Description |\n| ---- | ---- | ----------- |\n"
+            '| <a id="resourcecount"></a>`count` | [`Int!`](#int) |  |\n'
+        )
+        drifted_doc = self.doc_text.replace("### `TelemetryComp`", stale_section + "\n### `TelemetryComp`")
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(any("Object types: stale section `Resource`" in e for e in errors))
+
+    def test_detects_missing_enum_value(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="meshsynceventtypedeleted"></a>`DELETED` |  |\n',
+            "",
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(
+            any("Enum MeshSyncEventType: missing value `DELETED`" in e for e in errors)
+        )
+
+    def test_detects_missing_query_argument(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="queryfetchresultsprofileid"></a>`profileID` | [`String!`](#string) |  |\n',
+            "",
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(
+            any("Query.fetchResults: missing field `profileID`" in e for e in errors)
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
