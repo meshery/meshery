@@ -1,13 +1,18 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { configureStore } from '@reduxjs/toolkit';
+import { Provider } from 'react-redux';
+import { mesheryApi } from '@meshery/schemas/mesheryApi';
 import { Terminal } from '@xterm/xterm';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConsoleSocketHandlers } from 'lib/console/consoleSocket';
 import ConsolePanel from '../ConsolePanel';
 import LogConsole from '../LogConsole';
 
-const getCapabilities = vi.hoisted(() => vi.fn());
-vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetConsoleCapabilitiesQuery: getCapabilities }));
+vi.hoisted(() => vi.stubEnv('RTK_MESHERY_ENDPOINT_PREFIX', 'http://localhost'));
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 
 const sockets: { url: URL; handlers: ConsoleSocketHandlers }[] = [];
 vi.mock('lib/console/consoleSocket', () => ({
@@ -52,6 +57,16 @@ function openWorker() {
   return render(<LogConsole {...workerProps} />);
 }
 
+function renderPanel(panel: React.ReactElement) {
+  const store = configureStore({
+    reducer: { [mesheryApi.reducerPath]: mesheryApi.reducer },
+    middleware: (defaults) => defaults().concat(mesheryApi.middleware),
+  });
+  return render(panel, {
+    wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
+  });
+}
+
 describe('Pod log streams', () => {
   beforeEach(() => {
     sockets.length = 0;
@@ -60,6 +75,7 @@ describe('Pod log streams', () => {
   });
   afterEach(() => {
     terminal.dispose();
+    vi.restoreAllMocks();
   });
 
   it.each(['', '\n'])(
@@ -116,23 +132,61 @@ describe('Pod log streams', () => {
     expect(await lines()).toEqual(['api output']);
   });
 
-  it('waits for the new pod’s capabilities before opening its log socket', () => {
+  it('keeps log options while waiting for the new pod’s capabilities', async () => {
     const worker = { logs: true, defaultContainer: 'worker', containers: ['worker'] };
     const api = { logs: true, defaultContainer: 'api', containers: ['api'] };
     const panel = (name: string) => (
       <ConsolePanel connectionId="cluster" kind="logs" target={{ resource: 'pod', name }} />
     );
-    getCapabilities.mockReturnValue({ data: worker, currentData: worker, isFetching: false });
-    const { rerender } = render(panel('worker-pod'));
-    getCapabilities.mockReturnValue({ data: worker, currentData: undefined, isFetching: true });
+    const pending = Promise.withResolvers<Response>();
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(worker))
+      .mockReturnValue(pending.promise);
+    const { rerender } = renderPanel(panel('worker-pod'));
+    await screen.findByRole('combobox', { name: 'Tail' });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
+    fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
+    fireEvent.click(screen.getByTitle('Logs of the previous container instance'));
     rerender(panel('api-pod'));
-    getCapabilities.mockReturnValue({ data: api, currentData: api, isFetching: false });
-    rerender(panel('api-pod'));
-    expect(
-      sockets.map(({ url }) => [url.searchParams.get('name'), url.searchParams.get('container')]),
-    ).toEqual([
-      ['worker-pod', 'worker'],
-      ['api-pod', 'api'],
+    expect(screen.getByRole('combobox', { name: 'Tail' })).toHaveTextContent('1000 lines');
+    expect(sockets.every(({ url }) => url.searchParams.get('name') === 'worker-pod')).toBe(true);
+    pending.resolve(Response.json(api));
+    await waitFor(() => expect(sockets.at(-1)!.url.searchParams.get('name')).toBe('api-pod'));
+    const requests = sockets.filter(({ url }) => url.searchParams.get('name') === 'api-pod');
+    expect(requests.map(({ url }) => Object.fromEntries(url.searchParams))).toEqual([
+      expect.objectContaining({ container: 'api', tailLines: '1000', previous: 'true' }),
+    ]);
+  });
+
+  it('keeps the shell attached across equivalent container targets and switches on a real change', async () => {
+    const worker = {
+      terminal: true,
+      defaultContainer: 'worker',
+      containers: ['worker', 'sidecar'],
+    };
+    const panel = (container?: string) => (
+      <ConsolePanel
+        connectionId="cluster"
+        kind="terminal"
+        target={{ resource: 'pod', name: 'worker-pod', container }}
+      />
+    );
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json(worker));
+    const { rerender } = renderPanel(panel());
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    rerender(panel('worker'));
+    rerender(panel());
+    expect(sockets).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    sendLog('shell still attached');
+    expect(await lines()).toEqual(['shell still attached']);
+
+    rerender(panel('sidecar'));
+    expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual([
+      'worker',
+      'sidecar',
     ]);
   });
 
@@ -150,6 +204,19 @@ describe('Pod log streams', () => {
       expect(screen.queryByRole('progressbar')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
       expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('500');
+    },
+  );
+
+  it.each([false, true])(
+    'resumes without history after ready and zero bytes (closed=%s)',
+    (closed) => {
+      openWorker();
+      const { handlers } = sockets.at(-1)!;
+      act(() => handlers.onReady?.({ terminal: false, logs: true }));
+      if (closed) act(() => handlers.onClose?.({ graceful: false, opened: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+      expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('0');
     },
   );
 

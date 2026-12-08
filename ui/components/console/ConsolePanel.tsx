@@ -56,6 +56,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   // here does not re-fetch on every render.
   const {
     currentData: capabilities,
+    isLoading,
     isFetching,
     error,
   } = useGetConsoleCapabilitiesQuery(
@@ -64,14 +65,13 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
       resource: target?.resource,
       name: target?.name,
       namespace: target?.namespace,
-      container: target?.container,
     },
     { skip: !active || !connectionId || !target?.name || !target?.resource },
   );
 
   if (!active) return null;
 
-  if (isFetching && !capabilities) {
+  if (isLoading) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
         <CircularProgress size={24} />
@@ -87,7 +87,8 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   }
 
   const supported = kind === 'terminal' ? capabilities?.terminal : capabilities?.logs;
-  if (!supported) {
+  const awaitingCapabilities = isFetching && !capabilities;
+  if (!supported && !awaitingCapabilities) {
     return (
       <Alert severity="info" variant="outlined">
         {capabilities?.reason ?? `This resource does not support a ${kind} console.`}
@@ -133,7 +134,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
         target={resolved}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
-        active={active}
+        active={!awaitingCapabilities}
         focused={focused}
       />
     ) : (
@@ -142,7 +143,7 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
         target={resolved}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
-        active={active}
+        awaitingCapabilities={awaitingCapabilities}
         focused={focused}
       />
     );

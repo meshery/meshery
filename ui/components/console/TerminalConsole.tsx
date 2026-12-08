@@ -5,6 +5,7 @@ import { useConsoleSocket } from 'lib/console/useConsoleSocket';
 import { describeConsoleClosed } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
+import { useConsoleContainer } from './useConsoleContainer';
 import ConsoleControls from './ConsoleControls';
 import {
   ConsoleSurface,
@@ -49,7 +50,7 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = ({
 
   // Switching container opens a shell in a different process namespace, so it is
   // a new console, not a reconfiguration of the running one.
-  const [container, setContainer] = useState(target.container ?? '');
+  const [container, setContainer] = useConsoleContainer(connectionId, target, containers);
   const [query, setQuery] = useState('');
 
   // Depend on the target's fields, not on the object: callers pass an object
