@@ -28,17 +28,24 @@ type environmentPayloadWire struct {
 	environment.EnvironmentPayload
 }
 
+// errInvalidEnvironmentPurpose marks a rejected `purpose` value during JSON
+// decoding so SaveEnvironment and UpdateEnvironmentHandler can map it to HTTP
+// 400 (ErrInvalidEnvironmentPurpose) instead of HTTP 500 (ErrUnmarshal).
+var errInvalidEnvironmentPurpose = errors.New("invalid environment purpose")
+
 func (p *environmentPayloadWire) UnmarshalJSON(data []byte) error {
 	type alias environment.EnvironmentPayload
 	aux := struct {
 		*alias
 		OrgIdCamel *uuid.UUID `json:"organizationId,omitempty"`
 		OrgIdSnake *uuid.UUID `json:"organization_id,omitempty"`
+		PurposeRaw *string    `json:"purpose,omitempty"`
 	}{alias: (*alias)(&p.EnvironmentPayload)}
 
 	// Zero OrgID so a reused receiver does not carry stale data when the
 	// next payload omits both spellings.
 	p.OrgID = uuid.UUID{}
+	p.Purpose = nil
 
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -49,6 +56,13 @@ func (p *environmentPayloadWire) UnmarshalJSON(data []byte) error {
 		p.OrgID = *aux.OrgIdCamel
 	case aux.OrgIdSnake != nil:
 		p.OrgID = *aux.OrgIdSnake
+	}
+	if aux.PurposeRaw != nil {
+		purpose := environment.EnvironmentPayloadPurpose(*aux.PurposeRaw)
+		if !purpose.IsClientSettable() {
+			return fmt.Errorf("%w: invalid purpose %q: only %q is allowed", errInvalidEnvironmentPurpose, *aux.PurposeRaw, environment.EnvironmentPayloadPurposeUser)
+		}
+		p.Purpose = &purpose
 	}
 	return nil
 }
@@ -138,13 +152,23 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	obj := "environment"
 
 	if err != nil {
+		if errors.Is(err, errInvalidEnvironmentPurpose) {
+			purposeErr := ErrInvalidEnvironmentPurpose(err)
+			h.log.Error(purposeErr)
+			writeMeshkitError(w, purposeErr, http.StatusBadRequest)
+			return
+		}
 		h.log.Error(models.ErrUnmarshal(err, obj))
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
 		return
 	}
 
-	environment := wire.EnvironmentPayload
-	resp, err := provider.SaveEnvironment(req, &environment, "", false)
+	envPayload := wire.EnvironmentPayload
+	if envPayload.Purpose == nil {
+		defaultPurpose := environment.EnvironmentPayloadPurposeUser
+		envPayload.Purpose = &defaultPurpose
+	}
+	resp, err := provider.SaveEnvironment(req, &envPayload, "", false)
 	if err != nil {
 		handlerErr := ErrSaveEnvironment(err)
 		h.log.Error(handlerErr)
@@ -152,7 +176,7 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 		return
 	}
 
-	description := fmt.Sprintf("Environment %s created.", environment.Name)
+	description := fmt.Sprintf("Environment %s created.", envPayload.Name)
 
 	h.log.Info(description)
 	w.Header().Set("Content-Type", "application/json")
@@ -203,13 +227,19 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	obj := "environment"
 
 	if err != nil {
+		if errors.Is(err, errInvalidEnvironmentPurpose) {
+			purposeErr := ErrInvalidEnvironmentPurpose(err)
+			h.log.Error(purposeErr)
+			writeMeshkitError(w, purposeErr, http.StatusBadRequest)
+			return
+		}
 		h.log.Error(models.ErrUnmarshal(err, obj))
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusInternalServerError)
 		return
 	}
 
-	environment := wire.EnvironmentPayload
-	resp, err := provider.UpdateEnvironment(req, &environment, environmentID)
+	envPayload := wire.EnvironmentPayload
+	resp, err := provider.UpdateEnvironment(req, &envPayload, environmentID)
 	if err != nil {
 		handlerErr := ErrUpdateEnvironment(err)
 		h.log.Error(handlerErr)
@@ -229,7 +259,7 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 		writeMeshkitError(w, marshalErr, http.StatusInternalServerError)
 		return
 	}
-	description := fmt.Sprintf("Environment %s updated.", environment.Name)
+	description := fmt.Sprintf("Environment %s updated.", envPayload.Name)
 	h.log.Info(description)
 
 	w.Header().Set("Content-Type", "application/json")
