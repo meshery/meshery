@@ -33,10 +33,12 @@ export function useConsoleContainer(
   if (selection && !selected) setSelection(null);
   const requested = selected ? selection.container : target.container || '';
   const pendingDefault = !requested && awaitingCapabilities;
+  const resolvedDefault =
+    defaultContainer || (kind === 'logs' && containers.length === 1 ? containers[0] : '');
   const next = {
     resourceKey,
     requested,
-    container: requested || (!awaitingCapabilities && defaultContainer) || '',
+    container: requested || (!awaitingCapabilities && resolvedDefault) || '',
   };
   const [attachment, setAttachment] = useState(next);
   if (

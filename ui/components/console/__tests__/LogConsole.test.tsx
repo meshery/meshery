@@ -193,6 +193,55 @@ describe('Pod log streams', () => {
     });
   });
 
+  it.each(['resume', 'reactivate'] as const)(
+    'starts fresh on %s when the standalone log container is unknown',
+    async (action) => {
+      const props = {
+        ...workerProps,
+        target: { resource: 'pod', namespace: 'default', name: 'example' },
+      };
+      const { rerender } = render(<LogConsole {...props} />);
+      const [original] = sockets;
+      expect(original.url.searchParams.has('container')).toBe(false);
+      act(() => original.handlers.onReady?.(workerCapabilities));
+      sendLog('worker history');
+      if (action === 'resume') {
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+        expect(await lines()).toEqual(['worker history']);
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+      } else {
+        rerender(<LogConsole {...props} active={false} />);
+        rerender(<LogConsole {...props} />);
+      }
+      expect(sockets).toHaveLength(2);
+      expect(sockets[1].url.searchParams.has('container')).toBe(false);
+      expect(sockets[1].url.searchParams.get('tailLines')).toBe('500');
+      sendLog('sidecar history');
+      expect(await lines()).toEqual(['sidecar history']);
+    },
+  );
+
+  it('pins the only available container for a standalone log stream', async () => {
+    render(
+      <LogConsole
+        {...workerProps}
+        target={{ resource: 'pod', namespace: 'default', name: 'example' }}
+        containers={['sidecar']}
+      />,
+    );
+    expect(sockets[0].url.searchParams.get('container')).toBe('sidecar');
+    act(() => sockets[0].handlers.onReady?.(workerCapabilities));
+    sendLog('sidecar: ');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+      container: 'sidecar',
+      tailLines: '0',
+    });
+    sendLog('ready');
+    expect(await lines()).toEqual(['sidecar: ready']);
+  });
+
   it('keeps log options while waiting for the new pod’s capabilities', async () => {
     const api = { logs: true, defaultContainer: 'api', containers: ['api'] };
     const { pending } = delayCapabilityLookup();
@@ -293,6 +342,58 @@ describe('Pod log streams', () => {
     ]);
     expect(sockets[0].close).toHaveBeenCalledOnce();
   });
+
+  it.each(['terminal', 'logs'] as const)(
+    'revalidates a cached implicit target before redirecting the %s pane',
+    async (kind) => {
+      const pending = Promise.withResolvers<Response>();
+      const cached = { ...workerCapabilities, defaultContainer: 'sidecar' };
+      const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json(cached))
+        .mockResolvedValueOnce(Response.json(workerCapabilities))
+        .mockReturnValueOnce(pending.promise);
+      const { rerender } = renderPanel(podPanel(kind, 'worker-pod'));
+      expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
+        'sidecar',
+      );
+      rerender(podPanel(kind, 'worker-pod', 'worker'));
+      expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
+        'worker',
+      );
+      const worker = sockets.at(-1)!;
+      expect(worker.url.searchParams.get('container')).toBe('worker');
+      act(() => worker.handlers.onReady?.(workerCapabilities));
+      if (kind === 'logs') {
+        sendLog('worker history');
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      }
+
+      rerender(podPanel(kind, 'worker-pod'));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+      expect(new URL((fetch.mock.lastCall![0] as Request).url).searchParams.has('container')).toBe(
+        false,
+      );
+      if (kind === 'logs') expect(await lines()).toEqual(['worker history']);
+      pending.resolve(Response.json(workerCapabilities));
+      expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
+        'worker',
+      );
+      expect(sockets.at(-1)).toBe(worker);
+      if (kind === 'terminal') {
+        expect(worker.close).not.toHaveBeenCalled();
+        onShellInput!('pwd\n');
+        expect(worker.send).toHaveBeenCalledWith(new TextEncoder().encode('pwd\n'));
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
+          container: 'worker',
+          tailLines: '0',
+        });
+        expect(await lines()).toEqual(['worker history']);
+      }
+    },
+  );
 
   it('shows the lookup error without opening a shell on a failed first lookup', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({}, { status: 503 }));
