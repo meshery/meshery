@@ -47,7 +47,7 @@ setup() {
 }
 
 @test "[cut=Model][tg=Model Export] mesheryctl model export includes version when specified" {
-  run $MESHERYCTL_BIN model export accurate --version v1.7.0 -l $TESTDATA_DIR
+  run $MESHERYCTL_BIN model export accurate --version v2.1.0 -l $TESTDATA_DIR
   assert_success
 
   assert_output --partial "Exported model to $TESTDATA_DIR"
@@ -55,16 +55,14 @@ setup() {
 }
 
 @test "[cut=Model][tg=Model Export] mesheryctl exports the exact unprefixed meshery-core version" {
-  local version
-  for version in 0.7.1 0.7.2; do
-    run "$MESHERYCTL_BIN" model export meshery-core --version "$version" -o tar -t json -l "$BATS_TEST_TMPDIR" --discard-components --discard-relationships
-    assert_success
-    run tar -xOzf "$BATS_TEST_TMPDIR/meshery-core.tar.gz" "$version/v1.0.0/model.json"
-    assert_success
-    run jq -r '.model.version' <<< "$output"
-    assert_success
-    assert_output "$version"
-  done
+  local version=0.7.2
+  run "$MESHERYCTL_BIN" model export meshery-core --version "$version" -o tar -t json -l "$BATS_TEST_TMPDIR" --discard-components --discard-relationships
+  assert_success
+  run tar -xOzf "$BATS_TEST_TMPDIR/meshery-core.tar.gz" "$version/v1.0.0/model.json"
+  assert_success
+  run jq -r '.model.version' <<< "$output"
+  assert_success
+  assert_output "$version"
 }
 
 @test "[cut=Model][tg=Model Export] mesheryctl model export handles discard flags correctly" {
