@@ -121,9 +121,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
           const displayedMesh = resolveDisplayedMesh(meshName, selectedMesh);
           const modelValues = (meshModels || []).map((mesh) => mesh.toLowerCase());
           const hasMatchingOption =
-            displayedMesh === '' ||
-            displayedMesh === 'None' ||
-            modelValues.includes(displayedMesh);
+            displayedMesh === '' || displayedMesh === 'None' || modelValues.includes(displayedMesh);
 
           return (
             <TextField
