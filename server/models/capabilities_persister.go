@@ -6,6 +6,7 @@ import (
 
 	"github.com/meshery/meshkit/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // UserCapabilitiesPersister assists with persisting user capabilities in the store
@@ -58,7 +59,10 @@ func (u *UserCapabilitiesPersister) WriteCapabilitiesForUser(userID string, data
 		Capabilities: *data,
 	}
 
-	err := u.DB.Model(&UserCapabilities{}).Where("id = ?", userID).Save(userCapabilities).Error
+	err := u.DB.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"capabilities"}),
+	}).Create(userCapabilities).Error
 	if err != nil {
 		return err
 	}
