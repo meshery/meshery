@@ -93,7 +93,7 @@ export const LogConsolePane: React.FC<
     namespace ?? '',
     name,
     container,
-    follow,
+    follow || playback === 'resuming',
     timestamps,
     previous,
     tailLines,
@@ -185,13 +185,16 @@ export const LogConsolePane: React.FC<
     [follow, timestamps, previous],
   );
 
-  const handleToggle = useCallback((_event: React.MouseEvent, next: string[]) => {
-    const nextFollow = next.includes('follow');
-    setFollow(nextFollow);
-    if (!nextFollow) setPlayback('playing');
-    setTimestamps(next.includes('timestamps'));
-    setPrevious(next.includes('previous'));
-  }, []);
+  const handleToggle = useCallback(
+    (_event: React.MouseEvent, next: string[]) => {
+      const nextFollow = next.includes('follow');
+      setFollow(nextFollow);
+      if (!nextFollow && paused) setPlayback('playing');
+      setTimestamps(next.includes('timestamps'));
+      setPrevious(next.includes('previous'));
+    },
+    [paused],
+  );
 
   const statusText = () => {
     if (paused) return 'Paused — the upstream stream is closed';
