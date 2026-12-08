@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactReduxContext } from 'react-redux';
 import {
+  Alert,
   Box,
   Button,
   CachedIcon,
@@ -197,11 +198,13 @@ export const LogConsolePane: React.FC<
     setPrevious(next.includes('previous'));
   }, []);
 
+  const unavailableMessage =
+    unsupportedReason ||
+    (!awaitingCapabilities && props.containers?.length === 0
+      ? 'No containers are available for logs. Check the workload’s container list.'
+      : undefined);
+
   const statusText = () => {
-    if (unsupportedReason) return unsupportedReason;
-    if (!awaitingCapabilities && props.containers?.length === 0) {
-      return 'No containers are available for logs. Check the workload’s container list.';
-    }
     if (paused) return 'Paused — the upstream stream is closed';
     if (opening) return 'Opening the log stream…';
     if (status === 'open') return follow ? 'Streaming…' : 'Loaded';
@@ -287,9 +290,19 @@ export const LogConsolePane: React.FC<
           Clear
         </Button>
 
-        <StatusText $error={Boolean(failure)}>{statusText()}</StatusText>
+        {!unavailableMessage && <StatusText $error={Boolean(failure)}>{statusText()}</StatusText>}
         <ToolbarEnd>{toolbarEnd}</ToolbarEnd>
       </ConsoleToolbar>
+
+      {unavailableMessage && (
+        <Alert
+          severity="info"
+          variant="outlined"
+          sx={{ flexShrink: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+        >
+          {unavailableMessage}
+        </Alert>
+      )}
 
       {failure && (
         // Between the toolbar and the output, not over it: a stream that fails
