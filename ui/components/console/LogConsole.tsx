@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactReduxContext } from 'react-redux';
 import {
   Box,
   Button,
@@ -15,11 +16,18 @@ import {
   Tooltip,
   Typography,
 } from '@sistent/sistent';
-import { consoleSocketUrl, type ConsoleTarget } from 'lib/console/protocol';
+import { consoleSocketUrl } from 'lib/console/protocol';
 import { useConsoleSocket } from 'lib/console/useConsoleSocket';
-import { describeConsoleClosed } from 'lib/console/errors';
+import {
+  describeConsoleClosed,
+  describeConsoleError,
+  isTransientCapabilityError,
+} from 'lib/console/errors';
+import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import { useXTerm } from './useXTerm';
+import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
+import { useConsoleCapabilities } from './useConsoleCapabilities';
 import ConsoleControls from './ConsoleControls';
 import {
   ConsoleSurface,
@@ -29,20 +37,18 @@ import {
   ToolbarEnd,
 } from './console-styles';
 
-export interface LogConsoleProps {
-  connectionId: string;
-  target: ConsoleTarget;
-  /** Containers the user may switch between; from the capabilities endpoint. */
-  containers?: string[];
+export interface LogConsoleProps extends ConsoleContainerProps {
   /** Rendered at the right of the toolbar, e.g. the host's fullscreen control. */
   toolbarEnd?: React.ReactNode;
-  active?: boolean;
   /** Whether this console is the one on show, and so owns the panel's header. */
   focused?: boolean;
 }
 
 /** Tail depths offered in the toolbar. */
 const TAIL_OPTIONS = [100, 500, 1000, 5000];
+
+// RIS (ESC c) resets the terminal, including scrollback and the cursor line.
+const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
 
 /**
  * A log tail for the target container.
@@ -52,17 +58,20 @@ const TAIL_OPTIONS = [100, 500, 1000, 5000];
  * one. That is not a shortcut: the Kubernetes API fixes these when the log
  * stream is created and offers no way to renegotiate them on a live stream.
  */
-const LogConsole: React.FC<LogConsoleProps> = ({
-  connectionId,
-  target,
-  containers = [],
-  toolbarEnd,
-  active = true,
-  focused = true,
-}) => {
+export const LogConsolePane: React.FC<LogConsoleProps & { lookupFailed?: boolean }> = (props) => {
+  const {
+    connectionId,
+    target,
+    containers = [],
+    toolbarEnd,
+    active = true,
+    awaitingCapabilities = false,
+    lookupFailed = false,
+    focused = true,
+  } = props;
   const { resource, namespace, name } = target;
 
-  const [container, setContainer] = useState(target.container ?? '');
+  const [container, setContainer] = useConsoleContainer('logs', props);
   const [follow, setFollow] = useState(true);
   const [timestamps, setTimestamps] = useState(false);
   const [previous, setPrevious] = useState(false);
@@ -70,29 +79,30 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
 
-  // Whether the next stream should replay history. It must not after a resume:
-  // the pane already holds everything the previous stream sent, and re-tailing
-  // would duplicate the last `tailLines` of it beneath itself.
-  const [replayHistory, setReplayHistory] = useState(true);
-
-  const terminalWriteRef = useRef<((chunk: Uint8Array) => void) | null>(null);
-  const onData = useCallback((chunk: Uint8Array) => terminalWriteRef.current?.(chunk), []);
-
-  // Identifies the stream the *user* asked for. A pause is not a new stream, so
-  // it is deliberately absent here: only a change to one of these wipes the pane
-  // and replays from the top.
-  const streamKey = `${container}|${follow}|${timestamps}|${previous}|${tailLines}`;
+  // Pause/resume keeps the current buffer. A change to the target or log options
+  // starts a different stream, even if the host reuses this console.
+  const streamKey = JSON.stringify([
+    connectionId,
+    resource,
+    namespace ?? '',
+    name,
+    container,
+    follow,
+    timestamps,
+    previous,
+    tailLines,
+  ]);
+  const [resumeStreamKey, setResumeStreamKey] = useState<string | null>(null);
+  const replayHistory = resumeStreamKey !== streamKey;
+  const bufferStreamKey = useRef<string | null>(streamKey);
 
   const url = useMemo(
     () =>
-      active && !paused
+      active && !paused && container
         ? consoleSocketUrl(
             connectionId,
             'logs',
-            { resource, namespace, name, container: container || undefined },
-            // Resuming asks for zero history: pausing tore the upstream stream
-            // down, so anything produced while paused is gone either way, and
-            // replaying the tail would duplicate what is already on screen.
+            { resource, namespace, name, container },
             { follow, timestamps, previous, tailLines: replayHistory ? tailLines : 0 },
           )
         : null,
@@ -112,35 +122,46 @@ const LogConsole: React.FC<LogConsoleProps> = ({
     ],
   );
 
-  const { status, closed } = useConsoleSocket({ url, onData });
-  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
-
   const { containerRef, write, clear, search, ready } = useXTerm({
     readOnly: true,
     // Logs are the reason someone opens this pane; keep far more history than a
     // shell needs.
     scrollback: 20000,
   });
-  terminalWriteRef.current = write;
 
-  // A genuinely new stream replays history from the top, so the pane must start
-  // empty or the replay would land beneath the previous stream's output. Keyed
-  // on the user's parameters, not on the URL, so a pause/resume cycle — which
-  // does change the URL — keeps its scrollback.
+  // Subscribe after the reset so the first frame always has a ready, clean terminal.
+  const subscribedUrl = useRef<string | null>(null);
+  const enabled = ready && !!url && (!awaitingCapabilities || url === subscribedUrl.current);
   useEffect(() => {
-    if (!ready) return;
-    clear();
-    setReplayHistory(true);
-  }, [ready, streamKey, clear]);
+    const nextUrl = enabled ? url : null;
+    if (
+      ready &&
+      bufferStreamKey.current !== null &&
+      (bufferStreamKey.current !== streamKey ||
+        (replayHistory && nextUrl && nextUrl !== subscribedUrl.current))
+    ) {
+      write(RESET_TERMINAL);
+      bufferStreamKey.current = null;
+      setResumeStreamKey(null);
+    }
+    if (nextUrl) bufferStreamKey.current = streamKey;
+    subscribedUrl.current = nextUrl;
+  }, [ready, enabled, url, streamKey, replayHistory, write]);
+  const { status, closed, hasReceivedReady } = useConsoleSocket({
+    url,
+    enabled,
+    onData: write,
+  });
+  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
+  const opening =
+    active &&
+    !paused &&
+    ((!enabled && !lookupFailed && (!ready || awaitingCapabilities)) || status === 'connecting');
 
   const togglePaused = useCallback(() => {
-    setPaused((current) => {
-      // Closing the socket makes the server cancel the upstream log stream, so
-      // this is real backpressure rather than a frozen viewport.
-      if (!current) setReplayHistory(false);
-      return !current;
-    });
-  }, []);
+    if (!paused && hasReceivedReady()) setResumeStreamKey(streamKey);
+    setPaused(!paused);
+  }, [paused, hasReceivedReady, streamKey]);
 
   const activeToggles = useMemo(
     () =>
@@ -160,9 +181,10 @@ const LogConsole: React.FC<LogConsoleProps> = ({
 
   const statusText = () => {
     if (paused) return 'Paused — the upstream stream is closed';
-    if (status === 'connecting') return 'Opening the log stream…';
+    if (opening) return 'Opening the log stream…';
     if (status === 'open') return follow ? 'Streaming…' : 'Loaded';
     if (failure) return 'Log stream failed';
+    if (!container || (lookupFailed && !enabled)) return 'Log stream unavailable';
     return follow ? 'Stream ended' : 'End of logs';
   };
 
@@ -250,7 +272,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({
 
       <ConsoleSurface>
         <TerminalMount ref={containerRef} />
-        {status === 'connecting' && (
+        {opening && (
           <Box
             sx={{
               position: 'absolute',
@@ -270,4 +292,50 @@ const LogConsole: React.FC<LogConsoleProps> = ({
   );
 };
 
+const StandaloneLogConsole: React.FC<LogConsoleProps> = (props) => {
+  const { connectionId, target, containers = [], defaultContainer, active = true } = props;
+  const needsDefault = !target.container && !defaultContainer && containers.length !== 1;
+  const { currentData, isFetching, error } = useConsoleCapabilities(
+    connectionId,
+    target,
+    active && needsDefault && !props.awaitingCapabilities,
+  );
+  const lookupError = error && (
+    <ConsoleErrorAlert error={describeConsoleError(error, target.name)} />
+  );
+  if (error && !isTransientCapabilityError(error)) return lookupError;
+
+  const capabilities = currentData?.logs ? currentData : undefined;
+  const awaitingDefault = needsDefault && (!active || isFetching || Boolean(error));
+  return (
+    <>
+      {lookupError}
+      <LogConsolePane
+        {...props}
+        containers={
+          currentData && !currentData.logs ? [] : (capabilities?.containers ?? containers)
+        }
+        defaultContainer={capabilities?.defaultContainer ?? defaultContainer}
+        awaitingCapabilities={props.awaitingCapabilities || awaitingDefault}
+        lookupFailed={Boolean(error) && !isFetching}
+      />
+    </>
+  );
+};
+
+const LogConsole: React.FC<LogConsoleProps> = (props) => {
+  const hostContext = useContext(ReactReduxContext);
+  return (
+    <ProviderStoreWrapper>
+      <StandaloneLogConsole
+        {...props}
+        toolbarEnd={
+          <ReactReduxContext.Provider value={hostContext}>
+            {props.toolbarEnd}
+          </ReactReduxContext.Provider>
+        }
+      />
+    </ProviderStoreWrapper>
+  );
+};
 export default LogConsole;
