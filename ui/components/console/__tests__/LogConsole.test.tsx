@@ -142,6 +142,7 @@ describe('Pod log streams', () => {
     render(<LogConsole connectionId="cluster" target={podAddress} />);
     expect(await screen.findByTestId('console-error')).toBeVisible();
     expect(screen.getByText('Log stream unavailable')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
     expect(sockets).toHaveLength(0);
   });
