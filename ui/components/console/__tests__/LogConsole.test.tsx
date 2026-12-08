@@ -39,10 +39,12 @@ const write = (bytes: Uint8Array) => {
   if (ready) terminal.write(bytes);
 };
 const clear = () => terminal.clear();
+const fit = vi.fn();
+const getGeometry = () => null;
 vi.mock('../useXTerm', () => ({
   useXTerm: (options: { onInput?: (data: string) => void }) => {
     onShellInput = options.onInput;
-    return { ready, write, clear };
+    return { ready, write, clear, fit, getGeometry };
   },
 }));
 
@@ -274,32 +276,68 @@ describe('Pod log streams', () => {
     expect(sockets.at(-1)!.url.searchParams.get('container')).toBe('sidecar');
   });
 
-  it.each(['api', undefined])(
-    'keeps a shell socket available on an uncached pod retarget (container=%s)',
-    async (container) => {
-      const { pending } = delayCapabilityLookup();
+  it.each([
+    ['api', 'worker', true],
+    [undefined, 'api', true],
+    [undefined, 'api', false],
+    [undefined, 'worker', true],
+    [undefined, 'worker', false],
+    [undefined, undefined, false],
+  ] as const)(
+    'retargets a live shell (URL container=%s, ready default=%s, HTTP resolved=%s)',
+    async (container, announced, httpFirst) => {
+      const httpCaps = {
+        ...workerCapabilities,
+        defaultContainer: 'api',
+        containers: ['worker', 'api'],
+      };
+      const { pending, fetch } = delayCapabilityLookup();
+      fetch.mockImplementation(async () => Response.json(httpCaps));
       const { rerender } = renderPanel(podPanel('terminal', 'worker-pod', 'worker'));
       await screen.findByRole('combobox', { name: 'Container' });
       const [original] = sockets;
+      act(() => original.handlers.onReady?.(httpCaps));
+      expect(screen.getByText('Attached to worker')).toBeInTheDocument();
+
       rerender(podPanel('terminal', 'api-pod', container));
-      expect(original.close).toHaveBeenCalledTimes(1);
+      expect(original.close).toHaveBeenCalledOnce();
       const live = sockets.filter(({ close }) => close.mock.calls.length === 0);
       expect(
         live.map(({ url }) => [url.searchParams.get('name'), url.searchParams.get('container')]),
       ).toEqual([['api-pod', container ?? null]]);
+      const [shell] = live;
+      act(() => original.handlers.onReady?.(httpCaps));
       expect(screen.getByText('Opening a shell…')).toBeInTheDocument();
       expect(screen.queryByText('Exited')).toBeNull();
+      const attached = container ?? announced;
+      if (announced) {
+        act(() => shell.handlers.onReady?.({ ...httpCaps, defaultContainer: announced }));
+        expect(screen.getByText(`Attached to ${attached}`)).toBeInTheDocument();
+      }
+      if (httpFirst) {
+        pending.resolve(Response.json(httpCaps));
+        expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
+          attached!,
+        );
+        expect(screen.getByText(`Attached to ${attached}`)).toBeInTheDocument();
+        expect(shell.close).not.toHaveBeenCalled();
+      }
 
-      pending.resolve(
-        Response.json({
-          ...workerCapabilities,
-          defaultContainer: 'api',
-          containers: ['api', 'helper'],
-        }),
-      );
+      rerender(podPanel('terminal', 'api-pod', 'api'));
+      const destination = sockets.at(-1)!;
+      if (attached === 'api') {
+        expect(destination).toBe(shell);
+        expect(shell.close).not.toHaveBeenCalled();
+      } else {
+        expect(shell.close).toHaveBeenCalledOnce();
+        expect(destination.url.searchParams.get('container')).toBe('api');
+        act(() => destination.handlers.onReady?.({ ...httpCaps, defaultContainer: 'worker' }));
+      }
+      onShellInput!('pwd\n');
+      expect(destination.send).toHaveBeenCalledWith(new TextEncoder().encode('pwd\n'));
       expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent('api');
-      expect(sockets).toHaveLength(2);
-      expect(live[0].close).not.toHaveBeenCalled();
+      expect(screen.getByText('Attached to api')).toBeInTheDocument();
+      if (!httpFirst) pending.resolve(Response.json(httpCaps));
     },
   );
 
@@ -347,7 +385,15 @@ describe('Pod log streams', () => {
     expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('0');
 
     rerender(<LogConsole {...props} />);
-    expect(sockets.at(-1)!.url.searchParams.get('tailLines')).toBe('500');
+    const { url } = sockets.at(-1)!;
+    expect(url.pathname).toBe(`/api/integrations/connections/${props.connectionId}/console/logs`);
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      resource: props.target.resource,
+      namespace: props.target.namespace,
+      name: props.target.name,
+      container: props.target.container,
+      tailLines: '500',
+    });
     sendLog('new target');
     expect(await lines()).toEqual(['new target']);
   });
