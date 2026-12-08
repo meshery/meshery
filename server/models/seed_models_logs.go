@@ -26,7 +26,7 @@ type RegistrationFailureLog struct {
 	failureData map[string](map[string](map[string](map[string]error)))
 
 	// Invalid definitions while parsing OCI, tar, or directory input into registry entities
-	// (models, components, and relationships).
+	// (models, components, relationships, and policies).
 	invalidDefinitions map[string](error)
 }
 type EntityRegError struct {
