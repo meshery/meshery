@@ -303,9 +303,7 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const unexpectedLogCalls = (spy: { mock: { calls: unknown[][] } }) =>
-      spy.mock.calls.filter(
-        (args) => !args.some((arg) => String(arg).includes('loadGenerator')),
-      );
+      spy.mock.calls.filter((args) => !args.some((arg) => String(arg).includes('loadGenerator')));
     try {
       const { unmount } = renderWithTheme(
         <MesheryPerformanceComponent url="https://example.com" meshName="Istio" />,
