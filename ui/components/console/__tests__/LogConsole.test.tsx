@@ -83,11 +83,11 @@ function podPanel(kind: ConsoleKind, name: string, container?: string) {
   );
 }
 
-function delayCapabilityLookup() {
+function delayCapabilityLookup(initial = workerCapabilities) {
   const pending = Promise.withResolvers<Response>();
   const fetch = vi
     .spyOn(globalThis, 'fetch')
-    .mockResolvedValueOnce(Response.json(workerCapabilities))
+    .mockResolvedValueOnce(Response.json(initial))
     .mockReturnValueOnce(pending.promise)
     .mockImplementation(async () => Response.json(workerCapabilities));
   return { pending, fetch };
@@ -199,7 +199,10 @@ describe('Pod log streams', () => {
   ] as const)(
     'keeps the live %s socket when %s and %s resolve to the same container',
     async (kind, from, to) => {
-      const { pending, fetch } = delayCapabilityLookup();
+      const { pending, fetch } = delayCapabilityLookup({
+        ...workerCapabilities,
+        defaultContainer: from ? 'sidecar' : 'worker',
+      });
       const { rerender } = renderPanel(podPanel(kind, 'worker-pod', from));
       await screen.findByRole('combobox', { name: 'Container' });
       const [original] = sockets;
@@ -224,6 +227,89 @@ describe('Pod log streams', () => {
           'sidecar',
         ]),
       );
+    },
+  );
+
+  it.each(['worker', 'sidecar'])(
+    'resolves a paused implicit log request to %s before changing its buffer',
+    async (confirmed) => {
+      const { pending } = delayCapabilityLookup({
+        ...workerCapabilities,
+        defaultContainer: 'sidecar',
+      });
+      const { rerender } = renderPanel(podPanel('logs', 'worker-pod', 'worker'));
+      await screen.findByRole('combobox', { name: 'Container' });
+      act(() => sockets[0].handlers.onReady?.(workerCapabilities));
+      sendLog('worker history');
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      rerender(podPanel('logs', 'worker-pod'));
+      expect(await lines()).toEqual(['worker history']);
+      pending.resolve(Response.json({ ...workerCapabilities, defaultContainer: confirmed }));
+      expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
+        confirmed,
+      );
+      expect(await lines()).toEqual(confirmed === 'worker' ? ['worker history'] : []);
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+      expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
+        container: confirmed,
+        tailLines: confirmed === 'worker' ? '0' : '500',
+      });
+    },
+  );
+
+  it('waits for the newly implicit target before replacing a pinned shell', async () => {
+    const { pending } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('terminal', 'worker-pod', 'worker'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    rerender(podPanel('terminal', 'worker-pod'));
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].close).not.toHaveBeenCalled();
+    pending.resolve(Response.json({ ...workerCapabilities, defaultContainer: 'sidecar' }));
+    expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent('sidecar');
+    expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual([
+      'worker',
+      'sidecar',
+    ]);
+    expect(sockets[0].close).toHaveBeenCalledOnce();
+  });
+
+  it('shows the lookup error without opening a shell on a failed first lookup', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    renderPanel(podPanel('terminal', 'worker-pod'));
+    expect(await screen.findByTestId('console-error')).toBeInTheDocument();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it.each(['terminal', 'logs'] as const)(
+    'keeps the live %s pane after a transient capability error',
+    async (kind) => {
+      const { pending } = delayCapabilityLookup();
+      const { rerender } = renderPanel(podPanel(kind, 'worker-pod'));
+      await screen.findByRole('combobox', { name: 'Container' });
+      if (kind === 'logs') {
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
+        fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
+      }
+      const original = sockets.at(-1)!;
+      act(() => original.handlers.onReady?.(workerCapabilities));
+      sendLog('before lookup\n');
+      rerender(podPanel(kind, 'worker-pod', 'worker'));
+      pending.resolve(Response.json({}, { status: 503 }));
+      expect(await screen.findByTestId('console-error')).toBeInTheDocument();
+      expect(sockets.at(-1)).toBe(original);
+      expect(original.close).not.toHaveBeenCalled();
+      sendLog('after failure');
+      expect(await lines()).toEqual(['before lookup', 'after failure']);
+      if (kind === 'terminal') {
+        onShellInput!('pwd\n');
+        expect(original.send).toHaveBeenCalledWith(new TextEncoder().encode('pwd\n'));
+      } else {
+        expect(screen.getByRole('combobox', { name: 'Tail' })).toHaveTextContent('1000 lines');
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        expect(sockets.at(-1)).toBe(original);
+        expect(original.close).toHaveBeenCalledOnce();
+      }
     },
   );
 
@@ -309,23 +395,25 @@ describe('Pod log streams', () => {
       act(() => original.handlers.onReady?.(httpCaps));
       expect(screen.getByText('Opening a shell…')).toBeInTheDocument();
       expect(screen.queryByText('Exited')).toBeNull();
-      const attached = container ?? announced;
+      const attachmentLabel = container
+        ? `Attached to ${container}`
+        : 'Attached (container unconfirmed)';
       if (announced) {
         act(() => shell.handlers.onReady?.({ ...httpCaps, defaultContainer: announced }));
-        expect(screen.getByText(`Attached to ${attached}`)).toBeInTheDocument();
+        expect(screen.getByText(attachmentLabel)).toBeInTheDocument();
       }
       if (httpFirst) {
         pending.resolve(Response.json(httpCaps));
         expect(await screen.findByRole('combobox', { name: 'Container' })).toHaveTextContent(
-          attached!,
+          container ?? 'Container',
         );
-        expect(screen.getByText(`Attached to ${attached}`)).toBeInTheDocument();
+        expect(screen.getByText(attachmentLabel)).toBeInTheDocument();
         expect(shell.close).not.toHaveBeenCalled();
       }
 
       rerender(podPanel('terminal', 'api-pod', 'api'));
       const destination = sockets.at(-1)!;
-      if (attached === 'api') {
+      if (container === 'api') {
         expect(destination).toBe(shell);
         expect(shell.close).not.toHaveBeenCalled();
       } else {

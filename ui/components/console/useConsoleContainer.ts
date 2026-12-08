@@ -1,19 +1,52 @@
 import { useState } from 'react';
-import type { ConsoleTarget } from 'lib/console/protocol';
+import type { ConsoleKind, ConsoleTarget } from 'lib/console/protocol';
+
+export interface ConsoleContainerProps {
+  connectionId: string;
+  target: ConsoleTarget;
+  /** Containers the user may switch between; from the capabilities endpoint. */
+  containers?: string[];
+  defaultContainer?: string | undefined;
+  awaitingCapabilities?: boolean;
+  active?: boolean;
+}
 
 export function useConsoleContainer(
-  connectionId: string,
-  target: ConsoleTarget,
-  containers: string[],
+  kind: ConsoleKind,
+  {
+    connectionId,
+    target,
+    containers = [],
+    defaultContainer,
+    awaitingCapabilities,
+    active = true,
+  }: ConsoleContainerProps,
 ) {
   const { resource, namespace, name } = target;
-  const container = target.container ?? '';
-  const targetKey = JSON.stringify([connectionId, resource, namespace ?? '', name, container]);
+  const address = JSON.stringify([connectionId, resource, namespace ?? '', name]);
+  const resourceKey = active ? address : null;
+  const targetKey = JSON.stringify([address, target.container ?? '']);
   const [selection, setSelection] = useState<{ targetKey: string; container: string } | null>(null);
-  const selected = selection?.targetKey === targetKey && containers.includes(selection.container);
+  const selected =
+    selection?.targetKey === targetKey &&
+    (awaitingCapabilities || containers.includes(selection.container));
   if (selection && !selected) setSelection(null);
+  const requested = selected ? selection.container : target.container || '';
+  const pendingDefault = !requested && awaitingCapabilities;
+  const next = {
+    resourceKey,
+    requested: pendingDefault && kind === 'logs' ? null : requested,
+    container: requested || (!awaitingCapabilities && defaultContainer) || '',
+  };
+  const [attachment, setAttachment] = useState(next);
+  if (
+    attachment.resourceKey !== resourceKey ||
+    (!pendingDefault && attachment.requested !== requested)
+  ) {
+    setAttachment(next);
+  }
   return [
-    selected ? selection.container : container,
+    attachment.container,
     (container: string) => setSelection({ targetKey, container }),
   ] as const;
 }
