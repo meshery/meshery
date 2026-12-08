@@ -17,7 +17,7 @@ import (
 
 var TAB = "    "
 
-// representation of what could not be registered
+// RegistrationFailureLog represents what could not be registered.
 type RegistrationFailureLog struct {
 	// {'artifacthub':{'modelname': 'component' : {'jaegar': error}}}
 	// for models, the structure will be like this:
@@ -70,9 +70,11 @@ func (rfl *RegistrationFailureLog) GetNonRegisteredEntitiesCount() map[string]v1
 				entitySummary.Models = int64(modelsCount)
 				continue
 			}
-			entitySummary.Components = int64(len(entityTypeNamespacedData[string(entity.ComponentDefinition)]))
-			entitySummary.Relationships = int64(len(entityTypeNamespacedData[string(entity.RelationshipDefinition)]))
-			entitySummary.Policies = int64(len(entityTypeNamespacedData[string(entity.PolicyDefinition)]))
+			// A registrant's failures are spread across its models, so the
+			// per-model counts must be summed rather than overwritten.
+			entitySummary.Components += int64(len(entityTypeNamespacedData[string(entity.ComponentDefinition)]))
+			entitySummary.Relationships += int64(len(entityTypeNamespacedData[string(entity.RelationshipDefinition)]))
+			entitySummary.Policies += int64(len(entityTypeNamespacedData[string(entity.PolicyDefinition)]))
 		}
 		res[registrant] = entitySummary
 	}
@@ -99,29 +101,40 @@ func failedMsgCompute(failedMsg string, hostName string, regLog *RegistrationFai
 	return failedMsg, nil
 }
 
-func FailedEventCompute(hostname string, mesheryInstanceID core.Uuid, provider *Provider, userID string, ec *Broadcast, regErrorStore *RegistrationFailureLog) (string, error) {
+// FailedEventCompute reports the registration failures recorded for hostname
+// and, when there are any, persists an error event describing them.
+//
+// persister is the sink for that event. It is a SystemEventPersister rather
+// than a Provider because the failure event is raised outside any user request:
+// the caller may be boot-time seeding, which has no provider to route through
+// once PROVIDER enforcement has emptied the registration map.
+//
+// A failure to persist that event is returned, not swallowed, alongside the
+// failure summary: both return values are independent, so the caller must
+// report the error and still act on a non-empty summary.
+func FailedEventCompute(hostname string, mesheryInstanceID core.Uuid, persister SystemEventPersister, userID string, ec *Broadcast, regErrorStore *RegistrationFailureLog) (string, error) {
 	failedMsg, err := failedMsgCompute("", hostname, regErrorStore)
 	if err != nil {
 		return "", err
 	}
+	var persistErr error
 	if failedMsg != "" {
 		filePath := viper.GetString("REGISTRY_LOG_FILE")
-		errorEventBuilder := events.NewEvent().FromUser(mesheryInstanceID).FromSystem(mesheryInstanceID).WithCategory("registration").WithAction("get_summary")
+		errorEventBuilder := events.NewEvent().FromOwner(mesheryInstanceID).FromSystem(mesheryInstanceID).WithCategory("registration").WithAction("get_summary")
 		errorEventBuilder.WithSeverity(events.Error).WithDescription(failedMsg)
-		errorEvent := errorEventBuilder.Build()
 		errorEventBuilder.WithMetadata(map[string]interface{}{
 			"DownloadLink": filePath,
 			"ViewLink":     filePath,
 			"error":        ErrImportFailure(hostname, failedMsg),
 		})
-		_ = (*provider).PersistSystemEvent(*errorEvent)
+		errorEvent := errorEventBuilder.Build()
 		if userID != "" {
-			userUUID := gofrs.FromStringOrNil(userID)
-			ec.Publish(userUUID, errorEvent)
-
+			persistErr = PersistAndPublishSystemEvent(persister, ec, gofrs.FromStringOrNil(userID), errorEvent)
+		} else {
+			_, persistErr = persister.PersistSystemEvent(*errorEvent)
 		}
 	}
-	return failedMsg, nil
+	return failedMsg, persistErr
 }
 
 func writeLogsToFiles(regLog *RegistrationFailureLog) error {
@@ -135,20 +148,20 @@ func writeLogsToFiles(regLog *RegistrationFailureLog) error {
 	}
 	logMessage.WriteString("---------------------------------------- \n")
 	for host, modelNamespacedData := range regLog.failureData {
-		logMessage.WriteString(fmt.Sprintf("%s failed to register:\n", host))
+		fmt.Fprintf(&logMessage, "%s failed to register:\n", host)
 		for modelName, entityTypeNamespacedData := range modelNamespacedData {
 			if modelName == "" {
-				logMessage.WriteString(fmt.Sprintf("%sModels:\n", TAB))
+				fmt.Fprintf(&logMessage, "%sModels:\n", TAB)
 				for name, modelData := range entityTypeNamespacedData[string(entity.Model)] {
 					logMessage.WriteString(TAB + TAB + name + ": " + modelData.Error() + "\n")
 				}
 				continue
 			}
-			logMessage.WriteString(fmt.Sprintf("%sFor Model %s:\n", TAB, modelName))
+			fmt.Fprintf(&logMessage, "%sFor Model %s:\n", TAB, modelName)
 			for entityType, entityNameNamespacedData := range entityTypeNamespacedData {
-				logMessage.WriteString(fmt.Sprintf("%s%s%s:\n", TAB, TAB, entityType))
+				fmt.Fprintf(&logMessage, "%s%s%s:\n", TAB, TAB, entityType)
 				for name, err := range entityNameNamespacedData {
-					logMessage.WriteString(fmt.Sprintf("%s%s%s%s: %s\n", TAB, TAB, TAB, name, err.Error()))
+					fmt.Fprintf(&logMessage, "%s%s%s%s: %s\n", TAB, TAB, TAB, name, err.Error())
 				}
 
 			}
@@ -162,8 +175,81 @@ func writeLogsToFiles(regLog *RegistrationFailureLog) error {
 	return nil
 }
 
+// aggregateSummariesByKind merges the per-connection entity summaries returned
+// by GetRegistrants into a single summary per registrant Kind, preserving the
+// order in which each Kind is first encountered.
+//
+// A registrant is identified here by Kind (for example "artifacthub", "github",
+// "meshery") rather than by connection, because the startup summary reports per
+// Kind and registration failures are already tracked per Kind upstream - see
+// meshkit's registration handler, which keys failures with
+// InsertEntityRegError(model.Registrant.Kind, ...). When a single Kind is backed
+// by more than one connection, GetRegistrants returns a row per connection;
+// folding their counts together yields exactly one summary line per Kind.
+func aggregateSummariesByKind(hosts []v1beta1.MeshModelHostsWithEntitySummary) (orderedKinds []string, summaries map[string]v1beta1.EntitySummary) {
+	orderedKinds = make([]string, 0, len(hosts))
+	summaries = make(map[string]v1beta1.EntitySummary)
+	for _, host := range hosts {
+		// A registrant with no Kind cannot be meaningfully named in the summary,
+		// so skip it rather than emit a "For registrant  imported" line.
+		if host.Kind == "" {
+			continue
+		}
+		current, exists := summaries[host.Kind]
+		if !exists {
+			orderedKinds = append(orderedKinds, host.Kind)
+		}
+		current.Models += host.Summary.Models
+		current.Components += host.Summary.Components
+		current.Relationships += host.Summary.Relationships
+		current.Policies += host.Summary.Policies
+		summaries[host.Kind] = current
+	}
+	return orderedKinds, summaries
+}
+
+// formatRegistrantSummary renders the one-line import summary for a registrant
+// Kind, e.g. "For registrant artifacthub imported 150 models, 1326 components.".
+// GetRegistrants only returns registrants with at least one model, so the
+// "0 entities" fallback is defensive: it keeps the line grammatical if that
+// contract ever changes, instead of leaving a dangling "imported.".
+func formatRegistrantSummary(kind string, summary v1beta1.EntitySummary) string {
+	var parts []string
+	if summary.Models != 0 {
+		parts = append(parts, fmt.Sprintf("%d models", summary.Models))
+	}
+	if summary.Components != 0 {
+		parts = append(parts, fmt.Sprintf("%d components", summary.Components))
+	}
+	if summary.Relationships != 0 {
+		parts = append(parts, fmt.Sprintf("%d relationships", summary.Relationships))
+	}
+	if summary.Policies != 0 {
+		parts = append(parts, fmt.Sprintf("%d policies", summary.Policies))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "0 entities")
+	}
+	return fmt.Sprintf("For registrant %s imported %s.", kind, strings.Join(parts, ", "))
+}
+
 func RegistryLog(log logger.Handler, handlerConfig *HandlerConfig, regManager *meshmodel.RegistryManager, regErrorStore *RegistrationFailureLog) {
-	provider := handlerConfig.Providers["None"]
+	// Seeding runs before any user request, so there is no provider to route
+	// these events through - and, since PROVIDER enforcement, no guarantee
+	// that any particular provider is even registered. This used to read
+	// handlerConfig.Providers[LocalProviderName], which RestrictToEnforcedProvider
+	// deletes on a pinned deployment; the zero Provider it returned then
+	// panicked the seeding goroutine and, with it, the whole server
+	// (meshery/meshery#21584).
+	persister := handlerConfig.SystemEventPersister
+	if persister == nil {
+		// Reachable only if a caller built a HandlerConfig without wiring the
+		// persister. Report it rather than dropping the events silently, then
+		// keep going: the startup summaries below are still worth logging, and
+		// a missing sink must not cost the operator the boot log too.
+		log.Error(ErrNoSystemEventSink())
+		persister = discardSystemEvents{}
+	}
 
 	systemID := viper.GetString("INSTANCE_ID")
 
@@ -173,36 +259,32 @@ func RegistryLog(log logger.Handler, handlerConfig *HandlerConfig, regManager *m
 		log.Error(err)
 	}
 
-	for _, host := range hosts {
-		eventBuilder := events.NewEvent().FromSystem(sysID).FromUser(sysID).WithCategory("entity").WithAction("get_summary")
-		successMessage := fmt.Sprintf("For registrant %s imported", host.Kind)
-		appendIfNonZero := func(value int64, label string) {
-			if value != 0 {
-				successMessage += fmt.Sprintf(" %d %s,", value, label)
-			}
-		}
-		appendIfNonZero(host.Summary.Models, "models")
-		appendIfNonZero(host.Summary.Components, "components")
-		appendIfNonZero(host.Summary.Relationships, "relationships")
-		appendIfNonZero(host.Summary.Policies, "policies")
-
-		successMessage = strings.TrimSuffix(successMessage, ",") + "."
+	// GetRegistrants returns one row per registrant connection, so a Kind backed
+	// by more than one connection would emit a duplicate summary line. Aggregate
+	// by Kind so each registrant is reported exactly once in the startup logs.
+	orderedKinds, kindSummaries := aggregateSummariesByKind(hosts)
+	for _, kind := range orderedKinds {
+		summary := kindSummaries[kind]
+		eventBuilder := events.NewEvent().FromSystem(sysID).FromOwner(sysID).WithCategory("entity").WithAction("get_summary")
+		successMessage := formatRegistrantSummary(kind, summary)
 
 		log.Info(successMessage)
 		eventBuilder.WithMetadata(map[string]interface{}{
-			"kind":    host.Kind,
+			"kind":    kind,
 			"doclink": "https://docs.meshery.io/concepts/logical#logical-concepts",
 		})
 		eventBuilder.WithSeverity(events.Informational).WithDescription(successMessage)
 		successEvent := eventBuilder.Build()
-		_ = provider.PersistSystemEvent(*successEvent)
+		if _, err := persister.PersistSystemEvent(*successEvent); err != nil {
+			log.Error(err)
+		}
 
-		failLog, err := FailedEventCompute(host.Kind, sysID, &provider, "", handlerConfig.EventBroadcaster, regErrorStore)
+		failLog, err := FailedEventCompute(kind, sysID, persister, "", handlerConfig.EventBroadcaster, regErrorStore)
 		if err != nil {
 			log.Error(err)
 		}
 		if failLog != "" {
-			log.Error(meshmodel.ErrRegisteringEntity(failLog, host.Kind))
+			log.Error(meshmodel.ErrRegisteringEntity(failLog, kind))
 		}
 
 	}
@@ -231,4 +313,14 @@ func (rfl *RegistrationFailureLog) GetEntityRegErrors() []EntityRegError {
 		}
 	}
 	return errors
+}
+
+// discardSystemEvents is the fallback sink used when a HandlerConfig reaches
+// RegistryLog without a SystemEventPersister. It drops events, which is only
+// ever correct because the omission has already been reported as an error - it
+// is not a silent skip.
+type discardSystemEvents struct{}
+
+func (discardSystemEvents) PersistSystemEvent(event events.Event) (PersistedEvent, error) {
+	return PersistedEvent{Event: &event, Disposition: EventCreated}, nil
 }

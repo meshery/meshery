@@ -2,8 +2,12 @@
 package handlers
 
 import (
+	"sync"
+	"time"
+
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	gopolicies "github.com/meshery/meshery/server/policies"
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
@@ -12,15 +16,12 @@ import (
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/utils/events"
 	"github.com/meshery/schemas/models/core"
-	schemasConnection "github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/spf13/viper"
-	"github.com/vmihailenco/taskq/v3"
 )
 
 // Handler type is the bucket for configs and http handlers
 type Handler struct {
 	config          *models.HandlerConfig
-	task            *taskq.Task
 	MeshsyncChannel chan struct{}
 	log             logger.Handler
 	// to be removed
@@ -35,8 +36,15 @@ type Handler struct {
 	Rego                                    *policies.Rego
 	GoEngine                                *gopolicies.GoEngine
 	ConnectionToStateMachineInstanceTracker *machines.ConnectionToStateMachineInstanceTracker
-	MeshsyncDefaultDeploymentMode           schemasConnection.MeshsyncDeploymentMode
-	evalTracker                             *evaluationTracker
+	MeshsyncDefaultDeploymentMode           connections.MeshsyncDeploymentMode
+	// notFoundProbeThrottle gates background Discovery probes of NOTFOUND
+	// Kubernetes connections; see notFoundProbeThrottle in middlewares.go.
+	notFoundProbeThrottle *notFoundProbeThrottle
+	evalTracker           *evaluationTracker
+	adapterOperations     *adapterOperationOwners
+	// policyEvalTimeoutWarnOnce limits the invalid POLICY_EVAL_TIMEOUT
+	// warning to one per Handler; see policyEvalTimeout.
+	policyEvalTimeoutWarnOnce sync.Once
 }
 
 // NewHandlerInstance returns a Handler instance
@@ -53,7 +61,7 @@ func NewHandlerInstance(
 	provider string,
 	rego *policies.Rego,
 	connToInstanceTracker *machines.ConnectionToStateMachineInstanceTracker,
-	meshsyncDefaultDeploymentMode schemasConnection.MeshsyncDeploymentMode,
+	meshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode,
 ) models.HandlerInterface {
 
 	h := &Handler{
@@ -69,16 +77,13 @@ func NewHandlerInstance(
 		Provider:                                provider,
 		Rego:                                    rego,
 		GoEngine:                                gopolicies.NewGoEngine(logger),
+		adapterOperations:                       newAdapterOperationOwners(),
 		SystemID:                                viper.Get("INSTANCE_ID").(*core.Uuid),
 		ConnectionToStateMachineInstanceTracker: connToInstanceTracker,
 		MeshsyncDefaultDeploymentMode:           meshsyncDefaultDeploymentMode,
+		notFoundProbeThrottle:                   newNotFoundProbeThrottle(time.Now, notFoundProbeInterval),
 		evalTracker:                             newEvaluationTracker(),
 	}
-
-	h.task = taskq.RegisterTask(&taskq.TaskOptions{
-		Name:    "submitMetrics",
-		Handler: h.CollectStaticMetrics,
-	})
 
 	return h
 }

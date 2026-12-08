@@ -29,49 +29,62 @@ import (
 )
 
 type environmentViewFlags struct {
-	orgID        string
+	orgId        string
 	outputFormat string
 	save         bool
 }
 
 var environmentViewFlagsProvided environmentViewFlags
 
+var viewUsageMsg = "Usage: mesheryctl environment view --orgId [orgId]\nRun 'mesheryctl environment view --help' to see detailed help message"
+
 var viewEnvironmentCmd = &cobra.Command{
 	Use:   "view",
-	Short: "View registered environmnents",
+	Short: "View registered environments",
 	Long: `View details of an environment registered in Meshery Server for a specific organization
 Find more information at: https://docs.meshery.io/reference/mesheryctl/environment/view`,
 	Example: `
 // View details of a specific environment
-mesheryctl environment view --orgID [orgID]
+mesheryctl environment view --orgId [orgId]
 	`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", viewUsageMsg))
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		if environmentViewFlagsProvided.orgID == "" {
-			const errMsg = "[ orgID ] isn't specified\n\nUsage: mesheryctl environment view --orgID [orgID]\nRun 'mesheryctl environment view --help' to see detailed help message"
+		if environmentViewFlagsProvided.orgId == "" {
+			errMsg := "[ orgId ] isn't specified\n\n" + viewUsageMsg
 			return utils.ErrInvalidArgument(errors.New(errMsg))
 		}
 
-		if !utils.IsUUID(environmentViewFlagsProvided.orgID) {
-			return utils.ErrInvalidUUID(fmt.Errorf("invalid orgID: %s", environmentViewFlagsProvided.orgID))
+		if !utils.IsUUID(environmentViewFlagsProvided.orgId) {
+			return utils.ErrInvalidUUID(fmt.Errorf("invalid orgId: %s", environmentViewFlagsProvided.orgId))
 		}
 
 		return display.ValidateOutputFormat(environmentViewFlagsProvided.outputFormat)
 	},
 
 	RunE: func(cmd *cobra.Command, args []string) error {
-		environmentResponse, err := api.Fetch[environment.EnvironmentPage](fmt.Sprintf("%s?orgID=%s", environmentApiPath, environmentViewFlagsProvided.orgID))
+		environmentResponse, err := api.Fetch[environment.EnvironmentPage](fmt.Sprintf("%s?orgId=%s", environmentApiPath, environmentViewFlagsProvided.orgId))
 		if err != nil {
 			return err
 		}
 
+		if environmentResponse == nil {
+			utils.Log.Info("No environment(s) found for the given ID: ", environmentViewFlagsProvided.orgId)
+			return nil
+		}
+
 		var selectedEnvironment environment.Environment
 
-		switch environmentResponse.TotalCount {
+		switch len(environmentResponse.Environments) {
 		case 0:
-			utils.Log.Info("No environment(s) found for the given ID: ", environmentViewFlagsProvided.orgID)
+			utils.Log.Info("No environment(s) found for the given ID: ", environmentViewFlagsProvided.orgId)
 			return nil
 		case 1:
-			selectedEnvironment = environmentResponse.Environments[0] // Update the type of selectedModel
+			selectedEnvironment = environmentResponse.Environments[0]
 		default:
 			selectedEnvironment, err = selectEnvironmentPrompt(environmentResponse.Environments)
 			if err != nil {
@@ -92,14 +105,20 @@ mesheryctl environment view --orgID [orgID]
 			return err
 		}
 
-		// Get the home directory of the user to save the output file
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			return utils.ErrRetrieveHomeDir(errors.Wrap(err, "failed to determine user home directory"))
-		}
-		environmentString := strings.ReplaceAll(fmt.Sprintf("%v", selectedEnvironment.Name), " ", "_")
-
 		if environmentViewFlagsProvided.save {
+			// Get the home directory of the user to save the output file
+			homeDir, err := os.UserHomeDir()
+			if err != nil {
+				return utils.ErrRetrieveHomeDir(errors.Wrap(err, "failed to determine user home directory"))
+			}
+
+			environmentString := utils.SanitizeFileName(fmt.Sprintf("%v", selectedEnvironment.Name))
+			if environmentString == "" {
+				environmentString = utils.SanitizeFileName(selectedEnvironment.ID.String())
+				if environmentString == "" {
+					environmentString = "unknown"
+				}
+			}
 			fileName := fmt.Sprintf("environment_%s.%s", environmentString, strings.ToLower(environmentViewFlagsProvided.outputFormat))
 			file := filepath.Join(homeDir, ".meshery", fileName)
 			outputFormatterSaverFactory := display.OutputFormatterSaverFactory[environment.Environment]{}
@@ -122,5 +141,5 @@ mesheryctl environment view --orgID [orgID]
 func init() {
 	viewEnvironmentCmd.Flags().StringVarP(&environmentViewFlagsProvided.outputFormat, "output-format", "o", "yaml", "(optional) format to display in [json|yaml]")
 	viewEnvironmentCmd.Flags().BoolVarP(&environmentViewFlagsProvided.save, "save", "s", false, "(optional) save output as a JSON/YAML file")
-	viewEnvironmentCmd.Flags().StringVarP(&environmentViewFlagsProvided.orgID, "orgID", "", "", "Organization ID")
+	viewEnvironmentCmd.Flags().StringVarP(&environmentViewFlagsProvided.orgId, "orgId", "", "", "Organization ID")
 }

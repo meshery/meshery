@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -9,7 +10,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
-	"github.com/pkg/errors"
+	pkgerrors "github.com/pkg/errors"
 
 	"github.com/meshery/meshery/server/models"
 )
@@ -19,41 +20,81 @@ func (h *Handler) UserHandler(w http.ResponseWriter, _ *http.Request, _ *models.
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(user); err != nil {
 		obj := "user data"
-		h.log.Error(models.ErrEncoding(err, obj))
-		http.Error(w, models.ErrEncoding(err, obj).Error(), http.StatusInternalServerError)
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrEncoding(err, obj))
+		}
+		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
 }
 
 func (h *Handler) GetUserByIDHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	userID := mux.Vars(r)["id"]
-	_, err := uuid.FromString(userID)
-	if err != nil {
-		http.Error(w, ErrInvalidUUID(err).Error(), http.StatusBadRequest)
+	if provider == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
 	}
-	resp, err := provider.GetUserByID(r, userID)
+
+	userID := mux.Vars(r)["id"]
+	parsedID, err := uuid.FromString(userID)
+	if err != nil || parsedID == uuid.Nil {
+		var invalidErr error
+		if err != nil {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid user ID %q: %w", userID, err))
+		} else {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid user ID %q: must not be the nil UUID", userID))
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(w, invalidErr, http.StatusBadRequest)
+		return
+	}
+	canonicalID := parsedID.String()
+	resp, err := provider.GetUserByID(r, canonicalID)
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		http.Error(w, ErrGetResult(err).Error(), http.StatusNotFound)
+		if errors.Is(err, models.ErrUserIsSystemInstance) {
+			// The requested ID is this Meshery instance's own system UUID; it
+			// isn't a real user record. Return a 204 so callers can render a
+			// "system" placeholder without treating it as a fetch failure.
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		handlerErr := ErrGetUser(err)
+		if h != nil && h.log != nil {
+			h.log.Error(handlerErr)
+		}
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
 	if resp == nil {
-		http.Error(w, "user not found", http.StatusNotFound)
+		writeMeshkitError(w, ErrUserNotFound(canonicalID), http.StatusNotFound)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
 func (h *Handler) GetUsers(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if provider == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	token, ok := req.Context().Value(models.TokenCtxKey).(string)
 	if !ok {
-		http.Error(w, "failed to get token", http.StatusInternalServerError)
+		writeMeshkitError(w, ErrFetchToken(fmt.Errorf("token not found in request context")), http.StatusInternalServerError)
 		return
 	}
 
@@ -61,14 +102,19 @@ func (h *Handler) GetUsers(w http.ResponseWriter, req *http.Request, _ *models.P
 
 	resp, err := provider.GetUsers(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
-		h.log.Error(ErrGetResult(err))
-		http.Error(w, ErrGetResult(err).Error(), http.StatusNotFound)
+		handlerErr := ErrGetUsers(err)
+		if h != nil && h.log != nil {
+			h.log.Error(handlerErr)
+		}
+		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -78,9 +124,19 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(prefObj); err != nil {
 			obj := "user preference object"
-			h.log.Error(models.ErrEncoding(err, obj))
-			http.Error(w, models.ErrEncoding(err, obj).Error(), http.StatusInternalServerError)
+			if h != nil && h.log != nil {
+				h.log.Error(models.ErrEncoding(err, obj))
+			}
+			writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		}
+		return
+	}
+
+	if provider == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
 	}
 
@@ -90,8 +146,19 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 
 	// read user preferences from JSON request body
 	if err := json.NewDecoder(req.Body).Decode(&prefObj); err != nil {
-		h.log.Error(ErrDecoding(err, "user preferences"))
-		http.Error(w, ErrDecoding(err, "user preferences").Error(), http.StatusInternalServerError)
+		if h != nil && h.log != nil {
+			h.log.Error(ErrDecoding(err, "user preferences"))
+		}
+		writeMeshkitError(w, ErrDecoding(err, "user preferences"), http.StatusBadRequest)
+		return
+	}
+
+	if prefObj == nil {
+		err := fmt.Errorf("request body cannot be empty")
+		if h != nil && h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
 
@@ -100,82 +167,110 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		// validate load test data
 		qps := prefObj.LoadTestPreferences.QueriesPerSecond
 		if qps < 0 {
-			w.WriteHeader(http.StatusBadRequest)
 			err := fmt.Errorf("QPS value less than 0")
-			h.log.Error(ErrSavingUserPreference(err))
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if h != nil && h.log != nil {
+				h.log.Error(ErrSavingUserPreference(err))
+			}
+			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
 			return
 		}
 
 		dur := prefObj.LoadTestPreferences.Duration
 		if _, err := time.ParseDuration(dur); err != nil {
-			err = errors.Wrap(err, "unable to parse test duration")
-			h.log.Error(ErrSavingUserPreference(err))
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			err = pkgerrors.Wrap(err, "unable to parse test duration")
+			if h != nil && h.log != nil {
+				h.log.Error(ErrSavingUserPreference(err))
+			}
+			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
 			return
 		}
 
 		c := prefObj.LoadTestPreferences.ConcurrentRequests
 		if c < 0 {
 			err := fmt.Errorf("number of concurrent requests less than 0")
-			h.log.Error(ErrSavingUserPreference(err))
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if h != nil && h.log != nil {
+				h.log.Error(ErrSavingUserPreference(err))
+			}
+			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
 			return
 		}
 
+		// fortio is the only supported load generator. An empty value
+		// (default) and the removed "wrk2" (legacy preferences) are
+		// tolerated and transparently run on fortio. Any other value is
+		// rejected as an invalid generator.
 		loadGen := prefObj.LoadTestPreferences.LoadGenerator
-		loadGenSupported := false
-		for _, lg := range []models.LoadGenerator{models.FortioLG, models.Wrk2LG, models.NighthawkLG} {
-			if lg.Name() == loadGen {
-				loadGenSupported = true
-			}
-		}
-		if !loadGenSupported {
+		if loadGen != "" && loadGen != models.FortioLG.Name() && loadGen != "wrk2" {
 			err := fmt.Errorf("invalid load generator: %s", loadGen)
-			h.log.Error(ErrSavingUserPreference(err))
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if h != nil && h.log != nil {
+				h.log.Error(ErrSavingUserPreference(err))
+			}
+			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
 			return
 		}
 	}
 
-	if err := provider.RecordPreferences(req, user.UserId, prefObj); err != nil {
+	if user == nil {
+		err := fmt.Errorf("user not found in request context")
+		if h != nil && h.log != nil {
+			h.log.Error(ErrSavingUserPreference(err))
+		}
+		writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusBadRequest)
+		return
+	}
+
+	if err := provider.RecordPreferences(req, user.ID.String(), prefObj); err != nil {
 		err := fmt.Errorf("unable to save user preferences: %v", err)
-		h.log.Error(ErrSavingUserPreference(err))
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if h != nil && h.log != nil {
+			h.log.Error(ErrSavingUserPreference(err))
+		}
+		writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(prefObj); err != nil {
 		obj := "user preferences"
-		h.log.Error(models.ErrEncoding(err, obj))
-		http.Error(w, models.ErrEncoding(err, obj).Error(), http.StatusInternalServerError)
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrEncoding(err, obj))
+		}
+		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
 }
 
 func (h *Handler) ShareDesignHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	statusCode, err := provider.ShareDesign(r)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Error: %v", err.Error()), statusCode)
+	if provider == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if _, err := fmt.Fprint(w, "Design shared"); err != nil {
-		h.log.Error(err)
+	statusCode, err := provider.ShareDesign(r)
+	if err != nil {
+		writeMeshkitError(w, ErrShareDesign(err), statusCode)
+		return
 	}
+
+	writeJSONMessage(w, map[string]string{"message": "Design shared"}, http.StatusOK)
 }
 
 func (h *Handler) ShareFilterHandler(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
-	statusCode, err := provider.ShareFilter(r)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Error: %v", err.Error()), statusCode)
+	if provider == nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if _, err := fmt.Fprint(w, "Filter shared"); err != nil {
-		h.log.Error(err)
+	statusCode, err := provider.ShareFilter(r)
+	if err != nil {
+		writeMeshkitError(w, ErrShareFilter(err), statusCode)
+		return
 	}
+
+	writeJSONMessage(w, map[string]string{"message": "Filter shared"}, http.StatusOK)
 }

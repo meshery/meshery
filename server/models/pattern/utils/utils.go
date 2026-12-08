@@ -2,57 +2,12 @@ package utils
 
 import (
 	"encoding/json"
-	"fmt"
 	mathrand "math/rand"
 	"strconv"
 	"strings"
 
 	"github.com/meshery/meshkit/encoding"
-	"github.com/meshery/schemas/models/v1beta1"
 )
-
-// RecursiveCastMapStringInterfaceToMapStringInterface will convert a
-// map[string]interface{} recursively => map[string]interface{}
-func RecursiveCastMapStringInterfaceToMapStringInterface(in map[string]interface{}) map[string]interface{} {
-	res := ConvertMapInterfaceMapString(in)
-	out, ok := res.(map[string]interface{})
-	if !ok {
-		fmt.Println("failed to cast")
-	}
-
-	return out
-}
-
-// ConvertMapInterfaceMapString converts map[interface{}]interface{} => map[string]interface{}
-//
-// It will also convert []interface{} => []string
-func ConvertMapInterfaceMapString(v interface{}) interface{} {
-	switch x := v.(type) {
-	case map[interface{}]interface{}:
-		m := map[string]interface{}{}
-		for k, v2 := range x {
-			switch k2 := k.(type) {
-			case string:
-				m[k2] = ConvertMapInterfaceMapString(v2)
-			default:
-				m[fmt.Sprint(k)] = ConvertMapInterfaceMapString(v2)
-			}
-		}
-		v = m
-
-	case []interface{}:
-		for i, v2 := range x {
-			x[i] = ConvertMapInterfaceMapString(v2)
-		}
-
-	case map[string]interface{}:
-		for k, v2 := range x {
-			x[k] = ConvertMapInterfaceMapString(v2)
-		}
-	}
-
-	return v
-}
 
 // FlattenMap flattens the given map and writes the flattened map in the dest
 func FlattenMap(prefix string, src map[string]interface{}, dest map[string]interface{}) {
@@ -112,15 +67,38 @@ func GetRandomAlphabetsOfDigit(length int) (s string) {
 	return
 }
 
+// IsDesignInAlpha2Format reports whether a stored design predates the versioned
+// design schema and therefore must be migrated by convertV1alpha2ToV1beta3.
+//
+// Every design schema from v1beta1 onward stamps a versioned
+// "designs.meshery.io/<version>" schemaVersion (v1beta1, v1beta3, ...); the
+// legacy v1alpha2 format carries none (it is identified instead by a top-level
+// `services` map). Detection therefore keys off the canonical schemaVersion
+// prefix rather than whitelisting a single "current" version.
+//
+// Whitelisting one version is what regressed imported-design rendering: the
+// import pipeline (NewPatternFileFromK8sManifest) stamps v1beta3, but this
+// guard only recognized v1beta1, so every freshly imported design failed the
+// check, was misclassified as alpha2, and convertV1alpha2ToV1beta3 reparsed it
+// as a v1alpha2.PatternFile (which has `services`, not `components`) -
+// producing a design with zero components that rendered as an empty canvas.
+// Matching the prefix keeps current and future design schema versions out of
+// the lossy migration path.
 func IsDesignInAlpha2Format(patternFile string) (bool, error) {
-	design := map[string]interface{}{}
-	err := encoding.Unmarshal([]byte(patternFile), &design)
-	if err != nil {
+	// Decode only schemaVersion into a targeted struct instead of the whole
+	// file into a map[string]interface{}, which would allocate the entire
+	// nested design tree just to read one field. Both the json and yaml tags
+	// are required: encoding.Unmarshal tries encoding/json first and falls back
+	// to gopkg.in/yaml.v3, so a json-only tag would miss the camelCase
+	// schemaVersion key in a YAML-encoded pattern file and misclassify it.
+	var design struct {
+		SchemaVersion string `json:"schemaVersion" yaml:"schemaVersion"`
+	}
+	if err := encoding.Unmarshal([]byte(patternFile), &design); err != nil {
 		return true, err
 	}
 
-	val, ok := design["schemaVersion"]
-	if ok && val == v1beta1.DesignSchemaVersion {
+	if strings.HasPrefix(design.SchemaVersion, "designs.meshery.io/") {
 		return false, nil
 	}
 	return true, nil

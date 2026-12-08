@@ -17,8 +17,11 @@ package registry
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,10 +59,13 @@ var (
 	// Whether to generate only the latest version of each model
 	latestVersionOnly bool
 )
+
+var generateUsageMsg = "Usage: mesheryctl registry generate [flags]\nRun 'mesheryctl registry generate --help' to see detailed help message"
+
 var generateCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate Models",
-	Long: `Prerequisite: Excecute this command from the root of a meshery/meshery repo fork.\n\nGiven a Google Sheet with a list of model names and source locations, generate models and components any Registrant (e.g. GitHub, Artifact Hub) repositories.\n\nGenerated Model files are written to local filesystem under "/server/models/<model-name>".
+	Long: `Prerequisite: Execute this command from the root of a meshery/meshery repo fork.\n\nGiven a Google Sheet with a list of model names and source locations, generate models and components from any Registrant (e.g. GitHub, Artifact Hub) repositories.\n\nGenerated Model files are written to local filesystem under "models/<model-name>" at the repo root.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/generate`,
 	Example: `
 // Generate Meshery Models from a Google Spreadsheet (i.e. "Meshery Integrations" spreadsheet).
@@ -83,9 +89,17 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 // Generate only the latest version of each model.
 mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --latest-only
 	`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", generateUsageMsg))
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		// Prerequisite check is needed - https://github.com/meshery/meshery/issues/10369
-		// TODO: Include a prerequisite check to confirm that this command IS being the executED from within a fork of the Meshery repo, and is being executed at the root of that fork.
+		if err := verifyRegistryPrerequisites(); err != nil {
+			return err
+		}
+
 		const errorMsg = "[ Spreadsheet ID | Registrant Connection Definition Path | Local Directory | Individual CSV files ] isn't specified\n\nUsage: \nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED\nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED --model \"[model-name]\"\nmesheryctl registry generate --model-csv [path] --component-csv [path] --relationship-csv [path]\nRun 'mesheryctl registry generate --help' to see detailed help message"
 
 		spreadsheetIdFlag, _ := cmd.Flags().GetString("spreadsheet-id")
@@ -134,7 +148,14 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var wg sync.WaitGroup
 		cwd, _ = os.Getwd()
-		registryLocation = filepath.Join(cwd, outputLocation)
+		// When the user did not pass --output explicitly, auto-detect the
+		// repo-root models directory so the command works whether it is run
+		// from the repository root (the documented prerequisite) or from a
+		// subdirectory such as mesheryctl/.
+		if !cmd.Flags().Changed("output") {
+			outputLocation = defaultModelsLocation()
+		}
+		registryLocation = resolveOutputLocation(cwd, outputLocation)
 
 		if pathToRegistrantConnDefinition != "" {
 			utils.Log.Info("Model generation from Registrant definitions not yet supported.")
@@ -187,15 +208,18 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			}
 
 			resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()
-			if err != nil || resp.HTTPStatusCode != 200 {
-				utils.Log.Error(ErrUpdateRegistry(err, outputLocation))
-				return err
+			if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
+				return handleSpreadsheetResponseError(resp, err, outputLocation)
 			}
 			fmt.Println("✅ Connected to spreadsheet successfully")
 
-			sheetGID = GetSheetIDFromTitle(resp, "Models")
-			componentSpredsheetGID = GetSheetIDFromTitle(resp, "Components")
-			relationshipSpredsheetGID = GetSheetIDFromTitle(resp, "Relationships")
+			tabs, err := requiredGenerationTabIDs(resp)
+			if err != nil {
+				return err
+			}
+			sheetGID = tabs.models
+			componentSpredsheetGID = tabs.components
+			relationshipSpredsheetGID = tabs.relationships
 			fmt.Println()
 		} else {
 			// Using directory with CSV files
@@ -238,6 +262,45 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 	},
 }
 
+type generationTabIDs struct {
+	models, components, relationships int64
+}
+
+func requiredGenerationTabIDs(sheet *sheets.Spreadsheet) (generationTabIDs, error) {
+	tabs := generationTabIDs{
+		models:        GetSheetIDFromTitle(sheet, "Models"),
+		components:    GetSheetIDFromTitle(sheet, "Components"),
+		relationships: GetSheetIDFromTitle(sheet, "Relationships"),
+	}
+	var missing string
+	switch {
+	case tabs.models < 0:
+		missing = "Models"
+	case tabs.components < 0:
+		missing = "Components"
+	case tabs.relationships < 0:
+		missing = "Relationships"
+	default:
+		return tabs, nil
+	}
+	return generationTabIDs{}, utils.ErrInvalidArgument(fmt.Errorf("spreadsheet is missing the required %q tab", missing))
+}
+
+// handleSpreadsheetResponseError processes Google Spreadsheet request failures,
+// ensuring non-nil errors, preserving request diagnostics, and wrapping them with ErrUpdateRegistry.
+func handleSpreadsheetResponseError(resp *sheets.Spreadsheet, err error, location string) error {
+	if err == nil {
+		if resp != nil {
+			err = fmt.Errorf("request to Google Spreadsheet returned HTTP status %d", resp.HTTPStatusCode)
+		} else {
+			err = fmt.Errorf("request to Google Spreadsheet returned empty response")
+		}
+	} else if resp != nil && resp.HTTPStatusCode != 0 {
+		err = fmt.Errorf("%w (HTTP status %d)", err, resp.HTTPStatusCode)
+	}
+	return ErrUpdateRegistry(err, location)
+}
+
 func init() {
 	generateCmd.PersistentFlags().StringVar(&spreadsheeetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	generateCmd.PersistentFlags().StringVar(&spreadsheeetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
@@ -252,7 +315,7 @@ func init() {
 	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-id", "registrant-def")
 	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-cred", "registrant-cred")
 	generateCmd.PersistentFlags().StringVarP(&modelName, "model", "m", "", "specific model name to be generated")
-	generateCmd.PersistentFlags().StringVarP(&outputLocation, "output", "o", "../server/meshmodel", "location to output generated models, defaults to ../server/meshmodels")
+	generateCmd.PersistentFlags().StringVarP(&outputLocation, "output", "o", "./models", "location to output generated models; when unset, the repo-root models directory is auto-detected (models from the repo root, ../models from a subdirectory)")
 
 	generateCmd.PersistentFlags().StringVarP(&csvDirectory, "directory", "d", "", "Directory containing the Model and Component CSV files")
 
@@ -270,4 +333,158 @@ func init() {
 	// New flags for per-model timeout and latest version only
 	generateCmd.PersistentFlags().DurationVar(&modelTimeout, "timeout", meshkitRegistryUtils.DefaultModelTimeout, "timeout duration for generating each model (e.g., 5m, 10m, 1h), default: 5m")
 	generateCmd.PersistentFlags().BoolVar(&latestVersionOnly, "latest-only", false, "generate only the latest version of each model")
+}
+
+type gitCommandRunner func(dir string, args ...string) ([]byte, error)
+
+func defaultGitRunner(dir string, args ...string) ([]byte, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	return cmd.Output()
+}
+
+func sanitizeRemoteURL(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	if parsed, err := url.Parse(trimmed); err == nil && parsed.Scheme != "" {
+		parsed.User = nil
+		return parsed.String()
+	}
+	if atIdx := strings.Index(trimmed, "@"); atIdx != -1 {
+		if colonIdx := strings.Index(trimmed[:atIdx], ":"); colonIdx != -1 {
+			return trimmed[atIdx+1:]
+		}
+	}
+	return trimmed
+}
+
+func isMesheryRepoURL(rawURL string) bool {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return false
+	}
+	u = strings.TrimSuffix(u, "/")
+	u = strings.TrimSuffix(u, ".git")
+	lower := strings.ToLower(u)
+	return strings.HasSuffix(lower, "/meshery") || strings.HasSuffix(lower, ":meshery")
+}
+
+func isMesheryGoMod(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if idx := strings.Index(line, "//"); idx != -1 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" {
+			return fields[1] == "github.com/meshery/meshery"
+		}
+	}
+	return false
+}
+
+func verifyRegistryPrerequisites() error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ErrGeneratePrerequisites(fmt.Errorf("failed to get current working directory: %w", err), "Unable to determine current working directory")
+	}
+	return checkRegistryPrerequisites(cwd, defaultGitRunner)
+}
+
+func checkRegistryPrerequisites(dir string, runner gitCommandRunner) error {
+	// 1. Confirm execution is inside a git repository
+	output, err := runner(dir, "rev-parse", "--is-inside-work-tree")
+	if err != nil || strings.TrimSpace(string(output)) != "true" {
+		return ErrGeneratePrerequisites(
+			fmt.Errorf("not in a git repository; mesheryctl registry generate must be executed from a fork of the meshery/meshery repository"),
+			"The current working directory is not a git repository",
+		)
+	}
+
+	// 2. Determine repository root
+	rootOut, err := runner(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ErrGeneratePrerequisites(
+			fmt.Errorf("failed to determine repository root: %w", err),
+			"Failed to determine repository root",
+		)
+	}
+	repoRoot := strings.TrimSpace(string(rootOut))
+
+	// 3. Confirm origin (or upstream/remotes) points to a meshery repository fork
+	originOut, _ := runner(dir, "config", "--get", "remote.origin.url")
+	originURL := strings.TrimSpace(string(originOut))
+
+	isMesheryRemote := isMesheryRepoURL(originURL)
+	checkedURL := originURL
+
+	// Check upstream when origin does not match
+	if !isMesheryRemote {
+		upstreamOut, _ := runner(dir, "config", "--get", "remote.upstream.url")
+		upstreamURL := strings.TrimSpace(string(upstreamOut))
+		if isMesheryRepoURL(upstreamURL) {
+			isMesheryRemote = true
+			checkedURL = upstreamURL
+		}
+	}
+
+	// Fallback to checking all remotes if neither origin nor upstream matched
+	if !isMesheryRemote {
+		remotesOut, _ := runner(dir, "remote", "-v")
+		for _, line := range strings.Split(string(remotesOut), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && isMesheryRepoURL(fields[1]) {
+				isMesheryRemote = true
+				checkedURL = fields[1]
+				break
+			}
+		}
+	}
+
+	// Secondary fallback for offline or custom remote setups: verify exact root go.mod module
+	if !isMesheryRemote {
+		goModPath := filepath.Join(repoRoot, "go.mod")
+		if data, err := os.ReadFile(goModPath); err == nil && isMesheryGoMod(string(data)) {
+			isMesheryRemote = true
+		}
+	}
+
+	if !isMesheryRemote {
+		return ErrGeneratePrerequisites(
+			fmt.Errorf("repository does not appear to be a fork of meshery/meshery: remote URL %q does not point to meshery", sanitizeRemoteURL(checkedURL)),
+			"Git remote does not point to a meshery/meshery repository fork",
+		)
+	}
+
+	// 4. Confirm execution is at the repository root
+	evalDir, errDir := filepath.EvalSymlinks(dir)
+	if errDir != nil {
+		evalDir = filepath.Clean(dir)
+	}
+	evalRoot, errRoot := filepath.EvalSymlinks(repoRoot)
+	if errRoot != nil {
+		evalRoot = filepath.Clean(repoRoot)
+	}
+
+	if evalDir == evalRoot {
+		return nil
+	}
+
+	// For child directories, ensure the child directory does not have its own models directory
+	// (such as server/models) and that ../models resolves to the repository root models directory (e.g. mesheryctl/)
+	parentDir := filepath.Clean(filepath.Join(evalDir, ".."))
+	hasLocalModels := isDirectory(filepath.Join(evalDir, "models"))
+	expectedRootModels := filepath.Clean(filepath.Join(evalRoot, "models"))
+	hasParentModels := isDirectory(filepath.Join(evalDir, "..", "models"))
+
+	if parentDir == evalRoot && !hasLocalModels && hasParentModels && isDirectory(expectedRootModels) {
+		return nil
+	}
+
+	return ErrGeneratePrerequisites(
+		fmt.Errorf("mesheryctl registry generate must be executed from the root of the meshery/meshery repository fork (current directory: %s, repo root: %s)", dir, repoRoot),
+		"Command was not executed from the repository root",
+	)
 }

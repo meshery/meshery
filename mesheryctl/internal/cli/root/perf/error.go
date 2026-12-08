@@ -28,6 +28,8 @@ const (
 	ErrUserPromptCode               = "mesheryctl-1160"
 	ErrConvertConcurrentRequestCode = "mesheryctl-1161"
 	ErrConvertQPSCode               = "mesheryctl-1162"
+	ErrPerfProfileServerCode        = "mesheryctl-1245"
+	ErrProfileTraversalCode         = "mesheryctl-1265"
 )
 
 func ErrReadFilepath(err error) error {
@@ -83,7 +85,7 @@ func ErrNoProfileFound() error {
 		[]string{"No profile found"},
 		[]string{"No profile found with given name"},
 		[]string{"Invalid profile name or no profile name provided"},
-		[]string{"Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf/apply for more details"})
+		[]string{"Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf for more details"})
 }
 
 func ErrInvalidOutputChoice() error {
@@ -98,7 +100,7 @@ func ErrFailUnmarshalFile(err error) error {
 	return errors.New(ErrFailUnmarshalFileCode, errors.Alert,
 		[]string{"Failed to unmarshal configuration file"},
 		[]string{err.Error()},
-		[]string{"Unable to covert JSON format from yml file"},
+		[]string{"Unable to convert JSON format from yml file"},
 		[]string{"Ensure a valid data is provided in your yml file", formatErrorWithReference()})
 }
 
@@ -153,7 +155,7 @@ func ErrHealthChecker(err error) error {
 func ErrPerformanceProfileResult(err error) error {
 	return errors.New(ErrPerformanceProfileResultCode, errors.Alert,
 		[]string{"Error displaying performance"},
-		[]string{"Unable to display performance Profile" + err.Error()},
+		[]string{"Unable to display performance Profile: " + err.Error()},
 		[]string{"Failed to fetch results for a specific profile"},
 		[]string{"Check your network connection and ensure Meshery is running .", formatErrorWithReference()})
 }
@@ -180,4 +182,20 @@ func ErrConvertQPS() error {
 		[]string{"Invalid qps value provided"},
 		[]string{"The qps flag value is not a valid integer"},
 		[]string{"Provide a valid integer value for qps", formatErrorWithReference()})
+}
+
+func ErrPerfProfileServer(err error) error {
+	return errors.New(ErrPerfProfileServerCode, errors.Alert,
+		[]string{"Server error while saving performance profile"},
+		[]string{err.Error()},
+		[]string{"Provider Database could be down or not reachable"},
+		[]string{"Make sure provider is up and reachable", formatErrorWithReference()})
+}
+
+func ErrProfileTraversal() error {
+	return errors.New(ErrProfileTraversalCode, errors.Alert,
+		[]string{"Unable to complete performance profile lookup"},
+		[]string{"The matching performance profile pages changed or were inconsistent during lookup"},
+		[]string{"Profiles were added, deleted, or reordered during lookup, or the provider returned inconsistent pagination data"},
+		[]string{"Rerun the command to refresh the matching profile list", formatErrorWithReference()})
 }

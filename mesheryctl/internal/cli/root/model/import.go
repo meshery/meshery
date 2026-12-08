@@ -5,15 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
-	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+
+	// this import will be kept during the /api/meshmodels deprecation window
+	// https://github.com/meshery/schemas/blob/1ff443e239d14d2a4415e4dca2bdfa4e306b52e2/build/lib/config.js#L116
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/encoding"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
@@ -21,7 +22,6 @@ import (
 	schemav1beta1 "github.com/meshery/schemas/models/v1beta1"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"github.com/spf13/viper"
 )
 
 type cmdModelImportFlags struct {
@@ -55,26 +55,42 @@ mesheryctl model import --file [path-to-model]
 mesheryctl model import --file [path-to-csv-directory]
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelImportFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
-		if modelImportFlags.File == "" && len(args) == 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
-		} else if len(args) > 1 {
+		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
+		fileFlagSet := cmd.Flags().Changed("file")
+		if (fileFlagSet || modelImportFlags.File != "") && len(args) > 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errImportUsageMsg))
+		}
+		if fileFlagSet && modelImportFlags.File == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("file path cannot be empty\n\n%s", errImportUsageMsg))
+		}
+		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errImportUsageMsg))
+		}
+		if len(args) == 1 {
+			args[0] = strings.TrimSpace(args[0])
+			if args[0] == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
+			}
+		} else if modelImportFlags.File == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := modelImportFlags.File
-		// If file flag is not provided, use the argument as the path
+		// If file flag is not provided, use the argument as the path. Trim
+		// here too so the run path does not depend on Args normalizing the
+		// argument slice in place.
 		if path == "" {
-			path = args[0]
-
+			path = strings.TrimSpace(args[0])
 		}
 
 		if utils.IsValidUrl(path) {
-			return registerModel(nil, nil, nil, "", "urlImport", path, true)
+			return registerModel(nil, nil, nil, "", "urlImport", path, "", true)
 		}
 
 		hasCSVs := hasCSVs(path)
@@ -96,7 +112,7 @@ mesheryctl model import --file [path-to-csv-directory]
 				if err != nil {
 					return utils.ErrFileRead(err)
 				}
-				err = registerModel(modelData, componentData, relationshipData, "model.csv", "csv", "", true)
+				err = registerModel(modelData, componentData, relationshipData, "model.csv", "csv", "", "", true)
 				if err != nil {
 					return err
 				}
@@ -134,7 +150,7 @@ mesheryctl model import --file [path-to-csv-directory]
 			fileName = filepath.Base(path)
 		}
 
-		err = registerModel(tarData, nil, nil, fileName, "file", "", true)
+		err = registerModel(tarData, nil, nil, fileName, "file", "", "", true)
 		if err != nil {
 			return err
 		}
@@ -156,14 +172,8 @@ func hasCSVs(path string) bool {
 	return false
 }
 
-func registerModel(data []byte, componentData []byte, relationshipData []byte, filename string, dataType string, sourceURI string, register bool) error {
-	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
-	if err != nil {
-		return err
-	}
-
-	baseURL := mctlCfg.GetBaseMesheryURL()
-	url := baseURL + "/api/meshmodels/register"
+func registerModel(data []byte, componentData []byte, relationshipData []byte, filename string, dataType string, sourceURI string, selectedModel string, register bool) error {
+	urlPath := "api/registry/register"
 	var importRequest schemav1beta1.ImportRequest
 	importRequest.UploadType = dataType
 	switch dataType {
@@ -171,13 +181,14 @@ func registerModel(data []byte, componentData []byte, relationshipData []byte, f
 		importRequest.ImportBody.ModelCsv = "data:text/csv;base64," + base64.StdEncoding.EncodeToString(data)
 		importRequest.ImportBody.ComponentCsv = "data:text/csv;base64," + base64.StdEncoding.EncodeToString(componentData)
 		importRequest.ImportBody.RelationshipCSV = "data:text/csv;base64," + base64.StdEncoding.EncodeToString(relationshipData)
+		importRequest.ImportBody.Model.Model = strings.TrimSpace(selectedModel)
 	case "file":
 		importRequest.ImportBody.ModelFile = data
 	default:
 		if data != nil {
-			err = encoding.Unmarshal(data, &importRequest.ImportBody.Model)
+			err := encoding.Unmarshal(data, &importRequest.ImportBody.Model)
 			if err != nil {
-				return err
+				return utils.ErrUnmarshal(err)
 			}
 		}
 	}
@@ -186,34 +197,32 @@ func registerModel(data []byte, componentData []byte, relationshipData []byte, f
 	importRequest.Register = register
 	requestBody, err := json.Marshal(importRequest)
 	if err != nil {
-		return err
+		return utils.ErrMarshal(err)
 	}
 
-	req, err := utils.NewRequest(http.MethodPost, url, bytes.NewReader(requestBody))
+	headers := map[string]string{
+		"Content-Type": "application/json",
+	}
+
+	req, err := api.Add(urlPath, bytes.NewReader(requestBody), headers)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := utils.MakeRequest(req)
+	if !register {
+		// With registration skipped, the server generates the model and
+		// answers with an empty body, so there is no registry summary to read.
+		_ = req.Body.Close()
+		utils.Log.Info("Model generated, registration skipped")
+		return nil
+	}
+
+	response, err := api.GenerateDataFromBodyResponse[models.RegistryAPIResponse](req)
 	if err != nil {
 		return err
 	}
 
-	defer func() { _ = resp.Body.Close() }()
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		err = models.ErrDataRead(err, "response body")
-		return err
-	}
-	var response models.RegistryAPIResponse
-
-	if err := encoding.Unmarshal((bodyBytes), &response); err != nil {
-		err = models.ErrUnmarshal(err, "response body")
-		return err
-	}
-
-	displayEntities(&response)
+	displayEntities(response)
 
 	if len(response.EntityTypeSummary.SuccessfulModels) == 0 {
 		return utils.ErrInvalidModel()
@@ -224,13 +233,13 @@ func registerModel(data []byte, componentData []byte, relationshipData []byte, f
 
 func displayEntities(response *models.RegistryAPIResponse) {
 	displaySummary(response)
-	ok := displayEmtpyModel(response)
+	ok := displayEmptyModel(response)
 	if !ok {
 		return
 	}
-	displayEntitisIfModel(response)
+	displayEntitiesIfModel(response)
 }
-func displayEmtpyModel(response *models.RegistryAPIResponse) bool {
+func displayEmptyModel(response *models.RegistryAPIResponse) bool {
 	if len(response.ModelName) != 0 && response.EntityCount.CompCount == 0 && response.EntityCount.RelCount == 0 {
 		if response.EntityCount.TotalErrCount == 0 {
 			return false
@@ -239,13 +248,13 @@ func displayEmtpyModel(response *models.RegistryAPIResponse) bool {
 	return true
 }
 
-// TO check the case if we were never able to read the file at first palce
+// TO check the case if we were never able to read the file at first place
 func hasExtension(name string) bool {
 	extension := filepath.Ext(name)
 	return extension != ""
 }
 
-func displayEntitisIfModel(response *models.RegistryAPIResponse) {
+func displayEntitiesIfModel(response *models.RegistryAPIResponse) {
 	var modelsWithoutExtension []string
 	var modelsWithExtension []string
 
@@ -306,21 +315,46 @@ func displaySuccessfulRelationships(response *models.RegistryAPIResponse, model 
 		relationshipMap := make(map[string][][]string)
 
 		for _, rel := range response.EntityTypeSummary.SuccessfulRelationships {
-			kind := rel["Kind"].(string)
-			subtype := rel["Subtype"].(string)
-			relationshipType := rel["RelationshipType"].(string)
-			modelName := rel["Model"].(string)
+			kind, okKind := rel["Kind"].(string)
+			subtype, okSubtype := rel["Subtype"].(string)
+			relationshipType, okRelType := rel["RelationshipType"].(string)
+			modelName, okModel := rel["Model"].(string)
+			if !okKind || !okSubtype || !okRelType || !okModel {
+				continue
+			}
 			if modelName != model {
 				continue
 			}
-			selectors := rel["Selectors"].([]interface{})
+			selectors, ok := rel["Selectors"].([]interface{})
+			if !ok {
+				continue
+			}
 			for _, selector := range selectors {
-				selectorMap := selector.(map[string]interface{})
-				allow := selectorMap["allow"].(map[string]interface{})
-				from := allow["from"].([]interface{})
-				to := allow["to"].([]interface{})
-				fromComponent := fmt.Sprintf("%s", from[0].(map[string]interface{})["kind"])
-				toComponent := fmt.Sprintf("%s", to[0].(map[string]interface{})["kind"])
+				selectorMap, ok := selector.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				allow, ok := selectorMap["allow"].(map[string]interface{})
+				if !ok {
+					continue
+				}
+				from, okFrom := allow["from"].([]interface{})
+				to, okTo := allow["to"].([]interface{})
+				if !okFrom || len(from) == 0 || !okTo || len(to) == 0 {
+					continue
+				}
+				fromMap, okFromMap := from[0].(map[string]interface{})
+				toMap, okToMap := to[0].(map[string]interface{})
+				if !okFromMap || !okToMap {
+					continue
+				}
+				fromKind, _ := fromMap["kind"].(string)
+				toKind, _ := toMap["kind"].(string)
+				fromComponent := strings.TrimSpace(fromKind)
+				toComponent := strings.TrimSpace(toKind)
+				if fromComponent == "" || toComponent == "" {
+					continue
+				}
 				key := fmt.Sprintf("%s/%s/%s", kind, subtype, relationshipType)
 				if seen[key+fromComponent+toComponent] {
 					continue
@@ -337,7 +371,17 @@ func displaySuccessfulRelationships(response *models.RegistryAPIResponse, model 
 					boldRelationships = utils.BoldString("RELATIONSHIPS:")
 				}
 				parts := strings.Split(key, "/")
-				utils.Log.Infof("  %s Kind of %s, sub type %s and type %s", boldRelationships, parts[0], parts[1], parts[2])
+				var k, st, rt string
+				if len(parts) > 0 {
+					k = parts[0]
+				}
+				if len(parts) > 1 {
+					st = parts[1]
+				}
+				if len(parts) > 2 {
+					rt = parts[2]
+				}
+				utils.Log.Infof("  %s Kind of %s, sub type %s and type %s", boldRelationships, k, st, rt)
 				utils.PrintToTable(header, rows, nil)
 			}
 		}
@@ -431,10 +475,16 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 	for i, name := range names {
 		entityType := ""
 		if i < len(entityTypes) {
-			entityType = entityTypes[i].(string)
+			if et, ok := entityTypes[i].(string); ok {
+				entityType = et
+			}
+		}
+		nameStr, ok := name.(string)
+		if !ok {
+			continue
 		}
 		if modelName != "" {
-			if modelName != name.(string) {
+			if modelName != nameStr {
 				continue
 			}
 		} else if modelName == "" {
@@ -444,7 +494,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 		}
 		switch entityType {
 		case "unknown":
-			utils.Log.Infof("\n%s: Error encountered while importing model %s: \n    %s\n\n    Ensure that you are importing an existing model.\n    Create a new model to import or find an existing model in the Meshery \x1b]8;;https://meshery.io/catalog/models\x1b\\catalog\x1b]8;;\x1b\\.", utils.BoldString("ERROR"), name.(string), longDescription)
+			utils.Log.Infof("\n%s: Error encountered while importing model %s: \n    %s\n\n    Ensure that you are importing an existing model.\n    Create a new model to import or find an existing model in the Meshery \x1b]8;;https://meshery.io/catalog/models\x1b\\catalog\x1b]8;;\x1b\\.", utils.BoldString("ERROR"), nameStr, longDescription)
 			if probableCause != "" {
 				utils.Log.Infof("\n  %s:\n  %s", utils.BoldString("PROBABLE CAUSE"), probableCause)
 			}

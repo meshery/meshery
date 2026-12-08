@@ -4,20 +4,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/schemas/models/v1beta1/connection"
+	"github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 )
 
 type connectionListFlags struct {
-	count    bool
-	kind     []string
-	status   []string
-	pageSize int
-	page     int
+	Count        bool     `json:"count" validate:"boolean"`
+	Kind         []string `json:"kind"`
+	Status       []string `json:"status"`
+	PageSize     int      `json:"pagesize" validate:"gte=1"`
+	Page         int      `json:"page" validate:"gte=1"`
+	OutputFormat string   `json:"outputFormat"`
 }
 
 var connectionListFlagsProvided connectionListFlags
@@ -25,8 +29,10 @@ var connectionListFlagsProvided connectionListFlags
 var listConnectionsCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List all the connections",
-	Long: `List all available connections.
-Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/list`,
+	Long: "List all available connections.\n" +
+		"JSON and YAML output contain one page of results.\n" +
+		"--count takes precedence over the selected format.\n" +
+		"Find more information at: https://docs.meshery.io/reference/mesheryctl/connection/list",
 	Example: `
 // List all the connections
 mesheryctl connection list
@@ -42,6 +48,12 @@ mesheryctl connection list --kind [kind] --kind [kind] --status [status] --statu
 
 // Display total count of all available connections
 mesheryctl connection list --count
+
+// List connections as JSON for use in scripts
+mesheryctl connection list --output-format json
+
+// Print a specific page of connections as YAML
+mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 `,
 
 	Args: func(_ *cobra.Command, args []string) error {
@@ -52,29 +64,53 @@ mesheryctl connection list --count
 		return nil
 	},
 
+	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if err := mesheryctlflags.ValidateCmdFlags(cmd, &connectionListFlagsProvided); err != nil {
+			return err
+		}
+		format := connectionListFlagsProvided.OutputFormat
+		if !strings.EqualFold(format, "table") && display.ValidateOutputFormat(format) != nil {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", format))
+		}
+		return nil
+	},
+
 	RunE: func(cmd *cobra.Command, args []string) error {
-		urlPath := connectionApiPath
 		querySearch := url.Values{}
 
-		kindQuery, err := json.Marshal(connectionListFlagsProvided.kind)
-		if err != nil {
-			return utils.ErrMarshal(err)
+		// Filters are repeated query params (kind=a&kind=b, status=x&status=y),
+		// the standard convention across the API — no JSON encoding.
+		for _, kind := range connectionListFlagsProvided.Kind {
+			querySearch.Add("kind", kind)
 		}
-		if len(connectionListFlagsProvided.kind) > 0 {
-			utils.Log.Debug("Adding kind to query: ", string(kindQuery))
-			querySearch.Add("kind", string(kindQuery))
-		}
-
-		statusQuery, err := json.Marshal(connectionListFlagsProvided.status)
-		if err != nil {
-			return utils.ErrMarshal(err)
+		for _, status := range connectionListFlagsProvided.Status {
+			querySearch.Add("status", status)
 		}
 
-		if len(connectionListFlagsProvided.status) > 0 {
-			utils.Log.Debug("Adding status to query: ", string(statusQuery))
-			querySearch.Add("status", string(statusQuery))
+		format := connectionListFlagsProvided.OutputFormat
+		if !connectionListFlagsProvided.Count && !strings.EqualFold(format, "table") {
+			querySearch.Set("page", fmt.Sprint(connectionListFlagsProvided.Page-1))
+			querySearch.Set("pagesize", fmt.Sprint(connectionListFlagsProvided.PageSize))
+
+			// Preserve the API page object, including zero values and extra fields.
+			page, err := api.Fetch[map[string]json.RawMessage](connectionApiPath + "?" + querySearch.Encode())
+			if err != nil {
+				return err
+			}
+			if *page == nil {
+				err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected a connections page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
+				return err
+			}
+
+			factory := display.OutputFormatterFactory[map[string]json.RawMessage]{}
+			formatter, err := factory.New(format, *page)
+			if err != nil {
+				return err
+			}
+			return formatter.WithOutput(cmd.OutOrStdout()).Display()
 		}
 
+		urlPath := connectionApiPath
 		if len(querySearch) > 0 {
 			urlPath += fmt.Sprintf("?%s", querySearch.Encode())
 		}
@@ -86,10 +122,10 @@ mesheryctl connection list --count
 			UrlPath:          urlPath,
 			DataType:         "connection",
 			Header:           header,
-			Page:             connectionListFlagsProvided.page,
-			PageSize:         connectionListFlagsProvided.pageSize,
+			Page:             connectionListFlagsProvided.Page,
+			PageSize:         connectionListFlagsProvided.PageSize,
 			IsPage:           cmd.Flags().Changed("page"),
-			DisplayCountOnly: connectionListFlagsProvided.count,
+			DisplayCountOnly: connectionListFlagsProvided.Count,
 		}
 
 		return display.ListAsyncPagination(data, processConnectionData)
@@ -115,7 +151,7 @@ func getConnectionDetail(connection *connection.Connection) []string {
 		data[1] = "N/A"
 	}
 
-	data[2] = connection.Type
+	data[2] = connection.ConnectionType
 
 	data[3] = connection.Kind
 
@@ -128,9 +164,10 @@ func getConnectionDetail(connection *connection.Connection) []string {
 }
 
 func init() {
-	listConnectionsCmd.Flags().BoolVarP(&connectionListFlagsProvided.count, "count", "c", false, "Display the count of total available connections")
-	listConnectionsCmd.Flags().StringSliceVarP(&connectionListFlagsProvided.kind, "kind", "k", []string{}, "Filter connections by kind")
-	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.page, "page", "p", 1, "Page number")
-	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.pageSize, "pagesize", "", 10, "Number of connections per page")
-	listConnectionsCmd.Flags().StringSliceVarP(&connectionListFlagsProvided.status, "status", "s", []string{}, "Filter connections by status")
+	listConnectionsCmd.Flags().BoolVarP(&connectionListFlagsProvided.Count, "count", "c", false, "Display the count of total available connections")
+	listConnectionsCmd.Flags().StringSliceVarP(&connectionListFlagsProvided.Kind, "kind", "k", []string{}, "Filter connections by kind")
+	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.Page, "page", "p", 1, "Page number")
+	listConnectionsCmd.Flags().IntVarP(&connectionListFlagsProvided.PageSize, "pagesize", "", 10, "Number of connections per page")
+	listConnectionsCmd.Flags().StringSliceVarP(&connectionListFlagsProvided.Status, "status", "s", []string{}, "Filter connections by status")
+	listConnectionsCmd.Flags().StringVarP(&connectionListFlagsProvided.OutputFormat, "output-format", "o", "table", "Display format [table|json|yaml]")
 }

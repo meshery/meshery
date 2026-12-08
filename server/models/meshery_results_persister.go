@@ -16,22 +16,22 @@ type MesheryResultsPersister struct {
 // MesheryResultPage - represents a page of meshery results
 type MesheryResultPage struct {
 	Page       uint64           `json:"page"`
-	PageSize   uint64           `json:"page_size"`
-	TotalCount int              `json:"total_count"`
+	PageSize   uint64           `json:"pageSize"`
+	TotalCount int              `json:"totalCount"`
 	Results    []*MesheryResult `json:"results"`
 }
 
 type localMesheryResultDBRepresentation struct {
-	ID                 core.Uuid  `json:"meshery_id,omitempty"`
+	ID                 core.Uuid  `json:"mesheryId,omitempty"`
 	Name               string     `json:"name,omitempty"`
 	Mesh               string     `json:"mesh,omitempty"`
-	PerformanceProfile *core.Uuid `json:"performance_profile,omitempty"`
-	Result             []byte     `json:"runner_results,omitempty" gorm:"type:JSONB"`
+	PerformanceProfile *core.Uuid `json:"performanceProfile,omitempty"`
+	Result             []byte     `json:"runnerResults,omitempty" gorm:"type:JSONB"`
 
-	ServerMetrics     interface{} `json:"server_metrics,omitempty" gorm:"type:JSONB"`
-	ServerBoardConfig interface{} `json:"server_board_config,omitempty" gorm:"type:JSONB"`
+	ServerMetrics     interface{} `json:"serverMetrics,omitempty" gorm:"type:JSONB"`
+	ServerBoardConfig interface{} `json:"serverBoardConfig,omitempty" gorm:"type:JSONB"`
 
-	TestStartTime          *time.Time         `json:"test_start_time,omitempty"`
+	TestStartTime          *time.Time         `json:"testStartTime,omitempty"`
 	PerformanceProfileInfo PerformanceProfile `json:"-" gorm:"constraint:OnDelete:SET NULL;foreignKey:PerformanceProfile"`
 }
 
@@ -80,8 +80,11 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, log log
 func (mrp *MesheryResultsPersister) GetResult(key core.Uuid, log logger.Handler) (*MesheryResult, error) {
 	var lres localMesheryResultDBRepresentation
 
-	err := mrp.DB.Table("meshery_results").Find(&lres).Where("id = ?", key).Error
-	res := convertLocalRepresentationToMesheryResult(&lres, log)
+	err := mrp.DB.Table("meshery_results").Where("id = ?", key).First(&lres).Error
+	if err != nil {
+		return nil, err
+	}
+	res, err := convertLocalRepresentationToMesheryResult(&lres, log)
 	return res, err
 }
 
@@ -106,18 +109,23 @@ func marshalMesheryResultsPage(mrp *MesheryResultPage) []byte {
 
 func convertLocalRepresentationSliceToMesheryResultSlice(local []*localMesheryResultDBRepresentation, log logger.Handler) (res []*MesheryResult) {
 	for _, val := range local {
-		res = append(res, convertLocalRepresentationToMesheryResult(val, log))
+		r, _ := convertLocalRepresentationToMesheryResult(val, log)
+		if r != nil {
+			res = append(res, r)
+		}
 	}
 
 	return
 }
 
-func convertLocalRepresentationToMesheryResult(local *localMesheryResultDBRepresentation, log logger.Handler) *MesheryResult {
+func convertLocalRepresentationToMesheryResult(local *localMesheryResultDBRepresentation, log logger.Handler) (*MesheryResult, error) {
 	var jsonmap map[string]interface{}
 	if err := json.Unmarshal(local.Result, &jsonmap); err != nil {
 		err = ErrUnmarshal(err, "MesheryResult")
-		log.Error(err)
-		return nil
+		if log != nil {
+			log.Error(err)
+		}
+		return nil, err
 	}
 
 	res := &MesheryResult{
@@ -131,7 +139,7 @@ func convertLocalRepresentationToMesheryResult(local *localMesheryResultDBRepres
 		TestStartTime:      local.TestStartTime,
 	}
 
-	return res
+	return res, nil
 }
 
 func convertMesheryResultToLocalRepresentation(mr *MesheryResult) *localMesheryResultDBRepresentation {

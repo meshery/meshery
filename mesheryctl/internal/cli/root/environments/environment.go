@@ -38,16 +38,16 @@ Find more information at: https://docs.meshery.io/concepts/logical/environments
 	`,
 	Example: `
 // Create an environment in an organization
-mesheryctl environment create --orgID [orgID] --name [name] --description [description]
+mesheryctl environment create --orgId [orgId] --name [name] --description [description]
 
 // Delete an environment in an organization
 mesheryctl environment delete environment-id
 
 // List of registered environments in an organization
-mesheryctl environment list --orgID [orgID]
+mesheryctl environment list --orgId [orgId]
 
 // View a particular environment
-mesheryctl environment view --orgID [orgID]
+mesheryctl environment view --orgId [orgId]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -78,15 +78,21 @@ func init() {
 	EnvironmentCmd.AddCommand(availableSubcommands...)
 }
 
+var runSelectPrompt = utils.RunSelectPrompt
+
 // selectEnvironmentPrompt lets user to select an environment if environments are more than one
 func selectEnvironmentPrompt(environments []environment.Environment) (environment.Environment, error) {
+	if len(environments) == 0 {
+		return environment.Environment{}, nil
+	}
+
 	environmentNames := make([]string, len(environments))
 
 	for i, environment := range environments {
 		environmentNames[i] = fmt.Sprintf("ID: %s, Name: %s, Owner: %s, Organization: %s", environment.ID, environment.Name, environment.Owner, environment.OrganizationID)
 	}
 
-	i, err := utils.RunSelectPrompt("Select environment", environmentNames)
+	i, err := runSelectPrompt("Select environment", environmentNames)
 	if err != nil {
 		return environment.Environment{}, err
 	}

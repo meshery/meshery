@@ -1,16 +1,21 @@
 package policies
 
 import (
+	"encoding/json"
+	"strings"
+
 	patching "github.com/meshery/meshkit/utils/patching"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
+	"github.com/tidwall/sjson"
 )
 
 // Action operation constants.
 const (
 	UpdateComponentOp              = "update_component"
 	UpdateComponentConfigurationOp = "update_component_configuration"
+	RemoveComponentConfigurationOp = "remove_component_configuration"
 	DeleteComponentOp              = "delete_component"
 	AddComponentOp                 = "add_component"
 	UpdateRelationshipOp           = "update_relationship"
@@ -53,6 +58,9 @@ func (a PolicyAction) toPatternAction() pattern.Action {
 		value["id"] = a.ID
 		value["path"] = a.UpdatePath
 		value["value"] = a.UpdateValue
+	case RemoveComponentConfigurationOp:
+		value["id"] = a.ID
+		value["path"] = a.UpdatePath
 	case AddComponentOp:
 		if a.Component != nil {
 			if m, err := toGenericMap(a.Component); err == nil {
@@ -101,6 +109,14 @@ func newComponentUpdateAction(op, id string, path []string, value interface{}) P
 		ID:          id,
 		UpdatePath:  path,
 		UpdateValue: value,
+	}
+}
+
+func newComponentRemoveAction(id string, path []string) PolicyAction {
+	return PolicyAction{
+		Op:         RemoveComponentConfigurationOp,
+		ID:         id,
+		UpdatePath: path,
 	}
 }
 
@@ -230,8 +246,8 @@ func applyActionsToDesign(design *pattern.PatternFile, actions []PolicyAction) *
 	return result
 }
 
-// applyComponentConfigPatches applies UpdateComponentConfiguration and UpdateComponent
-// actions to component configurations in the design.
+// applyComponentConfigPatches applies UpdateComponentConfiguration, UpdateComponent,
+// and RemoveComponentConfiguration actions to component configurations in the design.
 func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAction) {
 	type updateEntry struct {
 		id    string
@@ -240,16 +256,19 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 	}
 
 	var updates []updateEntry
+	var removes []PolicyAction
 	for _, a := range actions {
-		if a.Op != UpdateComponentConfigurationOp && a.Op != UpdateComponentOp {
-			continue
-		}
 		if a.ID == "" {
 			continue
 		}
-		updates = append(updates, updateEntry{id: a.ID, path: a.UpdatePath, value: a.UpdateValue})
+		switch a.Op {
+		case UpdateComponentConfigurationOp, UpdateComponentOp:
+			updates = append(updates, updateEntry{id: a.ID, path: a.UpdatePath, value: a.UpdateValue})
+		case RemoveComponentConfigurationOp:
+			removes = append(removes, a)
+		}
 	}
-	if len(updates) == 0 {
+	if len(updates) == 0 && len(removes) == 0 {
 		return
 	}
 
@@ -265,13 +284,97 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 			}
 			patches = append(patches, patching.Patch{Path: path, Value: up.value})
 		}
-		if len(patches) == 0 {
-			continue
+		if len(patches) > 0 {
+			if updated, err := patching.ApplyPatches(comp.Configuration, patches); err == nil {
+				comp.Configuration = updated
+			}
 		}
-		updatedConfig, err := patching.ApplyPatches(comp.Configuration, patches)
-		if err != nil {
-			continue
+
+		var compRemoves []PolicyAction
+		for _, rm := range removes {
+			if rm.ID == comp.ID.String() {
+				compRemoves = append(compRemoves, rm)
+			}
 		}
-		comp.Configuration = updatedConfig
+		if len(compRemoves) > 0 {
+			compRemoves = orderCleanupActions(compRemoves)
+			comp.Configuration = applyConfigRemoves(comp.Configuration, compRemoves)
+		}
 	}
+}
+
+// sjsonPathSpecials are the characters gjson/sjson path syntax assigns meaning
+// to inside a key. Escaping them makes a path segment address a literal key.
+// The colon is included because sjson reads a leading ":" as force-object-key
+// syntax, so a literal key starting with ":" would otherwise be rewritten.
+//
+// This mirrors the escaping meshkit's patching package applies on the set side,
+// so a path means the same thing whether a relationship patch writes it or a
+// relationship delete removes it.
+const sjsonPathSpecials = `.*?|#@:`
+
+// sjsonPath joins a configuration path into an sjson path, escaping specials in
+// each segment so every segment addresses one literal key. Segments without
+// specials are emitted unchanged, so ordinary nested paths and numeric array
+// indices keep their existing meaning.
+func sjsonPath(path []string) string {
+	escaped := make([]string, len(path))
+	for i, segment := range path {
+		escaped[i] = escapeSjsonKey(segment)
+	}
+	return strings.Join(escaped, ".")
+}
+
+// escapeSjsonKey backslash-escapes gjson/sjson path specials in a single key.
+// The escape character itself is escaped first so backslashes already present
+// in a key survive the round trip.
+func escapeSjsonKey(key string) string {
+	if !strings.ContainsAny(key, sjsonPathSpecials+`\`) {
+		return key
+	}
+	var b strings.Builder
+	b.Grow(len(key) + 4)
+	for _, r := range key {
+		if r == '\\' || strings.ContainsRune(sjsonPathSpecials, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// applyConfigRemoves removes fields from a component's configuration via sjson.Delete.
+// Duplicate removals targeting the same component ID and complete path are deduplicated
+// so that actions from multiple selectors do not shift and delete subsequent array elements.
+func applyConfigRemoves(config map[string]interface{}, removes []PolicyAction) map[string]interface{} {
+	data, err := json.Marshal(config)
+	if err != nil {
+		return config
+	}
+	jsonStr := string(data)
+	seen := make(map[string]bool)
+	for _, rm := range removes {
+		path := rm.UpdatePath
+		if len(path) > 0 && path[0] == "configuration" {
+			path = path[1:]
+		}
+		if len(path) == 0 {
+			continue
+		}
+		sjPath := sjsonPath(path)
+		dedupKey := rm.ID + ":" + sjPath
+		if seen[dedupKey] {
+			continue
+		}
+		seen[dedupKey] = true
+		jsonStr, err = sjson.Delete(jsonStr, sjPath)
+		if err != nil {
+			return config
+		}
+	}
+	var result map[string]interface{}
+	if err := json.Unmarshal([]byte(jsonStr), &result); err != nil {
+		return config
+	}
+	return result
 }
