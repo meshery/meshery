@@ -1261,7 +1261,12 @@ type OperatorTracker struct {
 	mx                      sync.Mutex
 	ctxIDtoDeploymentStatus map[string]bool
 	clustersByKey           map[string]*operatorCluster
-	DisableOperator         bool
+	// departed holds, per consumer, cluster keys a successful context refresh
+	// moved it away from. claimOperator skips them, so a claim built from a
+	// snapshot taken before the refresh cannot re-add the previous cluster.
+	// Guarded by mx.
+	departed        map[string]map[string]struct{}
+	DisableOperator bool
 }
 
 func NewOperatorTracker(disabled bool) *OperatorTracker {
@@ -1547,7 +1552,9 @@ func (mch *MesheryControllersHelper) DeployUndeployedOperators(ot *OperatorTrack
 // disconnect, deletion or switch to embedded mode speaks for. Removal is
 // SetOperatorDeployment's alone, on an explicit request.
 func (mch *MesheryControllersHelper) ReleaseOperator(ot *OperatorTracker, k8sctx K8sContext) *MesheryControllersHelper {
-	if released, remaining := ot.releaseOperatorClaim(k8sctx); released && mch.log != nil {
+	released, remaining := ot.releaseOperatorClaim(k8sctx)
+	ot.forgetDeparted(k8sctx)
+	if released && mch.log != nil {
 		mch.log.Infof("Kubernetes context %s released Meshery Operator on cluster %q and left it installed; %d other connection(s) on this server still use it",
 			k8sctx.ID, k8sctx.Server, remaining)
 	}
