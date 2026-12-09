@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { getUserPrefQuerySpy, getMeshQuerySpy, canSpy, notifySpy, USER_PREF_RESULT, MESH_RESULT } =
@@ -63,7 +63,13 @@ vi.mock('@sistent/sistent', () => ({
 }));
 
 vi.mock('./PerformanceForm', () => ({ default: () => null }));
-vi.mock('./PerformanceFormActions', () => ({ default: () => null }));
+vi.mock('./PerformanceFormActions', () => ({
+  default: (props: any) => (
+    <button data-testid="run-test-btn" onClick={props.onRunTest}>
+      Run Test
+    </button>
+  ),
+}));
 vi.mock('./PerformanceTestResults', () => ({
   default: (props: any) => {
     const results = Array.isArray(props.testResult)
@@ -75,7 +81,11 @@ vi.mock('./PerformanceTestResults', () => ({
       <div
         data-testid="performance-results"
         data-result-ids={results.map((result: any) => result?.mesheryId ?? '').join(',')}
-      />
+      >
+        <button data-testid="results-back-btn" onClick={props.onBack}>
+          Back
+        </button>
+      </div>
     );
   },
 }));
@@ -186,5 +196,75 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(stream.close).toHaveBeenCalled();
     const notifiedTypes = notifySpy.mock.calls.map(([arg]: any[]) => arg?.event_type?.type);
     expect(notifiedTypes).not.toContain('error');
+  });
+
+  it('keeps stream open on post-success error, preserves Back navigation, and resets results on a second run', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    const streamA = eventSources[0];
+    const makeSuccess = (id: string) => ({
+      data: JSON.stringify({
+        status: 'success',
+        result: {
+          mesheryId: id,
+          name: 'load-test',
+          runnerResults: { URL: 'https://example.com', StartTime: '2026-01-01T00:00:00Z' },
+        },
+      }),
+    });
+
+    act(() => {
+      streamA.onmessage?.(makeSuccess('res-a1'));
+    });
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-a1',
+    );
+
+    // In-band error after first success should notify error but keep stream open
+    act(() => {
+      streamA.onmessage?.({
+        data: JSON.stringify({ status: 'error', message: 'context B failed' }),
+      });
+    });
+    expect(streamA.close).not.toHaveBeenCalled();
+    expect(notifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Load test did not run with msg: context B failed' }),
+    );
+
+    // Clicking Back should keep user on the form even when context C succeeds
+    fireEvent.click(screen.getByTestId('results-back-btn'));
+    expect(screen.queryByTestId('performance-results')).toBeNull();
+
+    const fetchNotifyCountBefore = notifySpy.mock.calls.filter(
+      ([arg]: any[]) => arg?.dataTestID === 'notify-fetch-data',
+    ).length;
+
+    act(() => {
+      streamA.onmessage?.(makeSuccess('res-a3'));
+    });
+    expect(screen.queryByTestId('performance-results')).toBeNull();
+    const fetchNotifyCountAfter = notifySpy.mock.calls.filter(
+      ([arg]: any[]) => arg?.dataTestID === 'notify-fetch-data',
+    ).length;
+    expect(fetchNotifyCountAfter).toBe(fetchNotifyCountBefore);
+
+    // Starting run B without remounting should replace run A's results instead of appending
+    fireEvent.click(screen.getByTestId('run-test-btn'));
+    await waitFor(() => expect(eventSources).toHaveLength(2));
+    const streamB = eventSources[1];
+
+    act(() => {
+      streamB.onmessage?.(makeSuccess('res-b1'));
+    });
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-b1',
+    );
   });
 });
