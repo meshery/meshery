@@ -22,7 +22,7 @@ The Meshery Adapter for Network Service Mesh includes a handful of sample applic
 
 ### 1. Hello NSM Application
 
-Watch this presentation to see the Hello NSM Application in-action:
+Watch this presentation to see the Hello NSM Application in action:
 
 {{< youtube id="4xKixsDTtdM" class="yt-embed-container" >}}
 
@@ -32,10 +32,10 @@ See on YouTube: [Adopting Network Service Mesh with Meshery](https://www.youtube
 
 _A simple example that connects a vpp based Pod to a Network Service using memif._
 
-The simplest possible case for Network Service Mesh is to have is connecting a Client via a vWire to another Pod that is providing a Network Service.
+The simplest possible case for Network Service Mesh is connecting a Client via a vWire to another Pod that is providing a Network Service.
 Network Service Mesh allows flexibility in the choice of mechanisms used to provide that vWire to a workload.
 
-The icmp responder example does this with kernel interfaces. The vpp-icmp-responder provides and consumes the same 'icmp-responder' Network Service, but has Client's and Endpoint's that use a [memif](https://www.youtube.com/watch?v=6aVr32WgY0Q) high speed memory interfaces to achieve performance unavailable via kernel interfaces.
+The icmp responder example does this with kernel interfaces. The vpp-icmp-responder provides and consumes the same 'icmp-responder' Network Service, but has Clients and Endpoints that use [memif](https://www.youtube.com/watch?v=6aVr32WgY0Q) high-speed memory interfaces to achieve performance unavailable via kernel interfaces.
 
 <a href="images/vpp-icmp-responder-example.svg">
   <img style="width:500px; background: white" src="images/vpp-icmp-responder-example.svg" />
@@ -78,7 +78,7 @@ To see the vpp-icmp-responder example in action, you can run:
 
 #### 3. ICMP Responder
 
-The simplest possible case for Network Service Mesh is to have is connecting a Client via a vWire to another Pod that is providing a Network Service. We call this case the ‘icmp-responder’ example, because it allows the client to ping the IP address of the Endpoint over the vWire.
+The simplest possible case for Network Service Mesh is connecting a Client via a vWire to another Pod that is providing a Network Service. We call this case the ‘icmp-responder’ example, because it allows the client to ping the IP address of the Endpoint over the vWire.
 
 <a href="images/icmp-responder-example.svg">
   <img style="width:500px; background: white" src="images/icmp-responder-example.svg" />
