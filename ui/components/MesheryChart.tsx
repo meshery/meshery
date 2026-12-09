@@ -443,6 +443,11 @@ function MesheryChart(props) {
   );
 }
 
+// Identity-based memo contract: array props (rawdata/data) count as equal
+// when their elements are identical, so callers passing fresh array literals
+// such as `data={[result]}` do not rebuild the Billboard chart on every
+// parent render. Callers must pass new element objects to change the chart;
+// mutating an element in place is treated as unchanged.
 const areMesheryChartPropsEqual = (prevProps, nextProps) => {
   const propKeys = new Set([...Object.keys(prevProps), ...Object.keys(nextProps)]);
   for (const key of propKeys) {
