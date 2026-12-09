@@ -184,7 +184,7 @@ const (
 	ErrInvalidPerformanceProfileCode      = "meshery-server-1502"
 	ErrInvalidWorkspaceCode               = "meshery-server-1504"
 	ErrInvalidEnvironmentCode             = "meshery-server-1505"
-	ErrMigrateConnectionTypeColumnCode    = "meshery-server-1520"
+	ErrMigrateConnectionTypeColumnCode    = "meshery-server-1521"
 )
 
 var (

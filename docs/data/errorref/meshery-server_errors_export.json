@@ -4572,8 +4572,17 @@
         "suggested_remediation": "Open the container's logs console instead; it does not need a shell.\nRequest a command that exists in the image with the `command` query parameter.\nAttach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
       },
       "1520": {
-        "name": "ErrMigrateConnectionTypeColumnCode",
+        "name": "ErrMarkAllReadCode",
         "code": "1520",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Could not mark all notifications as read.",
+        "probable_cause": "The database is unavailable.\nThe remote provider is unreachable or rejected the request.\nThe current provider does not support event persistence.",
+        "suggested_remediation": "Retry the request.\nVerify the configured provider is reachable and supports event persistence."
+      },
+      "1521": {
+        "name": "ErrMigrateConnectionTypeColumnCode",
+        "code": "1521",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Meshery Server could not copy connection types into the column it now reads them from",

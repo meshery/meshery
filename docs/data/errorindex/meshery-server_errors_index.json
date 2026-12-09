@@ -8076,12 +8076,32 @@
     },
     {
       "code": "meshery-server-1520",
-      "moniker": "ErrMigrateConnectionTypeColumnCode",
+      "moniker": "ErrMarkAllReadCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1520",
+      "severity": "alert",
+      "shortDescription": "Could not mark all notifications as read.",
+      "probableCause": [
+        "The database is unavailable.",
+        "The remote provider is unreachable or rejected the request.",
+        "The current provider does not support event persistence."
+      ],
+      "suggestedRemediation": [
+        "Retry the request.",
+        "Verify the configured provider is reachable and supports event persistence."
+      ]
+    },
+    {
+      "code": "meshery-server-1521",
+      "moniker": "ErrMigrateConnectionTypeColumnCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1521",
       "severity": "alert",
       "shortDescription": "Meshery Server could not copy connection types into the column it now reads them from",
       "probableCause": [
