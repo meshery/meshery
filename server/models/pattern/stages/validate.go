@@ -199,5 +199,5 @@ func componentSchemaCacheKey(wc component.ComponentDefinition) string {
 		modelName = wc.Model.Name
 		modelVersion = wc.Model.Model.Version
 	}
-	return fmt.Sprintf("%s|%s|%s|%s|%s", wc.ID.String(), modelName, modelVersion, wc.Component.Kind, wc.Component.Version)
+	return fmt.Sprintf("%s|%s|%s|%s", modelName, modelVersion, wc.Component.Kind, wc.Component.Version)
 }

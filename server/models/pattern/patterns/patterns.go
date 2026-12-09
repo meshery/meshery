@@ -2,6 +2,7 @@ package patterns
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -73,7 +74,7 @@ func Process(ctx context.Context, kconfigs []string, componets []component.Compo
 	msgs, procErr := ProcessWithClients(ctx, kclis, componets, isDel, patternName, ec, userID, provider, connection, skipCrdAndOperator, upgradeExistingRelease)
 	if initErr != nil {
 		if procErr != nil {
-			return msgs, mergeErrors([]error{initErr, procErr})
+			return msgs, errors.Join(initErr, procErr)
 		}
 		return msgs, initErr
 	}

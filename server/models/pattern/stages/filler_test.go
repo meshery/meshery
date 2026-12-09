@@ -538,7 +538,8 @@ func TestPatternHasFillerReferences_SkipsCleanDesigns(t *testing.T) {
 				"configuration": {
 					"metadata": {"namespace": "default"},
 					"spec": {"env": ["$(POD_NAME)", "$HOME"]}
-				}
+				},
+				"metadata": {"dependsOn": ["db"]}
 			}
 		]
 	}`
@@ -558,6 +559,33 @@ func TestPatternHasFillerReferences_SkipsCleanDesigns(t *testing.T) {
 	})
 	if !nextCalled || stageErr != nil {
 		t.Fatalf("Filler on clean design: nextCalled=%v err=%v", nextCalled, stageErr)
+	}
+	deps, ok := cleanPattern.Components[0].Metadata.AdditionalProperties["dependsOn"].([]string)
+	if !ok || len(deps) != 1 || deps[0] != "db" {
+		t.Fatalf("expected clean design dependsOn normalized to []string{\"db\"}, got %#v", cleanPattern.Components[0].Metadata.AdditionalProperties["dependsOn"])
+	}
+
+	// Malformed dependsOn must still be rejected when there are no $(#ref...) references.
+	badJSON := `{
+		"name": "bad-deps-design",
+		"components": [{
+			"id": "11111111-1111-1111-1111-111111111111",
+			"displayName": "web",
+			"component": {"kind": "Deployment", "version": "apps/v1"},
+			"model": {"name": "kubernetes", "model": {"version": "v1.25.0"}},
+			"metadata": {"dependsOn": "not-a-list"}
+		}]
+	}`
+	var badDepsPattern pattern.PatternFile
+	if err := json.Unmarshal([]byte(badJSON), &badDepsPattern); err != nil {
+		t.Fatalf("unmarshal bad deps design: %v", err)
+	}
+	var badErr error
+	Filler(true)(&Data{Pattern: &badDepsPattern}, nil, func(_ *Data, err error) {
+		badErr = err
+	})
+	if badErr == nil {
+		t.Fatal("expected malformed dependsOn on reference-free design to be rejected")
 	}
 
 	// Verify detection across each supported reference target field.

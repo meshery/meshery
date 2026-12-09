@@ -171,6 +171,16 @@ func TestProvisionPoolsAdapterClientAcrossComponents(t *testing.T) {
 	if open := adapter.waitForNoOpenConns(); open != 0 {
 		t.Errorf("expected pooled adapter client to close on sap.close(), still open: %d", open)
 	}
+
+	if _, closedErr := sap.Provision(stages.CompConfigPair{
+		Component: *comp,
+		Hosts:     []connection.Connection{host},
+	}); closedErr == nil {
+		t.Fatal("expected Provision after sap.close() to fail instead of leaking a new pooled connection")
+	}
+	if total := adapter.totalConns.Load(); total != 1 {
+		t.Errorf("expected no new connections after sap.close(), got %d", total)
+	}
 }
 
 func TestServiceActionProviderCachesKubeClientsOnce(t *testing.T) {

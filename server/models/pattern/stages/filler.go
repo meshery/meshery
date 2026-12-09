@@ -53,9 +53,19 @@ func FillerWithLogger(skipPrintLogs bool, log logger.Handler) ChainStageFunction
 			next(data, err)
 			return
 		}
-		if data == nil || data.Pattern == nil || !patternHasFillerReferences(data.Pattern) {
+		if data == nil || data.Pattern == nil {
 			if next != nil {
 				next(data, nil)
+			}
+			return
+		}
+		if !patternHasFillerReferences(data.Pattern) {
+			// Skip full-design flattening when no $(#ref...) exists, while
+			// still normalizing dependsOn ([]interface{} -> []string) and
+			// checking namespace/dependsOn field shapes.
+			err = normalizeWithoutReferences(data.Pattern)
+			if next != nil {
+				next(data, err)
 			}
 			return
 		}
@@ -126,6 +136,24 @@ func patternHasFillerReferences(p *pattern.PatternFile) bool {
 		}
 	}
 	return false
+}
+
+// normalizeWithoutReferences runs dependency normalization/validation and
+// namespace type validation across components without flattening the design.
+func normalizeWithoutReferences(p *pattern.PatternFile) error {
+	var errs []error
+	for _, component := range p.Components {
+		if component == nil {
+			continue
+		}
+		if err := fillDependsOn(p.Name, component, nil); err != nil {
+			errs = append(errs, resolveReferenceError(err))
+		}
+		if err := fillNamespace(component, nil); err != nil {
+			errs = append(errs, resolveReferenceError(err))
+		}
+	}
+	return mergeErrors(errs)
 }
 
 // fill resolves references across all components within the design pattern file.

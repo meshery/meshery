@@ -358,9 +358,10 @@ type serviceActionProvider struct {
 	kubeClients     []*meshkube.Client
 	kubeClientsErr  error
 
-	poolAdapterClients bool
-	adapterClientsMu   sync.Mutex
-	adapterClients     map[string]*meshes.MeshClient
+	poolAdapterClients   bool
+	adapterClientsMu     sync.Mutex
+	adapterClients       map[string]*meshes.MeshClient
+	adapterClientsClosed bool
 }
 
 func (sap *serviceActionProvider) sortedKubeconfigs() []string {
@@ -397,6 +398,9 @@ func (sap *serviceActionProvider) getAdapterClient(ctx context.Context, addr str
 
 	sap.adapterClientsMu.Lock()
 	defer sap.adapterClientsMu.Unlock()
+	if sap.adapterClientsClosed {
+		return nil, true, fmt.Errorf("adapter client pool is closed")
+	}
 	if sap.adapterClients == nil {
 		sap.adapterClients = make(map[string]*meshes.MeshClient)
 	}
@@ -413,6 +417,7 @@ func (sap *serviceActionProvider) getAdapterClient(ctx context.Context, addr str
 
 func (sap *serviceActionProvider) close() {
 	sap.adapterClientsMu.Lock()
+	sap.adapterClientsClosed = true
 	clients := sap.adapterClients
 	sap.adapterClients = nil
 	sap.adapterClientsMu.Unlock()
@@ -686,7 +691,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			)
 			if initErr != nil {
 				if err != nil {
-					return resp, fmt.Errorf("%v\n%v", initErr, err)
+					return resp, fmt.Errorf("%w\n%w", initErr, err)
 				}
 				return resp, initErr
 			}
