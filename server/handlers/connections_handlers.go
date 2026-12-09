@@ -487,7 +487,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 		var convErr error
 		pageSize, convErr = strconv.Atoi(pageSizeStr)
 		if convErr != nil {
-			http.Error(w, "invalid pageSize parameter", http.StatusBadRequest)
+			writeJSONError(w, "invalid pageSize parameter", http.StatusBadRequest)
 			return
 		}
 	}
