@@ -12,11 +12,11 @@ components:
 - name: field-export
   colorIcon: extensions/models/aws-iam-controller/components/field-export/icons/color/field-export-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/field-export/icons/white/field-export-white.svg
-  description: 
+  description:
 - name: adopted-resource
   colorIcon: extensions/models/aws-iam-controller/components/adopted-resource/icons/color/adopted-resource-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/adopted-resource/icons/white/adopted-resource-white.svg
-  description: 
+  description:
 - name: group
   colorIcon: extensions/models/aws-iam-controller/components/group/icons/color/group-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/group/icons/white/group-white.svg
@@ -62,7 +62,7 @@ components:
   whiteIcon: extensions/models/aws-iam-controller/components/workload-identity-template/icons/white/workload-identity-template-white.svg
   description: 
 components-count: 13
-relationships: 
+relationships:
 - type: "binding"
   kind: "edge"
   description: ""
