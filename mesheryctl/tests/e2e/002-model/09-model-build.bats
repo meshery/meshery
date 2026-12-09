@@ -10,6 +10,8 @@ setup() {
     MODEL_DIR="$BATS_TEST_TMPDIR/models"
     OUTPUT_DIR="$BATS_TEST_TMPDIR/output"
 
+    MESHERYCTL_BIN="$(cd "$(dirname "$MESHERYCTL_BIN")" && pwd)/$(basename "$MESHERYCTL_BIN")"
+
     mkdir -p "$MODEL_DIR" "$OUTPUT_DIR"
     cd "$OUTPUT_DIR"
 }
