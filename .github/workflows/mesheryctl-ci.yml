@@ -20,19 +20,13 @@ jobs:
     if: "always() && github.event_name != 'pull_request' && github.repository == 'meshery/meshery' "
     runs-on: ubuntu-24.04
     steps:
-      - name: Skip if needed
-        run: |
-          echo "this is it ${{ needs.SkipIfNeeded.outputs.skipdocupdate }} "
-          if [ "${{github.event_name }}" == "push" ];then
-            echo "version=edge" >> $GITHUB_ENV
-          fi
-          if [ "${{github.event_name }}" == "release" ];then
-            echo "version=${GITHUB_REF/refs\/tags\//}" >> $GITHUB_ENV
-          fi
       - uses: actions/checkout@v6
         with:
           repository: meshery/meshery
           token: ${{ secrets.GH_ACCESS_TOKEN }}
+      # Pull before deleting/regenerating docs so a concurrent master push does not fail on a dirty working tree.
+      - name: Pull changes from remote
+        run: git pull --rebase origin master
       - name: Setup go
         uses: actions/setup-go@v6
         with:
@@ -45,9 +39,6 @@ jobs:
         run: |
           cd mesheryctl
           make docs
-
-      - name: Pull changes from remote
-        run: git pull origin master
 
       - name: Commit ✅
         uses: stefanzweifel/git-auto-commit-action@v7
