@@ -364,6 +364,7 @@ const MesheryPerformanceComponent_ = (props) => {
     closeEventStream();
     hasReceivedResultRef.current = false;
     hasReceivedInBandErrorRef.current = false;
+    setTestResult(undefined);
     eventStream = new EventSource(url);
     eventStream.onmessage = handleEvents();
     // A multi-context run sends one success (or error) per context, so
