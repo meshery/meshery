@@ -22,7 +22,7 @@ To build and run Meshery server from source:
 
 Any time changes are made to the Go code, you will have to stop the server and run the above command again.
 Once Meshery Server is up and running, open `http://localhost:9081` and select your **Cloud Provider** to use the built [Meshery UI]({{< ref "project/contributing/ui/ui#contributing-ui" >}}) served directly by Meshery Server. You might not see the UI until its static assets are built with `make ui-build`.
-If you also run the Next.js UI development server separately (`make ui`), select your **Cloud Provider** at `http://localhost:9081` before opening the UI development server on port `3000`.
+If you also run the Next.js UI development server separately (`make ui` in a separate terminal, with Meshery Server still running), select your **Cloud Provider** at `http://localhost:9081` before opening the UI development server on port `3000`.
 
 **Please note**: If you get error while starting the server as **"Meshery Development Incompatible"** then follow the below guideline 👇
 
