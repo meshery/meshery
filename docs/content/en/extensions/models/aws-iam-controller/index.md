@@ -20,11 +20,11 @@ components:
 - name: group
   colorIcon: extensions/models/aws-iam-controller/components/group/icons/color/group-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/group/icons/white/group-white.svg
-  description: 
+  description:
 - name: instance-profile
   colorIcon: extensions/models/aws-iam-controller/components/instance-profile/icons/color/instance-profile-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/instance-profile/icons/white/instance-profile-white.svg
-  description: 
+  description:
 - name: policy
   colorIcon: extensions/models/aws-iam-controller/components/policy/icons/color/policy-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/policy/icons/white/policy-white.svg
@@ -60,7 +60,7 @@ components:
 - name: workload-identity-template
   colorIcon: extensions/models/aws-iam-controller/components/workload-identity-template/icons/color/workload-identity-template-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/workload-identity-template/icons/white/workload-identity-template-white.svg
-  description: 
+  description:
 components-count: 13
 relationships:
 - type: "binding"
