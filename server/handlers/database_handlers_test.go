@@ -229,3 +229,66 @@ func TestGetSystemDatabase_Ordering(t *testing.T) {
 		})
 	}
 }
+
+func TestGetSystemDatabase_NilGuards(t *testing.T) {
+	dbHandler := newSystemDatabaseTestDB(t)
+	validReq := func() *http.Request {
+		return httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+	}
+
+	tests := []struct {
+		name       string
+		handler    *Handler
+		req        *http.Request
+		wantStatus int
+	}{
+		{
+			name:       "nil handler",
+			handler:    nil,
+			req:        validReq(),
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name:       "nil dbHandler",
+			handler:    &Handler{},
+			req:        validReq(),
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name:       "nil DB inside dbHandler",
+			handler:    &Handler{dbHandler: &database.Handler{}},
+			req:        validReq(),
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name:       "nil request",
+			handler:    &Handler{dbHandler: dbHandler},
+			req:        nil,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "nil request URL",
+			handler:    &Handler{dbHandler: dbHandler},
+			req:        &http.Request{},
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rw := httptest.NewRecorder()
+			require.NotPanics(t, func() {
+				tc.handler.GetSystemDatabase(rw, tc.req, nil, nil, nil)
+			})
+			assert.Equal(t, tc.wantStatus, rw.Code, rw.Body.String())
+		})
+	}
+
+	t.Run("nil logger on response write error", func(t *testing.T) {
+		h := &Handler{dbHandler: dbHandler}
+		fw := &failingResponseWriter{}
+		require.NotPanics(t, func() {
+			h.GetSystemDatabase(fw, validReq(), nil, nil, nil)
+		})
+	})
+}
