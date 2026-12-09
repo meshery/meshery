@@ -130,6 +130,16 @@ const ConsoleShell: React.FC<ConsoleShellProps> = ({
     onModeChange('docked');
   }, [area, dockHeight, floatRect, onModeChange]);
 
+  const stopTrackingRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => stopTrackingRef.current?.(), []);
+
+  useEffect(() => {
+    if (!open || minimized) {
+      stopTrackingRef.current?.();
+    }
+  }, [open, minimized]);
+
   /**
    * Tracks a pointer until it is released. The listeners go on the window, not the
    * frame: a pointer moving faster than React can re-render leaves the frame
@@ -137,11 +147,16 @@ const ConsoleShell: React.FC<ConsoleShellProps> = ({
    * than no drag at all.
    */
   const track = (onMove: (event: PointerEvent) => void) => {
+    stopTrackingRef.current?.();
     const stop = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
+      if (stopTrackingRef.current === stop) {
+        stopTrackingRef.current = null;
+      }
     };
+    stopTrackingRef.current = stop;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', stop);
     window.addEventListener('pointercancel', stop);
