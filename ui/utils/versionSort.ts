@@ -1,8 +1,9 @@
 import { compose } from 'lodash/fp';
 import { WILDCARD_V } from './hooks/useMeshModelComponents';
 
-// Kubernetes API version shape: v<major>[(alpha|beta)<minor>], e.g. v2, v1beta1, v2alpha3.
-const KUBE_VERSION = /^v(\d+)(?:(alpha|beta)(\d+))?$/;
+// Kubernetes API version shape: v<major>[(alpha|beta)[<minor>]], e.g. v2, v1beta1, v2alpha3.
+// The pre-release number is optional so a bare label (v2beta) still orders by major.
+const KUBE_VERSION = /^v(\d+)(?:(alpha|beta)(\d*))?$/;
 
 /** Drop the API group of a Kubernetes apiVersion ("autoscaling/v2" -> "v2"). */
 function versionWithoutGroup(apiVersion: string): string {
