@@ -2112,3 +2112,76 @@ func TestRemoteProviderExtractTokenPreservesRefreshProviderStatus(t *testing.T) 
 		})
 	}
 }
+
+func TestRemoteProviderRefresh429DoesNotInstallTombstone(t *testing.T) {
+	var attempts atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, "rate limit exceeded")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"token":"refreshed-after-429"}`)
+	}))
+	t.Cleanup(server.Close)
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	_, firstErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if firstErr == nil {
+		t.Fatal("expected first refresh to fail with HTTP 429")
+	}
+	if status, ok := httputil.ProviderStatusCode(firstErr); !ok || status != http.StatusTooManyRequests {
+		t.Fatalf("first refresh status = (%d, %t), want (429, true): %v", status, ok, firstErr)
+	}
+	if retryAfter, ok := httputil.ProviderRetryAfterSeconds(firstErr); !ok || retryAfter != "2" {
+		t.Fatalf("first refresh Retry-After = (%q, %t), want (\"2\", true)", retryAfter, ok)
+	}
+
+	key := tokenRefreshKey("original-token")
+	provider.TokenStoreMut.Lock()
+	entry := provider.refreshCalls[key]
+	provider.TokenStoreMut.Unlock()
+	if entry != nil {
+		t.Fatalf("expected HTTP 429 not to install a tombstone, got %+v", entry)
+	}
+
+	extractReq := httptest.NewRequest(http.MethodGet, "/api/user/token", nil)
+	extractReq.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "original-token"})
+	extractRec := httptest.NewRecorder()
+	provider.ExtractToken(extractRec, extractReq)
+	if extractRec.Code != http.StatusOK {
+		t.Fatalf("ExtractToken after 429 status = %d, want %d; body: %s",
+			extractRec.Code, http.StatusOK, extractRec.Body.String())
+	}
+
+	token, secondErr := provider.refreshTokenWithContext(context.Background(), "original-token")
+	if secondErr != nil {
+		t.Fatalf("retry after 429 returned error: %v", secondErr)
+	}
+	if token != "refreshed-after-429" {
+		t.Fatalf("retry after 429 token = %q, want %q", token, "refreshed-after-429")
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("HTTP attempts = %d, want 2", got)
+	}
+
+	cachedReq := httptest.NewRequest(http.MethodGet, "/api/user/token", nil)
+	cachedReq.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "original-token"})
+	cachedRec := httptest.NewRecorder()
+	provider.ExtractToken(cachedRec, cachedReq)
+	if cachedRec.Code != http.StatusOK {
+		t.Fatalf("ExtractToken after retry status = %d, want %d; body: %s",
+			cachedRec.Code, http.StatusOK, cachedRec.Body.String())
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(cachedRec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode ExtractToken response: %v", err)
+	}
+	if payload[TokenCookieName] != "refreshed-after-429" {
+		t.Fatalf("ExtractToken token = %q, want %q", payload[TokenCookieName], "refreshed-after-429")
+	}
+}

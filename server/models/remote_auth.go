@@ -226,7 +226,10 @@ func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string
 	call.token = newToken
 	// Do not retain provider response bodies in the refresh-call map. An
 	// ambiguous outcome needs only a replay-blocking marker for its lifetime.
-	call.outcomeUnknown = err != nil && !isSafeTokenRefreshDialError(err)
+	status, hasStatus := httputil.ProviderStatusCode(err)
+	call.outcomeUnknown = err != nil &&
+		!isSafeTokenRefreshDialError(err) &&
+		(!hasStatus || status != http.StatusTooManyRequests)
 	// Preserve the original error for callers waiting on this refresh.
 	// Later callers see only the tombstone sentinel, not a retained response body.
 	call.err = err
