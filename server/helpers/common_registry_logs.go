@@ -42,7 +42,10 @@ type logRegistryHandler struct {
 	RegisterAttempts map[string]*EntityTypeCountWithErrors
 }
 
-var LogHandler logRegistryHandler
+var (
+	LogHandler    logRegistryHandler
+	registryLogMu sync.Mutex
+)
 
 func init() {
 	LogHandler = logRegistryHandler{
@@ -51,20 +54,89 @@ func init() {
 	}
 }
 
-func HandleError(c connection.Connection, en entity.Entity, err error, isModelError bool, isRegistrantError bool) {
+// attemptsFor returns the per-registrant counters, creating them under registryLogMu.
+// Callers lock attempts.mu before touching the inner maps, and never hold attempts.mu
+// while taking registryLogMu.
+func attemptsFor(host string) *EntityTypeCountWithErrors {
+	registryLogMu.Lock()
+	defer registryLogMu.Unlock()
+
 	if LogHandler.RegisterAttempts == nil {
 		LogHandler.RegisterAttempts = make(map[string]*EntityTypeCountWithErrors)
 	}
 
-	if LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)] == nil {
-		LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)] = &EntityTypeCountWithErrors{
+	attempts := LogHandler.RegisterAttempts[host]
+	if attempts == nil {
+		attempts = &EntityTypeCountWithErrors{
 			Model:        make(map[string]EntityErrorCount),
 			Component:    make(map[string]EntityErrorCount),
 			Relationship: make(map[core.Uuid]EntityErrorCount),
 			Policy:       make(map[core.Uuid]EntityErrorCount),
 			Registry:     make(map[string]EntityErrorCount),
 		}
+		LogHandler.RegisterAttempts[host] = attempts
+		return attempts
 	}
+
+	if attempts.Model == nil {
+		attempts.Model = make(map[string]EntityErrorCount)
+	}
+	if attempts.Component == nil {
+		attempts.Component = make(map[string]EntityErrorCount)
+	}
+	if attempts.Relationship == nil {
+		attempts.Relationship = make(map[core.Uuid]EntityErrorCount)
+	}
+	if attempts.Policy == nil {
+		attempts.Policy = make(map[core.Uuid]EntityErrorCount)
+	}
+	if attempts.Registry == nil {
+		attempts.Registry = make(map[string]EntityErrorCount)
+	}
+	return attempts
+}
+
+func withAttempts(host string, fn func(*EntityTypeCountWithErrors)) {
+	attempts := attemptsFor(host)
+	attempts.mu.Lock()
+	defer attempts.mu.Unlock()
+	fn(attempts)
+}
+
+func recordStringAttempt(m map[string]EntityErrorCount, key string, err error) int {
+	if entityCount, ok := m[key]; ok {
+		entityCount.Attempt++
+		m[key] = entityCount
+		return entityCount.Attempt
+	}
+	m[key] = EntityErrorCount{Attempt: 1, Error: err}
+	return 1
+}
+
+func recordUUIDAttempt(m map[core.Uuid]EntityErrorCount, key core.Uuid, err error) int {
+	if entityCount, ok := m[key]; ok {
+		entityCount.Attempt++
+		m[key] = entityCount
+		return entityCount.Attempt
+	}
+	m[key] = EntityErrorCount{Attempt: 1, Error: err}
+	return 1
+}
+
+func incrementSummary(host string, update func(*_models.EntitySummary)) {
+	registryLogMu.Lock()
+	defer registryLogMu.Unlock()
+
+	if LogHandler.NonImportModel == nil {
+		LogHandler.NonImportModel = make(map[string]_models.EntitySummary)
+	}
+	current := LogHandler.NonImportModel[host]
+	update(&current)
+	LogHandler.NonImportModel[host] = current
+}
+
+func HandleError(c connection.Connection, en entity.Entity, err error, isModelError bool, isRegistrantError bool) {
+	host := meshmodel.HostnameToPascalCase(c.Kind)
 
 	switch entity := en.(type) {
 	case *component.ComponentDefinition:
@@ -76,19 +148,14 @@ func HandleError(c connection.Connection, en entity.Entity, err error, isModelEr
 		if err != nil {
 			handleModelOrRegistrantError(c, entity.Model.Name, err, isModelError, isRegistrantError)
 
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Lock()
-			if entityCount, ok := LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Component[entityName]; ok {
-				entityCount.Attempt++
-				LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Component[entityName] = entityCount
-			} else {
-				LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Component[entityName] = EntityErrorCount{Attempt: 1, Error: err}
-			}
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Unlock()
-
-			if LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Component[entityName].Attempt == 1 {
-				currentValue := LogHandler.NonImportModel[meshmodel.HostnameToPascalCase(c.Kind)]
-				currentValue.Components++
-				LogHandler.NonImportModel[meshmodel.HostnameToPascalCase(c.Kind)] = currentValue
+			var attempt int
+			withAttempts(host, func(attempts *EntityTypeCountWithErrors) {
+				attempt = recordStringAttempt(attempts.Component, entityName, err)
+			})
+			if attempt == 1 {
+				incrementSummary(host, func(summary *_models.EntitySummary) {
+					summary.Components++
+				})
 			}
 		}
 
@@ -96,66 +163,44 @@ func HandleError(c connection.Connection, en entity.Entity, err error, isModelEr
 		if err != nil {
 			handleModelOrRegistrantError(c, entity.Model.Name, err, isModelError, isRegistrantError)
 
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Lock()
-			if entityCount, ok := LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Relationship[entity.GetID()]; ok {
-				entityCount.Attempt++
-				LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Relationship[entity.GetID()] = entityCount
-			} else {
-				LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Relationship[entity.GetID()] = EntityErrorCount{Attempt: 1, Error: err}
-			}
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Unlock()
-
-			if LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Relationship[entity.GetID()].Attempt == 1 {
-				currentValue := LogHandler.NonImportModel[meshmodel.HostnameToPascalCase(c.Kind)]
-				currentValue.Relationships++
-				LogHandler.NonImportModel[meshmodel.HostnameToPascalCase(c.Kind)] = currentValue
+			var attempt int
+			withAttempts(host, func(attempts *EntityTypeCountWithErrors) {
+				attempt = recordUUIDAttempt(attempts.Relationship, entity.GetID(), err)
+			})
+			if attempt == 1 {
+				incrementSummary(host, func(summary *_models.EntitySummary) {
+					summary.Relationships++
+				})
 			}
 		}
 	}
 }
 
 func handleModelOrRegistrantError(c connection.Connection, modelName string, err error, isModelError, isRegistrantError bool) {
-	if LogHandler.RegisterAttempts == nil {
-		LogHandler.RegisterAttempts = make(map[string]*EntityTypeCountWithErrors)
-	}
-
-	if LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)] == nil {
-		LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)] = &EntityTypeCountWithErrors{
-			Model:    make(map[string]EntityErrorCount),
-			Registry: make(map[string]EntityErrorCount),
-		}
-	}
+	host := meshmodel.HostnameToPascalCase(c.Kind)
 
 	switch {
 	case isModelError:
-		LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Lock()
-		if entityCount, ok := LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Model[modelName]; ok {
-			entityCount.Attempt++
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Model[modelName] = entityCount
-		} else {
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Model[modelName] = EntityErrorCount{Attempt: 1, Error: err}
-		}
-		LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Unlock()
-
-		if LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Model[modelName].Attempt == 1 {
-			currentValue := LogHandler.NonImportModel[meshmodel.HostnameToPascalCase(c.Kind)]
-			currentValue.Models++
-			LogHandler.NonImportModel[meshmodel.HostnameToPascalCase(c.Kind)] = currentValue
+		var attempt int
+		withAttempts(host, func(attempts *EntityTypeCountWithErrors) {
+			attempt = recordStringAttempt(attempts.Model, modelName, err)
+		})
+		if attempt == 1 {
+			incrementSummary(host, func(summary *_models.EntitySummary) {
+				summary.Models++
+			})
 		}
 	case isRegistrantError:
-		LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Lock()
-		if entityCount, ok := LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Registry[meshmodel.HostnameToPascalCase(c.Kind)]; ok {
-			entityCount.Attempt++
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Registry[meshmodel.HostnameToPascalCase(c.Kind)] = entityCount
-		} else {
-			LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].Registry[meshmodel.HostnameToPascalCase(c.Kind)] = EntityErrorCount{Attempt: 1}
-		}
-		LogHandler.RegisterAttempts[meshmodel.HostnameToPascalCase(c.Kind)].mu.Unlock()
+		withAttempts(host, func(attempts *EntityTypeCountWithErrors) {
+			recordStringAttempt(attempts.Registry, host, nil)
+		})
 	}
 }
 
 func FailedMsgCompute(failedMsg string, hostName string) (string, error) {
+	registryLogMu.Lock()
 	nonImportModel := LogHandler.NonImportModel[hostName]
+	registryLogMu.Unlock()
 
 	if nonImportModel.Models > 0 || nonImportModel.Components > 0 || nonImportModel.Relationships > 0 || nonImportModel.Policies > 0 {
 		failedMsg = "Failed to import"
@@ -206,9 +251,35 @@ func WriteLogsToFiles() error {
 	// Initialize the formatted log message
 	var logMessage strings.Builder
 
-	// Marshal RegisterAttempts without empty entries
-	nonEmptyRegisterAttempts := make(map[string]*EntityTypeCountWithErrors)
+	// Copy the counters under the same locks the writers use, then format outside the lock.
+	type attemptSnapshot struct {
+		Model        map[string]EntityErrorCount
+		Component    map[string]EntityErrorCount
+		Relationship map[core.Uuid]EntityErrorCount
+		Policy       map[core.Uuid]EntityErrorCount
+		Registry     map[string]EntityErrorCount
+	}
+
+	registryLogMu.Lock()
+	snapshots := make(map[string]attemptSnapshot, len(LogHandler.RegisterAttempts))
 	for host, attempts := range LogHandler.RegisterAttempts {
+		if attempts == nil {
+			continue
+		}
+		attempts.mu.Lock()
+		snapshots[host] = attemptSnapshot{
+			Model:        cloneStringCounts(attempts.Model),
+			Component:    cloneStringCounts(attempts.Component),
+			Relationship: cloneUUIDCounts(attempts.Relationship),
+			Policy:       cloneUUIDCounts(attempts.Policy),
+			Registry:     cloneStringCounts(attempts.Registry),
+		}
+		attempts.mu.Unlock()
+	}
+	registryLogMu.Unlock()
+
+	nonEmptyRegisterAttempts := make(map[string]*EntityTypeCountWithErrors)
+	for host, attempts := range snapshots {
 		nonEmptyEntity := EntityTypeCountWithErrors{
 			Model:        filterEmpty(attempts.Model),
 			Component:    filterEmpty(attempts.Component),
@@ -235,6 +306,22 @@ func WriteLogsToFiles() error {
 		return meshmodel.ErrWritingRegisteryAttempts(err)
 	}
 	return nil
+}
+
+func cloneStringCounts(in map[string]EntityErrorCount) map[string]EntityErrorCount {
+	out := make(map[string]EntityErrorCount, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
+}
+
+func cloneUUIDCounts(in map[core.Uuid]EntityErrorCount) map[core.Uuid]EntityErrorCount {
+	out := make(map[core.Uuid]EntityErrorCount, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }
 
 // filterEmpty removes empty entries from a map

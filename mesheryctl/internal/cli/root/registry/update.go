@@ -82,8 +82,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 		srv, err := mutils.NewSheetSRV(spreadsheeetCred)
 		if err != nil {
-			utils.Log.Error(ErrUpdateRegistry(err, modelLocation))
-			return err
+			return ErrUpdateRegistry(err, modelLocation)
 		}
 		resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()
 		if err != nil || resp == nil || resp.HTTPStatusCode != 200 {
@@ -94,9 +93,7 @@ mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 					err = fmt.Errorf("request to Google Spreadsheet returned empty response")
 				}
 			}
-			err = ErrUpdateRegistry(err, modelLocation)
-			utils.Log.Error(err)
-			return err
+			return ErrUpdateRegistry(err, modelLocation)
 		}
 
 		sheetGID = GetSheetIDFromTitle(resp, "Components")
