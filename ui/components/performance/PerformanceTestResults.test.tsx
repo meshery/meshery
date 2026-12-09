@@ -14,7 +14,28 @@ vi.mock('@sistent/sistent', () => ({
         {children}
       </button>
     ),
+  Menu: ({ children, open }: { children?: React.ReactNode; open?: boolean }) =>
+    open ? <div role="menu">{children}</div> : null,
+  MenuItem: ({
+    children,
+    href,
+    ...props
+  }: React.ComponentProps<'a'> & { component?: React.ElementType }) => (
+    <a role="menuitem" href={href} {...props}>
+      {children}
+    </a>
+  ),
   Typography: ({ children }: { children?: React.ReactNode }) => <h6>{children}</h6>,
+}));
+
+vi.mock('../MesheryChart', () => ({
+  default: ({ rawdata, data }: { rawdata: unknown[]; data: unknown[] }) => (
+    <div
+      data-testid="meshery-chart"
+      data-count={String(rawdata.length)}
+      data-series={String(data.length)}
+    />
+  ),
 }));
 
 vi.mock('@/assets/icons', () => ({
@@ -22,15 +43,17 @@ vi.mock('@/assets/icons', () => ({
   GetApp: () => <svg data-testid="get-app-icon" />,
 }));
 
-vi.mock('../MesheryChart', () => ({
-  default: () => <div data-testid="meshery-chart" />,
-}));
-
 vi.mock('../../css/icons.styles', () => ({
   iconMedium: { width: 20, height: 20 },
 }));
 
 import PerformanceTestResults from './PerformanceTestResults';
+
+const makeResult = (id: string | undefined, overrides: Record<string, unknown> = {}) => ({
+  ...(id !== undefined ? { mesheryId: id } : {}),
+  runnerResults: { URL: 'https://example.com', StartTime: '2026-01-01T00:00:00Z' },
+  ...overrides,
+});
 
 describe('PerformanceTestResults', () => {
   it('renders an accessible Back button that invokes onBack', () => {
@@ -50,5 +73,97 @@ describe('PerformanceTestResults', () => {
       'href',
       '/api/perf/profile/result/res-1',
     );
+  });
+
+  it('returns null when no runnerResults exist', () => {
+    const { container } = render(
+      <PerformanceTestResults testResult={{}} chartStyle={{}} onBack={vi.fn()} />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('renders a single download link for a single result', () => {
+    render(
+      <PerformanceTestResults testResult={makeResult('res-1')} chartStyle={{}} onBack={vi.fn()} />,
+    );
+
+    const downloadLink = screen.getByRole('link', { name: 'download' });
+    expect(downloadLink.getAttribute('href')).toBe('/api/perf/profile/result/res-1');
+    expect(screen.getByTestId('meshery-chart').getAttribute('data-count')).toBe('1');
+  });
+
+  it('renders a download menu with one link per result for 2 results', () => {
+    const results = [
+      makeResult('res-1', { context: 'ctx-a', runnerResults: { URL: 'https://a.example' } }),
+      makeResult('res-2', {
+        mesheryId: undefined,
+        meshery_id: 'res-2',
+        context: 'ctx-b',
+        runnerResults: { URL: 'https://b.example' },
+      }),
+    ];
+
+    render(
+      <PerformanceTestResults
+        testResult={results[1]}
+        results={results}
+        chartStyle={{}}
+        onBack={vi.fn()}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'download' });
+    fireEvent.click(trigger);
+
+    const links = screen.getAllByRole('menuitem');
+    expect(links).toHaveLength(2);
+    expect(links[0].getAttribute('href')).toBe('/api/perf/profile/result/res-1');
+    expect(links[0].textContent).toContain('ctx-a');
+    expect(links[1].getAttribute('href')).toBe('/api/perf/profile/result/res-2');
+    expect(links[1].textContent).toContain('ctx-b');
+    expect(screen.getByTestId('meshery-chart').getAttribute('data-count')).toBe('2');
+  });
+
+  it('renders all 3+ download links when testResult is an array of 3 results', () => {
+    const results = [
+      makeResult('res-1', { context: 'ctx-1' }),
+      makeResult('res-2', { context: 'ctx-2' }),
+      makeResult('res-3', { context: 'ctx-3' }),
+    ];
+
+    render(<PerformanceTestResults testResult={results} chartStyle={{}} onBack={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'download' }));
+    const links = screen.getAllByRole('menuitem');
+    expect(links.map((el) => el.getAttribute('href'))).toEqual([
+      '/api/perf/profile/result/res-1',
+      '/api/perf/profile/result/res-2',
+      '/api/perf/profile/result/res-3',
+    ]);
+  });
+
+  it('skips results missing IDs and disables download when no IDs exist', () => {
+    const { rerender } = render(
+      <PerformanceTestResults
+        testResult={[makeResult(undefined), makeResult('res-only')]}
+        chartStyle={{}}
+        onBack={vi.fn()}
+      />,
+    );
+
+    const singleLink = screen.getByRole('link', { name: 'download' });
+    expect(singleLink.getAttribute('href')).toBe('/api/perf/profile/result/res-only');
+
+    rerender(
+      <PerformanceTestResults
+        testResult={[makeResult(undefined), makeResult('')]}
+        chartStyle={{}}
+        onBack={vi.fn()}
+      />,
+    );
+
+    const disabledBtn = screen.getByRole('button', { name: 'download' });
+    expect(disabledBtn.hasAttribute('disabled')).toBe(true);
+    expect(disabledBtn.getAttribute('href')).toBeNull();
   });
 });
