@@ -38,6 +38,10 @@ jobs:
             echo "::error::release-tag input is required"
             exit 1
           fi
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release-tag must be a stable release tag such as v1.0.86, got: ${RELEASE_TAG}"
+            exit 1
+          fi
           tmp_notes="$(mktemp)"
           trap 'rm -f "$tmp_notes"' EXIT
           curl -fsSL "https://raw.githubusercontent.com/meshery/meshery/master/docs/content/en/project/releases/${RELEASE_TAG}.md" -o "$tmp_notes"
@@ -47,7 +51,17 @@ jobs:
             in_fm { next }
             skip_blank && /^[[:space:]]*$/ { next }
             { skip_blank = 0; print }
+            END {
+              if (in_fm) {
+                print "::error::release notes front matter is never closed" > "/dev/stderr"
+                exit 1
+              }
+            }
           ' "$tmp_notes" > meshery-release-notification.html
+          if [ ! -s meshery-release-notification.html ]; then
+            echo "::error::release notes for ${RELEASE_TAG} are empty after stripping front matter"
+            exit 1
+          fi
           printf '\n## 🛝 Access %s in the [Meshery Playground](https://playground.meshery.io)\n' "$RELEASE_TAG" >> meshery-release-notification.html
       - name: Send email
         uses: dawidd6/action-send-mail@v6
