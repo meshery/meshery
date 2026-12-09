@@ -576,7 +576,7 @@ Let's understand this through an example deployment scenario below.
 
 ### Example Deployment Scenario: Meshery Cloud, Istio, and Azure Kubernetes Service
 
-User has deployed the Meshery behind an Istio Ingress Gateway and the Istio is also behind an Application Gateway (e.g. AKS Application Gateway). Generally, when you use a GitHub Remote Provider for authentication, it redirects the request to the Istio Ingress Gateway FQDN. In this setup, redirection won't be successful because the Ingress Gateway is behind an additional Application Gateway. In this case, you have to define where the request should be redirected once it is authenticated from GitHub.
+A user has deployed Meshery behind an Istio Ingress Gateway, and Istio is also behind an Application Gateway (e.g. AKS Application Gateway). Generally, when you use a GitHub Remote Provider for authentication, it redirects the request to the Istio Ingress Gateway FQDN. In this setup, redirection won't be successful because the Ingress Gateway is behind an additional Application Gateway. In this case, you have to define where the request should be redirected once it is authenticated from GitHub.
 
 **_SOLUTION_**
 
