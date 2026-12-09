@@ -1079,6 +1079,9 @@ func ErrMigrateEventIndexes(err error) error {
 }
 
 func ErrMigrateConnectionTypeColumn(err error) error {
+	if err == nil {
+		err = stderrors.New("the database returned no error details")
+	}
 	return errors.New(
 		ErrMigrateConnectionTypeColumnCode,
 		errors.Alert,

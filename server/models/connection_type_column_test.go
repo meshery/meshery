@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/errors"
 )
 
 func TestConnectionTypeColumnIsMigrated(t *testing.T) {
@@ -100,5 +101,12 @@ func TestCopyLegacyConnectionTypeWithoutLegacyColumn(t *testing.T) {
 	}
 	if got := typesByID(t, db, "type")["fresh"]; got != "platform" {
 		t.Fatalf("type = %q, want platform", got)
+	}
+}
+
+func TestErrMigrateConnectionTypeColumnAcceptsNil(t *testing.T) {
+	err := ErrMigrateConnectionTypeColumn(nil)
+	if code := errors.GetCode(err); code != ErrMigrateConnectionTypeColumnCode {
+		t.Fatalf("code = %q, want %q", code, ErrMigrateConnectionTypeColumnCode)
 	}
 }
