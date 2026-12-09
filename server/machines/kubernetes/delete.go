@@ -68,10 +68,11 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 	machinectx.detachFromClusterAsync(ctx, k8sCtx)
 
 	flushBaseCtx := context.WithoutCancel(ctx)
+	flushFn := flushMeshSyncDataFn
 	go func() {
 		flushCtx, cancelFlush := context.WithTimeout(flushBaseCtx, 30*time.Second)
 		defer cancelFlush()
-		models.FlushMeshSyncData(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
+		flushFn(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 	}()
 
 	return machines.NoOp, nil, nil

@@ -347,10 +347,12 @@ func (h *Handler) applyControllersConfigToConnection(
 	case connections.MeshsyncDeploymentModeEmbedded:
 		// Restart the in-process run so libmeshsync options (output
 		// filters) and, when the target cluster carries a MeshSync CR, the
-		// watch-list are re-read.
+		// watch-list are re-read. Detach from the HTTP request context so
+		// completing the PUT response does not cancel the restarted handler.
+		detachedCtx := context.WithoutCancel(ctx)
 		contextID := machineCtx.K8sContext.ID
-		ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
-		ctrlHelper.AddMeshsyncDataHandlers(ctx, machineCtx.K8sContext, userID, *h.SystemID, provider)
+		ctrlHelper.RemoveMeshSyncDataHandler(detachedCtx, contextID)
+		ctrlHelper.AddMeshsyncDataHandlers(detachedCtx, machineCtx.K8sContext, userID, *h.SystemID, provider)
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
 	case connections.MeshsyncDeploymentModeOperator:
 		// operator.version fixes the Helm chart version the operator is

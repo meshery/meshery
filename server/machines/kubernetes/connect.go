@@ -133,7 +133,11 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	machinectx.setupLock.Unlock()
 	machinectx.lifecycleLock.Unlock()
 
+	bgCtx, cancelBg := detachedActionContext(ctx, defaultAsyncActionTimeout)
+	addMeshsyncFn := addMeshsyncDataHandlersFn
+
 	go func() {
+		defer cancelBg()
 		workerExitedCleanly := false
 		defer func() {
 			if !workerExitedCleanly {
@@ -145,7 +149,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 		for {
 			machinectx.setupLock.Lock()
-			if machinectx.disconnected {
+			if machinectx.disconnected || bgCtx.Err() != nil {
 				machinectx.setupInProgress = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
@@ -169,7 +173,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				UpdateOperatorsStatusMap(machinectx.OperatorTracker).
 				DeployUndeployedOperators(machinectx.OperatorTracker, k8sCtx)
 
-			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userUUID, systemID, provider)
+			addMeshsyncFn(ctrlHelper, bgCtx, k8sCtx, userUUID, systemID, provider)
 			machinectx.setupLock.Unlock()
 
 			// Operator mode: best-effort apply of the explicitly-set

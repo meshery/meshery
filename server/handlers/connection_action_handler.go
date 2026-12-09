@@ -369,10 +369,14 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 	// on the same context even if a credential refresh lands mid-reconcile.
 	k8sCtx := machineCtx.K8sContextSnapshot()
 
+	// Detach from the initiating request context so long-lived MeshSync
+	// handlers and teardown survive HTTP completion while preserving context values.
+	detachedCtx := context.WithoutCancel(ctx)
+
 	// Tear down the previous MeshSync setup for this context. The cluster's
 	// Meshery Operator stays installed: it is cluster-scoped, and switching this
 	// connection to embedded mode does not speak for the others using it.
-	ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
+	ctrlHelper.DetachFromCluster(detachedCtx, machineCtx.OperatorTracker, k8sCtx)
 
 	// Deploy MeshSync for the new mode. The resolved configuration is stashed
 	// first: AddCtxControllerHandlers constructs the operator controller handler
@@ -385,7 +389,7 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		AddCtxControllerHandlers(k8sCtx).
 		UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
 		DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+		AddMeshsyncDataHandlers(detachedCtx, k8sCtx, userID, mesheryInstanceID, provider)
 
 	return nil
 }

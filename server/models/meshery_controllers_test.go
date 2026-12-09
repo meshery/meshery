@@ -8,9 +8,13 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestControllerEventActedUponPrefersConnectionID(t *testing.T) {
@@ -290,6 +294,119 @@ func TestFlushAndResyncMeshsyncFlushesAndPublishesResync(t *testing.T) {
 	testBroker.mu.Unlock()
 	if published != 1 {
 		t.Fatalf("broker publish count = %d, want 1", published)
+	}
+}
+
+func TestMeshsyncDataHandlersStartLibMeshsyncRun_SurvivesCallerCancel(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+
+	started := make(chan context.Context, 1)
+	stopped := make(chan struct{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		started <- ctx
+		<-ctx.Done()
+		close(stopped)
+		return nil
+	}
+
+	k8sCtx := K8sContext{
+		ID:           "ctx-embedded-lib-run",
+		Name:         "test-cluster",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Cluster:      map[string]interface{}{"name": "test-cluster", "cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"}},
+		Auth:         map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": "tok"}},
+	}
+
+	reqCtx, reqCancel := context.WithCancel(context.Background())
+	stopFunc, err := mch.meshsyncDataHandlersStartLibMeshsyncRun(reqCtx, nil, k8sCtx, core.Uuid(uuid.Nil))
+	if err != nil {
+		t.Fatalf("meshsyncDataHandlersStartLibMeshsyncRun failed: %v", err)
+	}
+
+	var runCtx context.Context
+	select {
+	case runCtx = <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for libmeshsync runner to start")
+	}
+
+	reqCancel()
+
+	select {
+	case <-stopped:
+		t.Fatal("libmeshsync runner exited when caller context cancelled")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if runCtx.Err() != nil {
+		t.Fatalf("expected libmeshsync context to remain active after caller cancel, got %v", runCtx.Err())
+	}
+
+	stopFunc()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected stopFunc to cancel libmeshsync runner")
+	}
+}
+
+func TestAddMeshsyncDataHandlers_EmbeddedSurvivesCallerRequestCancel(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory db: %v", err)
+	}
+	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+
+	started := make(chan context.Context, 1)
+	stopped := make(chan struct{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, dbHandler, nil, nil, nil)
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		started <- ctx
+		<-ctx.Done()
+		close(stopped)
+		return nil
+	}
+
+	k8sCtx := K8sContext{
+		ID:           "ctx-embedded-handler",
+		Name:         "test-cluster",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Cluster:      map[string]interface{}{"name": "test-cluster", "cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"}},
+		Auth:         map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": "tok"}},
+	}
+
+	reqCtx, reqCancel := context.WithCancel(context.Background())
+	reqCtx = context.WithValue(reqCtx, TokenCtxKey, "req-token")
+	mch.AddMeshsyncDataHandlers(reqCtx, k8sCtx, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+
+	var runCtx context.Context
+	select {
+	case runCtx = <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for embedded libmeshsync runner to start")
+	}
+
+	reqCancel()
+
+	select {
+	case <-stopped:
+		t.Fatal("embedded MeshSync exited when initiating request context cancelled")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if runCtx.Err() != nil {
+		t.Fatalf("expected embedded libmeshsync context active after request cancel, got %v", runCtx.Err())
+	}
+	if mch.ctxMeshsyncDataHandler == nil || mch.ctxMeshsyncDataHandler.Token != "req-token" {
+		t.Fatalf("expected attached MeshsyncDataHandler with preserved token")
+	}
+
+	mch.RemoveMeshSyncDataHandler(context.Background(), k8sCtx.ID)
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected RemoveMeshSyncDataHandler to stop embedded libmeshsync runner")
 	}
 }
 
