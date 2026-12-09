@@ -26,8 +26,23 @@ export const isPreferenceSavedLocallyError = (error: unknown): boolean => {
     return false;
   }
 
-  const data = response.data as { error?: unknown };
-  return typeof data.error === 'string' && data.error.includes(PREFERENCE_SAVED_LOCALLY_ERROR);
+  const data = response.data as { error?: unknown; longDescription?: unknown };
+
+  if (
+    typeof data.error === 'string' &&
+    data.error.includes(PREFERENCE_SAVED_LOCALLY_ERROR)
+  ) {
+    return true;
+  }
+
+  return (
+    Array.isArray(data.longDescription) &&
+    data.longDescription.some(
+      (entry) =>
+        typeof entry === 'string' &&
+        entry.includes(PREFERENCE_SAVED_LOCALLY_ERROR),
+    )
+  );
 };
 
 const Tags = {

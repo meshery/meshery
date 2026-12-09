@@ -349,7 +349,10 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 	if resp.StatusCode >= http.StatusInternalServerError {
 		// A server error may occur after the provider has rotated the token.
 		// Treat the result as ambiguous and do not retain its response body.
-		return "", fmt.Errorf("%w: refresh provider returned status code %d", errTokenRefreshOutcomeUnknown, resp.StatusCode)
+		return "", httputil.WithProviderStatus(
+			fmt.Errorf("%w: refresh provider returned status code %d", errTokenRefreshOutcomeUnknown, resp.StatusCode),
+			resp.StatusCode,
+		)
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, readErr := io.ReadAll(resp.Body)

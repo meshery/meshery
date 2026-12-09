@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/logger"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
@@ -2006,5 +2007,80 @@ func TestRemoteProviderRefreshTombstoneDoesNotRetainClientErrorBody(t *testing.T
 	}
 	if got := attempts.Load(); got != 2 {
 		t.Fatalf("HTTP attempts after tombstone expiry = %d, want 2", got)
+	}
+}
+
+func TestRemoteProviderExtractTokenPreservesRefreshProviderStatus(t *testing.T) {
+	release := make(chan struct{})
+	requestStart := make(chan struct{})
+	var releaseOnce sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requestStart)
+		<-release
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+	}))
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+
+	ownerResult := make(chan error, 1)
+	go func() {
+		_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+		ownerResult <- err
+	}()
+
+	select {
+	case <-requestStart:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh request did not start")
+	}
+
+	waiterCtx := &doneObservedContext{
+		Context:  context.Background(),
+		observed: make(chan struct{}),
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/user/token", nil).WithContext(waiterCtx)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "original-token"})
+	recorder := httptest.NewRecorder()
+
+	extractDone := make(chan struct{})
+	go func() {
+		provider.ExtractToken(recorder, req)
+		close(extractDone)
+	}()
+
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ExtractToken did not wait for the in-flight refresh")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+
+	select {
+	case err := <-ownerResult:
+		if err == nil {
+			t.Fatal("expected the refresh to fail with HTTP 429")
+		}
+		if status, ok := httputil.ProviderStatusCode(err); !ok || status != http.StatusTooManyRequests {
+			t.Fatalf("refresh error provider status = (%d, %t), want (429, true): %v", status, ok, err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh owner did not complete")
+	}
+
+	select {
+	case <-extractDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ExtractToken did not complete")
+	}
+
+	if recorder.Code != http.StatusTooManyRequests {
+		t.Fatalf("ExtractToken HTTP status = %d, want %d; body: %s",
+			recorder.Code, http.StatusTooManyRequests, recorder.Body.String())
 	}
 }

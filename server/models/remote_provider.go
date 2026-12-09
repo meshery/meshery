@@ -4751,6 +4751,14 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	http.Redirect(w, r, redirectURL, http.StatusFound)
 }
 
+func errTokenRefreshWithProviderStatus(err error) error {
+	wrappedErr := ErrTokenRefresh(err)
+	if status, ok := httputil.ProviderStatusCode(err); ok {
+		return httputil.WithProviderStatus(wrappedErr, status)
+	}
+	return wrappedErr
+}
+
 // UpdateTokenWithError returns the current token, waiting for an already
 // running refresh so an older credential is never injected into the request.
 func (l *RemoteProvider) UpdateTokenWithError(w http.ResponseWriter, r *http.Request) (string, error) {
@@ -4761,7 +4769,7 @@ func (l *RemoteProvider) UpdateTokenWithError(w http.ResponseWriter, r *http.Req
 
 	newToken, err := l.tokenForExport(r.Context(), tokenString)
 	if err != nil {
-		return "", ErrTokenRefresh(err)
+		return "", errTokenRefreshWithProviderStatus(err)
 	}
 	if newToken != tokenString {
 		l.Log.Debug("set updated token: ", newToken)
@@ -4791,7 +4799,7 @@ func (l *RemoteProvider) ExtractToken(w http.ResponseWriter, r *http.Request) {
 
 	tokenString, err = l.tokenForExport(r.Context(), tokenString)
 	if err != nil {
-		err = ErrTokenRefresh(err)
+		err = errTokenRefreshWithProviderStatus(err)
 		l.Log.Error(err)
 		httputil.WriteMeshkitError(w, err, httputil.StatusForProviderError(err, http.StatusBadGateway))
 		return

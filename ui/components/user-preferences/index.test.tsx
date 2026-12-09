@@ -167,10 +167,18 @@ vi.mock('@/rtk-query/user', () => ({
     const response = error?.error ?? error;
     return (
       response?.status === 503 &&
-      typeof response?.data?.error === 'string' &&
-      response.data.error.includes(
-        'preference saved locally but remote synchronization was not queued',
-      )
+      ((typeof response?.data?.error === 'string' &&
+        response.data.error.includes(
+          'preference saved locally but remote synchronization was not queued',
+        )) ||
+        (Array.isArray(response?.data?.longDescription) &&
+          response.data.longDescription.some(
+            (entry: unknown) =>
+              typeof entry === 'string' &&
+              entry.includes(
+                'preference saved locally but remote synchronization was not queued',
+              ),
+          )))
     );
   },
 }));
@@ -304,6 +312,34 @@ describe('UserPreference', () => {
             data: {
               error:
                 'preference saved locally but remote synchronization was not queued: queue full',
+            },
+          }),
+      }));
+      render(<UserPreference anonymousStats={false} perfResultStats={false} />);
+      const toggle = screen.getByTestId(testId);
+      fireEvent.click(toggle);
+
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith({
+          message: 'Your preference was saved locally, but remote synchronization was not queued.',
+          event_type: 'warning',
+        }),
+      );
+      expect(toggle).toBeChecked();
+    },
+  );
+
+  it.each(['UsageStatsPreference', 'PerfResultPreference'])(
+    'keeps the %s switch on for a locally saved longDescription response',
+    async (testId) => {
+      updateUserPrefWithContext.mockImplementationOnce(() => ({
+        unwrap: () =>
+          Promise.reject({
+            status: 503,
+            data: {
+              longDescription: [
+                'preference saved locally but remote synchronization was not queued: queue full',
+              ],
             },
           }),
       }));

@@ -163,6 +163,26 @@ describe('user endpoints', () => {
     expect(
       userMod.isPreferenceSavedLocallyError({
         status: 503,
+        data: {
+          longDescription: [message],
+        },
+      }),
+    ).toBe(true);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        error: {
+          status: 503,
+          data: {
+            longDescription: [message],
+          },
+        },
+      }),
+    ).toBe(true);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
         data: { error: 'an unrelated service error' },
       }),
     ).toBe(false);
