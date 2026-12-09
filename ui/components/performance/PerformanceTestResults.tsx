@@ -40,7 +40,9 @@ const getResultLabel = (result: any, index: number): string => {
  * without runner results are ignored. Downloadable results are deduplicated
  * by ID: a single one links directly, multiple open a menu with one download
  * link per unique ID, and the download control is disabled when no result
- * has an ID.
+ * has an ID. Chart props are memoized on the first result, so results
+ * appended during a multi-context run update only the download menu and do
+ * not regenerate the chart for the primary result.
  *
  * Extracted from `performance/index.tsx` (was the inline `Results` component)
  * in Phase 5.a so the entry point stays under the 600-line size budget.
