@@ -1,0 +1,20 @@
+version: 0.0.4
+name: atharva---wordpress-kubernetes-architecture
+displayName: Atharva - WordPress Kubernetes Architecture
+createdAt: "2026-11-30T08:05:01Z"
+description: WordPress and MySQL Kubernetes architecture with Ingress, ConfigMap, Secret, PersistentVolumeClaim, and NetworkPolicy.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/efb9258a-773e-4fce-8f62-a444299eaf1f/0.0.4/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "None. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 23499e29-f28a-49a8-a95b-a876859f2b5f
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

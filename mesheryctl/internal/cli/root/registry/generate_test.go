@@ -1,13 +1,30 @@
 package registry
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/api/sheets/v4"
 )
 
 // resetGenerateFlags resets all flags to their default values
@@ -292,6 +309,12 @@ func TestGenerationOptionsCreation(t *testing.T) {
 }
 
 func TestPreRunEValidation(t *testing.T) {
+	// Ensure test runs from repository root so prerequisite check passes
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "..", ".."))
+	if err == nil && isDirectory(filepath.Join(repoRoot, "models")) {
+		chdir(t, repoRoot)
+	}
+
 	// Test PreRunE validation for various input scenarios
 	tests := []struct {
 		name        string
@@ -326,6 +349,327 @@ func TestPreRunEValidation(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestCheckRegistryPrerequisites(t *testing.T) {
+	tempRoot := t.TempDir()
+	tempRoot, err := filepath.EvalSymlinks(tempRoot)
+	assert.NoError(t, err)
+
+	modelsDir := filepath.Join(tempRoot, "models")
+	err = os.MkdirAll(modelsDir, 0o755)
+	assert.NoError(t, err)
+
+	subDir := filepath.Join(tempRoot, "mesheryctl")
+	err = os.MkdirAll(subDir, 0o755)
+	assert.NoError(t, err)
+
+	serverDir := filepath.Join(tempRoot, "server")
+	err = os.MkdirAll(filepath.Join(serverDir, "models"), 0o755)
+	assert.NoError(t, err)
+
+	deepSubDir := filepath.Join(tempRoot, "mesheryctl", "internal", "deep")
+	err = os.MkdirAll(deepSubDir, 0o755)
+	assert.NoError(t, err)
+
+	tests := []struct {
+		name        string
+		dir         string
+		runner      gitCommandRunner
+		expectError bool
+		errorMsg    string
+	}{
+		{
+			name: "not in a git repository",
+			dir:  tempRoot,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) > 0 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return nil, errors.New("fatal: not a git repository")
+				}
+				return nil, nil
+			},
+			expectError: true,
+			errorMsg:    "not in a git repository",
+		},
+		{
+			name: "remote URL does not contain meshery",
+			dir:  tempRoot,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return []byte("https://github.com/someone/other-repo.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: true,
+			errorMsg:    "does not appear to be a fork of meshery/meshery",
+		},
+		{
+			name: "nonmatching repository under meshery organization is rejected",
+			dir:  tempRoot,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return []byte("https://github.com/meshery/meshkit.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: true,
+			errorMsg:    "does not appear to be a fork of meshery/meshery",
+		},
+		{
+			name: "nonmatching origin with matching upstream is accepted",
+			dir:  tempRoot,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return []byte("https://github.com/someone/unrelated.git\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.upstream.url" {
+					return []byte("https://github.com/meshery/meshery.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: false,
+		},
+		{
+			name: "valid meshery origin remote at repository root",
+			dir:  tempRoot,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return []byte("https://github.com/myfork/meshery.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: false,
+		},
+		{
+			name: "valid upstream remote with origin missing",
+			dir:  tempRoot,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return nil, errors.New("not found")
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.upstream.url" {
+					return []byte("git@github.com:meshery/meshery.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: false,
+		},
+		{
+			name: "immediate subdirectory of fork with models folder",
+			dir:  subDir,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return []byte("https://github.com/meshery/meshery.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: false,
+		},
+		{
+			name: "child directory whose default output does not resolve to root models is rejected",
+			dir:  serverDir,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return []byte("https://github.com/meshery/meshery.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: true,
+			errorMsg:    "must be executed from the root of the meshery/meshery repository fork",
+		},
+		{
+			name: "deep nested subdirectory outside allowed locations",
+			dir:  deepSubDir,
+			runner: func(dir string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+					return []byte("true\n"), nil
+				}
+				if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+					return []byte(tempRoot + "\n"), nil
+				}
+				if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+					return []byte("https://github.com/meshery/meshery.git\n"), nil
+				}
+				return []byte(""), nil
+			},
+			expectError: true,
+			errorMsg:    "must be executed from the root of the meshery/meshery repository fork",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkRegistryPrerequisites(tt.dir, tt.runner)
+			if tt.expectError {
+				assert.Error(t, err)
+				if tt.errorMsg != "" {
+					assert.Contains(t, err.Error(), tt.errorMsg)
+				}
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestPreRunEPrerequisiteFailure(t *testing.T) {
+	// Running PreRunE in an empty directory outside a git repository should fail with prerequisite error
+	emptyDir := t.TempDir()
+	chdir(t, emptyDir)
+	resetGenerateFlags(generateCmd)
+
+	err := generateCmd.PreRunE(generateCmd, []string{})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "not in a git repository")
+	assert.Equal(t, ErrGeneratePrerequisitesCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, meshkiterrors.GetCause(err), "not a git repository")
+}
+
+func TestCheckRegistryPrerequisites_GoModFallbackAndCredentialRedaction(t *testing.T) {
+	tempRoot := t.TempDir()
+	tempRoot, err := filepath.EvalSymlinks(tempRoot)
+	require.NoError(t, err)
+
+	err = os.WriteFile(filepath.Join(tempRoot, "go.mod"), []byte("module github.com/meshery/meshery\n\ngo 1.26.0\n"), 0o644)
+	require.NoError(t, err)
+
+	emptyRemoteRunner := func(dir string, args ...string) ([]byte, error) {
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+			return []byte("true\n"), nil
+		}
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+			return []byte(tempRoot + "\n"), nil
+		}
+		return []byte(""), nil
+	}
+
+	assert.NoError(t, checkRegistryPrerequisites(tempRoot, emptyRemoteRunner))
+
+	// Without matching go.mod and with embedded credentials in remote URL,
+	// credentials must be redacted from the error message.
+	unrelatedRoot := t.TempDir()
+	unrelatedRoot, err = filepath.EvalSymlinks(unrelatedRoot)
+	require.NoError(t, err)
+
+	credRunner := func(dir string, args ...string) ([]byte, error) {
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--is-inside-work-tree" {
+			return []byte("true\n"), nil
+		}
+		if len(args) >= 2 && args[0] == "rev-parse" && args[1] == "--show-toplevel" {
+			return []byte(unrelatedRoot + "\n"), nil
+		}
+		if len(args) >= 3 && args[0] == "config" && args[2] == "remote.origin.url" {
+			return []byte("https://alice:s3cr3t-token@example.org/team/unrelated.git\n"), nil
+		}
+		return []byte(""), nil
+	}
+
+	err = checkRegistryPrerequisites(unrelatedRoot, credRunner)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "alice")
+	assert.NotContains(t, err.Error(), "s3cr3t-token")
+	assert.Contains(t, err.Error(), "https://example.org/team/unrelated.git")
+}
+
+func TestIsMesheryRepoURL(t *testing.T) {
+	tests := []struct {
+		url      string
+		expected bool
+	}{
+		{"https://github.com/meshery/meshery.git", true},
+		{"https://github.com/meshery/meshery", true},
+		{"git@github.com:meshery/meshery.git", true},
+		{"git@github.com:myfork/meshery.git", true},
+		{"git@github.com:myfork/meshery", true},
+		{"ssh://git@github.com/meshery/meshery.git", true},
+		{"https://github.com/meshery/meshkit.git", false},
+		{"https://github.com/meshery/schemas.git", false},
+		{"https://github.com/someone/other-project.git", false},
+		{"", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.url, func(t *testing.T) {
+			assert.Equal(t, tt.expected, isMesheryRepoURL(tt.url))
+		})
+	}
+}
+
+func TestIsMesheryGoMod(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected bool
+	}{
+		{
+			name:     "exact module match",
+			content:  "module github.com/meshery/meshery\n\ngo 1.21\n",
+			expected: true,
+		},
+		{
+			name:     "prefix match is rejected",
+			content:  "module github.com/meshery/meshery-extra\n\ngo 1.21\n",
+			expected: false,
+		},
+		{
+			name:     "match inside comment is rejected",
+			content:  "// module github.com/meshery/meshery\nmodule github.com/other/pkg\n",
+			expected: false,
+		},
+		{
+			name:     "different module",
+			content:  "module github.com/meshery/meshkit\n",
+			expected: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, isMesheryGoMod(tt.content))
 		})
 	}
 }
@@ -368,6 +712,183 @@ func TestGenerateCmdArgs(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestGenerateCmd_InvalidCredentials(t *testing.T) {
+	prevLog := utils.Log
+	t.Cleanup(func() { utils.Log = prevLog })
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origCred := spreadsheeetCred
+	origID := spreadsheeetID
+	origCSVDir := csvDirectory
+	origOutputLocation := outputLocation
+	origRegistryLocation := registryLocation
+	defer func() {
+		spreadsheeetCred = origCred
+		spreadsheeetID = origID
+		csvDirectory = origCSVDir
+		outputLocation = origOutputLocation
+		registryLocation = origRegistryLocation
+	}()
+
+	spreadsheeetCred = "invalid-token"
+	spreadsheeetID = "some-id"
+	csvDirectory = ""
+
+	err := generateCmd.RunE(generateCmd, []string{})
+	assert.Error(t, err, "generateCmd.RunE must return an error when credentials are invalid")
+	assert.Contains(t, err.Error(), "Invalid JWT Token")
+}
+
+func TestRequiredGenerationTabIDsAcceptZero(t *testing.T) {
+	for _, tc := range []generationTabIDs{{0, 7, 9}, {7, 0, 9}, {7, 9, 0}} {
+		t.Run(fmt.Sprintf("Models=%d Components=%d Relationships=%d", tc.models, tc.components, tc.relationships), func(t *testing.T) {
+			sheet := &sheets.Spreadsheet{Sheets: []*sheets.Sheet{
+				{Properties: &sheets.SheetProperties{Title: "Relationships", SheetId: tc.relationships}},
+				{Properties: &sheets.SheetProperties{Title: "Components", SheetId: tc.components}},
+				{Properties: &sheets.SheetProperties{Title: "Models", SheetId: tc.models}},
+			}}
+			tabs, err := requiredGenerationTabIDs(sheet)
+			require.NoError(t, err)
+			assert.Equal(t, tc, tabs)
+		})
+	}
+}
+
+func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
+	const tokenURL = "https://oauth.example/token"
+	const metadataURL = "https://sheets.googleapis.com/v4/spreadsheets/test-sheet"
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	credential, err := json.Marshal(map[string]string{
+		"type":         "service_account",
+		"client_email": "registry@example.com",
+		"private_key":  string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
+		"token_uri":    tokenURL,
+	})
+	require.NoError(t, err)
+
+	// Run in spreadsheet mode regardless of which command tests ran first.
+	for _, input := range []*string{&csvDirectory, &pathToRegistrantConnDefinition, &modelCSVFlag, &componentCSVFlag} {
+		previous := *input
+		t.Cleanup(func() { *input = previous })
+		*input = ""
+	}
+
+	oldID, oldCred, oldService := spreadsheeetID, spreadsheeetCred, srv
+	oldCWD, oldOutput, oldRegistry := cwd, outputLocation, registryLocation
+	oldModels, oldComponents, oldRelationships := sheetGID, componentSpredsheetGID, relationshipSpredsheetGID
+	oldLog, oldRegistryLog := utils.Log, meshkitRegistryUtils.Log
+	t.Cleanup(func() {
+		spreadsheeetID, spreadsheeetCred, srv = oldID, oldCred, oldService
+		cwd, outputLocation, registryLocation = oldCWD, oldOutput, oldRegistry
+		sheetGID, componentSpredsheetGID, relationshipSpredsheetGID = oldModels, oldComponents, oldRelationships
+		utils.Log, meshkitRegistryUtils.Log = oldLog, oldRegistryLog
+	})
+	spreadsheeetID, spreadsheeetCred = "test-sheet", base64.StdEncoding.EncodeToString(credential)
+	var logOutput bytes.Buffer
+	utils.Log = utils.SetupMeshkitLogger("mesheryctl-test", false, &logOutput)
+	meshkitRegistryUtils.Log = utils.Log
+
+	for _, missing := range []string{"Models", "Components", "Relationships"} {
+		t.Run("missing "+missing, func(t *testing.T) {
+			httpmock.Activate()
+			t.Cleanup(httpmock.DeactivateAndReset)
+			httpmock.RegisterResponder(http.MethodPost, tokenURL, httpmock.NewJsonResponderOrPanic(200, map[string]string{
+				"access_token": "test-token", "token_type": "Bearer",
+			}))
+			// Malformed entries should not hide valid tabs that follow them.
+			metadata := sheets.Spreadsheet{Sheets: []*sheets.Sheet{nil, {}}}
+			for id, title := range []string{"Models", "Components", "Relationships"} {
+				if title != missing {
+					metadata.Sheets = append(metadata.Sheets, &sheets.Sheet{
+						Properties: &sheets.SheetProperties{Title: title, SheetId: int64(id)},
+					})
+				}
+			}
+			httpmock.RegisterResponder(http.MethodGet, metadataURL, httpmock.NewJsonResponderOrPanic(200, metadata))
+			httpmock.RegisterNoResponder(func(req *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected request after spreadsheet lookup: %s", req.URL)
+				return nil, fmt.Errorf("unexpected request: %s", req.URL)
+			})
+
+			err := generateCmd.RunE(generateCmd, nil)
+			message := fmt.Sprintf("missing the required %q tab", missing)
+			require.ErrorContains(t, err, message)
+			assert.NotContains(t, logOutput.String(), message, "Cobra prints the returned error")
+			assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+metadataURL])
+		})
+	}
+}
+
+func TestHandleSpreadsheetResponseError(t *testing.T) {
+	const testLocation = "./models"
+
+	tests := []struct {
+		name         string
+		resp         *sheets.Spreadsheet
+		err          error
+		expectedCode string
+		containsDiag string
+	}{
+		{
+			name:         "Direct network or request error preserved",
+			resp:         nil,
+			err:          fmt.Errorf("connection refused"),
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "connection refused",
+		},
+		{
+			name: "Non-200 HTTP status code 403 preserved",
+			resp: func() *sheets.Spreadsheet {
+				r := &sheets.Spreadsheet{}
+				r.HTTPStatusCode = 403
+				return r
+			}(),
+			err:          nil,
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "HTTP status 403",
+		},
+		{
+			name: "Non-200 HTTP status code 404 preserved",
+			resp: func() *sheets.Spreadsheet {
+				r := &sheets.Spreadsheet{}
+				r.HTTPStatusCode = 404
+				return r
+			}(),
+			err:          nil,
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "HTTP status 404",
+		},
+		{
+			name:         "Nil response with nil error formats empty response diagnostic",
+			resp:         nil,
+			err:          nil,
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "empty response",
+		},
+		{
+			name: "Non-nil error with non-200 HTTP status code appends status",
+			resp: func() *sheets.Spreadsheet {
+				r := &sheets.Spreadsheet{}
+				r.HTTPStatusCode = 404
+				return r
+			}(),
+			err:          fmt.Errorf("spreadsheet not found on remote"),
+			expectedCode: ErrUpdateRegistryCode,
+			containsDiag: "spreadsheet not found on remote (HTTP status 404)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resErr := handleSpreadsheetResponseError(tt.resp, tt.err, testLocation)
+			assert.Error(t, resErr)
+			assert.Equal(t, tt.expectedCode, meshkiterrors.GetCode(resErr))
+			assert.Contains(t, resErr.Error(), tt.containsDiag)
 		})
 	}
 }

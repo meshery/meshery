@@ -316,19 +316,42 @@ This is the content for the second tab.
 
 ### Snippet shortcodes
 
-Some shortcodes are Markdown files in subdirectories of `docs/layouts/shortcodes/` rather than templates, and are invoked by path. They take no parameters and no body, and exist to keep a reusable block of prose in one place:
+Some shortcodes are Markdown files in subdirectories of `docs/layouts/shortcodes/` rather than templates, and are invoked by path without the `.md` extension. They take no parameters and no body, and exist to keep a reusable block of prose in one place. Invoke `.md` snippets with `{{%/* */%}}` so Hugo renders their Markdown (use `{{</* */>}}` for `.html` templates such as `mesheryctl/environment-list-output.html`):
 
-| Shortcode | Content |
-|---|---|
-| `{{</* mesheryctl/installation-bash */>}}` | `mesheryctl` installation via bash |
-| `{{</* mesheryctl/installation-brew */>}}` | `mesheryctl` installation via Homebrew |
-| `{{</* mesheryctl/installation-scoop */>}}` | `mesheryctl` installation via Scoop |
-| `{{</* mesheryctl/system-dashboard */>}}` | `mesheryctl system dashboard` usage |
-| `{{</* compatibility/adapter-status */>}}` | Adapter status block |
-| `{{</* compatibility/compatibilityMatrix */>}}` | Compatibility matrix prose |
-| `{{</* compatibility/rancher */>}}` | Rancher-specific notes |
+| Shortcode | Source file | Content |
+| --- | --- | --- |
+| `{{%/* mesheryctl/installation-bash */%}}` | [`mesheryctl/installation-bash.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/mesheryctl/installation-bash.md) | `mesheryctl` installation via bash |
+| `{{%/* mesheryctl/installation-brew */%}}` | [`mesheryctl/installation-brew.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/mesheryctl/installation-brew.md) | `mesheryctl` installation via Homebrew |
+| `{{%/* mesheryctl/installation-scoop */%}}` | [`mesheryctl/installation-scoop.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/mesheryctl/installation-scoop.md) | `mesheryctl` installation via Scoop |
+| `{{%/* mesheryctl/system-dashboard */%}}` | [`mesheryctl/system-dashboard.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/mesheryctl/system-dashboard.md) | `mesheryctl system dashboard` usage |
+| `{{%/* mesheryctl/system-uninstall-failure */%}}` | [`mesheryctl/system-uninstall-failure.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/mesheryctl/system-uninstall-failure.md) | `mesheryctl system uninstall` failure behavior |
+| `{{</* mesheryctl/environment-list-output */>}}` | [`mesheryctl/environment-list-output.html`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/mesheryctl/environment-list-output.html) | `mesheryctl environment list` output behavior (HTML template) |
+| `{{%/* compatibility/compatibilityMatrix */%}}` | [`compatibility/compatibilityMatrix.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/compatibility/compatibilityMatrix.md) | Compatibility matrix prose |
+| `{{%/* compatibility/rancher */%}}` | [`compatibility/rancher.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/compatibility/rancher.md) | Rancher-specific notes |
 
-To add one, drop a `.md` file into the relevant subdirectory — no template is required.
+To add a snippet shortcode:
+
+1. Drop a `.md` file containing standard Markdown into a subdirectory of `docs/layouts/shortcodes/`, for example `docs/layouts/shortcodes/mesheryctl/example-note.md` (see [`docs/layouts/shortcodes/mesheryctl/system-dashboard.md`](https://github.com/meshery/meshery/blob/master/docs/layouts/shortcodes/mesheryctl/system-dashboard.md) for a live example) — no HTML template is required:
+
+   ```markdown
+   Note: Ensure your Kubernetes context points to the target cluster before running this command.
+   ```
+
+2. Invoke it on any documentation page by its path relative to `docs/layouts/shortcodes/`, without `.md`:
+
+   ```markdown
+   {{%/* mesheryctl/example-note */%}}
+   ```
+
+#### Syntax
+
+```markdown
+{{%/* mesheryctl/system-dashboard */%}}
+```
+
+#### Rendered output
+
+{{% mesheryctl/system-dashboard %}}
 
 ---
 
@@ -375,9 +398,9 @@ Takes a body. Use the `{{%/* */%}}` form, or the body's Markdown will render as 
 #### Syntax
 
 ```markdown
-{{%/* alert color="warning" title="Note" %}}
+{{%/* alert color="warning" title="Note" */%}}
 Run `make site` locally before opening your PR.
-{{% /alert */%}}
+{{%/* /alert */%}}
 ```
 
 #### Rendered output
@@ -401,9 +424,9 @@ Takes a body. Use the `{{%/* */%}}` form.
 #### Syntax
 
 ```markdown
-{{%/* pageinfo color="info" %}}
+{{%/* pageinfo color="info" */%}}
 This page describes a **beta** feature.
-{{% /pageinfo */%}}
+{{%/* /pageinfo */%}}
 ```
 
 #### Rendered output
@@ -418,7 +441,7 @@ Docsy also provides `youtube`, `imgproc`, `blocks/*`, `cardpane`, and others. Se
 
 ## Adding a New Shortcode
 
-Shortcode implementations live in `docs/layouts/shortcodes/`. The filename becomes the shortcode name: `docs/layouts/shortcodes/model-count.html` is invoked as `{{</* model-count */>}}`, and a file in a subdirectory is invoked by path, as `{{</* mesheryctl/installation-bash */>}}`.
+Shortcode implementations live in `docs/layouts/shortcodes/`. The filename becomes the shortcode name: `docs/layouts/shortcodes/model-count.html` is invoked as `{{</* model-count */>}}`, and a file in a subdirectory is invoked by path — `{{</* mesheryctl/environment-list-output */>}}` for an HTML template or `{{%/* mesheryctl/installation-bash */%}}` for a Markdown snippet.
 
 A template in this repository overrides a theme template of the same name, so adding `docs/layouts/shortcodes/alert.html` would replace Docsy's `alert` site-wide. Do that deliberately, if at all.
 

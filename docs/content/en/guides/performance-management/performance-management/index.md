@@ -87,7 +87,7 @@ mesh: istio
 `mesheryctl` reads this file with the field names of the current Meshery schema: `smpVersion`, `loadGenerator`, `endpointUrls`, and `contentType`. Older examples use snake_case keys such as `load_generator` and `endpoint_urls`. `mesheryctl` silently ignores those keys, so the test runs without the values you set.
 {{% /alert %}}
 
-Pass the file with a profile name. Flags override the values in the file:
+Pass the file with a profile name. Flags override the values in the file. A setting that is missing from both comes from the saved profile, or from the defaults when Meshery creates the profile. An explicit `0` for `rps` or `connections` counts as set:
 
 ```bash
 mesheryctl perf apply istio-perf -f perf-config.yaml

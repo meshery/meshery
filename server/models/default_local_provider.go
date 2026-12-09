@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1776,8 +1777,21 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 			}
 			return fmt.Errorf("error getting user credential: %v", err)
 		}
-		if err := live.Updates(credential).Error; err != nil {
+		toUpdate := *credential
+		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
+		if !typeChanged {
+			toUpdate.Secret = MergeCredentialSecrets(updatedCredential.Secret, credential.Secret)
+		} else if toUpdate.Secret == nil {
+			toUpdate.Secret = core.Map{}
+		}
+		if err := live.Updates(&toUpdate).Error; err != nil {
 			return fmt.Errorf("error updating user credential: %v", err)
+		}
+		// GORM's struct Updates ignores an empty map, so clear stale secret keys explicitly on a type switch.
+		if typeChanged && len(toUpdate.Secret) == 0 {
+			if err := live.Update("secret", core.Map{}).Error; err != nil {
+				return fmt.Errorf("error clearing credential secret on type change: %v", err)
+			}
 		}
 		if err := live.First(updatedCredential).Error; err != nil {
 			return fmt.Errorf("error getting updated user credential: %v", err)
@@ -2290,6 +2304,17 @@ func (l *DefaultLocalProvider) BulkUpdateEventStatus(token string, eventIDs []*c
 	}
 	return nil
 
+}
+
+func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, userID core.Uuid) error {
+	if l.EventsPersister == nil || l.EventsPersister.DB == nil {
+		return ErrDBConnection
+	}
+	return l.EventsPersister.DB.WithContext(ctx).
+		Model(&events.Event{Status: events.Read}).
+		Where("owner = ? AND status = ?", userID, events.Unread).
+		Update("status", events.Read).
+		Error
 }
 
 func (l *DefaultLocalProvider) DeleteEvent(token string, eventID core.Uuid) error {

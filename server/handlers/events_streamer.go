@@ -14,11 +14,13 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
 	"github.com/meshery/schemas/models/core"
+	eventv1beta3 "github.com/meshery/schemas/models/v1beta3/event"
 )
 
 // subscribeFunc registers ch to receive events published on eb. Pulled out
@@ -244,6 +246,39 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 
 }
 
+func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if provider == nil {
+		markAllErr := ErrMarkAllRead(fmt.Errorf("provider not initialized"))
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		markAllErr := ErrMarkAllRead(fmt.Errorf("authenticated user not initialized"))
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
+		return
+	}
+
+	token, _ := req.Context().Value(models.TokenCtxKey).(string)
+	if err := provider.MarkAllEventsRead(req.Context(), token, user.ID); err != nil {
+		status := providerStatusOrInternal(err)
+		markAllErr := httputil.PreserveProviderResponseMetadata(ErrMarkAllRead(err), err)
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, status)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(eventv1beta3.MarkAllEventsReadResponse{
+		Message: "All user-owned events marked as read",
+	}); err != nil {
+		// The response has already started streaming, so a fresh error response
+		// would corrupt the JSON body. Log the encoding failure only.
+		h.log.Error(models.ErrMarshal(err, "mark all events read response"))
+	}
+}
+
 func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	if provider == nil {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
@@ -371,10 +406,14 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	// Send the headers now: a client doesn't see the response until they
 	// arrive, and no event may come for a long time.
+	responseController := http.NewResponseController(w)
+	_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	notify := req.Context()
+	streamCtx, cancelStream := context.WithCancel(req.Context())
+	defer cancelStream()
+	notify := streamCtx
 
 	var err error
 
@@ -389,15 +428,15 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 		for mClient := range newAdaptersChan {
 			h.log.Debug("received a new mesh client, listening for events")
 			go func(mClient *meshes.MeshClient) {
-				listenForAdapterEvents(req.Context(), mClient, respChan, h.log, p, h.config.EventBroadcaster, *h.SystemID, user.ID.String(), h.adapterOperations)
+				listenForAdapterEvents(streamCtx, mClient, respChan, h.log, p, h.config.EventBroadcaster, *h.SystemID, user.ID.String(), h.adapterOperations)
 				_ = mClient.Close()
 			}(mClient)
 		}
 
 		h.log.Debug("new adapters channel closed")
 	}()
-	go listenForCoreEvents(req.Context(), h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
-	go writeEventStream(req.Context(), w, respChan, h.log, flusher)
+	go listenForCoreEvents(streamCtx, h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
+	go writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
 
 	defer func() {
 		closeAdapterConnections(localMeshAdaptersLock, localMeshAdapters)
@@ -426,13 +465,13 @@ STOP:
 				for _, ma := range meshAdapters {
 					mClient, ok := localMeshAdapters[ma.Location]
 					if !ok {
-						mClient, err = meshes.CreateClient(req.Context(), ma.Location)
+						mClient, err = meshes.CreateClient(streamCtx, ma.Location)
 						if err == nil {
 							localMeshAdapters[ma.Location] = mClient
 						}
 					}
 					if mClient != nil {
-						_, err = mClient.MClient.MeshName(req.Context(), &meshes.MeshNameRequest{})
+						_, err = mClient.MClient.MeshName(streamCtx, &meshes.MeshNameRequest{})
 						if err != nil {
 							_ = mClient.Close()
 							delete(localMeshAdapters, ma.Location)
@@ -449,7 +488,7 @@ STOP:
 
 		// Yield to the scheduler without going unresponsive to client
 		// disconnection: a bare time.Sleep would leave the handler pinned
-		// for up to 5 seconds after the request context is cancelled.
+		// for up to 5 seconds after the stream context is cancelled.
 		select {
 		case <-notify.Done():
 		case <-time.After(5 * time.Second):
@@ -457,7 +496,10 @@ STOP:
 	}
 }
 
-func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher) {
+func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher, cancel context.CancelFunc) {
+	if cancel != nil {
+		defer cancel()
+	}
 	// responseController bounds each frame write with a deadline so a client
 	// that stops reading cannot wedge this goroutine on the write.
 	// SetWriteDeadline reports ErrNotSupported for writers that don't
