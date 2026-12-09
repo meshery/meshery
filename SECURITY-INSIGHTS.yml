@@ -1,6 +1,6 @@
 header:
   schema-version: 2.2.0
-  last-updated: '2026-10-09'
+  last-updated: '2026-12-09'
   last-reviewed: '2026-10-09'
   url: https://github.com/meshery/meshery/raw/refs/heads/master/SECURITY-INSIGHTS.yml
   comment: |
@@ -108,6 +108,36 @@ repository:
             name: OSPS Baseline evaluation
             predicate-uri: https://github.com/revanite-io/osps-baseline-action
             location: https://github.com/meshery/meshery/actions/workflows/osps-baseline.yml
+      - name: CodeQL
+        type: SAST
+        comment: |
+          Static analysis of the Go, JavaScript/TypeScript and GitHub Actions code, with findings uploaded to the repository's code scanning alerts.
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results:
+          adhoc:
+            name: CodeQL analysis
+            predicate-uri: https://github.com/github/codeql-action
+            location: https://github.com/meshery/meshery/actions/workflows/codeql-analysis.yml
+      - name: golangci-lint
+        type: SAST
+        comment: |
+          Go linting on every pull request, including the repository's own analyzers under server/internal/lint.
+        rulesets:
+          - .github/.golangci.yml
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: golangci-lint
+            predicate-uri: https://github.com/golangci/golangci-lint-action
+            location: https://github.com/meshery/meshery/actions/workflows/go-testing-ci.yml
   documentation:
     contributing-guide: https://docs.meshery.io/project/contributing
     governance: https://github.com/meshery/meshery/blob/master/GOVERNANCE.md
