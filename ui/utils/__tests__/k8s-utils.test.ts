@@ -242,6 +242,11 @@ describe('parseDiskSpace / parseRam (parseUnitsOfBytes)', () => {
     expect(parseRam('-1Ki')).toBe(-1024);
   });
 
+  it('ignores surrounding whitespace', () => {
+    expect(parseRam(' 1Gi ')).toBe(1024 ** 3);
+    expect(parseRam(' 1k ')).toBe(1000);
+  });
+
   it('returns 0 for input that is not a quantity', () => {
     expect(parseRam('not-a-quantity')).toBe(0);
     expect(parseRam('1Xi')).toBe(0);
@@ -300,6 +305,25 @@ describe('parseCpu', () => {
 
   it('returns 0 for input that is not a quantity', () => {
     expect(parseCpu('abc')).toBe(0);
+    // A valid numeric prefix followed by junk is not a quantity either.
+    expect(parseCpu('12abc')).toBe(0);
+    expect(parseCpu('500mx')).toBe(0);
+    expect(parseCpu('1Gi')).toBe(0);
+  });
+
+  it('ignores surrounding whitespace', () => {
+    expect(parseCpu(' 500m ')).toBe(500 * 1_000_000);
+    expect(parseCpu(' 1 ')).toBe(1_000_000_000);
+  });
+
+  it('accepts a numeric input without throwing', () => {
+    expect(parseCpu(2 as unknown as string)).toBe(2_000_000_000);
+    expect(parseCpu(0.5 as unknown as string)).toBe(500_000_000);
+    expect(parseCpu(0 as unknown as string)).toBe(0);
+  });
+
+  it('accepts exponent notation', () => {
+    expect(parseCpu('1e3m')).toBe(1_000_000_000);
   });
 
   it('returns 0 for non-finite input', () => {

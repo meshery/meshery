@@ -244,23 +244,31 @@ export function unparseRam(value) {
   };
 }
 
-export function parseCpu(value) {
-  if (!value) return 0;
+// A CPU quantity: an optionally signed decimal number (which may have a
+// fractional part or an exponent, e.g. "0.5" or "1e3"), then an optional
+// nano ("n"), micro ("u") or milli ("m") suffix.
+const CPU_QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([num])?$/;
 
-  // parseFloat, not parseInt: "0.5" (half a core) is a valid CPU quantity.
-  const number = parseFloat(value);
-  // isFinite, not isNaN: "Infinity" (or an overflowing "1e400") parses to a
-  // non-finite number that is not a CPU quantity either.
-  if (!Number.isFinite(number)) return 0;
-  if (value.endsWith('n')) return number;
-  const multiplier = value.endsWith('u')
-    ? 1000
-    : value.endsWith('m')
-      ? 1000 * 1000
-      : 1000 * 1000 * 1000;
-  // Check the converted result too: "1e303m" is finite before the unit
-  // conversion but overflows to Infinity after it.
-  const result = number * multiplier;
+const CPU_SUFFIX_TO_NANOCORES = {
+  n: 1,
+  u: 1000,
+  m: 1000 * 1000,
+};
+
+// parseCpu converts a CPU quantity to nanocores. Like parseUnitsOfBytes, it
+// accepts a string or a number, trims surrounding whitespace, and returns 0
+// for anything that is not a whole valid quantity (e.g. "12abc").
+export function parseCpu(value) {
+  if (value === undefined || value === null) return 0;
+
+  const groups = String(value).trim().match(CPU_QUANTITY_PATTERN);
+  if (!groups) return 0;
+
+  const [, rawNumber, suffix] = groups;
+  const multiplier = suffix ? CPU_SUFFIX_TO_NANOCORES[suffix] : 1000 * 1000 * 1000;
+  // isFinite catches an overflowing exponent ("1e400") and a value that is
+  // finite as parsed but overflows once converted ("1e303m").
+  const result = parseFloat(rawNumber) * multiplier;
   return Number.isFinite(result) ? result : 0;
 }
 
