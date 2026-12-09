@@ -61,4 +61,17 @@ func TestGetConnectionsByKind_PageSize(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("invalid non-numeric pageSize returns 400", func(t *testing.T) {
+		spy := &connectionsByKindSpyProvider{}
+		req := httptest.NewRequest(http.MethodGet, "/api/integrations/connections/kubernetes?pageSize=abc", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionKind": "kubernetes"})
+		rec := httptest.NewRecorder()
+
+		h.GetConnectionsByKind(rec, req, nil, user, spy)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected status 400, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
 }

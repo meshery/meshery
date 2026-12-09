@@ -482,7 +482,15 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 	if pageSizeStr == "" {
 		pageSizeStr = q.Get("pagesize")
 	}
-	pageSize, _ := strconv.Atoi(pageSizeStr)
+	var pageSize int
+	if pageSizeStr != "" {
+		var convErr error
+		pageSize, convErr = strconv.Atoi(pageSizeStr)
+		if convErr != nil {
+			http.Error(w, "invalid pageSize parameter", http.StatusBadRequest)
+			return
+		}
+	}
 
 	if pageSize > 25 {
 		pageSize = 25
