@@ -1041,7 +1041,7 @@ func mockExistingProfile(t *testing.T, baseURL string, profileID string) *existi
 	httpmock.RegisterResponder("GET", baseURL+"/api/user/performance/profiles/"+profileID+"/run",
 		func(*http.Request) (*http.Response, error) {
 			requests.order = append(requests.order, "run")
-			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			return httpmock.NewStringResponse(http.StatusOK, "data: {\"status\":\"success\"}\n\n"), nil
 		})
 
 	return requests
@@ -1256,7 +1256,7 @@ func TestApplyCreatesProfileWhenOnlyNonExactMatchReturned(t *testing.T) {
 	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+newCreatedID+"/run",
 		func(req *http.Request) (*http.Response, error) {
 			ranNewProfile = true
-			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			return httpmock.NewStringResponse(http.StatusOK, "data: {\"status\":\"success\"}\n\n"), nil
 		})
 
 	resetVariables()
@@ -1329,6 +1329,28 @@ func TestApplyRunStreamStatus(t *testing.T) {
 			}, "\n\n"),
 			wantErr:          true,
 			wantErrSubstring: "unable to perform load test for client 1 endpoint http://unreachable.invalid",
+			wantCompletedLog: false,
+		},
+		{
+			name: "truncated stream with no success or error",
+			streamBody: strings.Join([]string{
+				`data: {"status":"info","message":"Initiating load test . . . "}`,
+				"",
+			}, "\n\n"),
+			wantErr:          true,
+			wantErrSubstring: "load test ended without a completion status",
+			wantCompletedLog: false,
+		},
+		{
+			name: "malformed SSE payload",
+			streamBody: strings.Join([]string{
+				`data: {"status":"info","message":"Initiating load test . . . "}`,
+				`data: {not-valid-json`,
+				`data: {"status":"success","result":{"testId":"1"}}`,
+				"",
+			}, "\n\n"),
+			wantErr:          true,
+			wantErrSubstring: "malformed SSE event payload",
 			wantCompletedLog: false,
 		},
 	}
