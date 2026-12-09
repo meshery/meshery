@@ -4597,6 +4597,15 @@
         "short_description": "Configured PROVIDER names more than one registered provider",
         "probable_cause": "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName",
         "suggested_remediation": "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
+      },
+      "1523": {
+        "name": "ErrInvalidComponentIDCode",
+        "code": "1523",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "A design contains components with missing or duplicate identifiers",
+        "probable_cause": "The design was hand-edited without component ids, or a component block was copied without assigning a fresh UUID",
+        "suggested_remediation": "Ensure every component in the design has a unique non-empty id and try again"
       }
     }
   }
