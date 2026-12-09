@@ -43,6 +43,16 @@ describe('getMostRecentVersion', () => {
     expect(getMostRecentVersion(['autoscaling/v2', 'autoscaling/v10'])).toBe('autoscaling/v10');
   });
 
+  it('orders a bare pre-release label (no number) by its major version', () => {
+    // v2beta has no pre-release number; it defaults to 0 and still outranks v1beta1.
+    expect(getMostRecentVersion(['v1beta1', 'v2beta'])).toBe('v2beta');
+    expect(getMostRecentVersion(['example.io/v1alpha2', 'example.io/v2alpha'])).toBe(
+      'example.io/v2alpha',
+    );
+    // Within the same major, a numbered pre-release still beats the bare label.
+    expect(getMostRecentVersion(['v2beta', 'v2beta1'])).toBe('v2beta1');
+  });
+
   it('orders pre-release numbers numerically, not as strings', () => {
     expect(getMostRecentVersion(['v1beta2', 'v1beta10'])).toBe('v1beta10');
     expect(getMostRecentVersion(['v1alpha9', 'v1alpha10'])).toBe('v1alpha10');
