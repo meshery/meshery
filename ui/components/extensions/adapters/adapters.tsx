@@ -49,7 +49,7 @@ const Adapters: React.FC = () => {
 
     fetchSystemSync()
       .unwrap()
-      .then((result: SyncResult) => {
+      .then((result: SyncResult | null) => {
         showLoader && updateProgress({ showProgress: false });
 
         if (!isNil(result)) {
