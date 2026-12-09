@@ -249,6 +249,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     // Clicking Back should keep user on the form even when context C succeeds
     fireEvent.click(screen.getByTestId('results-back-btn'));
     expect(screen.queryByTestId('performance-results')).toBeNull();
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
 
     const fetchNotifyCountBefore = notifySpy.mock.calls.filter(
       ([arg]: any[]) => arg?.dataTestID === 'notify-fetch-data',
@@ -262,6 +263,13 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       ([arg]: any[]) => arg?.dataTestID === 'notify-fetch-data',
     ).length;
     expect(fetchNotifyCountAfter).toBe(fetchNotifyCountBefore);
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
+
+    act(() => {
+      streamA.onerror?.(new Event('error'));
+    });
+    expect(streamA.close).toHaveBeenCalled();
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
 
     // Starting run B without remounting should replace run A's results instead of appending
     fireEvent.click(screen.getByTestId('run-test-btn'));
