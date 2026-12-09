@@ -138,6 +138,8 @@ func TestServeFile_SpecialCharsInFilename(t *testing.T) {
 	}{
 		{name: "percent in filename", filename: "100%.log", content: "hello-percent"},
 		{name: "plus in filename", filename: "app+1.log", content: "hello-plus"},
+		{name: "literal percent20 in filename", filename: "foo%20bar.log", content: "hello-literal-percent20"},
+		{name: "space in filename", filename: "foo bar.log", content: "hello-space"},
 	}
 
 	for _, tc := range cases {
