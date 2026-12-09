@@ -283,6 +283,90 @@ func TestSafeDialContextFallsBackToNextResolvedIP(t *testing.T) {
 	_ = conn.Close()
 }
 
+type hangingFirstDialer struct {
+	hangIPs  map[string]bool
+	attempts []string
+	inner    net.Dialer
+}
+
+func (d *hangingFirstDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, _, _ := net.SplitHostPort(addr)
+	d.attempts = append(d.attempts, host)
+	if d.hangIPs[host] {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return d.inner.DialContext(ctx, network, addr)
+}
+
+func TestSafeDialContextFallsBackWhenFirstIPTimesOut(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+
+	timeout := 300 * time.Millisecond
+	dialer := &hangingFirstDialer{
+		hangIPs: map[string]bool{"127.0.0.2": true},
+	}
+	resolver := fixedIPResolver{ips: []net.IP{net.ParseIP("127.0.0.2"), net.ParseIP("127.0.0.1")}}
+	dial := safeDialContextWithDialer(timeout, true, resolver, dialer)
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	conn, err := dial(ctx, "tcp", net.JoinHostPort("multi.example.test", port))
+	if err != nil {
+		t.Fatalf("expected fallback to second IP when first IP hangs until its attempt budget expires, got: %v", err)
+	}
+	_ = conn.Close()
+
+	if len(dialer.attempts) != 2 || dialer.attempts[0] != "127.0.0.2" || dialer.attempts[1] != "127.0.0.1" {
+		t.Fatalf("expected dial attempts [127.0.0.2 127.0.0.1], got %v", dialer.attempts)
+	}
+}
+
+func TestSafeDialContextBoundsMultiIPTimeout(t *testing.T) {
+	timeout := 180 * time.Millisecond
+	dialer := &hangingFirstDialer{
+		hangIPs: map[string]bool{
+			"127.0.0.2": true,
+			"127.0.0.3": true,
+			"127.0.0.4": true,
+		},
+	}
+	resolver := fixedIPResolver{ips: []net.IP{
+		net.ParseIP("127.0.0.2"),
+		net.ParseIP("127.0.0.3"),
+		net.ParseIP("127.0.0.4"),
+	}}
+	dial := safeDialContextWithDialer(timeout, true, resolver, dialer)
+
+	start := time.Now()
+	_, err := dial(context.Background(), "tcp", "multi.example.test:80")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected error when all resolved IPs time out")
+	}
+	if len(dialer.attempts) != 3 {
+		t.Fatalf("expected all 3 IPs to be attempted, got %v", dialer.attempts)
+	}
+	if elapsed >= 2*timeout {
+		t.Fatalf("expected multi-IP dial to be bounded near %v, took %v", timeout, elapsed)
+	}
+}
+
 func TestSafeHTTPClient_DisablesEnvironmentProxy(t *testing.T) {
 	client := NewSafeHTTPClient(2 * time.Second)
 	transport, ok := client.Transport.(*http.Transport)
