@@ -135,16 +135,32 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	}
 	q := req.URL.Query()
 
-	page, _ := strconv.Atoi(q.Get("page"))
+	page := 0
+	if q.Has("page") {
+		var convErr error
+		page, convErr = strconv.Atoi(q.Get("page"))
+		if convErr != nil {
+			writeJSONError(w, "invalid page parameter", http.StatusBadRequest)
+			return
+		}
+	}
 	order := q.Get("order")
 	search := q.Get("search")
 	// The generated client sends the canonical camelCase pageSize; keep
 	// page_size as a legacy fallback so older callers keep working.
-	pageSizeParam := q.Get("pageSize")
-	if pageSizeParam == "" {
-		pageSizeParam = q.Get("page_size")
+	pageSize := 0
+	if q.Has("pageSize") || q.Has("page_size") {
+		pageSizeParam := q.Get("pageSize")
+		if pageSizeParam == "" {
+			pageSizeParam = q.Get("page_size")
+		}
+		var convErr error
+		pageSize, convErr = strconv.Atoi(pageSizeParam)
+		if convErr != nil {
+			writeJSONError(w, "invalid pageSize parameter", http.StatusBadRequest)
+			return
+		}
 	}
-	pageSize, _ := strconv.Atoi(pageSizeParam)
 
 	if pageSize > 25 {
 		pageSize = 25
