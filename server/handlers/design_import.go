@@ -13,6 +13,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/gofrs/uuid"
 	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	pCore "github.com/meshery/meshery/server/models/pattern/core"
@@ -175,10 +176,16 @@ func ConvertFileToManifest(identifiedFile files.IdentifiedFile, rawFile FileToIm
 	}
 }
 
+func trackTime(logger logger.Handler, start time.Time, name string) {
+	if logger != nil {
+		utils.TrackTime(logger, start, name)
+	}
+}
+
 // ConvertFileToDesign returns the design file, the type of file that was identified during conversion, and any error
 func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
 
-	defer utils.TrackTime(logger, time.Now(), "ConvertFileToDesign")
+	defer trackTime(logger, time.Now(), "ConvertFileToDesign")
 
 	var emptyDesign pattern.PatternFile
 
@@ -197,7 +204,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 		return emptyDesign, "", fmt.Errorf("failed to create tmp directory %w", err)
 	}
 	defer func() {
-		if err := os.RemoveAll(tempDir); err != nil {
+		if err := os.RemoveAll(tempDir); err != nil && logger != nil {
 			logger.Error(err)
 		}
 	}()
@@ -205,7 +212,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	now := time.Now()
 	// NOTE: the FileName must also have extension
 	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, fileToImport.FileName, tempDir, validImportExtensions)
-	utils.TrackTime(logger, now, "SanitizeFile")
+	trackTime(logger, now, "SanitizeFile")
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -213,7 +220,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 
 	now = time.Now()
 	identifiedFile, err := files.IdentifyFile(sanitizedFile)
-	utils.TrackTime(logger, now, "IdentifyFile")
+	trackTime(logger, now, "IdentifyFile")
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -226,7 +233,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 
 	now = time.Now()
 	manifest, err := ConvertFileToManifest(identifiedFile, fileToImport)
-	utils.TrackTime(logger, now, "ConvertFileToManifest")
+	trackTime(logger, now, "ConvertFileToManifest")
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -234,7 +241,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 
 	now = time.Now()
 	design, err := pCore.NewPatternFileFromK8sManifest(manifest, fileToImport.FileName, true, registry)
-	utils.TrackTime(logger, now, "ConvertManifestToDesign")
+	trackTime(logger, now, "ConvertManifestToDesign")
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -244,11 +251,16 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 }
 
 func (h *Handler) logErrorGettingUserToken(rw http.ResponseWriter, provider models.Provider, err error, userID core.Uuid, eventBuilder *events.EventBuilder) {
+	if err == nil {
+		err = fmt.Errorf("no auth token provided in the request")
+	}
 
-	h.log.Error(ErrRetrieveUserToken(err))
+	if h.log != nil {
+		h.log.Error(ErrRetrieveUserToken(err))
+	}
 	writeMeshkitError(rw, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 
-	if eventBuilder != nil {
+	if eventBuilder != nil && provider != nil {
 		event := eventBuilder.WithSeverity(events.Critical).WithMetadata(map[string]interface{}{
 			"error": ErrRetrieveUserToken(err),
 		}).WithDescription("No auth token provided in the request.").Build()
@@ -260,10 +272,12 @@ func (h *Handler) logErrorGettingUserToken(rw http.ResponseWriter, provider mode
 
 func (h *Handler) logErrorParsingRequestBody(rw http.ResponseWriter, provider models.Provider, err error, userID core.Uuid, eventBuilder *events.EventBuilder) {
 
-	h.log.Error(ErrRequestBody(err))
+	if h.log != nil {
+		h.log.Error(ErrRequestBody(err))
+	}
 	writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 
-	if eventBuilder != nil {
+	if eventBuilder != nil && provider != nil {
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 			"error": ErrRequestBody(err),
 		}).WithDescription("Unable to parse request body").Build()
@@ -295,9 +309,25 @@ func (h *Handler) DesignFileImportHandler(
 		_ = r.Body.Close()
 	}()
 
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if provider == nil {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	var err error
 	userID := user.ID
-	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction("create").ActedUpon(userID).WithSeverity(events.Informational)
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("create").ActedUpon(userID).WithSeverity(events.Informational)
 
 	var importBody pattern.MesheryPatternImportRequestBody
 
@@ -310,6 +340,9 @@ func (h *Handler) DesignFileImportHandler(
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil || token == " " {
+		if err == nil {
+			err = fmt.Errorf("no auth token provided in the request")
+		}
 		h.logErrorGettingUserToken(rw, provider, err, userID, eventBuilder)
 		return
 	}
@@ -322,7 +355,9 @@ func (h *Handler) DesignFileImportHandler(
 		// fetched (already wrapped as models.ErrDoRequest). Either way
 		// the caller needs to correct the request, not the server to
 		// recover.
-		h.log.Error(fmt.Errorf("resolve import variant: %w", err))
+		if h.log != nil {
+			h.log.Error(fmt.Errorf("resolve import variant: %w", err))
+		}
 		writeMeshkitError(rw, err, http.StatusBadRequest)
 		event := ImportErrorEvent(*eventBuilder, variant, err)
 		h.persistAndPublish(provider, token, userID, event)
@@ -340,7 +375,9 @@ func (h *Handler) DesignFileImportHandler(
 		// Wrap so the JSON envelope returned to the client always
 		// carries MeshKit metadata.
 		wrappedErr := ErrConvertToDesign(err)
-		h.log.Error(fmt.Errorf("conversion: failed to convert to design %w", err))
+		if h.log != nil {
+			h.log.Error(fmt.Errorf("conversion: failed to convert to design %w", err))
+		}
 		writeMeshkitError(rw, wrappedErr, http.StatusBadRequest)
 		event := ImportErrorEvent(*eventBuilder, variant, wrappedErr)
 		h.persistAndPublish(provider, token, userID, event)
@@ -363,7 +400,9 @@ func (h *Handler) DesignFileImportHandler(
 	patternFile, err := encoding.Marshal(design)
 
 	if err != nil {
-		h.log.Error(ErrSavePattern(err))
+		if h.log != nil {
+			h.log.Error(ErrSavePattern(err))
+		}
 		writeMeshkitError(rw, ErrSavePattern(err), http.StatusInternalServerError)
 
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{

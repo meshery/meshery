@@ -181,6 +181,9 @@ const (
 	ErrInvalidDesignVersionCode           = "meshery-server-1496"
 	ErrKubeconfigUnreadableCode           = "meshery-server-1501"
 	ErrUnsafeKubeCredentialCode           = "meshery-server-1500"
+	ErrInvalidPerformanceProfileCode      = "meshery-server-1502"
+	ErrInvalidWorkspaceCode               = "meshery-server-1504"
+	ErrInvalidEnvironmentCode             = "meshery-server-1505"
 )
 
 var (
@@ -423,6 +426,58 @@ func ErrGenerateUUID(err error) error {
 
 func ErrInvalidUUID(err error) error {
 	return errors.New(ErrInvalidUUIDValueCode, errors.Alert, []string{"Invalid UUID"}, []string{err.Error()}, []string{"The provided identifier is not a valid UUID"}, []string{"Provide a valid UUID"})
+}
+
+func ErrInvalidPerformanceProfile(err error) error {
+	return httputil.WithProviderStatus(
+		errors.New(
+			ErrInvalidPerformanceProfileCode,
+			errors.Alert,
+			[]string{"Invalid performance profile"},
+			[]string{err.Error()},
+			[]string{"The performance profile object is nil or invalid"},
+			[]string{"Ensure a valid, non-nil performance profile is provided"},
+		),
+		http.StatusBadRequest,
+	)
+}
+
+// ErrInvalidWorkspace constructs a MeshKit error for nil or invalid workspace inputs.
+func ErrInvalidWorkspace(err error) error {
+	detail := "workspace cannot be nil"
+	if err != nil {
+		detail = err.Error()
+	}
+	return httputil.WithProviderStatus(
+		errors.New(
+			ErrInvalidWorkspaceCode,
+			errors.Alert,
+			[]string{"Invalid workspace"},
+			[]string{detail},
+			[]string{"The workspace object or payload is nil or invalid"},
+			[]string{"Ensure a valid, non-nil workspace or payload is provided"},
+		),
+		http.StatusBadRequest,
+	)
+}
+
+// ErrInvalidEnvironment constructs a MeshKit error for nil or invalid environment inputs.
+func ErrInvalidEnvironment(err error) error {
+	detail := "environment cannot be nil"
+	if err != nil {
+		detail = err.Error()
+	}
+	return httputil.WithProviderStatus(
+		errors.New(
+			ErrInvalidEnvironmentCode,
+			errors.Alert,
+			[]string{"Invalid environment"},
+			[]string{detail},
+			[]string{"The environment object or payload is nil or invalid"},
+			[]string{"Ensure a valid, non-nil environment or payload is provided"},
+		),
+		http.StatusBadRequest,
+	)
 }
 
 func ErrGrafanaOrg(err error) error {
