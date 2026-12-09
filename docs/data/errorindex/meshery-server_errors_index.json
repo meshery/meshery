@@ -8179,6 +8179,23 @@
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
+    },
+    {
+      "code": "meshery-server-1528",
+      "moniker": "ErrInvalidComponentIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1528",
+      "severity": "alert",
+      "shortDescription": "A design contains components with missing or duplicate identifiers",
+      "probableCause": [
+        "The design was hand-edited without component ids, or a component block was copied without assigning a fresh UUID"
+      ],
+      "suggestedRemediation": [
+        "Ensure every component in the design has a unique non-empty id and try again"
+      ]
     }
   ],
   "schemaVersion": 2
