@@ -36,9 +36,14 @@ func TestGetUserCredentialsHandler_InvalidNumericParams(t *testing.T) {
 			wantInBody: "invalid pageSize parameter",
 		},
 		{
+			name:       "empty pageSize with legacy page_size",
+			query:      "?pageSize=&page_size=20",
+			wantInBody: "invalid pageSize parameter",
+		},
+		{
 			name:       "non-numeric legacy page_size",
 			query:      "?page_size=xyz",
-			wantInBody: "invalid pageSize parameter",
+			wantInBody: "invalid page_size parameter",
 		},
 	}
 

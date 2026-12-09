@@ -149,15 +149,20 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	// The generated client sends the canonical camelCase pageSize; keep
 	// page_size as a legacy fallback so older callers keep working.
 	pageSize := 0
-	if q.Has("pageSize") || q.Has("page_size") {
-		pageSizeParam := q.Get("pageSize")
-		if pageSizeParam == "" {
-			pageSizeParam = q.Get("page_size")
-		}
+	pageSizeKey := ""
+	pageSizeParam := ""
+	if q.Has("pageSize") {
+		pageSizeKey = "pageSize"
+		pageSizeParam = q.Get("pageSize")
+	} else if q.Has("page_size") {
+		pageSizeKey = "page_size"
+		pageSizeParam = q.Get("page_size")
+	}
+	if pageSizeKey != "" {
 		var convErr error
 		pageSize, convErr = strconv.Atoi(pageSizeParam)
 		if convErr != nil {
-			writeJSONError(w, "invalid pageSize parameter", http.StatusBadRequest)
+			writeJSONError(w, fmt.Sprintf("invalid %s parameter", pageSizeKey), http.StatusBadRequest)
 			return
 		}
 	}
