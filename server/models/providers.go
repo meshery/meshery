@@ -2,12 +2,14 @@ package models
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
@@ -421,6 +423,19 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 		}
 	}
 	return false
+}
+
+// UnregisteredEnforcedProviderRemedy is the operator fix appended to every log
+// line reporting that PROVIDER names no registered provider. Remote providers
+// are registered only from PROVIDER_BASE_URLS and Local is always registered,
+// so the fix is to list the remote's URL there. The variable names come from
+// the same constants the server reads them by, so the message cannot name a
+// variable the server ignores.
+func UnregisteredEnforcedProviderRemedy() string {
+	return fmt.Sprintf(
+		"Remote providers are registered only from %[1]s: list the provider's URL there and set %[2]s to that URL or to the name the provider publishes, or unset %[2]s to use the provider chooser.",
+		constants.ProviderURLsENV, constants.ProviderENV,
+	)
 }
 
 // RestrictToEnforcedProvider drops every registration except the given map
