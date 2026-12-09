@@ -244,9 +244,10 @@ make helm-docs      # Generate Helm chart docs
   stage that spawns one must defer its own recover at the spawn site (as `SeedKeys` does)
   instead of widening the wrapper. Detail:
   [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md).
-- Only `utils.Log.Error(err)` renders a MeshKit error's code, cause and remediation; cobra's
-  default print shows just the message. In `mesheryctl` commands, log the structured error
-  for the user *and* return it for the exit path.
+- In `mesheryctl` commands, **return** a MeshKit error from `RunE` and do not also
+  `utils.Log.Error` it: cobra prints its message (cause and remediation included) and
+  `root.Execute` adds its code, so logging it as well prints it twice. Detail:
+  [writing MeshKit errors](./docs/content/en/project/contributing/contributing-error.md).
 - Tests in `*_test.go`; manage deps with `go mod tidy`.
 
 ### JavaScript/React

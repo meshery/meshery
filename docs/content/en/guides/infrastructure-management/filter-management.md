@@ -26,7 +26,8 @@ Meshery stores Envoy WebAssembly (WASM) filters alongside your designs, so you c
    - **URL Upload**: paste the URL that serves the file.
 5. Click **Import**.
 
-URL imports are restricted to public HTTP(S) destinations and have bounded response size and request time. See [Remote URL imports]({{< ref "installation/production/security-hardening.md#remote-url-imports" >}}) for the limits.
+URL import restrictions and limits are documented in
+[Remote URL imports]({{< ref "installation/production/security-hardening.md#remote-url-imports" >}}).
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
 Import from a local file or a URL:

@@ -93,7 +93,7 @@ jobs:
           HUGO_ENVIRONMENT: production
           HUGO_ENV: production
         run: |
-          make -C docs build-production BASE_URL="/"
+          make -C docs build-production
       - name: Fit the site under the GitHub Pages size limit
         # GitHub Pages rejects a site over 1 GB. The current docs (~250 MB,
         # since the sidebar tree is published once instead of inlined into
