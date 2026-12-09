@@ -726,7 +726,7 @@
         "Invalid profile name or no profile name provided"
       ],
       "suggestedRemediation": [
-        "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf/apply for more details"
+        "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf for more details"
       ]
     },
     {
@@ -4325,6 +4325,46 @@
       ],
       "suggestedRemediation": [
         "Verify the provider supports sign-up and try again later"
+      ]
+    },
+    {
+      "code": "mesheryctl-1277",
+      "moniker": "ErrRegistryInitCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1277",
+      "severity": "alert",
+      "shortDescription": "Unable to scaffold the model source",
+      "probableCause": [
+        "An invalid model name, flag value or source URL was provided",
+        "A model-source.yaml already exists for this model",
+        "The target directory cannot be written"
+      ],
+      "suggestedRemediation": [
+        "Check the model name and flag values against `mesheryctl registry init --help`",
+        "Pass --force to overwrite an existing model-source.yaml",
+        "Ensure the target directory is writable"
+      ]
+    },
+    {
+      "code": "mesheryctl-1278",
+      "moniker": "ErrGeneratePrerequisitesCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1278",
+      "severity": "alert",
+      "shortDescription": "Prerequisite check failed for registry generate",
+      "probableCause": [
+        "Prerequisites to run registry generate were not met"
+      ],
+      "suggestedRemediation": [
+        "Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery",
+        "Check your git remote configuration with 'git remote -v'",
+        "Navigate to the root directory of your Meshery fork before running this command"
       ]
     }
   ],

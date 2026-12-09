@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,11 +38,17 @@ import (
 // millisecondsPerSecond converts fortio's durations, reported in seconds.
 const millisecondsPerSecond = 1000
 
+// formatQPS renders a recorded rate to three decimals with trailing zeros
+// trimmed, so 0.9965 shows as 0.997 and 300 stays 300 rather than 0 / 300.
+func formatQPS(qps float64) string {
+	return strconv.FormatFloat(math.Round(qps*1000)/1000, 'f', -1, 64)
+}
+
 type resultStruct struct {
 	Name          string
 	StartTime     *time.Time
 	LatenciesMs   *models.LatenciesMs
-	QPS           int
+	QPS           float64
 	URL           string
 	Owner         *core.Uuid
 	Duration      string
@@ -105,6 +113,8 @@ mesheryctl perf result saturday-profile --view
 			return ErrNoProfileName()
 		}
 
+		rawProfileName := strings.Join(args, " ")
+
 		// handles spaces in args if quoted args passed
 		for i, arg := range args {
 			args[i] = strings.ReplaceAll(arg, " ", "%20")
@@ -117,6 +127,8 @@ mesheryctl perf result saturday-profile --view
 			utils.Log.Error(err)
 			return err
 		}
+
+		profiles = filterExactProfiles(profiles, rawProfileName)
 
 		if len(profiles) == 0 {
 			return ErrNoProfileFound()
@@ -186,7 +198,7 @@ mesheryctl perf result saturday-profile --view
 			}
 			printf("Owner: %s\n", ownerStr)
 			printf("Endpoint: %v\n", a.URL)
-			printf("QPS: %v\n", a.QPS)
+			printf("QPS: %s\n", formatQPS(a.QPS))
 			printf("Test run duration: %v\n", a.Duration)
 			printf("Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %v, P90: %v, P99: %v\n", a.LatenciesMs.Average, a.LatenciesMs.Max, a.LatenciesMs.Min, a.LatenciesMs.P50, a.LatenciesMs.P90, a.LatenciesMs.P99)
 			startTimeStr := "None"
@@ -255,7 +267,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 		if result.Mesh != "" {
 			serviceMesh = result.Mesh
 		}
-		qps := fmt.Sprintf("%d", int(result.RunnerResults.QPS))
+		qps := formatQPS(result.RunnerResults.QPS)
 		duration := result.RunnerResults.RequestedDuration
 		percentiles := result.RunnerResults.DurationHistogram.Percentiles
 		// percentileValue looks a percentile up by its Percentile field
@@ -323,7 +335,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			Name:     name,
 			Owner:    &owner,
 			URL:      url,
-			QPS:      int(result.RunnerResults.QPS),
+			QPS:      result.RunnerResults.QPS,
 			Duration: result.RunnerResults.RequestedDuration,
 			LatenciesMs: &models.LatenciesMs{
 				Average: result.RunnerResults.DurationHistogram.Average * millisecondsPerSecond,
