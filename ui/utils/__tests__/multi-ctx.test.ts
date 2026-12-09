@@ -99,9 +99,9 @@ describe('getFirstCtxIdFromSelectedCtxIds', () => {
     expect(getFirstCtxIdFromSelectedCtxIds([null, 'ctx-2'] as any, sampleConfig)).toBe('ctx-2');
     expect(getFirstCtxIdFromSelectedCtxIds(['all'], [null] as any)).toBe('');
     expect(getFirstCtxIdFromSelectedCtxIds(['all'], [null, sampleConfig[1]] as any)).toBe('ctx-2');
-    expect(getFirstCtxIdFromSelectedCtxIds(['all'], [null, { id: null }, { id: 'ctx-3' }] as any)).toBe(
-      'ctx-3',
-    );
+    expect(
+      getFirstCtxIdFromSelectedCtxIds(['all'], [null, { id: null }, { id: 'ctx-3' }] as any),
+    ).toBe('ctx-3');
     expect(getFirstCtxIdFromSelectedCtxIds([null, '', 'ctx-2'] as any, sampleConfig)).toBe('ctx-2');
   });
 
@@ -200,6 +200,8 @@ describe('getK8sContextFromClusterId', () => {
     expect(getK8sContextFromClusterId('srv-1', undefined)).toEqual({});
     expect(getK8sContextFromClusterId('srv-1', null)).toEqual({});
     expect(getK8sContextFromClusterId('srv-1', {})).toEqual({});
+    expect(getK8sContextFromClusterId(null, [{ kubernetesServerId: null }])).toEqual({});
+    expect(getK8sContextFromClusterId(undefined, [{ kubernetesServerId: undefined }])).toEqual({});
   });
 
   it('skips nullish config entries', () => {
@@ -226,10 +228,12 @@ describe('getClusterNameFromClusterId', () => {
   it('skips nullish config entries', () => {
     expect(getClusterNameFromClusterId('srv-2', [null, sampleConfig[1]] as any)).toBe('gke-prod');
     expect(
-      getClusterNameFromClusterId(
-        'srv-missing-name',
-        [{ kubernetesServerId: 'srv-missing-name', name: null }] as any,
-      ),
+      getClusterNameFromClusterId(null, [{ kubernetesServerId: null, name: 'unexpected' }]),
+    ).toBe('');
+    expect(
+      getClusterNameFromClusterId('srv-missing-name', [
+        { kubernetesServerId: 'srv-missing-name', name: null },
+      ] as any),
     ).toBe('');
   });
 });
@@ -247,12 +251,14 @@ describe('getClusterNameFromConnectionId', () => {
     expect(getClusterNameFromConnectionId('conn-1', null)).toBe('');
     expect(getClusterNameFromConnectionId('conn-1', undefined)).toBe('');
     expect(getClusterNameFromConnectionId('conn-1', {})).toBe('');
+    expect(
+      getClusterNameFromConnectionId(null, [{ connectionId: null, name: 'unexpected' }] as any),
+    ).toBe('');
     expect(getClusterNameFromConnectionId('conn-1', [null, undefined] as any)).toBe('');
     expect(
-      getClusterNameFromConnectionId(
-        'conn-missing-name',
-        [{ connectionId: 'conn-missing-name', name: null }] as any,
-      ),
+      getClusterNameFromConnectionId('conn-missing-name', [
+        { connectionId: 'conn-missing-name', name: null },
+      ] as any),
     ).toBe('');
   });
 });
@@ -270,12 +276,16 @@ describe('getConnectionIdFromClusterId', () => {
     expect(getConnectionIdFromClusterId('srv-1', null)).toBe('');
     expect(getConnectionIdFromClusterId('srv-1', undefined)).toBe('');
     expect(getConnectionIdFromClusterId('srv-1', {})).toBe('');
+    expect(
+      getConnectionIdFromClusterId(null, [
+        { kubernetesServerId: null, connectionId: 'unexpected' },
+      ] as any),
+    ).toBe('');
     expect(getConnectionIdFromClusterId('srv-1', [null, undefined] as any)).toBe('');
     expect(
-      getConnectionIdFromClusterId(
-        'srv-missing-id',
-        [{ kubernetesServerId: 'srv-missing-id', connectionId: null }] as any,
-      ),
+      getConnectionIdFromClusterId('srv-missing-id', [
+        { kubernetesServerId: 'srv-missing-id', connectionId: null },
+      ] as any),
     ).toBe('');
   });
 });
@@ -293,12 +303,10 @@ describe('getClusterNameFromCtxId', () => {
     expect(getClusterNameFromCtxId('ctx-1', null)).toBe('');
     expect(getClusterNameFromCtxId('ctx-1', undefined)).toBe('');
     expect(getClusterNameFromCtxId('ctx-1', {})).toBe('');
+    expect(getClusterNameFromCtxId(null, [{ id: null, name: 'unexpected' }] as any)).toBe('');
     expect(getClusterNameFromCtxId('ctx-1', [null, undefined] as any)).toBe('');
     expect(
-      getClusterNameFromCtxId(
-        'ctx-missing-name',
-        [{ id: 'ctx-missing-name', name: null }] as any,
-      ),
+      getClusterNameFromCtxId('ctx-missing-name', [{ id: 'ctx-missing-name', name: null }] as any),
     ).toBe('');
   });
 });
@@ -333,6 +341,16 @@ describe('getConnectionIDsFromContextIds', () => {
       getConnectionIDsFromContextIds(
         [null, 'ctx-2', undefined] as any,
         [null, sampleConfig[1], undefined] as any,
+      ),
+    ).toEqual(['conn-2']);
+    expect(
+      getConnectionIDsFromContextIds(
+        [null, '', 'ctx-2'] as any,
+        [
+          { id: null, connectionId: 'unexpected' },
+          { id: '', connectionId: 'unexpected-empty' },
+          sampleConfig[1],
+        ] as any,
       ),
     ).toEqual(['conn-2']);
   });
@@ -407,22 +425,39 @@ describe('getControllerPollConnectionIDsFromContextIds', () => {
     expect(getControllerPollConnectionIDsFromContextIds(['ctx-1'], {})).toEqual([]);
     expect(
       getControllerPollConnectionIDsFromContextIds(
+        [null, '', 'ctx-1'] as any,
+        [
+          {
+            id: null,
+            connectionId: 'unexpected',
+            meshsync_deployment_mode: 'operator',
+            connectionStatus: 'connected',
+          },
+          {
+            id: '',
+            connectionId: 'unexpected-empty',
+            meshsync_deployment_mode: 'operator',
+            connectionStatus: 'connected',
+          },
+          pollConfig[0],
+        ] as any,
+      ),
+    ).toEqual(['conn-1']);
+    expect(
+      getControllerPollConnectionIDsFromContextIds(
         [null, 'ctx-1', undefined] as any,
         [null, pollConfig[0], undefined] as any,
       ),
     ).toEqual(['conn-1']);
     expect(
-      getControllerPollConnectionIDsFromContextIds(
-        ['ctx-missing-id'],
-        [
-          {
-            id: 'ctx-missing-id',
-            connectionId: null,
-            meshsync_deployment_mode: 'operator',
-            connectionStatus: 'connected',
-          },
-        ] as any,
-      ),
+      getControllerPollConnectionIDsFromContextIds(['ctx-missing-id'], [
+        {
+          id: 'ctx-missing-id',
+          connectionId: null,
+          meshsync_deployment_mode: 'operator',
+          connectionStatus: 'connected',
+        },
+      ] as any),
     ).toEqual([]);
   });
 });

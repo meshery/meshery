@@ -54,7 +54,7 @@ export function persistSelectedK8sContexts(selectedK8sContexts: string[]): void 
 export function ctxUrl(url, ctx) {
   if (Array.isArray(ctx) && ctx.length) {
     const contextQuery = ctx
-      .filter((context) => context != null)
+      .filter((context) => context != null && context !== '')
       .map((context) => `contexts=${context}`)
       .join('&');
     if (!contextQuery) {
@@ -92,7 +92,7 @@ export const getK8sClusterIdsFromCtxId = (selectedContexts, k8sconfig) => {
   }
   const clusterIds = [];
   selectedContexts.forEach((context) => {
-    if (context == null) {
+    if (context == null || context === '') {
       return;
     }
     const clusterId = k8sconfig.find((cfg) => cfg?.id === context)?.kubernetesServerId;
@@ -158,7 +158,7 @@ export const getK8sClusterNamesFromCtxId = (selectedContexts, k8sconfig) => {
   const clusterNames = [];
 
   selectedContexts.forEach((context) => {
-    if (context == null) {
+    if (context == null || context === '') {
       return;
     }
     const name = k8sconfig.find((cfg) => cfg?.id === context)?.name;
@@ -177,7 +177,7 @@ export const getK8sClusterNamesFromCtxId = (selectedContexts, k8sconfig) => {
  * @returns {string} Kubernetes context
  */
 export function getK8sContextFromClusterId(clusterId, k8sConfig) {
-  if (!Array.isArray(k8sConfig)) {
+  if (!Array.isArray(k8sConfig) || clusterId == null || clusterId === '') {
     return {};
   }
   const cluster = k8sConfig.find((cfg) => cfg?.kubernetesServerId === clusterId);
@@ -194,7 +194,7 @@ export function getK8sContextFromClusterId(clusterId, k8sConfig) {
  * @returns {string} Kubernetes cluster name
  */
 export function getClusterNameFromClusterId(clusterId, k8sConfig) {
-  if (!Array.isArray(k8sConfig)) {
+  if (!Array.isArray(k8sConfig) || clusterId == null || clusterId === '') {
     return '';
   }
   const cluster = k8sConfig.find((cfg) => cfg?.kubernetesServerId === clusterId);
@@ -211,7 +211,7 @@ export function getClusterNameFromClusterId(clusterId, k8sConfig) {
  * @returns {string} Kubernetes cluster name
  */
 export function getClusterNameFromConnectionId(connId, k8sConfig) {
-  if (!Array.isArray(k8sConfig)) {
+  if (!Array.isArray(k8sConfig) || connId == null || connId === '') {
     return '';
   }
   const cluster = k8sConfig.find((cfg) => cfg?.connectionId === connId);
@@ -228,7 +228,7 @@ export function getClusterNameFromConnectionId(connId, k8sConfig) {
  * @returns {string} Kubernetes connection ID
  */
 export function getConnectionIdFromClusterId(clusterId, k8sConfig) {
-  if (!Array.isArray(k8sConfig)) {
+  if (!Array.isArray(k8sConfig) || clusterId == null || clusterId === '') {
     return '';
   }
   const cluster = k8sConfig.find((cfg) => cfg?.kubernetesServerId === clusterId);
@@ -245,7 +245,7 @@ export function getConnectionIdFromClusterId(clusterId, k8sConfig) {
  * @returns {string} Kubernetes cluster name
  */
 export function getClusterNameFromCtxId(ctxId, k8sConfig) {
-  if (!Array.isArray(k8sConfig)) {
+  if (!Array.isArray(k8sConfig) || ctxId == null || ctxId === '') {
     return '';
   }
   const cluster = k8sConfig.find((cfg) => cfg?.id === ctxId);
@@ -267,7 +267,9 @@ export function getConnectionIDsFromContextIds(contexts, k8sConfig) {
   }
   const filteredK8sConnfigs = k8sConfig.filter(
     (config) =>
-      config != null && contexts.some((context) => context != null && context == config.id),
+      config?.id != null &&
+      config.id !== '' &&
+      contexts.some((context) => context != null && context !== '' && context == config.id),
   );
   return filteredK8sConnfigs.map((config) => config.connectionId).filter(Boolean);
 }
@@ -309,7 +311,9 @@ export function getControllerPollConnectionIDsFromContextIds(contexts, k8sConfig
   return k8sConfig
     .filter(
       (config) =>
-        config != null && contexts.some((context) => context != null && context == config.id),
+        config?.id != null &&
+        config.id !== '' &&
+        contexts.some((context) => context != null && context !== '' && context == config.id),
     )
     .filter((config) => getMeshsyncDeploymentMode(config) === MESHSYNC_DEPLOYMENT_TYPE.OPERATOR)
     .filter((config) => getConnectionStatus(config) === CONNECTION_STATES.CONNECTED)
