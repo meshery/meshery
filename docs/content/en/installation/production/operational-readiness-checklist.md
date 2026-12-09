@@ -120,9 +120,16 @@ production architecture:
   ([networking]({{< ref "installation/production/networking-and-connectivity.md" >}})).
 - **OAuth requires the external callback URL.** Behind a proxy, an unset or wrong
   `MESHERY_SERVER_CALLBACK_URL` breaks login.
-- **Out-of-cluster requires a reachable Broker endpoint.** Cross-cloud
-  reachability of the Broker is the most common multi-cloud failure
-  ([multi-cloud]({{< ref "installation/production/multi-cluster-and-multi-cloud.md" >}})).
+- **Out-of-cluster does not require an exposed Broker.** Meshery Server's
+  managed port-forward through the Kubernetes API server is the default path, so
+  leave the Broker `ClusterIP`. Two cases still need a directly reachable
+  endpoint: disabling the port-forward
+  (`MESHERY_MANAGED_BROKER_PORTFORWARD=false`), and an **in-cluster** Server
+  managing remote clusters, which gets no port-forward for those remotes even at
+  the default. That endpoint's cross-cloud reachability is then the most common
+  multi-cloud failure
+  ([multi-cloud]({{< ref "installation/production/multi-cluster-and-multi-cloud.md" >}}),
+  [hardening]({{< ref "installation/production/security-hardening.md#securing-the-broker-channel" >}})).
 - **Discovery cost scales with cluster size and churn.** Without MeshSync
   blacklisting, very large/churny clusters dominate Server memory and database
   growth.
