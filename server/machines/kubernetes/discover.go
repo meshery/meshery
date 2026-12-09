@@ -103,8 +103,10 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	// Update only the enriched server ID and version under setupLock, preserving
 	// any concurrent updates to other fields on the stored context.
 	machinectx.setupLock.Lock()
+	prev := machinectx.K8sContext
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
+	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
 	machinectx.setupLock.Unlock()
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)
