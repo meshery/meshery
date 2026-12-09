@@ -158,16 +158,28 @@ vi.mock('./design-permissions', () => ({
 }));
 
 vi.mock('./ActionButton', () => ({
-  default: ({ options, 'data-testid': testId }: any) => (
-    <div data-testid={testId || 'action-btn-mock'}>
+  default: ({ options, permissionKey, 'data-testid': testId }: any) => (
+    <div
+      data-testid={testId || 'action-btn-mock'}
+      data-permission-key={JSON.stringify(permissionKey)}
+    >
       {options?.map((opt: any) => (
-        <button
-          key={opt.label}
-          data-testid={opt['data-testid'] || `action-btn-option-${opt.label}`}
-          onClick={opt.onClick}
-        >
-          {opt.label}
-        </button>
+        <React.Fragment key={opt.label}>
+          <button
+            data-testid={opt['data-testid'] || `action-btn-option-${opt.label}`}
+            onClick={opt.onClick}
+          >
+            {opt.label}
+          </button>
+          {opt.onDirectClick && (
+            <button
+              data-testid={`${opt['data-testid'] || `action-btn-option-${opt.label}`}-direct`}
+              onClick={opt.onDirectClick}
+            >
+              Direct {opt.label}
+            </button>
+          )}
+        </React.Fragment>
       ))}
     </div>
   ),
@@ -218,5 +230,68 @@ describe('MesheryPatternCard', () => {
     render(<MesheryPatternCard {...defaultProps} isReadOnly={true} />);
 
     expect(screen.queryByTestId('pattern-btn-action-delete')).not.toBeInTheDocument();
+  });
+
+  it('gates ActionButton with anyOf option permissions instead of validate-only', () => {
+    render(<MesheryPatternCard {...defaultProps} isReadOnly={false} />);
+
+    const actionDropdown = screen.getByTestId('pattern-btn-action-dropdown');
+    const perm = JSON.parse(actionDropdown.getAttribute('data-permission-key') || '{}');
+    expect(perm).toEqual({
+      anyOf: ['val-design', 'dep-design', 'undep-design', 'eval-rel', 'del-design'],
+    });
+  });
+
+  it('wires direct handlers to onDirectClick and falls back to modal handlers when omitted', async () => {
+    const user = userEvent.setup();
+    const handleDirectVerify = vi.fn();
+    const handleDirectDryRun = vi.fn();
+    const handleDirectDeploy = vi.fn();
+    const handleDirectUnDeploy = vi.fn();
+
+    const { rerender } = render(
+      <MesheryPatternCard
+        {...defaultProps}
+        handleDirectVerify={handleDirectVerify}
+        handleDirectDryRun={handleDirectDryRun}
+        handleDirectDeploy={handleDirectDeploy}
+        handleDirectUnDeploy={handleDirectUnDeploy}
+      />,
+    );
+
+    await user.click(screen.getByTestId('pattern-btn-validate-direct'));
+    await user.click(screen.getByTestId('pattern-btn-dryrun-direct'));
+    await user.click(screen.getByTestId('pattern-btn-deploy-direct'));
+    await user.click(screen.getByTestId('pattern-btn-undeploy-direct'));
+
+    expect(handleDirectVerify).toHaveBeenCalledTimes(1);
+    expect(handleDirectDryRun).toHaveBeenCalledTimes(1);
+    expect(handleDirectDeploy).toHaveBeenCalledTimes(1);
+    expect(handleDirectUnDeploy).toHaveBeenCalledTimes(1);
+
+    const handleVerify = vi.fn();
+    const handleDryRun = vi.fn();
+    const handleDeploy = vi.fn();
+    const handleUnDeploy = vi.fn();
+
+    rerender(
+      <MesheryPatternCard
+        {...defaultProps}
+        handleVerify={handleVerify}
+        handleDryRun={handleDryRun}
+        handleDeploy={handleDeploy}
+        handleUnDeploy={handleUnDeploy}
+      />,
+    );
+
+    await user.click(screen.getByTestId('pattern-btn-validate-direct'));
+    await user.click(screen.getByTestId('pattern-btn-dryrun-direct'));
+    await user.click(screen.getByTestId('pattern-btn-deploy-direct'));
+    await user.click(screen.getByTestId('pattern-btn-undeploy-direct'));
+
+    expect(handleVerify).toHaveBeenCalledTimes(1);
+    expect(handleDryRun).toHaveBeenCalledTimes(1);
+    expect(handleDeploy).toHaveBeenCalledTimes(1);
+    expect(handleUnDeploy).toHaveBeenCalledTimes(1);
   });
 });
