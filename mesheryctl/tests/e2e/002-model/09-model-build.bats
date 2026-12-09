@@ -23,6 +23,17 @@ initialize_model() {
     assert_file_exist "$MODEL_DIR/$MODEL_NAME/$MODEL_VERSION/model.json"
 }
 
+assert_no_model_archives() {
+    local archive
+
+    for archive in "$OUTPUT_DIR"/*.tar; do
+        if [ -f "$archive" ]; then
+            printf 'Unexpected model archive: %s\n' "$archive" >&2
+            return 1
+        fi
+    done
+}
+
 assert_model_archive() {
     local archive="$1"
     local manifest
@@ -89,7 +100,7 @@ assert_model_archive() {
     assert_output --partial "mesheryctl model build [model-name]"
     assert_output --partial "Run 'mesheryctl model build --help'"
 
-    assert_file_not_exist "$MODEL_NAME.tar"
+    assert_no_model_archives
 }
 
 @test "[cut=Model][tg=Model Build] given excessive arguments when running model build then usage instructions are displayed" {
@@ -98,7 +109,7 @@ assert_model_archive() {
     assert_failure 1
     assert_output --partial "mesheryctl model build [model-name]"
 
-    assert_file_not_exist "$MODEL_NAME.tar"
+    assert_no_model_archives
 }
 
 @test "[cut=Model][tg=Model Build] given a nonexistent model when running model build then an error is displayed" {
@@ -108,7 +119,7 @@ assert_model_archive() {
     assert_failure 1
     assert_output --partial "folder $MODEL_DIR/$MODEL_NAME does not exist"
 
-    assert_file_not_exist "$MODEL_NAME.tar"
+    assert_no_model_archives
 }
 
 @test "[cut=Model][tg=Model Build] given a nonexistent version when running model build then an error is displayed" {
@@ -120,7 +131,7 @@ assert_model_archive() {
     assert_failure 1
     assert_output --partial "folder $MODEL_DIR/$MODEL_NAME/v9.9.9 does not exist"
 
-    assert_file_not_exist "$MODEL_NAME-v9-9-9.tar"
+    assert_no_model_archives
 }
 
 @test "[cut=Model][tg=Model Build] given a model with one version when building by name then a model archive is created" {
@@ -173,7 +184,7 @@ assert_model_archive() {
     assert_failure 1
     assert_output --partial "Command does not support multiple versions build under one image"
 
-    assert_file_not_exist "$MODEL_NAME.tar"
+    assert_no_model_archives
 }
 
 @test "[cut=Model][tg=Model Build] given multiple model versions when building an explicit version then a versioned archive is created" {
@@ -235,5 +246,5 @@ assert_model_archive() {
     assert_failure 1
     assert_output --partial "Command does not support multiple versions build under one image"
 
-    assert_file_not_exist "$MODEL_NAME.tar"
+    assert_no_model_archives
 }
