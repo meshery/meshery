@@ -115,7 +115,7 @@ server-local: dep-check
 
 ## Build Meshery Server on your local machine.
 build-server: dep-check
-	cd server; cd cmd; go mod tidy; cd "../.."
+	cd server/cmd && go mod tidy
 	BUILD="$(GIT_VERSION)" \
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
@@ -312,7 +312,7 @@ ui-server-local: ui-meshery-build ui-provider-build server-local
 #-----------------------------------------------------------------------------
 # Meshery UI Native Builds.
 #-----------------------------------------------------------------------------
-.PHONY: ui-setup ui ui-meshery-build ui-provider ui-lint ui-provider ui-meshery ui-build ui-provider-build ui-provider-test
+.PHONY: ui-setup ui ui-meshery-build ui-provider ui-lint ui-provider ui-meshery ui-build ui-provider-build
 
 ## Install dependencies for building Meshery UI.
 ui-setup: dep-check-node
@@ -338,10 +338,6 @@ ui-lint: dep-check-node
 ## Lint check Meshery Provider UI on your local machine.
 ui-provider-lint: dep-check-node
 	cd provider-ui && npm i eslint && npx eslint .
-
-## Test Meshery Provider UI on your local machine.
-ui-provider-test: dep-check-node
-	cd provider-ui && npm run test
 
 ## Builds all Meshery UIs  on your local machine.
 ui-build: ui-setup policy-engine
@@ -464,10 +460,6 @@ test-setup-ui:
 test-ui:
 	 touch .env
 	 @set -a; source .env; set +a; cd ui && npm run test:e2e
-
-test-e2e-ci:
-	 touch .env
-	 @set -a; source .env; cd ui && set +a && npm run test:e2e:ci
 
 #-----------------------------------------------------------------------------
 # Rego Policies
