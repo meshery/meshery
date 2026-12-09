@@ -391,7 +391,7 @@ the sheet↔code map `ui/tests/e2e/connections.testmap.ts`). Contract docs:
 
 - Report vulnerabilities: [security@meshery.io](mailto:security@meshery.io) — acknowledged in 10 business days.
 - Never commit secrets; use env vars (`PROVIDER_BASE_URLS`, `KEYS_PATH`) and GitHub Secrets.
-- CodeQL runs on every PR; OpenSSF Scorecard tracks security posture.
+- CodeQL (`codeql-analysis.yml`) runs weekly and on manual dispatch, not on pull requests, so it gates no merge; OpenSSF Scorecard tracks security posture.
 - Apache 2.0 license — verify dependency compatibility.
 - Use parameterized queries; validate/sanitize all user inputs.
 

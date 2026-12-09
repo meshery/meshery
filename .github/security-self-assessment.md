@@ -149,7 +149,7 @@ This document also provides the CNCF TAG-Security community with an initial unde
 
 - **Provider authentication gate.** All API access flows through AuthMiddleware > provider.GetSession(). For remote providers this performs RS256 JWT signature verification against the provider's JWKS, expiry validation, server-side introspection (to honor revocation), and token refresh. This is the central authentication control for multi-user deployments.
 - **Capability/role-based authorization model.** A fine-grained permission matrix (server/permissions/keys.csv) maps capabilities to roles and is enforced together with a remote provider, constraining which management actions a principal may perform.
-- **Software supply-chain integrity controls.** Mandatory DCO sign-off, required peer review with branch protection, and a CI gate (lint/static analysis, CodeQL, container and dependency scanning, OpenSSF Scorecard, OSPS Baseline) that must pass before merge or release. See [Development pipeline](#development-pipeline).
+- **Software supply-chain integrity controls.** Mandatory DCO sign-off, required peer review with branch protection, CI checks on pull requests (linting and static analysis, tests, container image scanning) that must pass before merge, and scans of the default branch that run outside the pull request flow (CodeQL, OpenSSF Scorecard, OSPS Baseline, Grype and Meterian dependency scanning). See [Development pipeline](#development-pipeline).
 - **Centralized input sanitization for query ordering.** A shared SanitizeOrderInput routine was introduced to close the class of SQL-injection issues found in order/sort query parameters (see [Known issues over time](#known-issues-over-time)).
 
 **Security relevant** - configurable components that materially affect the security posture of a deployment. These should also be included in threat modeling.
@@ -185,15 +185,19 @@ This document also provides the CNCF TAG-Security community with an initial unde
 
 See the [contribution flow](https://docs.meshery.io/project/contributing#general-contribution-flow) for the end-to-end process. Source is hosted on GitHub across meshery/meshery, meshery/meshkit, and meshery/schemas (all Go 1.26.x), plus the meshery/meshery-operator and meshery/meshsync repositories.
 
-**Automated checks (must pass before review/merge).** When a pull request is opened, a series of CI workflows run:
+**Automated checks (must pass before review/merge).** When a pull request is opened, a series of CI workflows run, each when the pull request changes the code it covers:
 
 - **Linting & static analysis** - golangci-lint v2 (with staticcheck, govet, forbidigo, unused, etc.) across the server and mesheryctl modules; ESLint + Prettier for the UIs; Rego lint and tests for policies.
-- **SAST** - CodeQL for Go and JavaScript/TypeScript (scheduled and on-dispatch).
-- **Container & dependency scanning** - Trivy scans the built image for CRITICAL/HIGH findings (auto-filing a tracking issue); a CycloneDX SBOM is generated and scanned with Grype (with Meterian as an additional scanner).
-- **Supply-chain posture** - OpenSSF Scorecard (results published to code scanning) and an OpenSSF OSPS Baseline scan (see [osps-baseline.yml](https://github.com/meshery/pvtr/blob/master/.github/workflows/osps-baseline.yml)). SARIF test results incorporated into scorecard.
+- **Container scanning** - Trivy scans the built image for CRITICAL/HIGH findings (auto-filing a tracking issue).
 - **Tests** - Go unit and integration tests run with the race detector (go test -race), including mesheryctl integration tests against Docker and Kubernetes (Kind); UI unit tests with Vitest + React Testing Library; and end-to-end tests with Playwright. The E2E job runs under StepSecurity Harden-Runner (egress audit).
 - **Packaging** - multi-arch Docker image builds (linux/amd64,linux/arm64) and helm lint for the meshery and meshery-operator charts.
 - **DCO** - all commits must be signed off per the [DCO guidelines](https://docs.meshery.io/project/contributing#general-contribution-flow).
+
+**Scans outside the pull request flow (do not gate merges).** These workflows scan the default branch on a schedule, on push or on demand, so a finding surfaces after merge rather than blocking one:
+
+- **SAST** - CodeQL for Go, JavaScript/TypeScript and GitHub Actions workflows, weekly and on manual dispatch.
+- **Dependency scanning** - on manual dispatch, a CycloneDX SBOM of the Go modules is generated and scanned with Grype (with Meterian as an additional scanner), filing an issue for any findings.
+- **Supply-chain posture** - OpenSSF Scorecard, weekly and when branch protection rules change (results published to code scanning), and an OpenSSF OSPS Baseline scan, weekly and on every push to master (see [osps-baseline.yml](https://github.com/meshery/pvtr/blob/master/.github/workflows/osps-baseline.yml)). SARIF test results incorporated into scorecard.
 
 **Accuracy note (correcting prior descriptions):** Meshery's Go SAST/lint is provided by golangci-lint v2 + CodeQL, not gosec (which is not used in any Meshery repository). Container/dependency scanning is Trivy + Grype + Meterian. End-to-end testing uses Playwright (currently non-blocking - failing E2E does not yet gate merges).
 
@@ -288,7 +292,7 @@ All publicly disclosed Meshery CVEs to date fall into a single class - SQL injec
 Notes:
 - The 2024 advisories originated from GitHub Security Lab reports (GHSL-2024-013/014) and were fixed via PRs [#9372](https://github.com/meshery/meshery/pull/9372), [#10207](https://github.com/meshery/meshery/pull/10207), and [#10280](https://github.com/meshery/meshery/pull/10280).
 - The advisories are recorded under the project's module path github.com/meshery/meshery.
-- As of this assessment there are no known open/unpatched advisories. The CI scanning described under [Development pipeline](#development-pipeline) (CodeQL, Trivy, Grype, Scorecard) is the project's track record for catching issues in review and automated testing.
+- As of this assessment there are no known open/unpatched advisories. The CI scanning described under [Development pipeline](#development-pipeline) is the project's track record for catching issues: Trivy during pull request review, and CodeQL, Grype and Scorecard in scans of the default branch.
 
 ### OpenSSF Best Practices
 
