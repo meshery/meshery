@@ -12,7 +12,7 @@ components:
 - name: field-export
   colorIcon: extensions/models/aws-iam-controller/components/field-export/icons/color/field-export-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/field-export/icons/white/field-export-white.svg
-  description: 
+  description:
 - name: adopted-resource
   colorIcon: extensions/models/aws-iam-controller/components/adopted-resource/icons/color/adopted-resource-color.svg
   whiteIcon: extensions/models/aws-iam-controller/components/adopted-resource/icons/white/adopted-resource-white.svg
