@@ -75,6 +75,7 @@ const MesheryPerformanceComponent_ = (props) => {
   );
   const [testResult, setTestResult] = useState();
   const hasReceivedResultRef = useRef(false);
+  const hasReceivedInBandErrorRef = useRef(false);
   const [testResultsOpen, setTestResultsOpen] = useState(false);
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
   const [headersState, setHeaders] = useState(headers || '');
@@ -363,10 +364,11 @@ const MesheryPerformanceComponent_ = (props) => {
   async function startEventStream(url) {
     closeEventStream();
     hasReceivedResultRef.current = false;
+    hasReceivedInBandErrorRef.current = false;
     eventStream = new EventSource(url);
     eventStream.onmessage = handleEvents();
     eventStream.onerror = (event) => {
-      if (hasReceivedResultRef.current) {
+      if (hasReceivedResultRef.current || hasReceivedInBandErrorRef.current) {
         finalizeEventStream();
       } else {
         handleError(
@@ -395,18 +397,15 @@ const MesheryPerformanceComponent_ = (props) => {
           }
           break;
         case 'error':
-          if (hasReceivedResultRef.current) {
-            notify({
-              message:
-                typeof data.message === 'string' && data.message.length > 0
-                  ? `Load test did not run with msg: ${data.message}`
-                  : 'Load test did not run with msg',
-              event_type: EVENT_TYPES.ERROR,
-              details: data.message?.toString(),
-            });
-          } else {
-            handleError('Load test did not run with msg')(data.message);
-          }
+          hasReceivedInBandErrorRef.current = true;
+          notify({
+            message:
+              typeof data.message === 'string' && data.message.length > 0
+                ? `Load test did not run with msg: ${data.message}`
+                : 'Load test did not run with msg',
+            event_type: EVENT_TYPES.ERROR,
+            details: data.message?.toString(),
+          });
           break;
         case 'success':
           handleSuccess()(data.result);
