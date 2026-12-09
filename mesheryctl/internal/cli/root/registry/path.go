@@ -37,8 +37,10 @@ func defaultModelsLocation() string {
 	if err != nil {
 		return "models"
 	}
-	// Run from the repository root (the documented prerequisite).
-	if isDirectory(filepath.Join(cwd, "models")) {
+	// Run from the repository root (the documented prerequisite). Avoid probing
+	// the parent directory when at the repository root so default generation
+	// stays inside the root even if models/ has not been created yet.
+	if isDirectory(filepath.Join(cwd, "models")) || isRepoRootDir(cwd) {
 		return "models"
 	}
 	// Run from an immediate subdirectory such as mesheryctl/.
@@ -48,6 +50,28 @@ func defaultModelsLocation() string {
 	// Fall back to the repo-root assumption; generate will create the
 	// directory if it does not yet exist.
 	return "models"
+}
+
+func isRepoRootDir(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return true
+	}
+	return false
+}
+
+// resolveOutputLocation turns an explicit --output value into the directory
+// the command writes.
+//
+// filepath.Join always concatenates its arguments, so passing an absolute value
+// through it appends that value to the working directory instead of replacing
+// it: /work/run + /work/wanted becomes /work/run/work/wanted. An absolute value
+// is therefore used as given. Relative values, including the auto-detected
+// default, still resolve against the working directory.
+func resolveOutputLocation(cwd, location string) string {
+	if filepath.IsAbs(location) {
+		return filepath.Clean(location)
+	}
+	return filepath.Join(cwd, location)
 }
 
 func isDirectory(path string) bool {
