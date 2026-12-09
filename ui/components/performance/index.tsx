@@ -366,6 +366,12 @@ const MesheryPerformanceComponent_ = (props) => {
     hasReceivedInBandErrorRef.current = false;
     eventStream = new EventSource(url);
     eventStream.onmessage = handleEvents();
+    // A multi-context run sends one success (or error) per context, so
+    // neither closes the stream: results accumulate in handleSuccess and
+    // Run stays blocked until finalizeEventStream on stream end.
+    // EventSource cannot tell the server's normal close from a disconnect,
+    // so after any result or in-band error, onerror finalizes silently
+    // instead of showing the disconnect hint.
     eventStream.onerror = (event) => {
       if (hasReceivedResultRef.current || hasReceivedInBandErrorRef.current) {
         finalizeEventStream();
