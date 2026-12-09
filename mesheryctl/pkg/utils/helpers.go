@@ -887,7 +887,7 @@ func ValidId(mesheryServerUrl, args string, configuration string) (string, bool,
 	} else {
 		return "", false, err
 	}
-	isID, err = regexp.MatchString("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[8|9|aA|bB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$", args)
+	isID, err = regexp.MatchString("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89aAbB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$", args)
 	if err != nil {
 		return "", false, ErrInvalidNameOrID(err)
 	}
