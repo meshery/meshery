@@ -65,13 +65,20 @@ vi.mock('@sistent/sistent', () => ({
 vi.mock('./PerformanceForm', () => ({ default: () => null }));
 vi.mock('./PerformanceFormActions', () => ({
   default: (props: any) => (
-    <button
-      data-testid="run-test-btn"
-      data-blocked={String(Boolean(props.blockRunTest))}
-      onClick={props.onRunTest}
-    >
-      Run Test
-    </button>
+    <>
+      <button
+        data-testid="run-test-btn"
+        data-blocked={String(Boolean(props.blockRunTest))}
+        onClick={props.onRunTest}
+      >
+        Run Test
+      </button>
+      {props.hasTestResult ? (
+        <button data-testid="show-results-btn" onClick={props.onShowResults}>
+          Results
+        </button>
+      ) : null}
+    </>
   ),
 }));
 vi.mock('./PerformanceTestResults', () => ({
@@ -282,6 +289,59 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
       'res-b1',
     );
+  });
+
+  it('clears previous run results when a rerun produces no success', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    const streamA = eventSources[0];
+
+    act(() => {
+      streamA.onmessage?.({
+        data: JSON.stringify({
+          status: 'success',
+          result: {
+            mesheryId: 'res-a1',
+            name: 'load-test',
+            runnerResults: { URL: 'https://example.com', StartTime: '2026-01-01T00:00:00Z' },
+          },
+        }),
+      });
+    });
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-a1',
+    );
+
+    fireEvent.click(screen.getByTestId('results-back-btn'));
+    act(() => {
+      streamA.onerror?.(new Event('error'));
+    });
+    expect(screen.getByTestId('show-results-btn')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('run-test-btn'));
+    await waitFor(() => expect(eventSources).toHaveLength(2));
+    const streamB = eventSources[1];
+
+    expect(screen.queryByTestId('show-results-btn')).toBeNull();
+    expect(screen.queryByTestId('performance-results')).toBeNull();
+
+    act(() => {
+      streamB.onmessage?.({
+        data: JSON.stringify({ status: 'error', message: 'context A failed' }),
+      });
+      streamB.onerror?.(new Event('error'));
+    });
+
+    expect(screen.queryByTestId('show-results-btn')).toBeNull();
+    expect(screen.queryByTestId('performance-results')).toBeNull();
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
   });
 
   it('keeps stream open on error before first success so later context results arrive', async () => {
