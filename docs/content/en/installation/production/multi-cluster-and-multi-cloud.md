@@ -93,8 +93,8 @@ An out-of-cluster Meshery Server reaches each cluster's Broker through a managed
 port-forward over that cluster's Kubernetes API server by default, so the Broker
 can stay `ClusterIP` and no cross-cloud Broker firewall work is needed (the
 credential needs `create` on `pods/portforward`). A directly reachable Broker is
-needed only when you disable the port-forward, or when an in-cluster Server
-manages remote clusters. In those cases the Operator publishes a reachable `external`
+needed only when you disable the port-forward
+(`MESHERY_MANAGED_BROKER_PORTFORWARD=false`). In that case the Operator publishes a reachable `external`
 endpoint into the Broker custom resource `status`, selecting (in order of
 preference) the LoadBalancer hostname, the LoadBalancer IP, the kubeconfig host
 with NodePort, the ClusterIP with cluster port, or a worker node IP with

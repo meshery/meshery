@@ -59,7 +59,7 @@ each managed cluster's API server. That endpoint must be reachable from wherever
 Meshery Server runs - through cloud load balancers, VPN/peering, or NodePort
 exposure. The Broker rides through the API server by default (the managed
 port-forward) and needs no exposure of its own, unless you disable the
-port-forward or an in-cluster Server manages remote clusters. See
+port-forward. See
 [Broker exposure](#exposing-the-broker) below.
 {{% /alert %}}
 
@@ -201,9 +201,8 @@ on `4222/tcp`. How it is exposed depends on topology:
 - **Out-of-cluster Server.** By default the Server tunnels to the Broker through
   the cluster's Kubernetes API server (the managed port-forward), so leave the
   Broker `ClusterIP`. Only when you disable the port-forward
-  (`MESHERY_MANAGED_BROKER_PORTFORWARD=false`), or when an in-cluster Server
-  manages a remote cluster, must the Broker be reachable from outside its
-  cluster. In that case the Operator publishes the Broker's reachable endpoint into the
+  (`MESHERY_MANAGED_BROKER_PORTFORWARD=false`) must the Broker be reachable from
+  outside its cluster. In that case the Operator publishes the Broker's reachable endpoint into the
   Broker custom resource `status`, selecting an external endpoint from, in
   order of preference: the LoadBalancer hostname, the LoadBalancer IP, the
   kubeconfig host with the NodePort, the ClusterIP with the cluster port, or a

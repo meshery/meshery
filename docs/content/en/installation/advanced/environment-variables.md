@@ -108,7 +108,7 @@ make server-local
 
 ```bash
 docker run -p 9081:8080 \
-  -e PROVIDER=Meshery \
+  -e PROVIDER=cloud.meshery.io \
   -e PROVIDER_BASE_URLS=https://cloud.meshery.io \
   -e KUBECONFIG_FOLDER=/home/appuser/.kube \
   meshery/meshery:stable-latest
@@ -118,6 +118,6 @@ docker run -p 9081:8080 \
 
 ```bash
 MESHERY_SERVER_CALLBACK_URL=https://meshery.example.com/api/user/token \
-PROVIDER=Meshery \
+PROVIDER=cloud.meshery.io \
 MESHSYNC_DEFAULT_DEPLOYMENT_MODE=operator
 ```

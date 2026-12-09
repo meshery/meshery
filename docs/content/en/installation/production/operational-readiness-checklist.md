@@ -122,11 +122,10 @@ production architecture:
   `MESHERY_SERVER_CALLBACK_URL` breaks login.
 - **Out-of-cluster does not require an exposed Broker.** Meshery Server's
   managed port-forward through the Kubernetes API server is the default path, so
-  leave the Broker `ClusterIP`. Two cases still need a directly reachable
-  endpoint: disabling the port-forward
-  (`MESHERY_MANAGED_BROKER_PORTFORWARD=false`), and an **in-cluster** Server
-  managing remote clusters, which gets no port-forward for those remotes even at
-  the default. That endpoint's cross-cloud reachability is then the most common
+  leave the Broker `ClusterIP`. Only disabling the port-forward
+  (`MESHERY_MANAGED_BROKER_PORTFORWARD=false`) needs a directly reachable
+  endpoint, and a Server running in one cluster still gets the forward for every
+  other cluster it manages. That endpoint's cross-cloud reachability is then the most common
   multi-cloud failure
   ([multi-cloud]({{< ref "installation/production/multi-cluster-and-multi-cloud.md" >}}),
   [hardening]({{< ref "installation/production/security-hardening.md#securing-the-broker-channel" >}})).

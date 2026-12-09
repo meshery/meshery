@@ -3,9 +3,9 @@ title: Security Hardening
 linkTitle: Security Hardening
 description: >-
   Provider selection and disabling the Local Provider, RBAC and least privilege,
-  pod and container security contexts, secret and kubeconfig handling, TLS on
-  every channel including the Server-to-adapter gRPC path and the Broker,
-  supply-chain integrity, namespace isolation, and extension trust for
+  pod and container security contexts, secret and kubeconfig handling, transport
+  security per channel, including the unencrypted Server-to-adapter gRPC path
+  and Broker, supply-chain integrity, namespace isolation, and extension trust for
   hardening Meshery in production.
 categories: [installation]
 weight: 50
@@ -60,28 +60,16 @@ not per request:
   provider makes Meshery **refuse to start**, because falling back to the chooser
   would offer the unauthenticated Local Provider.
 
-`PROVIDER` accepts either the name a remote publishes from `/capabilities`
-(`Meshery`) or the host it is registered under (`cloud.meshery.io`). **Prefer the
-host form.** The name form misses the provider-map lookup at boot and falls back
-to a live `/capabilities` probe of every registered remote, so combined with
-fail-closed startup it makes the server's start depend on the Remote Provider
-being reachable at that moment. Both forms enforce the same pin.
-
 Leaving `PROVIDER` unset is the shipped default in both the Helm chart
 (`env.PROVIDER: ""`) and Docker Compose: the chooser is served, and the Local
 Provider is on it. Pair the pin with a `PROVIDER_BASE_URLS` list limited to the
 provider you intend to allow; the default in both registers seven remotes.
 
-```bash
-helm install meshery meshery/meshery --namespace meshery --create-namespace \
-  --set env.PROVIDER=cloud.meshery.io \
-  --set env.PROVIDER_BASE_URLS=https://cloud.meshery.io \
-  --wait
-```
-
-Configuration detail, including the OAuth callback and re-pointing an existing
-deployment, is in
-[Preselecting the provider]({{< ref "installation/production/authentication-and-identity.md#preselecting-the-provider" >}}).
+Configuration detail is in
+[Preselecting the provider]({{< ref "installation/production/authentication-and-identity.md#preselecting-the-provider" >}}):
+the `helm install` command, the OAuth callback, re-pointing an existing
+deployment, and why to prefer the host form (`cloud.meshery.io`) over the
+published name (`Meshery`).
 
 ### Verify what is actually enforced
 
@@ -155,7 +143,9 @@ In descending order of strength:
 2. **Do not expose a deployment that runs Local.** The chart defaults to
    `service.type: LoadBalancer`; an instance left on the chooser should be
    `ClusterIP`, reached by port-forward. Under Docker, publish to loopback:
-   `-p 127.0.0.1:9081:9081`. With no bind-address option, the publish mapping and
+   `-p 127.0.0.1:9081:8080` (the server listens on `8080` unless `PORT` is
+   set; a Compose file that sets `PORT=9081` uses `127.0.0.1:9081:9081`). With
+   no bind-address option, the publish mapping and
    the Service type are the bind control.
 3. **Restrict who can reach Meshery Server** with a NetworkPolicy that admits the
    API and UI port (`8080`) only from your ingress controller, and keep the
@@ -716,12 +706,12 @@ An out-of-cluster Meshery Server does **not** require you to change that. It
 establishes a self-healing port-forward to the NATS pod through the Kubernetes
 API server, binds it to `127.0.0.1`, and connects NATS over it, so the broker
 session travels inside the API server's authenticated TLS connection. The
-forward is on by default out-of-cluster, skipped in-cluster, and disabled with
+forward is on by default for every cluster except the one Meshery Server itself runs in, and disabled with
 `MESHERY_MANAGED_BROKER_PORTFORWARD=false`. The kubeconfig credential needs
 `create` on `pods/portforward` in the broker's namespace. See
 [Managed port-forward]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#managed-port-forward-automatic" >}}).
-An in-cluster Server managing **remote** clusters gets no port-forward for them,
-so each remote broker must be reachable directly; see
+A hub Server managing **remote** clusters gets the forward for each of them too.
+Direct exposure is needed only when you disable the forward; see
 [exposing the broker deliberately](#exposing-the-broker-deliberately).
 
 **Leaving the broker cluster-internal is the strongest broker hardening
@@ -796,9 +786,15 @@ Delete rule 3 for a single-replica broker. Three situations change rule 1:
   policy's own namespace. Pair the MeshSync selector with a `namespaceSelector`
   for its namespace, or its connection is denied.
 - **A directly exposed broker.** Its client, the Meshery Server managing that
-  cluster from elsewhere, is not a pod in this namespace. Replace its entry with
-  an `ipBlock` for the Server's egress address, and keep
-  `loadBalancerSourceRanges` in place as well (see below).
+  cluster from elsewhere, is not a pod in this namespace. Keep
+  `loadBalancerSourceRanges` (or your cloud firewall) as the origin control. An
+  `ipBlock` for the Server's egress address may not match: the source a
+  NetworkPolicy sees for load-balancer or NodePort traffic depends on your load
+  balancer and CNI, and under the default `externalTrafficPolicy: Cluster` it
+  can be rewritten to a node address, which the `Broker` resource cannot change.
+  Check the `/connz` list below; if `meshery-server` is missing, admit your node
+  CIDRs instead, under the
+  [node-CIDR caveat](#make-an-exposed-local-provider-impossible).
 - **An out-of-cluster Server using the managed port-forward** needs no rule at
   all. The kubelet relays the forward into the NATS pod's own network namespace,
   so the connection arrives as loopback and never crosses the pod boundary a
@@ -869,9 +865,9 @@ as evidence of liveness: it only describes which transport is in use.
 
 ### Exposing the broker deliberately
 
-If your topology requires a directly reachable broker (you disabled the managed
-port-forward, or an in-cluster Server manages remote clusters), expose it on the
-`Broker` custom resource:
+If you disabled the managed port-forward
+(`MESHERY_MANAGED_BROKER_PORTFORWARD=false`) and need a directly reachable
+broker, expose it on the `Broker` custom resource:
 
 ```yaml
 apiVersion: meshery.io/v1alpha1
@@ -1166,12 +1162,10 @@ extension before enabling it, and enable only what your deployment actually need
       deploying a design - the adapter channel carries a kubeconfig for each.
 - [ ] **Operator MeshSync mode only** (embedded is the shipped default and has
       no broker, so skip this and the next item there): Broker reachability
-      matched to where Meshery Server runs - for an out-of-cluster Server,
-      Broker left `ClusterIP` with the managed port-forward enabled rather than
-      exposing `4222/tcp`; for an in-cluster Server managing remote clusters,
-      each remote Broker exposed deliberately and locked to the Server's
-      origin, since those spokes get no port-forward and a `ClusterIP` remote
-      can never be reached.
+      left `ClusterIP` with the managed port-forward enabled (the default for
+      every cluster except the Server's own) rather than exposing `4222/tcp`;
+      where you disabled the forward, the Broker exposed deliberately and
+      locked to the Server's origin.
 - [ ] **Operator MeshSync mode only:** Broker token auth confirmed present:
       `kubectl get secret meshery-nats-auth -n meshery` (Operator `v1.0.0`+).
       In embedded mode the Secret is legitimately absent.
