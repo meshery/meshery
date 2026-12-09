@@ -367,21 +367,35 @@ func TestUnregisteredEnforcedProviderLogNamesRealVariables(t *testing.T) {
 	// leaves only Local registered.
 	registered := map[string]models.Provider{local.Name(): local}
 
+	// TestProviderUIHandler_LoopGuards owns the UI handler's no-redirect,
+	// no-cookie fallthrough for this case; the middleware's pass-through with
+	// no provider in the context has no other owner, so it is asserted here.
 	entryPoints := []struct {
 		name  string
-		serve func(h *Handler, w http.ResponseWriter)
+		serve func(t *testing.T, h *Handler, w http.ResponseWriter)
 	}{
 		{
 			name: "ProviderUIHandler",
-			serve: func(h *Handler, w http.ResponseWriter) {
+			serve: func(_ *testing.T, h *Handler, w http.ResponseWriter) {
 				h.ProviderUIHandler(w, httptest.NewRequest(http.MethodGet, "/provider", nil))
 			},
 		},
 		{
 			name: "ProviderMiddleware",
-			serve: func(h *Handler, w http.ResponseWriter) {
-				next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+			serve: func(t *testing.T, h *Handler, w http.ResponseWriter) {
+				reached := false
+				var ctxProvider any
+				next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					reached = true
+					ctxProvider = r.Context().Value(models.ProviderCtxKey)
+				})
 				h.ProviderMiddleware(next).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/user", nil))
+				if !reached {
+					t.Fatal("ProviderMiddleware did not pass the request to the next handler")
+				}
+				if ctxProvider != nil {
+					t.Errorf("ProviderMiddleware put provider %v in the request context; want none for an unregistered PROVIDER", ctxProvider)
+				}
 			},
 		},
 	}
@@ -403,7 +417,7 @@ func TestUnregisteredEnforcedProviderLogNamesRealVariables(t *testing.T) {
 				log:      log,
 			}
 
-			ep.serve(h, httptest.NewRecorder())
+			ep.serve(t, h, httptest.NewRecorder())
 
 			logged := out.String()
 			if !strings.Contains(logged, "is not registered") {

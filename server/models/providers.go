@@ -2,7 +2,6 @@ package models
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -427,16 +426,16 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 
 // UnregisteredEnforcedProviderRemedy is the operator fix appended to every log
 // line reporting that PROVIDER names no registered provider. Remote providers
-// are registered only from PROVIDER_BASE_URLS and Local is always registered,
-// so the fix is to list the remote's URL there. The variable names come from
-// the same constants the server reads them by, so the message cannot name a
-// variable the server ignores.
-func UnregisteredEnforcedProviderRemedy() string {
-	return fmt.Sprintf(
-		"Remote providers are registered only from %[1]s: list the provider's URL there and set %[2]s to that URL or to the name the provider publishes, or unset %[2]s to use the provider chooser.",
-		constants.ProviderURLsENV, constants.ProviderENV,
-	)
-}
+// are registered only from PROVIDER_BASE_URLS and Local is always registered.
+// A URL-valued PROVIDER resolves against the registered URLs, while a published
+// name such as "Meshery" resolves only through ResolveProviderKeyWithProbe's
+// boot probe, so an already-listed remote that is down at startup also lands
+// here. The variable names come from the constants the server reads them by,
+// so the message cannot name a variable the server ignores.
+const UnregisteredEnforcedProviderRemedy = "Remote providers are registered only from " + constants.ProviderURLsENV +
+	": list the provider's URL there and set " + constants.ProviderENV +
+	" to that URL, which resolves without contacting the provider, or unset " + constants.ProviderENV +
+	" to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if the provider answers its capabilities probe at startup."
 
 // RestrictToEnforcedProvider drops every registration except the given map
 // key. Used at boot when PROVIDER is set so the Local Provider and any other
