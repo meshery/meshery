@@ -16,7 +16,7 @@ import (
 )
 
 // TestPerfSubcommandsArgs verifies that perf apply and perf result enforce a single
-// non-blank profile-name argument upfront in Cobra Args and set cmdUsed for error links.
+// non-blank profile-name argument upfront in Cobra Args without mutating cmdUsed.
 func TestPerfSubcommandsArgs(t *testing.T) {
 	prevCmdUsed := cmdUsed
 	t.Cleanup(func() {
@@ -35,7 +35,7 @@ func TestPerfSubcommandsArgs(t *testing.T) {
 	tests := []struct {
 		name          string
 		args          []string
-		expectedErrFn func() error
+		expectedErrFn func(string) error
 	}{
 		{
 			name: "valid single profile name",
@@ -48,53 +48,53 @@ func TestPerfSubcommandsArgs(t *testing.T) {
 		{
 			name:          "missing profile name",
 			args:          []string{},
-			expectedErrFn: ErrNoProfileName,
+			expectedErrFn: errNoProfileName,
 		},
 		{
 			name:          "empty profile name",
 			args:          []string{""},
-			expectedErrFn: ErrNoProfileName,
+			expectedErrFn: errNoProfileName,
 		},
 		{
 			name:          "whitespace-only profile name",
 			args:          []string{"   "},
-			expectedErrFn: ErrNoProfileName,
+			expectedErrFn: errNoProfileName,
 		},
 		{
 			name:          "tab and newline whitespace profile name",
 			args:          []string{"\t \n"},
-			expectedErrFn: ErrNoProfileName,
+			expectedErrFn: errNoProfileName,
 		},
 		{
 			name:          "extra positional argument",
 			args:          []string{"profile1", "profile2"},
-			expectedErrFn: ErrorArgumentOverflow,
+			expectedErrFn: errorArgumentOverflow,
 		},
 		{
 			name:          "unquoted multi-word profile name",
 			args:          []string{"saturday", "profile"},
-			expectedErrFn: ErrorArgumentOverflow,
+			expectedErrFn: errorArgumentOverflow,
 		},
 		{
 			name:          "whitespace first arg with trailing arg",
 			args:          []string{"   ", "extra"},
-			expectedErrFn: ErrorArgumentOverflow,
+			expectedErrFn: errorArgumentOverflow,
 		},
 	}
 
 	for _, c := range cmds {
 		for _, tt := range tests {
 			t.Run(c.name+" "+tt.name, func(t *testing.T) {
-				cmdUsed = ""
+				cmdUsed = "sentinel"
 				err := c.cmd.Args(c.cmd, tt.args)
+				assert.Equal(t, "sentinel", cmdUsed, "Args validation must not mutate global cmdUsed")
 				if tt.expectedErrFn == nil {
 					assert.NoError(t, err)
 					return
 				}
 
 				require.Error(t, err)
-				// Call expectedErrFn after c.cmd.Args so it uses the updated cmdUsed value.
-				utils.AssertMeshkitErrorsEqual(t, err, tt.expectedErrFn())
+				utils.AssertMeshkitErrorsEqual(t, err, tt.expectedErrFn(c.name))
 				assert.Contains(t, err.Error(), c.refSuffix)
 			})
 		}
@@ -124,43 +124,43 @@ func TestPerfArgsLifecyclePrecedence(t *testing.T) {
 		name        string
 		cliArgs     []string
 		expectedCmd string
-		expectedErr func() error
+		expectedErr func(string) error
 	}{
 		{
 			name:        "apply missing profile skips SMP file read",
 			cliArgs:     []string{"apply", "-f", "/nonexistent/smp-config.yaml"},
 			expectedCmd: "apply",
-			expectedErr: ErrNoProfileName,
+			expectedErr: errNoProfileName,
 		},
 		{
 			name:        "apply whitespace profile skips SMP file read",
 			cliArgs:     []string{"apply", "   ", "-f", "/nonexistent/smp-config.yaml"},
 			expectedCmd: "apply",
-			expectedErr: ErrNoProfileName,
+			expectedErr: errNoProfileName,
 		},
 		{
 			name:        "apply extra args skips SMP file read",
 			cliArgs:     []string{"apply", "prof1", "prof2", "-f", "/nonexistent/smp-config.yaml"},
 			expectedCmd: "apply",
-			expectedErr: ErrorArgumentOverflow,
+			expectedErr: errorArgumentOverflow,
 		},
 		{
 			name:        "result missing profile runs before PreRunE page check",
 			cliArgs:     []string{"result", "--page", "0"},
 			expectedCmd: "result",
-			expectedErr: ErrNoProfileName,
+			expectedErr: errNoProfileName,
 		},
 		{
 			name:        "result whitespace profile runs before PreRunE page check",
 			cliArgs:     []string{"result", "   ", "--page", "0"},
 			expectedCmd: "result",
-			expectedErr: ErrNoProfileName,
+			expectedErr: errNoProfileName,
 		},
 		{
 			name:        "result unquoted multi-word runs before PreRunE page check",
 			cliArgs:     []string{"result", "my", "profile", "--page", "0"},
 			expectedCmd: "result",
-			expectedErr: ErrorArgumentOverflow,
+			expectedErr: errorArgumentOverflow,
 		},
 	}
 
@@ -168,14 +168,14 @@ func TestPerfArgsLifecyclePrecedence(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			filePath = ""
 			pageNumber = 1
-			cmdUsed = ""
+			cmdUsed = "sentinel"
 			PerfCmd.SetArgs(tt.cliArgs)
 
 			err := PerfCmd.Execute()
 			require.Error(t, err)
 
-			cmdUsed = tt.expectedCmd
-			utils.AssertMeshkitErrorsEqual(t, err, tt.expectedErr())
+			assert.Equal(t, "sentinel", cmdUsed, "Execute failing in Args must not mutate global cmdUsed")
+			utils.AssertMeshkitErrorsEqual(t, err, tt.expectedErr(tt.expectedCmd))
 		})
 	}
 }

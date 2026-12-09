@@ -72,15 +72,14 @@ mesheryctl perf profile -o yaml
 // validatePerfProfileArgs enforces a single non-blank profile-name positional argument
 // upfront in Cobra Args before PreRunE or RunE runs.
 func validatePerfProfileArgs(cmd *cobra.Command, args []string) error {
-	cmdUsed = cmd.Name()
 	if len(args) == 0 {
-		return ErrNoProfileName()
+		return errNoProfileName(cmd.Name())
 	}
 	if len(args) > 1 {
-		return ErrorArgumentOverflow()
+		return errorArgumentOverflow(cmd.Name())
 	}
 	if strings.TrimSpace(args[0]) == "" {
-		return ErrNoProfileName()
+		return errNoProfileName(cmd.Name())
 	}
 	return nil
 }
