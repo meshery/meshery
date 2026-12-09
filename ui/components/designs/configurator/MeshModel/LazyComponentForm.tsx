@@ -48,7 +48,7 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
       component: { version: componentApiVersion, kind },
       model,
     } = component;
-    // useMeshModelComponents collapses a kind to its most recent apiVersion and
+    // useMeshModelComponents picks the most recent apiVersion per API group and kind and
     // stores it on the definition; fall back to the definition's own version.
     const apiVersion = component.apiVersion || componentApiVersion;
     const {
