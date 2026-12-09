@@ -218,7 +218,7 @@ describe('Console panel retargeting', () => {
   it.each(['terminal', 'logs'] as const)(
     'keeps the live %s pane after a transient capability error',
     async (kind) => {
-      const { pending } = delayCapabilityLookup();
+      const { pending, fetch } = delayCapabilityLookup();
       const { rerender } = renderPanel(podPanel(kind, 'worker-pod'));
       await screen.findByRole('combobox', { name: 'Container' });
       if (kind === 'logs') {
@@ -240,17 +240,155 @@ describe('Console panel retargeting', () => {
         expect(original.send).toHaveBeenCalledWith(new TextEncoder().encode('pwd\n'));
       } else {
         expect(screen.getByRole('combobox', { name: 'Tail' })).toHaveTextContent('1000 lines');
+        const retry = Promise.withResolvers<Response>();
+        fetch.mockReturnValueOnce(retry.promise);
         fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+        const follow = screen.getByTitle('Follow the stream');
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(await lines()).toEqual(['before lookup', 'after failure']);
         fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
         expect(sockets.at(-1)).toBe(original);
         expect(original.close).toHaveBeenCalledOnce();
+
+        retry.resolve(Response.json({}, { status: 503 }));
+        expect(await screen.findByText('Log stream unavailable')).toBeVisible();
         expect(screen.getByTestId('console-error')).toBeVisible();
-        expect(screen.getByText('Log stream unavailable')).toBeVisible();
         expect(screen.queryByRole('progressbar')).toBeNull();
         expect(screen.queryAllByText('Opening the log stream…')).toHaveLength(0);
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+        fireEvent.click(follow);
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(sockets.at(-1)).toBe(original);
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        await waitFor(() => expect(sockets.at(-1)).not.toBe(original));
+        expect(fetch).toHaveBeenCalledTimes(4);
+        expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
+          name: 'worker-pod',
+          container: 'worker',
+          tailLines: '0',
+        });
+        sendLog(' and recovery');
+        expect(await lines()).toEqual(['before lookup', 'after failure and recovery']);
       }
     },
   );
+
+  it('retries a blocked lookup after changing Tail before Pause', async () => {
+    const { pending, fetch } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    const [original] = sockets;
+    act(() => original.handlers.onReady?.(workerCapabilities));
+    sendLog('old tail');
+    rerender(podPanel('logs', 'worker-pod', 'worker'));
+    pending.resolve(Response.json({}, { status: 503 }));
+    await screen.findByTestId('console-error');
+    expect(original.close).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
+    fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    fireEvent.click(screen.getByTitle('Follow the stream'));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(sockets).toHaveLength(1);
+
+    const retry = Promise.withResolvers<Response>();
+    fetch.mockReturnValueOnce(retry.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(sockets).toHaveLength(1);
+    retry.resolve(Response.json(workerCapabilities));
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+      container: 'worker',
+      follow: 'false',
+      tailLines: '1000',
+    });
+    sendLog('new tail');
+    expect(await lines()).toEqual(['new tail']);
+  });
+
+  it('loads one fresh tail if Follow is turned off while the paused target is being confirmed', async () => {
+    const { pending, fetch } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    const [original] = sockets;
+    act(() => original.handlers.onReady?.(workerCapabilities));
+    sendLog('old worker output');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    rerender(podPanel('logs', 'worker-pod', 'worker'));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByTitle('Follow the stream'));
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(1);
+    expect(await lines()).toEqual(['old worker output']);
+
+    pending.resolve(Response.json(workerCapabilities));
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+      container: 'worker',
+      follow: 'false',
+      tailLines: '500',
+    });
+    sendLog('one-time tail');
+    expect(await lines()).toEqual(['one-time tail']);
+  });
+
+  it.each([{ logs: true }, { logs: true, containers: [] }])(
+    'closes the pinned stream and explains the empty container list for %j',
+    async (capabilities) => {
+      const { pending } = delayCapabilityLookup();
+      const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+      await screen.findByRole('combobox', { name: 'Container' });
+      const [original] = sockets;
+      rerender(podPanel('logs', 'worker-pod', 'worker'));
+      pending.resolve(Response.json(capabilities));
+
+      expect(
+        await screen.findByText(
+          'No containers are available for logs. Check the workload’s container list.',
+        ),
+      ).toBeVisible();
+      expect(original.close).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+      expect(sockets).toHaveLength(1);
+      expect(screen.queryByRole('combobox', { name: 'Container' })).toBeNull();
+    },
+  );
+
+  it('waits for a valid selection when Resume finds the pinned container gone', async () => {
+    const { pending, fetch } = delayCapabilityLookup();
+    const { rerender } = renderPanel(podPanel('logs', 'worker-pod'));
+    await screen.findByRole('combobox', { name: 'Container' });
+    act(() => sockets[0].handlers.onReady?.(workerCapabilities));
+    sendLog('worker history');
+    rerender(podPanel('logs', 'worker-pod', 'worker'));
+    pending.resolve(Response.json({}, { status: 503 }));
+    await screen.findByTestId('console-error');
+    fetch.mockResolvedValueOnce(Response.json({ logs: true, containers: ['api'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Container' }));
+    const api = await screen.findByRole('option', { name: 'api' });
+    expect(sockets).toHaveLength(1);
+    fireEvent.click(api);
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+      container: 'api',
+      tailLines: '500',
+    });
+    sendLog('api history');
+    expect(await lines()).toEqual(['api history']);
+  });
 
   it.each(['terminal', 'logs'] as const)(
     'honors an explicit host container after a manual %s selection',
