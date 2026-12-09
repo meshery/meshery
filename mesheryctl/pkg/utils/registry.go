@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -190,10 +191,10 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	// dir for markdown
 	modelsOutputPath, err := filepath.Abs(filepath.Join("../", modelPath))
 	if err != nil {
-		return err
+		return fmt.Errorf("resolving model output path: %w", err)
 	}
 	mdDir := filepath.Join(modelsOutputPath, modelName) // path, "extensions", "models"
-	err = os.MkdirAll(mdDir, 0777)
+	err = os.MkdirAll(mdDir, 0o755)
 	if err != nil {
 		return err
 	}
@@ -201,7 +202,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	// dir for icons
 	imgsOutputPath, err := filepath.Abs(filepath.Join("../", imgPath, modelName))
 	if err != nil {
-		return err
+		return fmt.Errorf("resolving icons output path: %w", err)
 	}
 	iconsDir := filepath.Join(imgsOutputPath)
 	err = os.MkdirAll(iconsDir, 0777)
