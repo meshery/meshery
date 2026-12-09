@@ -90,9 +90,10 @@ type RemoteProvider struct {
 	SessionName   string
 	RefCookieName string
 
-	TokenStore    map[string]string
-	TokenStoreMut sync.Mutex
-	Keys          []map[string]string
+	TokenStore     map[string]string
+	TokenStoreMut  sync.Mutex
+	tokenRefreshes map[string]*tokenRefreshCall
+	Keys           []map[string]string
 
 	// mostRecentToken caches the last valid user token observed during the
 	// session so it can be reused at server shutdown to authenticate the
@@ -2109,6 +2110,48 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 	}
 
 	l.Log.Info("Bulk event status updated successfully in remote provider.")
+	return nil
+}
+
+func (l *RemoteProvider) MarkAllEventsRead(ctx context.Context, token string, _ core.Uuid) error {
+	providerProperties := l.GetProviderProperties()
+	if !providerProperties.Capabilities.IsSupported(PersistEvents) {
+		err := ErrInvalidCapability("PersistEvents", providerProperties.ProviderName)
+		l.Log.Error(err)
+		return err
+	}
+
+	remoteProviderURL, err := url.JoinPath(l.RemoteProviderURL, "api/events/mark-all-read")
+	if err != nil {
+		return ErrPost(err, "mark all events read", 0)
+	}
+
+	cReq, err := http.NewRequestWithContext(ctx, http.MethodPost, remoteProviderURL, nil)
+	if err != nil {
+		return ErrPost(err, "mark all events read", 0)
+	}
+
+	resp, err := l.DoRequest(cReq, token)
+	if err != nil {
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		providerErr := ErrPost(
+			errors.New("error marking all events as read with the remote provider"),
+			"mark all events read",
+			resp.StatusCode,
+		)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+		}
+		return providerErr
+	}
+
 	return nil
 }
 
@@ -4587,22 +4630,20 @@ func (l *RemoteProvider) SMPTestConfigDelete(req *http.Request, testUUID string)
 func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyResponse, error) {
 	l.Log.Info("attempting to request remote provider")
 	// gets the requested path from user_account extension UI in Meshery UI
-	// validates that the path begins with '/api/extensions' and extracts '/<remote-provider-endpoint>'
-	p := req.URL.Path
+	// validates that the path begins with '/api/extensions' and extracts '/<remote-provider-endpoint>'.
+	// The escaped path is used because req.URL.Path is already decoded: re-parsing it would turn
+	// an encoded '?', '#', '/' or '%' inside a segment into URL syntax.
+	p := req.URL.EscapedPath()
 	const extensionsPrefix = "/api/extensions"
 	if p != extensionsPrefix && !strings.HasPrefix(p, extensionsPrefix+"/") {
 		return nil, ErrInvalidExtensionProxyPath(p)
 	}
-	path := strings.TrimPrefix(p, extensionsPrefix)
-	// gets the available query parameters
-	q := req.URL.Query().Encode()
-	if len(q) > 0 {
-		// if available, then add it to <remote-provider-endpoint>
-		// eg: /<remote-provider-endpoint>?<query-parameters>
-		path = fmt.Sprintf("%s?%s", path, q)
+	// then attach the path and the query, as sent, to the remote provider URL
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + strings.TrimPrefix(p, extensionsPrefix))
+	if err != nil {
+		return nil, err
 	}
-	// then attach the final path to the remote provider URL
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, path))
+	remoteProviderURL.RawQuery = req.URL.RawQuery
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
 	// make http.Request type variable with the constructed URL
