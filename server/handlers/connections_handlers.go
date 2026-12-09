@@ -218,7 +218,10 @@ func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Requ
 
 	id, ok := body["id"]
 	if ok {
-		smInstancetracker.Remove(uuid.FromStringOrNil(id))
+		connectionID := uuid.FromStringOrNil(id)
+		if inst, ok := smInstancetracker.Get(connectionID); ok {
+			smInstancetracker.RemoveIfMatchAndState(connectionID, inst, machines.DISCOVERED, machines.REGISTERED, machines.InitialState, machines.DefaultState)
+		}
 	}
 }
 
@@ -242,7 +245,10 @@ func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	if h != nil && h.ConnectionToStateMachineInstanceTracker != nil {
-		h.ConnectionToStateMachineInstanceTracker.Remove(registrationID)
+		if inst, ok := h.ConnectionToStateMachineInstanceTracker.Get(registrationID); ok {
+			// Only allow cancellation if it is genuinely in an unestablished registration state.
+			h.ConnectionToStateMachineInstanceTracker.RemoveIfMatchAndState(registrationID, inst, "", machines.DISCOVERED, machines.REGISTERED, machines.InitialState, machines.DefaultState)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -617,6 +623,8 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		return
 	}
 
+	connection.ID = connectionID
+
 	// MeshSync deployment-mode changes are handled by the dedicated
 	// POST /api/integrations/connections/{connectionId}/actions endpoint
 	// (PerformConnectionAction), which owns the metadata merge and cluster-side
@@ -813,17 +821,34 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		// detach from the http request lifecycle so that the goroutine isn't cancelled when
 		// the handler returns, while preserving context values and enforcing a bounded execution deadline.
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFSMTransitionTimeout)
+		cleanupDoneCh, _ := ctx.Value(trackerCleanupDoneKey).(chan struct{})
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
+			if status == connections.DELETED && cleanupDoneCh != nil {
+				defer close(cleanupDoneCh)
+			}
+
 			event, err := inst.SendEvent(detachedCtx, machines.EventType(helpers.StatusToEvent(status)), nil)
+			deleteGenerationCtx := inst.GetLifecycleCtx()
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
+				if status == connections.DELETED && smInstanceTracker != nil {
+					smInstanceTracker.RemoveIfMatchAndGeneration(inst.ID, inst, deleteGenerationCtx)
+				}
 				return
 			}
 
 			if status == connections.DELETED {
-				smInstanceTracker.CompareAndDelete(inst.ID, inst)
+				if mCtx, castErr := kubernetes.GetMachineCtx(inst.GetContext(), nil); castErr == nil && mCtx != nil {
+					mCtx.WaitDeleteCleanup()
+					am := mCtx.GetActionMutex()
+					am.Lock()
+					am.Unlock()
+				}
+				if smInstanceTracker != nil {
+					smInstanceTracker.RemoveIfMatchAndGeneration(inst.ID, inst, deleteGenerationCtx)
+				}
 			}
 
 			h.reportMachineOutcome(provider, token, userID, event, nil)
@@ -1156,6 +1181,16 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 		if resolveErr != nil {
 			h.log.Error(resolveErr)
 			return existingMeshSyncMode, newMeshSyncMode, false, resolveErr
+		}
+
+		generationCtx := machine.GetLifecycleCtx()
+
+		am := machineCtx.GetActionMutex()
+		am.Lock()
+		defer am.Unlock()
+
+		if generationCtx != nil && generationCtx.Err() != nil {
+			return existingMeshSyncMode, newMeshSyncMode, false, fmt.Errorf("mode change aborted: superseded by a newer lifecycle transition")
 		}
 
 		// disconnect. The cluster's Meshery Operator stays installed: it is

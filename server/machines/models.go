@@ -83,6 +83,9 @@ type StateMachine struct {
 
 	Provider models.Provider
 
+	LifecycleCtx    context.Context
+	CancelLifecycle context.CancelFunc
+
 	// ConditionComponent opts the machine's connection into condition
 	// correlation (meshery/schemas event correlation contract): when set, a
 	// background Discovery failure that moves the connection to NOTFOUND
@@ -138,6 +141,18 @@ func (sm *StateMachine) conditionKey(condition string) string {
 func (sm *StateMachine) AssignProvider(provider models.Provider) *StateMachine {
 	sm.Provider = provider
 	return sm
+}
+
+func (sm *StateMachine) GetCurrentState() StateType {
+	sm.mx.RLock()
+	defer sm.mx.RUnlock()
+	return sm.CurrentState
+}
+
+func (sm *StateMachine) GetLifecycleCtx() context.Context {
+	sm.mx.RLock()
+	defer sm.mx.RUnlock()
+	return sm.LifecycleCtx
 }
 
 func (sm *StateMachine) Start(ctx context.Context, machinectx interface{}, log logger.Handler, init connections.InitFunc) (*events.Event, error) {
@@ -353,7 +368,11 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// Execute exit actions before entering new state.
 		action := sm.States[sm.CurrentState].Action
 		if action != nil {
-			_, event, err = action.ExecuteOnExit(ctx, sm.Context, nil)
+			exitCtx := ctx
+			if sm.LifecycleCtx != nil {
+				exitCtx = sm.LifecycleCtx
+			}
+			_, event, err = action.ExecuteOnExit(exitCtx, sm.Context, nil)
 			if err != nil {
 				sm.Log.Error(err)
 				sm.Log.Debug(event)
@@ -376,12 +395,42 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 			}
 		}
 
+		prevLifecycleCtx, prevCancelLifecycle := sm.LifecycleCtx, sm.CancelLifecycle
+		detachedLifecycleBase := context.WithoutCancel(ctx)
+		if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+			sm.LifecycleCtx, sm.CancelLifecycle = context.WithDeadline(detachedLifecycleBase, deadline)
+		} else {
+			sm.LifecycleCtx, sm.CancelLifecycle = context.WithCancel(detachedLifecycleBase)
+		}
+		transitionCancel := sm.CancelLifecycle
+
+		abandonTransitionGeneration := func() {
+			transitionCancel()
+			sm.LifecycleCtx = prevLifecycleCtx
+			sm.CancelLifecycle = prevCancelLifecycle
+		}
+
+		actionCtx := sm.LifecycleCtx
+		var actionCancel context.CancelFunc
+		var stopLifecycleWatch func() bool
+		if eventType == Discovery {
+			// Discovery probes run synchronously under the machine lock and must abort
+			// immediately if the caller cancels ctx, while still respecting superseding
+			// lifecycle cancellation.
+			actionCtx, actionCancel = context.WithCancel(ctx)
+			stopLifecycleWatch = context.AfterFunc(sm.LifecycleCtx, actionCancel)
+		}
+
 		if state.Action != nil {
 			// Execute entry actions for the state entered.
-			eventType, event, err = state.Action.ExecuteOnEntry(ctx, sm.Context, nil)
+			eventType, event, err = state.Action.ExecuteOnEntry(actionCtx, sm.Context, nil)
 			sm.Log.Debugf("%s: entry action executed, event emitted %v", sm.Name, eventType)
 
 			if err != nil {
+				if stopLifecycleWatch != nil {
+					stopLifecycleWatch()
+					actionCancel()
+				}
 				sm.Log.Error(err)
 				sm.Log.Debug(event)
 				if failureErr == nil {
@@ -390,10 +439,15 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 				}
 				if eventType == NoOp {
 					haltedWithoutTransition = true
+					abandonTransitionGeneration()
 					break
 				}
 			} else {
-				eventType, event, err = state.Action.Execute(ctx, sm.Context, payload)
+				eventType, event, err = state.Action.Execute(actionCtx, sm.Context, payload)
+				if stopLifecycleWatch != nil {
+					stopLifecycleWatch()
+					actionCancel()
+				}
 
 				sm.Log.Debugf("%s: inside action executed, event emitted %v", sm.Name, eventType)
 				if err != nil {
@@ -405,11 +459,19 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 					}
 					if eventType == NoOp {
 						haltedWithoutTransition = true
+						abandonTransitionGeneration()
 						break
 					}
 
 				}
 			}
+		} else if stopLifecycleWatch != nil {
+			stopLifecycleWatch()
+			actionCancel()
+		}
+
+		if prevCancelLifecycle != nil {
+			prevCancelLifecycle()
 		}
 
 		sm.PreviousState = sm.CurrentState

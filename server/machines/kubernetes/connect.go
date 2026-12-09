@@ -95,7 +95,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		// inside the resolver and still yields the Settings defaults):
 		// connect with layer-free defaults and skip the cluster apply
 		// below, since the intended configuration is unknown.
-		machinectx.log.Error(errResolve)
+		if machinectx.log != nil {
+			machinectx.log.Error(errResolve)
+		}
 		mergedControllersConfig = nil
 	}
 
@@ -144,11 +146,18 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}()
 
 		for {
+			am := machinectx.GetActionMutex()
+			am.Lock()
+
 			machinectx.setupLock.Lock()
-			if machinectx.disconnected {
+			if machinectx.disconnected || ctx.Err() != nil {
 				machinectx.setupInProgress = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
+				am.Unlock()
+				if ctx.Err() != nil && machinectx.log != nil {
+					machinectx.log.Info("Connect side-effects aborted due to lifecycle cancellation")
+				}
 				return
 			}
 
@@ -169,8 +178,24 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				UpdateOperatorsStatusMap(machinectx.OperatorTracker).
 				DeployUndeployedOperators(machinectx.OperatorTracker, k8sCtx)
 
+			// MeshKit's Deploy() does not accept a context.Context and therefore
+			// cannot be cancelled mid-flight. Re-check lifecycle cancellation before
+			// attaching MeshSync data handlers so a superseded Connect goroutine
+			// does not transiently publish a handler that Disconnect/Delete must tear down.
+			if ctx.Err() != nil || machinectx.disconnected {
+				machinectx.setupInProgress = false
+				workerExitedCleanly = true
+				machinectx.setupLock.Unlock()
+				am.Unlock()
+				if machinectx.log != nil {
+					machinectx.log.Info("Connect side-effects partially aborted: lifecycle cancelled during operator deploy")
+				}
+				return
+			}
+
 			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userUUID, systemID, provider)
 			machinectx.setupLock.Unlock()
+			am.Unlock()
 
 			// Operator mode: best-effort apply of the explicitly-set
 			// configuration onto the cluster's MeshSync/Broker custom resources

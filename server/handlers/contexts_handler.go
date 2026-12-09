@@ -21,6 +21,10 @@ import (
 	"gorm.io/gorm"
 )
 
+type trackerCleanupDoneKeyType string
+
+const trackerCleanupDoneKey trackerCleanupDoneKeyType = "trackerCleanupDone"
+
 // defaultFSMTransitionTimeout is the maximum duration permitted for asynchronous
 // state machine transitions triggered during request handling (discovery, connect,
 // delete). Bounding the detached context prevents leaked goroutines and indefinite
@@ -256,6 +260,22 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		"kubernetes",
 		kubernetes.AssignInitialCtx,
 	)
+	if err != nil {
+		wrappedErr := ErrInitializeMachine(err)
+		initErrEvent := newEvent().WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to initialize connection %s for deletion", contextID)).WithMetadata(map[string]interface{}{
+			"error": wrappedErr,
+		}).Build()
+		if initErrEvent != nil {
+			_, _ = provider.PersistEvent(*initErrEvent, token)
+			if h.config != nil && h.config.EventBroadcaster != nil {
+				go h.config.EventBroadcaster.Publish(userID, initErrEvent)
+			}
+		}
+		if h.log != nil {
+			h.log.Error(wrappedErr)
+		}
+	}
+
 	// A machine that never initialized has no FSM state to unwind and no
 	// cluster-side resources to clean up: DeleteAction's work (undeploying
 	// operators, flushing MeshSync data) all runs off a MachineCtx that was
@@ -272,21 +292,39 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		// does not abort background state machine transitions, bounded by a timeout.
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), defaultFSMTransitionTimeout)
 		detachedCtx = context.WithValue(detachedCtx, models.AllKubeClusterKey, contexts)
+		cleanupDoneCh, _ := req.Context().Value(trackerCleanupDoneKey).(chan struct{})
 		go func(inst *machines.StateMachine) {
 			defer cancel()
-			if smInstanceTracker != nil {
-				defer smInstanceTracker.CompareAndDelete(connectionUUID, inst)
+			if cleanupDoneCh != nil {
+				defer close(cleanupDoneCh)
 			}
-			event, err := inst.SendEvent(detachedCtx, machines.Delete, nil)
-			if err != nil {
+
+			event, sendErr := inst.SendEvent(detachedCtx, machines.Delete, nil)
+			deleteGenerationCtx := inst.GetLifecycleCtx()
+			if sendErr != nil {
 				if h.log != nil {
-					h.log.Error(err)
+					h.log.Error(sendErr)
 				}
-				h.reportMachineOutcome(provider, token, userID, event, err)
+				h.reportMachineOutcome(provider, token, userID, event, sendErr)
 				if h.log != nil {
 					h.log.Debug(event)
 				}
+				if smInstanceTracker != nil {
+					smInstanceTracker.RemoveIfMatchAndGeneration(connectionUUID, inst, deleteGenerationCtx)
+				}
 				return
+			}
+
+			// Wait for any asynchronous DeleteAction side-effects (which hold ActionMutex)
+			// to finish before evaluating generation-based tracker removal.
+			if mCtx, castErr := kubernetes.GetMachineCtx(inst.GetContext(), nil); castErr == nil && mCtx != nil {
+				mCtx.WaitDeleteCleanup()
+				am := mCtx.GetActionMutex()
+				am.Lock()
+				am.Unlock()
+			}
+			if smInstanceTracker != nil {
+				smInstanceTracker.RemoveIfMatchAndGeneration(connectionUUID, inst, deleteGenerationCtx)
 			}
 
 			// Deleting a connection that was NOTFOUND resolves its

@@ -177,41 +177,30 @@ func InitializeMachineWithContext(
 	mtype string,
 	initFunc connections.InitFunc,
 ) (*machines.StateMachine, error) {
-	if smInstanceTracker != nil {
-		if inst, ok := smInstanceTracker.Get(ID); ok {
-			return inst, nil
+	initFn := func() (*machines.StateMachine, error) {
+		var dbHandler *database.Handler
+		if provider != nil {
+			dbHandler = provider.GetGenericPersister()
 		}
+		inst, err := getMachine(initialState, mtype, ID.String(), userID, log, dbHandler)
+		if err != nil {
+			log.Error(err)
+			return nil, err
+		}
+		inst.Provider = provider
+		_, err = inst.Start(ctx, machineCtx, log, initFunc)
+		if err != nil {
+			return nil, err
+		}
+		return inst, nil
+	}
+
+	if smInstanceTracker != nil {
+		return smInstanceTracker.GetOrInitialize(ID, initFn)
 	}
 
 	mu := acquireInitLock(ID)
 	mu.Lock()
 	defer releaseInitLock(ID, mu)
-
-	// Double-check after acquiring the lock in case another goroutine initialized it
-	if smInstanceTracker != nil {
-		if inst, ok := smInstanceTracker.Get(ID); ok {
-			return inst, nil
-		}
-	}
-
-	var dbHandler *database.Handler
-	if provider != nil {
-		dbHandler = provider.GetGenericPersister()
-	}
-
-	inst, err := getMachine(initialState, mtype, ID.String(), userID, log, dbHandler)
-	if err != nil {
-		log.Error(err)
-		return nil, err
-	}
-	inst.Provider = provider
-	_, err = inst.Start(ctx, machineCtx, log, initFunc)
-	if err != nil {
-		return nil, err
-	}
-	if smInstanceTracker != nil {
-		smInstanceTracker.Add(ID, inst)
-	}
-
-	return inst, nil
+	return initFn()
 }

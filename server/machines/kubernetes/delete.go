@@ -65,15 +65,32 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
-	machinectx.detachFromClusterAsync(ctx, k8sCtx)
-
-	flushBaseCtx := context.WithoutCancel(ctx)
+	detachBaseCtx := context.WithoutCancel(ctx)
+	machinectx.AddDeleteCleanup()
 	go func() {
-		flushCtx, cancelFlush := context.WithTimeout(flushBaseCtx, 30*time.Second)
+		defer machinectx.DoneDeleteCleanup()
+		am := machinectx.GetActionMutex()
+		am.Lock()
+		defer am.Unlock()
+		if done, ok := data.(chan struct{}); ok && done != nil {
+			defer close(done)
+		}
+
+		if !machinectx.IsDisconnected() {
+			if machinectx.log != nil {
+				machinectx.log.Info("Delete side-effects aborted due to superseding reconnect")
+			}
+			return
+		}
+
+		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
+		defer cancelDetach()
+		machinectx.detachFromCluster(detachCtx, k8sCtx)
+
+		flushCtx, cancelFlush := context.WithTimeout(detachBaseCtx, 30*time.Second)
 		defer cancelFlush()
 		models.FlushMeshSyncData(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 	}()
-
 	return machines.NoOp, nil, nil
 }
 

@@ -336,6 +336,20 @@ func (h *Handler) applyControllersConfigToConnection(
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to resolve the connection's controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
 		return
 	}
+
+	generationCtx := machine.GetLifecycleCtx()
+	if generationCtx == nil {
+		generationCtx = context.Background()
+	}
+
+	machineCtx.ActionMutex.Lock()
+	defer machineCtx.ActionMutex.Unlock()
+
+	if generationCtx.Err() != nil {
+		h.log.Warnf("controllers config: aborted due to newer lifecycle transition for connection %s", connectionID)
+		return
+	}
+
 	ctrlHelper.SetControllersConfig(merged)
 
 	// The layered document outranks the materialized meshsync_deployment_mode
@@ -369,7 +383,7 @@ func (h *Handler) applyControllersConfigToConnection(
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
 			return
 		}
-		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		applyCtx, cancel := context.WithTimeout(generationCtx, 2*time.Minute)
 		defer cancel()
 		result, err := models.ApplyControllersConfigToCluster(applyCtx, h.log, kubeClient, merged)
 		if err != nil {

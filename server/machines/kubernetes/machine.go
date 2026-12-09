@@ -89,7 +89,9 @@ func NotFound() machines.State {
 func Delete() machines.State {
 	return machines.State{
 		Events: machines.Events{
-			machines.Delete: machines.DELETED,
+			machines.Register: machines.REGISTERED,
+			machines.Connect:  machines.CONNECTED,
+			machines.Delete:   machines.DELETED,
 		},
 		Action: &DeleteAction{},
 	}
@@ -120,6 +122,7 @@ type MachineCtx struct {
 	OperatorTracker     *models.OperatorTracker
 	K8scontextChannel   *models.K8scontextChan
 	RegistryManager     *meshmodel.RegistryManager
+	ActionMutex         *sync.Mutex
 	setupLock           sync.Mutex
 	lifecycleLock       sync.Mutex
 	setupInProgress     bool
@@ -127,7 +130,35 @@ type MachineCtx struct {
 	disconnected        bool
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
+	deleteCleanupWG     sync.WaitGroup
 	detachFromClusterFn func(context.Context, models.K8sContext)
+}
+
+// AddDeleteCleanup registers an in-flight asynchronous DeleteAction cleanup worker.
+func (m *MachineCtx) AddDeleteCleanup() {
+	m.deleteCleanupWG.Add(1)
+}
+
+// DoneDeleteCleanup marks an asynchronous DeleteAction cleanup worker as finished.
+func (m *MachineCtx) DoneDeleteCleanup() {
+	m.deleteCleanupWG.Done()
+}
+
+// WaitDeleteCleanup waits for any in-flight asynchronous DeleteAction cleanup workers to finish.
+func (m *MachineCtx) WaitDeleteCleanup() {
+	m.deleteCleanupWG.Wait()
+}
+
+// GetActionMutex returns the mutex serializing heavy cluster side-effects for this
+// machine context, lazily initializing it under setupLock if nil. Callers must
+// always acquire GetActionMutex before setupLock to prevent lock-order inversions.
+func (m *MachineCtx) GetActionMutex() *sync.Mutex {
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	if m.ActionMutex == nil {
+		m.ActionMutex = &sync.Mutex{}
+	}
+	return m.ActionMutex
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -163,23 +194,34 @@ func (m *MachineCtx) LifecycleContext() context.Context {
 	return m.lifecycleContextLocked()
 }
 
+func (m *MachineCtx) detachFromCluster(detachCtx context.Context, k8sCtx models.K8sContext) {
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	if !m.disconnected {
+		return
+	}
+	if m.detachFromClusterFn != nil {
+		m.detachFromClusterFn(detachCtx, k8sCtx)
+		return
+	}
+	if m.MesheryCtrlsHelper != nil {
+		// Releases this connection's claim on the cluster's Meshery Operator
+		// without uninstalling it: the operator is cluster-scoped and other
+		// connections may still depend on it.
+		m.MesheryCtrlsHelper.DetachFromCluster(detachCtx, m.OperatorTracker, k8sCtx)
+	}
+}
+
 func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K8sContext) {
 	detachBaseCtx := context.WithoutCancel(ctx)
 	go func() {
-		m.setupLock.Lock()
-		defer m.setupLock.Unlock()
+		am := m.GetActionMutex()
+		am.Lock()
+		defer am.Unlock()
+
 		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
 		defer cancelDetach()
-		if m.detachFromClusterFn != nil {
-			m.detachFromClusterFn(detachCtx, k8sCtx)
-			return
-		}
-		if m.MesheryCtrlsHelper != nil {
-			// Releases this connection's claim on the cluster's Meshery Operator
-			// without uninstalling it: the operator is cluster-scoped and other
-			// connections may still depend on it.
-			m.MesheryCtrlsHelper.DetachFromCluster(detachCtx, m.OperatorTracker, k8sCtx)
-		}
+		m.detachFromCluster(detachCtx, k8sCtx)
 	}()
 }
 
@@ -317,6 +359,9 @@ func AssignInitialCtx(ctx context.Context, machineCtx interface{}, log logger.Ha
 	machinectx, err := GetMachineCtx(machineCtx, eventBuilder)
 	if err != nil {
 		return nil, eventBuilder.Build(), err
+	}
+	if machinectx.ActionMutex == nil {
+		machinectx.ActionMutex = &sync.Mutex{}
 	}
 	// Attach the logger before any action that may log on an error path.
 	// AssignClientSetToContext threads machinectx.log into GenerateK8sClientSet,
