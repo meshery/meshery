@@ -2,4 +2,5 @@ Hi, I'm Manisana Yumnam, a computer science student from India. I've been contri
 
 ## Links
 GitHub: https://github.com/Kazuma-Codes
-LinkedIn: https://www.linkedin.com/in/manisanayumnam/
+- GitHub: https://github.com/Kazuma-Codes
+- LinkedIn: https://www.linkedin.com/in/manisanayumnam/
