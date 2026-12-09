@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
+	meshkitUtils "github.com/meshery/meshkit/utils"
+	"github.com/meshery/meshkit/utils/manifests"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,6 +90,19 @@ func TestGenerateMDStyleDocs(t *testing.T) {
 			whiteSVG, err := os.ReadFile(whiteIconPath)
 			require.NoError(t, err)
 			assert.Equal(t, tt.model.SVGWhite, string(whiteSVG))
+
+			for _, comp := range tt.components {
+				compDir := meshkitUtils.FormatName(manifests.FormatToReadableString(comp.Component))
+				compColorPath := filepath.Join(tmpRoot, imgRelPath, tt.expectedModelDir, "components", compDir, "icons", "color", compDir+"-color.svg")
+				compColorSVG, err := os.ReadFile(compColorPath)
+				require.NoError(t, err)
+				assert.Equal(t, comp.SVGColor, string(compColorSVG))
+
+				compWhitePath := filepath.Join(tmpRoot, imgRelPath, tt.expectedModelDir, "components", compDir, "icons", "white", compDir+"-white.svg")
+				compWhiteSVG, err := os.ReadFile(compWhitePath)
+				require.NoError(t, err)
+				assert.Equal(t, comp.SVGWhite, string(compWhiteSVG))
+			}
 		})
 	}
 }
