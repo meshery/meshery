@@ -1,6 +1,6 @@
 import { api, mesheryApiPath } from './index';
 import { normalizeKubernetesContextsResponse } from './transforms';
-import { isPreferenceSavedLocallyError } from './user';
+import { isPreferenceSavedLocallyError } from './preferenceSyncError';
 
 const TAGS = {
   SYSTEM: 'system',

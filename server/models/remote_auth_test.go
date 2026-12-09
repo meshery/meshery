@@ -836,7 +836,8 @@ func TestRemoteProviderUpdateTokenDoesNotExportAfterAmbiguousRefreshFailure(t *t
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(requestStart)
 		<-release
-		http.Error(w, "refresh outcome unavailable", http.StatusInternalServerError)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("refresh outcome unavailable"))
 	}))
 	t.Cleanup(func() {
 		releaseOnce.Do(func() { close(release) })
@@ -2039,7 +2040,8 @@ func TestRemoteProviderExtractTokenPreservesRefreshProviderStatus(t *testing.T) 
 				if tt.upstreamRetryAfter != "" {
 					w.Header().Set("Retry-After", tt.upstreamRetryAfter)
 				}
-				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte("rate limit exceeded"))
 			}))
 			t.Cleanup(func() {
 				releaseOnce.Do(func() { close(release) })
