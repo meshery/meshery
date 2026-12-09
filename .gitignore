@@ -15,6 +15,7 @@
 
 .DS_Store
 .dccache
+.go-cache/
 .vscode/
 .cusorignore
 *.config
