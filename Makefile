@@ -136,7 +136,7 @@ server-binary:
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	../../main; cd ../../
+	../../main
 
 ## Running the meshery server using binary with local provider.
 server-binary-local:
@@ -148,7 +148,7 @@ server-binary-local:
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	../../main; cd ../../
+	../../main
 
 ## Build and run Meshery Server on your local machine
 ## and point to Remote Provider in staging environment
@@ -316,8 +316,8 @@ ui-server-local: ui-meshery-build ui-provider-build server-local
 
 ## Install dependencies for building Meshery UI.
 ui-setup: dep-check-node
-	cd ui; npm i; cd ..
-	cd provider-ui; npm i; cd ..
+	cd ui && npm i
+	cd provider-ui && npm i
 
 ## Clean Install dependencies for building Meshery UI.
 ui-setup-ci: dep-check-node
@@ -325,15 +325,15 @@ ui-setup-ci: dep-check-node
 
 ## Run Meshery UI on your local machine. Listen for changes.
 ui: dep-check-node
-	cd ui; npm run dev; cd ..;
+	cd ui && npm run dev
 
 ## Run Meshery Provider UI  on your local machine. Listen for changes.
 ui-provider: dep-check-node
-	cd provider-ui; npm i; npm run dev; cd ..
+	cd provider-ui && npm i && npm run dev
 
 ## Lint check Meshery UI and Provider UI on your local machine.
 ui-lint: dep-check-node
-	cd ui; npm i eslint; npx eslint . --fix; cd ..
+	cd ui && npm i eslint && npx eslint . --fix
 
 ## Lint check Meshery Provider UI on your local machine.
 ui-provider-lint: dep-check-node
@@ -341,24 +341,24 @@ ui-provider-lint: dep-check-node
 
 ## Test Meshery Provider UI on your local machine.
 ui-provider-test: dep-check-node
-	cd provider-ui; npm run test; cd ..
+	cd provider-ui && npm run test
 
 ## Builds all Meshery UIs  on your local machine.
 ui-build: ui-setup policy-engine
-	cd ui; npm run lint:fix || echo "Warning: Lint issues detected in ui but continuing build"; npm run build; cd ..
-	cd provider-ui; npm run lint:fix || echo "Warning: Lint issues detected in provider-ui but continuing build"; npm run build; cd ..
+	cd ui && { npm run lint:fix || echo "Warning: Lint issues detected in ui but continuing build"; } && npm run build
+	cd provider-ui && { npm run lint:fix || echo "Warning: Lint issues detected in provider-ui but continuing build"; } && npm run build
 
 ## Build only Meshery UI on your local machine.
 ui-meshery-build: dep-check-node policy-engine
-	cd ui; npm run build; cd ..
+	cd ui && npm run build
 
 ## Builds only the provider user interface on your local machine
 ui-provider-build:
-	cd provider-ui; npm i; npm run build; cd ..
+	cd provider-ui && npm i && npm run build
 
 ## Run Meshery End-to-End Integration Tests against your local Meshery UI (runs in non-interactive mode).
 ui-integration-tests: ui-setup
-	cd ui; npm run test:e2e:ci:local; cd ..
+	cd ui && npm run test:e2e:ci:local
 
 #-----------------------------------------------------------------------------
 # Meshery Docs
@@ -459,15 +459,15 @@ graphql-build: dep-check
 
 ## testing
 test-setup-ui:
-	cd ui; npx playwright install chromium --with-deps; cd ..
+	cd ui && npx playwright install chromium --with-deps
 
 test-ui:
 	 touch .env
-	 @set -a; source .env; set +a; cd ui; npm run test:e2e ; cd ..
+	 @set -a; source .env; set +a; cd ui && npm run test:e2e
 
 test-e2e-ci:
 	 touch .env
-	 @set -a; source .env; cd ui; set +a; npm run test:e2e:ci ; cd ..
+	 @set -a; source .env; cd ui && set +a && npm run test:e2e:ci
 
 #-----------------------------------------------------------------------------
 # Rego Policies
@@ -573,7 +573,7 @@ ui-test-setup: dep-check-node
 ## Run Meshery UI End-to-End Tests
 ui-test: dep-check-node
 	 touch .env
-	 @set -a; source .env; set +a; cd ui; npm run test:e2e ; cd ..
+	 @set -a; source .env; set +a; cd ui && npm run test:e2e
 
 ## Run Meshery UI End-to-End Tests in CI environment (Local and Remote Providers)
 ui-test-e2e-full: dep-check-node
