@@ -26,14 +26,7 @@ export const isPreferenceSavedLocallyError = (error: unknown): boolean => {
     return false;
   }
 
-  const data = response.data as { error?: unknown; longDescription?: unknown };
-
-  if (
-    typeof data.error === 'string' &&
-    data.error.includes(PREFERENCE_SAVED_LOCALLY_ERROR)
-  ) {
-    return true;
-  }
+  const data = response.data as { longDescription?: unknown };
 
   return (
     Array.isArray(data.longDescription) &&
@@ -96,7 +89,8 @@ export const userApi = api
           body: queryArg,
           credentials: 'include',
         }),
-        invalidatesTags: [Tags.USER_PREF],
+        invalidatesTags: (_result, error) =>
+          !error || isPreferenceSavedLocallyError(error) ? [Tags.USER_PREF] : [],
       }),
       getUserPrefWithContext: builder.query({
         query: (selectedK8sContexts) => ({
@@ -115,7 +109,8 @@ export const userApi = api
           },
           body: queryArg.body,
         }),
-        invalidatesTags: [Tags.USER_PREF],
+        invalidatesTags: (_result, error) =>
+          !error || isPreferenceSavedLocallyError(error) ? [Tags.USER_PREF] : [],
         // Perform optimistic update
         onQueryStarted: async (queryArg, { dispatch, queryFulfilled }) => {
           // Optimistically update the cache with the new preferences
@@ -333,6 +328,7 @@ export const {
   useHandleUserInviteMutation,
   useLazyGetTokenQuery,
   useGetUserPrefQuery,
+  useLazyGetUserPrefQuery,
   useUpdateUserPrefMutation,
   useGetUserPrefWithContextQuery,
   useUpdateUserPrefWithContextMutation,

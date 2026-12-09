@@ -158,30 +158,35 @@ vi.mock('@/utils/dimension', () => ({
   useWindowDimensions: () => ({ width: 1024, height: 768 }),
 }));
 
-vi.mock('@/rtk-query/user', () => ({
-  useGetProviderCapabilitiesQuery: (...args: any[]) => mockUseGetProviderCapabilitiesQuery(...args),
-  useGetUserPrefQuery: (...args: any[]) => mockUseGetUserPrefQuery(...args),
-  useUpdateUserPrefMutation: () => [updateUserPref, catalogMutationReturn],
-  useUpdateUserPrefWithContextMutation: () => [updateUserPrefWithContext],
-  isPreferenceSavedLocallyError: (error: any) => {
-    const response = error?.error ?? error;
-    return (
-      response?.status === 503 &&
-      ((typeof response?.data?.error === 'string' &&
-        response.data.error.includes(
-          'preference saved locally but remote synchronization was not queued',
-        )) ||
-        (Array.isArray(response?.data?.longDescription) &&
-          response.data.longDescription.some(
-            (entry: unknown) =>
-              typeof entry === 'string' &&
-              entry.includes(
-                'preference saved locally but remote synchronization was not queued',
-              ),
-          )))
-    );
+const makeUserPrefSavedLocallyError = () => ({
+  status: 503,
+  data: {
+    error: 'Error saving user preference.',
+    code: 'meshery-server-1077',
+    severity: 'ALERT',
+    probableCause: ['Invalid data passed', 'Unable to connect with provider'],
+    suggestedRemediation: [
+      'Pass valid values for preferences',
+      'Make sure provider supports saving user preferences',
+      "Make sure you're connected with provider",
+      'Make sure extension provides these preferences',
+    ],
+    longDescription: [
+      'preference saved locally but remote synchronization was not queued: queue full',
+    ],
   },
-}));
+});
+
+vi.mock('@/rtk-query/user', async () => {
+  const actual = await vi.importActual<typeof import('@/rtk-query/user')>('@/rtk-query/user');
+  return {
+    useGetProviderCapabilitiesQuery: (...args: any[]) => mockUseGetProviderCapabilitiesQuery(...args),
+    useGetUserPrefQuery: (...args: any[]) => mockUseGetUserPrefQuery(...args),
+    useUpdateUserPrefMutation: () => [updateUserPref, catalogMutationReturn],
+    useUpdateUserPrefWithContextMutation: () => [updateUserPrefWithContext],
+    isPreferenceSavedLocallyError: actual.isPreferenceSavedLocallyError,
+  };
+});
 
 vi.mock('@/theme/hooks', () => ({
   ThemeTogglerCore: ({ Component }: any) => (
@@ -282,6 +287,42 @@ describe('UserPreference', () => {
     },
   );
 
+  it.each([true, false])(
+    'keeps Catalog Content value %s when saved locally but remote sync was not queued',
+    async (saved) => {
+      userDataReturn.data.usersExtensionPreferences.catalogContent = saved;
+      updateUserPref
+        .mockImplementationOnce(() => ({
+          unwrap: () => Promise.reject(makeUserPrefSavedLocallyError()),
+        }))
+        .mockImplementationOnce(() => ({
+          unwrap: () => Promise.reject(new Error('network down')),
+        }));
+      render(<UserPreference />);
+      const toggle = screen.getByTestId('CatalogContentPreference');
+      fireEvent.click(toggle);
+
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith({
+          message: 'Your preference was saved locally, but remote synchronization was not queued.',
+          event_type: 'warning',
+        }),
+      );
+      expect(toggle).toHaveProperty('checked', !saved);
+      expect(dispatch).toHaveBeenLastCalledWith({ catalogVisibility: !saved });
+
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith({
+          message: 'There was an error sending your preference',
+          event_type: 'error',
+        }),
+      );
+      expect(toggle).toHaveProperty('checked', !saved);
+      expect(dispatch).toHaveBeenLastCalledWith({ catalogVisibility: !saved });
+    },
+  );
+
   it.each(['UsageStatsPreference', 'PerfResultPreference'])(
     'turns the %s switch back when saving it fails',
     async (testId) => {
@@ -303,7 +344,27 @@ describe('UserPreference', () => {
   );
 
   it.each(['UsageStatsPreference', 'PerfResultPreference'])(
-    'keeps the %s switch on when it was saved locally but remote sync was not queued',
+    'keeps the %s switch on for the WriteMeshkitError 503 local-save envelope',
+    async (testId) => {
+      updateUserPrefWithContext.mockImplementationOnce(() => ({
+        unwrap: () => Promise.reject(makeUserPrefSavedLocallyError()),
+      }));
+      render(<UserPreference anonymousStats={false} perfResultStats={false} />);
+      const toggle = screen.getByTestId(testId);
+      fireEvent.click(toggle);
+
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith({
+          message: 'Your preference was saved locally, but remote synchronization was not queued.',
+          event_type: 'warning',
+        }),
+      );
+      expect(toggle).toBeChecked();
+    },
+  );
+
+  it.each(['UsageStatsPreference', 'PerfResultPreference'])(
+    'turns the %s switch back for a simplified 503 error payload lacking longDescription',
     async (testId) => {
       updateUserPrefWithContext.mockImplementationOnce(() => ({
         unwrap: () =>
@@ -321,39 +382,11 @@ describe('UserPreference', () => {
 
       await waitFor(() =>
         expect(notify).toHaveBeenCalledWith({
-          message: 'Your preference was saved locally, but remote synchronization was not queued.',
-          event_type: 'warning',
+          message: 'There was an error sending your preference',
+          event_type: 'error',
         }),
       );
-      expect(toggle).toBeChecked();
-    },
-  );
-
-  it.each(['UsageStatsPreference', 'PerfResultPreference'])(
-    'keeps the %s switch on for a locally saved longDescription response',
-    async (testId) => {
-      updateUserPrefWithContext.mockImplementationOnce(() => ({
-        unwrap: () =>
-          Promise.reject({
-            status: 503,
-            data: {
-              longDescription: [
-                'preference saved locally but remote synchronization was not queued: queue full',
-              ],
-            },
-          }),
-      }));
-      render(<UserPreference anonymousStats={false} perfResultStats={false} />);
-      const toggle = screen.getByTestId(testId);
-      fireEvent.click(toggle);
-
-      await waitFor(() =>
-        expect(notify).toHaveBeenCalledWith({
-          message: 'Your preference was saved locally, but remote synchronization was not queued.',
-          event_type: 'warning',
-        }),
-      );
-      expect(toggle).toBeChecked();
+      expect(toggle).not.toBeChecked();
     },
   );
 

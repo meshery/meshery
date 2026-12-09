@@ -62,6 +62,9 @@ import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../general/error-404/index';
 import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
 
+const PREFERENCE_SAVED_LOCALLY_WARNING =
+  'Your preference was saved locally, but remote synchronization was not queued.';
+
 interface ThemeTogglerProps {
   handleUpdateUserPref: (_theme: string) => void;
 }
@@ -205,7 +208,15 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
-      .catch(() => {
+      .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          lastSavedCatalogContentRef.current = catalogContent;
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
         const saved = lastSavedCatalogContentRef.current;
         setCatalogContent(saved);
         dispatch(toggleCatalogContent({ catalogVisibility: saved }));
@@ -271,8 +282,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
           lastSavedAnalyticsRef.current = JSON.parse(requestBody);
           updateProgress({ showProgress: false });
           notify({
-            message:
-              'Your preference was saved locally, but remote synchronization was not queued.',
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
             event_type: EVENT_TYPES.WARNING,
           });
           return;

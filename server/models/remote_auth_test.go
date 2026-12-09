@@ -2011,76 +2011,102 @@ func TestRemoteProviderRefreshTombstoneDoesNotRetainClientErrorBody(t *testing.T
 }
 
 func TestRemoteProviderExtractTokenPreservesRefreshProviderStatus(t *testing.T) {
-	release := make(chan struct{})
-	requestStart := make(chan struct{})
-	var releaseOnce sync.Once
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(requestStart)
-		<-release
-		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
-	}))
-	t.Cleanup(func() {
-		releaseOnce.Do(func() { close(release) })
-		server.Close()
-	})
-
-	provider := newTestRemoteProvider(t, server.URL)
-
-	ownerResult := make(chan error, 1)
-	go func() {
-		_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
-		ownerResult <- err
-	}()
-
-	select {
-	case <-requestStart:
-	case <-time.After(3 * time.Second):
-		t.Fatal("refresh request did not start")
+	tests := []struct {
+		name               string
+		upstreamRetryAfter string
+		wantRetryAfter     string
+	}{
+		{
+			name:               "forwards upstream Retry-After header",
+			upstreamRetryAfter: "7",
+			wantRetryAfter:     "7",
+		},
+		{
+			name:           "falls back to 1 when Retry-After header is absent",
+			wantRetryAfter: "1",
+		},
 	}
 
-	waiterCtx := &doneObservedContext{
-		Context:  context.Background(),
-		observed: make(chan struct{}),
-	}
-	req := httptest.NewRequest(http.MethodGet, "/api/user/token", nil).WithContext(waiterCtx)
-	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "original-token"})
-	recorder := httptest.NewRecorder()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			release := make(chan struct{})
+			requestStart := make(chan struct{})
+			var releaseOnce sync.Once
 
-	extractDone := make(chan struct{})
-	go func() {
-		provider.ExtractToken(recorder, req)
-		close(extractDone)
-	}()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(requestStart)
+				<-release
+				if tt.upstreamRetryAfter != "" {
+					w.Header().Set("Retry-After", tt.upstreamRetryAfter)
+				}
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+			}))
+			t.Cleanup(func() {
+				releaseOnce.Do(func() { close(release) })
+				server.Close()
+			})
 
-	select {
-	case <-waiterCtx.observed:
-	case <-time.After(3 * time.Second):
-		t.Fatal("ExtractToken did not wait for the in-flight refresh")
-	}
+			provider := newTestRemoteProvider(t, server.URL)
 
-	releaseOnce.Do(func() { close(release) })
+			ownerResult := make(chan error, 1)
+			go func() {
+				_, err := provider.refreshTokenWithContext(context.Background(), "original-token")
+				ownerResult <- err
+			}()
 
-	select {
-	case err := <-ownerResult:
-		if err == nil {
-			t.Fatal("expected the refresh to fail with HTTP 429")
-		}
-		if status, ok := httputil.ProviderStatusCode(err); !ok || status != http.StatusTooManyRequests {
-			t.Fatalf("refresh error provider status = (%d, %t), want (429, true): %v", status, ok, err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("refresh owner did not complete")
-	}
+			select {
+			case <-requestStart:
+			case <-time.After(3 * time.Second):
+				t.Fatal("refresh request did not start")
+			}
 
-	select {
-	case <-extractDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("ExtractToken did not complete")
-	}
+			waiterCtx := &doneObservedContext{
+				Context:  context.Background(),
+				observed: make(chan struct{}),
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/user/token", nil).WithContext(waiterCtx)
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "original-token"})
+			recorder := httptest.NewRecorder()
 
-	if recorder.Code != http.StatusTooManyRequests {
-		t.Fatalf("ExtractToken HTTP status = %d, want %d; body: %s",
-			recorder.Code, http.StatusTooManyRequests, recorder.Body.String())
+			extractDone := make(chan struct{})
+			go func() {
+				provider.ExtractToken(recorder, req)
+				close(extractDone)
+			}()
+
+			select {
+			case <-waiterCtx.observed:
+			case <-time.After(3 * time.Second):
+				t.Fatal("ExtractToken did not wait for the in-flight refresh")
+			}
+
+			releaseOnce.Do(func() { close(release) })
+
+			select {
+			case err := <-ownerResult:
+				if err == nil {
+					t.Fatal("expected the refresh to fail with HTTP 429")
+				}
+				if status, ok := httputil.ProviderStatusCode(err); !ok || status != http.StatusTooManyRequests {
+					t.Fatalf("refresh error provider status = (%d, %t), want (429, true): %v", status, ok, err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("refresh owner did not complete")
+			}
+
+			select {
+			case <-extractDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("ExtractToken did not complete")
+			}
+
+			if recorder.Code != http.StatusTooManyRequests {
+				t.Fatalf("ExtractToken HTTP status = %d, want %d; body: %s",
+					recorder.Code, http.StatusTooManyRequests, recorder.Body.String())
+			}
+			if got := recorder.Header().Get("Retry-After"); got != tt.wantRetryAfter {
+				t.Fatalf("ExtractToken Retry-After = %q, want %q", got, tt.wantRetryAfter)
+			}
+		})
 	}
 }
