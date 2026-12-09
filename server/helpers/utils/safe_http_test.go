@@ -256,6 +256,33 @@ func TestSafeDialContextBlocksResolvedSiteLocalAddress(t *testing.T) {
 	}
 }
 
+func TestSafeDialContextFallsBackToNextResolvedIP(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+
+	resolver := fixedIPResolver{ips: []net.IP{net.ParseIP("127.0.0.2"), net.ParseIP("127.0.0.1")}}
+	dial := safeDialContext(2*time.Second, true, resolver)
+
+	conn, err := dial(context.Background(), "tcp", net.JoinHostPort("multi.example.test", port))
+	if err != nil {
+		t.Fatalf("expected fallback to the second resolved address, got: %v", err)
+	}
+	_ = conn.Close()
+}
+
 func TestSafeHTTPClient_DisablesEnvironmentProxy(t *testing.T) {
 	client := NewSafeHTTPClient(2 * time.Second)
 	transport, ok := client.Transport.(*http.Transport)

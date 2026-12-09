@@ -200,9 +200,18 @@ func safeDialContext(timeout time.Duration, allowPrivate bool, resolver ipResolv
 			}
 		}
 
-		// Connect to the first resolved safe IP to pin the connection to the validated address.
-		targetAddr := net.JoinHostPort(ips[0].String(), port)
-		return dialer.DialContext(ctx, network, targetAddr)
+		var lastErr error
+		for _, ip := range ips {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		return nil, lastErr
 	}
 }
 
