@@ -135,16 +135,38 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	}
 	q := req.URL.Query()
 
-	page, _ := strconv.Atoi(q.Get("page"))
+	// An absent page or pageSize falls back to the defaults below, but a
+	// value that is present and non-numeric is a client error: silently
+	// treating ?page=abc as page 0 hides the mistake from the caller.
+	page := 0
+	if pageParam := q.Get("page"); pageParam != "" {
+		parsed, err := strconv.Atoi(pageParam)
+		if err != nil {
+			writeJSONError(w, fmt.Sprintf("invalid page %q: must be an integer", pageParam), http.StatusBadRequest)
+			return
+		}
+		page = parsed
+	}
+
 	order := q.Get("order")
 	search := q.Get("search")
 	// The generated client sends the canonical camelCase pageSize; keep
 	// page_size as a legacy fallback so older callers keep working.
-	pageSizeParam := q.Get("pageSize")
+	pageSizeKey := "pageSize"
+	pageSizeParam := q.Get(pageSizeKey)
 	if pageSizeParam == "" {
-		pageSizeParam = q.Get("page_size")
+		pageSizeKey = "page_size"
+		pageSizeParam = q.Get(pageSizeKey)
 	}
-	pageSize, _ := strconv.Atoi(pageSizeParam)
+	pageSize := 0
+	if pageSizeParam != "" {
+		parsed, err := strconv.Atoi(pageSizeParam)
+		if err != nil {
+			writeJSONError(w, fmt.Sprintf("invalid %s %q: must be an integer", pageSizeKey, pageSizeParam), http.StatusBadRequest)
+			return
+		}
+		pageSize = parsed
+	}
 
 	if pageSize > 25 {
 		pageSize = 25

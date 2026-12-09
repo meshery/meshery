@@ -114,6 +114,46 @@ func TestGetUserCredentials_PageSizeQueryParamContract(t *testing.T) {
 	}
 }
 
+// TestGetUserCredentials_RejectsNonNumericPagination pins the 400 response for
+// a page or pageSize that is present but not an integer. strconv.Atoi's error
+// was discarded, so ?page=abc silently listed page 0 and ?pageSize=xyz silently
+// fell back to the default 10, hiding the caller's mistake instead of reporting
+// it. An absent parameter still takes the default, which
+// TestGetUserCredentials_PageSizeQueryParamContract pins.
+func TestGetUserCredentials_RejectsNonNumericPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		query     string
+		wantParam string
+	}{
+		{"non-numeric page", "page=abc", "page"},
+		{"non-numeric camelCase pageSize", "page=1&pageSize=xyz", "pageSize"},
+		{"non-numeric legacy page_size", "page=1&page_size=xyz", "page_size"},
+		{"a float is not an integer", "page=1.5", "page"},
+		{"camelCase is reported when both spellings are invalid", "pageSize=xyz&page_size=abc", "pageSize"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := newCredentialSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d (body=%q)", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.wantParam) {
+				t.Errorf("body %q does not name the invalid parameter %q", rec.Body.String(), tc.wantParam)
+			}
+			if p.observedList.Load() != nil {
+				t.Error("provider GetUserCredentials was invoked despite an invalid parameter")
+			}
+		})
+	}
+}
+
 // TestDeleteUserCredential_QueryParamContract pins the delete param to the
 // canonical camelCase `credentialId` that schemas' generated
 // deleteUserCredential sends, while keeping the legacy `credential_id`
