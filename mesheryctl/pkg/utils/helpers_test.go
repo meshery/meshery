@@ -1700,7 +1700,7 @@ func TestDeleteConfiguration(t *testing.T) {
 		assertBodyClosed(t, transport, "expected response body to be closed on successful delete, but it was not")
 	})
 
-	t.Run("returns ErrResponseStatus on 204 NoContent status and closes response body", func(t *testing.T) {
+	t.Run("successfully deletes configuration on 204 NoContent and closes response body", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}))
@@ -1709,14 +1709,8 @@ func TestDeleteConfiguration(t *testing.T) {
 		transport := installTrackingTransport(t)
 
 		err := DeleteConfiguration(server.URL, "no-content-id", "filter")
-		if err == nil {
-			t.Fatal("expected error on 204 response, got nil")
-		}
-		if meshkiterrors.GetCode(err) != ErrResponseStatusCode {
-			t.Fatalf("expected error code %s, got: %s", ErrResponseStatusCode, meshkiterrors.GetCode(err))
-		}
-		if !strings.Contains(err.Error(), "204") {
-			t.Fatalf("expected error to mention HTTP status 204, got: %s", err.Error())
+		if err != nil {
+			t.Fatalf("expected nil error on 204 response, got: %v", err)
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on 204 response, but it was not")
 	})

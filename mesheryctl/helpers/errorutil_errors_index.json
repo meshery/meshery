@@ -4368,13 +4368,13 @@
       ]
     },
     {
-      "code": "mesheryctl-1278",
+      "code": "mesheryctl-1279",
       "moniker": "ErrDocsReleaseCheckCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
-      "numericCode": "1278",
+      "numericCode": "1279",
       "severity": "alert",
       "shortDescription": "Unable to fetch latest release version",
       "probableCause": [
