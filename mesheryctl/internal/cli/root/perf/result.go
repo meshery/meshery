@@ -60,9 +60,10 @@ type latencyPercentiles struct {
 }
 
 type resultStruct struct {
-	Name          string
-	StartTime     *time.Time
-	LatenciesMs   *models.LatenciesMs
+	Name        string
+	StartTime   *time.Time
+	LatenciesMs *models.LatenciesMs
+	// Percentiles is authoritative for P50/P90/P99; the matching LatenciesMs fields are left unset.
 	Percentiles   latencyPercentiles
 	QPS           float64
 	URL           string
