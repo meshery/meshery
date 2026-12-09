@@ -120,10 +120,10 @@ export function getFirstCtxIdFromSelectedCtxIds(selectedK8sContexts, k8sConfig) 
   }
 
   if (selectedK8sContexts.includes('all')) {
-    return k8sConfig.find((config) => config != null)?.id ?? '';
+    return k8sConfig.find((config) => config?.id != null && config.id !== '')?.id ?? '';
   }
 
-  return selectedK8sContexts.find((context) => context != null) ?? '';
+  return selectedK8sContexts.find((context) => context != null && context !== '') ?? '';
 }
 
 /**
@@ -136,7 +136,10 @@ export function getK8sConfigIdsFromK8sConfig(k8sConfig) {
     return [];
   }
 
-  return k8sConfig.filter((cfg) => cfg != null).map((cfg) => cfg.id);
+  return k8sConfig
+    .filter((cfg) => cfg != null)
+    .map((cfg) => cfg.id)
+    .filter((id) => id != null && id !== '');
 }
 
 export const getK8sClusterNamesFromCtxId = (selectedContexts, k8sconfig) => {
@@ -198,7 +201,7 @@ export function getClusterNameFromClusterId(clusterId, k8sConfig) {
   if (!cluster) {
     return '';
   }
-  return cluster.name;
+  return cluster.name ?? '';
 }
 
 /**
@@ -215,7 +218,7 @@ export function getClusterNameFromConnectionId(connId, k8sConfig) {
   if (!cluster) {
     return '';
   }
-  return cluster.name;
+  return cluster.name ?? '';
 }
 
 /**
@@ -232,7 +235,7 @@ export function getConnectionIdFromClusterId(clusterId, k8sConfig) {
   if (!cluster) {
     return '';
   }
-  return cluster.connectionId;
+  return cluster.connectionId ?? '';
 }
 
 /**
@@ -249,7 +252,7 @@ export function getClusterNameFromCtxId(ctxId, k8sConfig) {
   if (!cluster) {
     return '';
   }
-  return cluster.name;
+  return cluster.name ?? '';
 }
 
 /**
@@ -310,5 +313,6 @@ export function getControllerPollConnectionIDsFromContextIds(contexts, k8sConfig
     )
     .filter((config) => getMeshsyncDeploymentMode(config) === MESHSYNC_DEPLOYMENT_TYPE.OPERATOR)
     .filter((config) => getConnectionStatus(config) === CONNECTION_STATES.CONNECTED)
-    .map((config) => config.connectionId);
+    .map((config) => config.connectionId)
+    .filter(Boolean);
 }
