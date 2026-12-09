@@ -114,7 +114,7 @@ The following are representative actions Meshery performs, emphasizing the secur
 ### Security goals (guarantees the project aims to provide)
 
 - Authenticated, authorized access to management functions when deployed with a remote provider - including signature-verified, revocation-checked JWT sessions and a capability/role-based authorization model.
-- Software supply-chain integrity - every change is sign-off (DCO) gated, peer-reviewed, and must pass CI checks (lint and static analysis, tests) before it can be merged, and the default branch is scanned for vulnerabilities and supply-chain posture.
+- Software supply-chain integrity - every change is sign-off (DCO) gated and peer-reviewed, every change outside documentation and CI must carry a completed no-mistakes review-and-test attestation before it can be merged, CI lints and tests pull requests, and the default branch is scanned for vulnerabilities and supply-chain posture.
 - Bounded data collection - MeshSync only collects the resource types permitted by its watch-list, and the datastore is treated as a cache of authoritative cluster state.
 - Coordinated, timely vulnerability response - a documented private disclosure channel and response process (see [Security issue resolution](#security-issue-resolution)).
 
@@ -149,7 +149,7 @@ This document also provides the CNCF TAG-Security community with an initial unde
 
 - **Provider authentication gate.** All API access flows through AuthMiddleware > provider.GetSession(). For remote providers this performs RS256 JWT signature verification against the provider's JWKS, expiry validation, server-side introspection (to honor revocation), and token refresh. This is the central authentication control for multi-user deployments.
 - **Capability/role-based authorization model.** A fine-grained permission matrix (server/permissions/keys.csv) maps capabilities to roles and is enforced together with a remote provider, constraining which management actions a principal may perform.
-- **Software supply-chain integrity controls.** Mandatory DCO sign-off, required peer review with branch protection, CI checks on pull requests (linting and static analysis, tests) that must pass before merge, and scans of the default branch that run outside the pull request flow (CodeQL, Trivy container image scanning, OpenSSF Scorecard, OSPS Baseline, Grype and Meterian dependency scanning). See [Development pipeline](#development-pipeline).
+- **Software supply-chain integrity controls.** Mandatory DCO sign-off, required peer review with branch protection, a required no-mistakes attestation that each change outside documentation and CI went through automated review and its tests, CI checks on pull requests (linting and static analysis, tests) that report to reviewers but are not required to pass, and scans of the default branch that run outside the pull request flow (CodeQL, Trivy container image scanning, OpenSSF Scorecard, OSPS Baseline, Grype and Meterian dependency scanning). See [Development pipeline](#development-pipeline).
 - **Centralized input sanitization for query ordering.** A shared SanitizeOrderInput routine was introduced to close the class of SQL-injection issues found in order/sort query parameters (see [Known issues over time](#known-issues-over-time)).
 
 **Security relevant** - configurable components that materially affect the security posture of a deployment. These should also be included in threat modeling.
@@ -185,12 +185,13 @@ This document also provides the CNCF TAG-Security community with an initial unde
 
 See the [contribution flow](https://docs.meshery.io/project/contributing#general-contribution-flow) for the end-to-end process. Source is hosted on GitHub across meshery/meshery, meshery/meshkit, and meshery/schemas (all Go 1.26.x), plus the meshery/meshery-operator and meshery/meshsync repositories.
 
-**Automated checks (must pass before review/merge).** When a pull request is opened, a series of CI workflows run, each when the pull request changes the code it covers:
+**Automated checks on pull requests.** When a pull request is opened, CI workflows run on it, most only when the pull request changes the code they cover. Branch protection requires two of these checks to pass before merge, DCO and the no-mistakes attestation (see Branch protection and merging below); the others report their results to reviewers but do not block a merge:
 
 - **Linting & static analysis** - golangci-lint v2 (with staticcheck, govet, forbidigo, unused, etc.) across the server and mesheryctl modules; ESLint + Prettier for the UIs; Rego lint and tests for policies.
 - **Tests** - Go unit and integration tests run with the race detector (go test -race), including mesheryctl integration tests against Docker and Kubernetes (Kind); UI unit tests with Vitest + React Testing Library; and end-to-end tests with Playwright. The E2E job runs under StepSecurity Harden-Runner (egress audit).
 - **Packaging** - multi-arch Docker image builds (linux/amd64,linux/arm64) and helm lint for the meshery and meshery-operator charts.
 - **DCO** - all commits must be signed off per the [DCO guidelines](https://docs.meshery.io/project/contributing#general-contribution-flow).
+- **No-mistakes attestation** - the `PR must be raised via no-mistakes` check runs on every pull request. A pull request that changes anything outside documentation and CI passes it only when its description carries an attestation, for its current head, that the no-mistakes pipeline completed its review, test and documentation steps. The attestation is the pipeline's own declaration, not a cryptographic signature. See [No-mistakes merge gate](https://docs.meshery.io/project/contributing/build-and-release#no-mistakes-merge-gate).
 
 **Scans outside the pull request flow (do not gate merges).** These workflows scan the default branch, never a pull request's code, so they do not block a merge; each can also be started by hand:
 
@@ -205,7 +206,7 @@ See the [contribution flow](https://docs.meshery.io/project/contributing#general
 
 **Automated code review.** Every pull request to Meshery is automatically reviewed by GitHub Copilot and Google Gemini Code Assist. These AI assistants analyze the full diff for security vulnerabilities, insecure coding patterns, dependency risks, secrets leakage, and other common weaknesses. They also validate adherence to project coding conventions, flag issues in documentation, Helm charts, and artifact updates, and surface maintainability or correctness concerns. Their feedback is posted directly on the pull request, giving contributors an immediate, actionable first layer of review that complements CI checks and precedes the required manual review by designated maintainers.
 
-**Branch protection and merging.** Repositories enforce branch protection: a PR may merge only when required checks pass, the required approvals are obtained, and the branch is up to date with master.
+**Branch protection and merging.** Repositories enforce branch protection. On meshery/meshery, a pull request into master may merge only when its required checks pass (`DCO` and `PR must be raised via no-mistakes`), one approving review is obtained, and the branch is up to date with master. Repository administrators, and one maintainer team for the review requirement, can bypass these rules.
 
 **Artifact generation on merge/release.** Releases tag and publish multi-arch Docker images to Docker Hub (stable/edge channels), build and publish the mesheryctl CLI via GoReleaser (with a checksums.txt of SHA-256 digests, plus Homebrew and Scoop distribution), and publish Helm charts (advertised via Artifact Hub). The @meshery/schemas npm package is published with build provenance via OIDC trusted publishing.
 
