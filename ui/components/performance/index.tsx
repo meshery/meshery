@@ -364,6 +364,7 @@ const MesheryPerformanceComponent_ = (props) => {
     closeEventStream();
     hasReceivedResultRef.current = false;
     hasReceivedInBandErrorRef.current = false;
+    // Clear the previous run's results so an all-error rerun cannot show them as its own.
     setTestResult(undefined);
     eventStream = new EventSource(url);
     eventStream.onmessage = handleEvents();
