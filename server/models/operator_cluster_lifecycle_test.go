@@ -765,8 +765,55 @@ func TestClaimOperator_RefreshToContextWithoutIDCanReclaim(t *testing.T) {
 	ot := NewOperatorTracker(false)
 	ot.claimOperator(withID)
 	ot.ReleaseOperatorClaimOnRefresh(withID, noID) // credentials reloaded from a row without the ID
-	ot.claimOperator(withID)                       // discovery learns the ID again
+
+	// Same-URL refresh without ID should keep the server-ID claim alive
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
+		t.Fatalf("server-ID claim lost after same-URL refresh without ID = %v, want [refreshed]", got)
+	}
+
+	ot.claimOperator(withID) // discovery learns the ID again
 	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
 		t.Fatalf("claim under the re-learned server ID = %v, want [refreshed]", got)
+	}
+}
+
+func TestClaimOperator_TwoStepRefreshBlocksOldID(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	const urlA, urlB = "https://a.example.com:6443", "https://b.example.com:6443"
+
+	ctxA := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA, KubernetesServerID: &idA}
+	ctxNoID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA}
+	ctxB := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlB, KubernetesServerID: &idB}
+
+	ot := NewOperatorTracker(false)
+	ot.claimOperator(ctxA)
+
+	// Step 1: Refresh to same URL without ID (e.g., credentials reloaded from row without ID)
+	ot.ReleaseOperatorClaimOnRefresh(ctxA, ctxNoID)
+	// Check departed map after step 1
+	ot.mx.Lock()
+	departed1 := make(map[string]struct{})
+	for k := range ot.departed["refreshed"] {
+		departed1[k] = struct{}{}
+	}
+	ot.mx.Unlock()
+	t.Logf("After step 1 (A -> noID), departed keys: %v", departed1)
+
+	// Step 2: Refresh to different URL with different ID
+	ot.ReleaseOperatorClaimOnRefresh(ctxNoID, ctxB)
+	// Check departed map after step 2
+	ot.mx.Lock()
+	departed2 := make(map[string]struct{})
+	for k := range ot.departed["refreshed"] {
+		departed2[k] = struct{}{}
+	}
+	ot.mx.Unlock()
+	t.Logf("After step 2 (noID -> B), departed keys: %v", departed2)
+
+	// Late install with old ID should be blocked
+	ot.claimOperator(ctxA)
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}); len(got) != 0 {
+		t.Fatalf("stale server-ID claim was restored after two-step refresh: %v", got)
 	}
 }

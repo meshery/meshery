@@ -98,6 +98,15 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	if k8sContextCredentialsEqual(cur, newCtx) {
 		if cur.KubernetesServerID == nil && newCtx.KubernetesServerID != nil {
 			m.setupLock.Lock()
+			// Guard against stale snapshot: re-validate under the lock that the
+			// stored context credentials still match newCtx. A concurrent refresh
+			// to a different cluster could have interleaved between the snapshot
+			// and the lock, so if credentials no longer match, return false to
+			// take the full refresh path.
+			if !k8sContextCredentialsEqual(m.K8sContext, newCtx) {
+				m.setupLock.Unlock()
+				return false, nil
+			}
 			if m.K8sContext.KubernetesServerID == nil {
 				prev := m.K8sContext
 				m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID

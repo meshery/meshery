@@ -75,27 +75,49 @@ func (ot *OperatorTracker) ReleaseOperatorClaimOnRefresh(oldCtx, newCtx K8sConte
 		ot.departed = make(map[string]map[string]struct{})
 	}
 	gone := ot.departed[id]
-	if gone == nil {
-		gone = make(map[string]struct{})
-		ot.departed[id] = gone
-	}
+	// Lift departed blocks for keys the refreshed context still reaches
 	for k := range newKeys {
-		delete(gone, k) // reaching a key again lifts its block
+		delete(gone, k)
 	}
+	// Record departed keys and release/retain their claims
 	for _, k := range operatorClusterKeys(oldCtx) {
 		if _, keep := newKeys[k]; keep {
 			continue
 		}
-		if c, ok := ot.clustersByKey[k]; ok {
-			delete(c.consumers, id)
+		// Same-URL refresh without ID: retain the server-ID consumer entry but
+		// still record the key as departed, so a subsequent move to a different
+		// cluster (which may not carry oldCtx's ID) can block stale late claims.
+		sameURLWithoutID := strings.HasPrefix(k, "kubernetes-server-id:") &&
+			!newHasID && oldCtx.Server != "" && oldCtx.Server == newCtx.Server
+
+		if !sameURLWithoutID {
+			if c, ok := ot.clustersByKey[k]; ok {
+				delete(c.consumers, id)
+			}
 		}
-		// Keep a departed ID key unblocked when refreshing the same API server
-		// URL without a server ID so discovery can still claim it; moving to
-		// a different server blocks the previous cluster ID.
-		if strings.HasPrefix(k, "kubernetes-server-id:") && !newHasID && oldCtx.Server != "" && oldCtx.Server == newCtx.Server {
-			continue
+
+		// Always record departed keys, including same-URL-without-ID case
+		if gone == nil {
+			gone = make(map[string]struct{})
+			ot.departed[id] = gone
 		}
 		gone[k] = struct{}{}
+	}
+	// Clean up stale departed server-ID keys when the refresh changes URL:
+	// if oldCtx had no server ID but a departed server-ID key exists for this
+	// connection, and the new URL differs, delete the consumer entry now.
+	if oldCtx.Server != "" && oldCtx.Server != newCtx.Server && gone != nil {
+		for k := range gone {
+			if strings.HasPrefix(k, "kubernetes-server-id:") {
+				if c, ok := ot.clustersByKey[k]; ok {
+					delete(c.consumers, id)
+				}
+			}
+		}
+	}
+	// Clean up empty departed map to avoid memory leak
+	if gone != nil && len(gone) == 0 {
+		delete(ot.departed, id)
 	}
 }
 
