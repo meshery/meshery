@@ -161,6 +161,20 @@ func releaseInitLock(id core.Uuid, mu *refCountedMutex) {
 	}
 }
 
+// WithMachineInitializationLock serializes an operation against
+// initialization and registration of a connection's state machine.
+func WithMachineInitializationLock(id core.Uuid, fn func() error) error {
+	mu := acquireInitLock(id)
+	mu.Lock()
+	defer releaseInitLock(id, mu)
+
+	if fn != nil {
+		return fn()
+	}
+
+	return nil
+}
+
 // InitializeMachineWithContext retrieves an existing state machine instance from the
 // tracker or constructs, starts, and caches a new instance for the given connection ID.
 // Initialization is serialized per connection ID so concurrent callers reuse a single
