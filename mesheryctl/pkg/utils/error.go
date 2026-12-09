@@ -93,7 +93,7 @@ var (
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
-	ErrDocsReleaseCheckCode           = "mesheryctl-1278"
+	ErrDocsReleaseCheckCode           = "mesheryctl-1279"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
