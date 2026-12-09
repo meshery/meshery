@@ -16,7 +16,10 @@ var knownLegacyMissingModels = map[string]bool{
 }
 
 // knownLegacySubstringOnlyModels lists selector model names that predate this test
-// and match a registered model only via unanchored substring (meshery/meshery#23092, meshery/meshery#23991).
+// and previously matched a registered model only via unanchored substring
+// (meshery/meshery#23092, meshery/meshery#23991). With matchName anchored
+// (meshery/meshery#22147), they remain grandfathered as legacy selectors until
+// those model definitions are updated.
 var knownLegacySubstringOnlyModels = map[string]bool{
 	"azure-machine-learning":   true,
 	"documentdb-controller":    true,
@@ -91,6 +94,8 @@ func TestRelationshipSelectorsNameRegisteredModels(t *testing.T) {
 				} else {
 					if knownLegacyMissingModels[name] {
 						legacyMissing[name]++
+					} else if knownLegacySubstringOnlyModels[name] {
+						legacySubstringOnly[name]++
 					} else {
 						missing[name]++
 					}
