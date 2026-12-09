@@ -103,14 +103,17 @@ func (ot *OperatorTracker) ReleaseOperatorClaimOnRefresh(oldCtx, newCtx K8sConte
 		}
 		gone[k] = struct{}{}
 	}
-	// Clean up stale departed server-ID keys when the refresh changes URL:
-	// if oldCtx had no server ID but a departed server-ID key exists for this
-	// connection, and the new URL differs, delete the consumer entry now.
-	if oldCtx.Server != "" && oldCtx.Server != newCtx.Server && gone != nil {
+	// Clean up stale departed server-ID keys when refresh changes URL or when
+	// the new context has an authoritative ID. If oldCtx had no server ID but
+	// departed server-ID keys exist, delete those consumer entries now unless
+	// the key is in newKeys (which would mean the same ID was rediscovered).
+	if gone != nil && (oldCtx.Server != newCtx.Server || newHasID) {
 		for k := range gone {
 			if strings.HasPrefix(k, "kubernetes-server-id:") {
-				if c, ok := ot.clustersByKey[k]; ok {
-					delete(c.consumers, id)
+				if _, stillReaches := newKeys[k]; !stillReaches {
+					if c, ok := ot.clustersByKey[k]; ok {
+						delete(c.consumers, id)
+					}
 				}
 			}
 		}
@@ -266,8 +269,22 @@ func (ot *OperatorTracker) forgetDeparted(k8sctx K8sContext) {
 	if ot == nil {
 		return
 	}
+	id := operatorConsumerID(k8sctx)
 	ot.mx.Lock()
 	defer ot.mx.Unlock()
+	// Clean up any retained consumer entries under departed server-ID keys
+	// before clearing the departed record. If the connection is ID-less when
+	// detaching, operatorClusterKeys(k8sctx) won't include the old ID key,
+	// so check departed keys explicitly.
+	if gone := ot.departed[id]; gone != nil {
+		for k := range gone {
+			if strings.HasPrefix(k, "kubernetes-server-id:") {
+				if c, ok := ot.clustersByKey[k]; ok {
+					delete(c.consumers, id)
+				}
+			}
+		}
+	}
 	delete(ot.departed, operatorConsumerID(k8sctx))
 }
 
