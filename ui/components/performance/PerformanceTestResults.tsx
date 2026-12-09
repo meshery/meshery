@@ -74,6 +74,14 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
     return entries;
   }, [normalizedResults]);
 
+  const primaryResult = normalizedResults[0];
+  const primaryRunnerResults = getRunnerResults(primaryResult);
+  const chartRawData = useMemo(() => (primaryResult ? [primaryResult] : []), [primaryResult]);
+  const chartData = useMemo(
+    () => (primaryRunnerResults ? [primaryRunnerResults] : []),
+    [primaryRunnerResults],
+  );
+
   if (normalizedResults.length === 0) {
     return null;
   }
@@ -137,10 +145,7 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
         )}
       </Box>
       <div style={chartStyle}>
-        <MesheryChart
-          rawdata={[normalizedResults[0]]}
-          data={[getRunnerResults(normalizedResults[0])]}
-        />
+        <MesheryChart rawdata={chartRawData} data={chartData} />
       </div>
     </div>
   );

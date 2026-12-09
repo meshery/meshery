@@ -1,17 +1,24 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PerformanceTestResults from './PerformanceTestResults';
 
+const { chartPropsHistory } = vi.hoisted(() => ({
+  chartPropsHistory: [] as Array<{ rawdata: any[]; data: unknown[] }>,
+}));
+
 vi.mock('../MesheryChart', () => ({
-  default: ({ rawdata, data }: { rawdata: any[]; data: unknown[] }) => (
-    <div
-      data-testid="meshery-chart"
-      data-count={String(rawdata.length)}
-      data-series={String(data.length)}
-      data-primary-id={rawdata[0]?.mesheryId ?? rawdata[0]?.meshery_id ?? ''}
-    />
-  ),
+  default: ({ rawdata, data }: { rawdata: any[]; data: unknown[] }) => {
+    chartPropsHistory.push({ rawdata, data });
+    return (
+      <div
+        data-testid="meshery-chart"
+        data-count={String(rawdata.length)}
+        data-series={String(data.length)}
+        data-primary-id={rawdata[0]?.mesheryId ?? rawdata[0]?.meshery_id ?? ''}
+      />
+    );
+  },
 }));
 
 vi.mock('@/assets/icons', () => ({
@@ -26,6 +33,10 @@ const makeResult = (id: string | undefined, overrides: Record<string, unknown> =
 });
 
 describe('PerformanceTestResults', () => {
+  beforeEach(() => {
+    chartPropsHistory.length = 0;
+  });
+
   it('returns null when no runnerResults exist', () => {
     const { container } = render(
       <PerformanceTestResults testResult={{}} chartStyle={{}} onBack={vi.fn()} />,
@@ -194,5 +205,32 @@ describe('PerformanceTestResults', () => {
     expect(links[1].textContent).toBe(
       'https://example.com - shared-name - 2026-01-01T00:00:00Z (#2)',
     );
+  });
+
+  it('keeps chart props stable when later results are appended', () => {
+    const first = makeResult('res-1');
+    const second = makeResult('res-2');
+    const { rerender } = render(
+      <PerformanceTestResults testResult={[first]} chartStyle={{}} onBack={vi.fn()} />,
+    );
+    const initialChartProps = chartPropsHistory[chartPropsHistory.length - 1];
+
+    rerender(
+      <PerformanceTestResults testResult={[first, second]} chartStyle={{}} onBack={vi.fn()} />,
+    );
+    const appendedChartProps = chartPropsHistory[chartPropsHistory.length - 1];
+
+    expect(appendedChartProps.rawdata).toBe(initialChartProps.rawdata);
+    expect(appendedChartProps.data).toBe(initialChartProps.data);
+    expect(appendedChartProps.rawdata[0]).toBe(first);
+
+    rerender(
+      <PerformanceTestResults testResult={[second, first]} chartStyle={{}} onBack={vi.fn()} />,
+    );
+    const newPrimaryChartProps = chartPropsHistory[chartPropsHistory.length - 1];
+
+    expect(newPrimaryChartProps.rawdata).not.toBe(initialChartProps.rawdata);
+    expect(newPrimaryChartProps.data).not.toBe(initialChartProps.data);
+    expect(newPrimaryChartProps.rawdata[0]).toBe(second);
   });
 });
