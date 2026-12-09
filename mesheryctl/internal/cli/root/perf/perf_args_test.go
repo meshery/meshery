@@ -234,7 +234,7 @@ func TestPerfPaddedProfileName_TrimsConsistently(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+existingID+"/run",
 			func(req *http.Request) (*http.Response, error) {
 				ranExisting = true
-				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+				return httpmock.NewStringResponse(http.StatusOK, `data: {"status":"success","result":{"testId":"1"}}`+"\n\n"), nil
 			})
 
 		err := applyCmd.RunE(applyCmd, []string{"  my-profile  "})
@@ -288,7 +288,7 @@ func TestPerfPaddedProfileName_TrimsConsistently(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+createdID+"/run",
 			func(req *http.Request) (*http.Response, error) {
 				ranCreated = true
-				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+				return httpmock.NewStringResponse(http.StatusOK, `data: {"status":"success","result":{"testId":"1"}}`+"\n\n"), nil
 			})
 
 		err := applyCmd.RunE(applyCmd, []string{"  my-profile  "})
