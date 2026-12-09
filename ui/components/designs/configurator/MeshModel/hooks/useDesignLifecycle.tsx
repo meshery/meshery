@@ -57,7 +57,7 @@ export default function useDesignLifecycle() {
         schemaVersion,
         version,
         // LazyComponentForm loads the schema for componentDefinition.apiVersion (the
-        // kind's most recent apiVersion); save that version so the design declares
+        // most recent apiVersion for its API group and kind); save that version so the design declares
         // the schema its configuration was built from.
         component: {
           ...component,
