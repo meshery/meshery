@@ -439,7 +439,7 @@ func main() {
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
 	} else if providerEnvVar != "" {
-		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). %s", providerEnvVar, models.UnregisteredEnforcedProviderRemedy()))
+		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). %s", providerEnvVar, models.UnregisteredEnforcedProviderRemedy))
 		os.Exit(1)
 	}
 
