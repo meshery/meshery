@@ -89,8 +89,12 @@ For a fleet, kubeconfig/context management is the operational backbone:
 
 ## Reaching each cluster's Broker
 
-In multi-cluster/out-of-cluster operation, Meshery Server must reach each
-cluster's Broker on `4222/tcp`. The Operator publishes a reachable `external`
+An out-of-cluster Meshery Server reaches each cluster's Broker through a managed
+port-forward over that cluster's Kubernetes API server by default, so the Broker
+can stay `ClusterIP` and no cross-cloud Broker firewall work is needed (the
+credential needs `create` on `pods/portforward`). A directly reachable Broker is
+needed only when you disable the port-forward, or when an in-cluster Server
+manages remote clusters. In those cases the Operator publishes a reachable `external`
 endpoint into the Broker custom resource `status`, selecting (in order of
 preference) the LoadBalancer hostname, the LoadBalancer IP, the kubeconfig host
 with NodePort, the ClusterIP with cluster port, or a worker node IP with
@@ -98,7 +102,7 @@ NodePort.
 
 The practical implications across a fleet:
 
-- Ensure each cluster's Broker Service type (`LoadBalancer` or `NodePort`) is
+- Where a Broker must be directly reachable, ensure its Service type (`LoadBalancer` or `NodePort`) is
   supported and that the resulting endpoint is reachable from the Server. Where
   you install the `meshery-operator` chart yourself, declare it per cluster with
   `meshery-broker.service.type` in that cluster's values (`loadBalancerSourceRanges`
@@ -108,7 +112,8 @@ The practical implications across a fleet:
   [Networking & Connectivity]({{< ref "installation/production/networking-and-connectivity.md" >}}).
 
 {{% alert title="The #1 multi-cloud pitfall" color="warning" %}}
-The most common cross-cloud failure is an unreachable Broker endpoint: the
+The most common cross-cloud failure, where a Broker must be directly reachable,
+is an unreachable Broker endpoint: the
 cluster publishes a LoadBalancer hostname or NodePort the central Server cannot
 reach (blocked by security groups, private subnets, or missing routes).
 Validate Broker reachability from the Server for **every** cluster you add.
@@ -155,8 +160,9 @@ that matter:
 
 - [ ] One kubeconfig context per cluster, each with a least-privilege
       credential.
-- [ ] Broker endpoint reachable from the Server and locked to the Server's
-      origin for every cluster.
+- [ ] Broker left `ClusterIP` where the managed port-forward applies; where a
+      Broker must be directly reachable, its endpoint is reachable from the
+      Server and locked to the Server's origin.
 - [ ] `rbac.nodes` enabled only on clusters that require node watching.
 - [ ] MeshSync mode (operator vs. embedded) chosen deliberately per cluster.
 - [ ] Private connectivity (peering/VPN) for private clusters; no broad public

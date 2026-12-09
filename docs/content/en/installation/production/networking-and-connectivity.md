@@ -45,7 +45,7 @@ initiated, not just the ports.
 | Meshery Server | Remote Provider | 443/tcp (egress) | Authentication, capabilities, durable state | Must be allowed through egress firewalls/proxies. |
 | Meshery Server | Meshery Helm chart repository (`meshery.github.io`) | 443/tcp (egress) | Resolving and downloading the `meshery-operator` chart | Operator mode only; see [Egress requirements](#egress-requirements). |
 | Meshery Server | Meshery Adapters | adapter ports (e.g. 10000+/tcp) | Capability operations | Only when adapters are deployed. |
-| Operations/monitoring | Meshery Broker | 8222/tcp | Broker HTTP monitoring endpoint | Optional; for observability. |
+| Operations/monitoring | Meshery Broker | 8222/tcp | Broker HTTP monitoring endpoint | MeshSync in operator mode requires it (its `/connz` pre-check), and the Broker's own probes and Meshery Server's status checks use it. Also serves observability. See [Securing the Broker channel]({{< ref "installation/production/security-hardening.md#securing-the-broker-channel" >}}). |
 
 The `9081/tcp` (API) and `80/tcp` (WebSocket) values are Meshery Server's
 component ports as listed in the [port table above](#network-ports). In a
@@ -55,9 +55,12 @@ and the WebSocket (`wss://`) over `443` - see [below](#exposing-meshery-securely
 
 {{% alert title="Direction matters for out-of-cluster" color="info" %}}
 When Meshery Server is out-of-cluster, the Server initiates connections **to**
-each managed cluster's API server and Broker. Those endpoints must be reachable
-from wherever Meshery Server runs - through cloud load balancers, VPN/peering, or
-NodePort exposure. See [Broker exposure](#exposing-the-broker) below.
+each managed cluster's API server. That endpoint must be reachable from wherever
+Meshery Server runs - through cloud load balancers, VPN/peering, or NodePort
+exposure. The Broker rides through the API server by default (the managed
+port-forward) and needs no exposure of its own, unless you disable the
+port-forward or an in-cluster Server manages remote clusters. See
+[Broker exposure](#exposing-the-broker) below.
 {{% /alert %}}
 
 ## Exposing Meshery securely (ingress, TLS, WebSocket)
@@ -195,8 +198,12 @@ on `4222/tcp`. How it is exposed depends on topology:
 
 - **In-cluster Server.** The Server reaches the Broker over its ClusterIP; no
   external exposure is needed.
-- **Out-of-cluster Server.** The Broker must be reachable from outside the
-  cluster. The Operator publishes the Broker's reachable endpoint into the
+- **Out-of-cluster Server.** By default the Server tunnels to the Broker through
+  the cluster's Kubernetes API server (the managed port-forward), so leave the
+  Broker `ClusterIP`. Only when you disable the port-forward
+  (`MESHERY_MANAGED_BROKER_PORTFORWARD=false`), or when an in-cluster Server
+  manages a remote cluster, must the Broker be reachable from outside its
+  cluster. In that case the Operator publishes the Broker's reachable endpoint into the
   Broker custom resource `status`, selecting an external endpoint from, in
   order of preference: the LoadBalancer hostname, the LoadBalancer IP, the
   kubeconfig host with the NodePort, the ClusterIP with the cluster port, or a
@@ -251,7 +258,8 @@ them, explicitly allow:
 
 1. **Ingress to Meshery Server** on `8080` (in-cluster, behind the Service/
    ingress) from your ingress controller, and to the Broker on `4222` from
-   Meshery Server.
+   Meshery Server and MeshSync, and on `8222` as described in
+   [Securing the Broker channel]({{< ref "installation/production/security-hardening.md#securing-the-broker-channel" >}}).
 2. **Egress from Meshery Server** to each cluster's API server, to the Broker,
    to the Remote Provider (`443`), and to any adapters.
 3. **Intra-namespace** traffic among Meshery Server, Operator, MeshSync, and
