@@ -320,11 +320,21 @@ const MesheryPerformanceComponent_ = (props) => {
   function handleSuccess() {
     return (result) => {
       if (typeof result !== 'undefined' && (result?.runnerResults || result?.runner_results)) {
-        notify({
-          message: 'fetched the data.',
-          event_type: EVENT_TYPES.SUCCESS,
-          dataTestID: 'notify-fetch-data',
-        });
+        const isFirstResult = !hasReceivedResultRef.current;
+        hasReceivedResultRef.current = true;
+
+        if (isFirstResult) {
+          notify({
+            message: 'fetched the data.',
+            event_type: EVENT_TYPES.SUCCESS,
+            dataTestID: 'notify-fetch-data',
+          });
+          setTestUUID(generateUUID());
+          setTestResultsOpen(true);
+          setBlockRunTest(false);
+          setTimerDialogOpen(false);
+        }
+
         dispatch(
           updateLoadTest({
             loadTest: {
@@ -339,19 +349,14 @@ const MesheryPerformanceComponent_ = (props) => {
             },
           }),
         );
-        setTestUUID(generateUUID());
 
         dispatch(api.util.invalidateTags([PERFORMANCE_RTK_TAG]));
-        setTestResultsOpen(true);
         setTestResult((previousResult) => {
-          if (!hasReceivedResultRef.current) {
+          if (isFirstResult) {
             return [result];
           }
           return [...(Array.isArray(previousResult) ? previousResult : []), result];
         });
-        hasReceivedResultRef.current = true;
-        setBlockRunTest(false);
-        setTimerDialogOpen(false);
       }
     };
   }
@@ -390,7 +395,18 @@ const MesheryPerformanceComponent_ = (props) => {
           }
           break;
         case 'error':
-          handleError('Load test did not run with msg')(data.message);
+          if (hasReceivedResultRef.current) {
+            notify({
+              message:
+                typeof data.message === 'string' && data.message.length > 0
+                  ? `Load test did not run with msg: ${data.message}`
+                  : 'Load test did not run with msg',
+              event_type: EVENT_TYPES.ERROR,
+              details: data.message?.toString(),
+            });
+          } else {
+            handleError('Load test did not run with msg')(data.message);
+          }
           break;
         case 'success':
           handleSuccess()(data.result);

@@ -30,7 +30,7 @@ const getResultLabel = (result: any, index: number): string => {
     firstNonEmptyString(result?.name),
     firstNonEmptyString(result?.testStartTime, result?.test_start_time),
   ].filter(Boolean);
-  return parts.length > 0 ? parts.join(' — ') : `Result ${index + 1}`;
+  return parts.length > 0 ? `${parts.join(' - ')} (#${index + 1})` : `Result ${index + 1}`;
 };
 
 /**
@@ -56,16 +56,22 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
     return rawList.filter((item) => Boolean(getRunnerResults(item)));
   }, [testResult]);
 
-  const downloadableResults = useMemo(
-    () =>
-      normalizedResults
-        .map((result, idx) => ({
-          id: getResultId(result),
-          label: getResultLabel(result, idx),
-        }))
-        .filter((entry) => entry.id.length > 0),
-    [normalizedResults],
-  );
+  const downloadableResults = useMemo(() => {
+    const seenIds = new Set<string>();
+    const entries: { id: string; label: string }[] = [];
+    for (const result of normalizedResults) {
+      const id = getResultId(result);
+      if (id.length === 0 || seenIds.has(id)) {
+        continue;
+      }
+      seenIds.add(id);
+      entries.push({
+        id,
+        label: getResultLabel(result, entries.length),
+      });
+    }
+    return entries;
+  }, [normalizedResults]);
 
   if (normalizedResults.length === 0) {
     return null;

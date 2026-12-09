@@ -171,4 +171,28 @@ describe('PerformanceTestResults', () => {
     expect(disabledBtn.hasAttribute('disabled')).toBe(true);
     expect(disabledBtn.getAttribute('href')).toBeNull();
   });
+
+  it('deduplicates repeated result IDs and appends distinguishable hyphen-separated labels', () => {
+    const results = [
+      makeResult('res-1', { name: 'shared-name', testStartTime: '2026-01-01T00:00:00Z' }),
+      makeResult('res-1', { name: 'shared-name', testStartTime: '2026-01-01T00:00:00Z' }),
+      makeResult('res-2', { name: 'shared-name', testStartTime: '2026-01-01T00:00:00Z' }),
+    ];
+
+    render(<PerformanceTestResults testResult={results} chartStyle={{}} onBack={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'download' }));
+    const links = screen.getAllByRole('menuitem');
+    expect(links).toHaveLength(2);
+    expect(links.map((el) => el.getAttribute('href'))).toEqual([
+      '/api/perf/profile/result/res-1',
+      '/api/perf/profile/result/res-2',
+    ]);
+    expect(links[0].textContent).toBe(
+      'https://example.com - shared-name - 2026-01-01T00:00:00Z (#1)',
+    );
+    expect(links[1].textContent).toBe(
+      'https://example.com - shared-name - 2026-01-01T00:00:00Z (#2)',
+    );
+  });
 });
