@@ -107,6 +107,6 @@ func ErrInvalidComponentID(design, reason string) error {
 		[]string{"A design contains components with missing or duplicate identifiers"},
 		[]string{fmt.Sprintf("Design %q cannot be planned because %s. Each component in a design must carry a unique non-empty UUID so Meshery can plan and track every component.", design, reason)},
 		[]string{"The design was hand-edited without component ids, or a component block was copied without assigning a fresh UUID"},
-		[]string{"Ensure every component in the design has a unique non-empty id (UUID v4) and try again"},
+		[]string{"Ensure every component in the design has a unique non-empty id and try again"},
 	)
 }

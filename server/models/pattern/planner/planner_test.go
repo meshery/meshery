@@ -492,3 +492,27 @@ func TestCreatePlanRejectsMissingComponentIDWithoutDisplayName(t *testing.T) {
 		}
 	}
 }
+
+func TestCreatePlanRejectsNilComponentEntry(t *testing.T) {
+	valid := newComponent("web-a")
+	design := newDesign("nil-entry", valid, nil)
+
+	for _, invert := range []bool{false, true} {
+		plan, err := CreatePlan(design, nil, invert)
+		if plan != nil {
+			t.Errorf("CreatePlan(invert=%v) returned a plan when design contains a nil component entry, want none", invert)
+		}
+
+		if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+			t.Errorf("CreatePlan(invert=%v) error code = %s, want %s", invert, got, ErrInvalidComponentIDCode)
+		}
+
+		desc := errors.GetLDescription(err)
+		if !strings.Contains(desc, "component at index 1") {
+			t.Errorf("CreatePlan(invert=%v) error description %q does not name \"component at index 1\"", invert, desc)
+		}
+		if strings.Contains(desc, `"web-a"`) {
+			t.Errorf("CreatePlan(invert=%v) error description %q unexpectedly names valid component \"web-a\"", invert, desc)
+		}
+	}
+}

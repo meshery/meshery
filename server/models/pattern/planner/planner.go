@@ -109,6 +109,7 @@ func validateComponentIDs(design string, components []*component.ComponentDefini
 
 	for i, comp := range components {
 		if comp == nil {
+			missing = append(missing, fmt.Sprintf("component at index %d", i))
 			continue
 		}
 		label := componentLabel(comp, i)
@@ -159,9 +160,6 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 
 	idsByName := map[string][]string{}
 	for _, component := range design.Components {
-		if component == nil {
-			continue
-		}
 		g.AddNode(component.ID.String(), *component)
 		idsByName[component.DisplayName] = append(idsByName[component.DisplayName], component.ID.String())
 	}
@@ -172,9 +170,6 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 	}
 
 	for _, component := range design.Components {
-		if component == nil {
-			continue
-		}
 		dependsOn, err := DeclaredDependencies(design.Name, component)
 		if err != nil {
 			return nil, err
