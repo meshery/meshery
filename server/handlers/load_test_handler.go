@@ -396,9 +396,14 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	loadTestOptions.Body = body
 	loadTestOptions.ContentType = contentType
 
-	tt, _ := strconv.Atoi(q.Get("t"))
-	if tt < 1 {
-		tt = 1
+	tt := 1
+	if tStr := q.Get("t"); tStr != "" {
+		var convErr error
+		tt, convErr = strconv.Atoi(tStr)
+		if convErr != nil || tt < 1 {
+			writeJSONError(w, "invalid t (duration) parameter", http.StatusBadRequest)
+			return
+		}
 	}
 	dur := ""
 	switch strings.ToLower(q.Get("dur")) {
@@ -420,9 +425,14 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 		return
 	}
 
-	cc, _ := strconv.Atoi(q.Get("c"))
-	if cc < 1 {
-		cc = 1
+	cc := 1
+	if cStr := q.Get("c"); cStr != "" {
+		var convErr error
+		cc, convErr = strconv.Atoi(cStr)
+		if convErr != nil || cc < 1 {
+			writeJSONError(w, "invalid c (concurrency) parameter", http.StatusBadRequest)
+			return
+		}
 	}
 	loadTestOptions.HTTPNumThreads = cc
 
