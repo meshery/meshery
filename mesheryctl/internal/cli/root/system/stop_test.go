@@ -27,7 +27,9 @@ import (
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apiextensionfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestStopCmdArgs(t *testing.T) {
@@ -125,10 +127,47 @@ func TestInvokeDeleteCRDsWith(t *testing.T) {
 			wantErr:   false,
 		},
 		{
+			name:  "nil config without error and without force returns error",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return nil, nil
+			},
+			wantErr:         true,
+			wantErrContains: "kubeconfig is nil",
+		},
+		{
+			name:  "nil config without error and with force returns nil",
+			force: true,
+			getConfig: func() (*rest.Config, error) {
+				return nil, nil
+			},
+			wantErr: false,
+		},
+		{
+			name:  "nil client without error and without force returns error",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			wantErr:         true,
+			wantErrContains: "apiextensions client is nil",
+		},
+		{
 			name:  "nil client without error and with force returns nil",
 			force: true,
 			getConfig: func() (*rest.Config, error) {
 				return &rest.Config{}, nil
+			},
+			wantErr: false,
+		},
+		{
+			name:  "already-absent CRDs succeed idempotently",
+			force: false,
+			getConfig: func() (*rest.Config, error) {
+				return &rest.Config{}, nil
+			},
+			setupClient: func() apiextension.Interface {
+				return apiextensionfake.NewClientset()
 			},
 			wantErr: false,
 		},
@@ -139,7 +178,14 @@ func TestInvokeDeleteCRDsWith(t *testing.T) {
 				return &rest.Config{}, nil
 			},
 			setupClient: func() apiextension.Interface {
-				return apiextensionfake.NewSimpleClientset()
+				fc := apiextensionfake.NewClientset(
+					makeCRD("brokers.meshery.io"),
+					makeCRD("meshsyncs.meshery.io"),
+				)
+				fc.PrependReactor("delete", "customresourcedefinitions", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("simulated delete error")
+				})
+				return fc
 			},
 			wantErr:         true,
 			wantErrContains: "cannot delete CRD brokers.meshery.io",
@@ -151,7 +197,15 @@ func TestInvokeDeleteCRDsWith(t *testing.T) {
 				return &rest.Config{}, nil
 			},
 			setupClient: func() apiextension.Interface {
-				return apiextensionfake.NewSimpleClientset(makeCRD("meshsyncs.meshery.io"))
+				fc := apiextensionfake.NewClientset(makeCRD("meshsyncs.meshery.io"))
+				fc.PrependReactor("delete", "customresourcedefinitions", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					delAction := action.(k8stesting.DeleteAction)
+					if delAction.GetName() == "brokers.meshery.io" {
+						return true, nil, errors.New("simulated delete error")
+					}
+					return false, nil, nil
+				})
+				return fc
 			},
 			wantErr: false,
 			verifyClient: func(t *testing.T, client apiextension.Interface) {
@@ -167,7 +221,7 @@ func TestInvokeDeleteCRDsWith(t *testing.T) {
 				return &rest.Config{}, nil
 			},
 			setupClient: func() apiextension.Interface {
-				return apiextensionfake.NewSimpleClientset(
+				return apiextensionfake.NewClientset(
 					makeCRD("brokers.meshery.io"),
 					makeCRD("meshsyncs.meshery.io"),
 				)

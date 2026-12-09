@@ -23,6 +23,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
@@ -304,6 +305,15 @@ func invokeDeleteCRDsWith(
 		utils.Log.Debug(err)
 		return nil
 	}
+	if cfg == nil {
+		err = ErrStopMeshery(errors.New("cannot invoke delete CRDs: kubeconfig is nil"))
+		if !forceDelete {
+			return err
+		}
+
+		utils.Log.Debug(err)
+		return nil
+	}
 
 	client, err := newClient(cfg)
 	if err != nil || client == nil {
@@ -338,7 +348,11 @@ func deleteCRD(name string, client apiextension.Interface) error {
 	if client == nil {
 		return errors.New("apiextensions client is nil")
 	}
-	return client.ApiextensionsV1().CustomResourceDefinitions().Delete(context.TODO(), name, metav1.DeleteOptions{})
+	err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(context.TODO(), name, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 func deleteNs(ns string, client *kubernetes.Clientset) error {
