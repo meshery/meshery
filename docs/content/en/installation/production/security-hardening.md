@@ -867,8 +867,6 @@ the `broker_networking`
 [diagnostic]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#diagnostics" >}})
 as evidence of liveness: it only describes which transport is in use.
 
-<a id="exposing-the-broker-deliberately"></a>
-
 ### Exposing the broker deliberately
 
 If your topology requires a directly reachable broker (you disabled the managed
