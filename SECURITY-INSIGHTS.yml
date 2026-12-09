@@ -126,7 +126,7 @@ repository:
       - name: golangci-lint
         type: SAST
         comment: |
-          Go linting on pull requests that change Go code (server and mesheryctl modules), including the repository's own analyzers under server/internal/lint.
+          Go linting on pull requests that change Go code (server and mesheryctl packages), including the repository's own analyzers under server/internal/lint.
         rulesets:
           - .github/.golangci.yml
         integration:
