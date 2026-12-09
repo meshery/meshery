@@ -13,7 +13,7 @@ setup() {
     MESHERYCTL_BIN="$(cd "$(dirname "$MESHERYCTL_BIN")" && pwd)/$(basename "$MESHERYCTL_BIN")"
 
     mkdir -p "$MODEL_DIR" "$OUTPUT_DIR"
-    cd "$OUTPUT_DIR"
+    cd "$OUTPUT_DIR" || return 1
 }
 
 initialize_model() {
