@@ -35,7 +35,11 @@ const getResultLabel = (result: any, index: number): string => {
 
 /**
  * PerformanceTestResults renders the post-run results view: header bar with
- * back / download buttons and the MesheryChart for the first runner result.
+ * back and download controls and the MesheryChart for the first runner result.
+ * `testResult` accepts a single result or an accumulated array; entries
+ * without runner results are ignored. A single downloadable result links
+ * directly, multiple results open a menu with one download link per result,
+ * and the download control is disabled when no result has an ID.
  *
  * Extracted from `performance/index.tsx` (was the inline `Results` component)
  * in Phase 5.a so the entry point stays under the 600-line size budget.
