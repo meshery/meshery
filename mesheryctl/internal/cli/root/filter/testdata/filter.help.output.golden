@@ -1,0 +1,39 @@
+View, list, delete, and import WebAssembly filters
+Find more information at: https://docs.meshery.io/reference/mesheryctl/filter
+
+Usage:
+  filter [flags]
+  filter [command]
+
+Examples:
+
+// Display total count of all available filters
+mesheryctl filter --count
+
+// List filters (first 25 by default; use --page or --pagesize for more)
+mesheryctl filter list
+
+// View a specific filter by name or ID
+mesheryctl filter view [filter-name | ID]
+
+// Delete a filter by name or ID
+mesheryctl filter delete [filter-name | ID]
+
+// Import a WASM filter from a local file or remote URI
+mesheryctl filter import [filepath | URI]
+
+
+Available Commands:
+  completion  Generate the autocompletion script for the specified shell
+  delete      Delete a filter file
+  help        Help about any command
+  import      Import a WASM filter
+  list        List filters
+  view        View filter(s)
+
+Flags:
+      --count          (optional) Get the number of filters in total
+  -h, --help           help for filter
+  -t, --token string   Path to token file default from current context
+
+Use "filter [command] --help" for more information about a command.
