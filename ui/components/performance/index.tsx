@@ -74,6 +74,7 @@ const MesheryPerformanceComponent_ = (props) => {
     additional_options || metadata?.additional_options?.[0] || '',
   );
   const [testResult, setTestResult] = useState();
+  const hasReceivedResultRef = useRef(false);
   const [testResultsOpen, setTestResultsOpen] = useState(false);
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
   const [headersState, setHeaders] = useState(headers || '');
@@ -318,10 +319,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
   function handleSuccess() {
     return (result) => {
-      if (
-        typeof result !== 'undefined' &&
-        typeof (result.runnerResults ?? result.runner_results) !== 'undefined'
-      ) {
+      if (typeof result !== 'undefined' && (result?.runnerResults || result?.runner_results)) {
         notify({
           message: 'fetched the data.',
           event_type: EVENT_TYPES.SUCCESS,
@@ -345,20 +343,32 @@ const MesheryPerformanceComponent_ = (props) => {
 
         dispatch(api.util.invalidateTags([PERFORMANCE_RTK_TAG]));
         setTestResultsOpen(true);
-        setTestResult(result);
+        setTestResult((previousResult) => {
+          if (!hasReceivedResultRef.current) {
+            return [result];
+          }
+          return [...(Array.isArray(previousResult) ? previousResult : []), result];
+        });
+        hasReceivedResultRef.current = true;
+        setBlockRunTest(false);
+        setTimerDialogOpen(false);
       }
-      closeEventStream();
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
     };
   }
   async function startEventStream(url) {
     closeEventStream();
+    hasReceivedResultRef.current = false;
     eventStream = new EventSource(url);
     eventStream.onmessage = handleEvents();
-    eventStream.onerror = handleError(
-      'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
-    );
+    eventStream.onerror = (event) => {
+      if (hasReceivedResultRef.current) {
+        finalizeEventStream();
+      } else {
+        handleError(
+          'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
+        )(event);
+      }
+    };
     notify({
       message: 'Load test has been submitted',
       event_type: EVENT_TYPES.SUCCESS,
@@ -468,11 +478,15 @@ const MesheryPerformanceComponent_ = (props) => {
     }
   };
 
+  function finalizeEventStream() {
+    closeEventStream();
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+  }
+
   function handleError(msg) {
     return (error) => {
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
-      closeEventStream();
+      finalizeEventStream();
       let finalMsg = msg;
       if (typeof error === 'string') {
         finalMsg = `${msg}: ${error}`;

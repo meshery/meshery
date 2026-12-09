@@ -1,16 +1,16 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getUserPrefQuerySpy, getMeshQuerySpy, canSpy, USER_PREF_RESULT, MESH_RESULT } = vi.hoisted(
-  () => ({
+const { getUserPrefQuerySpy, getMeshQuerySpy, canSpy, notifySpy, USER_PREF_RESULT, MESH_RESULT } =
+  vi.hoisted(() => ({
     getUserPrefQuerySpy: vi.fn(),
     getMeshQuerySpy: vi.fn(),
     canSpy: vi.fn(() => true),
+    notifySpy: vi.fn(),
     USER_PREF_RESULT: { data: {}, isSuccess: true },
     MESH_RESULT: { data: [], isSuccess: true, isError: false, error: undefined },
-  }),
-);
+  }));
 
 vi.mock('react-redux', () => ({
   useDispatch: () => vi.fn(),
@@ -21,7 +21,7 @@ vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
 vi.mock('@/store/slices/prefTest', () => ({ updateLoadTest: vi.fn() }));
 
 vi.mock('../../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify: notifySpy }),
 }));
 
 vi.mock('@/rtk-query/user', () => ({
@@ -64,19 +64,48 @@ vi.mock('@sistent/sistent', () => ({
 
 vi.mock('./PerformanceForm', () => ({ default: () => null }));
 vi.mock('./PerformanceFormActions', () => ({ default: () => null }));
-vi.mock('./PerformanceTestResults', () => ({ default: () => null }));
+vi.mock('./PerformanceTestResults', () => ({
+  default: (props: any) => {
+    const results = Array.isArray(props.testResult)
+      ? props.testResult
+      : props.testResult
+        ? [props.testResult]
+        : [];
+    return (
+      <div
+        data-testid="performance-results"
+        data-result-ids={results.map((result: any) => result?.mesheryId ?? '').join(',')}
+      />
+    );
+  },
+}));
 vi.mock('../load-test-timer-dialog', () => ({ default: () => null }));
 vi.mock('./style', () => ({ CenterTimer: ({ children }: any) => <div>{children}</div> }));
 
 import { getMeshModels } from '@/api/meshmodel';
 import MesheryPerformanceComponent from './index';
 
+const eventSources: FakeEventSource[] = [];
+
+class FakeEventSource {
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  close = vi.fn();
+
+  constructor(public url: string) {
+    eventSources.push(this);
+  }
+}
+
 describe('MesheryPerformanceComponent permission and query skipping', () => {
   beforeEach(() => {
     canSpy.mockReturnValue(true);
     getUserPrefQuerySpy.mockClear();
     getMeshQuerySpy.mockClear();
+    notifySpy.mockClear();
     vi.mocked(getMeshModels).mockClear();
+    eventSources.length = 0;
+    (globalThis as any).EventSource = FakeEventSource;
   });
 
   it('renders 404 fallback and skips queries and background mesh model fetch when permission is denied', () => {
@@ -108,5 +137,54 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       expect.objectContaining({ skip: false }),
     );
     expect(getMeshModels).toHaveBeenCalled();
+  });
+
+  it('accumulates every success event from a run and finalizes silently when the stream ends', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        performanceProfileID="profile-1"
+        runTestOnMount
+      />,
+    );
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    const stream = eventSources[0];
+    const successEvent = (result: Record<string, unknown>) => ({
+      data: JSON.stringify({ status: 'success', result }),
+    });
+
+    act(() => {
+      stream.onmessage?.(
+        successEvent({
+          mesheryId: 'res-1',
+          name: 'load-test',
+          runnerResults: { URL: 'https://example.com', StartTime: '2026-01-01T00:00:00Z' },
+        }),
+      );
+    });
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe('res-1');
+    expect(stream.close).not.toHaveBeenCalled();
+
+    act(() => {
+      stream.onmessage?.(
+        successEvent({
+          mesheryId: 'res-2',
+          name: 'load-test',
+          runnerResults: { URL: 'https://example.com', StartTime: '2026-01-01T00:00:00Z' },
+        }),
+      );
+    });
+    expect(screen.getByTestId('performance-results').getAttribute('data-result-ids')).toBe(
+      'res-1,res-2',
+    );
+    expect(stream.close).not.toHaveBeenCalled();
+
+    act(() => {
+      stream.onerror?.(new Event('error'));
+    });
+    expect(stream.close).toHaveBeenCalled();
+    const notifiedTypes = notifySpy.mock.calls.map(([arg]: any[]) => arg?.event_type?.type);
+    expect(notifiedTypes).not.toContain('error');
   });
 });

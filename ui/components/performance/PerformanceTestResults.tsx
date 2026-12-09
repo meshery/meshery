@@ -6,55 +6,51 @@ import { iconMedium } from '../../css/icons.styles';
 
 interface PerformanceTestResultsProps {
   testResult: any;
-  results?: any[];
   chartStyle: React.CSSProperties;
   onBack: () => void;
 }
 
-const getResultId = (result: any): string => {
-  const rawId = result?.mesheryId ?? result?.meshery_id;
-  if (typeof rawId !== 'string') {
-    return '';
+const firstNonEmptyString = (...values: unknown[]): string => {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
   }
-  return rawId.trim();
+  return '';
 };
 
+const getRunnerResults = (result: any) => result?.runnerResults || result?.runner_results;
+
+const getResultId = (result: any): string =>
+  firstNonEmptyString(result?.mesheryId, result?.meshery_id);
+
 const getResultLabel = (result: any, index: number): string => {
-  const runnerResults = result?.runnerResults ?? result?.runner_results;
-  const endpoint = runnerResults?.URL ?? runnerResults?.url ?? result?.url;
-  const context = result?.context ?? result?.contextName ?? result?.kubernetesContext;
-  const name = result?.name;
-  const parts = [context, endpoint, name].filter(
-    (part) => typeof part === 'string' && part.trim().length > 0,
-  );
+  const parts = [
+    firstNonEmptyString(getRunnerResults(result)?.URL),
+    firstNonEmptyString(result?.name),
+    firstNonEmptyString(result?.testStartTime, result?.test_start_time),
+  ].filter(Boolean);
   return parts.length > 0 ? parts.join(' — ') : `Result ${index + 1}`;
 };
 
 /**
  * PerformanceTestResults renders the post-run results view: header bar with
- * back / download buttons and the MesheryChart for the runner results.
+ * back / download buttons and the MesheryChart for the first runner result.
  *
  * Extracted from `performance/index.tsx` (was the inline `Results` component)
  * in Phase 5.a so the entry point stays under the 600-line size budget.
  */
 const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
   testResult,
-  results,
   chartStyle,
   onBack,
 }) => {
   const [downloadAnchorEl, setDownloadAnchorEl] = useState<null | HTMLElement>(null);
 
   const normalizedResults = useMemo(() => {
-    const rawList = Array.isArray(results)
-      ? results
-      : Array.isArray(testResult)
-        ? testResult
-        : testResult
-          ? [testResult]
-          : [];
-    return rawList.filter((item) => (item?.runnerResults ?? item?.runner_results) !== undefined);
-  }, [results, testResult]);
+    const rawList = Array.isArray(testResult) ? testResult : testResult ? [testResult] : [];
+    return rawList.filter((item) => Boolean(getRunnerResults(item)));
+  }, [testResult]);
 
   const downloadableResults = useMemo(
     () =>
@@ -131,8 +127,8 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
       </Box>
       <div style={chartStyle}>
         <MesheryChart
-          rawdata={normalizedResults}
-          data={normalizedResults.map((item) => item?.runnerResults ?? item?.runner_results)}
+          rawdata={[normalizedResults[0]]}
+          data={[getRunnerResults(normalizedResults[0])]}
         />
       </div>
     </div>

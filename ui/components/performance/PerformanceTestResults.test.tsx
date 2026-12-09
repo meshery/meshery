@@ -4,11 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import PerformanceTestResults from './PerformanceTestResults';
 
 vi.mock('../MesheryChart', () => ({
-  default: ({ rawdata, data }: { rawdata: unknown[]; data: unknown[] }) => (
+  default: ({ rawdata, data }: { rawdata: any[]; data: unknown[] }) => (
     <div
       data-testid="meshery-chart"
       data-count={String(rawdata.length)}
       data-series={String(data.length)}
+      data-primary-id={rawdata[0]?.mesheryId ?? rawdata[0]?.meshery_id ?? ''}
     />
   ),
 }));
@@ -44,23 +45,21 @@ describe('PerformanceTestResults', () => {
 
   it('renders a download menu with one link per result for 2 results', () => {
     const results = [
-      makeResult('res-1', { context: 'ctx-a', runnerResults: { URL: 'https://a.example' } }),
+      makeResult('res-1', {
+        name: 'checkout-a',
+        testStartTime: '2026-01-01T00:00:00Z',
+        runnerResults: { URL: 'https://a.example' },
+      }),
       makeResult('res-2', {
         mesheryId: undefined,
         meshery_id: 'res-2',
-        context: 'ctx-b',
+        name: 'checkout-b',
+        testStartTime: '2026-01-02T00:00:00Z',
         runnerResults: { URL: 'https://b.example' },
       }),
     ];
 
-    render(
-      <PerformanceTestResults
-        testResult={results[1]}
-        results={results}
-        chartStyle={{}}
-        onBack={vi.fn()}
-      />,
-    );
+    render(<PerformanceTestResults testResult={results} chartStyle={{}} onBack={vi.fn()} />);
 
     const trigger = screen.getByRole('button', { name: 'download' });
     fireEvent.click(trigger);
@@ -68,17 +67,24 @@ describe('PerformanceTestResults', () => {
     const links = screen.getAllByRole('menuitem');
     expect(links).toHaveLength(2);
     expect(links[0].getAttribute('href')).toBe('/api/perf/profile/result/res-1');
-    expect(links[0].textContent).toContain('ctx-a');
+    expect(links[0].textContent).toContain('https://a.example');
+    expect(links[0].textContent).toContain('checkout-a');
+    expect(links[0].textContent).toContain('2026-01-01T00:00:00Z');
     expect(links[1].getAttribute('href')).toBe('/api/perf/profile/result/res-2');
-    expect(links[1].textContent).toContain('ctx-b');
-    expect(screen.getByTestId('meshery-chart').getAttribute('data-count')).toBe('2');
+    expect(links[1].textContent).toContain('https://b.example');
+    expect(links[1].textContent).toContain('checkout-b');
+    expect(links[1].textContent).toContain('2026-01-02T00:00:00Z');
+    const chart = screen.getByTestId('meshery-chart');
+    expect(chart.getAttribute('data-count')).toBe('1');
+    expect(chart.getAttribute('data-series')).toBe('1');
+    expect(chart.getAttribute('data-primary-id')).toBe('res-1');
   });
 
   it('renders all 3+ download links when testResult is an array of 3 results', () => {
     const results = [
-      makeResult('res-1', { context: 'ctx-1' }),
-      makeResult('res-2', { context: 'ctx-2' }),
-      makeResult('res-3', { context: 'ctx-3' }),
+      makeResult('res-1', { name: 'load-test-1' }),
+      makeResult('res-2', { name: 'load-test-2' }),
+      makeResult('res-3', { name: 'load-test-3' }),
     ];
 
     render(<PerformanceTestResults testResult={results} chartStyle={{}} onBack={vi.fn()} />);
@@ -90,6 +96,55 @@ describe('PerformanceTestResults', () => {
       '/api/perf/profile/result/res-2',
       '/api/perf/profile/result/res-3',
     ]);
+  });
+
+  it('returns null when runnerResults is null or empty', () => {
+    const { container, rerender } = render(
+      <PerformanceTestResults
+        testResult={{ mesheryId: 'res-1', runnerResults: null }}
+        chartStyle={{}}
+        onBack={vi.fn()}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+
+    rerender(
+      <PerformanceTestResults
+        testResult={{ mesheryId: 'res-1', runnerResults: '' }}
+        chartStyle={{}}
+        onBack={vi.fn()}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('falls back past empty ID and runnerResults aliases to later non-empty values', () => {
+    const results = [
+      {
+        mesheryId: '  ',
+        meshery_id: 'res-2',
+        name: 'checkout-b',
+        runnerResults: null,
+        runner_results: { URL: 'https://b.example' },
+      },
+      {
+        mesheryId: 'res-3',
+        name: 'checkout-c',
+        runnerResults: '',
+        runner_results: { URL: 'https://c.example' },
+      },
+    ];
+
+    render(<PerformanceTestResults testResult={results} chartStyle={{}} onBack={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'download' }));
+    const links = screen.getAllByRole('menuitem');
+    expect(links.map((el) => el.getAttribute('href'))).toEqual([
+      '/api/perf/profile/result/res-2',
+      '/api/perf/profile/result/res-3',
+    ]);
+    expect(links[0].textContent).toContain('https://b.example');
+    expect(links[1].textContent).toContain('https://c.example');
   });
 
   it('skips results missing IDs and disables download when no IDs exist', () => {
