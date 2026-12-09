@@ -155,8 +155,7 @@ describe('user endpoints', () => {
 
   it('recognizes locally saved preferences from the WriteMeshkitError 503 envelope and rejects simplified payloads', async () => {
     const { userMod } = await setupStore();
-    const detail =
-      'preference saved locally but remote synchronization was not queued: queue full';
+    const detail = 'preference saved locally but remote synchronization was not queued: queue full';
     const userPrefEnvelope = {
       error: 'Error saving user preference.',
       code: 'meshery-server-1077',
@@ -241,9 +240,7 @@ describe('user endpoints', () => {
   it('updateUserPref invalidates userPref cache on 503 local-save envelope but not on unrelated 503', async () => {
     const { api, store, userMod } = await setupStore();
     fetchMock
-      .mockResolvedValueOnce(
-        okResponse({ usersExtensionPreferences: { catalogContent: true } }),
-      )
+      .mockResolvedValueOnce(okResponse({ usersExtensionPreferences: { catalogContent: true } }))
       .mockResolvedValueOnce(
         jsonErrorResponse(
           {
@@ -257,12 +254,8 @@ describe('user endpoints', () => {
           503,
         ),
       )
-      .mockResolvedValueOnce(
-        okResponse({ usersExtensionPreferences: { catalogContent: false } }),
-      )
-      .mockResolvedValueOnce(
-        jsonErrorResponse({ error: 'service unavailable' }, 503),
-      );
+      .mockResolvedValueOnce(okResponse({ usersExtensionPreferences: { catalogContent: false } }))
+      .mockResolvedValueOnce(jsonErrorResponse({ error: 'service unavailable' }, 503));
 
     const sub = store.dispatch(api.endpoints.getUserPref.initiate(undefined));
     await sub;

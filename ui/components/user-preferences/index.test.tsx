@@ -178,13 +178,14 @@ const makeUserPrefSavedLocallyError = () => ({
 });
 
 vi.mock('@/rtk-query/user', async () => {
-  const actual = await vi.importActual<typeof import('@/rtk-query/user')>('@/rtk-query/user');
+  const { isPreferenceSavedLocallyError } = await import('@/rtk-query/preferenceSyncError');
   return {
-    useGetProviderCapabilitiesQuery: (...args: any[]) => mockUseGetProviderCapabilitiesQuery(...args),
+    useGetProviderCapabilitiesQuery: (...args: any[]) =>
+      mockUseGetProviderCapabilitiesQuery(...args),
     useGetUserPrefQuery: (...args: any[]) => mockUseGetUserPrefQuery(...args),
     useUpdateUserPrefMutation: () => [updateUserPref, catalogMutationReturn],
     useUpdateUserPrefWithContextMutation: () => [updateUserPrefWithContext],
-    isPreferenceSavedLocallyError: actual.isPreferenceSavedLocallyError,
+    isPreferenceSavedLocallyError,
   };
 });
 

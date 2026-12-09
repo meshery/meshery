@@ -46,10 +46,10 @@ vi.mock('@/rtk-query/system', () => ({
 }));
 
 vi.mock('@/rtk-query/user', async () => {
-  const actual = await vi.importActual<typeof import('@/rtk-query/user')>('@/rtk-query/user');
+  const { isPreferenceSavedLocallyError } = await import('@/rtk-query/preferenceSyncError');
   return {
     useLazyGetUserPrefQuery: () => [getUserPrefTrigger],
-    isPreferenceSavedLocallyError: actual.isPreferenceSavedLocallyError,
+    isPreferenceSavedLocallyError,
   };
 });
 
