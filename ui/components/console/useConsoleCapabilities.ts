@@ -2,7 +2,14 @@ import { useMemo } from 'react';
 import { nanoid } from '@reduxjs/toolkit';
 import { skipToken } from '@reduxjs/toolkit/query';
 import { useGetConsoleCapabilitiesQuery } from '@meshery/schemas/mesheryApi';
-import type { ConsoleTarget } from 'lib/console/protocol';
+import type { ConsoleCapabilities, ConsoleTarget } from 'lib/console/protocol';
+
+export function getLogContainers(capabilities: ConsoleCapabilities | undefined) {
+  if (!capabilities) return undefined;
+  if (!capabilities.logs) return [];
+  const { containers, defaultContainer } = capabilities;
+  return containers ?? (defaultContainer ? [defaultContainer] : []);
+}
 
 export function useConsoleCapabilities(
   connectionId: string,
