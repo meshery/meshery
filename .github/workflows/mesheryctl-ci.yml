@@ -18,6 +18,11 @@ permissions:
 jobs:
   mesheryctl_docs:
     if: "always() && github.event_name != 'pull_request' && github.repository == 'meshery/meshery' "
+    # Serialize this workflow's own runs. Unrelated pushes to master can still land mid-run,
+    # which the push retry below handles.
+    concurrency:
+      group: mesheryctl-docs-update
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -41,6 +46,7 @@ jobs:
           make docs
 
       - name: Commit ✅
+        id: commit
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           file_pattern: docs
@@ -49,3 +55,19 @@ jobs:
           commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
           commit_options: "--signoff"
           commit_message: "[Docs] Update Meshery Docs CLI Reference"
+          # The regeneration can take long enough for master to move. The action does not
+          # rebase before pushing, so a non-fast-forward push would drop the docs commit;
+          # commit here and push with a retry that rebases first instead.
+          skip_push: true
+      - name: Push generated docs
+        if: steps.commit.outputs.changes_detected == 'true'
+        run: |
+          for attempt in 1 2 3; do
+            if git push origin HEAD:master; then
+              exit 0
+            fi
+            echo "::warning::push rejected; rebasing on origin/master (attempt ${attempt}/3)"
+            git pull --rebase origin master
+          done
+          echo "::error::could not push the regenerated docs after 3 attempts"
+          exit 1
