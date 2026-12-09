@@ -8,12 +8,12 @@ import {
   IconButton,
   Tooltip,
 } from '@sistent/sistent';
-import { useGetConsoleCapabilitiesQuery } from '@meshery/schemas/mesheryApi';
 import type { ConsoleKind, ConsoleTarget } from 'lib/console/protocol';
-import { describeConsoleError } from 'lib/console/errors';
+import { describeConsoleError, isTransientCapabilityError } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
 import TerminalConsole from './TerminalConsole';
-import LogConsole from './LogConsole';
+import { LogConsolePane } from './LogConsole';
+import { useConsoleCapabilities } from './useConsoleCapabilities';
 import { ConsolePaneHost } from './console-styles';
 
 export interface ConsolePanelProps {
@@ -31,15 +31,6 @@ export interface ConsolePanelProps {
   focused?: boolean;
 }
 
-/**
- * Renders one console of the requested kind, once the server confirms the
- * target admits it.
- *
- * Capabilities are resolved before the socket is opened so an unsupported
- * target produces a readable explanation instead of a WebSocket that opens and
- * immediately closes. The server checks again on the handshake — this is a UX
- * affordance, not the authorization boundary.
- */
 const ConsolePanel: React.FC<ConsolePanelProps> = ({
   connectionId,
   target,
@@ -51,27 +42,16 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   const [fullScreen, setFullScreen] = useState(false);
   const toggleFullScreen = useCallback(() => setFullScreen((current) => !current), []);
 
-  // The generated argument type is flat, so the target is spread rather than
-  // nested. RTK serializes the argument for its cache key, so an object literal
-  // here does not re-fetch on every render.
   const {
-    data: capabilities,
-    isLoading,
+    data,
+    currentData: capabilities,
+    isFetching,
     error,
-  } = useGetConsoleCapabilitiesQuery(
-    {
-      connectionId,
-      resource: target?.resource,
-      name: target?.name,
-      namespace: target?.namespace,
-      container: target?.container,
-    },
-    { skip: !active || !connectionId || !target?.name || !target?.resource },
-  );
-
+  } = useConsoleCapabilities(connectionId, target, active);
   if (!active) return null;
 
-  if (isLoading) {
+  const pending = isFetching && !capabilities;
+  if (pending && !data) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
         <CircularProgress size={24} />
@@ -79,26 +59,20 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
     );
   }
 
-  if (error) {
-    // Surface what the server actually said. A stale MeshSync view routinely
-    // offers consoles on resources the cluster has already deleted, and
-    // "something went wrong" sends the user looking for a bug that isn't there.
-    return <ConsoleErrorAlert error={describeConsoleError(error, target?.name)} />;
-  }
+  const lookupError = error && (
+    <ConsoleErrorAlert error={describeConsoleError(error, target?.name)} />
+  );
+  if (error && (!data || !isTransientCapabilityError(error))) return lookupError;
 
   const supported = kind === 'terminal' ? capabilities?.terminal : capabilities?.logs;
-  if (!supported) {
+  const awaitingCapabilities = Boolean(error) || pending;
+  if (!supported && !awaitingCapabilities) {
     return (
       <Alert severity="info" variant="outlined">
         {capabilities?.reason ?? `This resource does not support a ${kind} console.`}
       </Alert>
     );
   }
-
-  const resolved: ConsoleTarget = {
-    ...target,
-    container: target.container || capabilities?.defaultContainer,
-  };
 
   // The fullscreen control lives at the right of the console's own toolbar. It
   // used to float over the top-right of the pane, where it sat on top of the log
@@ -130,19 +104,22 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
     kind === 'terminal' ? (
       <TerminalConsole
         connectionId={connectionId}
-        target={resolved}
+        target={target}
+        defaultContainer={capabilities?.defaultContainer}
+        awaitingCapabilities={awaitingCapabilities}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
-        active={active}
         focused={focused}
       />
     ) : (
-      <LogConsole
+      <LogConsolePane
         connectionId={connectionId}
-        target={resolved}
+        target={target}
+        defaultContainer={capabilities?.defaultContainer}
         containers={capabilities?.containers ?? []}
         toolbarEnd={fullScreenControl}
-        active={active}
+        awaitingCapabilities={awaitingCapabilities}
+        lookupFailed={Boolean(error)}
         focused={focused}
       />
     );
@@ -151,7 +128,12 @@ const ConsolePanel: React.FC<ConsolePanelProps> = ({
   // wrapper element instead would move the console in the element tree, and
   // React would unmount and remount it — killing a live shell every time the
   // user hit fullscreen.
-  return <ConsolePaneHost $fullScreen={fullScreen}>{pane}</ConsolePaneHost>;
+  return (
+    <ConsolePaneHost $fullScreen={fullScreen}>
+      {lookupError}
+      {pane}
+    </ConsolePaneHost>
+  );
 };
 
 export default ConsolePanel;
