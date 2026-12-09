@@ -332,7 +332,6 @@ const MesheryPerformanceComponent_ = (props) => {
           });
           setTestUUID(generateUUID());
           setTestResultsOpen(true);
-          setBlockRunTest(false);
           setTimerDialogOpen(false);
         }
 
