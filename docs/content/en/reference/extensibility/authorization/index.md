@@ -304,6 +304,8 @@ Every content-bearing page in Meshery UI except the landing page (`/`) is access
 The **Meshery UI dashboard** (`/`) is control-gated only. It renders for an organization member holding no keys at all, with the links they cannot follow disabled in place, rather than replacing itself with the permission-denied page.
 
 This is by design, not an oversight: `/` is where Meshery lands you after login, so access-gating it would strand a newly invited member on an error screen before anyone has assigned them a role. Every other content-bearing page - including the design configurator and the user preferences page - is access-gated.
+
+The missing access gate on `/` is not a security gap. Meshery Server does not serve `/`, or any other UI route, without a valid session: the catch-all UI route is wrapped in the provider and authentication middleware, which rejects an invalid or empty session. The only person who can see the dashboard without keys is therefore an already-authenticated member, and that member can call the underlying APIs directly. A client-side gate protects nothing on the dashboard, and equally nothing on the pages that have one; it only decides what the interface shows.
 {{% /alert %}}
 
 Access gating is a presentation control, not an enforcement boundary. Meshery Server authenticates every request, and authorization is decided by the configured [Remote Provider]({{< ref "reference/extensibility/providers/index.md" >}}) and enforced per handler on the server. An ungated page therefore never implies an ungated API.
