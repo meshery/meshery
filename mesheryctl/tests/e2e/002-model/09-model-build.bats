@@ -237,6 +237,12 @@ assert_model_archive() {
     assert_success
 
     assert_model_archive "$MODEL_NAME.tar"
+
+    run tar -tzf "$BATS_TEST_TMPDIR/model-layer.tar.gz"
+    assert_success
+    assert_line "README.md"
+    assert_line "LICENSE"
+    assert_line ".gitignore"
 }
 
 @test "[cut=Model][tg=Model Build] given a model without version directories when running model build then an error is displayed" {
