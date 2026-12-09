@@ -9,6 +9,7 @@ setup() {
 
     MODEL_DIR="$BATS_TEST_TMPDIR/models"
     OUTPUT_DIR="$BATS_TEST_TMPDIR/output"
+    MODEL_LAYER_ARCHIVE="$BATS_TEST_TMPDIR/model-layer.tar.gz"
 
     MESHERYCTL_BIN="$(cd "$(dirname "$MESHERYCTL_BIN")" && pwd)/$(basename "$MESHERYCTL_BIN")"
 
@@ -38,13 +39,11 @@ assert_no_model_archives() {
 
 assert_model_archive() {
     local archive="$1"
+    local layer_archive="$2"
     local manifest
     local config
     local layer
     local model_member
-    local layer_archive
-
-    layer_archive="$BATS_TEST_TMPDIR/model-layer.tar.gz"
 
     assert_file_exist "$archive"
     [ -s "$archive" ]
@@ -59,7 +58,7 @@ assert_model_archive() {
         'length == 1 and
          (.[0].RepoTags | index($tag) != null) and
          (.[0].Config | type == "string" and length > 0) and
-         (.[0].Layers | type == "array" and length > 0)' \
+         (.[0].Layers | type == "array" and length == 1)' \
         <<< "$manifest"
 
     assert_success
@@ -86,7 +85,13 @@ assert_model_archive() {
     run grep -E '(^|/)model\.json$' <<< "$output"
     assert_success
 
-    model_member="$output"
+    if [ "${#lines[@]}" -ne 1 ]; then
+        printf 'Expected exactly one model.json member, found %s:\n' "${#lines[@]}" >&2
+        printf '%s\n' "$output" >&2
+        return 1
+    fi
+
+    model_member="${lines[0]}"
 
     run tar -xOf "$layer_archive" "$model_member"
     assert_success
@@ -146,7 +151,7 @@ assert_model_archive() {
     assert_success
     assert_output --partial "Saving OCI artifact as $MODEL_NAME.tar"
 
-    assert_model_archive "$MODEL_NAME.tar"
+    assert_model_archive "$MODEL_NAME.tar" "$MODEL_LAYER_ARCHIVE"
 }
 
 @test "[cut=Model][tg=Model Build] given an explicit model version when running model build then a versioned archive is created" {
@@ -159,7 +164,7 @@ assert_model_archive() {
     assert_success
     assert_output --partial "Saving OCI artifact as $MODEL_NAME-v0-1-0.tar"
 
-    assert_model_archive "$MODEL_NAME-v0-1-0.tar"
+    assert_model_archive "$MODEL_NAME-v0-1-0.tar" "$MODEL_LAYER_ARCHIVE"
 }
 
 @test "[cut=Model][tg=Model Build] given a custom source path when running model build then the archive is created in the working directory" {
@@ -170,7 +175,7 @@ assert_model_archive() {
 
     assert_success
 
-    assert_model_archive "$OUTPUT_DIR/$MODEL_NAME.tar"
+    assert_model_archive "$OUTPUT_DIR/$MODEL_NAME.tar" "$MODEL_LAYER_ARCHIVE"
     assert_file_not_exist "$MODEL_DIR/$MODEL_NAME.tar"
 }
 
@@ -207,9 +212,9 @@ assert_model_archive() {
 
     assert_success
 
-    assert_model_archive "$MODEL_NAME-v0-1-0.tar"
+    assert_model_archive "$MODEL_NAME-v0-1-0.tar" "$MODEL_LAYER_ARCHIVE"
 
-    run tar -tzf "$BATS_TEST_TMPDIR/model-layer.tar.gz"
+    run tar -tzf "$MODEL_LAYER_ARCHIVE"
     assert_success
 
     local members="$output"
@@ -236,9 +241,9 @@ assert_model_archive() {
 
     assert_success
 
-    assert_model_archive "$MODEL_NAME.tar"
+    assert_model_archive "$MODEL_NAME.tar" "$MODEL_LAYER_ARCHIVE"
 
-    run tar -tzf "$BATS_TEST_TMPDIR/model-layer.tar.gz"
+    run tar -tzf "$MODEL_LAYER_ARCHIVE"
     assert_success
     assert_line "README.md"
     assert_line "LICENSE"
