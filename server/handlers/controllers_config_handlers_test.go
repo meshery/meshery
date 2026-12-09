@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
+	"github.com/meshery/meshery/server/machines"
+	k8smachine "github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
@@ -31,6 +35,62 @@ import (
 // tracker is deliberately nil so an apply is a no-op and every assertion is
 // about storage, layering and validation - which is exactly the part that must
 // hold with no cluster in reach.
+
+type blockingControllersConfigProvider struct {
+	*controllersConfigFakeProvider
+	lookupStarted chan struct{}
+	releaseLookup chan struct{}
+}
+
+func (p *blockingControllersConfigProvider) GetConnectionByID(
+	token string,
+	connectionID core.Uuid,
+) (*connections.Connection, int, error) {
+	close(p.lookupStarted)
+	<-p.releaseLookup
+	return p.controllersConfigFakeProvider.GetConnectionByID(token, connectionID)
+}
+
+type failingControllersConfigUpdateProvider struct {
+	*controllersConfigFakeProvider
+	updateErr error
+}
+
+func (p *failingControllersConfigUpdateProvider) UpdateConnectionById(
+	token string,
+	payload *connections.ConnectionPayload,
+	connectionID string,
+) (*connections.Connection, error) {
+	return nil, p.updateErr
+}
+
+type blockingPersistedControllersConfigReadProvider struct {
+	*controllersConfigFakeProvider
+	postPersistReadStarted chan struct{}
+	releasePostPersistRead chan struct{}
+	postPersistRead        *connections.Connection
+	once                   sync.Once
+}
+
+func (p *blockingPersistedControllersConfigReadProvider) GetConnectionByID(
+	token string,
+	connectionID core.Uuid,
+) (*connections.Connection, int, error) {
+	conn, status, err := p.controllersConfigFakeProvider.GetConnectionByID(token, connectionID)
+	if err != nil || conn == nil {
+		return conn, status, err
+	}
+
+	if _, exists := conn.Metadata[connections.ControllersConfigMetadataKey]; exists {
+		p.once.Do(func() {
+			p.postPersistRead = copyConnection(conn)
+			close(p.postPersistReadStarted)
+			<-p.releasePostPersistRead
+		})
+	}
+
+	return conn, status, nil
+}
 
 // controllersConfigFakeProvider is a connection store standing in for a
 // provider. It hands out deep copies on read, so a handler that mutates the
@@ -693,7 +753,12 @@ func TestReconcileInheritedDeploymentMode_SkipsConnectionWithUnparseableOverride
 	newEvent := func() *events.EventBuilder {
 		return events.NewEvent().FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
 	}
-	h.reconcileInheritedDeploymentMode(connection, serverDefaults, "token", uuid.Must(uuid.NewV4()), provider, newEvent)
+	err := h.reconcileInheritedDeploymentMode(
+		nil, connection, serverDefaults, "token", uuid.Must(uuid.NewV4()), provider, newEvent,
+	)
+	if err == nil {
+		t.Fatal("expected an error for an unparseable controllers configuration override")
+	}
 
 	persisted := connections.MeshsyncDeploymentModeFromMetadata(provider.stored[id].Metadata)
 	if persisted != connections.MeshsyncDeploymentModeEmbedded {
@@ -704,5 +769,281 @@ func TestReconcileInheritedDeploymentMode_SkipsConnectionWithUnparseableOverride
 	}
 	if raw := connection.Metadata[connections.ControllersConfigMetadataKey]; raw != "{not json" {
 		t.Fatalf("the unreadable override must be left intact for deliberate correction, got %#v", raw)
+	}
+}
+func TestReapplyControllersConfigToTrackedConnections_HoldsOperationLockDuringLookup(t *testing.T) {
+	h, fake := newControllersConfigTestHandler(t)
+	connectionID := seedKubernetesConnection(fake, nil)
+
+	machine, err := k8smachine.New(connectionID.String(), uuid.Must(uuid.NewV4()), h.log)
+	if err != nil {
+		t.Fatalf("failed to create Kubernetes state machine: %v", err)
+	}
+
+	machineCtx := &k8smachine.MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-context",
+			ConnectionID: connectionID.String(),
+		},
+	}
+	machine.Context = machineCtx
+
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h.ConnectionToStateMachineInstanceTracker.Add(connectionID, machine)
+
+	provider := &blockingControllersConfigProvider{
+		controllersConfigFakeProvider: fake,
+		lookupStarted:                 make(chan struct{}),
+		releaseLookup:                 make(chan struct{}),
+	}
+
+	reapplyDone := make(chan struct{})
+	go func() {
+		h.reapplyControllersConfigToTrackedConnections(
+			"test-token",
+			testUser().ID,
+			provider,
+		)
+		close(reapplyDone)
+	}()
+
+	// Wait until the provider lookup begins. This lookup should be inside
+	// the setup-operation lock.
+	select {
+	case <-provider.lookupStarted:
+	case <-time.After(3 * time.Second):
+		close(provider.releaseLookup)
+		t.Fatal("reapplication did not reach the connection lookup")
+	}
+
+	lockAcquired := make(chan struct{})
+	lockAttempted := make(chan struct{})
+
+	go func() {
+		close(lockAttempted)
+		_ = machineCtx.WithSetupOperationLock(func() error {
+			close(lockAcquired)
+			return nil
+		})
+	}()
+
+	<-lockAttempted
+
+	// A competing setup operation must not acquire the lock while the
+	// provider lookup is still blocked.
+	select {
+	case <-lockAcquired:
+		close(provider.releaseLookup)
+		t.Fatal("setup-operation lock was available during connection lookup")
+	case <-time.After(100 * time.Millisecond):
+		// Expected: reapplication still owns the lock.
+	}
+
+	close(provider.releaseLookup)
+
+	select {
+	case <-reapplyDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reapplication did not finish after releasing the lookup")
+	}
+
+	select {
+	case <-lockAcquired:
+	case <-time.After(3 * time.Second):
+		t.Fatal("competing setup operation did not acquire the lock after reapplication")
+	}
+}
+func TestReconcileInheritedDeploymentMode_ReturnsPersistenceError(t *testing.T) {
+	h, fake := newControllersConfigTestHandler(t)
+
+	id := uuid.Must(uuid.NewV4())
+	connection := &connections.Connection{
+		ID:   id,
+		Kind: "kubernetes",
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+		},
+	}
+	fake.stored[id] = copyConnection(connection)
+
+	persistErr := errors.New("simulated persistence failure")
+	provider := &failingControllersConfigUpdateProvider{
+		controllersConfigFakeProvider: fake,
+		updateErr:                     persistErr,
+	}
+
+	operatorMode := controllersconfig.MesheryOperatorConfigDeploymentMode(
+		connections.MeshsyncDeploymentModeOperator,
+	)
+	serverDefaults := &controllersconfig.MesheryControllersConfig{
+		Operator: &controllersconfig.MesheryOperatorConfig{
+			DeploymentMode: &operatorMode,
+		},
+	}
+
+	newEvent := func() *events.EventBuilder {
+		return events.NewEvent().
+			FromSystem(*h.SystemID).
+			WithCategory("connection").
+			WithAction("update")
+	}
+
+	err := h.reconcileInheritedDeploymentMode(
+		nil, connection, serverDefaults,
+		"token", testUser().ID, provider, newEvent,
+	)
+
+	if !errors.Is(err, persistErr) {
+		t.Fatalf("error = %v, want persistence error %v", err, persistErr)
+	}
+
+	persisted := connections.MeshsyncDeploymentModeFromMetadata(fake.stored[id].Metadata)
+	if persisted != connections.MeshsyncDeploymentModeEmbedded {
+		t.Fatalf("stored mode = %q, want embedded after persistence failure", persisted)
+	}
+}
+func TestReconcileInheritedDeploymentMode_ReturnsReconciliationError(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+
+	id := uuid.Must(uuid.NewV4())
+	connection := &connections.Connection{
+		ID:   id,
+		Kind: "kubernetes",
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+		},
+	}
+	provider.stored[id] = copyConnection(connection)
+
+	operatorMode := controllersconfig.MesheryOperatorConfigDeploymentMode(
+		connections.MeshsyncDeploymentModeOperator,
+	)
+	serverDefaults := &controllersconfig.MesheryControllersConfig{
+		Operator: &controllersconfig.MesheryOperatorConfig{
+			DeploymentMode: &operatorMode,
+		},
+	}
+
+	newEvent := func() *events.EventBuilder {
+		return events.NewEvent().
+			FromSystem(*h.SystemID).
+			WithCategory("connection").
+			WithAction("update")
+	}
+
+	// A nil MachineCtx makes the actual reconciliation fail after persistence.
+	err := h.reconcileInheritedDeploymentMode(
+		nil, connection, serverDefaults,
+		"token", testUser().ID, provider, newEvent,
+	)
+
+	if err == nil {
+		t.Fatal("expected reconciliation error, got nil")
+	}
+
+	// Persistence happens before reconciliation, so the new desired mode
+	// should remain stored even though reconciliation failed.
+	persisted := connections.MeshsyncDeploymentModeFromMetadata(provider.stored[id].Metadata)
+	if persisted != connections.MeshsyncDeploymentModeOperator {
+		t.Fatalf("stored mode = %q, want operator after reconciliation failure", persisted)
+	}
+}
+func TestUpdateConnectionControllersConfig_AfterPersistReadHoldsOperationLock(t *testing.T) {
+	h, fake := newControllersConfigTestHandler(t)
+	connectionID := seedKubernetesConnection(fake, nil)
+
+	machine, err := k8smachine.New(connectionID.String(), uuid.Must(uuid.NewV4()), h.log)
+	if err != nil {
+		t.Fatalf("failed to create Kubernetes state machine: %v", err)
+	}
+
+	machineCtx := &k8smachine.MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-context",
+			ConnectionID: connectionID.String(),
+		},
+	}
+	machine.Context = machineCtx
+
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h.ConnectionToStateMachineInstanceTracker.Add(connectionID, machine)
+
+	provider := &blockingPersistedControllersConfigReadProvider{
+		controllersConfigFakeProvider: fake,
+		postPersistReadStarted:        make(chan struct{}),
+		releasePostPersistRead:        make(chan struct{}),
+	}
+
+	updateDone := make(chan *httptest.ResponseRecorder, 1)
+
+	go func() {
+		updateDone <- putConnectionConfig(
+			h,
+			provider,
+			connectionID.String(),
+			`{"meshsync":{"replicas":2}}`,
+		)
+	}()
+
+	// The provider blocks when afterPersist fetches the newly stored override.
+	select {
+	case <-provider.postPersistReadStarted:
+	case <-time.After(3 * time.Second):
+		close(provider.releasePostPersistRead)
+		t.Fatal("configuration update did not reach the post-persistence read")
+	}
+
+	// Verify that this read returned the newly persisted configuration.
+	override, err := connections.ControllersConfigFromMetadata(
+		provider.postPersistRead.Metadata,
+	)
+	if err != nil {
+		close(provider.releasePostPersistRead)
+		t.Fatalf("failed to decode freshly persisted configuration: %v", err)
+	}
+
+	if override == nil || override.Meshsync == nil ||
+		override.Meshsync.Replicas == nil || *override.Meshsync.Replicas != 2 {
+		close(provider.releasePostPersistRead)
+		t.Fatalf("post-persistence read did not contain replicas=2: %+v", override)
+	}
+
+	lockAcquired := make(chan struct{})
+	go func() {
+		_ = machineCtx.WithSetupOperationLock(func() error {
+			close(lockAcquired)
+			return nil
+		})
+	}()
+
+	// The update must still own the operation lock while afterPersist reads
+	// the latest persisted connection.
+	select {
+	case <-lockAcquired:
+		close(provider.releasePostPersistRead)
+		t.Fatal("setup-operation lock was available during the post-persistence read")
+	case <-time.After(100 * time.Millisecond):
+		// Expected: the update still holds the lock.
+	}
+
+	close(provider.releasePostPersistRead)
+
+	select {
+	case rec := <-updateDone:
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("configuration update did not finish after releasing the provider")
+	}
+
+	select {
+	case <-lockAcquired:
+	case <-time.After(3 * time.Second):
+		t.Fatal("competing setup operation did not acquire the lock after the update")
 	}
 }

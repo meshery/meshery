@@ -578,8 +578,7 @@ func TestConnectAction_UsesLatestPersistedDeploymentMode(t *testing.T) {
 	// Acquiring the operation lock again waits for the complete setup pass.
 	setupFinished := make(chan struct{})
 	go func() {
-		machinectx.setupOperationLock.Lock()
-		machinectx.setupOperationLock.Unlock()
+		_ = machinectx.WithSetupOperationLock(nil)
 		close(setupFinished)
 	}()
 

@@ -1085,6 +1085,7 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 	userID core.Uuid,
 	provider models.Provider,
 	persist func() error,
+	afterPersist func() error,
 ) (connections.MeshsyncDeploymentMode, connections.MeshsyncDeploymentMode, bool, error) {
 	if newConnection == nil {
 		return connections.MeshsyncDeploymentModeUndefined,
@@ -1202,6 +1203,9 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 			}
 
 			if !modeChanged {
+				if afterPersist != nil {
+					return afterPersist()
+				}
 				return nil
 			}
 
@@ -1226,6 +1230,13 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 			}
 
 			reconciled = connected
+
+			if afterPersist != nil {
+				if err := afterPersist(); err != nil {
+					return err
+				}
+			}
+
 			return nil
 		}
 
