@@ -139,7 +139,7 @@ const CsvStepper = React.memo(({ handleClose }: CsvStepperProps) => {
     } catch (error) {
       console.error('Error downloading the file:', error);
       notify({
-        message: `Could not download ${fileName} template. Check your network connection and try again.`,
+        message: `Could not download ${fileName} template. Please try again later.`,
         event_type: EVENT_TYPES.ERROR,
       });
     }
