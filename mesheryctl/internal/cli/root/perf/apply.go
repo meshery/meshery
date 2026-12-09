@@ -381,10 +381,11 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 		if len(errMsgs) > 0 {
 			return utils.ErrMesheryServerInternalError(fmt.Errorf("%s", strings.Join(errMsgs, "; ")))
 		}
-
-		if hasSuccess {
-			utils.Log.Info("Test Completed!")
+		if !hasSuccess {
+			return utils.ErrMesheryServerInternalError(fmt.Errorf("load test ended without a completion status"))
 		}
+
+		utils.Log.Info("Test Completed!")
 		return nil
 	},
 }
@@ -408,7 +409,7 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 
 		var event loadTestSSEEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
-			utils.Log.Debugf("ignoring malformed SSE event payload %q: %v", payload, err)
+			errMsgs = append(errMsgs, fmt.Sprintf("malformed SSE event payload: %v", err))
 			continue
 		}
 
