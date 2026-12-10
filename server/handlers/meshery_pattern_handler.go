@@ -293,20 +293,33 @@ func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBu
 	if errorParsingToMeshkitError == nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
-		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
-		}).Build()
-
+		if h.log != nil {
+			h.log.Error(&meshkitErr)
+		}
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+				"error": meshkitErr,
+			}).Build()
+		}
 	} else {
-		h.log.Error(ErrSavePattern(err))
-		writeMeshkitError(rw, ErrSavePattern(err), http.StatusBadRequest)
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrSavePattern(err),
-		}).WithDescription(ErrSavePattern(err).Error()).Build()
+		if err == nil {
+			err = fmt.Errorf("failed to save design")
+		}
+		saveErr := ErrSavePattern(err)
+		if h.log != nil {
+			h.log.Error(saveErr)
+		}
+		writeMeshkitError(rw, saveErr, http.StatusBadRequest)
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": saveErr,
+			}).WithDescription(saveErr.Error()).Build()
+		}
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
@@ -325,20 +338,30 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	if errorParsingToMeshkitError == nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
-		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
-		}).Build()
-
+		if h.log != nil {
+			h.log.Error(&meshkitErr)
+		}
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+				"error": meshkitErr,
+			}).Build()
+		}
 	} else {
-		h.log.Error(ErrGetPattern(err))
-		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrGetPattern(err),
-		}).WithDescription(ErrGetPattern(err).Error()).Build()
+		getErr := ErrGetPattern(err)
+		if h.log != nil {
+			h.log.Error(getErr)
+		}
+		writeMeshkitError(rw, getErr, providerStatusOrInternal(err))
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": getErr,
+			}).WithDescription(getErr.Error()).Build()
+		}
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handlePatternPOST(
