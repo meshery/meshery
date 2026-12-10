@@ -29,7 +29,7 @@ import { PANEL_TYPES, type MetricMetadata, type MetricPanel } from './types';
 interface MetricExplorerProps {
   connectionID: string;
   timeWindow: TimeWindow;
-  saving: boolean;
+  saving?: boolean;
   onAdd: ((draft: Omit<MetricPanel, 'id' | 'gridPos'>) => void) | undefined;
 }
 
@@ -63,12 +63,7 @@ const firstMetadata = (resp: any, metric: string): MetricMetadata | undefined =>
  * MetricExplorer lets a user search Prometheus metric names, inspect a metric's
  * metadata, compose a PromQL expression, preview it live, and save it as a panel.
  */
-const MetricExplorer: React.FC<MetricExplorerProps> = ({
-  connectionID,
-  timeWindow,
-  saving,
-  onAdd,
-}) => {
+function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: MetricExplorerProps) {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [metric, setMetric] = useState('');
@@ -281,6 +276,6 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({
       </Button>
     </Section>
   );
-};
+}
 
 export default MetricExplorer;
