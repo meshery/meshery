@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -355,6 +355,13 @@ const Environments = () => {
       schema: {},
     });
     setActionType('');
+  };
+
+  const validateEnvironmentForm = (formData, errors) => {
+    if (typeof formData?.name === 'string' && formData.name.trim() === '') {
+      errors.name?.addError('Environment name cannot be empty or contain only spaces');
+    }
+    return errors;
   };
 
   const validateEnvironmentName = (name) => {
@@ -752,6 +759,7 @@ const Environments = () => {
                 handleClose={handleEnvironmentModalClose}
                 isSubmitting={isCreatingEnvironment || isUpdatingEnvironment}
                 submitDisabled={isLoadingOrganization}
+                customValidate={validateEnvironmentForm}
               />
             </SisitentModal>
           )}

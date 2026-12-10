@@ -127,7 +127,13 @@ vi.mock('@meshery/schemas/permissions', () => ({
 // The RJSF form is not under test; expose a button that submits the payload the
 // real form would produce.
 vi.mock('../shared/Modal/Modal', () => ({
-  RJSFModalWrapper: ({ handleSubmit, initialData, isSubmitting, submitDisabled }: any) => (
+  RJSFModalWrapper: ({
+    handleSubmit,
+    initialData,
+    isSubmitting,
+    submitDisabled,
+    customValidate,
+  }: any) => (
     <>
       <button
         data-testid="submit-environment"
@@ -143,6 +149,27 @@ vi.mock('../shared/Modal/Modal', () => ({
       >
         Save Whitespace
       </button>
+      <button
+        data-testid="submit-padded-environment"
+        disabled={isSubmitting || submitDisabled}
+        onClick={() =>
+          handleSubmit({ ...initialData, name: '  prod  ', description: 'production' })
+        }
+      >
+        Save Padded
+      </button>
+      {customValidate && (
+        <button
+          data-testid="validate-whitespace-environment"
+          onClick={() => {
+            const addError = vi.fn();
+            customValidate({ name: '   ' }, { name: { addError } });
+            (window as any).__lastInlineNameErrors = addError.mock.calls.map((c) => c[0]);
+          }}
+        >
+          Validate Whitespace
+        </button>
+      )}
     </>
   ),
 }));
@@ -1073,5 +1100,59 @@ describe('Environment name whitespace validation', () => {
         message: 'Environment name cannot be empty or contain only spaces',
       }),
     );
+  });
+
+  it('attaches an inline validation error to the name field for whitespace-only input', async () => {
+    const user = userEvent.setup();
+    render(<Environments />);
+
+    await user.click(screen.getByRole('button', { name: /create/i }));
+    await user.click(screen.getByTestId('validate-whitespace-environment'));
+
+    expect((window as any).__lastInlineNameErrors).toEqual([
+      'Environment name cannot be empty or contain only spaces',
+    ]);
+  });
+
+  it('trims leading and trailing whitespace from valid environment names on create', async () => {
+    createEnvironment.mockReturnValue({
+      unwrap: () => Promise.resolve({ id: 'env-new' }),
+    });
+
+    const user = userEvent.setup();
+    render(<Environments />);
+
+    await user.click(screen.getByRole('button', { name: /create/i }));
+    await user.click(screen.getByTestId('submit-padded-environment'));
+
+    expect(createEnvironment).toHaveBeenCalledWith({
+      environmentPayload: expect.objectContaining({
+        name: 'prod',
+      }),
+    });
+  });
+
+  it('trims leading and trailing whitespace from valid environment names on edit', async () => {
+    ENVIRONMENTS_QUERY_RESULT.data = {
+      environments: [{ id: 'env-1', name: 'Staging', description: '', organization_id: 'org-1' }],
+      totalCount: 1,
+    } as any;
+    ENVIRONMENTS_QUERY_RESULT.currentData = ENVIRONMENTS_QUERY_RESULT.data;
+    updateEnvironment.mockReturnValue({
+      unwrap: () => Promise.resolve({ id: 'env-1' }),
+    });
+
+    const user = userEvent.setup();
+    render(<Environments />);
+
+    await user.click(screen.getByTestId('edit-btn-env-1'));
+    await user.click(screen.getByTestId('submit-padded-environment'));
+
+    expect(updateEnvironment).toHaveBeenCalledWith({
+      environmentId: 'env-1',
+      environmentPayload: expect.objectContaining({
+        name: 'prod',
+      }),
+    });
   });
 });
