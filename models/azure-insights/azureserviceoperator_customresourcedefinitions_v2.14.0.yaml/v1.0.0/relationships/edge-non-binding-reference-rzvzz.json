@@ -72,7 +72,7 @@
         "to": [
           {
             "id": null,
-            "kind": "VirtualMachineScaleSet",
+            "kind": "virtualMachineScaleSet",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",
