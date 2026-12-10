@@ -15,6 +15,7 @@ on:
     types: [completed]
 
 permissions:
+  actions: read
   contents: read
   issues: write
   pull-requests: write
@@ -50,11 +51,25 @@ jobs:
               return;
             }
             const { data: pulls } = await github.rest.pulls.list({
-              owner, repo, state: 'open', head: `${headOwner}:${headBranch}`, per_page: 10,
+              owner, repo, state: 'open', base: 'master', head: `${headOwner}:${headBranch}`, per_page: 10,
             });
             const pr = pulls.find((p) => p.head.sha === run.head_sha);
             if (!pr) {
               core.info(`No open pull request has head ${run.head_sha}; the run is stale or the PR closed.`);
+              return;
+            }
+
+            // Act only on the newest gate run for this commit. An `edited` run can fix
+            // the description without changing the head, and handlers can finish out of
+            // order, so an older failure must not restore the comment after a newer pass.
+            const { data: gateRuns } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 50,
+            });
+            const newest = gateRuns.workflow_runs.reduce(
+              (a, b) => (new Date(b.created_at) > new Date(a.created_at) ? b : a), run,
+            );
+            if (newest.id !== run.id) {
+              core.info(`Run ${run.id} is superseded by newer gate run ${newest.id} for ${run.head_sha}; skipping.`);
               return;
             }
 
