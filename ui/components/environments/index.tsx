@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -357,20 +357,34 @@ const Environments = () => {
     setActionType('');
   };
 
+  const validateEnvironmentName = (name) => {
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (!trimmedName) {
+      notify({
+        message: 'Environment name cannot be empty or contain only spaces',
+        event_type: EVENT_TYPES.ERROR,
+      });
+      return null;
+    }
+    return trimmedName;
+  };
+
   const handleCreateEnvironment = ({ name, description }) => {
     if (isCreatingEnvironment || isLoadingOrganization || !organization?.id) return;
+    const trimmedName = validateEnvironmentName(name);
+    if (!trimmedName) return;
     const originatingOrganizationGeneration = organizationScopeRef.current.generation;
     const originatingFormSession = environmentFormSessionRef.current;
     createEnvironment({
       environmentPayload: {
-        name: name,
+        name: trimmedName,
         description: description,
         organizationId: organization.id,
       },
     })
       .unwrap()
       .then(() => {
-        handleSuccess(`Environment "${name}" created`);
+        handleSuccess(`Environment "${trimmedName}" created`);
         if (
           organizationScopeRef.current.generation === originatingOrganizationGeneration &&
           environmentFormSessionRef.current === originatingFormSession
@@ -378,7 +392,7 @@ const Environments = () => {
           handleEnvironmentModalClose();
         }
       })
-      .catch(handleError({ error_msg: `Unable to create environment "${name}"` }));
+      .catch(handleError({ error_msg: `Unable to create environment "${trimmedName}"` }));
   };
 
   const handleEditEnvironment = ({ name, description }) => {
@@ -389,19 +403,21 @@ const Environments = () => {
       setEditEnvId('');
       return;
     }
+    const trimmedName = validateEnvironmentName(name);
+    if (!trimmedName) return;
     const originatingOrganizationGeneration = organizationScopeRef.current.generation;
     const originatingFormSession = environmentFormSessionRef.current;
     updateEnvironment({
       environmentId: editEnvId,
       environmentPayload: {
-        name: name,
+        name: trimmedName,
         description: description,
         organizationId: initialData.organizationId,
       },
     })
       .unwrap()
       .then(() => {
-        handleSuccess(`Environment "${name}" updated`);
+        handleSuccess(`Environment "${trimmedName}" updated`);
         if (
           organizationScopeRef.current.generation === originatingOrganizationGeneration &&
           environmentFormSessionRef.current === originatingFormSession
@@ -409,7 +425,7 @@ const Environments = () => {
           handleEnvironmentModalClose();
         }
       })
-      .catch(handleError({ error_msg: `Unable to update environment "${name}"` }));
+      .catch(handleError({ error_msg: `Unable to update environment "${trimmedName}"` }));
   };
 
   const handleDeleteEnvironmentConfirm = async (e, environment) => {

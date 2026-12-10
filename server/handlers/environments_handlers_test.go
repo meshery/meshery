@@ -582,3 +582,43 @@ func TestIsNotFoundError(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvironmentHandlers_RejectsBlankName(t *testing.T) {
+	cases := []struct {
+		name     string
+		envName  string
+		isUpdate bool
+	}{
+		{name: "create with empty name", envName: "", isUpdate: false},
+		{name: "create with whitespace-only name", envName: "   \\t\\n ", isUpdate: false},
+		{name: "update with empty name", envName: "", isUpdate: true},
+		{name: "update with whitespace-only name", envName: "   ", isUpdate: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newEnvironmentFailingProvider(errors.New("provider should not be called"))
+
+			body := `{"name":"` + tc.envName + `","description":"","organizationId":"11111111-1111-1111-1111-111111111111"}`
+			rec := httptest.NewRecorder()
+
+			if tc.isUpdate {
+				req := httptest.NewRequest(http.MethodPut, "/api/environments/22222222-2222-2222-2222-222222222222", strings.NewReader(body))
+				req = mux.SetURLVars(req, map[string]string{"id": "22222222-2222-2222-2222-222222222222"})
+				h.UpdateEnvironmentHandler(rec, req, nil, nil, provider)
+			} else {
+				req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(body))
+				h.SaveEnvironment(rec, req, nil, nil, provider)
+			}
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			decoded := decodeErrorBody(t, rec.Body.Bytes())
+			if decoded.Code != ErrInvalidRequestObjectCode {
+				t.Errorf("code = %q, want %q", decoded.Code, ErrInvalidRequestObjectCode)
+			}
+		})
+	}
+}
