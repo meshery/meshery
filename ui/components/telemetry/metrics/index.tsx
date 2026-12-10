@@ -152,12 +152,21 @@ const TelemetryMetrics: React.FC = () => {
   // Fresh absolute window whenever range or refresh signal changes.
   const timeWindow = useMemo(() => resolveWindow(durationSec), [durationSec, refreshSignal]);
 
-  const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
+  const getConfirmedPanels = () => {
     const entry = telemetryPrometheusApi.endpoints.getPrometheusPanels.select({ connectionID })(
       store.getState(),
     );
-    if (!entry.isSuccess) return false;
-    updatePanels({ connectionID, panels: edit(entry.data) });
+    return entry.isSuccess ? entry.data : undefined;
+  };
+
+  const openExplorer = () => {
+    if (getConfirmedPanels()) setExplorerOpen(true);
+  };
+
+  const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
+    const current = getConfirmedPanels();
+    if (!current) return false;
+    updatePanels({ connectionID, panels: edit(current) });
     return true;
   };
 
@@ -244,7 +253,7 @@ const TelemetryMetrics: React.FC = () => {
         <Button
           variant="outlined"
           startIcon={<AddIcon />}
-          onClick={() => setExplorerOpen(true)}
+          onClick={openExplorer}
           disabled={!panels}
         >
           Add metric
@@ -275,7 +284,7 @@ const TelemetryMetrics: React.FC = () => {
               monitor them from Meshery.
             </Typography>
           </Box>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setExplorerOpen(true)}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openExplorer}>
             Explore metrics
           </Button>
         </Centered>
@@ -290,12 +299,7 @@ const TelemetryMetrics: React.FC = () => {
         </Content>
       )}
 
-      <Drawer
-        key={connectionID}
-        anchor="right"
-        open={explorerOpen}
-        onClose={() => setExplorerOpen(false)}
-      >
+      <Drawer anchor="right" open={explorerOpen} onClose={() => setExplorerOpen(false)}>
         <DrawerBody>
           <Typography variant="h6">Explore metrics</Typography>
           <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>

@@ -14,6 +14,7 @@ afterAll(() => vi.unstubAllEnvs());
 afterEach(() => vi.unstubAllGlobals());
 const fetchPanels = vi.fn();
 const updatePanels = vi.fn();
+const useUpdatePanels = vi.fn();
 const draft = { title: 'New panel', expr: 'up', type: 'timeseries' };
 
 vi.mock('@/rtk-query/connection', () => ({
@@ -26,7 +27,7 @@ vi.mock('@/rtk-query/telemetryPrometheus', async (importOriginal) => ({
   useListPrometheusMetricsQuery: () => ({}),
   usePrometheusMetricMetadataQuery: () => ({}),
   usePingPrometheusConnectionQuery: () => ({ data: { reachable: true } }),
-  useUpdatePrometheusPanelsMutation: () => [updatePanels],
+  useUpdatePrometheusPanelsMutation: () => useUpdatePanels(),
 }));
 
 vi.mock('@/utils/context/ConnectionWizardContextProvider', () => ({
@@ -88,6 +89,7 @@ describe('TelemetryMetrics', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchPanels.mockReset());
     updatePanels.mockReset();
+    useUpdatePanels.mockReset().mockReturnValue([updatePanels]);
     useGetConnectionsQuery.mockReset();
     useGetConnectionsQuery.mockReturnValue({ data: { connections: [] }, isLoading: false });
   });
@@ -112,27 +114,77 @@ describe('TelemetryMetrics', () => {
 
   it('blocks edits until the selected connection loads, then removes only its own panel', async () => {
     setConnections('staging', 'prod');
+    useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
     const staging = [{ id: 'a', title: 'Staging CPU' }];
     const prod = [
       { id: 'b', title: 'Prod CPU' },
       { id: 'c', title: 'Prod memory' },
     ];
-    const prodRead = Promise.withResolvers<Response>();
-    fetchPanels.mockResolvedValueOnce(Response.json(staging)).mockReturnValueOnce(prodRead.promise);
+    const stagingPath = '/api/telemetry/prometheus/staging/panels';
+    const prodPath = '/api/telemetry/prometheus/prod/panels';
+    const prodRead = Promise.withResolvers<void>();
+    const post = vi.fn();
+    let prodPanels = prod;
+    fetchPanels.mockImplementation(async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (request.method === 'POST') {
+        const body = await request.json();
+        post(path, body);
+        if (path === prodPath) prodPanels = body;
+        return Response.json({});
+      }
+      if (request.method === 'GET' && path === stagingPath) return Response.json(staging);
+      if (request.method === 'GET' && path === prodPath) {
+        await prodRead.promise;
+        return Response.json(prodPanels);
+      }
+      return new Response(null, { status: 404 });
+    });
     renderMetrics();
     expect(await screen.findByRole('button', { name: 'Remove Staging CPU' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Select production' }));
     expect(screen.queryByRole('button', { name: 'Remove Staging CPU' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Add metric' })).toBeDisabled();
     expect(screen.queryByText('No panels yet')).toBeNull();
-    expect(updatePanels).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
 
-    prodRead.resolve(Response.json(prod));
+    prodRead.resolve();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Prod CPU' }));
-    expect(updatePanels).toHaveBeenCalledExactlyOnceWith({
-      connectionID: 'prod',
-      panels: [prod[1]],
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(prodPath, [prod[1]]));
+    await waitFor(() => expect(screen.queryByText('Remove Prod CPU')).not.toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Remove Prod memory' })).toBeEnabled();
+  });
+
+  it('keeps both editor entry points closed when a refetch precedes the click', async () => {
+    setConnections('prod');
+    fetchPanels
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    const { store } = renderMetrics();
+    await screen.findByRole('button', { name: 'Explore metrics' });
+    const endpoint = api.endpoints.getPrometheusPanels;
+    const args = { connectionID: 'prod' };
+    const select = endpoint.select(args);
+    const clickBoth = () => {
+      for (const name of ['Add metric', 'Explore metrics']) {
+        const button = screen.getByRole('button', { name });
+        expect(button).toBeEnabled();
+        button.click();
+      }
+    };
+
+    await act(async () => {
+      const read = store.dispatch(
+        endpoint.initiate(args, { subscribe: false, forceRefetch: true }),
+      );
+      expect(select(store.getState()).status).toBe('pending');
+      clickBoth();
+      await read;
+      expect(select(store.getState()).status).toBe('rejected');
+      clickBoth();
     });
+    expect(screen.queryByLabelText('Panel title')).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
   it('allows the first panel only after a successful empty read', async () => {
