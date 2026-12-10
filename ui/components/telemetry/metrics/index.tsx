@@ -120,11 +120,11 @@ const TelemetryMetrics: React.FC = () => {
   const [durationSec, setDurationSec] = useState(DEFAULT_RANGE.durationSec);
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
-  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [editor, setEditor] = useState<{ saving: boolean; error?: unknown } | null>(null);
 
   const selectConnection = useCallback((id: string) => {
     setConnectionID(id);
-    setExplorerOpen(false);
+    setEditor(null);
   }, []);
 
   useEffect(() => {
@@ -160,22 +160,30 @@ const TelemetryMetrics: React.FC = () => {
   };
 
   const openExplorer = () => {
-    if (getConfirmedPanels()) setExplorerOpen(true);
+    if (getConfirmedPanels()) setEditor({ saving: false });
   };
 
   const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
     const current = getConfirmedPanels();
-    if (!current) return false;
-    updatePanels({ connectionID, panels: edit(current) });
-    return true;
+    if (current) return updatePanels({ connectionID, panels: edit(current) });
   };
 
-  const handleAdd = (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
-    const submitted = persist((current) => [
+  const handleAdd = async (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
+    if (!editor || editor.saving) return;
+    const request = persist((current) => [
       ...current,
       { ...draft, id: newId(), gridPos: nextGridPos(current.length) },
     ]);
-    if (submitted) setExplorerOpen(false);
+    if (!request) return;
+    const pending = { saving: true };
+    setEditor(pending);
+    // A response from a closed editor must not change a newer draft.
+    try {
+      await request.unwrap();
+      setEditor((active) => (active === pending ? null : active));
+    } catch (error) {
+      setEditor((active) => (active === pending ? { saving: false, error } : active));
+    }
   };
 
   const handleRemove = (panel: MetricPanel) => {
@@ -267,7 +275,7 @@ const TelemetryMetrics: React.FC = () => {
       </Toolbar>
 
       {panelLoadError ? (
-        !explorerOpen && <Centered>{panelLoadError}</Centered>
+        !editor && <Centered>{panelLoadError}</Centered>
       ) : !panels ? (
         <Centered>
           <CircularProgress aria-label="Loading saved panels" />
@@ -299,7 +307,7 @@ const TelemetryMetrics: React.FC = () => {
         </Content>
       )}
 
-      <Drawer anchor="right" open={explorerOpen} onClose={() => setExplorerOpen(false)}>
+      <Drawer anchor="right" open={!!editor} onClose={() => setEditor(null)}>
         <DrawerBody>
           <Typography variant="h6">Explore metrics</Typography>
           <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
@@ -308,11 +316,14 @@ const TelemetryMetrics: React.FC = () => {
               : 'Browse and add metrics'}
           </Typography>
           {panelLoadError}
-          {explorerOpen && connectionID && (
+          {editor?.error != null && (
+            <TelemetryError error={editor.error} fallback="Could not save panel" />
+          )}
+          {editor && connectionID && (
             <MetricExplorer
               connectionID={connectionID}
               timeWindow={timeWindow}
-              onAdd={panels ? handleAdd : undefined}
+              onAdd={panels && !editor.saving ? handleAdd : undefined}
             />
           )}
         </DrawerBody>
