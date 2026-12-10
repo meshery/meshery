@@ -71,7 +71,18 @@ mesheryctl design apply [design-name]
 		}
 		return nil
 	},
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: runApply(func(suffix string) applySpinner {
+		return utils.CreateDefaultSpinner(suffix, "")
+	}),
+}
+
+type applySpinner interface {
+	Start()
+	Stop()
+}
+
+func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, args []string) error {
 		var req *http.Request
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -167,7 +178,7 @@ mesheryctl design apply [design-name]
 			return ErrParseDesignFile(err)
 		}
 
-		s := utils.CreateDefaultSpinner("Applying design "+pf.Name, "")
+		s := newSpinner("Applying design " + pf.Name)
 		s.Start()
 		res, err := utils.MakeRequest(req)
 		if err != nil {
@@ -187,7 +198,7 @@ mesheryctl design apply [design-name]
 		}
 		utils.Log.Info(string(body))
 		return nil
-	},
+	}
 }
 
 func multiplePatternsConfirmation(profiles []models.MesheryPattern) int {
