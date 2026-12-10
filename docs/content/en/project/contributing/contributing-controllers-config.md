@@ -577,10 +577,12 @@ use `MachineCtx.WithConnectedK8sContext` for lifecycle-sensitive handler
 attachment, embedded MeshSync restart, and mode reconciliation. When a
 connection is disconnected or disconnecting, `reconcileMeshsyncDeploymentMode`
 reports the reconciliation as skipped (`reconciled = false`, `err = nil`) rather
-than successful, and `applyControllersConfigToConnection` returns early; callers
-(`UpdateConnectionControllersConfig` and `reconcileInheritedDeploymentMode`)
-suppress their mode-changed and apply-completed events and defer reconciliation
-to the next connect. Operator-mode `ApplyControllersConfigToCluster` runs
+than successful, and `applyControllersConfigToConnection` returns early without
+emitting an apply-completed event; `reconcileMeshsyncDeploymentMode` callers
+(`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
+`reconcileInheritedDeploymentMode`) suppress their mode-changed event when
+reconciliation is skipped (or fails) and defer reconciliation to the next
+connect. Operator-mode `ApplyControllersConfigToCluster` runs
 outside that lifecycle lock because it can take up to two minutes. The handler
 checks `IsDisconnected` before starting the apply, but a disconnect can race
 after that check, so an in-flight cluster apply may still complete after
@@ -709,6 +711,8 @@ Unit coverage that exists today:
   `DisconnectAction`. Operator apply coverage verifies that an apply already
   in progress can finish after disconnect without publishing its success event.
   The tests also exercise context snapshots under concurrent refreshes.
+- `server/handlers/connection_action_handler_test.go` - `setMeshsyncMode`
+  event suppression when redeploy fails or the connection is disconnected.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure
