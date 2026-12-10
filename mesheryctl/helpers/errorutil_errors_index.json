@@ -4366,6 +4366,23 @@
         "Check your git remote configuration with 'git remote -v'",
         "Navigate to the root directory of your Meshery fork before running this command"
       ]
+    },
+    {
+      "code": "mesheryctl-1279",
+      "moniker": "ErrDocsReleaseCheckCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1279",
+      "severity": "alert",
+      "shortDescription": "Unable to fetch latest release version",
+      "probableCause": [
+        "The documentation service might be down or unreachable"
+      ],
+      "suggestedRemediation": [
+        "Check your network connection and verify https://docs.meshery.io is accessible"
+      ]
     }
   ],
   "schemaVersion": 2
