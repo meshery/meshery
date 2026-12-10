@@ -1,0 +1,59 @@
+name: Go Vulnerability Check
+
+on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/govulncheck.yml"
+  schedule:
+    - cron: "0 4 * * 1" # Mondays at 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: govulncheck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    name: govulncheck (reachable vulnerabilities)
+    if: github.repository == 'meshery/meshery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+      - name: Scan for reachable vulnerabilities
+        env:
+          # Advisory by default. Set the repository variable GOVULNCHECK_ENFORCE=true
+          # to fail the job when a reachable vulnerability is found.
+          ENFORCE: ${{ vars.GOVULNCHECK_ENFORCE }}
+        run: |
+          set -uo pipefail
+          govulncheck -format text ./... > govulncheck.txt 2>&1
+          status=$?
+          {
+            echo "### govulncheck"
+            echo
+            echo '```'
+            tail -n 80 govulncheck.txt
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          # Exit code 3 means vulnerabilities were found; anything else non-zero is a tool/build failure.
+          if [ "${status}" -eq 3 ]; then
+            echo "::warning title=govulncheck::reachable vulnerabilities found, see the job summary"
+            [ "${ENFORCE:-false}" = "true" ] && exit 1
+            exit 0
+          fi
+          exit "${status}"
