@@ -30,6 +30,11 @@ func TestLoadTestHandler_InvalidNumericParams(t *testing.T) {
 			wantInBody: "invalid t (duration) parameter",
 		},
 		{
+			name:       "empty t",
+			query:      "?name=test&url=http://example.com&t=",
+			wantInBody: "invalid t (duration) parameter",
+		},
+		{
 			name:       "zero t",
 			query:      "?name=test&url=http://example.com&t=0",
 			wantInBody: "invalid t (duration) parameter",
@@ -42,6 +47,11 @@ func TestLoadTestHandler_InvalidNumericParams(t *testing.T) {
 		{
 			name:       "non-numeric c",
 			query:      "?name=test&url=http://example.com&c=xyz",
+			wantInBody: "invalid c (concurrency) parameter",
+		},
+		{
+			name:       "empty c",
+			query:      "?name=test&url=http://example.com&c=",
 			wantInBody: "invalid c (concurrency) parameter",
 		},
 		{

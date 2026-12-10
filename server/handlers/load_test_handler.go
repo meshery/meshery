@@ -397,9 +397,9 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	loadTestOptions.ContentType = contentType
 
 	tt := 1
-	if tStr := q.Get("t"); tStr != "" {
+	if q.Has("t") {
 		var convErr error
-		tt, convErr = strconv.Atoi(tStr)
+		tt, convErr = strconv.Atoi(q.Get("t"))
 		if convErr != nil || tt < 1 {
 			writeJSONError(w, "invalid t (duration) parameter", http.StatusBadRequest)
 			return
@@ -426,9 +426,9 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	}
 
 	cc := 1
-	if cStr := q.Get("c"); cStr != "" {
+	if q.Has("c") {
 		var convErr error
-		cc, convErr = strconv.Atoi(cStr)
+		cc, convErr = strconv.Atoi(q.Get("c"))
 		if convErr != nil || cc < 1 {
 			writeJSONError(w, "invalid c (concurrency) parameter", http.StatusBadRequest)
 			return
