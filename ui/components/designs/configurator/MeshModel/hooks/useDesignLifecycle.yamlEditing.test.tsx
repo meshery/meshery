@@ -16,7 +16,7 @@ import useDesignLifecycle from './useDesignLifecycle';
 
 // The configurator's code editor is controlled by designYaml. When the text it
 // receives differs from what the user just typed, CodeMirror replaces the whole
-// document and the cursor jumps to the end (#15199). js-yaml's dump() drops
+// document and the cursor moves away from where the user typed (#15199). js-yaml's dump() drops
 // comments and normalizes spacing and quoting, so text the user typed is not
 // what dump() produces from the parsed object.
 const typed = [
@@ -58,6 +58,28 @@ describe('useDesignLifecycle YAML editing', () => {
     expect(result.current.designYaml).toBe(halfTyped);
     // The last valid design stays in place until the text parses again.
     expect(result.current.designJson.schemaVersion).toBe('designs.meshery.io/v1beta1');
+  });
+
+  it('regenerates from the last valid design when an outside change lands on half-typed text', () => {
+    // Intended: a rename or settings-form edit applies to designJson, the last
+    // valid design, which is what gets saved. Text that does not parse cannot
+    // carry that change, so the editor shows the design that will be saved.
+    const { result } = renderHook(() => useDesignLifecycle());
+    act(() => {
+      result.current.updateDesignData({ yamlData: typed });
+    });
+    act(() => {
+      result.current.updateDesignData({ yamlData: 'name: Untitled Design\ncomponents: [' });
+    });
+    act(() => {
+      result.current.updateDesignName('Renamed');
+    });
+
+    expect(jsYaml.load(result.current.designYaml)).toEqual({
+      name: 'Renamed',
+      components: [],
+      schemaVersion: 'designs.meshery.io/v1beta1',
+    });
   });
 
   it('still regenerates the YAML when the design changes outside the editor', () => {

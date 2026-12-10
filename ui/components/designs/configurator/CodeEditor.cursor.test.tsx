@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 
 // Load the real @uiw/react-codemirror synchronously instead of through next/dynamic,
@@ -58,7 +58,14 @@ function Configurator() {
 }
 
 describe('Design Configurator code editor (#15199)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('keeps the cursor where the user typed', async () => {
+    // Fake only the interval the typing latch runs on; CodeMirror and React keep
+    // their real timers.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const { container } = render(<Configurator />);
     const view = await waitFor(() => {
       const dom = container.querySelector('.cm-editor') as HTMLElement | null;
@@ -83,9 +90,16 @@ describe('Design Configurator code editor (#15199)', () => {
     // The edit reached the design state, which then re-rendered the editor.
     expect(edits).toHaveBeenLastCalledWith(expect.stringContaining('replicas:'));
     // @uiw/react-codemirror holds back value updates while the user is typing and
-    // applies them once typing pauses (TYPING_TIMOUT, 200ms). Wait past that so a
-    // pending replacement of the document, the cause of the jump, has run.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    // applies them once typing pauses. Its latch counts 200 ticks of a 1ms
+    // setInterval (TYPING_TIMOUT), not wall-clock time, so drive those ticks
+    // directly: past 200 of them, any pending replacement of the document (the
+    // cause of the jump) has run, however slow the machine is.
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    // The latch fired and its scheduler stopped, so nothing is left pending and
+    // the assertions below cannot pass just because they ran too early.
+    expect(vi.getTimerCount()).toBe(0);
 
     expect(view.state.doc.line(2).text).toBe('replicas:');
     expect(view.state.selection.main.head).toBe(firstLineEnd + insert.length);
