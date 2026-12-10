@@ -599,11 +599,9 @@ func TestRemoteProviderInitiateLogin_RefCookieCarriesOnlyThisAttemptsDestination
 	}
 }
 
-// Tests for RemoteProvider.VerifyToken hardening (pre-auth panic via a
-// crafted token cookie, privately reported by Himanish Puri, Nov 2026).
-// VerifyToken runs before authentication, so every field read from the
-// unverified JWT must be checked: a panic here aborts the request.
-// The two repro cases are adapted from the reporter's attached test.
+// Tests for RemoteProvider.VerifyToken input validation: it runs before
+// authentication, so every field read from the unverified JWT must be
+// checked, and a malformed token must yield an error, never a panic.
 
 func buildUnsignedTestJWT(t *testing.T, header, claims map[string]interface{}) string {
 	t.Helper()

@@ -396,9 +396,8 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 		return nil, ErrPraseUnverified(err)
 	}
 	// The token is unverified at this point, so its header and claims are
-	// attacker-controlled and every field read from them must be checked.
-	// An unchecked assertion on a missing or mistyped "kid" panics and
-	// aborts the request before authentication (pre-auth DoS).
+	// caller-supplied and every field read from them must be checked.
+	// An unchecked assertion on a missing or mistyped "kid" would panic.
 	kid, ok := tokenUP.Header["kid"].(string)
 	if !ok || kid == "" {
 		return nil, ErrPraseUnverified(fmt.Errorf("token header missing kid"))
