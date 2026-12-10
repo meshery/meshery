@@ -78,10 +78,11 @@ vi.mock('../../../../utils/hooks/useNotification', () => ({
 }));
 
 import DesignConfigurator from './index';
-import useDesignLifecycle, { INVALID_YAML_NOTICE_DELAY_MS } from './hooks/useDesignLifecycle';
+import useDesignLifecycle from './hooks/useDesignLifecycle';
 
 beforeEach(() => {
   notify.mockClear();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 });
 
 afterEach(() => {
@@ -116,63 +117,41 @@ describe('Design Configurator code editor input', () => {
     expect(editor).toHaveValue(text);
   });
 
-  it('reports a null document as invalid once typing pauses', () => {
-    vi.useFakeTimers();
+  // #25360: the code editor marks parse errors inline (see
+  // CodeEditor.cursor.test.tsx), so typing half-finished YAML raises no
+  // notifications. `components: [a, b]` is invalid from the `[` until the `]`.
+  it('raises no notification while YAML is half-typed, and keeps the last valid design', () => {
+    const { result } = renderHook(() => useDesignLifecycle());
+    const target = 'components: [a, b';
+    typeInto(result.current.updateDesignData, target, target.indexOf('[') + 1);
+    // Not deferred either: nothing fires once typing pauses.
+    act(() => {
+      vi.runAllTimers();
+    });
+
+    expect(notify).not.toHaveBeenCalled();
+    expect(result.current.designJson.name).toBe('Untitled Design');
+    expect(result.current.designYaml).toBe(target);
+  });
+
+  it('raises no notification for a document that is not a design', () => {
     const { result } = renderHook(() => useDesignLifecycle());
     act(() => {
       result.current.updateDesignData({ yamlData: '---\n' });
     });
     act(() => {
-      vi.advanceTimersByTime(INVALID_YAML_NOTICE_DELAY_MS);
+      vi.runAllTimers();
     });
 
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify.mock.calls[0][0]).toMatchObject({
-      message: 'Invalid Yaml Data',
-      details: expect.stringContaining('got an empty document'),
-    });
+    expect(notify).not.toHaveBeenCalled();
     expect(result.current.designJson.name).toBe('Untitled Design');
   });
 
-  // #25360: `components: [a, b]` is invalid from the `[` until the closing `]`.
-  const target = 'components: [a, b';
-  const afterBracket = target.indexOf('[') + 1;
-
-  it('raises one notification for half-typed YAML, after typing pauses', () => {
-    vi.useFakeTimers();
+  it('applies the YAML once it parses to a design again', () => {
     const { result } = renderHook(() => useDesignLifecycle());
-    typeInto(result.current.updateDesignData, target, afterBracket);
-
-    // Nothing while typing...
-    expect(notify).not.toHaveBeenCalled();
-    act(() => {
-      vi.advanceTimersByTime(INVALID_YAML_NOTICE_DELAY_MS);
-    });
-    // ...then one notification for the text the user stopped at.
-    expect(notify).toHaveBeenCalledTimes(1);
-  });
-
-  it('raises no notification when the YAML becomes valid before typing pauses', () => {
-    vi.useFakeTimers();
-    const { result } = renderHook(() => useDesignLifecycle());
-    typeInto(result.current.updateDesignData, `${target}]`, afterBracket);
-    act(() => {
-      vi.advanceTimersByTime(INVALID_YAML_NOTICE_DELAY_MS);
-    });
+    typeInto(result.current.updateDesignData, 'components: [a, b]', 'components: ['.length);
 
     expect(notify).not.toHaveBeenCalled();
     expect(result.current.designJson).toEqual({ components: ['a', 'b'] });
-  });
-
-  it('drops a pending notification when the hook unmounts', () => {
-    vi.useFakeTimers();
-    const { result, unmount } = renderHook(() => useDesignLifecycle());
-    act(() => {
-      result.current.updateDesignData({ yamlData: 'components: [' });
-    });
-    unmount();
-    vi.advanceTimersByTime(INVALID_YAML_NOTICE_DELAY_MS);
-
-    expect(notify).not.toHaveBeenCalled();
   });
 });

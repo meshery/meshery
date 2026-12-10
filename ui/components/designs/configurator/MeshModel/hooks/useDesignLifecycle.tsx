@@ -8,17 +8,8 @@ import {
   useLazyGetDesignQuery,
 } from '@/rtk-query/design';
 
-// How long typing must pause before a YAML parse error is reported.
-export const INVALID_YAML_NOTICE_DELAY_MS = 1000;
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function describeYamlValue(value: unknown): string {
-  if (value === null || value === undefined) return 'an empty document';
-  if (Array.isArray(value)) return 'a list';
-  return `a ${typeof value}`;
 }
 
 export default function useDesignLifecycle() {
@@ -35,24 +26,6 @@ export default function useDesignLifecycle() {
   const [fetchDesign] = useLazyGetDesignQuery();
   // The design most recently parsed from the code editor's own text.
   const designFromEditor = useRef(undefined);
-  // Pending "Invalid Yaml Data" notification for the editor's current text.
-  const invalidYamlNotice = useRef<ReturnType<typeof setTimeout>>(undefined);
-
-  useEffect(() => () => clearTimeout(invalidYamlNotice.current), []);
-
-  // YAML is invalid for most of the time it is being typed, so report a parse
-  // error only once typing pauses, not on every keystroke (#25360). The next
-  // edit cancels it.
-  function reportInvalidYaml(details: string) {
-    invalidYamlNotice.current = setTimeout(() => {
-      notify({
-        message: `Invalid Yaml Data`,
-        event_type: EVENT_TYPES.ERROR,
-        details,
-      });
-    }, INVALID_YAML_NOTICE_DELAY_MS);
-  }
-
   useEffect(
     function updateDesignYamlFromJson() {
       // A design parsed from the editor is already shown as the user typed it.
@@ -226,22 +199,19 @@ export default function useDesignLifecycle() {
   const updateDesignData = ({ yamlData }) => {
     // Keep the editor's text as typed, even while it does not parse yet.
     setDesignyaml(yamlData);
-    // Any earlier parse error is superseded by this edit.
-    clearTimeout(invalidYamlNotice.current);
+    // YAML is invalid for most of the time it is being typed. The code editor
+    // marks parse errors inline at the line they occur, so they are not raised
+    // as notifications here (#25360); the last valid design is kept instead.
     let designData;
     try {
       designData = jsYaml.load(yamlData);
-    } catch (err) {
-      reportInvalidYaml(err.toString());
+    } catch {
       return;
     }
     // A design is a mapping. `---`, `~` and `null` parse to null, and the page
-    // reads designJson.name, so treat anything else as invalid and keep the last
-    // valid design (#25359).
-    if (!isPlainObject(designData)) {
-      reportInvalidYaml(`Expected a design (a YAML mapping), got ${describeYamlValue(designData)}`);
-      return;
-    }
+    // reads designJson.name, so anything else also keeps the last valid design
+    // (#25359).
+    if (!isPlainObject(designData)) return;
     designFromEditor.current = designData;
     setDesignJson(designData);
   };
