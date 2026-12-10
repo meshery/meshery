@@ -58,7 +58,7 @@ jobs:
               }
             }
           ' "$tmp_notes" > meshery-release-notification.html
-          if [ ! -s meshery-release-notification.html ]; then
+          if ! grep -q '[^[:space:]]' meshery-release-notification.html; then
             echo "::error::release notes for ${RELEASE_TAG} are empty after stripping front matter"
             exit 1
           fi
