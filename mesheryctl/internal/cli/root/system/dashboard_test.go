@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -262,13 +263,17 @@ tokens:
 func TestDashboardEndpointLookupContext(t *testing.T) {
 	t.Run("cancelling command context cancels Kubernetes service lookup", func(t *testing.T) {
 		lookupStarted := make(chan struct{})
+		var lookupOnce sync.Once
 		lookupCanceled := make(chan error, 1)
 
 		setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v1/namespaces/meshery/services/meshery" {
-				close(lookupStarted)
+				lookupOnce.Do(func() { close(lookupStarted) })
 				<-r.Context().Done()
-				lookupCanceled <- r.Context().Err()
+				select {
+				case lookupCanceled <- r.Context().Err():
+				default:
+				}
 				return
 			}
 			http.NotFound(w, r)
@@ -281,8 +286,11 @@ func TestDashboardEndpointLookupContext(t *testing.T) {
 		t.Cleanup(func() { dashboardCmd.SetContext(origCtx) })
 
 		go func() {
-			<-lookupStarted
-			cancel()
+			select {
+			case <-lookupStarted:
+				cancel()
+			case <-ctx.Done():
+			}
 		}()
 
 		err := dashboardCmd.RunE(dashboardCmd, nil)
@@ -320,7 +328,7 @@ func TestDashboardEndpointLookupContext(t *testing.T) {
 		meshconfig := setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v1/namespaces/meshery/services/meshery" {
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"meshery","namespace":"meshery"},"spec":{"clusterIP":"10.96.0.10","ports":[{"name":"http","port":%d,"nodePort":%d}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}}`, uiPort, uiPort)
+				_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"meshery","namespace":"meshery"},"spec":{"clusterIP":"127.0.0.1","ports":[{"name":"http","port":%d,"nodePort":%d}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}}`, uiPort, uiPort)
 				return
 			}
 			http.NotFound(w, r)

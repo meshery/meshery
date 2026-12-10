@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -98,6 +99,7 @@ tokens:
 func TestRootCmdDashboardContextPropagation(t *testing.T) {
 	t.Run("cancelling RootCmd context cancels Kubernetes endpoint lookup", func(t *testing.T) {
 		lookupStarted := make(chan struct{})
+		var lookupOnce sync.Once
 		lookupCanceled := make(chan error, 1)
 
 		meshconfig := setupRootDashboardK8sEnv(t, func(w http.ResponseWriter, r *http.Request) {
@@ -106,9 +108,12 @@ func TestRootCmdDashboardContextPropagation(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery","namespace":"meshery"}}]}`)
 			case "/api/v1/namespaces/meshery/services/meshery":
-				close(lookupStarted)
+				lookupOnce.Do(func() { close(lookupStarted) })
 				<-r.Context().Done()
-				lookupCanceled <- r.Context().Err()
+				select {
+				case lookupCanceled <- r.Context().Err():
+				default:
+				}
 			default:
 				http.NotFound(w, r)
 			}
@@ -118,8 +123,11 @@ func TestRootCmdDashboardContextPropagation(t *testing.T) {
 		defer cancel()
 
 		go func() {
-			<-lookupStarted
-			cancel()
+			select {
+			case <-lookupStarted:
+				cancel()
+			case <-ctx.Done():
+			}
 		}()
 
 		RootCmd.SetArgs([]string{"system", "dashboard", "--skip-browser", "--config", meshconfig})
@@ -171,7 +179,7 @@ func TestRootCmdDashboardContextPropagation(t *testing.T) {
 				_, _ = fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery","namespace":"meshery"}}]}`)
 			case "/api/v1/namespaces/meshery/services/meshery":
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"meshery","namespace":"meshery"},"spec":{"clusterIP":"10.96.0.10","ports":[{"name":"http","port":%d,"nodePort":%d}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}}`, uiPort, uiPort)
+				_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"meshery","namespace":"meshery"},"spec":{"clusterIP":"127.0.0.1","ports":[{"name":"http","port":%d,"nodePort":%d}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}}`, uiPort, uiPort)
 			default:
 				http.NotFound(w, r)
 			}
