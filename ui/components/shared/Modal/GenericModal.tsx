@@ -27,6 +27,7 @@ export default function GenericModal({ open, Content, handleClose, container }) 
       <StyledFade in={open}>
         <Box sx={{ outline: 'none', width: '100%', position: 'relative' }}>
           <IconButton
+            aria-label="Close"
             onClick={(e) => {
               e.stopPropagation();
               handleClose();
