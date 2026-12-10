@@ -69,6 +69,8 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 	`,
 	Annotations: linkDocContextCreate,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		contextCreateFlags.URL = strings.TrimSpace(contextCreateFlags.URL)
+		contextCreateFlags.Platform = strings.TrimSpace(contextCreateFlags.Platform)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &contextCreateFlags)
 	},
 	Args: func(_ *cobra.Command, args []string) error {

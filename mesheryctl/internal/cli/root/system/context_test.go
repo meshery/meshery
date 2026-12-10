@@ -433,6 +433,80 @@ func TestContextCreateCmd(t *testing.T) {
 
 }
 
+func TestContextCreateCmdTrimsURLAndPlatform(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	currDir := filepath.Dir(filename)
+	configTemplate, err := os.ReadFile(filepath.Join(currDir, "testdata/context/ExpectedAdd.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name         string
+		url          string
+		platform     string
+		wantEndpoint string
+		wantPlatform string
+	}{
+		{
+			name:         "trims valid values",
+			url:          " http://localhost:9082 ",
+			platform:     " docker ",
+			wantEndpoint: "http://localhost:9082",
+			wantPlatform: "docker",
+		},
+		{
+			name:         "treats whitespace-only values as omitted",
+			url:          "   ",
+			platform:     "\t",
+			wantEndpoint: utils.TemplateContext.Endpoint,
+			wantPlatform: utils.TemplateContext.Platform,
+		},
+	}
+
+	mesheryctlflags.InitValidators(SystemCmd)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetVariables()
+			contextCreateFlags = cmdContextCreateFlags{}
+			for _, flagName := range []string{"url", "platform"} {
+				if flag := createContextCmd.Flags().Lookup(flagName); flag != nil {
+					flag.Changed = false
+				}
+			}
+
+			configPath := filepath.Join(t.TempDir(), "meshconfig.yaml")
+			if err := os.WriteFile(configPath, configTemplate, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			utils.SetupCustomContextEnv(t, configPath)
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			defer buf.Reset()
+			SystemCmd.SetOut(buf)
+			SystemCmd.SetErr(buf)
+			SystemCmd.SetArgs([]string{"context", "create", "trimmed", "--url", tt.url, "--platform", tt.platform})
+			if err := SystemCmd.Execute(); err != nil {
+				t.Fatalf("expected context creation to succeed, got %v", err)
+			}
+
+			if err := viper.ReadInConfig(); err != nil {
+				t.Fatal(err)
+			}
+			mesheryConfig, err := config.GetMesheryCtl(viper.GetViper())
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := mesheryConfig.Contexts["trimmed"]
+			assert.Equal(t, tt.wantEndpoint, created.Endpoint)
+			assert.Equal(t, tt.wantPlatform, created.Platform)
+		})
+	}
+}
+
 func TestContextAddUppercaseCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
