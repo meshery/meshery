@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AddIcon,
   Box,
@@ -118,15 +118,20 @@ const TelemetryMetrics: React.FC = () => {
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [explorerOpen, setExplorerOpen] = useState(false);
 
+  const selectConnection = useCallback((id: string) => {
+    setConnectionID(id);
+    setExplorerOpen(false);
+  }, []);
+
   useEffect(() => {
     if (connections.length === 0) {
-      if (connectionID) setConnectionID('');
+      if (connectionID) selectConnection('');
       return;
     }
     if (!connections.some((c) => c.id === connectionID)) {
-      setConnectionID(connections[0].id);
+      selectConnection(connections[0].id);
     }
-  }, [connections, connectionID]);
+  }, [connections, connectionID, selectConnection]);
 
   const selectedConnection = connections.find((c) => c.id === connectionID);
 
@@ -137,8 +142,7 @@ const TelemetryMetrics: React.FC = () => {
     refetch: refetchPanels,
   } = useGetPrometheusPanelsQuery({ connectionID }, { skip: !canViewMetrics || !connectionID });
   // A save replaces the whole list. Only edit a confirmed list for this connection.
-  const panels =
-    fetchingPanels || panelsError ? undefined : (panelsData as MetricPanel[] | undefined);
+  const panels = fetchingPanels || panelsError ? undefined : panelsData;
   const [updatePanels] = useUpdatePrometheusPanelsMutation();
 
   // Fresh absolute window whenever range or refresh signal changes.
@@ -205,13 +209,22 @@ const TelemetryMetrics: React.FC = () => {
     );
   }
 
+  const panelLoadError = panelsError && !fetchingPanels && (
+    <>
+      <TelemetryError error={panelsError} fallback="Could not load saved panels" />
+      <Button variant="outlined" onClick={() => refetchPanels()}>
+        Retry
+      </Button>
+    </>
+  );
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Toolbar data-testid="telemetry-prometheus-toolbar">
         <ConnectionPicker
           connections={connections}
           value={connectionID}
-          onChange={setConnectionID}
+          onChange={selectConnection}
           label="Prometheus connection"
         />
         {connectionID && (
@@ -238,13 +251,8 @@ const TelemetryMetrics: React.FC = () => {
         />
       </Toolbar>
 
-      {panelsError && !fetchingPanels ? (
-        <Centered>
-          <TelemetryError error={panelsError} fallback="Could not load saved panels" />
-          <Button variant="outlined" onClick={() => refetchPanels()}>
-            Retry
-          </Button>
-        </Centered>
+      {panelLoadError ? (
+        !explorerOpen && <Centered>{panelLoadError}</Centered>
       ) : !panels ? (
         <Centered>
           <CircularProgress aria-label="Loading saved panels" />
@@ -276,7 +284,12 @@ const TelemetryMetrics: React.FC = () => {
         </Content>
       )}
 
-      <Drawer anchor="right" open={explorerOpen && !!panels} onClose={() => setExplorerOpen(false)}>
+      <Drawer
+        key={connectionID}
+        anchor="right"
+        open={explorerOpen}
+        onClose={() => setExplorerOpen(false)}
+      >
         <DrawerBody>
           <Typography variant="h6">Explore metrics</Typography>
           <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
@@ -284,8 +297,13 @@ const TelemetryMetrics: React.FC = () => {
               ? `Browsing ${selectedConnection.name}`
               : 'Browse and add metrics'}
           </Typography>
+          {panelLoadError}
           {connectionID && (
-            <MetricExplorer connectionID={connectionID} timeWindow={timeWindow} onAdd={handleAdd} />
+            <MetricExplorer
+              connectionID={connectionID}
+              timeWindow={timeWindow}
+              onAdd={panels ? handleAdd : undefined}
+            />
           )}
         </DrawerBody>
       </Drawer>

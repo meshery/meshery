@@ -2,12 +2,13 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { SistentThemeProvider } from '@sistent/sistent';
 import type { MetricPanel } from './types';
 
 const useGetConnectionsQuery = vi.fn();
 const getPanels = vi.fn();
 const updatePanels = vi.fn();
-const draft = { title: 'New panel', expr: 'up', type: 'stat' };
+const draft = { title: 'New panel', expr: 'up', type: 'timeseries' };
 
 vi.mock('@/rtk-query/connection', () => ({
   useGetConnectionsQuery: (...args: unknown[]) => useGetConnectionsQuery(...args),
@@ -15,6 +16,9 @@ vi.mock('@/rtk-query/connection', () => ({
 
 vi.mock('@/rtk-query/telemetryPrometheus', () => ({
   useGetPrometheusPanelsQuery: (args: { connectionID: string }) => getPanels(args.connectionID),
+  useLazyQueryPrometheusRangeQuery: () => [vi.fn(), {}],
+  useListPrometheusMetricsQuery: () => ({}),
+  usePrometheusMetricMetadataQuery: () => ({}),
   usePingPrometheusConnectionQuery: () => ({ data: { reachable: true } }),
   useUpdatePrometheusPanelsMutation: () => [updatePanels],
 }));
@@ -43,37 +47,28 @@ vi.mock('./MetricsGrid', () => ({
       </button>
     )),
 }));
-vi.mock('./MetricExplorer', () => ({
-  default: ({ onAdd }: { onAdd: (panel: typeof draft) => void }) => (
-    <button onClick={() => onAdd(draft)}>Save panel</button>
-  ),
-}));
+vi.mock('../common/TimeSeriesChart', () => ({ default: () => null }));
 
-vi.mock('@sistent/sistent', () => ({
-  AddIcon: () => <span />,
-  Box: ({ children, ...props }: { children?: React.ReactNode }) => <div {...props}>{children}</div>,
-  Button: ({ children, onClick, disabled }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button onClick={onClick} disabled={disabled}>
-      {children}
-    </button>
-  ),
-  CircularProgress: () => <div />,
-  Drawer: ({ children, open }: { children?: React.ReactNode; open: boolean }) =>
-    open ? <div>{children}</div> : null,
-  InsertChartIcon: () => <span />,
-  Typography: ({ children }: { children?: React.ReactNode }) => <p>{children}</p>,
-  styled: (Component: unknown) => () => Component,
+vi.mock('@sistent/sistent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sistent/sistent')>()),
   useHasPermission: () => true,
-  useTheme: () => ({
-    palette: {
-      background: { default: '#000' },
-      border: { default: '#333' },
-      icon: { secondary: '#888' },
-    },
-  }),
 }));
 
 import TelemetryMetrics from './index';
+
+const renderMetrics = () =>
+  render(<TelemetryMetrics />, {
+    wrapper: ({ children }) => (
+      <SistentThemeProvider initialMode="light">{children}</SistentThemeProvider>
+    ),
+  });
+
+const enterDraft = () => {
+  fireEvent.change(screen.getByLabelText('Panel title'), { target: { value: draft.title } });
+  fireEvent.change(screen.getByPlaceholderText('PromQL expression'), {
+    target: { value: draft.expr },
+  });
+};
 
 describe('TelemetryMetrics', () => {
   beforeEach(() => {
@@ -84,7 +79,7 @@ describe('TelemetryMetrics', () => {
   });
 
   it('shows the empty state and lists prometheus connections with a plain kind filter', () => {
-    render(<TelemetryMetrics />);
+    renderMetrics();
 
     expect(screen.getByTestId('telemetry-prometheus-empty')).toBeInTheDocument();
     expect(screen.getByText('No Prometheus connections yet')).toBeInTheDocument();
@@ -113,7 +108,7 @@ describe('TelemetryMetrics', () => {
         ? { data: staging, currentData: staging }
         : { data: staging, isFetching: true },
     );
-    const { rerender } = render(<TelemetryMetrics />);
+    const { rerender } = renderMetrics();
     expect(screen.getByRole('button', { name: 'Remove Staging CPU' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Select production' }));
     expect(screen.queryByRole('button', { name: 'Remove Staging CPU' })).toBeNull();
@@ -134,7 +129,7 @@ describe('TelemetryMetrics', () => {
     setConnections('prod');
     const refetch = vi.fn();
     getPanels.mockReturnValue({ isFetching: true, refetch });
-    const { rerender } = render(<TelemetryMetrics />);
+    const { rerender } = renderMetrics();
     expect(screen.getByRole('button', { name: 'Add metric' })).toBeDisabled();
     expect(screen.queryByText('No panels yet')).toBeNull();
 
@@ -150,10 +145,61 @@ describe('TelemetryMetrics', () => {
     getPanels.mockReturnValue({ data: [], currentData: [], refetch });
     rerender(<TelemetryMetrics />);
     fireEvent.click(screen.getByRole('button', { name: 'Explore metrics' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save panel' }));
+    enterDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
     expect(updatePanels).toHaveBeenCalledExactlyOnceWith({
       connectionID: 'prod',
       panels: [expect.objectContaining(draft)],
     });
+  });
+
+  it('keeps the draft and blocks replacements until Retry loads fresh panels', () => {
+    setConnections('prod');
+    const cached = [{ id: 'a', title: 'Cached CPU' }];
+    const fresh = [{ id: 'b', title: 'Fresh memory' }];
+    const refetch = vi.fn();
+    getPanels.mockReturnValue({ currentData: cached, refetch });
+    const { rerender } = renderMetrics();
+    fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
+    enterDraft();
+
+    for (const state of [{ isFetching: true }, { error: { status: 503 } }]) {
+      getPanels.mockReturnValue({ currentData: cached, refetch, ...state });
+      rerender(<TelemetryMetrics />);
+      expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
+      expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue(draft.expr);
+      expect(screen.getByText('Add metric').closest('button')).toBeDisabled();
+      expect(screen.queryByText('Remove Cached CPU')).not.toBeInTheDocument();
+      const save = screen.getByRole('button', { name: 'Add panel' });
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(updatePanels).not.toHaveBeenCalled();
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+    getPanels.mockReturnValue({ currentData: fresh, refetch });
+    rerender(<TelemetryMetrics />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
+    expect(updatePanels).toHaveBeenCalledExactlyOnceWith({
+      connectionID: 'prod',
+      panels: [...fresh, expect.objectContaining(draft)],
+    });
+  });
+
+  it('discards an open draft when the selected connection disappears', async () => {
+    setConnections('staging', 'prod');
+    getPanels.mockReturnValue({ currentData: [] });
+    const { rerender } = renderMetrics();
+    fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
+    enterDraft();
+
+    setConnections('prod');
+    rerender(<TelemetryMetrics />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add metric' }));
+    expect(screen.getByLabelText('Panel title')).toHaveValue('');
+    expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Add panel' })).toBeDisabled();
+    expect(updatePanels).not.toHaveBeenCalled();
   });
 });
