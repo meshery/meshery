@@ -129,6 +129,55 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported GraphQL type declaration"):
             check_sync(schema_with_annotation, self.doc_text)
 
+    def test_rejects_annotated_root_types(self) -> None:
+        for root in ("Query", "Mutation"):
+            with self.subTest(root=root):
+                schema_with_annotation = self.schema_text.replace(
+                    f"type {root} {{", f"type {root} @doc {{", 1
+                )
+                self.assertNotEqual(schema_with_annotation, self.schema_text)
+                with self.assertRaisesRegex(
+                    ValueError, "Unsupported GraphQL type declaration"
+                ):
+                    check_sync(schema_with_annotation, self.doc_text)
+
+    def test_rejects_field_with_adjacent_definition(self) -> None:
+        schema_with_adjacent_field = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map @deprecated(reason: "legacy") undocumented: String\n',
+            1,
+        )
+        self.assertNotEqual(schema_with_adjacent_field, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "cannot parse"):
+            check_sync(schema_with_adjacent_field, self.doc_text)
+
+    def test_accepts_field_directives(self) -> None:
+        schema_with_directive = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map @deprecated(reason: "legacy")\n',
+            1,
+        )
+        self.assertNotEqual(schema_with_directive, self.schema_text)
+        self.assertEqual(check_sync(schema_with_directive, self.doc_text), [])
+
+    def test_rejects_argument_default(self) -> None:
+        schema_with_default = self.schema_text.replace(
+            "profileID: String!): PerfPageResult!",
+            'profileID: String! = "default-profile"): PerfPageResult!',
+            1,
+        )
+        self.assertNotEqual(schema_with_default, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "argument default"):
+            check_sync(schema_with_default, self.doc_text)
+
+    def test_rejects_scalar_second_declaration_on_same_line(self) -> None:
+        schema_with_two_scalars = self.schema_text.replace(
+            "scalar Any\n", "scalar Any scalar Extra\n", 1
+        )
+        self.assertNotEqual(schema_with_two_scalars, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "scalar declaration"):
+            check_sync(schema_with_two_scalars, self.doc_text)
+
     def test_resolves_non_null_mutation_input(self) -> None:
         schema_with_non_null_input = self.schema_text.replace(
             "changeAdapterStatus(input: AdapterStatusInput): Status!",
