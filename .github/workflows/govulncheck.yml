@@ -47,9 +47,36 @@ jobs:
         run: |
           set -uo pipefail
           # The default shell is `bash -e`, so capture the status without aborting the script.
-          status=0
-          govulncheck -format text ./... > govulncheck.txt 2>&1 || status=$?
-          total=$(wc -l < govulncheck.txt)
+          unexpected_status=0
+          vulnerabilities_found=0
+          report="${GITHUB_WORKSPACE}/govulncheck.txt"
+          : > "${report}"
+
+          while IFS= read -r -d '' modfile; do
+            module_dir=$(dirname "${modfile}")
+            echo "=== govulncheck module: ${module_dir} ===" >> "${report}"
+
+            if (cd "${module_dir}" && govulncheck -format text ./... >> "${report}" 2>&1); then
+              scan_status=0
+            else
+              scan_status=$?
+            fi
+
+            echo "=== govulncheck exit: ${scan_status} ===" >> "${report}"
+            echo >> "${report}"
+
+            if [ "${scan_status}" -eq 3 ]; then
+              vulnerabilities_found=1
+            elif [ "${scan_status}" -ne 0 ] && [ "${unexpected_status}" -eq 0 ]; then
+              unexpected_status=${scan_status}
+            fi
+          done < <(find . -name go.mod -not -path './.git/*' -print0 | sort -z)
+
+          if [ "${unexpected_status}" -ne 0 ]; then
+            exit "${unexpected_status}"
+          fi
+
+          total=$(wc -l < "${report}")
           {
             echo "### govulncheck"
             echo
@@ -58,11 +85,11 @@ jobs:
               echo
             fi
             echo '```'
-            tail -n 80 govulncheck.txt
+            tail -n 80 "${report}"
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
           # Exit code 3 means vulnerabilities were found; anything else non-zero is a tool/build failure.
-          if [ "${status}" -eq 3 ]; then
+          if [ "${vulnerabilities_found}" -eq 1 ]; then
             echo "::warning title=govulncheck::reachable vulnerabilities found, see the job summary"
             [ "${ENFORCE:-false}" = "true" ] && exit 1
             exit 0
