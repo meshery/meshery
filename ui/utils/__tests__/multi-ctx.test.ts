@@ -148,10 +148,10 @@ describe('getK8sClusterNamesFromCtxId', () => {
     expect(getK8sClusterNamesFromCtxId(['all'], sampleConfig)).toEqual(['all']);
   });
 
-  it('returns an empty array for an all selection with invalid k8sconfig', () => {
-    expect(getK8sClusterNamesFromCtxId(['all'], null)).toEqual([]);
-    expect(getK8sClusterNamesFromCtxId(['all'], undefined)).toEqual([]);
-    expect(getK8sClusterNamesFromCtxId(['all'], {})).toEqual([]);
+  it('returns ["all"] for an all selection without a valid k8sconfig', () => {
+    expect(getK8sClusterNamesFromCtxId(['all'], null)).toEqual(['all']);
+    expect(getK8sClusterNamesFromCtxId(['all'], undefined)).toEqual(['all']);
+    expect(getK8sClusterNamesFromCtxId(['all'], {})).toEqual(['all']);
   });
 
   it('returns an empty array for invalid selected context inputs', () => {
