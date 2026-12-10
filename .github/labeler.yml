@@ -27,7 +27,7 @@ component/extensions:
 - changed-files:
   - any-glob-to-any-file:
     - "install/docker-extension/**/*"
-    - "ui/components/ExtensionSandbox.js"
+    - "ui/components/ExtensionSandbox.tsx"
     - "ui/remote-component.config.js"
 area/lifecycle:
 - changed-files:
@@ -57,7 +57,7 @@ playground:
 opa:
 - changed-files:
   - any-glob-to-any-file:
-    - "*.rego"
+    - "**/*.rego"
 area/tests:
 - changed-files:
   - any-glob-to-any-file:

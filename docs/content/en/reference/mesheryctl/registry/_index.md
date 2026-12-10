@@ -14,7 +14,7 @@ Manage the capability registry
 
 ## Synopsis
 
-Manage the state and contents of Meshery’s internal registry of capabilities.
+Scaffold, generate, publish, update, and purge models and components in Meshery's capability registry.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -27,10 +27,62 @@ mesheryctl registry [flags]
 
 ## Examples
 
+Scaffold a model-source.yaml for a new model
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl registry [subcommand]
+mesheryctl registry init [model-name] --source [source-url] --category [category] --sub-category [sub-category] --description [description]
+
+</div>
+</div>
+</pre> 
+
+Generate models from a spreadsheet
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [base64-encoded-google-service-account-credential]
+
+</div>
+</div>
+</pre> 
+
+Publish models to Meshery Cloud / Remote Provider
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [output-format]
+
+</div>
+</div>
+</pre> 
+
+Update models from spreadsheets or website
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [base64-encoded-google-service-account-credential]
+
+</div>
+</div>
+</pre> 
+
+Dry run purging models directory, keeping only the latest version of each model
+Run from the root of a meshery/meshery fork; purge operates on ./models
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl registry purge --dry-run
+
+</div>
+</div>
+</pre> 
+
+Purge older model versions, retaining the latest 2 versions per model
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl registry purge --retain 2
 
 </div>
 </div>

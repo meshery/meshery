@@ -1,9 +1,11 @@
 package models
 
 import (
+	"container/list"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
@@ -21,6 +23,15 @@ import (
 const (
 	MeshsyncStoreUpdatesSubject = "meshery-server.meshsync.store"
 	MeshsyncRequestSubject      = "meshery.meshsync.request"
+	// meshsyncEventsSubject carries the MeshSync resource events the handler
+	// persists. Both MeshSync subjects are subscribed with an empty queue
+	// name, so pausing one handler while another connects must unsubscribe
+	// them, or both handlers receive - and persist - the same message.
+	meshsyncEventsSubject = "meshery.meshsync.core"
+
+	componentMetadataCacheMaxEntries = 512
+	componentMetadataCacheTTL        = 5 * time.Minute
+	componentMetadataFallbackTTL     = 1 * time.Minute
 )
 
 type MeshsyncDataHandler struct {
@@ -36,22 +47,44 @@ type MeshsyncDataHandler struct {
 	stopCh       chan struct{}
 	stopOnce     *sync.Once
 	listenerWg   *sync.WaitGroup
+	// eventsChan and storeChan carry the broker's MeshSync messages to the
+	// listener goroutines. Kept on the handler so PauseSubscriptions and
+	// ResumeSubscriptions can unsubscribe and re-subscribe the same channels.
+	// Each is written once by its listener goroutine, and Run waits for both
+	// listeners to subscribe before it returns, so a pause or resume - which
+	// only runs after Run - always sees the stored channel.
+	eventsChan chan *broker.Message
+	storeChan  chan *broker.Message
+	// paused reports whether the MeshSync subscriptions are paused: the
+	// listener goroutines are still running, but the broker delivers nothing
+	// to them until ResumeSubscriptions re-subscribes. PauseSubscriptions and
+	// ResumeSubscriptions are called only from the broker supervisor's
+	// rebuild path, one goroutine, so no lock guards it - and none can be
+	// added: MeshsyncDataHandler is copied by value into
+	// MeshSyncRegistrationData, and a lock value in it trips the vet
+	// copylocks check on those copies.
+	paused bool
+
+	// Pointer so value copies of MeshsyncDataHandler (e.g. MeshSyncRegistrationData)
+	// do not copy a mutex and trip vet copylocks.
+	componentMetadataCache *componentMetadataCache
 }
 
 func NewMeshsyncDataHandler(broker broker.Handler, dbHandler database.Handler, log logger.Handler, provider Provider, userID, connID, instanceID core.Uuid, token string, stopFunc func()) *MeshsyncDataHandler {
 	return &MeshsyncDataHandler{
-		broker:       broker,
-		dbHandler:    dbHandler,
-		log:          log,
-		Provider:     provider,
-		UserID:       userID,
-		ConnectionID: connID,
-		InstanceID:   instanceID,
-		Token:        token,
-		StopFunc:     stopFunc,
-		stopCh:       make(chan struct{}),
-		stopOnce:     &sync.Once{},
-		listenerWg:   &sync.WaitGroup{},
+		broker:                 broker,
+		dbHandler:              dbHandler,
+		log:                    log,
+		Provider:               provider,
+		UserID:                 userID,
+		ConnectionID:           connID,
+		InstanceID:             instanceID,
+		Token:                  token,
+		StopFunc:               stopFunc,
+		stopCh:                 make(chan struct{}),
+		stopOnce:               &sync.Once{},
+		listenerWg:             &sync.WaitGroup{},
+		componentMetadataCache: newComponentMetadataCache(componentMetadataCacheMaxEntries, componentMetadataCacheTTL, componentMetadataFallbackTTL),
 	}
 }
 
@@ -70,15 +103,21 @@ func (mh *MeshsyncDataHandler) IsConnected() bool {
 
 func (mh *MeshsyncDataHandler) Run() error {
 	storeSubscriptionStatusChan := make(chan bool)
+	eventsSubscribed := make(chan struct{})
 	if mh.listenerWg == nil {
 		mh.listenerWg = &sync.WaitGroup{}
 	}
 	// this subscription is independent of whether or not the stale data in the database have been cleaned up
 	mh.listenerWg.Add(1)
-	go mh.subscribeToMeshsyncEvents()
+	go mh.subscribeToMeshsyncEvents(eventsSubscribed)
 
 	mh.listenerWg.Add(1)
 	go mh.subsribeToStoreUpdates(storeSubscriptionStatusChan)
+	// Do not return before the events listener has subscribed: the supervisor
+	// may pause this handler right after it attaches, and an events
+	// subscription that lands after that pause keeps the paused handler
+	// receiving, and the resume then subscribes it a second time.
+	<-eventsSubscribed
 	// to make sure that we don't ask for data before we start listening
 	if <-storeSubscriptionStatusChan {
 		// err := mh.removeStaleObjects()
@@ -94,15 +133,24 @@ func (mh *MeshsyncDataHandler) Run() error {
 	return nil
 }
 
-func (mh *MeshsyncDataHandler) subscribeToMeshsyncEvents() {
+// subscribeToMeshsyncEvents closes subscribed once its subscribe attempt is
+// over, whether or not it succeeded, so Run can wait for it.
+func (mh *MeshsyncDataHandler) subscribeToMeshsyncEvents(subscribed chan<- struct{}) {
 	defer mh.listenerWg.Done()
 
 	eventsChan := make(chan *broker.Message, 1)
 	err := mh.ListenToMeshSyncEvents(eventsChan)
 	if err != nil {
+		close(subscribed)
 		mh.log.Error(ErrBrokerSubscription(err))
 		return
 	}
+	// The channel lives on the handler so ResumeSubscriptions can
+	// re-subscribe it after a pause. Store it only once subscribed: a failed
+	// subscription has no listener, and resuming it would point the broker at
+	// a channel nobody reads.
+	mh.eventsChan = eventsChan
+	close(subscribed)
 	mh.log.Info("subscribed to meshery broker for meshsync events")
 
 	for {
@@ -133,7 +181,7 @@ func (mh *MeshsyncDataHandler) subscribeToMeshsyncEvents() {
 }
 
 func (mh *MeshsyncDataHandler) ListenToMeshSyncEvents(out chan *broker.Message) error {
-	err := mh.broker.SubscribeWithChannel("meshery.meshsync.core", "", out)
+	err := mh.broker.SubscribeWithChannel(meshsyncEventsSubject, "", out)
 	if err != nil {
 		return err
 	}
@@ -151,6 +199,10 @@ func (mh *MeshsyncDataHandler) subsribeToStoreUpdates(statusChan chan bool) {
 		statusChan <- false
 		return
 	}
+	// The channel lives on the handler so ResumeSubscriptions can
+	// re-subscribe it after a pause. Store it only once subscribed, as for
+	// the events channel.
+	mh.storeChan = storeChan
 
 	statusChan <- true
 
@@ -216,8 +268,7 @@ func (mh *MeshsyncDataHandler) Unmarshal(object interface{}) (meshsyncmodel.Kube
 
 // derives the state of the cluster from the events and persists it in the database
 func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) error {
-	mh.dbHandler.Lock()
-	defer mh.dbHandler.Unlock()
+	defer lockDatabaseHandler(&mh.dbHandler)()
 
 	obj, err := mh.Unmarshal(event.Object)
 	if err != nil {
@@ -234,18 +285,16 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 		// Try to update object if Create fails. If MeshSync is restarted, on initial sync the discovered data will have eventType as ADD, but the database would already have the data, leading to conflicts hence try to update the object in such cases.
 		if result.Error != nil {
-			result = mh.dbHandler.Session(&gorm.Session{FullSaveAssociations: true}).Updates(&obj)
-			if result.Error != nil {
-				return ErrDBPut(result.Error)
+			if err := mh.replaceMeshsyncResource(&obj); err != nil {
+				return ErrDBPut(err)
 			}
 		}
 	case broker.Update:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
-		result := mh.dbHandler.Session(&gorm.Session{FullSaveAssociations: true}).Updates(&obj)
-		if result.Error != nil {
-			return ErrDBPut(result.Error)
+		if err := mh.replaceMeshsyncResource(&obj); err != nil {
+			return ErrDBPut(err)
 		}
 		return nil
 	case broker.Delete:
@@ -261,8 +310,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 }
 
 func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.KubernetesResource) error {
-	mh.dbHandler.Lock()
-	defer mh.dbHandler.Unlock()
+	defer lockDatabaseHandler(&mh.dbHandler)()
 	compMetadata, model := mh.getComponentMetadata(object.APIVersion, object.Kind)
 	object.ComponentMetadata = utils.MergeMaps(object.ComponentMetadata, compMetadata)
 	object.Model = model
@@ -272,9 +320,8 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 	go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: *object})
 
 	if result.Error != nil {
-		result = mh.dbHandler.Session(&gorm.Session{FullSaveAssociations: true}).Updates(object)
-		if result.Error != nil {
-			return ErrDBPut(result.Error)
+		if err := mh.replaceMeshsyncResource(object); err != nil {
+			return ErrDBPut(err)
 		}
 		mh.log.Info("Updated object: ", object.KubernetesResourceMeta.Name, "/", object.KubernetesResourceMeta.Namespace, " of kind: ", object.Kind, " in the database")
 		return nil
@@ -284,9 +331,39 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 	return nil
 }
 
+// replaceMeshsyncResource replaces the metadata rows and resource atomically. GORM's
+// association updates insert new key/value rows but do not remove old values.
+func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.KubernetesResource) error {
+	meshsyncmodel.SetID(obj)
+	if obj.ID == "" || obj.KubernetesResourceMeta == nil {
+		return fmt.Errorf("cannot update MeshSync resource without an identity and metadata")
+	}
+	return mh.dbHandler.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ?", obj.ID).Delete(&meshsyncmodel.KubernetesKeyValue{}).Error; err != nil {
+			return err
+		}
+		// A ConfigMap snapshot can clear either content field independently.
+		// GORM skips empty strings in the struct update below.
+		if obj.APIVersion == "v1" && obj.Kind == "ConfigMap" {
+			cleared := map[string]any{}
+			if obj.Data == "" {
+				cleared["data"] = ""
+			}
+			if obj.BinaryData == "" {
+				cleared["binary_data"] = ""
+			}
+			if len(cleared) > 0 {
+				if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", obj.ID).Updates(cleared).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return tx.Session(&gorm.Session{FullSaveAssociations: true}).Updates(obj).Error
+	})
+}
+
 func RemoveStaleObjects(dbHandler database.Handler) error {
-	dbHandler.Lock()
-	defer dbHandler.Unlock()
+	defer lockDatabaseHandler(&dbHandler)()
 
 	// Clear stale meshsync data
 	err := dbHandler.Migrator().DropTable(
@@ -326,14 +403,148 @@ func (mh *MeshsyncDataHandler) requestMeshsyncStore() error {
 	return nil
 }
 
-// Returns metadata for the component identified by apiVersion and kind.
+type componentMetadataKey struct {
+	apiVersion string
+	kind       string
+}
+
+type componentMetadataCacheEntry struct {
+	key       componentMetadataKey
+	data      map[string]interface{}
+	model     string
+	expiresAt time.Time
+}
+
+// componentMetadataCache is a bounded LRU+TTL cache for (apiVersion, kind)
+// component metadata lookups, eliminating repeated N+1 registry queries.
+type componentMetadataCache struct {
+	mu          sync.Mutex
+	maxEntries  int
+	ttl         time.Duration
+	fallbackTTL time.Duration
+	now         func() time.Time
+	items       map[componentMetadataKey]*list.Element
+	order       *list.List
+}
+
+func newComponentMetadataCache(maxEntries int, ttl, fallbackTTL time.Duration) *componentMetadataCache {
+	return &componentMetadataCache{
+		maxEntries:  maxEntries,
+		ttl:         ttl,
+		fallbackTTL: fallbackTTL,
+		now:         time.Now,
+		items:       make(map[componentMetadataKey]*list.Element),
+		order:       list.New(),
+	}
+}
+
+func (c *componentMetadataCache) get(key componentMetadataKey) (map[string]interface{}, string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	elem, ok := c.items[key]
+	if !ok {
+		return nil, "", false
+	}
+	entry := elem.Value.(*componentMetadataCacheEntry)
+	if c.now().After(entry.expiresAt) {
+		c.order.Remove(elem)
+		delete(c.items, key)
+		return nil, "", false
+	}
+	c.order.MoveToFront(elem)
+	return cloneMetadataMap(entry.data), entry.model, true
+}
+
+func cloneMetadataMap(src map[string]interface{}) map[string]interface{} {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]interface{}, len(src))
+	for k, v := range src {
+		dst[k] = cloneMetadataValue(v)
+	}
+	return dst
+}
+
+func cloneMetadataValue(v interface{}) interface{} {
+	switch typed := v.(type) {
+	case map[string]interface{}:
+		return cloneMetadataMap(typed)
+	case []interface{}:
+		if typed == nil {
+			return nil
+		}
+		out := make([]interface{}, len(typed))
+		for i, item := range typed {
+			out[i] = cloneMetadataValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func (c *componentMetadataCache) set(key componentMetadataKey, data map[string]interface{}, model string, ttl time.Duration) {
+	if c.maxEntries <= 0 || ttl <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	expiresAt := c.now().Add(ttl)
+	cloned := cloneMetadataMap(data)
+	if elem, ok := c.items[key]; ok {
+		entry := elem.Value.(*componentMetadataCacheEntry)
+		entry.data = cloned
+		entry.model = model
+		entry.expiresAt = expiresAt
+		c.order.MoveToFront(elem)
+		return
+	}
+	if c.order.Len() >= c.maxEntries {
+		if oldest := c.order.Back(); oldest != nil {
+			c.order.Remove(oldest)
+			delete(c.items, oldest.Value.(*componentMetadataCacheEntry).key)
+		}
+	}
+	entry := &componentMetadataCacheEntry{
+		key:       key,
+		data:      cloned,
+		model:     model,
+		expiresAt: expiresAt,
+	}
+	c.items[key] = c.order.PushFront(entry)
+}
+
+// getComponentMetadata returns metadata for the component identified by apiVersion and kind.
+// The returned definition omits the component schema. Results are cached per handler in a
+// bounded LRU+TTL cache (with a shorter fallback TTL on registry misses).
 // If the component does not exist in the registry, default metadata for k8s component is returned.
 func (mh *MeshsyncDataHandler) getComponentMetadata(apiVersion string, kind string) (data map[string]interface{}, model string) {
-	componentDef := component.ComponentDefinition{} // Retrieve the entire component
+	key := componentMetadataKey{apiVersion: apiVersion, kind: kind}
+	if mh.componentMetadataCache != nil {
+		if cachedData, cachedModel, ok := mh.componentMetadataCache.get(key); ok {
+			return cachedData, cachedModel
+		}
+	}
+
+	componentDef := component.ComponentDefinition{} // Retrieve the component definition
+	cacheable := true
+	cacheTTL := componentMetadataCacheTTL
+	if mh.componentMetadataCache != nil {
+		cacheTTL = mh.componentMetadataCache.ttl
+	}
 	defer func() {
+		// The schema is most of a definition's size and no reader of MeshSync
+		// rows uses it, so it stays in the registry only (meshery#14401).
+		componentDef.Component.Schema = ""
 		data, _ = utils.MarshalAndUnmarshal[component.ComponentDefinition, map[string]interface{}](componentDef)
 		if componentDef.Model != nil {
 			model = componentDef.Model.Name
+		}
+		if mh.componentMetadataCache != nil && cacheable {
+			mh.componentMetadataCache.set(key, data, model, cacheTTL)
 		}
 	}()
 
@@ -345,10 +556,21 @@ func (mh *MeshsyncDataHandler) getComponentMetadata(apiVersion string, kind stri
 	if result.Error != nil {
 		if result.Error == gorm.ErrRecordNotFound {
 			mh.log.Debug("No component definition found for apiVersion: ", apiVersion, " kind: ", kind, ". Using default metadata.")
+			if mh.componentMetadataCache != nil {
+				cacheTTL = mh.componentMetadataCache.fallbackTTL
+			} else {
+				cacheTTL = componentMetadataFallbackTTL
+			}
 		} else if isMissingTableError(result.Error, component.ComponentDefinition{}.TableName()) {
 			mh.log.Debug("Component registry table unavailable while looking up metadata for apiVersion: ", apiVersion, " kind: ", kind, ". Using default metadata.")
+			if mh.componentMetadataCache != nil {
+				cacheTTL = mh.componentMetadataCache.fallbackTTL
+			} else {
+				cacheTTL = componentMetadataFallbackTTL
+			}
 		} else {
 			mh.log.Error(ErrDBRead(result.Error))
+			cacheable = false
 		}
 		// Provide a default or fallback component definition
 		componentDef = component.ComponentDefinition{
@@ -364,8 +586,15 @@ func (mh *MeshsyncDataHandler) getComponentMetadata(apiVersion string, kind stri
 			First(&modelDef)
 		if result.Error == nil {
 			componentDef.Model = &modelDef
-		} else if result.Error != gorm.ErrRecordNotFound && !isMissingTableError(result.Error, modelv1beta1.ModelDefinition{}.TableName()) {
+		} else if result.Error == gorm.ErrRecordNotFound || isMissingTableError(result.Error, modelv1beta1.ModelDefinition{}.TableName()) {
+			if mh.componentMetadataCache != nil {
+				cacheTTL = mh.componentMetadataCache.fallbackTTL
+			} else {
+				cacheTTL = componentMetadataFallbackTTL
+			}
+		} else {
 			mh.log.Error(ErrDBRead(result.Error))
+			cacheable = false
 		}
 	}
 
@@ -385,9 +614,9 @@ func isMissingTableError(err error, tableName string) bool {
 }
 
 func (mh *MeshsyncDataHandler) Resync() error {
-	if mh.broker.Info() == broker.NotConnected {
+	if !mh.IsConnected() {
 		mh.log.Warnf("Resync meshsync: broker is not connected")
-		return nil
+		return fmt.Errorf("MeshSync broker is not connected")
 	}
 	err := mh.broker.Publish(MeshsyncRequestSubject, &broker.Message{
 		Request: &broker.RequestObject{
@@ -426,4 +655,55 @@ func (mh *MeshsyncDataHandler) Stop() {
 
 		mh.listenerWg.Wait()
 	})
+}
+
+// PauseSubscriptions unsubscribes the handler's MeshSync subjects so a
+// reconnecting broker connection stops delivering messages to it, without
+// stopping the handler itself: the listener goroutines keep running, and the
+// subscriptions are restored by ResumeSubscriptions. The broker supervisor
+// pauses the old handler while a replacement connects, so the two handlers
+// cannot receive - and persist - the same message. Idempotent, and safe to
+// call on a handler whose subscriptions never started.
+func (mh *MeshsyncDataHandler) PauseSubscriptions() {
+	if mh == nil || mh.broker == nil {
+		return
+	}
+	if mh.paused {
+		return
+	}
+	mh.paused = true
+	for _, subject := range []string{meshsyncEventsSubject, MeshsyncStoreUpdatesSubject} {
+		if err := mh.broker.Unsubscribe(subject); err != nil {
+			mh.log.Error(ErrBrokerSubscription(err))
+		}
+	}
+}
+
+// ResumeSubscriptions re-subscribes the MeshSync subjects paused by
+// PauseSubscriptions, so the handler receives messages again. A no-op unless
+// the handler is paused, and a no-op once the handler is stopped: a stopped
+// handler's broker connection is closed, so re-subscribing would only fail.
+func (mh *MeshsyncDataHandler) ResumeSubscriptions() {
+	if mh == nil || mh.broker == nil {
+		return
+	}
+	if !mh.paused {
+		return
+	}
+	mh.paused = false
+	select {
+	case <-mh.stopSignal():
+		return
+	default:
+	}
+	if mh.eventsChan != nil {
+		if err := mh.broker.SubscribeWithChannel(meshsyncEventsSubject, "", mh.eventsChan); err != nil {
+			mh.log.Error(ErrBrokerSubscription(err))
+		}
+	}
+	if mh.storeChan != nil {
+		if err := mh.broker.SubscribeWithChannel(MeshsyncStoreUpdatesSubject, "", mh.storeChan); err != nil {
+			mh.log.Error(ErrBrokerSubscription(err))
+		}
+	}
 }

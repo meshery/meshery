@@ -37,12 +37,12 @@ description: Log in to Meshery Server from mesheryctl and get an authentication 
     ```
 
     ```text
-    -rw-rw-r-- 1 ubuntu ubuntu  39 Dec 21 06:13 auth.json
+    -rw------- 1 ubuntu ubuntu  39 Dec 21 06:13 auth.json
     -rw-rw-r-- 1 ubuntu ubuntu 260 Dec 21 06:04 config.yaml
     -rw-rw-r-- 1 ubuntu ubuntu 988 Dec 21 06:04 meshery.yaml
     ```
 
-    `mesheryctl` writes the token to the file that the current context's token entry points to in `~/.meshery/config.yaml`. That file is `~/.meshery/auth.json` unless you changed it with `mesheryctl system token`.
+    `mesheryctl` writes the token to the file that the current context's token entry points to in `~/.meshery/config.yaml`. That file is `~/.meshery/auth.json` unless you changed it with `mesheryctl system token`. The token file is readable only by you (mode `0600`); `mesheryctl system login` also tightens an existing token file that an older release left readable by other users. On Windows, where file modes do not control access, `mesheryctl` instead replaces the file's access control list so that only your user account can access it, stops it inheriting permissions from its folder, and checks the result before reporting success.
 
 ## Log in from a machine without a browser
 
@@ -66,11 +66,34 @@ If `mesheryctl` runs on a machine with no browser, such as a remote server or a 
     mesheryctl system token create my-token -f /path/to/auth.json --set
     ```
 
+    When the active context has a provider set, its provider must match the `meshery-provider` value in the token file. If they differ, switch to a context for the token's provider or re-authenticate. Local and its legacy `None` alias are treated as the same provider.
+
 5. Run `mesheryctl system check` and confirm that it reports no authentication error.
+
+## Create an account from the CLI
+
+`mesheryctl system signup` creates a Layer5 Cloud account without a browser, then signs you in with it. It needs a running Meshery Server, an interactive terminal, and a remote provider with the account sign-up API enabled, and it does not work with the Local provider.
+
+```bash
+mesheryctl system signup -p Meshery
+```
+
+1. Enter your email address and name (or pass `--email`, `--first-name` and `--last-name`), then choose a password. The password is always typed at a masked prompt (one `*` per character) and confirmed; there is no password flag.
+2. `mesheryctl` solves a short proof-of-work challenge, then the provider emails you a six-digit verification code.
+3. Type the code at the prompt. Type `r` to have a new code sent; the previous code stops working.
+4. When the address is verified, `mesheryctl` saves an API token for the current context in the same token file `mesheryctl system login` uses (mode `0600`). The token is never printed.
+
+The token is a Layer5 Cloud API token that Cloud names after the client, `mesheryctl`. The sign-up contract does not set an expiry for it: a Cloud API token expires only if it carries an `expiresAt`, and one without it never expires. Cloud API tokens can be revoked; manage your tokens on the Cloud [tokens page](https://cloud.meshery.io/security/tokens). `mesheryctl system logout` only empties the local token file; it does not revoke the token.
+
+If an account already exists for the email address, the command stops and tells you to run `mesheryctl system login`. If the command stops after the code was sent, finish through the link in the verification email and then run `mesheryctl system login`; starting `signup` again for the same address is refused.
 
 ## Log out
 
-`mesheryctl system logout` empties the token file for the current context. Run `mesheryctl system login` again to get a new token.
+`mesheryctl system logout` empties the token file for the current context. Run
+`mesheryctl system login` again to get a new token.
+In a Local provider context, the empty token is valid for Local operation.
+Remote provider commands stop with an authentication error after logout; they do
+not accept the empty token as valid authentication.
 
 For every `mesheryctl` command and flag, see the [`mesheryctl` command reference]({{< ref "reference/mesheryctl/_index.md" >}}).
 
