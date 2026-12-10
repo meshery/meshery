@@ -39,7 +39,7 @@ When a query is showing what you want:
 3. Optionally set a **unit** for axis/value formatting.
 4. Select **Add panel**. The explorer closes on success or shows the save error.
 
-Your draft survives list reloads and failed saves until you switch connections.
+Drafts survive list reloads and errors until dismissal or a connection switch.
 Wait for a fresh list to add or remove panels. Panels stay with the connection.
 
 ## Read the grid
