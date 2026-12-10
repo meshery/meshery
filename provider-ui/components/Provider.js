@@ -162,9 +162,9 @@ function summarizeCapabilities(capabilities) {
 
 // Returns the label to render for a provider. Prefers the friendly
 // providerName the remote published in /capabilities; falls back to the
-// registration key lowercased - that key is the URL host when the remote
-// was unreachable at boot (so it is a URL fragment and should not carry
-// arbitrary uppercase the user typed into PROVIDER_BASE_URLS).
+// registration key lowercased - that key is the URL host, or the full URL
+// when a later listed URL shares that host, so it should not carry arbitrary
+// uppercase the user typed into PROVIDER_BASE_URLS.
 function formatProviderLabel(key, provider) {
   const name = provider?.providerName;
   if (name) return name;
@@ -678,7 +678,13 @@ export default function Provider() {
     setIsLoading(true);
     const existingQueryString = window.location.search;
     const existingQueryParams = new URLSearchParams(existingQueryString);
-    existingQueryParams.append("provider", encodeURIComponent(provider));
+    // URLSearchParams encodes the key itself. Encoding it beforehand as well
+    // would make the server decode a key such as "127.0.0.1:9876" or a full
+    // URL to "127.0.0.1%3A9876", which matches no provider, and send the user
+    // back here. set, not append: the server reads the first provider
+    // parameter, so one already in this page's address would override the
+    // choice.
+    existingQueryParams.set("provider", provider);
     window.location.href = `/api/provider?${existingQueryParams.toString()}`;
   };
 
