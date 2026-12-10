@@ -26,6 +26,7 @@ import useKubernetesHook, {
   useNatsController,
 } from '@/utils/hooks/useKubernetesHook';
 import { TooltipWrappedConnectionChip } from './ConnectionChip';
+import { ControllerLogsButton, controllerHasLogs } from './controllerLogs';
 import { CONTROLLER_STATES, MESHSYNC_DEPLOYMENT_TYPE } from '../../utils/Enum';
 import { formatToTitleCase } from '../../utils/utils';
 import { KUBERNETES } from '@/constants/common';
@@ -297,6 +298,9 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                       iconSrc="/static/img/integrations/meshery-operator.svg"
                       width="9rem"
                     />
+                    {controllerHasLogs(operatorState) && (
+                      <ControllerLogsButton connectionId={connection.id} controller="operator" />
+                    )}
                   </ListItem>
                 </List>
               </OperationButton>
@@ -314,6 +318,12 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                           iconSrc="/static/img/extensions/meshsync.svg"
                           width="9rem"
                         />
+                        {controllerHasLogs(meshSyncState) && (
+                          <ControllerLogsButton
+                            connectionId={connection.id}
+                            controller="meshsync"
+                          />
+                        )}
                       </ListItem>
                     </List>
                   </Grid2>
@@ -328,6 +338,9 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                           iconSrc="/static/img/integrations/nats-icon-color.svg"
                           width="9rem"
                         />
+                        {controllerHasLogs(natsState) && (
+                          <ControllerLogsButton connectionId={connection.id} controller="broker" />
+                        )}
                       </ListItem>
                     </List>
                   </Grid2>

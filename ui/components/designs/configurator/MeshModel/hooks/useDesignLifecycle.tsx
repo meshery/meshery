@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as jsYaml from 'js-yaml';
 import { useNotification } from '../../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../../lib/event-types';
@@ -20,9 +20,16 @@ export default function useDesignLifecycle() {
   const [updatePatternFile] = useUpdatePatternFileMutation();
   const [deletePatternFile] = useDeletePatternFileMutation();
   const [fetchDesign] = useLazyGetDesignQuery();
+  // The design most recently parsed from the code editor's own text.
+  const designFromEditor = useRef(undefined);
 
   useEffect(
     function updateDesignYamlFromJson() {
+      // A design parsed from the editor is already shown as the user typed it.
+      // Regenerating it with dump() drops comments and rewrites values (`key:`
+      // becomes `key: null`), so the editor would replace its whole document and
+      // move the cursor (#15199).
+      if (designJson === designFromEditor.current) return;
       setDesignyaml(jsYaml.dump(designJson));
     },
     [designJson],
@@ -56,7 +63,13 @@ export default function useDesignLifecycle() {
         id: referKey,
         schemaVersion,
         version,
-        component,
+        // LazyComponentForm loads the schema for componentDefinition.apiVersion (the
+        // most recent apiVersion for its API group and kind); save that version so the design declares
+        // the schema its configuration was built from.
+        component: {
+          ...component,
+          version: componentDefinition.apiVersion || component?.version,
+        },
         displayName: name,
         model: {
           name: modelName,
@@ -181,8 +194,11 @@ export default function useDesignLifecycle() {
   };
 
   const updateDesignData = ({ yamlData }) => {
+    // Keep the editor's text as typed, even while it does not parse yet.
+    setDesignyaml(yamlData);
     try {
       const designData = jsYaml.load(yamlData);
+      designFromEditor.current = designData;
       setDesignJson(designData);
     } catch (err) {
       notify({
