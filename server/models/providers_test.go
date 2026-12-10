@@ -93,6 +93,24 @@ func TestResolveProviderKeyWithProbe_ResolvesCanonicalRemoteName(t *testing.T) {
 	}
 }
 
+// UnregisteredEnforcedProviderRemedy tells operators to set PROVIDER to a URL
+// listed in PROVIDER_BASE_URLS because that form resolves without contacting the
+// provider. Nothing answers for these remotes, and ResolveProviderKey never
+// probes, so only the address match can resolve them.
+func TestResolveProviderKey_ResolvesUnprobedRemoteByURL(t *testing.T) {
+	meshery := newTestRemoteProvider(t, "https://cloud.meshery.io")
+	meshery.Initialize()
+	layer5 := newTestRemoteProvider(t, "https://cloud.layer5.io")
+	layer5.Initialize()
+	providers := map[string]Provider{"cloud.meshery.io": meshery, "cloud.layer5.io": layer5}
+
+	for _, pinned := range []string{"https://cloud.layer5.io", "https://cloud.layer5.io/"} {
+		if key, ok := ResolveProviderKey(pinned, providers); !ok || key != "cloud.layer5.io" {
+			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", pinned, key, ok, "cloud.layer5.io")
+		}
+	}
+}
+
 func TestRestrictToEnforcedProvider(t *testing.T) {
 	local := &DefaultLocalProvider{}
 	local.Initialize()
