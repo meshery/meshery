@@ -678,6 +678,12 @@ func TestInitValidatorsPreservesCommandContext(t *testing.T) {
 		}
 	})
 
+	t.Run("returns without panicking when command is nil", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			InitValidators(nil)
+		})
+	})
+
 	t.Run("falls back to background context when command context is nil", func(t *testing.T) {
 		cmd := &cobra.Command{Use: "test"}
 
