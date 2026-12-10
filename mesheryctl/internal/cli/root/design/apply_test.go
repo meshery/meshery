@@ -246,6 +246,7 @@ func TestApplyCmd(t *testing.T) {
 type applyTestSpinner struct {
 	started bool
 	active  bool
+	stops   int
 }
 
 func (s *applyTestSpinner) Start() {
@@ -254,6 +255,7 @@ func (s *applyTestSpinner) Start() {
 }
 
 func (s *applyTestSpinner) Stop() {
+	s.stops++
 	s.active = false
 }
 
@@ -284,7 +286,7 @@ func TestApplyCmdDeploymentError(t *testing.T) {
 	}
 
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, ".", "design", resetVariables)
-	if !spinner.started || spinner.active {
-		t.Errorf("deployment spinner after HTTP 500: started=%t, active=%t, want started and stopped", spinner.started, spinner.active)
+	if !spinner.started || spinner.active || spinner.stops != 1 {
+		t.Errorf("deployment spinner after HTTP 500: started=%t, active=%t, stops=%d, want started and stopped exactly once", spinner.started, spinner.active, spinner.stops)
 	}
 }
