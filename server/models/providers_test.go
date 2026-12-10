@@ -323,3 +323,24 @@ func TestResolveProviderKey_SharedAdvertisedURLIsAmbiguous(t *testing.T) {
 		}
 	}
 }
+
+// A remote can advertise a providerUrl that is another remote's configured
+// base URL. The configured base URL is what the operator listed and wrote in
+// PROVIDER or a chooser link, so it selects that remote rather than making the
+// two ambiguous.
+func TestResolveProviderKey_ConfiguredURLWinsOverAdvertisedURL(t *testing.T) {
+	providers := map[string]Provider{}
+	for _, baseURL := range []string{"https://provider-a.invalid", "https://provider-b.invalid"} {
+		remote := newTestRemoteProvider(t, baseURL)
+		remote.SetProviderProperties(ProviderProperties{
+			ProviderName: "Meshery",
+			ProviderType: RemoteProviderType,
+			ProviderURL:  "https://provider-b.invalid",
+		})
+		providers[strings.TrimPrefix(baseURL, "https://")] = remote
+	}
+
+	if key, ok := ResolveProviderKey("https://provider-b.invalid", providers); !ok || key != "provider-b.invalid" {
+		t.Fatalf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", "https://provider-b.invalid", key, ok, "provider-b.invalid")
+	}
+}
