@@ -3,7 +3,6 @@ package kubernetes
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -180,18 +179,21 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// not exist yet (the operator is still coming up) are skipped and
 			// re-applied on the next connect or configuration change.
 			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
-				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
-				if errClient != nil {
-					machinectx.log.Error(ErrConnectAction(errClient))
-				} else if lifecycleCtx.Err() == nil {
-					// Derive from the connection's lifecycle context so Disconnect/Delete
-					// cancels in-flight cluster applies without tying them to the HTTP request.
-					applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
-					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
-						machinectx.log.Error(errApply)
-					}
-					cancelApply()
-				}
+				onInitial, onConverged, onExhausted := BuildControllersConfigEventCallbacks(
+					machinectx.log,
+					connectionID,
+					false,
+					func(severity events.EventSeverity, description string, metadata map[string]interface{}) {
+						machinectx.EmitControllersConfigEvent(provider, token, userUUID, systemID, connectionID, severity, description, metadata)
+					},
+				)
+				_, _ = machinectx.ApplyAndConvergeControllersConfig(ControllersConfigReconcileRequest{
+					K8sContext:   k8sCtx,
+					MergedConfig: mergedControllersConfig,
+					OnInitial:    onInitial,
+					OnConverged:  onConverged,
+					OnExhausted:  onExhausted,
+				})
 			}
 
 			// Atomic check and exit under setupLock
