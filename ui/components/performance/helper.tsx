@@ -36,3 +36,22 @@ export function buildPerformanceRunUrl(
   const queryString = queryParts.join('&');
   return `${baseURL}${baseURL.includes('?') ? '&' : '?'}${queryString}`;
 }
+
+type CalendarRange = Date[] | { start: Date; end: Date };
+
+/**
+ * getCalendarRangeBounds returns the first and last date of a
+ * react-big-calendar range. Day and Week views pass an array of the visible
+ * dates, Month view passes { start, end }. Returns null when the range has
+ * no dates, so callers can skip the update instead of falling back silently.
+ */
+export function getCalendarRangeBounds(
+  range: CalendarRange | null | undefined,
+): { start: Date; end: Date } | null {
+  if (Array.isArray(range)) {
+    if (range.length === 0) return null;
+    return { start: range[0], end: range[range.length - 1] };
+  }
+  if (!range?.start || !range?.end) return null;
+  return { start: range.start, end: range.end };
+}
