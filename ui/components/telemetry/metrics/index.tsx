@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useStore } from 'react-redux';
 import {
   AddIcon,
   Box,
@@ -12,7 +13,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
-import {
+import telemetryPrometheusApi, {
   useGetPrometheusPanelsQuery,
   usePingPrometheusConnectionQuery,
   useUpdatePrometheusPanelsMutation,
@@ -90,6 +91,9 @@ const newId = () =>
  */
 const TelemetryMetrics: React.FC = () => {
   const theme = useTheme();
+  const store = useStore<{
+    [telemetryPrometheusApi.reducerPath]: ReturnType<typeof telemetryPrometheusApi.reducer>;
+  }>();
   const { openCreateConnection } = useConnectionWizardModal();
   const canViewMetrics = useHasPermission(Keys.MesherySystemViewMetrics);
 
@@ -148,23 +152,25 @@ const TelemetryMetrics: React.FC = () => {
   // Fresh absolute window whenever range or refresh signal changes.
   const timeWindow = useMemo(() => resolveWindow(durationSec), [durationSec, refreshSignal]);
 
-  const persist = async (next: MetricPanel[]) => {
-    try {
-      await updatePanels({ connectionID, panels: next }).unwrap();
-    } catch {
-      /* invalidation will resync */
-    }
+  const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
+    const entry = telemetryPrometheusApi.endpoints.getPrometheusPanels.select({ connectionID })(
+      store.getState(),
+    );
+    if (!entry.isSuccess) return false;
+    updatePanels({ connectionID, panels: edit(entry.data) });
+    return true;
   };
 
   const handleAdd = (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
-    if (!panels) return;
-    const panel: MetricPanel = { ...draft, id: newId(), gridPos: nextGridPos(panels.length) };
-    persist([...panels, panel]);
-    setExplorerOpen(false);
+    const submitted = persist((current) => [
+      ...current,
+      { ...draft, id: newId(), gridPos: nextGridPos(current.length) },
+    ]);
+    if (submitted) setExplorerOpen(false);
   };
 
   const handleRemove = (panel: MetricPanel) => {
-    if (panels) persist(panels.filter((p) => p.id !== panel.id));
+    persist((current) => current.filter((p) => p.id !== panel.id));
   };
 
   if (!canViewMetrics) {
@@ -298,7 +304,7 @@ const TelemetryMetrics: React.FC = () => {
               : 'Browse and add metrics'}
           </Typography>
           {panelLoadError}
-          {connectionID && (
+          {explorerOpen && connectionID && (
             <MetricExplorer
               connectionID={connectionID}
               timeWindow={timeWindow}

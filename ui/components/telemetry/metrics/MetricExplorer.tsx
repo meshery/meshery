@@ -127,11 +127,6 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
   const handleAdd = () => {
     if (!canAdd) return;
     onAdd({ title: title.trim(), expr: expr.trim(), type, unit: unit.trim() || undefined });
-    // Reset the query-specific fields, keep the metric list state.
-    setExpr('');
-    setTitle('');
-    setUnit('');
-    setPreview(null);
   };
 
   return (
