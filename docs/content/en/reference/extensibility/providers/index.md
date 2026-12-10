@@ -255,7 +255,7 @@ Accepted values:
 - Any other registered remote provider name
 - A remote provider's base URL as listed in `PROVIDER_BASE_URLS`
 
-A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if the provider answers at startup, and the server refuses to start otherwise.
+A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if its capabilities load at startup, from the provider or from [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) when that is set, and the server refuses to start otherwise. Remote providers are registered by host, so when two listed base URLs share a host, only the later one is registered.
 
 Example: `PROVIDER=Local`
 
