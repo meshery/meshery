@@ -19,7 +19,7 @@ type LoadTestPrefsInput =
   | null
   | undefined;
 
-const toPositiveNumber = (value: unknown, fallback: number) => {
+export const toPositiveInt = (value: unknown, fallback = DEFAULT_LOAD_TEST_PREFS.c) => {
   const parsedValue =
     typeof value === 'number'
       ? value
@@ -27,7 +27,8 @@ const toPositiveNumber = (value: unknown, fallback: number) => {
         ? Number(value)
         : NaN;
 
-  return Number.isFinite(parsedValue) && parsedValue > 0 ? parsedValue : fallback;
+  const truncated = Math.trunc(parsedValue);
+  return Number.isFinite(parsedValue) && truncated >= 1 ? truncated : fallback;
 };
 
 const toNonNegativeNumber = (value: unknown, fallback: number) => {
@@ -62,7 +63,7 @@ const toLoadGenerator = (value: unknown) =>
     : DEFAULT_LOAD_TEST_PREFS.gen;
 
 export const normalizeLoadTestPrefs = (loadTestPrefs: LoadTestPrefsInput = {}) => ({
-  c: toPositiveNumber(loadTestPrefs?.c, DEFAULT_LOAD_TEST_PREFS.c),
+  c: toPositiveInt(loadTestPrefs?.c, DEFAULT_LOAD_TEST_PREFS.c),
   qps: toNonNegativeNumber(loadTestPrefs?.qps, DEFAULT_LOAD_TEST_PREFS.qps),
   t: toDuration(loadTestPrefs?.t),
   gen: toLoadGenerator(loadTestPrefs?.gen),
