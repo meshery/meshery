@@ -206,6 +206,9 @@ func GetFlagValidator() *FlagValidator {
 }
 
 func InitValidators(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
 	flagValidator := GetFlagValidator()
 	parentCtx := cmd.Context()
 	if parentCtx == nil {
