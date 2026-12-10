@@ -263,8 +263,8 @@ func (h *Handler) ProviderUIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.log != nil {
 			h.log.Errorf(
-				"enforced provider %q is not registered in h.config.Providers; serving the provider-selection UI instead of looping. Register %q in PROVIDERS or unset PROVIDER on this deployment.",
-				h.Provider, h.Provider,
+				"enforced provider %q is not registered in h.config.Providers; serving the provider-selection UI instead of looping. %s",
+				h.Provider, models.UnregisteredEnforcedProviderRemedy,
 			)
 		}
 	} else if h.config.PlaygroundBuild && h.log != nil {
