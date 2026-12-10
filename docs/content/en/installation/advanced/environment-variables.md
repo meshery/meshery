@@ -41,6 +41,9 @@ It leaves out test-only variables, such as `RUN_INTEGRATION_TESTS` and `PATH_TO_
 | `SKIP_DOWNLOAD_EXTENSIONS` | `false` | Skips downloading or refreshing remote provider extension packages. Existing local packages can still be used. | `SKIP_DOWNLOAD_EXTENSIONS=true make server` |
 | `PLAYGROUND` | `false` | Enables playground-specific behavior, including provider preselection flows and playground-oriented post-login redirects. | `PLAYGROUND=true PROVIDER=Meshery make server-local` |
 
+For anonymous-user URL requirements, see the
+[provider login flow]({{< ref "reference/extensibility/providers/index.md" >}}).
+
 The current built-in `PROVIDER_BASE_URLS` default is the list of **active**
 providers in [`install/providers.env`](https://github.com/meshery/meshery/blob/master/install/providers.env),
 which is the single source of truth propagated to every install artifact by

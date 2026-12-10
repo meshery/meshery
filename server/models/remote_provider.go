@@ -533,10 +533,34 @@ func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
 	}
 }
 
+// resolveProviderURL parses the configured provider URL and rejects values
+// that cannot address a remote endpoint. url.Parse accepts empty and relative
+// strings, which would otherwise only fail later in client.Do and be
+// misreported as an unreachable provider.
+func resolveProviderURL(raw string) (*url.URL, error) {
+	providerURL, err := url.Parse(raw)
+	if err != nil {
+		return nil, ErrUrlParse(err)
+	}
+	providerURL.Scheme = strings.ToLower(providerURL.Scheme)
+	if providerURL.Scheme != "http" && providerURL.Scheme != "https" {
+		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has unsupported scheme %q", raw, providerURL.Scheme))
+	}
+	if providerURL.Hostname() == "" {
+		return nil, ErrUrlParse(fmt.Errorf("provider URL %q has no scheme or host", raw))
+	}
+	return providerURL, nil
+}
+
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
-	providerURL, _ := url.Parse(l.GetProviderURL())
 	errorUI := "/error"
+	providerURL, err := resolveProviderURL(l.GetProviderURL())
+	if err != nil {
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
 	if !exists {
@@ -555,7 +579,13 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 	data := bytes.NewReader(buf)
 
 	client := &http.Client{}
-	newReq, _ := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	newReq, err := http.NewRequest("POST", anonnymouseUserEp.String(), data)
+	if err != nil {
+		err = ErrDoRequest(err, http.MethodPost, anonnymouseUserEp.String())
+		l.Log.Error(err)
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
 
 	newReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 
