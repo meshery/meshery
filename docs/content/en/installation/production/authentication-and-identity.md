@@ -47,7 +47,7 @@ Two environment variables control provider behavior. Set them via the Helm chart
 (`env.*`) or your deployment's environment. See the
 [environment variables reference]({{< ref "installation/advanced/environment-variables.md" >}}).
 
-- **`PROVIDER`** - hard-enforces a single provider at **server boot**. Set it to your Remote Provider's registered name (for example `Meshery`) or to its base URL as listed in `PROVIDER_BASE_URLS`. A URL resolves without contacting the provider, while a name the provider publishes resolves only if its capabilities load at startup, from the provider or from `PROVIDER_CAPABILITIES_FILEPATH` when that is set. When it is set to a remote, the Local Provider is not registered and cannot be selected via the chooser, cookie, header, or `?provider=`. Setting `PROVIDER=Local` (or the legacy alias `None`) pins the Local Provider; avoid that in production. If `PROVIDER` is set but does not match a registered provider, Meshery **refuses to start** rather than falling back to the chooser.
+- **`PROVIDER`** - hard-enforces a single provider at **server boot**. Set it to your Remote Provider's registered name (for example `Meshery`) or to its base URL as listed in `PROVIDER_BASE_URLS`. A URL resolves without contacting the provider, while a name the provider publishes resolves only if its capabilities load at startup, from the provider or from `PROVIDER_CAPABILITIES_FILEPATH` when that is set, and only if no other listed remote publishes the same name. When it is set to a remote, the Local Provider is not registered and cannot be selected via the chooser, cookie, header, or `?provider=`. Setting `PROVIDER=Local` (or the legacy alias `None`) pins the Local Provider; avoid that in production. If `PROVIDER` is set but does not match a registered provider, Meshery **refuses to start** rather than falling back to the chooser.
 - **`PROVIDER_BASE_URLS`** - the comma-separated list of Remote Provider base URLs Meshery registers at startup. Restrict this to the provider you intend to pin rather than the full default list. This setting is read at process start; change it and restart (for example with `helm upgrade`) to re-point an existing deployment. Provider-bound data does not migrate. `mesheryctl system provider switch` changes `PROVIDER` only, never this list - see [below](#preselecting-the-provider).
 
 ```bash
@@ -130,7 +130,10 @@ authorization is expressed through the provider model. Production notes:
 - For tightly egress-restricted or offline environments, capabilities can be
   loaded from a local file via `PROVIDER_CAPABILITIES_FILEPATH` instead of the
   provider's endpoint. Use this deliberately; it pins capabilities rather than
-  fetching the provider's current set.
+  fetching the provider's current set. Every remote in `PROVIDER_BASE_URLS`
+  loads the same file, so pair it with a single `PROVIDER_BASE_URLS` entry: with
+  more than one listed, a `PROVIDER` naming the file's `providerName` stops the
+  server from starting.
 - `SKIP_DOWNLOAD_EXTENSIONS` controls whether provider extension packages are
   downloaded/refreshed; existing local packages can still be used.
 

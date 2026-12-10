@@ -499,7 +499,9 @@ environment permits**:
 - **Pin the capabilities document.** `PROVIDER_CAPABILITIES_FILEPATH` loads capabilities
   from a local file instead of the provider's endpoint, which fixes the extension set for a
   deployment. Use it deliberately: it pins capabilities rather than tracking the provider's
-  current set. See
+  current set. Every remote in `PROVIDER_BASE_URLS` loads the same file, so list only the
+  provider you pin there; with more than one listed, a `PROVIDER` naming the file's
+  `providerName` stops the server from starting. See
   [PROVIDER_CAPABILITIES_FILEPATH]({{< ref "reference/extensibility/providers/index.md#provider_capabilities_filepath" >}}).
 - **Pre-package for air-gapped and regulated environments.** Ship a reviewed extension
   package in your own container image with

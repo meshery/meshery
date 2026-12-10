@@ -173,7 +173,7 @@ When the `PROVIDER` environment variable is set (e.g., `PROVIDER=Local` or `PROV
 2. Provider selection UI is bypassed; cookie, header, and `?provider=` cannot select a different provider.
 3. User is redirected directly to `/user/login`.
 4. Login flow proceeds as described above based on provider type.
-5. If `PROVIDER` is set but cannot be resolved to a registered provider, Meshery refuses to start (it does not fall back to the chooser).
+5. If `PROVIDER` is set but cannot be resolved to exactly one registered provider, Meshery refuses to start (it does not fall back to the chooser). A name that more than one listed remote publishes resolves to none of them.
 6. Changing `PROVIDER` on an existing deployment requires a restart. It is not a build-time flag. Re-login is required; data does not migrate between providers.
 
 Boot-time work is unaffected by the pin. Model seeding, connection seeding, and
@@ -257,6 +257,8 @@ Accepted values:
 
 A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if its capabilities load at startup, from the provider or from [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) when that is set, and the server refuses to start otherwise. Remote providers are registered by host, so when two listed base URLs share a host, only the later one is registered.
 
+A name must identify one remote. When more than one listed remote publishes the name set in `PROVIDER`, the server refuses to start rather than pin one of them, and its error lists each of their base URLs. This always happens when [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) is set and `PROVIDER_BASE_URLS` lists more than one URL, because every listed remote then publishes the file's `providerName`. Set `PROVIDER` to the base URL of the remote you mean, or list only that URL in `PROVIDER_BASE_URLS`.
+
 Example: `PROVIDER=Local`
 
 When set, users are automatically directed to the specified provider's login flow upon accessing Meshery.
@@ -267,6 +269,8 @@ This environment variable allows you to specify a local file path to load provid
 - Offline development and testing
 - Environments with restricted network access
 - Ensuring consistent provider capabilities across deployments
+
+Every remote listed in `PROVIDER_BASE_URLS` loads this one file, so each of them publishes the file's `providerName`. To pin a remote with [`PROVIDER`](#provider) while this is set, list only that remote's URL in `PROVIDER_BASE_URLS`, or set `PROVIDER` to its URL; a `PROVIDER` naming the file's `providerName` while more than one URL is listed stops the server from starting.
 
 Example: `PROVIDER_CAPABILITIES_FILEPATH=/path/to/capabilities.json`
 
