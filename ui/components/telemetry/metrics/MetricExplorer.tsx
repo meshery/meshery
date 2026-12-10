@@ -29,7 +29,7 @@ import { PANEL_TYPES, type MetricMetadata, type MetricPanel } from './types';
 interface MetricExplorerProps {
   connectionID: string;
   timeWindow: TimeWindow;
-  onAdd: (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => void;
+  onAdd: ((draft: Omit<MetricPanel, 'id' | 'gridPos'>) => void) | undefined;
 }
 
 const Section = styled(Box)(({ theme }) => ({
@@ -122,7 +122,7 @@ const MetricExplorer: React.FC<MetricExplorerProps> = ({ connectionID, timeWindo
     }
   };
 
-  const canAdd = expr.trim() !== '' && title.trim() !== '';
+  const canAdd = !!onAdd && expr.trim() !== '' && title.trim() !== '';
 
   const handleAdd = () => {
     if (!canAdd) return;
