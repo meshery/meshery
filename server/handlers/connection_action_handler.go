@@ -207,29 +207,35 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	// controller-status SSE stream reflects the deploy/undeploy progress.
 	// Detach from the request lifecycle but keep context values (token, etc.).
 	detachedCtx := context.WithoutCancel(req.Context())
-	// The goroutine builds its failure event from its own copy of the builder:
-	// Build() returns a pointer into the builder, so sharing eventBuilder would
-	// let the failure event overwrite the success event built below. The copy
-	// keeps the operation's OperationID.
+	// Keep the failure builder independent from the success builder. Build()
+	// returns a pointer into the builder, and both events must retain the
+	// operation's shared OperationID without overwriting each other.
 	failureBuilder := *eventBuilder
 	go func() {
-		if _, rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider); rerr != nil {
+		reconciled, rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider)
+		if rerr != nil {
 			h.log.Error(rerr)
 			event := failureBuilder.WithSeverity(events.Error).
 				WithDescription(fmt.Sprintf("MeshSync mode saved as '%s' but redeploy failed for connection %s", newMode, updated.Name)).
 				WithMetadata(map[string]any{"error": rerr, "connectionId": connectionID}).Build()
 			h.persistAndPublish(provider, token, userID, event)
+			return
 		}
-	}()
 
-	description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
-	event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
-		"meshsyncDeploymentModeOld": oldMode,
-		"meshsyncDeploymentModeNew": newMode,
-		"connectionId":              connectionID,
-	}).Build()
-	h.persistAndPublish(provider, token, userID, event)
-	h.log.Info(description)
+		// A disconnected connection is a successful skip, not a completed redeploy.
+		if !reconciled {
+			return
+		}
+
+		description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
+		event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
+			"meshsyncDeploymentModeOld": oldMode,
+			"meshsyncDeploymentModeNew": newMode,
+			"connectionId":              connectionID,
+		}).Build()
+		h.persistAndPublish(provider, token, userID, event)
+		h.log.Info(description)
+	}()
 
 	writeJSONMessage(w, updated, http.StatusOK)
 }
