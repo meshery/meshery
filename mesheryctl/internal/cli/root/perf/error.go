@@ -2,6 +2,7 @@ package perf
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshkit/errors"
 )
@@ -30,6 +31,7 @@ const (
 	ErrConvertQPSCode               = "mesheryctl-1162"
 	ErrPerfProfileServerCode        = "mesheryctl-1245"
 	ErrProfileTraversalCode         = "mesheryctl-1265"
+	ErrAmbiguousProfileCode         = "mesheryctl-1279"
 )
 
 func ErrReadFilepath(err error) error {
@@ -198,4 +200,12 @@ func ErrProfileTraversal() error {
 		[]string{"The matching performance profile pages changed or were inconsistent during lookup"},
 		[]string{"Profiles were added, deleted, or reordered during lookup, or the provider returned inconsistent pagination data"},
 		[]string{"Rerun the command to refresh the matching profile list", formatErrorWithReference()})
+}
+
+func ErrAmbiguousProfile(profileName string, ids []string) error {
+	return errors.New(ErrAmbiguousProfileCode, errors.Alert,
+		[]string{"Multiple performance profiles found"},
+		[]string{fmt.Sprintf("%d performance profiles are named %q (IDs: %s), and interactive selection is unavailable when --yes is set or no terminal is attached", len(ids), profileName, strings.Join(ids, ", "))},
+		[]string{"Multiple saved performance profiles share the same name"},
+		[]string{"Re-run with --profile-id <id> using one of the matching profile IDs", "Run interactively without --yes to select a profile", formatErrorWithReference()})
 }
