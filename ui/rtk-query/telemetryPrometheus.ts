@@ -1,4 +1,5 @@
 import { api, mesheryApiPath } from './index';
+import type { MetricPanel } from '@/components/telemetry/metrics/types';
 
 /**
  * RTK Query slice for the Prometheus-native telemetry API (backend routes under
@@ -9,13 +10,12 @@ import { api, mesheryApiPath } from './index';
  * resolve label values, run PromQL, and save panels per connection.
  */
 
-const TAGS = {
-  PANELS: 'PrometheusPanels',
-};
+const panelTag = 'PrometheusPanels';
+const taggedApi = api.enhanceEndpoints({ addTagTypes: [panelTag] });
 
 const base = (connectionID: string) => `telemetry/prometheus/${connectionID}`;
 
-const telemetryPrometheusApi = api.injectEndpoints({
+const telemetryPrometheusApi = taggedApi.injectEndpoints({
   endpoints: (builder) => ({
     // Health-check a Prometheus connection (reachability + version).
     pingPrometheusConnection: builder.query({
@@ -79,13 +79,14 @@ const telemetryPrometheusApi = api.injectEndpoints({
     }),
 
     // Read the user's saved panels for a connection.
-    getPrometheusPanels: builder.query({
+    getPrometheusPanels: builder.query<MetricPanel[], { connectionID: string }>({
       query: ({ connectionID }) => ({
         url: mesheryApiPath(`${base(connectionID)}/panels`),
         method: 'GET',
         credentials: 'include',
+        validateStatus: (response, body) => response.ok && Array.isArray(body),
       }),
-      providesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
+      providesTags: (_result, _err, arg) => [{ type: panelTag, id: arg.connectionID }],
     }),
 
     // Replace the user's saved panels for a connection.
@@ -97,7 +98,7 @@ const telemetryPrometheusApi = api.injectEndpoints({
         headers: { 'Content-Type': 'application/json' },
         body: panels,
       }),
-      invalidatesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
+      invalidatesTags: (_result, _err, arg) => [{ type: panelTag, id: arg.connectionID }],
     }),
   }),
 });
