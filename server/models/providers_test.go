@@ -98,15 +98,15 @@ func TestResolveProviderKeyWithProbe_ResolvesCanonicalRemoteName(t *testing.T) {
 // provider. Nothing answers for these remotes, and ResolveProviderKey never
 // probes, so only the address match can resolve them.
 func TestResolveProviderKey_ResolvesUnprobedRemoteByURL(t *testing.T) {
-	meshery := newTestRemoteProvider(t, "https://cloud.meshery.io")
-	meshery.Initialize()
-	layer5 := newTestRemoteProvider(t, "https://cloud.layer5.io")
-	layer5.Initialize()
-	providers := map[string]Provider{"cloud.meshery.io": meshery, "cloud.layer5.io": layer5}
+	first := newTestRemoteProvider(t, "https://provider-a.invalid")
+	first.Initialize()
+	second := newTestRemoteProvider(t, "https://provider-b.invalid")
+	second.Initialize()
+	providers := map[string]Provider{"provider-a.invalid": first, "provider-b.invalid": second}
 
-	for _, pinned := range []string{"https://cloud.layer5.io", "https://cloud.layer5.io/"} {
-		if key, ok := ResolveProviderKey(pinned, providers); !ok || key != "cloud.layer5.io" {
-			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", pinned, key, ok, "cloud.layer5.io")
+	for _, pinned := range []string{"https://provider-b.invalid", "https://provider-b.invalid/"} {
+		if key, ok := ResolveProviderKey(pinned, providers); !ok || key != "provider-b.invalid" {
+			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", pinned, key, ok, "provider-b.invalid")
 		}
 	}
 }
