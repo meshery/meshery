@@ -8073,6 +8073,26 @@
         "Request a command that exists in the image with the `command` query parameter.",
         "Attach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
       ]
+    },
+    {
+      "code": "meshery-server-1520",
+      "moniker": "ErrMarkAllReadCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1520",
+      "severity": "alert",
+      "shortDescription": "Could not mark all notifications as read.",
+      "probableCause": [
+        "The database is unavailable.",
+        "The remote provider is unreachable or rejected the request.",
+        "The current provider does not support event persistence."
+      ],
+      "suggestedRemediation": [
+        "Retry the request.",
+        "Verify the configured provider is reachable and supports event persistence."
+      ]
     }
   ],
   "schemaVersion": 2
