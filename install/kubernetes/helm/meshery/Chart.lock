@@ -1,0 +1,27 @@
+dependencies:
+- name: meshery-istio
+  repository: ""
+  version: 0.7.0
+- name: meshery-linkerd
+  repository: ""
+  version: 0.7.0
+- name: meshery-consul
+  repository: ""
+  version: 0.7.0
+- name: meshery-kuma
+  repository: ""
+  version: 0.7.0
+- name: meshery-nsm
+  repository: ""
+  version: 0.7.0
+- name: meshery-traefik-mesh
+  repository: ""
+  version: 0.7.0
+- name: meshery-cilium
+  repository: ""
+  version: 0.7.0
+- name: meshery-operator
+  repository: file://../meshery-operator
+  version: 1.0.7
+digest: sha256:c126275c3afbdfa9de51fded7da45b2d1763eda9c71b46dbee167a19d23a4a4f
+generated: "2026-12-11T06:36:16.451323415Z"
