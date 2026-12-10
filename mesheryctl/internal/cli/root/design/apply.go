@@ -171,6 +171,7 @@ mesheryctl design apply [design-name]
 		s.Start()
 		res, err := utils.MakeRequest(req)
 		if err != nil {
+			s.Stop()
 			return err
 		}
 

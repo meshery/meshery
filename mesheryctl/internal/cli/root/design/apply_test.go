@@ -3,6 +3,7 @@ package design
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -218,6 +219,21 @@ func TestApplyCmd(t *testing.T) {
 			ExpectError:    true,
 			IsOutputGolden: false,
 			ExpectedError:  ErrDesignNotFound("missing-design"),
+		},
+		{
+			Name: "given a deployment returns HTTP 500 when design apply then a status error is returned",
+			Args: []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			URLs: []utils.MockURL{
+				{
+					Method:       http.MethodPost,
+					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					Response:     "apply.designDeploy.error.golden",
+					ResponseCode: http.StatusInternalServerError,
+				},
+			},
+			Token:         filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:   true,
+			ExpectedError: utils.ErrMesheryServerInternalError(errors.New("deployment failed\n")),
 		},
 	}
 
