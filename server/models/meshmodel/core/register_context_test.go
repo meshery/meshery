@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,7 +70,47 @@ func TestGetK8sMeshModelComponentsWithContext_CanceledBeforeRequest(t *testing.T
 	cancel()
 
 	_, err := GetK8sMeshModelComponentsWithContext(ctx, kubeconfigFor(server.URL))
-	if err == nil {
-		t.Fatal("expected an error for an already-canceled context, got nil")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got: %v", err)
+	}
+}
+
+func TestExtractCRDsFromManifestsWithContext_CanceledBeforeExtraction(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	contents := []apiResult{
+		{path: "apis/example.com/v1", content: []byte("{}")},
+		{path: "apis/another.example.com/v1", content: []byte("{}")},
+	}
+
+	extractorCalls := 0
+	extractor := func(string, []string) ([]crdResponse, error) {
+		extractorCalls++
+		return nil, nil
+	}
+
+	_, err := extractCRDsFromManifestsWithContextAndExtractor(
+		ctx,
+		contents,
+		nil,
+		extractor,
+	)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got: %v", err)
+	}
+
+	if extractorCalls != 0 {
+		t.Fatalf("expected extractor not to run, got %d calls", extractorCalls)
+	}
+
+	for _, path := range []string{
+		"apis/example.com/v1",
+		"apis/another.example.com/v1",
+	} {
+		if !strings.Contains(err.Error(), path) {
+			t.Errorf("expected cancellation error to contain path %q, got: %v", path, err)
+		}
 	}
 }

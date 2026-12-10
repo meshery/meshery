@@ -175,6 +175,7 @@ func mergeAllAPIResultsWithContext(ctx context.Context, content []byte, cli *kub
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
 	var index OpenAPIV3Response
 	if err := json.Unmarshal(content, &index); err != nil {
 		return nil, fmt.Errorf("failed to decode Kubernetes OpenAPI v3 index: %w", err)
@@ -200,6 +201,7 @@ func mergeAllAPIResultsWithContext(ctx context.Context, content []byte, cli *kub
 		if apiPath == "" {
 			apiPath = key
 		}
+
 		documents = append(documents, apiDocument{
 			path: apiPath,
 			url:  requestURL,
@@ -210,20 +212,35 @@ func mergeAllAPIResultsWithContext(ctx context.Context, content []byte, cli *kub
 	succeeded := make([]bool, len(documents))
 	errs := make([]error, len(documents))
 
+	// This per-registration limit keeps request fan-out conservative for an
+	// individual API server. It is not a process-wide concurrency limit.
 	const maxConcurrentRequests = 8
 	semaphore := make(chan struct{}, maxConcurrentRequests)
 
 	var wg sync.WaitGroup
 
 	for i := range documents {
+		if err := ctx.Err(); err != nil {
+			errs[i] = fmt.Errorf(
+				"failed to fetch OpenAPI document for API group %s: %w",
+				documents[i].path,
+				err,
+			)
+			continue
+		}
+
 		select {
 		case semaphore <- struct{}{}:
 		case <-ctx.Done():
-			errs[i] = ctx.Err()
+			errs[i] = fmt.Errorf(
+				"failed to fetch OpenAPI document for API group %s: %w",
+				documents[i].path,
+				ctx.Err(),
+			)
 			continue
 		}
-		wg.Add(1)
 
+		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			defer func() {
@@ -231,6 +248,16 @@ func mergeAllAPIResultsWithContext(ctx context.Context, content []byte, cli *kub
 			}()
 
 			document := documents[i]
+
+			if err := ctx.Err(); err != nil {
+				errs[i] = fmt.Errorf(
+					"failed to fetch OpenAPI document for API group %s: %w",
+					document.path,
+					err,
+				)
+				return
+			}
+
 			response := cli.KubeClient.RESTClient().
 				Get().
 				RequestURI(document.url).
@@ -269,24 +296,66 @@ func mergeAllAPIResultsWithContext(ctx context.Context, content []byte, cli *kub
 // extractCRDsFromManifests extracts CRD schemas from manifest responses, preserving
 // the API path for any failures so errors identify the specific failing API group.
 func extractCRDsFromManifests(contents []apiResult, arrAPIResources []string) ([]crdResponse, error) {
-	crds, err := extractCRDsFromManifestsWith(contents, arrAPIResources, getCRDsFromManifest)
+	return extractCRDsFromManifestsWithContext(
+		context.Background(),
+		contents,
+		arrAPIResources,
+	)
+}
+
+// extractCRDsFromManifestsWithContext extracts CRD schemas while respecting
+// cancellation between manifest extraction jobs.
+func extractCRDsFromManifestsWithContext(
+	ctx context.Context,
+	contents []apiResult,
+	arrAPIResources []string,
+) ([]crdResponse, error) {
+	crds, err := extractCRDsFromManifestsWithContextAndExtractor(
+		ctx,
+		contents,
+		arrAPIResources,
+		getCRDsFromManifest,
+	)
 	if err != nil {
-		return crds, patterncore.ErrGetK8sComponents(err)
+		return crds, wrapK8sComponentsError(err)
 	}
 	return crds, nil
 }
 
-// extractCRDsFromManifestsWith processes manifests using a bounded worker pool.
-// Results and errors are collected by input index to preserve deterministic ordering.
+// extractCRDsFromManifestsWith preserves the existing helper API for callers
+// and tests that do not need context cancellation.
 func extractCRDsFromManifestsWith(
 	contents []apiResult,
 	arrAPIResources []string,
 	extract func(string, []string) ([]crdResponse, error),
 ) ([]crdResponse, error) {
+	return extractCRDsFromManifestsWithContextAndExtractor(
+		context.Background(),
+		contents,
+		arrAPIResources,
+		extract,
+	)
+}
+
+// extractCRDsFromManifestsWithContextAndExtractor processes manifests using a
+// bounded worker pool. Results and errors are collected by input index to
+// preserve deterministic ordering.
+func extractCRDsFromManifestsWithContextAndExtractor(
+	ctx context.Context,
+	contents []apiResult,
+	arrAPIResources []string,
+	extract func(string, []string) ([]crdResponse, error),
+) ([]crdResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	if len(contents) == 0 {
 		return nil, nil
 	}
 
+	// This per-registration limit bounds concurrent CUE extraction work.
+	// It is not a process-wide concurrency limit.
 	const maxWorkers = 4
 
 	type manifestResult struct {
@@ -298,6 +367,7 @@ func extractCRDsFromManifestsWith(
 	jobs := make(chan int)
 
 	workerCount := min(maxWorkers, len(contents))
+
 	var workers sync.WaitGroup
 	workers.Add(workerCount)
 
@@ -306,6 +376,15 @@ func extractCRDsFromManifestsWith(
 			defer workers.Done()
 
 			for index := range jobs {
+				if err := ctx.Err(); err != nil {
+					path := contents[index].path
+					if path != "" {
+						err = fmt.Errorf("%s: %w", path, err)
+					}
+					results[index] = manifestResult{err: err}
+					continue
+				}
+
 				res := contents[index]
 				extractedCRDs, err := extract(string(res.content), arrAPIResources)
 
@@ -321,9 +400,34 @@ func extractCRDsFromManifestsWith(
 		}()
 	}
 
+sendJobs:
 	for index := range contents {
-		jobs <- index
+		if err := ctx.Err(); err != nil {
+			for remaining := index; remaining < len(contents); remaining++ {
+				cancelErr := err
+				if contents[remaining].path != "" {
+					cancelErr = fmt.Errorf("%s: %w", contents[remaining].path, err)
+				}
+				results[remaining] = manifestResult{err: cancelErr}
+			}
+			break
+		}
+
+		select {
+		case jobs <- index:
+		case <-ctx.Done():
+			err := ctx.Err()
+			for remaining := index; remaining < len(contents); remaining++ {
+				cancelErr := err
+				if contents[remaining].path != "" {
+					cancelErr = fmt.Errorf("%s: %w", contents[remaining].path, err)
+				}
+				results[remaining] = manifestResult{err: cancelErr}
+			}
+			break sendJobs
+		}
 	}
+
 	close(jobs)
 	workers.Wait()
 
@@ -340,9 +444,22 @@ func extractCRDsFromManifestsWith(
 	return crds, errors.Join(errs...)
 }
 
-// GetK8sMeshModelComponents fetches Kubernetes CRDs and OpenAPI definitions using the given kubeconfig and converts them into MeshModel component definitions.
-// When only some API groups fail OpenAPI fetch or discovery, the components of the healthy groups
-// are returned together with the joined error; it fails with no components only when nothing is usable.
+// wrapK8sComponentsError preserves context cancellation causes while
+// retaining Meshery's descriptive Kubernetes registration error.
+func wrapK8sComponentsError(err error) error {
+	wrapped := patterncore.ErrGetK8sComponents(err)
+
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return errors.Join(wrapped, err)
+	}
+
+	return wrapped
+}
+
+// GetK8sMeshModelComponents fetches Kubernetes CRDs and OpenAPI definitions
+// using the given kubeconfig and converts them into MeshModel component definitions.
+// When only some API groups fail OpenAPI fetch or discovery, the components of the
+// healthy groups are returned alongside the joined error.
 func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefinition, error) {
 	return GetK8sMeshModelComponentsWithContext(context.Background(), kubeconfig)
 }
@@ -353,27 +470,27 @@ func GetK8sMeshModelComponentsWithContext(ctx context.Context, kubeconfig []byte
 	}
 	cli, err := kubernetes.New(kubeconfig)
 	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+		return nil, wrapK8sComponentsError(err)
 	}
 	req := cli.KubeClient.RESTClient().Get().RequestURI("/openapi/v3")
 	versionResult, err := cli.KubeClient.RESTClient().Get().RequestURI("/version").Do(ctx).Raw()
 	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+		return nil, wrapK8sComponentsError(err)
 	}
 	var k8sversion apiversion.Info
 	if err := json.Unmarshal(versionResult, &k8sversion); err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+		return nil, wrapK8sComponentsError(err)
 	}
 	var customResources = make(map[string]bool)
 	crdresult, err := cli.KubeClient.RESTClient().Get().RequestURI("/apis/apiextensions.k8s.io/v1/customresourcedefinitions").Do(ctx).Raw()
 	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+		return nil, wrapK8sComponentsError(err)
 	}
 
 	var xcrd crd
 	err = json.Unmarshal(crdresult, &xcrd)
 	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+		return nil, wrapK8sComponentsError(err)
 	}
 	for _, item := range xcrd.Items {
 		customResources[item.Spec.Names.Kind] = true
@@ -381,31 +498,36 @@ func GetK8sMeshModelComponentsWithContext(ctx context.Context, kubeconfig []byte
 	res := req.Do(ctx)
 	content, err := res.Raw()
 	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+		return nil, wrapK8sComponentsError(err)
 	}
 	contents, fetchErr := mergeAllAPIResultsWithContext(ctx, content, cli)
 	if len(contents) == 0 {
 		if fetchErr == nil {
 			fetchErr = errors.New("the Kubernetes OpenAPI v3 index lists no API group documents")
 		}
-		return nil, patterncore.ErrGetK8sComponents(fetchErr)
+		return nil, wrapK8sComponentsError(fetchErr)
 	}
 	apiResources, discoveryErr := getAPIRes(cli)
 	if len(apiResources) == 0 {
 		if discoveryErr == nil {
 			discoveryErr = errors.New("the Kubernetes API discovery returned no resources")
 		}
-		return nil, patterncore.ErrGetK8sComponents(errors.Join(fetchErr, discoveryErr))
+		return nil, wrapK8sComponentsError(errors.Join(fetchErr, discoveryErr))
 	}
 
 	var arrAPIResources []string
+
 	kindToNamespace := make(map[string]bool)
+
 	for res, api := range apiResources {
 		kindToNamespace[api.Kind] = api.Namespaced
 		arrAPIResources = append(arrAPIResources, res)
 	}
-	crds, extractErr := extractCRDsFromManifests(contents, arrAPIResources)
+
+	crds, extractErr := extractCRDsFromManifestsWithContext(ctx, contents, arrAPIResources)
+
 	components := make([]component.ComponentDefinition, 0)
+
 	for _, crd := range crds {
 		m := make(map[string]interface{})
 		m[customResourceKey] = customResources[crd.kind]
@@ -443,14 +565,14 @@ func GetK8sMeshModelComponentsWithContext(ctx context.Context, kubeconfig []byte
 		components = append(components, c)
 	}
 	if fetchErr != nil {
-		fetchErr = patterncore.ErrGetK8sComponents(fetchErr)
+		fetchErr = wrapK8sComponentsError(fetchErr)
 	}
 	if discoveryErr != nil {
-		discoveryErr = patterncore.ErrGetK8sComponents(discoveryErr)
+		discoveryErr = wrapK8sComponentsError(discoveryErr)
 	}
 	err = errors.Join(fetchErr, discoveryErr, extractErr)
 	if len(components) == 0 && err == nil {
-		return nil, patterncore.ErrGetK8sComponents(errors.New("no Kubernetes components could be generated from the fetched OpenAPI documents"))
+		return nil, wrapK8sComponentsError(errors.New("no Kubernetes components could be generated from the fetched OpenAPI documents"))
 	}
 	// Components from the API groups that were fetched and discovered are
 	// returned alongside the error, so the caller can register them and report
