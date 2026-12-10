@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import sys
 
-BUILTIN_SCALARS = {"Boolean", "ID", "Int", "String"}
+BUILTIN_SCALARS = {"Boolean", "Float", "ID", "Int", "String"}
 
 
 @dataclass
@@ -51,9 +51,18 @@ def _parse_operations(body: str) -> dict[str, tuple[str, dict[str, str]]]:
         r"([A-Za-z0-9_]+)\s*(?:\(([^)]*)\))?\s*:\s*([^\n]+)",
         re.MULTILINE,
     )
+    return_pattern = re.compile(
+        r"(\[?[A-Za-z0-9_]+!?\]?!?)(?:\s*@[A-Za-z0-9_]+(?:\([^)]*\))?)*"
+    )
     for m in pattern.finditer(joined):
-        name, arg_blob, ret_type = m.group(1), m.group(2) or "", m.group(3)
-        ops[name] = (_strip_directive(ret_type), _parse_args(arg_blob))
+        name, arg_blob, ret_text = m.group(1), m.group(2) or "", m.group(3).strip()
+        ret = return_pattern.fullmatch(ret_text)
+        if not ret:
+            raise ValueError(
+                "Unsupported operation definition the docs parity check cannot parse: "
+                f"{name!r} -> {ret_text!r}"
+            )
+        ops[name] = (ret.group(1), _parse_args(arg_blob))
     return ops
 
 
@@ -114,6 +123,15 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
             mutations = _parse_operations(body)
         else:
             objects[name] = _parse_fields(body)
+
+    parsed_types = set(objects) | set(inputs) | set(enums) | {"Query", "Mutation"}
+    declared_re = re.compile(r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)", re.M)
+    for dm in declared_re.finditer(uncommented):
+        if dm.group(2) not in parsed_types:
+            raise ValueError(
+                f"Unsupported GraphQL {dm.group(1)} declaration '{dm.group(2)}' - "
+                "extend the docs parity check before adding it to the schema"
+            )
 
     return GraphQLSchema(scalars, enums, objects, inputs, queries, mutations)
 
@@ -218,11 +236,12 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         if not im or im.group(1) != input_ref:
             doc_in = im.group(1) if im else "<missing>"
             errors.append(f"{mname}: documented input type `{doc_in}` != schema `{input_ref}`")
-        elif input_ref in schema.inputs:
-            mutation_input_types.add(input_ref)
+        elif input_ref.rstrip("!") in schema.inputs:
+            input_type = input_ref.rstrip("!")
+            mutation_input_types.add(input_type)
             _compare_field_map(
-                f"{mname} ({input_ref})",
-                schema.inputs[input_ref],
+                f"{mname} ({input_type})",
+                schema.inputs[input_type],
                 _parse_table_rows(body),
                 errors,
             )

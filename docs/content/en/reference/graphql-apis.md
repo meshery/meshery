@@ -11,7 +11,7 @@ aliases:
   (.github/workflows/graphql-docs-sync-check.yml).
 --->
 
-Reference documentation for Meshery's GraphQL API. The API can be explored interactively using the GraphQL Playground at `http://localhost:9081/api/system/graphql/playground`, if you have built and are running Meshery Server from source. The authoritative source is the GraphQL schema at `server/internal/graphql/schema/schema.graphql`; CI verifies that every operation, type, enum, input, and field on this page matches it. Each table below documents a GraphQL type.
+Reference documentation for Meshery's GraphQL API. The API can be explored interactively using the GraphQL Playground at `http://localhost:9081/api/system/graphql/playground`, if you have built and are running Meshery Server from source. The authoritative source is the GraphQL schema at `server/internal/graphql/schema/schema.graphql`; CI verifies that every operation, type, enum, input, and field on this page matches it, and fails the check if the schema uses a construct the parity check cannot parse yet (for example field arguments, interfaces, unions, or extensions). Each table below documents a GraphQL type.
 
 WARNING:
 Fields that are deprecated are marked with **{warning-solid}**.
