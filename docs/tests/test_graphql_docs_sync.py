@@ -101,6 +101,51 @@ class GraphQLDocsSyncTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unsupported GraphQL definition"):
                     check_sync(f"{self.schema_text}\n{definition}\n", self.doc_text)
 
+    def test_accepts_float_scalar_section(self) -> None:
+        doc_with_float = self.doc_text.replace(
+            "### `ID`\n",
+            "### `Float`\n\nSigned double-precision floating-point value.\n\n### `ID`\n",
+            1,
+        )
+        self.assertNotEqual(doc_with_float, self.doc_text)
+        self.assertEqual(check_sync(self.schema_text, doc_with_float), [])
+
+    def test_rejects_operation_trailing_field_text(self) -> None:
+        schema_with_trailing_field = self.schema_text.replace(
+            "  ): Status!  @KubernetesMiddleware\n",
+            "  ): Status!  @KubernetesMiddleware undocumentedQuery: Status!\n",
+            1,
+        )
+        self.assertNotEqual(schema_with_trailing_field, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "cannot parse"):
+            check_sync(schema_with_trailing_field, self.doc_text)
+
+    def test_rejects_annotated_type_declaration(self) -> None:
+        schema_with_annotation = (
+            f"{self.schema_text}\n"
+            "directive @doc on OBJECT\n"
+            "type Undocumented @doc {\n  value: String\n}\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Unsupported GraphQL type declaration"):
+            check_sync(schema_with_annotation, self.doc_text)
+
+    def test_resolves_non_null_mutation_input(self) -> None:
+        schema_with_non_null_input = self.schema_text.replace(
+            "changeAdapterStatus(input: AdapterStatusInput): Status!",
+            "changeAdapterStatus(input: AdapterStatusInput!): Status!",
+            1,
+        )
+        self.assertNotEqual(schema_with_non_null_input, self.schema_text)
+        doc_with_non_null_input = self.doc_text.replace(
+            "**Input type:** `AdapterStatusInput`",
+            "**Input type:** `AdapterStatusInput!`",
+            1,
+        )
+        self.assertNotEqual(doc_with_non_null_input, self.doc_text)
+        self.assertEqual(
+            check_sync(schema_with_non_null_input, doc_with_non_null_input), []
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
