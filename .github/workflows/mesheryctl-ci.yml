@@ -18,10 +18,13 @@ permissions:
 jobs:
   mesheryctl_docs:
     if: "always() && github.event_name != 'pull_request' && github.repository == 'meshery/meshery' "
-    # Serialize this workflow's own runs. Unrelated pushes to master can still land mid-run,
-    # which the push retry below handles.
+    # Serialize this workflow's own runs per ref. A shared group would let a queued
+    # feature-dispatch run replace a pending master publication, because GitHub
+    # replaces pending jobs even with cancel-in-progress: false. Scoping by ref
+    # keeps master runs serialized without that. Unrelated pushes to master can
+    # still land mid-run, which the push retry below handles.
     concurrency:
-      group: mesheryctl-docs-update
+      group: mesheryctl-docs-update-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
