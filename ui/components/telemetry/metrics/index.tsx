@@ -120,7 +120,9 @@ const TelemetryMetrics: React.FC = () => {
   const [durationSec, setDurationSec] = useState(DEFAULT_RANGE.durationSec);
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
-  const [editor, setEditor] = useState<{ saving: boolean; error?: unknown } | null>(null);
+  const [editor, setEditor] = useState<{ id: string; saving: boolean; error?: unknown } | null>(
+    null,
+  );
 
   const selectConnection = useCallback((id: string) => {
     setConnectionID(id);
@@ -160,7 +162,7 @@ const TelemetryMetrics: React.FC = () => {
   };
 
   const openExplorer = () => {
-    if (getConfirmedPanels()) setEditor({ saving: false });
+    if (getConfirmedPanels()) setEditor({ id: newId(), saving: false });
   };
 
   const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
@@ -170,19 +172,22 @@ const TelemetryMetrics: React.FC = () => {
 
   const handleAdd = async (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
     if (!editor || editor.saving) return;
-    const request = persist((current) => [
-      ...current,
-      { ...draft, id: newId(), gridPos: nextGridPos(current.length) },
-    ]);
+    const { id } = editor;
+    const request = persist((current) => {
+      if (current.some((panel) => panel.id === id)) {
+        return current.map((panel) => (panel.id === id ? { ...panel, ...draft } : panel));
+      }
+      return [...current, { ...draft, id, gridPos: nextGridPos(current.length) }];
+    });
     if (!request) return;
-    const pending = { saving: true };
+    const pending = { id, saving: true };
     setEditor(pending);
     // A response from a closed editor must not change a newer draft.
     try {
       await request.unwrap();
       setEditor((active) => (active === pending ? null : active));
     } catch (error) {
-      setEditor((active) => (active === pending ? { saving: false, error } : active));
+      setEditor((active) => (active === pending ? { id, saving: false, error } : active));
     }
   };
 
@@ -323,6 +328,7 @@ const TelemetryMetrics: React.FC = () => {
             <MetricExplorer
               connectionID={connectionID}
               timeWindow={timeWindow}
+              saving={editor.saving}
               onAdd={panels && !editor.saving ? handleAdd : undefined}
             />
           )}
