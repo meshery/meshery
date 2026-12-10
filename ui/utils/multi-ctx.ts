@@ -147,12 +147,12 @@ export const getK8sClusterNamesFromCtxId = (selectedContexts, k8sconfig) => {
     return [];
   }
 
-  if (!Array.isArray(k8sconfig)) {
-    return [];
-  }
-
   if (selectedContexts.includes('all')) {
     return ['all'];
+  }
+
+  if (!Array.isArray(k8sconfig)) {
+    return [];
   }
 
   const clusterNames = [];
