@@ -150,7 +150,7 @@ jobs:
           - ❌ $FAILED failed
           - 📝 Lint exit code: $LINT_EXIT
           
-          **Overall Result**: $([ "$FAILED" -eq 0 ] && [ "$LINT_EXIT" -eq 0 ] && echo "👍 All tests passed." || echo "👎 Some tests failed.")
+          **Overall Result**: $([ "$FAILED" -eq 0 ] && [ "$LINT_EXIT" -eq 0 ] && [ "${OPA_EXIT:-0}" -eq 0 ] && echo "👍 All tests passed." || echo "👎 Some tests failed.")
           
           <details>
               <summary>[Show/Hide] OPA Test Details</summary>
