@@ -394,7 +394,7 @@ func TestImportPatternRejectsUnsupportedURLSchemes(t *testing.T) {
 		return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"Sample Design"}]`), nil
 	})
 
-	for _, file := range []string{"ftp://example.com/design.yaml", "file:///tmp/design.yaml"} {
+	for _, file := range []string{"ftp://example.com/design.yaml", "file:///tmp/design.yaml", "FTP://example.com/design.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			u, err := url.Parse(file)
 			if err != nil {
@@ -419,4 +419,22 @@ func TestParseDesignImportURLTreatsWindowsDrivePathsAsLocal(t *testing.T) {
 			assert.Nil(t, parsed)
 		})
 	}
+}
+
+func TestParseDesignImportURLTreatsColonFileNamesAsLocal(t *testing.T) {
+	// A colon is legal in a Linux/macOS file name, so url.Parse must not turn
+	// the prefix into a URL scheme and bypass the local file read error.
+	for _, file := range []string{"designs:2024.yaml", "foo:bar/design.yml"} {
+		t.Run(file, func(t *testing.T) {
+			parsed, err := parseDesignImportURL(file)
+			assert.NoError(t, err)
+			assert.Nil(t, parsed)
+		})
+	}
+}
+
+func TestParseDesignImportURLRejectsSingleLetterSchemes(t *testing.T) {
+	file := "x://example.com/design.yaml"
+	_, err := parseDesignImportURL(file)
+	assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", "x")).Error())
 }

@@ -211,7 +211,10 @@ func parseDesignImportURL(file string) (*url.URL, error) {
 	if err != nil {
 		return nil, utils.ErrParsingUrl(err)
 	}
-	if parsed.Scheme == "" {
+	// url.Parse also assigns a Scheme to strings like "designs:2024.yaml",
+	// which are ordinary file names on Linux and macOS. Only a "://" marks a
+	// remote source here, so everything else keeps the local-file error path.
+	if parsed.Scheme == "" || !strings.Contains(file, "://") {
 		return nil, nil
 	}
 
@@ -230,7 +233,12 @@ func isWindowsDrivePath(file string) bool {
 		return false
 	}
 	drive := file[0]
-	return (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')
+	if !((drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')) {
+		return false
+	}
+	// A drive letter followed by "//" is a single-letter URL scheme such as
+	// "x://example.com/design.yaml", not a Windows path.
+	return !strings.HasPrefix(file[2:], "//")
 }
 
 // importDesignFile saves a design from its file content through
