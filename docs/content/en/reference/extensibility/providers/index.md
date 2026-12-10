@@ -135,9 +135,9 @@ Name: **"Local"** (legacy alias: **"None"**)
 
 - No user authentication.
 - Immediate login - users are redirected directly to the dashboard without authentication prompts.
-- Container-local storage of test results. Ephemeral.
+- Performance results are stored in the container-local database, including when
+  remote shipping cannot proceed; local storage is ephemeral.
 - Environment setup not saved.
-- No performance test result history.
 - Server events are stored locally in database. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
 - Free to use.
 
