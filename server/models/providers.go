@@ -455,9 +455,10 @@ func RestrictToEnforcedProvider(provs map[string]Provider, enforcedKey string) {
 // canonical local name/legacy alias, an existing map key, a remote
 // providerName published from /capabilities, or the remote URL/host.
 //
-// It reports no match for a providerName that more than one registration
-// publishes: the name identifies none of them, and routing to whichever one map
-// iteration reached first would send the user to a host chosen at random.
+// It reports no match for a providerName, or an advertised URL, that more than
+// one registration shares: the value identifies none of them, and routing to
+// whichever one map iteration reached first would send the user to a host
+// chosen at random.
 func ResolveProviderKey(provider string, supportedProviders map[string]Provider) (string, bool) {
 	keys := matchProviderKeys(NormalizeProviderName(strings.TrimSpace(provider)), supportedProviders)
 	if len(keys) != 1 {
@@ -466,11 +467,15 @@ func ResolveProviderKey(provider string, supportedProviders map[string]Provider)
 	return keys[0], true
 }
 
-// matchProviderKeys returns the registration keys provider names, sorted. A map
-// key, a base URL or its host names one registration and wins over a
-// providerName, which several registrations can publish: two remotes can serve
-// the same name, and with PROVIDER_CAPABILITIES_FILEPATH set every remote
-// loads the same file and so publishes its providerName.
+// matchProviderKeys returns, sorted, the registration keys provider names. It
+// tries three tiers and the first with any match decides: a map key or the
+// base URL a remote was registered from (or its host), then the URL a remote's
+// capabilities advertise (or its host), then a published providerName. So a
+// configured address wins over another remote advertising it, and either wins
+// over a name. A tier can match several registrations: remotes can advertise
+// one URL or publish one name, and with PROVIDER_CAPABILITIES_FILEPATH set every
+// remote loads the same file and so publishes its providerName. Callers treat
+// more than one key as naming none of them.
 func matchProviderKeys(provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
 		return nil
@@ -478,25 +483,25 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if _, ok := supportedProviders[provider]; ok {
 		return []string{provider}
 	}
-	var addressed, named []string
+	var configured, advertised, named []string
 	for key, p := range supportedProviders {
 		props := p.GetProviderProperties()
-		if strings.EqualFold(provider, key) ||
-			matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL(), configuredProviderURL(p)) {
-			addressed = append(addressed, key)
-			continue
-		}
-		if strings.EqualFold(provider, props.ProviderName) ||
-			strings.EqualFold(provider, p.Name()) {
+		switch {
+		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredProviderURL(p)):
+			configured = append(configured, key)
+		case matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL()):
+			advertised = append(advertised, key)
+		case strings.EqualFold(provider, props.ProviderName) || strings.EqualFold(provider, p.Name()):
 			named = append(named, key)
 		}
 	}
-	if len(addressed) > 0 {
-		sort.Strings(addressed)
-		return addressed
+	for _, keys := range [][]string{configured, advertised, named} {
+		if len(keys) > 0 {
+			sort.Strings(keys)
+			return keys
+		}
 	}
-	sort.Strings(named)
-	return named
+	return nil
 }
 
 // ResolveProviderKeyWithProbe is the boot-time resolver for PROVIDER. Remotes
