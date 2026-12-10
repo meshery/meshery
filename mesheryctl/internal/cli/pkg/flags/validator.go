@@ -207,7 +207,11 @@ func GetFlagValidator() *FlagValidator {
 
 func InitValidators(cmd *cobra.Command) {
 	flagValidator := GetFlagValidator()
-	ctx := context.WithValue(context.Background(), FlagValidatorKey, flagValidator)
+	parentCtx := cmd.Context()
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx := context.WithValue(parentCtx, FlagValidatorKey, flagValidator)
 	cmd.SetContext(ctx)
 }
 
