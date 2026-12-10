@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'react-redux';
 import {
   AddIcon,
@@ -143,31 +143,44 @@ const TelemetryMetrics: React.FC = () => {
 
   const {
     currentData: panelsData,
+    requestId: panelsReadId,
     error: panelsError,
     isFetching: fetchingPanels,
     refetch: refetchPanels,
   } = useGetPrometheusPanelsQuery({ connectionID }, { skip: !canViewMetrics || !connectionID });
   // A save replaces the whole list. Only edit a confirmed list for this connection.
   const panels = fetchingPanels || panelsError ? undefined : panelsData;
-  const [updatePanels] = useUpdatePrometheusPanelsMutation();
+  const [updatePanels, { isLoading: writingPanels }] = useUpdatePrometheusPanelsMutation({
+    fixedCacheKey: connectionID,
+  });
+  const usedReads = useRef(new Map<string, string>());
+  const canWrite =
+    !!panels && !writingPanels && panelsReadId !== usedReads.current.get(connectionID);
 
   // Fresh absolute window whenever range or refresh signal changes.
   const timeWindow = useMemo(() => resolveWindow(durationSec), [durationSec, refreshSignal]);
 
-  const getConfirmedPanels = () => {
-    const entry = telemetryPrometheusApi.endpoints.getPrometheusPanels.select({ connectionID })(
-      store.getState(),
-    );
-    return entry.isSuccess ? entry.data : undefined;
-  };
+  const selectPanels = telemetryPrometheusApi.endpoints.getPrometheusPanels.select({ connectionID });
 
   const openExplorer = () => {
-    if (getConfirmedPanels()) setEditor({ id: newId(), saving: false });
+    if (selectPanels(store.getState()).isSuccess) setEditor({ id: newId(), saving: false });
   };
 
   const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
-    const current = getConfirmedPanels();
-    if (current) return updatePanels({ connectionID, panels: edit(current) });
+    const state = store.getState();
+    const read = selectPanels(state);
+    const write = telemetryPrometheusApi.endpoints.updatePrometheusPanels.select(connectionID)(
+      state,
+    );
+    if (
+      !read.isSuccess ||
+      write.isLoading ||
+      read.requestId === usedReads.current.get(connectionID)
+    ) {
+      return;
+    }
+    usedReads.current.set(connectionID, read.requestId);
+    return updatePanels({ connectionID, panels: edit(read.data) });
   };
 
   const handleAdd = async (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
@@ -307,7 +320,7 @@ const TelemetryMetrics: React.FC = () => {
             connectionID={connectionID}
             panels={panels}
             timeWindow={timeWindow}
-            onRemove={handleRemove}
+            onRemove={canWrite ? handleRemove : undefined}
           />
         </Content>
       )}
@@ -329,7 +342,7 @@ const TelemetryMetrics: React.FC = () => {
               connectionID={connectionID}
               timeWindow={timeWindow}
               saving={editor.saving}
-              onAdd={panels && !editor.saving ? handleAdd : undefined}
+              onAdd={canWrite && !editor.saving ? handleAdd : undefined}
             />
           )}
         </DrawerBody>

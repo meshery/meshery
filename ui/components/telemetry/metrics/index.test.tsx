@@ -27,7 +27,8 @@ vi.mock('@/rtk-query/telemetryPrometheus', async (importOriginal) => ({
   useListPrometheusMetricsQuery: () => ({ data: ['process_cpu_seconds_total'] }),
   usePrometheusMetricMetadataQuery: () => ({}),
   usePingPrometheusConnectionQuery: () => ({ data: { reachable: true } }),
-  useUpdatePrometheusPanelsMutation: () => useUpdatePanels(),
+  useUpdatePrometheusPanelsMutation: (options: { fixedCacheKey: string }) =>
+    useUpdatePanels(options),
 }));
 
 vi.mock('@/utils/context/ConnectionWizardContextProvider', () => ({
@@ -47,9 +48,9 @@ vi.mock('../common/PingStatus', () => ({ default: () => <div /> }));
 vi.mock('../common/TimeRangePicker', () => ({ default: () => <div /> }));
 vi.mock('../common/RefreshControl', () => ({ default: () => <div /> }));
 vi.mock('./MetricsGrid', () => ({
-  default: ({ panels, onRemove }: { panels: MetricPanel[]; onRemove: (p: MetricPanel) => void }) =>
+  default: ({ panels, onRemove }: { panels: MetricPanel[]; onRemove?: (p: MetricPanel) => void }) =>
     panels.map((p) => (
-      <button key={p.id} onClick={() => onRemove(p)}>
+      <button key={p.id} disabled={!onRemove} onClick={() => onRemove?.(p)}>
         Remove {p.title}
       </button>
     )),
@@ -89,7 +90,7 @@ describe('TelemetryMetrics', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchPanels.mockReset());
     updatePanels.mockReset().mockReturnValue({ unwrap: () => Promise.resolve() });
-    useUpdatePanels.mockReset().mockReturnValue([updatePanels]);
+    useUpdatePanels.mockReset().mockReturnValue([updatePanels, { isLoading: false }]);
     useGetConnectionsQuery.mockReset();
     useGetConnectionsQuery.mockReturnValue({ data: { connections: [] }, isLoading: false });
   });
@@ -153,6 +154,43 @@ describe('TelemetryMetrics', () => {
     await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(prodPath, [prod[1]]));
     await waitFor(() => expect(screen.queryByText('Remove Prod CPU')).not.toBeInTheDocument());
     expect(await screen.findByRole('button', { name: 'Remove Prod memory' })).toBeEnabled();
+  });
+
+  it('blocks a second remove synchronously and lets another connection write', async () => {
+    setConnections('staging', 'prod');
+    useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
+    const stagingSave = Promise.withResolvers<void>();
+    const post = vi.fn();
+    const saved: Record<string, { id: string; title: string }[]> = {
+      staging: [{ id: 'a', title: 'Staging CPU' }],
+      prod: [{ id: 'b', title: 'Prod CPU' }],
+    };
+    fetchPanels.mockImplementation(async (request: Request) => {
+      const connection = new URL(request.url).pathname.split('/').at(-2)!;
+      if (request.method === 'POST') {
+        const body = await request.json();
+        post(connection, body);
+        if (connection === 'staging') await stagingSave.promise;
+        saved[connection] = body;
+      }
+      return Response.json(saved[connection]);
+    });
+    renderMetrics();
+    const remove = await screen.findByRole('button', { name: 'Remove Staging CPU' });
+    act(() => {
+      remove.click();
+      remove.click();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select production' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Prod CPU' }));
+    await waitFor(() =>
+      expect(post.mock.calls).toEqual([
+        ['staging', []],
+        ['prod', []],
+      ]),
+    );
+    stagingSave.resolve();
+    expect(await screen.findByText('No panels yet')).toBeInTheDocument();
   });
 
   it('keeps both editor entry points closed when a refetch precedes the click', async () => {
@@ -378,11 +416,26 @@ describe('TelemetryMetrics', () => {
 
   it.each(['success', 'failure'])('ignores late %s from a dismissed draft', async (outcome) => {
     setConnections('prod');
-    fetchPanels.mockImplementation(async () => Response.json([]));
-    const save = Promise.withResolvers<MetricPanel[]>();
-    updatePanels.mockReturnValue({ unwrap: () => save.promise });
+    useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
+    const cpu = { ...draft, id: 'a', title: 'CPU', gridPos: { x: 0, y: 0, w: 12, h: 8 } };
+    const save = Promise.withResolvers<Response>();
+    const refresh = Promise.withResolvers<void>();
+    const post = vi.fn();
+    let saved = [cpu];
+    fetchPanels.mockImplementation(async (request: Request) => {
+      if (request.method === 'GET') {
+        if (post.mock.calls.length) await refresh.promise;
+        return Response.json(saved);
+      }
+      const body = await request.json();
+      post(body);
+      if (post.mock.calls.length === 1) return save.promise;
+      saved = body;
+      return Response.json(saved);
+    });
     renderMetrics();
-    fireEvent.click(await screen.findByRole('button', { name: 'Explore metrics' }));
+    await screen.findByRole('button', { name: 'Remove CPU' });
+    fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
     enterDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
     expect(screen.getByRole('button', { name: 'Add panel' })).toBeDisabled();
@@ -391,15 +444,35 @@ describe('TelemetryMetrics', () => {
     } else {
       fireEvent.click(document.querySelector('.MuiBackdrop-root')!);
     }
-    fireEvent.click(await screen.findByRole('button', { name: 'Add metric' }));
+    const remove = await screen.findByRole('button', { name: 'Remove CPU' });
+    expect(remove).toBeDisabled();
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
+    enterDraft();
     fireEvent.change(screen.getByLabelText('Panel title'), { target: { value: 'Another panel' } });
-    await act(async () => {
-      if (outcome === 'success') save.resolve([]);
-      else save.reject({ data: { error: 'Earlier write failed' } });
-    });
+    const add = screen.getByRole('button', { name: 'Add panel' });
+    expect(add).toBeDisabled();
+    fireEvent.click(add);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    const firstWrite = post.mock.calls[0]![0];
+    expect(firstWrite).toEqual([cpu, expect.objectContaining(draft)]);
+    if (outcome === 'success') {
+      saved = firstWrite;
+      save.resolve(Response.json(saved));
+    } else {
+      save.resolve(Response.json({ error: 'Earlier write failed' }, { status: 503 }));
+    }
+    await waitFor(() => expect(screen.getByLabelText('Loading saved panels')).toBeInTheDocument());
+    expect(add).toBeDisabled();
     expect(screen.getByLabelText('Panel title')).toHaveValue('Another panel');
-    expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue('');
+    expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue(draft.expr);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const expected = [...saved, expect.objectContaining({ ...draft, title: 'Another panel' })];
+    refresh.resolve();
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await waitFor(() => expect(post).toHaveBeenNthCalledWith(2, expected));
+    await waitFor(() => expect(screen.queryByLabelText('Panel title')).not.toBeInTheDocument());
   });
 
   it('blocks a still-visible remove button during tag invalidation of the subscribed list', async () => {
