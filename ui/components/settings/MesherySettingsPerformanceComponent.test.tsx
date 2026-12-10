@@ -258,19 +258,23 @@ describe('MesherySettingsPerformanceComponent', () => {
       expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
       expect(updateProgress).toHaveBeenNthCalledWith(2, { showProgress: false });
       expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
+      expect(dispatch).not.toHaveBeenCalled();
     });
   });
 
-  it('rejects negative values for c and qps', () => {
+  it('rejects negative and fractional values for c and qps', () => {
     render(<MesherySettingsPerformanceComponent />);
     const cInput = screen.getByTestId('textfield-c') as HTMLInputElement;
     const qpsInput = screen.getByTestId('textfield-qps') as HTMLInputElement;
 
-    fireEvent.change(cInput, { target: { value: '-5' } });
-    fireEvent.change(qpsInput, { target: { value: '-10' } });
-
-    expect(cInput).toHaveValue(5);
-    expect(qpsInput).toHaveValue(10);
+    for (const invalid of ['-5', '-0.5', '-0', '1.5']) {
+      fireEvent.change(cInput, { target: { value: invalid } });
+      expect(cInput).toHaveValue(5);
+    }
+    for (const invalid of ['-10', '-0.5', '-0', '2.5']) {
+      fireEvent.change(qpsInput, { target: { value: invalid } });
+      expect(qpsInput).toHaveValue(10);
+    }
 
     fireEvent.click(screen.getByRole('button', { name: /Save/ }));
     expect(updateLoadTestPrefs).toHaveBeenCalledWith(

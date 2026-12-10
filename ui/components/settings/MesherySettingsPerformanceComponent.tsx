@@ -80,8 +80,8 @@ const MesherySettingsPerformanceComponent = () => {
         setter(0);
         return;
       }
-      const parsedValue = parseInt(value, 10);
-      if (!isNaN(parsedValue) && parsedValue >= 0) {
+      const parsedValue = Number(value);
+      if (Number.isInteger(parsedValue) && parsedValue >= 0 && !Object.is(parsedValue, -0)) {
         setter(parsedValue);
       }
     } else {
