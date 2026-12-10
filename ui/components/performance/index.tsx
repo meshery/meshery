@@ -296,7 +296,7 @@ const MesheryPerformanceComponent_ = (props) => {
       mesh: meshName === '' || meshName === 'None' ? '' : meshNameState, // to prevent None from getting to the DB
       url: urlState,
       qps: qpsState,
-      c: cState,
+      c: +cState || 1,
       t: t1,
       dur,
       uuid: testUUIDState,

@@ -77,6 +77,12 @@ describe('normalizeLoadTestPrefs', () => {
     });
   });
 
+  it('defaults concurrency to 1 and normalizes stored 0 to 1', () => {
+    expect(DEFAULT_LOAD_TEST_PREFS.c).toBe(1);
+    expect(normalizeLoadTestPrefs({ c: 0 }).c).toBe(1);
+    expect(normalizeLoadTestPrefs({ c: '0' }).c).toBe(1);
+  });
+
   it('trims whitespace on generator values', () => {
     expect(normalizeLoadTestPrefs({ gen: ' fortio ' })).toEqual({
       ...DEFAULT_LOAD_TEST_PREFS,
