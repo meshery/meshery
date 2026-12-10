@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/meshery/meshery/server/models"
@@ -123,22 +126,159 @@ func TestRegisterRemoteProviderRegistersARepeatedURLOnce(t *testing.T) {
 	}
 }
 
-// TestRegisterRemoteProviderRejectsAURLWithoutAHost covers an entry with no
-// scheme. It was registered under an empty key; PROVIDER naming it resolved
-// to that key and was then read as unset, so a deployment meant to be pinned
-// served the provider chooser with Local in it.
-func TestRegisterRemoteProviderRejectsAURLWithoutAHost(t *testing.T) {
-	log := newRegistrationTestLogger(t)
-	provs := map[string]models.Provider{models.LocalProviderName: &models.DefaultLocalProvider{}}
+// TestRegisterRemoteProviderGivesTheHostToTheLastListing lists a URL again
+// after another on its host. The last entry of PROVIDER_BASE_URLS has always
+// held the host key, so a meshery-provider cookie holding the host must keep
+// reaching it.
+func TestRegisterRemoteProviderGivesTheHostToTheLastListing(t *testing.T) {
+	a := "https://provider.invalid/a"
+	b := "https://provider.invalid/b"
+	provs, _ := registerListed(t, a, b, a)
 
-	if _, err := registerRemoteProvider(provs, newListedRemote("provider.invalid"), log); err == nil {
-		t.Errorf("registerRemoteProvider(%q) returned no error; want the entry rejected", "provider.invalid")
+	want := map[string]string{"provider.invalid": a, b: b}
+	if len(provs) != len(want)+1 {
+		t.Fatalf("registered keys = %v; want Local and %v", keysOf(provs), want)
 	}
-	if len(provs) != 1 {
-		t.Errorf("registered = %v; want only Local", keysOf(provs))
+	for key, url := range want {
+		if got := providerURLOf(provs[key]); got != url {
+			t.Errorf("provs[%q] = %q, want %q", key, got, url)
+		}
 	}
-	if key, ok := models.ResolveProviderKey("provider.invalid", provs); ok {
-		t.Errorf("ResolveProviderKey(%q) = %q, true; want no match, so the server refuses to start", "provider.invalid", key)
+}
+
+// TestRegisterRemoteProviderKeySurvivesTheCookie covers an earlier URL on a
+// shared host, keyed by its URL, whose path holds characters http.SetCookie
+// drops. The provider chosen is the one the meshery-provider cookie carries
+// back on the next request.
+func TestRegisterRemoteProviderKeySurvivesTheCookie(t *testing.T) {
+	later := "https://provider.invalid/later"
+	for _, earlier := range []string{
+		"https://provider.invalid/a;b",
+		`https://provider.invalid/a"b`,
+		`https://provider.invalid/a\b`,
+		"https://provider.invalid/équipe",
+	} {
+		t.Run(earlier, func(t *testing.T) {
+			provs, byURL := registerListed(t, earlier, later)
+
+			chosen, ok := models.ResolveProviderKey(earlier, provs)
+			if !ok || provs[chosen] != byURL[earlier] {
+				t.Fatalf("ResolveProviderKey(%q) = %q, %v; want the key of that URL", earlier, chosen, ok)
+			}
+			response := httptest.NewRecorder()
+			http.SetCookie(response, &http.Cookie{Name: "meshery-provider", Value: chosen})
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, cookie := range response.Result().Cookies() {
+				request.AddCookie(cookie)
+			}
+			sent, err := request.Cookie("meshery-provider")
+			if err != nil {
+				t.Fatalf("request.Cookie() failed with error: %v", err)
+			}
+
+			if key, ok := models.ResolveProviderKey(sent.Value, provs); !ok || provs[key] != byURL[earlier] {
+				t.Errorf("cookie %q resolved to %q, %v; want the provider at %q", sent.Value, key, ok, earlier)
+			}
+		})
+	}
+}
+
+// TestRegisterRemoteProviderPinsTheHostHolderInAnyLetterCase names the shared
+// host as PROVIDER may, in capitals. Every remote on a host also carries that
+// host as its name until probed, so the choice must not follow map order,
+// which Go varies between lookups.
+func TestRegisterRemoteProviderPinsTheHostHolderInAnyLetterCase(t *testing.T) {
+	provs, _ := registerListed(t, "https://provider.invalid/a", "https://provider.invalid/b")
+
+	for range 100 {
+		if key, ok := models.ResolveProviderKey("PROVIDER.INVALID", provs); !ok || key != "provider.invalid" {
+			t.Fatalf("ResolveProviderKey(%q) = %q, %v; want %q", "PROVIDER.INVALID", key, ok, "provider.invalid")
+		}
+	}
+}
+
+// TestRegisterRemoteProviderTokenNamesItsOwnEntry downloads a token from each
+// of two providers on a shared host that publish one name. mesheryctl sends
+// the downloaded meshery-provider back as a cookie, which must reach the
+// provider that issued the token.
+func TestRegisterRemoteProviderTokenNamesItsOwnEntry(t *testing.T) {
+	a := "https://provider.invalid/a"
+	b := "https://provider.invalid/b"
+	for _, listed := range [][]string{{a, b}, {a, b, b}} {
+		provs, byURL := registerListed(t, listed...)
+		for _, rp := range byURL {
+			rp.SetProviderProperties(models.ProviderProperties{ProviderName: "Meshery", ProviderURL: rp.RemoteProviderURL})
+			rp.Log = newRegistrationTestLogger(t)
+		}
+
+		for url, rp := range byURL {
+			request := httptest.NewRequest(http.MethodGet, "/api/token", nil)
+			request.AddCookie(&http.Cookie{Name: models.TokenCookieName, Value: "token"})
+			response := httptest.NewRecorder()
+			rp.ExtractToken(response, request)
+
+			var downloaded map[string]string
+			if err := json.Unmarshal(response.Body.Bytes(), &downloaded); err != nil {
+				t.Fatalf("json.Unmarshal(%q) failed with error: %v", response.Body.String(), err)
+			}
+			sent := downloaded["meshery-provider"]
+			// Repeated because a name two entries share resolves by map
+			// order, which can pick the right one by chance.
+			for range 100 {
+				if key, ok := models.ResolveProviderKey(sent, provs); !ok || provs[key] != rp {
+					t.Errorf("listing %v: token from %q names %q, which resolved to %q, %v", listed, url, sent, key, ok)
+					break
+				}
+			}
+		}
+	}
+}
+
+// TestRegisterRemoteProviderTokenKeepsThePublishedName covers a provider that
+// is alone on its host: its downloaded token carries the name it publishes,
+// which still resolves after its URL changes.
+func TestRegisterRemoteProviderTokenKeepsThePublishedName(t *testing.T) {
+	only := "https://provider.invalid"
+	_, byURL := registerListed(t, only)
+	rp := byURL[only]
+	rp.SetProviderProperties(models.ProviderProperties{ProviderName: "Meshery", ProviderURL: only})
+	rp.Log = newRegistrationTestLogger(t)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/token", nil)
+	request.AddCookie(&http.Cookie{Name: models.TokenCookieName, Value: "token"})
+	response := httptest.NewRecorder()
+	rp.ExtractToken(response, request)
+
+	var downloaded map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &downloaded); err != nil {
+		t.Fatalf("json.Unmarshal(%q) failed with error: %v", response.Body.String(), err)
+	}
+	if downloaded["meshery-provider"] != "Meshery" {
+		t.Errorf("meshery-provider = %q, want %q", downloaded["meshery-provider"], "Meshery")
+	}
+}
+
+// TestRegisterRemoteProviderRejectsAURLWithoutASchemeAndHost covers entries
+// that can never answer a request. A bare name was registered under an empty
+// key; PROVIDER naming it resolved to that key and was then read as unset, so
+// a deployment meant to be pinned served the provider chooser with Local in
+// it. A "//host" entry has a host but no scheme to send a request with.
+func TestRegisterRemoteProviderRejectsAURLWithoutASchemeAndHost(t *testing.T) {
+	for _, listed := range []string{"provider.invalid", "//provider.invalid/a"} {
+		t.Run(listed, func(t *testing.T) {
+			log := newRegistrationTestLogger(t)
+			provs := map[string]models.Provider{models.LocalProviderName: &models.DefaultLocalProvider{}}
+
+			if _, err := registerRemoteProvider(provs, newListedRemote(listed), log); err == nil {
+				t.Errorf("registerRemoteProvider(%q) returned no error; want the entry rejected", listed)
+			}
+			if len(provs) != 1 {
+				t.Errorf("registered = %v; want only Local", keysOf(provs))
+			}
+			if key, ok := models.ResolveProviderKey(listed, provs); ok {
+				t.Errorf("ResolveProviderKey(%q) = %q, true; want no match, so the server refuses to start", listed, key)
+			}
+		})
 	}
 }
 

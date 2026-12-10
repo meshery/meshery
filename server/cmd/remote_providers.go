@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -15,31 +16,32 @@ import (
 //
 // A remote is keyed by its URL host. When a later URL shares that host, the
 // later one takes the host key and the earlier one moves to its full URL:
-//   - a cookie holding the host keeps routing to the provider it reached when
-//     only the last URL per host was registered;
+//   - a cookie holding the host keeps routing to the last listed URL on that
+//     host, as it did when only one URL per host was registered;
 //   - every listed URL stays registered, and PROVIDER set to any listed URL
 //     resolves to its own entry.
 //
-// A full URL always contains a "/" and a host never does, so a moved entry
-// cannot take a host key; only the same URL listed twice could collide with
-// another full-URL key, which is why a repeated URL is registered once. URLs
-// are compared as PROVIDER is matched against them: case-insensitively and
+// A URL listed again is registered once, as its last listing. URLs are
+// compared as PROVIDER is matched against them: case-insensitively and
 // ignoring a trailing slash.
 //
-// A URL without a host is not registered: it can never answer a request, and
-// it would otherwise be keyed by an empty string, which a PROVIDER naming it
-// resolves to and then reads as unset - exposing the provider chooser,
-// Local included, on a deployment meant to be pinned.
+// A URL without a scheme and host is not registered: it can never answer a
+// request. One without a host would also be keyed by an empty string, which a
+// PROVIDER naming it resolves to and then reads as unset - exposing the
+// provider chooser, Local included, on a deployment meant to be pinned.
 func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteProvider, log logger.Handler) (string, error) {
 	u, err := url.Parse(rp.RemoteProviderURL)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", ErrInvalidURLSkippingProvider(rp.RemoteProviderURL)
 	}
 
+	sharedHost := false
 	for key, p := range provs {
 		if other, ok := p.(*models.RemoteProvider); ok && sameRemoteProviderURL(other.RemoteProviderURL, rp.RemoteProviderURL) {
-			log.Warnf("PROVIDER_BASE_URLS lists the remote provider %q more than once; it is registered once, under %q.", rp.RemoteProviderURL, key)
-			return key, nil
+			sharedHost = other.SharedHostKey != ""
+			log.Warnf("PROVIDER_BASE_URLS lists the remote provider %q more than once; it is registered once.", rp.RemoteProviderURL)
+			delete(provs, key)
+			break
 		}
 	}
 
@@ -47,19 +49,44 @@ func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteP
 	existing, taken := provs[key]
 	if !taken {
 		provs[key] = rp
+		if sharedHost {
+			rp.SharedHostKey = key
+		}
 		return key, nil
 	}
 	if earlier, ok := existing.(*models.RemoteProvider); ok {
-		provs[earlier.RemoteProviderURL] = earlier
+		earlierKey := fullURLKey(earlier.RemoteProviderURL)
+		provs[earlierKey] = earlier
 		provs[key] = rp
-		log.Infof("remote providers %q and %q share the host %q: %q is registered under %q and %q under its full URL.", earlier.RemoteProviderURL, rp.RemoteProviderURL, key, rp.RemoteProviderURL, key, earlier.RemoteProviderURL)
+		earlier.SharedHostKey, rp.SharedHostKey = earlierKey, key
+		log.Infof("remote providers %q and %q share the host %q: %q is registered under %q and %q under %q.", earlier.RemoteProviderURL, rp.RemoteProviderURL, key, rp.RemoteProviderURL, key, earlier.RemoteProviderURL, earlierKey)
 		return key, nil
 	}
 	// The host equals the key of a provider that is not a remote, such as
 	// Local, which keeps its key.
-	provs[rp.RemoteProviderURL] = rp
-	log.Infof("the host of remote provider %q is the key of the %q provider; %q is registered under its full URL.", rp.RemoteProviderURL, key, rp.RemoteProviderURL)
-	return rp.RemoteProviderURL, nil
+	urlKey := fullURLKey(rp.RemoteProviderURL)
+	provs[urlKey] = rp
+	rp.SharedHostKey = urlKey
+	log.Infof("the host of remote provider %q is the key of the %q provider; %q is registered under %q.", rp.RemoteProviderURL, key, rp.RemoteProviderURL, urlKey)
+	return urlKey, nil
+}
+
+// fullURLKey is the key of a remote that does not hold its host's key: its
+// URL, which always contains a "/" and so never takes a host key.
+//
+// The key travels in a cookie, and http.SetCookie silently drops '"', ';',
+// '\' and every byte outside printable ASCII from a value, so those are
+// percent-encoded. '%' is encoded with them so two URLs cannot yield one key.
+func fullURLKey(providerURL string) string {
+	var key strings.Builder
+	for _, b := range []byte(providerURL) {
+		if b < 0x20 || b >= 0x7f || strings.IndexByte(`";\%`, b) >= 0 {
+			fmt.Fprintf(&key, "%%%02X", b)
+			continue
+		}
+		key.WriteByte(b)
+	}
+	return key.String()
 }
 
 func sameRemoteProviderURL(a, b string) bool {

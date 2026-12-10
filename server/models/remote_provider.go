@@ -86,6 +86,9 @@ type RemoteProvider struct {
 
 	SaaSTokenName     string
 	RemoteProviderURL string
+	// SharedHostKey is the key this provider is registered under when its URL
+	// host does not identify it alone, and empty otherwise.
+	SharedHostKey string
 
 	SessionName   string
 	RefCookieName string
@@ -4805,11 +4808,18 @@ func (l *RemoteProvider) ExtractToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The recipient sends this value back to select a provider. Remotes on one
+	// host can publish the same name, so only the registration key tells them
+	// apart.
+	provider := l.SharedHostKey
+	if provider == "" {
+		provider = l.Name()
+	}
 	resp := map[string]interface{}{
-		"meshery-provider": l.Name(),
+		"meshery-provider": provider,
 		TokenCookieName:    tokenString,
 	}
-	l.Log.Debug("token sent for meshery-provider ", l.Name())
+	l.Log.Debug("token sent for meshery-provider ", provider)
 	// Encode into a buffer first so that headers are not committed before we
 	// know whether encoding succeeded; this prevents a second JSON object from
 	// being appended to an already-started 200 response on encode failure.

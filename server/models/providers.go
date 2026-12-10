@@ -468,14 +468,19 @@ func ResolveProviderKey(provider string, supportedProviders map[string]Provider)
 }
 
 // matchProviderKeys returns, sorted, the registration keys provider names. It
-// tries three tiers and the first with any match decides: a map key or the
-// base URL a remote was registered from (or its host), then the URL a remote's
-// capabilities advertise (or its host), then a published providerName. So a
-// configured address wins over another remote advertising it, and either wins
-// over a name. A tier can match several registrations: remotes can advertise
-// one URL or publish one name, and with PROVIDER_CAPABILITIES_FILEPATH set every
-// remote loads the same file and so publishes its providerName. Callers treat
-// more than one key as naming none of them.
+// tries four tiers and the first with any match decides: a map key in any
+// letter case, then the base URL a remote was registered from (or its host),
+// then the URL a remote's capabilities advertise (or its host), then a
+// published providerName. Keys come first because remotes on one host share
+// that host as an address: the host is the key of the last one listed, and a
+// meshery-provider cookie or PROVIDER holding it names that remote, not every
+// remote on the host. A configured address wins over another remote
+// advertising it, and either wins over a name. Registration keeps keys
+// distinct in any letter case, but the other tiers can match several
+// registrations: remotes can share a host, advertise one URL or publish one
+// name, and with PROVIDER_CAPABILITIES_FILEPATH set every remote loads the same
+// file and so publishes its providerName. Callers treat more than one key as
+// naming none of them.
 func matchProviderKeys(provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
 		return nil
@@ -483,12 +488,14 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if _, ok := supportedProviders[provider]; ok {
 		return []string{provider}
 	}
-	var configured, advertised, named []string
+	var keyed, configured, advertised, named []string
 	for key, p := range supportedProviders {
 		props := p.GetProviderProperties()
 		configuredURL, advertisedURL := remoteAddresses(p)
 		switch {
-		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredURL):
+		case strings.EqualFold(provider, key):
+			keyed = append(keyed, key)
+		case matchesProviderAddress(provider, configuredURL):
 			configured = append(configured, key)
 		case matchesProviderAddress(provider, advertisedURL):
 			advertised = append(advertised, key)
@@ -496,7 +503,7 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 			named = append(named, key)
 		}
 	}
-	return firstMatchTier(configured, advertised, named)
+	return firstMatchTier(keyed, configured, advertised, named)
 }
 
 // firstMatchTier returns, sorted, the first of tiers that holds any key. Both
