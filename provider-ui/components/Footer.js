@@ -25,8 +25,15 @@ const StyledFavoriteIcon = styled(FavoriteIcon)(({ theme }) => ({
 export default function Footer() {
   const handleMesheryCommunityClick = () => {
     if (typeof window !== "undefined") {
-      const w = window.open("https://meshery.io", "_blank");
-      w.focus();
+      const w = window.open("https://meshery.io", "_blank", "noopener,noreferrer");
+      w?.focus();
+    }
+  };
+
+  const handleKeyDown = (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      handleMesheryCommunityClick();
     }
   };
 
@@ -40,7 +47,12 @@ export default function Footer() {
             color="textSecondary"
             component="p"
           >
-            <ClickableSpan onClick={handleMesheryCommunityClick}>
+            <ClickableSpan
+              role="link"
+              tabIndex={0}
+              onClick={handleMesheryCommunityClick}
+              onKeyDown={handleKeyDown}
+            >
               Built with <StyledFavoriteIcon sx={{ color: "blue" }} /> by the Meshery Community
             </ClickableSpan>
           </Typography>
