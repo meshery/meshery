@@ -31,6 +31,7 @@ describe('getMostRecentVersion', () => {
   it('orders semver pre-release numbers numerically in getMostRecentVersion', () => {
     expect(getMostRecentVersion(['v1.2.0-beta.2', 'v1.2.0-beta.10'])).toBe('v1.2.0-beta.10');
     expect(getMostRecentVersion(['v1.2.0-alpha.2', 'v1.2.0-alpha.10'])).toBe('v1.2.0-alpha.10');
+    expect(getMostRecentVersion(['1.0.0-beta', '1.0.0-beta.foo'])).toBe('1.0.0-beta.foo');
   });
 
   it('handles semantic versions for stable releases', () => {
@@ -210,7 +211,9 @@ describe('getGreaterVersion', () => {
 
   it('ranks stable releases above pre-releases and handles uppercase V prefix', () => {
     expect(getGreaterVersion('v1', 'v1beta1')).toBe('v1');
+    expect(getGreaterVersion('v01', 'v1beta')).toBe('v01');
     expect(getGreaterVersion('1.0.0', '1.0.0-beta.1')).toBe('1.0.0');
+    expect(getGreaterVersion('1.0.0-beta', '1.0.0-beta.foo')).toBe('1.0.0-beta.foo');
     expect(getGreaterVersion('v1beta2', 'v1beta10')).toBe('v1beta10');
     expect(getGreaterVersion('V2', 'V10')).toBe('V10');
   });
