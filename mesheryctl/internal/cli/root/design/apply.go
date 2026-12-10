@@ -179,26 +179,34 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 		}
 
 		s := newSpinner("Applying design " + pf.Name)
-		s.Start()
-		res, err := utils.MakeRequest(req)
+		body, statusCode, err := requestDesignDeployment(req, s)
 		if err != nil {
-			s.Stop()
 			return err
 		}
 
-		defer func() { _ = res.Body.Close() }()
-		body, err := io.ReadAll(res.Body)
-		s.Stop()
-		if err != nil {
-			return utils.ErrReadFromBody(err)
-		}
-
-		if res.StatusCode == 200 {
+		if statusCode == http.StatusOK {
 			utils.Log.Info("design applied")
 		}
 		utils.Log.Info(string(body))
 		return nil
 	}
+}
+
+func requestDesignDeployment(req *http.Request, spinner applySpinner) ([]byte, int, error) {
+	spinner.Start()
+	defer spinner.Stop()
+
+	res, err := utils.MakeRequest(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = res.Body.Close() }()
+
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, 0, utils.ErrReadFromBody(err)
+	}
+	return body, res.StatusCode, nil
 }
 
 func multiplePatternsConfirmation(profiles []models.MesheryPattern) int {
