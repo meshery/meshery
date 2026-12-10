@@ -147,9 +147,6 @@ function compareSegmentNaturally(segA: string, segB: string): number {
       if (numDiff !== 0) {
         return numDiff;
       }
-      if (tokA !== tokB) {
-        return tokA < tokB ? -1 : 1;
-      }
     } else if (!isNumA && !isNumB) {
       const lowerA = tokA.toLowerCase();
       const lowerB = tokB.toLowerCase();
@@ -167,7 +164,8 @@ function compareSegmentNaturally(segA: string, segB: string): number {
   if (tokensA.length !== tokensB.length) {
     const extraToken = tokensA.length > tokensB.length ? tokensA[minLen] : tokensB[minLen];
     const extraIsPrereleaseSuffix = !/^\d+$/.test(extraToken);
-    if (extraIsPrereleaseSuffix) {
+    const isReleaseBoundary = minLen === 1 && /^\d+$/.test(tokensA[0]);
+    if (isReleaseBoundary && extraIsPrereleaseSuffix) {
       // A release without a pre-release suffix (e.g. "1" or "0") sorts higher than
       // one carrying a pre-release tag (e.g. "1beta1" or "0-alpha").
       return tokensA.length > tokensB.length ? -1 : 1;
