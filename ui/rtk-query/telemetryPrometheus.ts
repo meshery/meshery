@@ -1,3 +1,4 @@
+import { createReducer, isAnyOf } from '@reduxjs/toolkit';
 import { api, mesheryApiPath } from './index';
 import type { MetricPanel } from '@/components/telemetry/metrics/types';
 
@@ -92,7 +93,10 @@ const telemetryPrometheusApi = taggedApi.injectEndpoints({
     }),
 
     // Replace the user's saved panels for a connection.
-    updatePrometheusPanels: builder.mutation({
+    updatePrometheusPanels: builder.mutation<
+      MetricPanel[],
+      { connectionID: string; panels: MetricPanel[] }
+    >({
       query: ({ connectionID, panels }) => ({
         url: mesheryApiPath(`${base(connectionID)}/panels`),
         method: 'POST',
@@ -105,6 +109,28 @@ const telemetryPrometheusApi = taggedApi.injectEndpoints({
     }),
   }),
 });
+
+const { getPrometheusPanels, updatePrometheusPanels } = telemetryPrometheusApi.endpoints;
+export const panelWrites = createReducer<Record<string, 'pending' | 'awaitingRead'>>(
+  {},
+  (builder) => {
+    builder
+      .addCase(api.util.resetApiState, () => ({}))
+      .addMatcher(updatePrometheusPanels.matchPending, (state, action) => {
+        state[action.meta.arg.originalArgs.connectionID] = 'pending';
+      })
+      .addMatcher(
+        isAnyOf(updatePrometheusPanels.matchFulfilled, updatePrometheusPanels.matchRejected),
+        (state, action) => {
+          state[action.meta.arg.originalArgs.connectionID] = 'awaitingRead';
+        },
+      )
+      .addMatcher(getPrometheusPanels.matchPending, (state, action) => {
+        const { connectionID } = action.meta.arg.originalArgs;
+        if (state[connectionID] === 'awaitingRead') delete state[connectionID];
+      });
+  },
+);
 
 export const {
   usePingPrometheusConnectionQuery,
