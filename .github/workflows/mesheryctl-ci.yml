@@ -60,14 +60,19 @@ jobs:
           # commit here and push with a retry that rebases first instead.
           skip_push: true
       - name: Push generated docs
-        if: steps.commit.outputs.changes_detected == 'true'
+        # Only a run whose ref is master may publish to master. A workflow_dispatch
+        # from a feature branch still regenerates docs for validation, but must not
+        # push that branch's commits to master.
+        if: steps.commit.outputs.changes_detected == 'true' && github.ref == 'refs/heads/master'
         run: |
           for attempt in 1 2 3; do
             if git push origin HEAD:master; then
               exit 0
             fi
             echo "::warning::push rejected; rebasing on origin/master (attempt ${attempt}/3)"
-            git pull --rebase origin master
+            # Replaying the docs commit needs a committer identity; the auto-commit
+            # action only sets one for its own commit command.
+            git -c user.name="l5io" -c user.email="ci@meshery.io" pull --rebase origin master
           done
           echo "::error::could not push the regenerated docs after 3 attempts"
           exit 1
