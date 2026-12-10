@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func pipeCaptureTestDir(t *testing.T, output string, includeResponseFixture bool) string {
+func pipeCaptureTestDir(t *testing.T, output string) string {
 	t.Helper()
 
 	commandDir := t.TempDir()
@@ -23,10 +23,8 @@ func pipeCaptureTestDir(t *testing.T, output string, includeResponseFixture bool
 	if err := os.MkdirAll(testdataDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if includeResponseFixture {
-		if err := os.WriteFile(filepath.Join(fixturesDir, "response.golden"), []byte("{}"), 0600); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(fixturesDir, "response.golden"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(testdataDir, "output.golden"), []byte(output), 0600); err != nil {
 		t.Fatal(err)
@@ -37,7 +35,7 @@ func pipeCaptureTestDir(t *testing.T, output string, includeResponseFixture bool
 
 func TestInvokeMesheryctlTestListCommandDrainsLargeOutput(t *testing.T) {
 	output := strings.Repeat("x", 1<<20)
-	commandDir := pipeCaptureTestDir(t, output, true)
+	commandDir := pipeCaptureTestDir(t, output)
 	cmd := &cobra.Command{
 		Use: "probe",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -58,7 +56,7 @@ func TestInvokeMesheryctlTestListCommandDrainsLargeOutput(t *testing.T) {
 
 func TestRunMesheryctlMultipleURLsListTestsDrainsLargeOutput(t *testing.T) {
 	output := strings.Repeat("x", 1<<20)
-	commandDir := pipeCaptureTestDir(t, output, false)
+	commandDir := pipeCaptureTestDir(t, output)
 	cmd := &cobra.Command{
 		Use: "probe",
 		RunE: func(_ *cobra.Command, _ []string) error {
