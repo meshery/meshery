@@ -130,10 +130,10 @@ authorization is expressed through the provider model. Production notes:
 - For tightly egress-restricted or offline environments, capabilities can be
   loaded from a local file via `PROVIDER_CAPABILITIES_FILEPATH` instead of the
   provider's endpoint. Use this deliberately; it pins capabilities rather than
-  fetching the provider's current set. Every remote in `PROVIDER_BASE_URLS`
-  loads the same file, so pair it with a single `PROVIDER_BASE_URLS` entry: with
-  more than one listed, a `PROVIDER` naming the file's `providerName` stops the
-  server from starting.
+  fetching the provider's current set. Every remote registered from
+  `PROVIDER_BASE_URLS` loads the same file, so pair it with a single
+  `PROVIDER_BASE_URLS` entry: with more than one remote registered, a `PROVIDER`
+  naming the file's `providerName` stops the server from starting.
 - `SKIP_DOWNLOAD_EXTENSIONS` controls whether provider extension packages are
   downloaded/refreshed; existing local packages can still be used.
 

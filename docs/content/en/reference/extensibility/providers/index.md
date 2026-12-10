@@ -257,7 +257,7 @@ Accepted values:
 
 A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if its capabilities load at startup, from the provider or from [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) when that is set, and the server refuses to start otherwise. Remote providers are registered by host, so when two listed base URLs share a host, only the later one is registered.
 
-A name must identify one remote. When more than one listed remote publishes the name set in `PROVIDER`, the server refuses to start rather than pin one of them, and its error lists each of their base URLs. This always happens when [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) is set and `PROVIDER_BASE_URLS` lists more than one URL, because every listed remote then publishes the file's `providerName`. Set `PROVIDER` to the base URL of the remote you mean, or list only that URL in `PROVIDER_BASE_URLS`.
+A name must identify one remote. When more than one listed remote publishes the name set in `PROVIDER`, the server refuses to start rather than pin one of them, and its error lists each of their base URLs. This is the case whenever [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) is set and more than one remote is registered from `PROVIDER_BASE_URLS`, because every registered remote then publishes the file's `providerName`. A `PROVIDER` that is also `Local`, a listed base URL or a registered host names that one registration instead, because those take precedence over a published name. Set `PROVIDER` to the base URL of the remote you mean, or list only that URL in `PROVIDER_BASE_URLS`.
 
 Example: `PROVIDER=Local`
 
@@ -270,7 +270,7 @@ This environment variable allows you to specify a local file path to load provid
 - Environments with restricted network access
 - Ensuring consistent provider capabilities across deployments
 
-Every remote listed in `PROVIDER_BASE_URLS` loads this one file, so each of them publishes the file's `providerName`. To pin a remote with [`PROVIDER`](#provider) while this is set, list only that remote's URL in `PROVIDER_BASE_URLS`, or set `PROVIDER` to its URL; a `PROVIDER` naming the file's `providerName` while more than one URL is listed stops the server from starting.
+Every remote registered from `PROVIDER_BASE_URLS` loads this one file, so each of them publishes the file's `providerName`. To pin a remote with [`PROVIDER`](#provider) while this is set, list only that remote's URL in `PROVIDER_BASE_URLS`, or set `PROVIDER` to its URL; a `PROVIDER` naming the file's `providerName` while more than one remote is registered stops the server from starting.
 
 Example: `PROVIDER_CAPABILITIES_FILEPATH=/path/to/capabilities.json`
 
