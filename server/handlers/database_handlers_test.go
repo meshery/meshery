@@ -241,36 +241,42 @@ func TestGetSystemDatabase_NilGuards(t *testing.T) {
 		handler    *Handler
 		req        *http.Request
 		wantStatus int
+		wantError  string
 	}{
 		{
 			name:       "nil handler",
 			handler:    nil,
 			req:        validReq(),
 			wantStatus: http.StatusInternalServerError,
+			wantError:  "database handler not initialized",
 		},
 		{
 			name:       "nil dbHandler",
 			handler:    &Handler{},
 			req:        validReq(),
 			wantStatus: http.StatusInternalServerError,
+			wantError:  "database handler not initialized",
 		},
 		{
 			name:       "nil DB inside dbHandler",
 			handler:    &Handler{dbHandler: &database.Handler{}},
 			req:        validReq(),
 			wantStatus: http.StatusInternalServerError,
+			wantError:  "database handler not initialized",
 		},
 		{
 			name:       "nil request",
 			handler:    &Handler{dbHandler: dbHandler},
 			req:        nil,
 			wantStatus: http.StatusBadRequest,
+			wantError:  "request cannot be nil",
 		},
 		{
 			name:       "nil request URL",
 			handler:    &Handler{dbHandler: dbHandler},
 			req:        &http.Request{},
 			wantStatus: http.StatusBadRequest,
+			wantError:  "request cannot be nil",
 		},
 	}
 
@@ -281,6 +287,11 @@ func TestGetSystemDatabase_NilGuards(t *testing.T) {
 				tc.handler.GetSystemDatabase(rw, tc.req, nil, nil, nil)
 			})
 			assert.Equal(t, tc.wantStatus, rw.Code, rw.Body.String())
+			assert.Equal(t, "application/json; charset=utf-8", rw.Header().Get("Content-Type"))
+
+			var body map[string]string
+			require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body), rw.Body.String())
+			assert.Equal(t, tc.wantError, body["error"])
 		})
 	}
 
