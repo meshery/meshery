@@ -35,8 +35,8 @@ jobs:
               rm -f "$tmp"
               exit 1
             fi
-            if ! jq -e '.topic_list.topics | type == "array" and length > 0 and all((.id | type == "number") and (.slug | type == "string" and length > 0) and (.title | type == "string" and length > 0))' "$tmp" >/dev/null; then
-              echo "::error::Fetched payload from ${url} does not have a non-empty .topic_list.topics array with numeric id and non-empty slug and title; refusing to overwrite ${dest}."
+            if ! jq -es 'length == 1 and (.[0].topic_list.topics | type == "array" and length > 0 and all((.id | type == "number") and (.slug | type == "string" and length > 0) and (.title | type == "string" and length > 0)))' "$tmp" >/dev/null; then
+              echo "::error::Fetched payload from ${url} is not exactly one JSON document with a non-empty .topic_list.topics array of objects carrying a numeric id and non-empty slug and title; refusing to overwrite ${dest}."
               rm -f "$tmp"
               exit 1
             fi
