@@ -65,7 +65,11 @@ jobs:
             const { data: gateRuns } = await github.rest.actions.listWorkflowRuns({
               owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 50,
             });
-            const newest = gateRuns.workflow_runs.reduce(
+            const sameBranch = gateRuns.workflow_runs.filter(
+              (r) => r.head_branch === run.head_branch
+                && r.head_repository && r.head_repository.full_name === run.head_repository.full_name,
+            );
+            const newest = sameBranch.reduce(
               (a, b) => (new Date(b.created_at) > new Date(a.created_at) ? b : a), run,
             );
             if (newest.id !== run.id) {
@@ -85,6 +89,24 @@ jobs:
                 await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
                 core.info(`Check passed; removed instructions comment from #${pr.number}.`);
               }
+              return;
+            }
+
+            // Post guidance only when the attestation check itself failed. If the gate
+            // failed earlier (for example the classifier's own tests on a CI-only PR),
+            // or skipped verification because the PR is exempt, these fixes don't apply.
+            const VERIFY_STEP = 'Verify no-mistakes signature and pipeline attestation';
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
+            });
+            const attestationFailed = jobs.some((j) => (j.steps || []).some(
+              (st) => st.name === VERIFY_STEP && st.conclusion === 'failure',
+            ));
+            if (!attestationFailed) {
+              if (existing) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+              }
+              core.info(`Gate failed on #${pr.number} before or outside attestation verification; no guidance posted.`);
               return;
             }
 
