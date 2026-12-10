@@ -29,6 +29,8 @@ describe('ctxUrl', () => {
     expect(ctxUrl('/api/foo', undefined)).toBe('/api/foo');
     expect(ctxUrl('/api/foo', {})).toBe('/api/foo');
     expect(ctxUrl('/api/foo', [null, undefined])).toBe('/api/foo');
+    expect(ctxUrl('/api/foo', [{}] as any)).toBe('/api/foo');
+    expect(ctxUrl('/api/foo', [null, {}, 123, 'ctx-1'] as any)).toBe('/api/foo?contexts=ctx-1');
   });
 
   it('appends each context as its own query parameter joined by &', () => {
@@ -94,7 +96,7 @@ describe('getFirstCtxIdFromSelectedCtxIds', () => {
   it('returns an empty string for invalid configuration or nullish selected entries', () => {
     expect(getFirstCtxIdFromSelectedCtxIds(['all'], null)).toBe('');
     expect(getFirstCtxIdFromSelectedCtxIds(['all'], {})).toBe('');
-    expect(getFirstCtxIdFromSelectedCtxIds(['ctx-1'], undefined)).toBe('');
+    expect(getFirstCtxIdFromSelectedCtxIds(['all'], undefined)).toBe('');
     expect(getFirstCtxIdFromSelectedCtxIds([null] as any, sampleConfig)).toBe('');
     expect(getFirstCtxIdFromSelectedCtxIds([null, 'ctx-2'] as any, sampleConfig)).toBe('ctx-2');
     expect(getFirstCtxIdFromSelectedCtxIds(['all'], [null] as any)).toBe('');
@@ -103,6 +105,11 @@ describe('getFirstCtxIdFromSelectedCtxIds', () => {
       getFirstCtxIdFromSelectedCtxIds(['all'], [null, { id: null }, { id: 'ctx-3' }] as any),
     ).toBe('ctx-3');
     expect(getFirstCtxIdFromSelectedCtxIds([null, '', 'ctx-2'] as any, sampleConfig)).toBe('ctx-2');
+  });
+
+  it('preserves a non-all selection even when k8sConfig is not loaded yet', () => {
+    expect(getFirstCtxIdFromSelectedCtxIds(['ctx-1'], undefined)).toBe('ctx-1');
+    expect(getFirstCtxIdFromSelectedCtxIds(['ctx-1'], null)).toBe('ctx-1');
   });
 
   it('returns the first config id when "all" is selected', () => {

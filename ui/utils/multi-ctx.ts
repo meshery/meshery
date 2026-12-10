@@ -54,7 +54,7 @@ export function persistSelectedK8sContexts(selectedK8sContexts: string[]): void 
 export function ctxUrl(url, ctx) {
   if (Array.isArray(ctx) && ctx.length) {
     const contextQuery = ctx
-      .filter((context) => context != null && context !== '')
+      .filter((context) => typeof context === 'string' && context !== '')
       .map((context) => `contexts=${context}`)
       .join('&');
     if (!contextQuery) {
@@ -111,15 +111,14 @@ export const getK8sClusterIdsFromCtxId = (selectedContexts, k8sconfig) => {
  * @returns {string} The context ID
  */
 export function getFirstCtxIdFromSelectedCtxIds(selectedK8sContexts, k8sConfig) {
-  if (
-    !Array.isArray(selectedK8sContexts) ||
-    !Array.isArray(k8sConfig) ||
-    !selectedK8sContexts.length
-  ) {
+  if (!Array.isArray(selectedK8sContexts) || !selectedK8sContexts.length) {
     return '';
   }
 
   if (selectedK8sContexts.includes('all')) {
+    if (!Array.isArray(k8sConfig)) {
+      return '';
+    }
     return k8sConfig.find((config) => config?.id != null && config.id !== '')?.id ?? '';
   }
 
