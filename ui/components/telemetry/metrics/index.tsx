@@ -142,7 +142,7 @@ const TelemetryMetrics: React.FC = () => {
 
   const read = useGetPrometheusPanelsQuery(
     { connectionID },
-    { skip: !canViewMetrics || !connectionID },
+    { skip: !canViewMetrics || !connectionID, refetchOnMountOrArgChange: true },
   );
   const panels = read.isFetching || read.error ? undefined : read.currentData;
   const [updatePanels] = useUpdatePrometheusPanelsMutation();

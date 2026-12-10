@@ -115,23 +115,21 @@ function setConnections(...ids: string[]) {
 
 function renderMetrics(servers: Record<string, PanelServer> = {}) {
   vi.stubGlobal('fetch', async (request: Request) => {
-    const path = new URL(request.url).pathname;
-    const match = path.match(/^\/api\/telemetry\/prometheus\/([^/]+)\/panels$/);
+    const match = /^\/api\/telemetry\/prometheus\/([^/]+)\/panels$/.exec(new URL(request.url).pathname);
     const server = match && servers[match[1]!];
     if (server && request.method === 'GET') return server.get();
     if (server && request.method === 'POST') return server.post(await request.json());
-    throw new Error(`Unexpected ${request.method} ${path}`);
+    throw new Error(`Unexpected ${request.method} ${request.url}`);
   });
 
   setConnections(...Object.keys(servers));
   store = makeStore();
-  return render(<TelemetryMetrics />, {
-    wrapper: ({ children }) => (
-      <Provider store={store}>
-        <SistentThemeProvider initialMode="light">{children}</SistentThemeProvider>
-      </Provider>
-    ),
-  });
+  const wrapper = ({ children }: React.PropsWithChildren) => (
+    <Provider store={store}>
+      <SistentThemeProvider initialMode="light">{children}</SistentThemeProvider>
+    </Provider>
+  );
+  return render(<TelemetryMetrics />, { wrapper });
 }
 
 describe('TelemetryMetrics', () => {
@@ -150,38 +148,38 @@ describe('TelemetryMetrics', () => {
   it.each([false, true])('isolates connection writes (staging pending: %s)', async (pending) => {
     const staging = new PanelServer([cpu]);
     const survivor = { ...cpu, title: 'Prod CPU' };
-    const prod = new PanelServer([memory, survivor]);
-    const load = deferNext(prod.get);
+    const prod = new PanelServer([memory]);
     const saved = deferNext(staging.post);
-    const { rerender } = renderMetrics({ staging, prod });
+    const { rerender } = renderMetrics({ prod, staging });
+    const selectConnection = async (name: string) => {
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /Prometheus connection/ }));
+      fireEvent.click(await screen.findByRole('option', { name }));
+    };
+    await screen.findByText('Memory');
+    await selectConnection('staging');
     await screen.findByText('CPU');
     if (pending) {
-      const remove = button('Remove panel');
       act(() => {
-        remove.click();
-        remove.click();
+        button('Remove panel').click();
+        button('Remove panel').click();
       });
       await expectPost(staging, 1, []);
     }
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Prometheus connection/ }));
-    fireEvent.click(await screen.findByRole('option', { name: 'prod' }));
+    const load = deferNext(prod.get);
+    await selectConnection('prod');
     expect(button('Add metric')).toBeDisabled();
     expect(screen.queryByText('CPU')).toBeNull();
     expect(screen.queryByText('No panels yet')).toBeNull();
-    load(prod.panels);
-    await screen.findByText('Memory');
+    load([memory, survivor]);
+    await screen.findByText('Prod CPU');
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove panel' })[0]!);
     await expectPost(prod, 1, [survivor]);
     expect(staging.post).toHaveBeenCalledTimes(Number(pending));
-    if (!pending) {
-      await waitFor(() => expect(screen.queryByText('Memory')).toBeNull());
-      expect(await screen.findByText('Prod CPU')).toBeInTheDocument();
-      return;
-    }
-
-    await readPanels('prod');
-    await waitFor(() => expect(button('Add metric')).toBeEnabled());
+    if (pending) await readPanels('prod');
+    else await waitFor(() => expect(screen.queryByText('Memory')).toBeNull());
+    await screen.findByText('Prod CPU');
+    if (!pending) return;
     openDraft('Discard me');
     const stagingTag = { type: 'PrometheusPanels' as const, id: 'staging' };
     const [cached] = api.util.selectInvalidatedBy(store.getState(), [stagingTag]);
