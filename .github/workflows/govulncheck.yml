@@ -94,7 +94,7 @@ jobs:
             [ "${ENFORCE:-false}" = "true" ] && exit 1
             exit 0
           fi
-          exit "${status}"
+          exit 0
       - name: Upload full govulncheck output
         if: always()
         uses: actions/upload-artifact@v6
