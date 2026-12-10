@@ -23,6 +23,7 @@ import DefaultError from '../../general/error-404/index';
 import { useConnectionWizardModal } from '@/utils/context/ConnectionWizardContextProvider';
 import ConnectionPicker, { TelemetryConnection } from '../common/ConnectionPicker';
 import PingStatus from '../common/PingStatus';
+import TelemetryError from '../common/TelemetryError';
 import TimeRangePicker from '../common/TimeRangePicker';
 import RefreshControl from '../common/RefreshControl';
 import { DEFAULT_RANGE, resolveWindow } from '../common/time';
@@ -129,11 +130,15 @@ const TelemetryMetrics: React.FC = () => {
 
   const selectedConnection = connections.find((c) => c.id === connectionID);
 
-  const { data: panelsData } = useGetPrometheusPanelsQuery(
-    { connectionID },
-    { skip: !canViewMetrics || !connectionID },
-  );
-  const panels = (panelsData as MetricPanel[] | undefined) ?? [];
+  const {
+    currentData: panelsData,
+    error: panelsError,
+    isFetching: fetchingPanels,
+    refetch: refetchPanels,
+  } = useGetPrometheusPanelsQuery({ connectionID }, { skip: !canViewMetrics || !connectionID });
+  // A save replaces the whole list. Only edit a confirmed list for this connection.
+  const panels =
+    fetchingPanels || panelsError ? undefined : (panelsData as MetricPanel[] | undefined);
   const [updatePanels] = useUpdatePrometheusPanelsMutation();
 
   // Fresh absolute window whenever range or refresh signal changes.
@@ -148,12 +153,15 @@ const TelemetryMetrics: React.FC = () => {
   };
 
   const handleAdd = (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
+    if (!panels) return;
     const panel: MetricPanel = { ...draft, id: newId(), gridPos: nextGridPos(panels.length) };
     persist([...panels, panel]);
     setExplorerOpen(false);
   };
 
-  const handleRemove = (panel: MetricPanel) => persist(panels.filter((p) => p.id !== panel.id));
+  const handleRemove = (panel: MetricPanel) => {
+    if (panels) persist(panels.filter((p) => p.id !== panel.id));
+  };
 
   if (!canViewMetrics) {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
@@ -218,7 +226,7 @@ const TelemetryMetrics: React.FC = () => {
           variant="outlined"
           startIcon={<AddIcon />}
           onClick={() => setExplorerOpen(true)}
-          disabled={!connectionID}
+          disabled={!panels}
         >
           Add metric
         </Button>
@@ -230,7 +238,18 @@ const TelemetryMetrics: React.FC = () => {
         />
       </Toolbar>
 
-      {panels.length === 0 ? (
+      {panelsError && !fetchingPanels ? (
+        <Centered>
+          <TelemetryError error={panelsError} fallback="Could not load saved panels" />
+          <Button variant="outlined" onClick={() => refetchPanels()}>
+            Retry
+          </Button>
+        </Centered>
+      ) : !panels ? (
+        <Centered>
+          <CircularProgress aria-label="Loading saved panels" />
+        </Centered>
+      ) : panels.length === 0 ? (
         <Centered>
           <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />
           <Box>
@@ -257,7 +276,7 @@ const TelemetryMetrics: React.FC = () => {
         </Content>
       )}
 
-      <Drawer anchor="right" open={explorerOpen} onClose={() => setExplorerOpen(false)}>
+      <Drawer anchor="right" open={explorerOpen && !!panels} onClose={() => setExplorerOpen(false)}>
         <DrawerBody>
           <Typography variant="h6">Explore metrics</Typography>
           <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
