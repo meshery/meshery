@@ -8,6 +8,9 @@ on:
         value: ${{ jobs.build-image.outputs.artifact-name }}
     secrets: {}
 
+permissions:
+  contents: read
+
 jobs:
   build-image:
     name: Build image
