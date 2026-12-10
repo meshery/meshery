@@ -124,6 +124,7 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
   };
 
   const canAdd = !!onAdd && expr.trim() !== '' && title.trim() !== '';
+  const addButtonState = saving ? { 'aria-disabled': true } : { disabled: !canAdd };
 
   const handleAdd = () => {
     if (!canAdd) return;
@@ -271,7 +272,7 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
           sx={{ flex: 1 }}
         />
       </Box>
-      <Button variant="contained" onClick={handleAdd} disabled={!canAdd}>
+      <Button variant="contained" onClick={handleAdd} {...addButtonState}>
         Add panel
       </Button>
     </Section>

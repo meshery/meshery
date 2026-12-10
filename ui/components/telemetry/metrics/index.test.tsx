@@ -190,9 +190,8 @@ describe('TelemetryMetrics', () => {
     setConnections('staging');
     rerender(<TelemetryMetrics />);
     await waitFor(() => expect(staging.get).toHaveBeenCalledTimes(2));
-    const writing = store.dispatch(api.util.getRunningMutationsThunk());
     saved([]);
-    await Promise.all(writing);
+    await Promise.all(store.dispatch(api.util.getRunningMutationsThunk()));
     stale([cpu]);
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled();
     expect(button('Remove panel')).toBeDisabled();
@@ -244,10 +243,7 @@ describe('TelemetryMetrics', () => {
         await screen.findByText('No panels yet');
         openDraft(draft.title, 'Explore metrics');
         await saveAndClose(prod, 1, [draftPanel()]);
-      } else {
-        const expected = adding ? [cpu, memory, draftPanel()] : [memory];
-        await expectPost(prod, 1, expected);
-      }
+      } else await expectPost(prod, 1, adding ? [cpu, memory, draftPanel()] : [memory]);
     },
   );
 
@@ -258,6 +254,7 @@ describe('TelemetryMetrics', () => {
     renderMetrics({ prod, staging });
     await screen.findByText('CPU');
     openDraft();
+    button('Add panel').focus();
     click('Add panel');
     return { prod, staging, save, panels: await expectPost(prod, 1, [cpu, draftPanel()]) };
   }
@@ -267,10 +264,9 @@ describe('TelemetryMetrics', () => {
     const submitted = panels[1]!;
     expect(title()).toBeDisabled();
     expect(expr()).toBeDisabled();
-    expect(button('Add panel')).toBeDisabled();
     expect(screen.getByLabelText('Unit (optional)')).toBeDisabled();
-    const visualization = screen.getByRole('combobox', { name: /Visualization/ });
-    for (const control of [button('process_cpu_seconds_total'), visualization]) {
+    const chartType = screen.getByRole('combobox', { name: /Visualization/ });
+    for (const control of [button('Add panel'), button('process_cpu_seconds_total'), chartType]) {
       expect(control).toHaveAttribute('aria-disabled', 'true');
     }
     const reread = deferNext(prod.get);
@@ -285,16 +281,17 @@ describe('TelemetryMetrics', () => {
     prod.panels = status === 500 ? [moved, memory] : [memory];
     click('Retry');
     change(title(), 'Revised');
-    const retry =
-      status === 500
-        ? [{ ...moved, title: 'Revised' }, memory]
-        : [memory, draftPanel('Revised', submitted.id)];
+    const added = draftPanel('Revised', submitted.id);
+    const retry = status === 500 ? [{ ...moved, title: 'Revised' }, memory] : [memory, added];
     await saveAndClose(prod, 2, retry);
   });
 
   it.each([true, false])('preserves a new draft after dismissal (saved: %s)', async (success) => {
     const { prod, staging, save, panels } = await submitDraft();
-    if (success) fireEvent.keyDown(button('Preview'), { key: 'Escape' });
+    expect(button('Add panel')).not.toHaveAttribute('disabled');
+    expect(button('Add panel')).toHaveFocus();
+    click('Add panel');
+    if (success) fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     else fireEvent.click(document.querySelector('.MuiBackdrop-root')!);
     const remove = await screen.findByRole('button', { name: 'Remove panel' });
     expect(remove).toBeDisabled();
