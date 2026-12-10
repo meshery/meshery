@@ -1,12 +1,21 @@
 package system
 
 import (
+	"bytes"
+	"io"
+	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestViewProviderCmd(t *testing.T) {
@@ -65,6 +74,19 @@ func TestViewProviderCmd(t *testing.T) {
 			BreakupFunc()
 		})
 	}
+
+	t.Run("given extra positional arguments when provider view then throw error", func(t *testing.T) {
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		SystemCmd.SetArgs([]string{"provider", "view", "extra-arg"})
+		err := SystemCmd.Execute()
+
+		if assert.Error(t, err) {
+			assert.Contains(t, err.Error(), "too many arguments specified")
+			assert.Contains(t, err.Error(), viewProviderUsageMsg)
+		}
+		BreakupFunc()
+	})
 }
 func TestRunProviderWithNoCmdOrFlag(t *testing.T) {
 	setupSystemOutCmdTest(t)
@@ -80,4 +102,542 @@ func TestRunProviderWithNoCmdOrFlag(t *testing.T) {
 		t.Errorf("expected response %v and actual response %v don't match", expectedResponse, actualResponse)
 	}
 	BreakupFunc()
+}
+
+// TestSwitchProviderCmdValidatesProviderBeforeConfirmation checks that
+// `system provider switch` rejects a provider the server does not offer before
+// asking to replace the deployment, and still asks for an available one.
+func TestSwitchProviderCmdValidatesProviderBeforeConfirmation(t *testing.T) {
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+	tests := []struct {
+		name          string
+		provider      string
+		expectedError string
+	}{
+		{
+			name:          "given unknown provider when provider switch then fail before asking for confirmation",
+			provider:      "bogus",
+			expectedError: "Invalid provider",
+		},
+		{
+			name:          "given available provider when provider switch then ask for confirmation",
+			provider:      "Local",
+			expectedError: "provider switch aborted",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Decline the confirmation prompt, so a prompt shown before the
+			// provider is checked ends the switch as aborted.
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = w.WriteString("n\n")
+			_ = w.Close()
+			stdin := os.Stdin
+			os.Stdin = r
+			defer func() {
+				os.Stdin = stdin
+				_ = r.Close()
+			}()
+
+			err = switchProviderCmd.RunE(switchProviderCmd, []string{tt.provider})
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), tt.expectedError)
+			}
+		})
+	}
+}
+
+// TestSwitchProviderCmdValidatesProviderOnContextInFocus checks that
+// `system provider switch --context X` asks X's Meshery server for its
+// providers, not the server of the current context.
+func TestSwitchProviderCmdValidatesProviderOnContextInFocus(t *testing.T) {
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+	viper.Set("contexts.gke.endpoint", "http://gke.example.com:9081")
+	tempContext = "gke"
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	// The current context's server offers no providers, so validating against
+	// it would reject Local.
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{}`))
+	httpmock.RegisterResponder(http.MethodGet, "http://gke.example.com:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+	// Decline the confirmation prompt that follows a successful validation.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.WriteString("n\n")
+	_ = w.Close()
+	stdin := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() {
+		os.Stdin = stdin
+		_ = r.Close()
+	})
+
+	err = switchProviderCmd.RunE(switchProviderCmd, []string{"Local"})
+	if assert.Error(t, err) {
+		assert.Contains(t, err.Error(), "provider switch aborted")
+	}
+	assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET http://gke.example.com:9081/api/providers"])
+	assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+
+	// The switch to gke is only for this command: current-context stays local,
+	// both in the loaded config and in the meshconfig file on disk.
+	assert.Equal(t, "local", viper.GetString("current-context"))
+	saved := viper.New()
+	saved.SetConfigFile(viper.ConfigFileUsed())
+	if err := saved.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "local", saved.GetString("current-context"))
+}
+
+func TestListProviderCmd(t *testing.T) {
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+	tests := []struct {
+		name          string
+		args          []string
+		expectedError string
+		expectError   bool
+	}{
+		{
+			name:        "given no arguments when provider list then succeed",
+			args:        []string{"provider", "list"},
+			expectError: false,
+		},
+		{
+			name:          "given extra positional arguments when provider list then throw error",
+			args:          []string{"provider", "list", "extra-arg"},
+			expectError:   true,
+			expectedError: "too many arguments specified",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetOut(b)
+			SystemCmd.SetArgs(tt.args)
+			err := SystemCmd.Execute()
+
+			if tt.expectError {
+				if assert.Error(t, err) {
+					assert.Contains(t, err.Error(), tt.expectedError)
+					assert.Contains(t, err.Error(), listProviderUsageMsg)
+				}
+			} else {
+				assert.NoError(t, err)
+			}
+			BreakupFunc()
+		})
+	}
+}
+
+func TestProviderArgsValidation(t *testing.T) {
+	tests := []struct {
+		name            string
+		args            []string
+		wantErrContains string
+	}{
+		{
+			name:            "missing argument",
+			args:            []string{},
+			wantErrContains: "provider not specified",
+		},
+		{
+			name:            "empty argument",
+			args:            []string{""},
+			wantErrContains: "provider not specified",
+		},
+		{
+			name:            "single space argument",
+			args:            []string{" "},
+			wantErrContains: "provider not specified",
+		},
+		{
+			name:            "multiple spaces argument",
+			args:            []string{"   "},
+			wantErrContains: "provider not specified",
+		},
+		{
+			name:            "mixed whitespace argument",
+			args:            []string{" \t\n "},
+			wantErrContains: "provider not specified",
+		},
+		{
+			name:            "too many arguments",
+			args:            []string{"Local", "extra"},
+			wantErrContains: "too many arguments",
+		},
+		{
+			name:            "empty argument with extra argument",
+			args:            []string{"", "extra"},
+			wantErrContains: "too many arguments",
+		},
+		{
+			name: "valid unpadded argument",
+			args: []string{"Local"},
+		},
+		{
+			name: "valid whitespace-padded argument",
+			args: []string{"  Local  "},
+		},
+	}
+
+	for _, sub := range []struct {
+		name string
+		cmd  *cobra.Command
+	}{
+		{name: "set", cmd: setProviderCmd},
+		{name: "switch", cmd: switchProviderCmd},
+	} {
+		for _, tt := range tests {
+			t.Run(sub.name+"/"+tt.name, func(t *testing.T) {
+				err := sub.cmd.Args(sub.cmd, tt.args)
+				if tt.wantErrContains != "" {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), tt.wantErrContains)
+					assert.Contains(t, err.Error(), "Usage: mesheryctl system provider "+sub.name+" [provider]")
+					return
+				}
+				assert.NoError(t, err)
+			})
+		}
+	}
+}
+
+func assertSavedContextProvider(t *testing.T, contextName, expected string) {
+	t.Helper()
+	saved := viper.New()
+	saved.SetConfigFile(viper.ConfigFileUsed())
+	require.NoError(t, saved.ReadInConfig())
+	assert.Equal(t, expected, saved.GetString("contexts."+contextName+".provider"))
+}
+
+func TestSetProviderCmdWhitespaceAndTrimming(t *testing.T) {
+	resetSetFlags := func(t *testing.T) {
+		t.Helper()
+		providerSetFlags.Force = false
+		_ = setProviderCmd.Flags().Set("force", "false")
+		t.Cleanup(func() {
+			providerSetFlags.Force = false
+			_ = setProviderCmd.Flags().Set("force", "false")
+			BreakupFunc()
+		})
+	}
+
+	t.Run("rejects missing, extra, empty, and whitespace-only arguments without network calls or config mutation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name            string
+			args            []string
+			wantErrContains string
+		}{
+			{name: "missing", args: []string{"provider", "set"}, wantErrContains: "provider not specified"},
+			{name: "missing with --force", args: []string{"provider", "set", "--force"}, wantErrContains: "provider not specified"},
+			{name: "extra", args: []string{"provider", "set", "Local", "extra"}, wantErrContains: "too many arguments"},
+			{name: "extra with --force", args: []string{"provider", "set", "Local", "extra", "--force"}, wantErrContains: "too many arguments"},
+			{name: "empty", args: []string{"provider", "set", ""}, wantErrContains: "provider not specified"},
+			{name: "single space", args: []string{"provider", "set", " "}, wantErrContains: "provider not specified"},
+			{name: "multiple spaces", args: []string{"provider", "set", "   "}, wantErrContains: "provider not specified"},
+			{name: "mixed whitespace", args: []string{"provider", "set", " \t\n "}, wantErrContains: "provider not specified"},
+			{name: "empty with --force", args: []string{"provider", "set", "", "--force"}, wantErrContains: "provider not specified"},
+			{name: "single space with --force", args: []string{"provider", "set", " ", "--force"}, wantErrContains: "provider not specified"},
+			{name: "multiple spaces with --force", args: []string{"provider", "set", "   ", "--force"}, wantErrContains: "provider not specified"},
+			{name: "mixed whitespace with --force", args: []string{"provider", "set", " \t\n ", "--force"}, wantErrContains: "provider not specified"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				setupContextTestEnv(t)
+				resetSetFlags(t)
+
+				initialProvider := viper.GetString("contexts.local.provider")
+
+				httpmock.Activate()
+				t.Cleanup(httpmock.DeactivateAndReset)
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				b := setupSystemOutCmdTest(t)
+				defer b.Reset()
+				SystemCmd.SetArgs(tc.args)
+				err := SystemCmd.Execute()
+
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErrContains)
+				assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", initialProvider)
+			})
+		}
+	})
+
+	t.Run("trims padded provider before validation and persistence", func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			args         []string
+			wantProvider string
+			wantAPICalls int
+		}{
+			{
+				name:         "padded valid provider without --force",
+				args:         []string{"provider", "set", " Local "},
+				wantProvider: "Local",
+				wantAPICalls: 1,
+			},
+			{
+				name:         "tab and newline padded valid provider without --force",
+				args:         []string{"provider", "set", "\tLocal\n"},
+				wantProvider: "Local",
+				wantAPICalls: 1,
+			},
+			{
+				name:         "padded provider with --force",
+				args:         []string{"provider", "set", " Local ", "--force"},
+				wantProvider: "Local",
+				wantAPICalls: 0,
+			},
+			{
+				name:         "padded provider with tabs and newlines with --force",
+				args:         []string{"provider", "set", "\tMeshery\n", "--force"},
+				wantProvider: "Meshery",
+				wantAPICalls: 0,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				setupContextTestEnv(t)
+				resetSetFlags(t)
+
+				httpmock.Activate()
+				t.Cleanup(httpmock.DeactivateAndReset)
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				b := setupSystemOutCmdTest(t)
+				defer b.Reset()
+				SystemCmd.SetArgs(tc.args)
+				err := SystemCmd.Execute()
+
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantAPICalls, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", tc.wantProvider)
+			})
+		}
+	})
+}
+
+func TestSwitchProviderCmdWhitespaceAndTrimming(t *testing.T) {
+	t.Run("rejects missing, extra, empty, and whitespace-only arguments via CLI before PreRunE or API calls", func(t *testing.T) {
+		for _, tc := range []struct {
+			name            string
+			args            []string
+			wantErrContains string
+		}{
+			{name: "missing", args: []string{"provider", "switch"}, wantErrContains: "provider not specified"},
+			{name: "extra", args: []string{"provider", "switch", "Local", "extra"}, wantErrContains: "too many arguments"},
+			{name: "empty", args: []string{"provider", "switch", ""}, wantErrContains: "provider not specified"},
+			{name: "single space", args: []string{"provider", "switch", " "}, wantErrContains: "provider not specified"},
+			{name: "multiple spaces", args: []string{"provider", "switch", "   "}, wantErrContains: "provider not specified"},
+			{name: "mixed whitespace", args: []string{"provider", "switch", " \t\n "}, wantErrContains: "provider not specified"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				setupContextTestEnv(t)
+				t.Cleanup(BreakupFunc)
+
+				initialProvider := viper.GetString("contexts.local.provider")
+
+				httpmock.Activate()
+				t.Cleanup(httpmock.DeactivateAndReset)
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				b := setupSystemOutCmdTest(t)
+				defer b.Reset()
+				SystemCmd.SetArgs(tc.args)
+				err := SystemCmd.Execute()
+
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErrContains)
+				assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", initialProvider)
+			})
+		}
+	})
+
+	t.Run("RunE rejects blank input and trims padded valid provider", func(t *testing.T) {
+		utils.SetupMeshkitLoggerTesting(t, false)
+		setupContextTestEnv(t)
+		t.Cleanup(BreakupFunc)
+
+		initialProvider := viper.GetString("contexts.local.provider")
+
+		httpmock.Activate()
+		t.Cleanup(httpmock.DeactivateAndReset)
+		httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+			httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+		for _, blank := range []string{"", " ", "   ", " \t\n "} {
+			err := switchProviderCmd.RunE(switchProviderCmd, []string{blank})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "provider not specified")
+			assertSavedContextProvider(t, "local", initialProvider)
+		}
+		assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+
+		captureSwitchCall := func(t *testing.T, stdinInput string, provideStdin bool, arg string) (string, error) {
+			t.Helper()
+			if provideStdin {
+				inR, inW, err := os.Pipe()
+				require.NoError(t, err)
+				_, err = inW.WriteString(stdinInput)
+				require.NoError(t, err)
+				require.NoError(t, inW.Close())
+				origStdin := os.Stdin
+				os.Stdin = inR
+				t.Cleanup(func() {
+					os.Stdin = origStdin
+					_ = inR.Close()
+				})
+			}
+
+			outR, outW, err := os.Pipe()
+			require.NoError(t, err)
+			origStdout := os.Stdout
+			os.Stdout = outW
+			outCh := make(chan string, 1)
+			go func() {
+				var buf bytes.Buffer
+				_, _ = io.Copy(&buf, outR)
+				outCh <- buf.String()
+			}()
+			t.Cleanup(func() {
+				os.Stdout = origStdout
+				_ = outW.Close()
+				_ = outR.Close()
+			})
+
+			runErr := switchProviderCmd.RunE(switchProviderCmd, []string{arg})
+			_ = outW.Close()
+			os.Stdout = origStdout
+			return <-outCh, runErr
+		}
+
+		for _, tc := range []struct {
+			name string
+			arg  string
+		}{
+			{name: "space padded", arg: " Local "},
+			{name: "tab and newline padded", arg: "\tLocal\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				httpmock.Reset()
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				promptOut, err := captureSwitchCall(t, "n\n", true, tc.arg)
+
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "provider switch aborted")
+				assert.Contains(t, promptOut, "with provider set to 'Local'.")
+				assert.NotContains(t, promptOut, tc.arg)
+				assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", initialProvider)
+			})
+		}
+
+		for _, tc := range []struct {
+			name string
+			arg  string
+		}{
+			{name: "padded unknown with spaces", arg: "  bogus  "},
+			{name: "padded unknown with tabs and newlines", arg: "\tbogus\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				httpmock.Reset()
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				promptOut, err := captureSwitchCall(t, "y\n", true, tc.arg)
+
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "Invalid provider")
+				assert.Empty(t, promptOut)
+				assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", initialProvider)
+			})
+		}
+
+		for _, tc := range []struct {
+			name       string
+			arg        string
+			silent     bool
+			wantPrompt bool
+		}{
+			{name: "confirmed via stdin persists trimmed provider", arg: " Local ", silent: false, wantPrompt: true},
+			{name: "confirmed via --yes persists tab and newline trimmed provider", arg: "\tLocal\n", silent: true, wantPrompt: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				utils.SetupMeshkitLoggerTesting(t, false)
+				setupContextTestEnv(t)
+				t.Cleanup(BreakupFunc)
+
+				viper.Set("contexts.local.provider", "None")
+				require.NoError(t, viper.WriteConfig())
+				assertSavedContextProvider(t, "local", "None")
+
+				origRestart := runSwitchRestart
+				restartCalled := false
+				runSwitchRestart = func(_ *cobra.Command) error {
+					restartCalled = true
+					return nil
+				}
+				t.Cleanup(func() {
+					runSwitchRestart = origRestart
+				})
+
+				origSilent := utils.SilentFlag
+				utils.SilentFlag = tc.silent
+				t.Cleanup(func() {
+					utils.SilentFlag = origSilent
+				})
+
+				httpmock.Reset()
+				httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+					httpmock.NewStringResponder(http.StatusOK, `{"Local":{"providerName":"Local"}}`))
+
+				promptOut, err := captureSwitchCall(t, "y\n", !tc.silent, tc.arg)
+
+				require.NoError(t, err)
+				assert.True(t, restartCalled)
+				if tc.wantPrompt {
+					assert.Contains(t, promptOut, "with provider set to 'Local'.")
+					assert.NotContains(t, promptOut, tc.arg)
+				} else {
+					assert.Empty(t, promptOut)
+				}
+				assert.Equal(t, 2, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/providers"])
+				assertSavedContextProvider(t, "local", "Local")
+			})
+		}
+	})
 }

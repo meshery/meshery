@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshsync/pkg/model"
+	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -353,6 +356,83 @@ func TestProviderUIHandler_LoopGuards(t *testing.T) {
 	}
 }
 
+// TestUnregisteredEnforcedProviderLogNamesRealVariables pins the operator fix
+// logged when PROVIDER names a provider that is not registered. Operators act on
+// this line, so it must name PROVIDER_BASE_URLS, the only source of remote
+// registrations, and never PROVIDERS, a variable Meshery does not read.
+func TestUnregisteredEnforcedProviderLogNamesRealVariables(t *testing.T) {
+	local := &models.DefaultLocalProvider{}
+	local.Initialize()
+	// A remote pinned by PROVIDER whose URL is missing from PROVIDER_BASE_URLS
+	// leaves only Local registered.
+	registered := map[string]models.Provider{local.Name(): local}
+
+	// TestProviderUIHandler_LoopGuards owns the UI handler's no-redirect,
+	// no-cookie fallthrough for this case; the middleware's pass-through with
+	// no provider in the context has no other owner, so it is asserted here.
+	entryPoints := []struct {
+		name  string
+		serve func(t *testing.T, h *Handler, w http.ResponseWriter)
+	}{
+		{
+			name: "ProviderUIHandler",
+			serve: func(_ *testing.T, h *Handler, w http.ResponseWriter) {
+				h.ProviderUIHandler(w, httptest.NewRequest(http.MethodGet, "/provider", nil))
+			},
+		},
+		{
+			name: "ProviderMiddleware",
+			serve: func(t *testing.T, h *Handler, w http.ResponseWriter) {
+				reached := false
+				var ctxProvider any
+				next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					reached = true
+					ctxProvider = r.Context().Value(models.ProviderCtxKey)
+				})
+				h.ProviderMiddleware(next).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/user", nil))
+				if !reached {
+					t.Fatal("ProviderMiddleware did not pass the request to the next handler")
+				}
+				if ctxProvider != nil {
+					t.Errorf("ProviderMiddleware put provider %v in the request context; want none for an unregistered PROVIDER", ctxProvider)
+				}
+			},
+		},
+	}
+
+	for _, ep := range entryPoints {
+		t.Run(ep.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			log, err := logger.New("test", logger.Options{Output: &out, ErrorOutput: &out, LogLevel: int(logrus.ErrorLevel)})
+			if err != nil {
+				t.Fatalf("failed to create logger: %v", err)
+			}
+			h := &Handler{
+				config: &models.HandlerConfig{
+					Providers:          registered,
+					ProviderCookieName: "meshery-provider",
+				},
+				Provider: "Meshery",
+				log:      log,
+			}
+
+			ep.serve(t, h, httptest.NewRecorder())
+
+			logged := out.String()
+			if !strings.Contains(logged, "is not registered") {
+				t.Fatalf("%s logged no unregistered-enforced-provider line; got %q", ep.name, logged)
+			}
+			if !strings.Contains(logged, "PROVIDER_BASE_URLS") {
+				t.Errorf("%s must tell the operator to add the remote's URL to PROVIDER_BASE_URLS; got %q", ep.name, logged)
+			}
+			if regexp.MustCompile(`\bPROVIDERS\b`).MatchString(logged) {
+				t.Errorf("%s names PROVIDERS, which Meshery never reads; got %q", ep.name, logged)
+			}
+		})
+	}
+}
+
 // TestProviderUIHandler_PreservesQueryStringOnAutoSelect makes sure deep-link
 // query params (e.g. ?ref=<base64>) survive the auto-select redirect, which
 // is the only path that takes the user to /user/login through this handler.
@@ -567,8 +647,17 @@ func TestDeleteMeshSyncResource(t *testing.T) {
 			}
 
 			if tt.migrateResourceTable {
-				if err := db.AutoMigrate(&model.KubernetesResource{}); err != nil {
-					t.Fatalf("failed to migrate kubernetes resource table: %v", err)
+				// Migrate the MeshSync tables together, as the server does
+				// (models.SystemDatabaseModels): a delete also removes the
+				// resource's spec, status, object meta and key-value rows.
+				if err := db.AutoMigrate(
+					&model.KubernetesResource{},
+					&model.KubernetesResourceObjectMeta{},
+					&model.KubernetesResourceSpec{},
+					&model.KubernetesResourceStatus{},
+					&model.KubernetesKeyValue{},
+				); err != nil {
+					t.Fatalf("failed to migrate meshsync tables: %v", err)
 				}
 				if tt.seedResource {
 					if err := db.Table("kubernetes_resources").Create(&model.KubernetesResource{ID: tt.resourceID}).Error; err != nil {

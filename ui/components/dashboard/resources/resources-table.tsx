@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../lib/event-types';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { useLazyGetMeshSyncResourcesQuery } from '@/rtk-query/meshsync';
 import {
   CustomColumnVisibilityControl,
@@ -79,6 +80,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
   const handleApplyFilter = () => {
     const namespaceFilter = selectedFilters.namespace === 'All' ? null : selectedFilters.namespace;
     setNamespaceFilter(namespaceFilter);
+    setPage(0);
   };
   const clusterIds = getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig);
   const { data: clusterSummary } = useGetMeshSyncResourceKindsQuery(
@@ -168,10 +170,21 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
       .catch((err) => {
         if (cancelled) return;
         updateProgress?.({ showProgress: false });
+        // unwrap() rejects with an RTK Query error object ({ status, data }),
+        // which reads "[object Object]" when interpolated into a string.
+        // Keep the toast resilient to error objects whose property access throws;
+        // use the action message if formatting cannot read the error.
+        const fallback = ACTION_TYPES.FETCH_MESHSYNC_RESOURCES.error_msg;
+        let message: string;
+        try {
+          ({ message } = formatApiError(err, fallback));
+        } catch {
+          message = fallback;
+        }
+        if (!message?.trim()) message = fallback;
         notify({
-          message: `${ACTION_TYPES.FETCH_MESHSYNC_RESOURCES.error_msg}: ${err}`,
+          message,
           event_type: EVENT_TYPES.ERROR,
-          details: err.toString(),
         });
       });
 
@@ -235,7 +248,9 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
       },
       enableNestedDataAccess: '.',
       onCellClick: (_, meta) => {
-        if (meta.columnName !== 'cluster_id') {
+        // `console` holds buttons that open a terminal or log stream; clicking
+        // one must not also navigate into the resource's detail view.
+        if (meta.columnName !== 'cluster_id' && meta.columnName !== 'console') {
           const currentResource = meshSyncResources[meta.rowIndex];
           if (currentResource) {
             switchView(SINGLE_VIEW, currentResource);
@@ -309,6 +324,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                   <SearchBar
                     onSearch={(value) => {
                       setSearch(value);
+                      setPage(0);
                     }}
                     expanded={isSearchExpanded}
                     setExpanded={setIsSearchExpanded}

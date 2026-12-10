@@ -1,0 +1,15 @@
+{
+  "page": 1,
+  "pageSize": 1,
+  "totalCount": 3,
+  "connections": [
+    {
+      "id": "7d955f74-4bc0-4424-bf95-571b6cc4d7fe",
+      "kind": "kubernetes",
+      "metadata": {"region": "local"},
+      "name": "dev cluster",
+      "status": "connected",
+      "type": "platform"
+    }
+  ]
+}

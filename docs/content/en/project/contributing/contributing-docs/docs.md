@@ -5,7 +5,7 @@ categories: [contributing]
 ---
 
 {{% alert color="info" title="Important" %}}
-Before contributing, please review the [Documentation Contribution Flow](https://github.com/meshery/meshery/blob/master/CONTRIBUTING.md#documentation-contribution-flow).
+Before contributing, please review the [General Contribution Flow]({{< ref "project/contributing/_index.md" >}}#general-contribution-flow).
 {{% /alert %}}
 
 Use the following steps to set up your development environment depending on your Operating System of choice, fork the repository, install dependencies and run the site locally.  You can then make changes, test locally, sign-off and commit, and push the changes made for review.
@@ -240,9 +240,11 @@ If the code snippet has special characters then use backtick delimiters:
 Don't use `code` shortcode when the snippet is in between an ordered list, this breaks the order and next item in the list will start numbering from 1. Instead, use `<pre class="codeblock-pre">...</pre>` method described above.
 
 **A full block:**
+````markdown
 ```
-```code snippet```
+code snippet
 ```
+````
 
 **Inline formatting:**
 
@@ -265,7 +267,7 @@ For contributing `mesheryctl` reference section, refer [Contributing CLI]({{< re
 
 The following is a concise summary of the steps to contribute to Meshery documentation.
 
-1. Create a fork, if you have not already, by following the steps described [here](CONTRIBUTING-gitflow.md)
+1. Create a fork, if you have not already, by following the steps described [here]({{< ref "project/contributing/contributing-gitflow.md" >}})
 2. In the local copy of your fork, navigate to the docs folder.
    `cd docs`
 3. Create and checkout a new branch to make changes within
@@ -275,57 +277,30 @@ The following is a concise summary of the steps to contribute to Meshery documen
 5. Add redirect link on the old page (only when a new page is created that replaces the old page). In Hugo, use the `aliases` frontmatter field.
 6. Run site locally to preview changes.
    `make site`
+   Once you open the pull request, CI also builds a preview and comments its link on the pull request (`https://meshery.github.io/docs-preview/pr-preview/pr-<number>/`).
 7. Commit, [sign-off]({{< ref "project/contributing/_index.md" >}}), and push changes to your remote branch.
    `git push origin <my-changes>`
 8. Open a pull request (in your web browser) against the repo: https://github.com/meshery/meshery.
 
-### Navigation Table of Contents in Sidebar (toc)
+### Navigation Sidebar
 
-Sidebars use a data file at `data/toc.yml` to create a table of contents. It is written in the following manner:
+The sidebar is generated from the content tree under `content/en/`. There is no navigation data file to edit: a page appears in the sidebar because of where its file lives.
 
-```
-- title: Group 1
-  url: group1
-  links:
-    - title: Thing 1
-      url: group1/thing1
-    - title: Thing 2
-      url: group1/thing2
-    - title: Thing 3
-      url: group1/thing3
-```
+- A directory with an `_index.md` is a **section**. It shows as a parent entry in the sidebar.
+- Pages and subdirectories inside that directory show as its children. Nesting directories nests sidebar entries.
 
-The output of the code snippet would be:
+For example, these files, with each `title` set to the label shown below:
 
 ```
-    Group 1
-      Thing 1
-      Thing 2
-      Thing 3
+content/en/group1/_index.md
+content/en/group1/thing1/_index.md
+content/en/group1/thing1/subthing1_1.md
+content/en/group1/thing1/subthing1_2.md
+content/en/group1/thing2.md
+content/en/group1/thing3.md
 ```
 
-In this example, **Group 1** is a ``parent`` section within the Table of Contents, and **Thing 1**, **Thing 2**, and **Thing 3** are ``children`` of **Group 1**. This is a direct hierarchy with a single level of children under the parent.
-
-``Grandchildren`` are added in the sidebars in the following manner:
-
-```
-- title: Group 1
-  url: group1
-  links:
-    - title: Thing 1
-      url: group1/thing1
-      children:
-        - title: Subthing 1.1
-          url: group1/thing1/subthing1_1
-        - title: Subthing 1.2
-          url: group1/thing1/subthing1_2
-    - title: Thing 2
-      url: group1/thing2
-    - title: Thing 3
-      url: group1/thing3
-```
-
-The output of the code snippet would be:
+produce this sidebar:
 
 ```
     Group 1
@@ -336,16 +311,27 @@ The output of the code snippet would be:
       Thing 3
 ```
 
-Here, **Subthing 1.1** and **Subthing 1.2** are the ``grandchildren`` of **Thing 1**.
+Use front matter to control how a page or section is listed. `layouts/partials/sidebar-nav-tree.html` prints `.LinkTitle` and sorts siblings by `weight`, then by title.
 
-The sidebar template in `layouts/partials/sidebar.html` reads from `data/toc.yml` and supports up to four levels of navigation hierarchy.
+| Field | Effect |
+|---|---|
+| `title` | The sidebar label, unless `linkTitle` is set. Also the page heading. |
+| `linkTitle` | A shorter label for the sidebar. The page heading still uses `title`. |
+| `weight` | Order within the parent section, lowest first. Entries with the same weight are sorted by title. An entry with no weight counts as `0`, so it sorts after negative weights and before positive ones. |
+| `toc_hide: true` | Keeps the page or section out of the sidebar. The page is still published and reachable by URL. |
+| `manualLink` | Points the sidebar entry at another URL instead of the page itself. Use `manualLinkRelref` instead for a docs path; Hugo resolves it with `relref`. If both are set, `manualLink` wins. The visible label stays `linkTitle` or `title`. |
 
-- **Parent**: It serves as a top level category for related content.
-- **Children** (`links`): They are immediate subsections or topics that fall under the parent section.
-- **Grandchildren** (`children`): They are nested under a link and provide a more detailed breakdown of information within the child section. Grandchildren are used to organize content further, offering a more detailed structure for a specific topic.
-- **Great-grandchildren** (`grandchildren`): An additional level of nesting for even finer-grained organization.
+```yaml
+---
+title: Contributing to Meshery Docs
+linkTitle: Docs
+weight: 20
+---
+```
 
-These sections create a hierarchical and organized navigation experience for readers.
+To add a page to the sidebar, create the Markdown file in the section it belongs to and set `weight` if its position matters.
+
+`layouts/partials/sidebar-nav-tree.html` renders the tree. `layouts/partials/sidebar-tree.html` calls that partial. When the site has at least `sidebar_cache_limit` pages (2,000 by default; the published docs site does), `sidebar-tree.html` publishes the tree once as a fingerprinted `sidebar/nav-*.html`. `layouts/partials/sidebar.html` fetches that file, mounts it, and marks the current page active in the browser. Below the limit the same tree is rendered inline, and the active entry is marked during the build. A sidebar change therefore shows up on every page at once, and a page's own HTML does not grow with the size of the docs. See [Publishing Meshery Docs]({{< ref "project/contributing/build-and-release.md#publishing-meshery-docs" >}}) for why this matters.
 
 ### Alerts
 
@@ -405,12 +391,12 @@ Control image display in documentation pages using the following methods.
 
 Using the Markdown image syntax:
 
-{{< code code="[![Image Title](../../../assets/img/your-image.png)](../../../assets/img/your-image.png)" >}}
+{{< code code="[![Image Title](./images/your-image.png)](./images/your-image.png)" >}}
 
 This renders as:
 
-{{< code code=`<a href=\"/assets/img/your-image.png\">
-    <img src=\"/assets/img/your-image.png\" alt=\"Image Title\">
+{{< code code=`<a href="./images/your-image.png">
+    <img src="./images/your-image.png" alt="Image Title">
 </a>` >}}
 
 **Effect:**
@@ -422,8 +408,8 @@ This renders as:
 
 If you need to specify dimensions, use:
 
-{{< code code=`<a href=\"/assets/img/your-image.png\">
-    <img src=\"/assets/img/your-image.png\" style=\"width:500px; height:auto;\" alt=\"Image Title\">
+{{< code code=`<a href="./images/your-image.png">
+    <img src="./images/your-image.png" style="width:500px; height:auto;" alt="Image Title">
 </a>` >}}
 
 **Effect:**
@@ -454,7 +440,7 @@ Example:
 
 file: `modelscustominfo/aad.md`
 
-```
+```yaml
 ---
 title: Azure Active Directory (AAD)
 ---

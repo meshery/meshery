@@ -8,8 +8,10 @@ import {
   Paper,
   styled,
   Typography,
+  useHasPermission,
   useResourceCleanData,
 } from '@sistent/sistent';
+import { Keys } from '@meshery/schemas/permissions';
 import { ALL_VIEW } from './resources/config';
 import { FALLBACK_MESHERY_IMAGE_PATH } from '@/constants/common';
 import { normalizeStaticImagePath } from '@/utils/fallback';
@@ -22,6 +24,7 @@ import { useRouter } from 'next/router';
 import GetKubernetesNodeIcon from './utils';
 import { CONNECTION_STATES, CoreConnectionKinds } from '@/utils/Enum';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
+import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
 const Container = styled('div')({
   margin: '1rem auto',
@@ -42,6 +45,13 @@ const Header = styled('div')({
 const HeaderLeft = styled('div')({
   display: 'flex',
   gap: '1rem',
+  alignItems: 'center',
+});
+
+/** The console actions, then the connection chip they act through. */
+const HeaderRight = styled('div')({
+  display: 'flex',
+  gap: '0.75rem',
   alignItems: 'center',
 });
 
@@ -75,27 +85,89 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
   const ping = useKubernetesHook();
   const { getResourceCleanData } = useResourceCleanData();
   const router = useRouter();
-  const cleanData = useMemo(
-    () => getResourceCleanData({ resource, router }),
-    [getResourceCleanData, resource, router],
-  );
+  const cleanData = useMemo(() => {
+    let conditions: { type: string; status: string; reason?: string; message?: string }[] = [];
+    let safeResource = resource;
+    if (
+      (resource?.kind === 'Node' || resource?.component?.kind === 'Node') &&
+      typeof resource?.status?.attribute === 'string'
+    ) {
+      try {
+        const parsed = JSON.parse(resource.status.attribute);
+        if (Array.isArray(parsed?.conditions)) {
+          conditions = parsed.conditions.filter(
+            (entry): entry is { type: string; status: string; reason?: string; message?: string } =>
+              typeof entry?.type === 'string' && typeof entry?.status === 'string',
+          );
+          if (conditions.length !== parsed.conditions.length) {
+            safeResource = {
+              ...resource,
+              status: {
+                ...resource.status,
+                attribute: JSON.stringify({ ...parsed, conditions }),
+              },
+            };
+          }
+        } else if (parsed && typeof parsed === 'object') {
+          safeResource = {
+            ...resource,
+            status: {
+              ...resource.status,
+              attribute: JSON.stringify({ ...parsed, conditions: [] }),
+            },
+          };
+        } else {
+          safeResource = {
+            ...resource,
+            status: { ...resource.status, attribute: '{}' },
+          };
+        }
+      } catch {
+        safeResource = {
+          ...resource,
+          status: { ...resource.status, attribute: '{}' },
+        };
+      }
+    }
+
+    const data = getResourceCleanData({ resource: safeResource, router });
+    if (data.kind !== 'Node') return data;
+
+    const readiness = conditions.find(({ type }) => type === 'Ready')?.status;
+    const status = readiness === 'True' ? 'Ready' : readiness === 'False' ? 'NotReady' : 'Unknown';
+
+    return {
+      ...data,
+      status,
+      conditions: conditions.map(({ type, status, reason, message }) =>
+        [`${type}: ${status}`, reason, message].filter(Boolean).join(' - '),
+      ),
+    };
+  }, [getResourceCleanData, resource, router]);
+
+  const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
 
   // kind is a plain repeated query param (?kind=kubernetes) — not JSON-encoded.
-  const { data: connectionsData } = useGetConnectionsQuery({
-    page: 0,
-    pageSize: 100,
-    search: '',
-    order: '',
-    status: '',
-    kind: CoreConnectionKinds.kubernetes,
-  });
+  const { data: connectionsData } = useGetConnectionsQuery(
+    {
+      page: 0,
+      pageSize: 100,
+      search: '',
+      order: '',
+      status: '',
+      kind: CoreConnectionKinds.kubernetes,
+    },
+    {
+      skip: !canViewConnections || !resource,
+    },
+  );
 
   if (!resource) return null;
 
   const context = getK8sContextFromClusterId(resource.cluster_id, k8sConfig);
-  const connection = connectionsData?.connections?.find(
-    (conn) => conn.id === context?.connectionId,
-  );
+  const connection = canViewConnections
+    ? connectionsData?.connections?.find((conn) => conn.id === context?.connectionId)
+    : undefined;
   const connectionStatus = connection?.status || CONNECTION_STATES.DISCONNECTED;
   const iconSrc = normalizeStaticImagePath(resource.component_metadata?.styles?.svgColor);
 
@@ -125,13 +197,26 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
               />
               <Typography variant="h6">{resource?.metadata?.name}</Typography>
             </HeaderLeft>
-            <TooltipWrappedConnectionChip
-              title={context.name}
-              width="100%"
-              handlePing={() => ping(context.name, context.server, context.connectionId)}
-              status={connectionStatus}
-              iconSrc={'/static/img/integrations/kubernetes.svg'}
-            />
+            <HeaderRight>
+              {/*
+               * Consoles open in the shared panel rather than in a tab of their
+               * own, so a shell keeps running — and stays reachable — once the user
+               * navigates off this resource. It is also the only console surface
+               * that docks, floats and minimizes, and Kanvas already opens onto it.
+               */}
+              <ConsoleActionsCell resource={resource} k8sConfig={k8sConfig} />
+              <TooltipWrappedConnectionChip
+                title={context?.name}
+                width="100%"
+                handlePing={
+                  context?.connectionId
+                    ? () => ping(context?.name, context?.server, context?.connectionId)
+                    : undefined
+                }
+                status={connectionStatus}
+                iconSrc={'/static/img/integrations/kubernetes.svg'}
+              />
+            </HeaderRight>
           </Header>
           <ErrorBoundary>
             <OperatorDataFormatter

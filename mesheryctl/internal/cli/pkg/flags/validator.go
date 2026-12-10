@@ -51,8 +51,18 @@ func (fv *FlagValidator) Validate(s interface{}) error {
 	return nil
 }
 
+// IsSemver reports whether version is a semantic version with a leading v.
+func IsSemver(version string) bool {
+	return vSemverRegex.MatchString(version)
+}
+
 func isSemver(fl validator.FieldLevel) bool {
-	return vSemverRegex.MatchString(fl.Field().String())
+	return IsSemver(fl.Field().String())
+}
+
+// Registered models can use either spelling. Add a prefix only for validation.
+func isRegistrySemver(fl validator.FieldLevel) bool {
+	return IsSemver("v" + strings.TrimPrefix(fl.Field().String(), "v"))
 }
 
 func isRelativePath(fl validator.FieldLevel) bool {
@@ -79,6 +89,13 @@ func isRelativeOrAbsolutePath(fl validator.FieldLevel) bool {
 	return isRelativePath(fl) || isAbsolutePath(fl)
 }
 
+// isNotBlank checks that a string field contains at least one non-whitespace character.
+// The built-in "required" tag only rejects the empty string, so a value such as "   " passes it.
+func isNotBlank(fl validator.FieldLevel) bool {
+	field := fl.Field()
+	return field.Kind() == reflect.String && strings.TrimSpace(field.String()) != ""
+}
+
 // isBoolean is a custom validation function that checks if a field is a boolean value (true or false)
 // This is necessary because the default validator does not have a built-in validation behaving as expected for boolean fields,
 // especially when using flags in cobra
@@ -101,10 +118,14 @@ func (fv *FlagValidator) ReadValidationErrorMessages(err validator.ValidationErr
 		switch e.Tag() {
 		case "semver":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': version must be in format vX.X.X", e.Field(), e.Value()))
+		case "registrysemver":
+			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': version must be in format X.X.X or vX.X.X", e.Field(), e.Value()))
 		case "oneof":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': valid values are %s", strings.ToLower(e.Field()), e.Value(), e.Param()))
 		case "uuid":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': must be a valid UUID", strings.ToLower(e.Field()), e.Value()))
+		case "notblank":
+			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': must not be blank", e.Field(), e.Value()))
 		case "dir", "dirpath":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': directory does not exist", e.Field(), e.Value()))
 		case "relpath":
@@ -136,6 +157,10 @@ func GetFlagValidator() *FlagValidator {
 			log.Fatalf("Error registering validation: %v", err)
 		}
 
+		if err := validate.RegisterValidation("registrysemver", isRegistrySemver); err != nil {
+			log.Fatalf("Error registering validation: %v", err)
+		}
+
 		// Register a custom validation function for boolean values that accepts "true", "false" with tag name "boolean"
 		err = validate.RegisterValidation("boolean", isBoolean)
 		if err != nil {
@@ -156,6 +181,12 @@ func GetFlagValidator() *FlagValidator {
 
 		// Register a custom validation function for relative or absolute file paths with a tag name "relabspath"
 		err = validate.RegisterValidation("relabspath", isRelativeOrAbsolutePath)
+		if err != nil {
+			log.Fatalf("Error registering validation: %v", err)
+		}
+
+		// Register a custom validation function for non-blank strings with a tag name "notblank"
+		err = validate.RegisterValidation("notblank", isNotBlank)
 		if err != nil {
 			log.Fatalf("Error registering validation: %v", err)
 		}
