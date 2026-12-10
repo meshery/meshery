@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import api from '@/rtk-query/telemetryPrometheus';
+import api, { panelWrites } from '@/rtk-query/telemetryPrometheus';
 import { SistentThemeProvider } from '@sistent/sistent';
 import type { MetricPanel } from './types';
 
@@ -23,12 +23,12 @@ vi.mock('@/rtk-query/connection', () => ({
 
 vi.mock('@/rtk-query/telemetryPrometheus', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/rtk-query/telemetryPrometheus')>()),
+  useQueryPrometheusRangeBatchQuery: () => ({}),
   useLazyQueryPrometheusRangeQuery: () => [vi.fn(), {}],
   useListPrometheusMetricsQuery: () => ({ data: ['process_cpu_seconds_total'] }),
   usePrometheusMetricMetadataQuery: () => ({}),
   usePingPrometheusConnectionQuery: () => ({ data: { reachable: true } }),
-  useUpdatePrometheusPanelsMutation: (options: { fixedCacheKey: string }) =>
-    useUpdatePanels(options),
+  useUpdatePrometheusPanelsMutation: () => useUpdatePanels(),
 }));
 
 vi.mock('@/utils/context/ConnectionWizardContextProvider', () => ({
@@ -47,14 +47,6 @@ vi.mock('../common/ConnectionPicker', () => ({
 vi.mock('../common/PingStatus', () => ({ default: () => <div /> }));
 vi.mock('../common/TimeRangePicker', () => ({ default: () => <div /> }));
 vi.mock('../common/RefreshControl', () => ({ default: () => <div /> }));
-vi.mock('./MetricsGrid', () => ({
-  default: ({ panels, onRemove }: { panels: MetricPanel[]; onRemove?: (p: MetricPanel) => void }) =>
-    panels.map((p) => (
-      <button key={p.id} disabled={!onRemove} onClick={() => onRemove?.(p)}>
-        Remove {p.title}
-      </button>
-    )),
-}));
 vi.mock('../common/TimeSeriesChart', () => ({ default: () => null }));
 
 vi.mock('@sistent/sistent', async (importOriginal) => ({
@@ -66,7 +58,7 @@ import TelemetryMetrics from './index';
 
 const renderMetrics = () => {
   const store = configureStore({
-    reducer: { [api.reducerPath]: api.reducer },
+    reducer: { [api.reducerPath]: api.reducer, panelWrites },
     middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(api.middleware),
   });
   const view = render(<TelemetryMetrics />, {
@@ -90,7 +82,7 @@ describe('TelemetryMetrics', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchPanels.mockReset());
     updatePanels.mockReset().mockReturnValue({ unwrap: () => Promise.resolve() });
-    useUpdatePanels.mockReset().mockReturnValue([updatePanels, { isLoading: false }]);
+    useUpdatePanels.mockReset().mockReturnValue([updatePanels]);
     useGetConnectionsQuery.mockReset();
     useGetConnectionsQuery.mockReturnValue({ data: { connections: [] }, isLoading: false });
   });
@@ -142,18 +134,21 @@ describe('TelemetryMetrics', () => {
       return new Response(null, { status: 404 });
     });
     renderMetrics();
-    expect(await screen.findByRole('button', { name: 'Remove Staging CPU' })).toBeEnabled();
+    expect(await screen.findByText('Staging CPU')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove panel' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Select production' }));
-    expect(screen.queryByRole('button', { name: 'Remove Staging CPU' })).toBeNull();
+    expect(screen.queryByText('Staging CPU')).toBeNull();
     expect(screen.getByRole('button', { name: 'Add metric' })).toBeDisabled();
     expect(screen.queryByText('No panels yet')).toBeNull();
     expect(post).not.toHaveBeenCalled();
 
     prodRead.resolve();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove Prod CPU' }));
+    await screen.findByText('Prod CPU');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove panel' })[0]!);
     await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(prodPath, [prod[1]]));
-    await waitFor(() => expect(screen.queryByText('Remove Prod CPU')).not.toBeInTheDocument());
-    expect(await screen.findByRole('button', { name: 'Remove Prod memory' })).toBeEnabled();
+    await waitFor(() => expect(screen.queryByText('Prod CPU')).not.toBeInTheDocument());
+    expect(await screen.findByText('Prod memory')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove panel' })).toBeEnabled();
   });
 
   it('blocks a second remove synchronously and lets another connection write', async () => {
@@ -176,13 +171,14 @@ describe('TelemetryMetrics', () => {
       return Response.json(saved[connection]);
     });
     renderMetrics();
-    const remove = await screen.findByRole('button', { name: 'Remove Staging CPU' });
+    const remove = await screen.findByRole('button', { name: 'Remove panel' });
     act(() => {
       remove.click();
       remove.click();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Select production' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove Prod CPU' }));
+    await screen.findByText('Prod CPU');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove panel' }));
     await waitFor(() =>
       expect(post.mock.calls).toEqual([
         ['staging', []],
@@ -259,7 +255,7 @@ describe('TelemetryMetrics', () => {
       .mockReturnValueOnce(refetch.promise)
       .mockResolvedValueOnce(Response.json(fresh));
     const { store } = renderMetrics();
-    await screen.findByRole('button', { name: 'Remove Cached CPU' });
+    await screen.findByRole('button', { name: 'Remove panel' });
     fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
     enterDraft();
     const read = store.dispatch(
@@ -273,7 +269,7 @@ describe('TelemetryMetrics', () => {
       expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
       expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue(draft.expr);
       expect(screen.getByText('Add metric').closest('button')).toBeDisabled();
-      expect(screen.queryByText('Remove Cached CPU')).not.toBeInTheDocument();
+      expect(screen.queryByText('Cached CPU')).not.toBeInTheDocument();
       const save = screen.getByRole('button', { name: 'Add panel' });
       expect(save).toBeDisabled();
       fireEvent.click(save);
@@ -305,7 +301,7 @@ describe('TelemetryMetrics', () => {
         .mockResolvedValueOnce(Response.json({}, { status: 503 }))
         .mockResolvedValueOnce(Response.json([cpu, memory]));
       const { store } = renderMetrics();
-      await screen.findByRole('button', { name: 'Remove CPU' });
+      await screen.findByRole('button', { name: 'Remove panel' });
       if (action === 'add') {
         fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
         enterDraft();
@@ -317,7 +313,7 @@ describe('TelemetryMetrics', () => {
         store.dispatch(endpoint.initiate(args, { subscribe: false, forceRefetch: true }));
       const clickEdit = () => {
         const button = screen.getByRole('button', {
-          name: action === 'add' ? 'Add panel' : 'Remove CPU',
+          name: action === 'add' ? 'Add panel' : 'Remove panel',
         });
         expect(button).toBeEnabled();
         button.click();
@@ -339,7 +335,7 @@ describe('TelemetryMetrics', () => {
 
         await refetch();
         expect(select(store.getState()).status).toBe('fulfilled');
-        expect(screen.queryByText('Remove Memory')).not.toBeInTheDocument();
+        expect(screen.queryByText('Memory')).not.toBeInTheDocument();
         clickEdit();
       });
       expect(updatePanels).toHaveBeenCalledExactlyOnceWith({
@@ -419,22 +415,30 @@ describe('TelemetryMetrics', () => {
     useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
     const cpu = { ...draft, id: 'a', title: 'CPU', gridPos: { x: 0, y: 0, w: 12, h: 8 } };
     const save = Promise.withResolvers<Response>();
+    const batch = Promise.withResolvers<Response>();
+    const earlyRead = Promise.withResolvers<Response>();
     const refresh = Promise.withResolvers<void>();
     const post = vi.fn();
     let saved = [cpu];
-    fetchPanels.mockImplementation(async (request: Request) => {
-      if (request.method === 'GET') {
-        if (post.mock.calls.length) await refresh.promise;
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(saved))
+      .mockReturnValueOnce(earlyRead.promise)
+      .mockImplementation(async () => {
+        await refresh.promise;
         return Response.json(saved);
-      }
+      });
+    fetchPanels.mockImplementation(async (request: Request) => {
+      if (new URL(request.url).pathname.endsWith('/query_range_batch')) return batch.promise;
+      if (request.method === 'GET') return read();
       const body = await request.json();
       post(body);
       if (post.mock.calls.length === 1) return save.promise;
       saved = body;
       return Response.json(saved);
     });
-    renderMetrics();
-    await screen.findByRole('button', { name: 'Remove CPU' });
+    const { store, rerender } = renderMetrics();
+    await screen.findByRole('button', { name: 'Remove panel' });
     fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
     enterDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
@@ -444,7 +448,7 @@ describe('TelemetryMetrics', () => {
     } else {
       fireEvent.click(document.querySelector('.MuiBackdrop-root')!);
     }
-    const remove = await screen.findByRole('button', { name: 'Remove CPU' });
+    const remove = await screen.findByRole('button', { name: 'Remove panel' });
     expect(remove).toBeDisabled();
     fireEvent.click(remove);
     fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
@@ -456,12 +460,45 @@ describe('TelemetryMetrics', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const firstWrite = post.mock.calls[0]![0];
     expect(firstWrite).toEqual([cpu, expect.objectContaining(draft)]);
-    if (outcome === 'success') {
-      saved = firstWrite;
-      save.resolve(Response.json(saved));
-    } else {
-      save.resolve(Response.json({ error: 'Earlier write failed' }, { status: 503 }));
-    }
+    const args = { connectionID: 'prod' };
+    const pendingBatch = store.dispatch(
+      api.endpoints.queryPrometheusRangeBatch.initiate({
+        ...args,
+        start: 1,
+        end: 2,
+        step: 1,
+        queries: [],
+      }),
+    );
+    const overlappingRead = store.dispatch(
+      api.endpoints.getPrometheusPanels.initiate(args, { forceRefetch: true, subscribe: false }),
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const [pendingWrite] = store.dispatch(api.util.getRunningMutationsThunk());
+    expect(pendingWrite).toBeDefined();
+    await act(async () => {
+      if (outcome === 'success') {
+        earlyRead.resolve(Response.json([cpu]));
+        await overlappingRead;
+        saved = firstWrite;
+        save.resolve(Response.json(saved));
+        await pendingWrite;
+      } else {
+        save.resolve(Response.json({ error: 'Earlier write failed' }, { status: 503 }));
+        await pendingWrite;
+        earlyRead.resolve(Response.json([cpu]));
+        await overlappingRead;
+      }
+    });
+    rerender(<TelemetryMetrics />);
+    expect(screen.getByText('CPU')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading saved panels')).not.toBeInTheDocument();
+    expect(add).toBeDisabled();
+    fireEvent.click(add);
+    expect(post).toHaveBeenCalledTimes(1);
+    batch.resolve(Response.json({ results: [] }));
+    await pendingBatch;
+    pendingBatch.unsubscribe();
     await waitFor(() => expect(screen.getByLabelText('Loading saved panels')).toBeInTheDocument());
     expect(add).toBeDisabled();
     expect(screen.getByLabelText('Panel title')).toHaveValue('Another panel');
@@ -477,12 +514,13 @@ describe('TelemetryMetrics', () => {
 
   it('blocks a still-visible remove button during tag invalidation of the subscribed list', async () => {
     setConnections('prod');
+    useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
     const refetch = Promise.withResolvers<Response>();
     fetchPanels
       .mockResolvedValueOnce(Response.json([{ id: 'a', title: 'CPU' }]))
       .mockReturnValueOnce(refetch.promise);
     const { store } = renderMetrics();
-    const remove = await screen.findByRole('button', { name: 'Remove CPU' });
+    const remove = await screen.findByRole('button', { name: 'Remove panel' });
     const args = { connectionID: 'prod' };
     act(() => {
       store.dispatch(api.util.invalidateTags([{ type: 'PrometheusPanels', id: 'prod' }]));
@@ -492,9 +530,10 @@ describe('TelemetryMetrics', () => {
       expect(remove).toBeEnabled();
       remove.click();
     });
-    expect(updatePanels).not.toHaveBeenCalled();
     refetch.resolve(Response.json([{ id: 'b', title: 'Memory' }]));
-    expect(await screen.findByRole('button', { name: 'Remove Memory' })).toBeEnabled();
+    expect(await screen.findByText('Memory')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove panel' })).toBeEnabled();
+    expect(fetchPanels.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'GET']);
   });
 
   it('discards an open draft when the selected connection disappears', async () => {
