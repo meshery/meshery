@@ -33,6 +33,8 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install govulncheck
+        # Pinned for reproducibility. Dependabot does not track `go install ...@version`,
+        # so bump this by hand (latest tags: https://github.com/golang/vuln/tags).
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
       - name: Scan for reachable vulnerabilities
         env:
@@ -41,11 +43,17 @@ jobs:
           ENFORCE: ${{ vars.GOVULNCHECK_ENFORCE }}
         run: |
           set -uo pipefail
-          govulncheck -format text ./... > govulncheck.txt 2>&1
-          status=$?
+          # The default shell is `bash -e`, so capture the status without aborting the script.
+          status=0
+          govulncheck -format text ./... > govulncheck.txt 2>&1 || status=$?
+          total=$(wc -l < govulncheck.txt)
           {
             echo "### govulncheck"
             echo
+            if [ "${total}" -gt 80 ]; then
+              echo "_Showing the last 80 of ${total} lines. The full output is in the \`govulncheck-report\` artifact._"
+              echo
+            fi
             echo '```'
             tail -n 80 govulncheck.txt
             echo '```'
@@ -57,3 +65,11 @@ jobs:
             exit 0
           fi
           exit "${status}"
+      - name: Upload full govulncheck output
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: govulncheck-report
+          path: govulncheck.txt
+          if-no-files-found: ignore
+          retention-days: 14
