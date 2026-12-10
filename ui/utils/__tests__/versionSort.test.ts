@@ -32,6 +32,46 @@ describe('getMostRecentVersion', () => {
     expect(getMostRecentVersion(['1.0.0', '2.0.0'])).toBe('2.0.0');
   });
 
+  it('ranks group-qualified stable apiVersions above pre-releases', () => {
+    expect(getMostRecentVersion(['autoscaling/v1', 'autoscaling/v2beta2', 'autoscaling/v2'])).toBe(
+      'autoscaling/v2',
+    );
+    expect(getMostRecentVersion(['networking.k8s.io/v1beta1', 'networking.k8s.io/v1'])).toBe(
+      'networking.k8s.io/v1',
+    );
+    expect(getMostRecentVersion(['batch/v1beta1', 'batch/v1'])).toBe('batch/v1');
+    expect(getMostRecentVersion(['autoscaling/v2', 'autoscaling/v10'])).toBe('autoscaling/v10');
+  });
+
+  it('orders a bare pre-release label (no number) by its major version', () => {
+    // v2beta has no pre-release number; it defaults to 0 and still outranks v1beta1.
+    expect(getMostRecentVersion(['v1beta1', 'v2beta'])).toBe('v2beta');
+    expect(getMostRecentVersion(['example.io/v1alpha2', 'example.io/v2alpha'])).toBe(
+      'example.io/v2alpha',
+    );
+    // Within the same major, a numbered pre-release still beats the bare label.
+    expect(getMostRecentVersion(['v2beta', 'v2beta1'])).toBe('v2beta1');
+  });
+
+  it('orders pre-release numbers numerically, not as strings', () => {
+    expect(getMostRecentVersion(['v1beta2', 'v1beta10'])).toBe('v1beta10');
+    expect(getMostRecentVersion(['v1alpha9', 'v1alpha10'])).toBe('v1alpha10');
+    expect(getMostRecentVersion(['example.io/v1beta9', 'example.io/v1beta11'])).toBe(
+      'example.io/v1beta11',
+    );
+  });
+
+  it('orders pre-releases by major version before pre-release number', () => {
+    expect(getMostRecentVersion(['v1beta3', 'v2beta1'])).toBe('v2beta1');
+    expect(getMostRecentVersion(['v2alpha1', 'v10alpha1'])).toBe('v10alpha1');
+  });
+
+  it('still prefers any beta over any alpha', () => {
+    expect(getMostRecentVersion(['example.io/v2alpha1', 'example.io/v1beta1'])).toBe(
+      'example.io/v1beta1',
+    );
+  });
+
   it('returns the first entry when no stable/beta/alpha can be classified', () => {
     expect(getMostRecentVersion(['unknown', 'mystery'])).toBe('unknown');
   });
@@ -94,6 +134,16 @@ describe('sortByVersionInDecreasingOrder', () => {
   it('prepends WILDCARD_V when there are multiple versions', () => {
     const result = sortByVersionInDecreasingOrder(['1.0.0', '2.0.0']);
     expect(result?.[0]).toBe(WILDCARD_V);
+  });
+
+  it('keeps exactly one WILDCARD_V when the input already contains it', () => {
+    expect(sortByVersionInDecreasingOrder([WILDCARD_V, '2.0.0', '1.0.0'])).toEqual([
+      WILDCARD_V,
+      '2.0.0',
+      '1.0.0',
+    ]);
+    expect(sortByVersionInDecreasingOrder([WILDCARD_V, '2.0.0'])).toEqual([WILDCARD_V, '2.0.0']);
+    expect(sortByVersionInDecreasingOrder([WILDCARD_V])).toEqual([WILDCARD_V]);
   });
 
   it('sorts in decreasing order numerically', () => {
@@ -173,5 +223,96 @@ describe('sortAndGroupVersionsInModel', () => {
 
   it('handles an empty array', () => {
     expect(sortAndGroupVersionsInModel([])).toEqual([]);
+  });
+});
+
+describe('getMostRecentVersion – defensive type guards', () => {
+  it('returns undefined for non-array inputs', () => {
+    expect(getMostRecentVersion(null)).toBeUndefined();
+    expect(getMostRecentVersion(123)).toBeUndefined();
+    expect(getMostRecentVersion('v1.0.0')).toBeUndefined();
+    expect(getMostRecentVersion({})).toBeUndefined();
+    expect(getMostRecentVersion(true)).toBeUndefined();
+  });
+
+  it('safely skips nullish and non-string elements inside array', () => {
+    expect(getMostRecentVersion(['v1', null, undefined, 42, {}])).toBe('v1');
+    expect(getMostRecentVersion([null, undefined, 42])).toBeUndefined();
+    expect(getMostRecentVersion(['v1alpha1', null, 'v1'])).toBe('v1');
+    expect(getMostRecentVersion([null, '', 'mystery'])).toBe('mystery');
+    expect(getMostRecentVersion([''])).toBeUndefined();
+  });
+});
+
+describe('versionSortComparatorFn – defensive type guards', () => {
+  it('returns undefined when either argument is not a string', () => {
+    expect(versionSortComparatorFn(42, '1.0.0')).toBeUndefined();
+    expect(versionSortComparatorFn('1.0.0', 42)).toBeUndefined();
+    expect(versionSortComparatorFn({}, '1.0.0')).toBeUndefined();
+    expect(versionSortComparatorFn('1.0.0', [])).toBeUndefined();
+    expect(versionSortComparatorFn(null, '1.0.0')).toBeUndefined();
+    expect(versionSortComparatorFn('1.0.0', null)).toBeUndefined();
+    expect(versionSortComparatorFn('', '1.0.0')).toBeUndefined();
+    expect(versionSortComparatorFn('1.0.0', '')).toBeUndefined();
+  });
+});
+
+describe('sortByVersionInDecreasingOrder – defensive type guards', () => {
+  it('returns undefined for non-array inputs', () => {
+    expect(sortByVersionInDecreasingOrder(123)).toBeUndefined();
+    expect(sortByVersionInDecreasingOrder('1.0.0')).toBeUndefined();
+    expect(sortByVersionInDecreasingOrder({})).toBeUndefined();
+    expect(sortByVersionInDecreasingOrder(true)).toBeUndefined();
+  });
+
+  it('filters out non-string elements when sorting', () => {
+    expect(sortByVersionInDecreasingOrder(['1.0.0', null, undefined, 42])).toEqual(['1.0.0']);
+    expect(sortByVersionInDecreasingOrder([null, undefined])).toEqual([]);
+    expect(sortByVersionInDecreasingOrder(['1.0.0', '2.0.0', null])).toEqual([
+      WILDCARD_V,
+      '2.0.0',
+      '1.0.0',
+    ]);
+  });
+});
+
+describe('getGreaterVersion – defensive type guards', () => {
+  it('falls back gracefully when non-string arguments are provided', () => {
+    expect(getGreaterVersion(42, '1.0.0')).toBe('1.0.0');
+    expect(getGreaterVersion('1.0.0', 42)).toBe('1.0.0');
+    expect(getGreaterVersion('', '1.0.0')).toBe('1.0.0');
+    expect(getGreaterVersion('1.0.0', '')).toBe('1.0.0');
+    expect(getGreaterVersion(null, undefined)).toBeUndefined();
+  });
+});
+
+describe('sortAndGroupVersionsInModel – defensive type guards', () => {
+  it('returns empty array for non-array inputs', () => {
+    expect(sortAndGroupVersionsInModel(123)).toEqual([]);
+    expect(sortAndGroupVersionsInModel('models')).toEqual([]);
+    expect(sortAndGroupVersionsInModel({})).toEqual([]);
+  });
+
+  it('de-duplicates duplicate versions in a single model entry without adding a wildcard', () => {
+    const singleModelWithDuplicates = [{ name: 'foo', version: ['1.0.0', '1.0.0'] }];
+    const result = sortAndGroupVersionsInModel(singleModelWithDuplicates);
+    expect(result).toHaveLength(1);
+    expect(result[0].name).toBe('foo');
+    expect(result[0].version).toEqual(['1.0.0']);
+  });
+
+  it('safely ignores null or invalid elements in array', () => {
+    const mixed = [
+      null,
+      undefined,
+      42,
+      { name: 'foo', version: '1.0.0' },
+      { notAModel: true },
+      { name: '', version: '2.0.0' },
+    ];
+    const result = sortAndGroupVersionsInModel(mixed);
+    expect(result).toHaveLength(1);
+    expect(result[0].name).toBe('foo');
+    expect(result[0].version).toEqual(['1.0.0']);
   });
 });

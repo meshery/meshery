@@ -210,6 +210,7 @@ Using CSV | fa fa-list
 <p>Creating your model involves modifying these CSV files to match your specific requirements. When making changes, you have two valuable references at your disposal: the existing entries in the CSV files serve as practical examples, while the <a href="https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw">integration spreadsheet</a> provides comprehensive documentation of all possible fields and their purposes.</p>
 
 <h4>3. Generating Your Model</h4>
+<p>Before generating from local CSVs, give every relationship row a nonempty <code>filename</code> in <code>Relationships.csv</code>. Use a distinct <code>.json</code> filename for each relationship.</p>
 <p>Once you've customized your CSV files, you can generate your model using a single command. Ensure you're in the root directory of your forked Meshery repository, as this maintains the correct file path relationships:</p>
 <code>mesheryctl registry generate --directory mesheryctl/templates/template-csvs --model "YOUR_MODEL_NAME"</code>
 <p>The <code>--directory</code> flag takes the path to the folder that contains <code>Models.csv</code> and <code>Components.csv</code> (<code>Relationships.csv</code> is optional). This path is CSV-driven and does <strong>not</strong> require a Google Spreadsheet credential.</p>
@@ -231,61 +232,30 @@ Using Integration Spreadsheet | fa fa-table
 <h3>Setting Up Your Environment</h3>
 <p>Before you begin working with the Integration Spreadsheet, you'll need to complete several important setup steps:</p>
 
-<h4>1. Spreadsheet Preparation</h4>
-<p>Start by creating your own copy of the Meshery Integration Sheet:</p>
+<h4>1. Prepare a Spreadsheet</h4>
+<p>Make your own copy of the <a href="https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" target="_blank" rel="noopener">Meshery Integration Sheet</a> using <strong>File &gt; Make a copy</strong>. Keep the Models, Components, and Relationships tabs in your copy. The generator writes updates back to this copy. Note the spreadsheet ID between <code>/d/</code> and <code>/edit</code> in its URL. If you cannot copy the sheet, start from the templates in the <strong>Using CSV</strong> workflow.</p>
+
+<h4>2. Create a Google Service Account</h4>
 <ol>
-  <li>Visit the <a href="https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" target="_blank" rel="noopener">Meshery Integration Sheet</a></li>
-  <li>Make a copy using File > Make a copy</li>
-  <li>Look at the URL of your new spreadsheet and note the ID (the long string between /d/ and /edit)</li>
+  <li>Select a Google Cloud project and <a href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noopener">enable the Google Sheets API</a>.</li>
+  <li><a href="https://docs.cloud.google.com/iam/docs/service-accounts-create" target="_blank" rel="noopener">Create a service account</a> in that project and <a href="https://docs.cloud.google.com/iam/docs/keys-create-delete#creating" target="_blank" rel="noopener">download a JSON key</a>. Store the key outside your repository.</li>
+  <li>Open the spreadsheet's <strong>Share</strong> dialog. Add the service account email from the JSON key's <code>client_email</code> field and grant it <strong>Editor</strong> access. The generator uses this account to read the spreadsheet's metadata and write updates to the sheet.</li>
 </ol>
 
-<h4>2. Google Cloud Configuration</h4>
-<p>Set up your Google Cloud environment with these steps:</p>
-<ol>
-  <li><a href="https://developers.google.com/workspace/guides/create-project" target="_blank" rel="noopener">Create a new Google Cloud Project or select an existing one</a></li>
-  <li><a href="https://support.google.com/googleapi/answer/6158841" target="_blank" rel="noopener">Enable the Google Sheets API for your project</a></li>
-  <li><a href="https://developers.google.com/workspace/guides/create-credentials#create_credentials_for_a_service_account" target="_blank" rel="noopener">Create service account credentials</a></li>
-</ol>
+<h4>3. Load the Credential for mesheryctl</h4>
+<p>The <code>--spreadsheet-cred</code> flag expects the base64-encoded contents of the JSON key. In the shell where you will run <code>mesheryctl</code>, load the key into a variable:</p>
 
-<h4>3. Credential Configuration</h4>
-<p>Set up your credentials in your local environment:</p>
-<code>
-  base64 -w 0 /path/to/your-service-account-creds.json
-</code>
-[For Linux users]
-<br />
-<code>
-  base64 -b 0 -i /path/to/your-service-account-creds.json
-</code>
-[For MacOS users]
-<br />
-<code>
-  echo 'export SHEET_CRED="paste-base64-output-here"' >> ~/.bashrc
-</code>
-<br />
-<code>
-  source ~/.bashrc
-</code>
-<p>The value passed to <code>--spreadsheet-cred</code> is the <strong>base64-encoded contents of the service-account JSON</strong> (the string itself), not a file path and not <code>GOOGLE_APPLICATION_CREDENTIALS</code>. Pass it as <code>--spreadsheet-cred "$SHEET_CRED"</code>.</p>
+<pre><code>SHEET_KEY_FILE="/path/to/service-account-key.json"
+SHEET_CRED="$(base64 &lt; "$SHEET_KEY_FILE" | tr -d '\n')"</code></pre>
 
-{{% alert color="warning" title="Trap: a misleading &quot;Invalid JWT Token&quot; error" %}}
-If <code>$SHEET_CRED</code> is empty or is not valid base64, <code>mesheryctl</code> reports <code>Invalid JWT Token</code> even though the real problem is the credential never decoded. Before running <code>registry generate</code>/<code>registry update</code>, confirm the variable is set and decodes cleanly: <code>echo "$SHEET_CRED" | base64 --decode | head -c 20</code> should print the start of the JSON (e.g. <code>{"type": "service_</code>).
+<p>Treat both the JSON key and its base64 encoding as secrets. Keep them out of shell startup files and version control.</p>
+
+{{% alert color="warning" title="Invalid JWT Token" %}}
+An empty or malformed <code>SHEET_CRED</code> can cause an <code>Invalid JWT Token</code> error. In the same shell where you will run <code>mesheryctl</code>, check the variable with <code>test -n "${SHEET_CRED:-}"</code>. The check succeeds when the variable is nonempty and prints nothing. If the check fails or the error persists, verify the JSON key path and load the credential again.
 {{% /alert %}}
 
-<h4>4. Spreadsheet Access Configuration</h4>
-<ol>
-  <li>Open your copied spreadsheet</li>
-  <li>Click "Share" in the top right</li>
-  <li>Add your service account email (ends with @developer.gserviceaccount.com)</li>
-  <li>Grant "Editor" permissions</li>
-  <li>Publish the spreadsheet:
-    <ul>
-      <li>File > Share > Publish to web</li>
-      <li>Select "Comma-separated values (.csv)"</li>
-      <li>Click "Publish"</li>
-    </ul>
-  </li>
-</ol>
+<h4>4. Make the CSV Tabs Available to mesheryctl</h4>
+<p>After reading the spreadsheet metadata, the generator downloads the tab data as CSV without the service account credential. Use only a copy containing data you can share publicly. In that copy, select <strong>File &gt; Share &gt; Publish to web</strong> and publish the Models, Components, and Relationships tabs as CSV. For private data, export the three tabs as <code>Models.csv</code>, <code>Components.csv</code>, and <code>Relationships.csv</code> into one folder, keeping their column headers. Follow <strong>Using CSV</strong> and pass the folder containing your exports to <code>--directory</code>.</p>
 
 <h3>Working with the Integration Spreadsheet</h3>
 <p>Once your environment is set up, you can begin working with the spreadsheet:</p>

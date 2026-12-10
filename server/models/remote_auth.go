@@ -2,11 +2,13 @@ package models
 
 import (
 	"bytes"
+	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/tracing"
 	"github.com/spf13/viper"
@@ -68,9 +71,9 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 			l.Log.Error(err)
 		}
 		l.Log.Warn(ErrTokenRetry)
-		newToken, err := l.refreshToken(tokenString)
+		newToken, err := l.refreshToken(req.Context(), tokenString)
 		if err != nil {
-			return nil, ErrTokenRefresh(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrTokenRefresh(err), err)
 		}
 		l.Log.Info("token refresh successful")
 		retryReq, err := cloneRequestForRetry(req)
@@ -87,14 +90,89 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 	return resp, err
 }
 
-// refreshToken - takes a tokenString and returns a new tokenString
-func (l *RemoteProvider) refreshToken(tokenString string) (string, error) {
-	l.TokenStoreMut.Lock()
-	defer l.TokenStoreMut.Unlock()
-	newTokenString := strings.TrimSpace(l.TokenStore[tokenString])
-	if newTokenString != "" {
-		return newTokenString, nil
+type tokenRefreshCall struct {
+	done         chan struct{}
+	waiterJoined chan struct{}
+	token        string
+	err          error
+}
+
+// refreshToken takes a tokenString and returns a new tokenString. Only one
+// refresh per token is sent at a time, while callers waiting on that refresh
+// remain independently cancellable.
+func (l *RemoteProvider) refreshToken(ctx context.Context, tokenString string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
+	for {
+		l.TokenStoreMut.Lock()
+		newTokenString := strings.TrimSpace(l.TokenStore[tokenString])
+		if newTokenString != "" {
+			l.TokenStoreMut.Unlock()
+			return newTokenString, nil
+		}
+		if l.tokenRefreshes == nil {
+			l.tokenRefreshes = make(map[string]*tokenRefreshCall)
+		}
+		call, ok := l.tokenRefreshes[tokenString]
+		if !ok {
+			call = &tokenRefreshCall{
+				done:         make(chan struct{}),
+				waiterJoined: make(chan struct{}, 1),
+			}
+			l.tokenRefreshes[tokenString] = call
+			l.TokenStoreMut.Unlock()
+			return l.runTokenRefresh(ctx, tokenString, call)
+		}
+		l.TokenStoreMut.Unlock()
+		select {
+		case call.waiterJoined <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-call.done:
+			_, providerRejected := httputil.ProviderStatusCode(call.err)
+			if !providerRejected && ctx.Err() == nil && (errors.Is(call.err, context.Canceled) || errors.Is(call.err, context.DeadlineExceeded)) {
+				continue
+			}
+			return call.token, call.err
+		}
+	}
+}
+
+func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string, call *tokenRefreshCall) (string, error) {
+	newTokenString, err := l.requestTokenRefresh(ctx, tokenString)
+
+	l.TokenStoreMut.Lock()
+	if err == nil {
+		l.TokenStore[tokenString] = newTokenString
+	}
+	call.token = newTokenString
+	call.err = err
+	delete(l.tokenRefreshes, tokenString)
+	close(call.done)
+	l.TokenStoreMut.Unlock()
+
+	if err != nil {
+		return "", err
+	}
+	time.AfterFunc(time.Hour, func() {
+		l.Log.Info("deleting old token string")
+		l.TokenStoreMut.Lock()
+		delete(l.TokenStore, tokenString)
+		l.TokenStoreMut.Unlock()
+	})
+	return newTokenString, nil
+}
+
+func (l *RemoteProvider) requestTokenRefresh(ctx context.Context, tokenString string) (string, error) {
 	bd := map[string]string{
 		TokenCookieName: tokenString,
 	}
@@ -102,7 +180,13 @@ func (l *RemoteProvider) refreshToken(tokenString string) (string, error) {
 	if err != nil {
 		return "", ErrMarshal(err, "refreshing token")
 	}
-	r, err := http.Post(l.RemoteProviderURL+"/refresh", "application/json; charset=utf-8", bytes.NewReader(jsonString))
+	refreshReq, err := http.NewRequestWithContext(ctx, http.MethodPost, l.RemoteProviderURL+"/refresh", bytes.NewReader(jsonString))
+	if err != nil {
+		return "", err
+	}
+	refreshReq.Header.Set("Content-Type", "application/json; charset=utf-8")
+	c := &http.Client{}
+	r, err := c.Do(refreshReq)
 	if err != nil {
 		return "", err
 	}
@@ -110,10 +194,17 @@ func (l *RemoteProvider) refreshToken(tokenString string) (string, error) {
 	defer SafeClose(r.Body, l.Log)
 	if r.StatusCode != http.StatusOK {
 		body, readErr := io.ReadAll(r.Body)
+		var refreshErr error
 		if readErr != nil {
-			return "", fmt.Errorf("failed to refresh token. status code %d", r.StatusCode)
+			refreshErr = fmt.Errorf("failed to refresh token: %w", readErr)
+		} else {
+			refreshErr = fmt.Errorf("failed to refresh token. status code %d: %s", r.StatusCode, strings.TrimSpace(string(body)))
 		}
-		return "", fmt.Errorf("failed to refresh token. status code %d: %s", r.StatusCode, strings.TrimSpace(string(body)))
+		refreshErr = httputil.WithProviderStatus(refreshErr, r.StatusCode)
+		if r.StatusCode == http.StatusTooManyRequests {
+			refreshErr = httputil.WithProviderRetryAfter(refreshErr, r.Header.Get("Retry-After"))
+		}
+		return "", refreshErr
 	}
 
 	var target map[string]string
@@ -121,15 +212,10 @@ func (l *RemoteProvider) refreshToken(tokenString string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	newTokenString = strings.TrimSpace(target[TokenCookieName])
+	newTokenString := strings.TrimSpace(target[TokenCookieName])
 	if newTokenString == "" {
 		return "", fmt.Errorf("failed to refresh token. response missing %q", TokenCookieName)
 	}
-	l.TokenStore[tokenString] = newTokenString
-	time.AfterFunc(1*time.Hour, func() {
-		l.Log.Info("deleting old token string")
-		delete(l.TokenStore, tokenString)
-	})
 	return newTokenString, nil
 }
 

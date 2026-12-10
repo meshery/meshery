@@ -21,7 +21,7 @@ type exportModelFlags struct {
 	OutputLocation       string `json:"output-location" validate:"required,dirpath"`
 	OutputType           string `json:"output-type" validate:"required,oneof=oci tar"`
 	Page                 int    `json:"page" validate:"omitempty,min=1"`
-	Version              string `json:"version" validate:"omitempty,semver"`
+	Version              string `json:"version" validate:"omitempty,registrysemver"`
 }
 
 type outputDetail struct {
@@ -34,9 +34,9 @@ var (
 	exportModelFlagsProvided exportModelFlags
 )
 
-// mesheryctl model export <designname>
+// mesheryctl model export [model-name]
 var exportModelCmd = &cobra.Command{
-	Use:   "export",
+	Use:   "export [model-name]",
 	Short: "Export registered models",
 	Long: `Export the registered model to the specified output type
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/export`,
@@ -54,7 +54,7 @@ mesheryctl model export [model-name] -l [path-to-location]
 mesheryctl model export [model-name] --discard-components --discard-relationships
 
 // Export a model version by name in YAML type
-mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
+mesheryctl model export meshery-core --version 0.7.2
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &exportModelFlagsProvided)
@@ -124,5 +124,5 @@ func init() {
 	// The export API does not paginate: it always exports a single model, so
 	// --page never had an effect. Keep it, deprecated, so existing scripts keep working.
 	_ = exportModelCmd.Flags().MarkDeprecated("page", "it has no effect, because model export always exports a single model; it will be removed in a future release")
-	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.Version, "version", "", "", "(optional) model version to export (default = \"\", format: vX.X.X)")
+	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.Version, "version", "", "", "(optional) exact registered model version (e.g. 0.7.2 or v0.7.2)")
 }

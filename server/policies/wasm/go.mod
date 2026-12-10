@@ -6,14 +6,14 @@ go 1.26.4
 //
 // Note: avoid replacing meshkit with a local checkout here. The local checkout
 // may be out of sync with Meshery's pinned dependencies and can pull in schema
-// packages that no longer exist, breaking `make wasm-engine`.
+// packages that no longer exist, breaking `make policy-engine`.
 replace github.com/meshery/meshery => ../../../
 
 //replace github.com/service-mesh-performance/service-mesh-performance => ../../../../service-mesh-performance/
 
 require (
 	github.com/meshery/meshery v0.0.0-00010101000000-000000000000
-	github.com/meshery/schemas v1.3.120
+	github.com/meshery/schemas v1.3.133
 )
 
 require (

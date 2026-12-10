@@ -226,7 +226,11 @@ func main() {
 	}
 	defer preferencePersister.ClosePersister()
 
-	dbHandler := models.GetNewDBInstance()
+	dbHandler, err := models.GetNewDBInstance()
+	if err != nil {
+		log.Error(err)
+		os.Exit(1)
+	}
 	regManager, err := meshmodel.NewRegistryManager(dbHandler)
 	if err != nil {
 		log.Error(ErrInitializingRegistryManager(err))
@@ -352,7 +356,7 @@ func main() {
 	// provider - an enforced deployment pinned to nothing, which redirects in a
 	// loop rather than failing closed.
 	providerEnvVar := strings.TrimSpace(viper.GetString(constants.ProviderENV))
-	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString("PROVIDER_BASE_URLS"), ", \t\n\r")
+	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString(constants.ProviderURLsENV), ", \t\n\r")
 	for _, providerurl := range RemoteProviderURLs {
 		parsedURL, err := url.Parse(providerurl)
 		if err != nil {
@@ -435,7 +439,7 @@ func main() {
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
 	} else if providerEnvVar != "" {
-		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). Set PROVIDER to a registered name, or unset it to keep the chooser", providerEnvVar))
+		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). %s", providerEnvVar, models.UnregisteredEnforcedProviderRemedy))
 		os.Exit(1)
 	}
 
@@ -517,7 +521,7 @@ func main() {
 	})
 
 	port := viper.GetInt("PORT")
-	r := router.NewRouter(ctx, h, port, g, gp)
+	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
 	shutdown, stopShutdownNotify := notifyShutdown()
 
 	go func() {
@@ -547,6 +551,31 @@ func main() {
 	defer cancelShutdown()
 	if err := r.Shutdown(shutdownCtx); err != nil {
 		log.Error(fmt.Errorf("failed to shut down HTTP server gracefully: %w", err))
+	}
+	models.GetMeshSyncRegistrationQueue().Close()
+	if arh := mhelpers.GetAutoRegistrationSingleton(); arh != nil {
+		shutdownDeadline, _ := shutdownCtx.Deadline()
+		const (
+			shutdownCleanupReserve = 5 * time.Second
+			workerJoinReserve      = 2 * time.Second
+		)
+		drainBudget := time.Until(shutdownDeadline) - shutdownCleanupReserve - workerJoinReserve
+		if drainBudget < 0 {
+			drainBudget = 0
+		}
+		drainCtx, cancelDrain := context.WithTimeout(shutdownCtx, drainBudget)
+		drainErr := arh.Stop(drainCtx)
+		cancelDrain()
+		if drainErr != nil {
+			joinCtx, cancelJoin := context.WithTimeout(context.Background(), workerJoinReserve)
+			joinErr := arh.Stop(joinCtx)
+			cancelJoin()
+			if joinErr != nil {
+				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
+				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+				return
+			}
+		}
 	}
 	regManager.Cleanup()
 	log.Info("Doing seeded content cleanup...")
@@ -584,7 +613,8 @@ func main() {
 }
 
 // httpShutdownTimeout bounds how long the HTTP listener drains in-flight
-// requests after the shutdown signal before it is forced closed.
+// requests after the shutdown signal before it is forced closed, and how long
+// auto-registration workers are given to drain before cleanup proceeds.
 const httpShutdownTimeout = 30 * time.Second
 
 // shutdownSignals start a graceful shutdown: Ctrl-C (SIGINT) interactively,
