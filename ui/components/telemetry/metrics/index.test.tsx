@@ -88,7 +88,7 @@ const enterDraft = () => {
 describe('TelemetryMetrics', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchPanels.mockReset());
-    updatePanels.mockReset();
+    updatePanels.mockReset().mockReturnValue({ unwrap: () => Promise.resolve() });
     useUpdatePanels.mockReset().mockReturnValue([updatePanels]);
     useGetConnectionsQuery.mockReset();
     useGetConnectionsQuery.mockReturnValue({ data: { connections: [] }, isLoading: false });
@@ -308,6 +308,59 @@ describe('TelemetryMetrics', () => {
       });
     },
   );
+
+  it('keeps a failed save editable and closes only after a successful retry', async () => {
+    setConnections('prod');
+    useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
+    const firstSave = Promise.withResolvers<Response>();
+    const retrySave = Promise.withResolvers<Response>();
+    const post = vi
+      .fn()
+      .mockReturnValueOnce(firstSave.promise)
+      .mockReturnValueOnce(retrySave.promise);
+    fetchPanels.mockImplementation(async (request: Request) =>
+      request.method === 'POST' ? post(await request.json()) : Response.json([]),
+    );
+    renderMetrics();
+    fireEvent.click(await screen.findByRole('button', { name: 'Explore metrics' }));
+    enterDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Add panel' })).toBeDisabled();
+    firstSave.resolve(Response.json({ error: 'Panel write failed' }, { status: 503 }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Panel write failed');
+    expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
+    expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue(draft.expr);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add panel' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post).toHaveBeenLastCalledWith([expect.objectContaining(draft)]);
+    expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
+    retrySave.resolve(Response.json({}));
+    await waitFor(() => expect(screen.queryByLabelText('Panel title')).not.toBeInTheDocument());
+  });
+
+  it('blocks a still-visible remove button during tag invalidation of the subscribed list', async () => {
+    setConnections('prod');
+    const refetch = Promise.withResolvers<Response>();
+    fetchPanels
+      .mockResolvedValueOnce(Response.json([{ id: 'a', title: 'CPU' }]))
+      .mockReturnValueOnce(refetch.promise);
+    const { store } = renderMetrics();
+    const remove = await screen.findByRole('button', { name: 'Remove CPU' });
+    const args = { connectionID: 'prod' };
+    act(() => {
+      store.dispatch(api.util.invalidateTags([{ type: 'PrometheusPanels', id: 'prod' }]));
+      expect(api.endpoints.getPrometheusPanels.select(args)(store.getState()).status).toBe(
+        'pending',
+      );
+      expect(remove).toBeEnabled();
+      remove.click();
+    });
+    expect(updatePanels).not.toHaveBeenCalled();
+    refetch.resolve(Response.json([{ id: 'b', title: 'Memory' }]));
+    expect(await screen.findByRole('button', { name: 'Remove Memory' })).toBeEnabled();
+  });
 
   it('discards an open draft when the selected connection disappears', async () => {
     setConnections('staging', 'prod');
