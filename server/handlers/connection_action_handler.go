@@ -342,50 +342,82 @@ func (h *Handler) flushMeshsyncAction(
 // operator controller handler is constructed with the Helm chart version that
 // document resolves to (`operator.version`). Pass nil only when the intended
 // configuration is genuinely unknown.
-func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, merged *controllersconfig.MesheryControllersConfig, userID core.Uuid, provider models.Provider) error {
+// reconcileMeshsyncDeploymentMode drives the FSM's controller helper to tear
+// down the previous MeshSync setup and (re)deploy it for newMode.
+func (h *Handler) reconcileMeshsyncDeploymentMode(
+	ctx context.Context,
+	connectionID core.Uuid,
+	newMode connections.MeshsyncDeploymentMode,
+	merged *controllersconfig.MesheryControllersConfig,
+	userID core.Uuid,
+	provider models.Provider,
+) error {
 	if h.SystemID == nil {
 		return ErrMeshsyncReconcile("system id is not configured")
 	}
-	mesheryInstanceID := *h.SystemID
 
 	tracker := h.ConnectionToStateMachineInstanceTracker
 	if tracker == nil {
 		return ErrMeshsyncReconcile("state machine instance tracker is nil")
 	}
+
 	machine, ok := tracker.Get(connectionID)
 	if !ok || machine == nil {
 		return ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
 	}
+
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil {
 		return ErrMeshsyncReconcile(err.Error())
 	}
+
+	return machineCtx.WithSetupOperationLock(func() error {
+		return h.reconcileMeshsyncDeploymentModeLocked(
+			ctx, connectionID, machineCtx, newMode, merged, userID, provider,
+		)
+	})
+}
+
+// reconcileMeshsyncDeploymentModeLocked performs the actual mode transition.
+// The caller must already hold setupOperationLock.
+func (h *Handler) reconcileMeshsyncDeploymentModeLocked(
+	ctx context.Context,
+	connectionID core.Uuid,
+	machineCtx *kubernetes.MachineCtx,
+	newMode connections.MeshsyncDeploymentMode,
+	merged *controllersconfig.MesheryControllersConfig,
+	userID core.Uuid,
+	provider models.Provider,
+) error {
+	if h.SystemID == nil {
+		return ErrMeshsyncReconcile("system id is not configured")
+	}
+
 	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
-		return ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
+		return ErrMeshsyncReconcile(
+			fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID),
+		)
 	}
 
+	mesheryInstanceID := *h.SystemID
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
-	// One snapshot for the whole reconcile: teardown and redeploy must agree
-	// on the same context even if a credential refresh lands mid-reconcile.
-	k8sCtx := machineCtx.K8sContextSnapshot()
 
-	// Tear down the previous MeshSync setup for this context. The cluster's
-	// Meshery Operator stays installed: it is cluster-scoped, and switching this
-	// connection to embedded mode does not speak for the others using it.
-	ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
+	_, err := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
+		ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
 
-	// Deploy MeshSync for the new mode. The resolved configuration is stashed
-	// first: AddCtxControllerHandlers constructs the operator controller handler
-	// with the Helm chart version it resolves to (operator.version).
-	if merged != nil {
-		ctrlHelper.SetControllersConfig(merged)
-	}
-	ctrlHelper.
-		SetMeshsyncDeploymentMode(newMode).
-		AddCtxControllerHandlers(k8sCtx).
-		UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
-		DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+		if merged != nil {
+			ctrlHelper.SetControllersConfig(merged)
+		}
 
-	return nil
+		ctrlHelper.
+			SetMeshsyncDeploymentMode(newMode).
+			AddCtxControllerHandlers(k8sCtx).
+			UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
+			DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+
+		return nil
+	})
+
+	return err
 }
