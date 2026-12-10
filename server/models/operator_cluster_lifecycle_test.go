@@ -791,25 +791,9 @@ func TestClaimOperator_TwoStepRefreshBlocksOldID(t *testing.T) {
 
 	// Step 1: Refresh to same URL without ID (e.g., credentials reloaded from row without ID)
 	ot.ReleaseOperatorClaimOnRefresh(ctxA, ctxNoID)
-	// Check departed map after step 1
-	ot.mx.Lock()
-	departed1 := make(map[string]struct{})
-	for k := range ot.departed["refreshed"] {
-		departed1[k] = struct{}{}
-	}
-	ot.mx.Unlock()
-	t.Logf("After step 1 (A -> noID), departed keys: %v", departed1)
 
 	// Step 2: Refresh to different URL with different ID
 	ot.ReleaseOperatorClaimOnRefresh(ctxNoID, ctxB)
-	// Check departed map after step 2
-	ot.mx.Lock()
-	departed2 := make(map[string]struct{})
-	for k := range ot.departed["refreshed"] {
-		departed2[k] = struct{}{}
-	}
-	ot.mx.Unlock()
-	t.Logf("After step 2 (noID -> B), departed keys: %v", departed2)
 
 	// Late install with old ID should be blocked
 	ot.claimOperator(ctxA)
