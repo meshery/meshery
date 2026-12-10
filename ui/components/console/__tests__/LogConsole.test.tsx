@@ -103,7 +103,7 @@ describe('Pod log streams', () => {
       render(<LogConsole connectionId="cluster" target={podAddress} />);
       await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
       expect(sockets).toHaveLength(0);
-      lookup.resolve(Response.json({ ...workerCapabilities, containers: ['worker'] }));
+      lookup.resolve(Response.json({ logs: true, defaultContainer: 'worker' }));
       await waitFor(() => expect(sockets).toHaveLength(1));
       const [original] = sockets;
       expect(Object.fromEntries(original.url.searchParams)).toMatchObject({
@@ -137,6 +137,57 @@ describe('Pod log streams', () => {
     expect(sockets.map(({ url }) => url.searchParams.get('container'))).toEqual(['sidecar']);
   });
 
+  it('clears host container choices when the lookup confirms none', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ logs: true }));
+    render(<LogConsole {...workerProps} target={podAddress} />);
+    expect(await screen.findByText(/No containers are available for logs/)).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'Container' })).toBeNull();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it('preserves log options across a deployment that no longer supports logs', async () => {
+    const target = { ...podAddress, resource: 'deployment' };
+    const reason = "The deployment 'example' has no pods to attach to.";
+    const pending = Promise.withResolvers<Response>();
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise);
+    const { rerender } = render(
+      <LogConsole {...workerProps} target={{ ...target, container: 'worker' }} />,
+    );
+    fireEvent.click(screen.getByTitle('Follow the stream'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Tail' }));
+    fireEvent.click(await screen.findByRole('option', { name: '1000 lines' }));
+    const original = sockets.at(-1)!;
+    const streamCount = sockets.length;
+    act(() => original.handlers.onReady?.(workerCapabilities));
+    rerender(<LogConsole connectionId="cluster" target={target} toolbarEnd="Extension tools" />);
+    expect(original.close).not.toHaveBeenCalled();
+
+    pending.resolve(Response.json({ logs: false, reason }));
+    expect(await screen.findByText(reason)).toBeVisible();
+    expect(screen.queryByText(/No containers are available for logs/)).toBeNull();
+    expect(screen.getByText('Extension tools')).toBeVisible();
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(streamCount);
+
+    rerender(<LogConsole {...workerProps} />);
+    expect(sockets).toHaveLength(streamCount + 1);
+    expect(Object.fromEntries(sockets.at(-1)!.url.searchParams)).toMatchObject({
+      resource: 'pod',
+      follow: 'false',
+      tailLines: '1000',
+    });
+  });
+
+  it('does not offer Resume after the first capability lookup fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    render(<LogConsole connectionId="cluster" target={podAddress} />);
+    expect(await screen.findByTestId('console-error')).toBeVisible();
+    expect(screen.getByText('Log stream unavailable')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(sockets).toHaveLength(0);
+  });
+
   it('resolves standalone logs inside an extension with its own Redux store', async () => {
     const host = configureStore({ reducer: () => ({ label: 'Extension tools' }) });
     const HostToolbar = () => <span>{useSelector((state: { label: string }) => state.label)}</span>;
@@ -155,7 +206,7 @@ describe('Pod log streams', () => {
     'handles a %i lookup error on a live standalone log stream',
     async (status) => {
       const pending = Promise.withResolvers<Response>();
-      vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise);
+      const fetch = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise);
       const { rerender } = openWorker();
       const [original] = sockets;
       act(() => original.handlers.onReady?.(workerCapabilities));
@@ -174,6 +225,20 @@ describe('Pod log streams', () => {
         expect(original.close).not.toHaveBeenCalled();
         expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
         expect(await lines()).toEqual(['before lookup', 'later frame']);
+        const retry = Promise.withResolvers<Response>();
+        fetch.mockReturnValueOnce(retry.promise);
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+        expect(sockets).toHaveLength(1);
+        retry.resolve(Response.json({ logs: true, defaultContainer: 'api', containers: ['api'] }));
+        await waitFor(() => expect(sockets).toHaveLength(2));
+        expect(Object.fromEntries(sockets[1].url.searchParams)).toMatchObject({
+          container: 'api',
+          tailLines: '500',
+        });
+        sendLog('api history');
+        expect(await lines()).toEqual(['api history']);
       }
     },
   );
