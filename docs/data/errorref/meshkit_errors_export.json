@@ -2071,7 +2071,25 @@
         "long_description": "",
         "short_description": "JetStream is unavailable",
         "probable_cause": "JetStream is not enabled on the NATS server\nThe stream has not been created yet",
-        "suggested_remediation": "Enable JetStream on the broker\nCreate the stream with EnsureStream before publishing"
+        "suggested_remediation": "Enable JetStream on the broker\nCreate the stream with EnsureStream before publishing or subscribing"
+      },
+      "11357": {
+        "name": "ErrSubscribeDurableCode",
+        "code": "11357",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Durable subscribe failed",
+        "probable_cause": "NATS is unhealthy\nThe consumer configuration conflicts with an existing consumer of the same name",
+        "suggested_remediation": "Make sure NATS is up and running\nCheck the existing consumer configuration or use another durable name"
+      },
+      "11358": {
+        "name": "ErrNilRegistryManagerCode",
+        "code": "11358",
+        "severity": "Alert",
+        "long_description": "nil RegistryManager passed to NewRegoInstance",
+        "short_description": "registry manager is not initialized",
+        "probable_cause": "caller did not initialize RegistryManager before creating Rego instance",
+        "suggested_remediation": "initialize a valid RegistryManager and pass it to NewRegoInstance"
       }
     }
   }
