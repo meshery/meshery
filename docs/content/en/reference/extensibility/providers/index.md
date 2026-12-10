@@ -253,6 +253,9 @@ Accepted values:
 - `Local` - Enforces the Local Provider (no authentication). `None` is accepted as a legacy alias.
 - `Meshery` - Enforces the Meshery (Meshery Cloud) Remote Provider
 - Any other registered remote provider name
+- A remote provider's base URL as listed in `PROVIDER_BASE_URLS`
+
+A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if its capabilities load at startup, from the provider or from [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) when that is set, and the server refuses to start otherwise. Remote providers are registered by host, so when two listed base URLs share a host, only the later one is registered.
 
 Example: `PROVIDER=Local`
 
