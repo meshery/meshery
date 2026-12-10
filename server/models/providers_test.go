@@ -8,10 +8,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 )
@@ -248,4 +250,47 @@ func providerMapKeys(m map[string]Provider) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// A remote's capabilities can advertise a providerUrl other than the base URL
+// it was registered from, and two listed hosts fronting one provider advertise
+// the same one. The refusal must name the base URLs the operator listed, since
+// those are what PROVIDER or PROVIDER_BASE_URLS can be set to.
+func TestResolveProviderKeyWithProbe_RefusalNamesListedBaseURLs(t *testing.T) {
+	listed := []string{"https://provider-a.invalid", "https://provider-b.invalid"}
+	providers := map[string]Provider{}
+	for _, baseURL := range listed {
+		remote := newTestRemoteProvider(t, baseURL)
+		remote.SetProviderProperties(ProviderProperties{
+			ProviderName: "Meshery",
+			ProviderType: RemoteProviderType,
+			ProviderURL:  "https://cloud.layer5.io",
+		})
+		providers[strings.TrimPrefix(baseURL, "https://")] = remote
+	}
+
+	key, err := ResolveProviderKeyWithProbe(context.Background(), "Meshery", providers)
+	if err == nil {
+		t.Fatalf("ResolveProviderKeyWithProbe pinned %q; want a refusal naming every listed remote", key)
+	}
+	for _, baseURL := range listed {
+		if !strings.Contains(err.Error(), baseURL) {
+			t.Errorf("refusal does not name listed base URL %s: %v", baseURL, err)
+		}
+	}
+}
+
+// The remedy is a string literal so the error reference can export it, which
+// means the compiler no longer ties the variable names in it to the ones the
+// server reads. It once named PROVIDERS, a variable the server never read.
+func TestUnregisteredEnforcedProviderRemedy_NamesTheVariablesTheServerReads(t *testing.T) {
+	remedy := meshkiterrors.GetRemedy(ErrUnregisteredEnforcedProvider("acme-cloud"))
+	for _, name := range []string{constants.ProviderURLsENV, constants.ProviderENV, PROVIDER_CAPABILITIES_FILEPATH_ENV} {
+		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`).MatchString(remedy) {
+			t.Errorf("remedy does not name %s: %q", name, remedy)
+		}
+	}
+	if UnregisteredEnforcedProviderRemedy != remedy {
+		t.Errorf("UnregisteredEnforcedProviderRemedy = %q, want the boot refusal's remedy %q", UnregisteredEnforcedProviderRemedy, remedy)
+	}
 }

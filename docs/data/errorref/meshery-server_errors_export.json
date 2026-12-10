@@ -4584,16 +4584,16 @@
         "name": "ErrUnregisteredEnforcedProviderCode",
         "code": "1521",
         "severity": "Fatal",
-        "long_description": "",
+        "long_description": "Meshery Server refuses to start rather than fall back to the provider chooser, which would include the unauthenticated Local Provider",
         "short_description": "Configured PROVIDER names no registered provider",
         "probable_cause": "The value names no listed remote provider, or names a provider whose capabilities did not load at startup",
-        "suggested_remediation": ""
+        "suggested_remediation": "Remote providers are registered only from PROVIDER_BASE_URLS: list the provider's URL there and set PROVIDER to that URL, which resolves without contacting the provider, or unset PROVIDER to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, from the provider's capabilities probe or from PROVIDER_CAPABILITIES_FILEPATH when that is set."
       },
       "1522": {
         "name": "ErrAmbiguousEnforcedProviderCode",
         "code": "1522",
         "severity": "Fatal",
-        "long_description": "",
+        "long_description": "Meshery Server refuses to start rather than pin one of the remote providers that publish the configured name",
         "short_description": "Configured PROVIDER names more than one registered provider",
         "probable_cause": "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName",
         "suggested_remediation": "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"

@@ -648,11 +648,13 @@ func ErrUnreachableRemoteProvider(err error) error {
 // no registered provider. Falling back to the provider chooser would offer the
 // unauthenticated Local Provider, which PROVIDER exists to rule out.
 func ErrUnregisteredEnforcedProvider(provider string) error {
-	return errors.New(ErrUnregisteredEnforcedProviderCode, errors.Fatal,
+	e := errors.New(ErrUnregisteredEnforcedProviderCode, errors.Fatal,
 		[]string{"Configured PROVIDER names no registered provider"},
-		[]string{fmt.Sprintf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider)", provider)},
+		[]string{"Meshery Server refuses to start rather than fall back to the provider chooser, which would include the unauthenticated Local Provider"},
 		[]string{"The value names no listed remote provider, or names a provider whose capabilities did not load at startup"},
-		[]string{UnregisteredEnforcedProviderRemedy})
+		[]string{"Remote providers are registered only from PROVIDER_BASE_URLS: list the provider's URL there and set PROVIDER to that URL, which resolves without contacting the provider, or unset PROVIDER to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, from the provider's capabilities probe or from PROVIDER_CAPABILITIES_FILEPATH when that is set."})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("PROVIDER is %q", provider))
+	return e
 }
 
 // ErrAmbiguousEnforcedProvider is the boot refusal for a PROVIDER naming a
@@ -660,11 +662,13 @@ func ErrUnregisteredEnforcedProvider(provider string) error {
 // none of them, so pinning one would send every login to a host the operator
 // did not choose.
 func ErrAmbiguousEnforcedProvider(provider string, urls []string) error {
-	return errors.New(ErrAmbiguousEnforcedProviderCode, errors.Fatal,
+	e := errors.New(ErrAmbiguousEnforcedProviderCode, errors.Fatal,
 		[]string{"Configured PROVIDER names more than one registered provider"},
-		[]string{fmt.Sprintf("configured PROVIDER %q is published by each of %s, so it identifies none of them; refusing to start rather than pin one", provider, strings.Join(urls, ", "))},
+		[]string{"Meshery Server refuses to start rather than pin one of the remote providers that publish the configured name"},
 		[]string{"With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName"},
 		[]string{"Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("PROVIDER %q is published by each of %s", provider, strings.Join(urls, ", ")))
+	return e
 }
 
 func ErrPersistEvent(err error) error {
