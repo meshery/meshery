@@ -568,8 +568,10 @@ re-apply out to every tracked Kubernetes connection.
 Cluster application follows persistence. An ordinary controllers-config
 apply failure is reported as an event while the saved override remains in place
 for the next connect. A deployment-mode reconciliation failure is different:
-the mode is already persisted, but the endpoint returns HTTP 500 and emits an
-error event describing the failed reconciliation.
+the mode is already persisted, and the connection `PUT` returns HTTP 500 and
+emits an error event describing the failed reconciliation (`setMeshsyncMode`
+reconciles asynchronously after returning HTTP 200 and reports failures via
+events).
 
 Live application and deployment-mode reconciliation
 (`applyControllersConfigToConnection` and `reconcileMeshsyncDeploymentMode`)
