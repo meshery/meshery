@@ -1,0 +1,20 @@
+version: 0.0.10
+name: wordpress-on-kubernetes-with-mysql
+displayName: WordPress on Kubernetes with MySQL
+createdAt: "2026-11-29T13:20:04Z"
+description: A Kubernetes WordPress site backed by MySQL. The design groups resources in a dedicated namespace and includes an Ingress, WordPress Service and Deployment, MySQL Service and StatefulSet, persistent volume claims, ConfigMap, Secret, and a NetworkPolicy intended to restrict database ingress to WordPress pods. Prepared with AI assistance and checked in Meshery Kanvas; its design validator reported zero errors. It has not been deployed to a cluster.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/bc1cc8eb-1171-4532-a62f-cb9d247b4c22/0.0.10/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "This is an illustrative starting point, not a production deployment. Replace sample Secret values before use; configure TLS, StorageClass and storage sizing, database backups, resource requests and limits, and appropriate health probes for your environment. Review the NetworkPolicy against your CNI and confirm the ingress class and host. No live cluster or runtime testing has been performed. AI assistance was used in preparing the manifest and description. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: e3f990e2-46a3-4993-af1c-263e55719bc3
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
