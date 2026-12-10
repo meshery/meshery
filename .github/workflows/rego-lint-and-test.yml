@@ -87,8 +87,8 @@ jobs:
           
           # Run OPA tests and capture output, handle tee failures separately
           OPA_EXIT_CODE=0
-          if ! opa test "$POLICIES_DIR" -v > opa-test-results.txt 2>&1; then
-            OPA_EXIT_CODE=$?
+          opa test "$POLICIES_DIR" -v > opa-test-results.txt 2>&1 || OPA_EXIT_CODE=$?
+          if [ "$OPA_EXIT_CODE" -ne 0 ]; then
             echo "OPA tests reported failures (exit code: $OPA_EXIT_CODE), continuing to collect results."
           fi
           
