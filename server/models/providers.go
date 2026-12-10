@@ -428,14 +428,16 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 // line reporting that PROVIDER names no registered provider. Remote providers
 // are registered only from PROVIDER_BASE_URLS and Local is always registered.
 // A URL-valued PROVIDER resolves against the registered URLs, while a published
-// name such as "Meshery" resolves only through ResolveProviderKeyWithProbe's
-// boot probe, so an already-listed remote that is down at startup also lands
-// here. The variable names come from the constants the server reads them by,
+// name such as "Meshery" resolves only once ResolveProviderKeyWithProbe has
+// loaded capabilities, from the remote or from PROVIDER_CAPABILITIES_FILEPATH,
+// so an already-listed remote that is down at startup also lands here when no
+// such file is set. The variable names come from the constants the server reads them by,
 // so the message cannot name a variable the server ignores.
 const UnregisteredEnforcedProviderRemedy = "Remote providers are registered only from " + constants.ProviderURLsENV +
 	": list the provider's URL there and set " + constants.ProviderENV +
 	" to that URL, which resolves without contacting the provider, or unset " + constants.ProviderENV +
-	" to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if the provider answers its capabilities probe at startup."
+	" to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, " +
+	"from the provider's capabilities probe or from " + PROVIDER_CAPABILITIES_FILEPATH_ENV + " when that is set."
 
 // RestrictToEnforcedProvider drops every registration except the given map
 // key. Used at boot when PROVIDER is set so the Local Provider and any other
