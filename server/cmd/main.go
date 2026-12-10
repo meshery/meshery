@@ -388,41 +388,9 @@ func main() {
 		// longer block server startup or the provider chooser.
 		cp.Initialize()
 
-		// Pick a registration key that survives two failure modes:
-		//   1. /capabilities has not been probed yet (or will fail at
-		//      probe time), so cp.Name() is the URL host fallback that
-		//      Initialize stamps. Two remotes sharing the same host
-		//      would collide - the parsed URL keeps each addressable.
-		//   2. Two configured URLs report the SAME canonical name from
-		//      /capabilities once the probe lands (for example, both
-		//      cloud.meshery.io and cloud.acme.io currently return
-		//      "Meshery"). Since we now key by the host-fallback name
-		//      before the probe, the name collision shows up later, in
-		//      VerifyAll; but at registration time we already disambiguate
-		//      by URL host so both entries reach the tracker.
-		// On collision (same host or same fallback name) we re-key the
-		// earlier entry by its URL host and let the new entry claim the
-		// canonical name. This preserves the historical "last URL wins
-		// the canonical name" routing that integrations rely on (e.g.
-		// tokens minted against cloud.acme.io expect the cookie value
-		// "Meshery" to resolve to cloud.acme.io regardless of the
-		// iteration order of PROVIDER_BASE_URLS), while still giving the
-		// re-keyed provider an addressable home in /api/providers.
-		key := cp.Name()
-		if key == "" {
-			key = parsedURL.Host
-			log.Warnf("remote provider at %q produced an empty Name() after Initialize; registering it under host %q so it remains addressable.", providerurl, key)
+		if _, err := registerRemoteProvider(provs, cp, log); err != nil {
+			log.Error(err)
 		}
-		if existing, ok := provs[key]; ok {
-			existingHost := existing.GetProviderURL()
-			if u, err := url.Parse(existingHost); err == nil && u.Host != "" {
-				existingHost = u.Host
-			}
-			log.Warnf("provider name collision: %q is already registered for %q; re-keying the earlier entry as %q so both remain addressable, and giving the canonical name %q to %q. Ensure each remote provider's /capabilities returns a unique providerName.", key, existing.GetProviderURL(), existingHost, key, providerurl)
-			provs[existingHost] = existing
-			delete(provs, key)
-		}
-		provs[key] = cp
 	}
 
 	// Resolve PROVIDER before the tracker is built so an enforced remote
