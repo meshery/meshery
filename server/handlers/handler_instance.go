@@ -2,6 +2,10 @@
 package handlers
 
 import (
+	"context"
+	"sync"
+	"time"
+
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
@@ -12,7 +16,9 @@ import (
 	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/utils/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
 
@@ -34,7 +40,15 @@ type Handler struct {
 	GoEngine                                *gopolicies.GoEngine
 	ConnectionToStateMachineInstanceTracker *machines.ConnectionToStateMachineInstanceTracker
 	MeshsyncDefaultDeploymentMode           connections.MeshsyncDeploymentMode
-	evalTracker                             *evaluationTracker
+	applyControllersConfigToCluster         func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error)
+	// notFoundProbeThrottle gates background Discovery probes of NOTFOUND
+	// Kubernetes connections; see notFoundProbeThrottle in middlewares.go.
+	notFoundProbeThrottle *notFoundProbeThrottle
+	evalTracker           *evaluationTracker
+	adapterOperations     *adapterOperationOwners
+	// policyEvalTimeoutWarnOnce limits the invalid POLICY_EVAL_TIMEOUT
+	// warning to one per Handler; see policyEvalTimeout.
+	policyEvalTimeoutWarnOnce sync.Once
 }
 
 // NewHandlerInstance returns a Handler instance
@@ -67,9 +81,11 @@ func NewHandlerInstance(
 		Provider:                                provider,
 		Rego:                                    rego,
 		GoEngine:                                gopolicies.NewGoEngine(logger),
+		adapterOperations:                       newAdapterOperationOwners(),
 		SystemID:                                viper.Get("INSTANCE_ID").(*core.Uuid),
 		ConnectionToStateMachineInstanceTracker: connToInstanceTracker,
 		MeshsyncDefaultDeploymentMode:           meshsyncDefaultDeploymentMode,
+		notFoundProbeThrottle:                   newNotFoundProbeThrottle(time.Now, notFoundProbeInterval),
 		evalTracker:                             newEvaluationTracker(),
 	}
 

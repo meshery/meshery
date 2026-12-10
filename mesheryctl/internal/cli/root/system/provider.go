@@ -16,13 +16,15 @@ package system
 
 import (
 	"fmt"
+	"sort"
+	"strings"
+
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"sort"
 )
 
 type cmdProviderViewFlags struct {
@@ -36,6 +38,8 @@ func PrintProviderToStdout(ctx config.Context, contextName string) string {
 	return fmt.Sprintf("Context: %v\nProvider: %v", contextName, ctx.Provider)
 }
 
+var viewProviderUsageMsg = "Usage: mesheryctl system provider view\nRun 'mesheryctl system provider view --help' to see detailed help message"
+
 var viewProviderCmd = &cobra.Command{
 	Use:   "view",
 	Short: "View provider",
@@ -45,13 +49,16 @@ var viewProviderCmd = &cobra.Command{
 // View current provider
 mesheryctl system provider view
 	`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", viewProviderUsageMsg))
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &providerViewFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) != 0 {
-			return errors.New(utils.SystemProviderSubError("this command takes no arguments\n", "view"))
-		}
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
 			return err
@@ -86,6 +93,8 @@ mesheryctl system provider view
 	},
 }
 
+var listProviderUsageMsg = "Usage: mesheryctl system provider list\nRun 'mesheryctl system provider list --help' to see detailed help message"
+
 // listProviderCmd represents the list command
 var listProviderCmd = &cobra.Command{
 	Use:   "list",
@@ -95,11 +104,13 @@ var listProviderCmd = &cobra.Command{
 // List all available providers
 mesheryctl system provider list
 	`,
-	SilenceUsage: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
-			return errors.New(utils.SystemProviderSubError("this command takes no arguments\n", "list"))
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listProviderUsageMsg))
 		}
+		return nil
+	},
+	RunE: func(cmd *cobra.Command, args []string) error {
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -158,6 +169,32 @@ type cmdProviderSetFlags struct {
 
 var providerSetFlags cmdProviderSetFlags
 
+func extractProviderArg(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", utils.ErrInvalidArgument(fmt.Errorf("provider not specified"))
+	}
+	provider := strings.TrimSpace(args[0])
+	if provider == "" {
+		return "", utils.ErrInvalidArgument(fmt.Errorf("provider not specified"))
+	}
+	return provider, nil
+}
+
+// validateProviderArgs rejects missing, extra, empty, or whitespace-only
+// provider positional arguments before PreRunE or RunE execute.
+func validateProviderArgs(subcommand string) cobra.PositionalArgs {
+	return func(_ *cobra.Command, args []string) error {
+		errMsg := fmt.Sprintf("Usage: mesheryctl system provider %s [provider]\nRun 'mesheryctl system provider list' to see the available providers", subcommand)
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%v", errMsg))
+		}
+		if _, err := extractProviderArg(args); err != nil {
+			return utils.ErrInvalidArgument(fmt.Errorf("provider not specified\n\n%v", errMsg))
+		}
+		return nil
+	}
+}
+
 var setProviderCmd = &cobra.Command{
 	Use:   "set [provider]",
 	Short: "Set provider",
@@ -166,19 +203,15 @@ var setProviderCmd = &cobra.Command{
 // Set provider
 mesheryctl system provider set [provider]
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
-		const errMsg = "Usage: mesheryctl system provider set [provider]\nRun 'mesheryctl system provider list' to see the available providers"
-		if len(args) == 0 {
-			return fmt.Errorf("provider not specified\n\n%v", errMsg)
-		} else if len(args) > 1 {
-			return fmt.Errorf("too many arguments\n\n%v", errMsg)
-		}
-		return nil
-	},
+	Args: validateProviderArgs("set"),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &providerSetFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		provider, err := extractProviderArg(args)
+		if err != nil {
+			return err
+		}
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -200,25 +233,9 @@ mesheryctl system provider set [provider]
 			return ErrGetCurrentContext(err)
 		}
 
-		provider := args[0]
-
 		if !providerSetFlags.Force {
-			// Verify provider
-			availableProviders, err := utils.GetProviderInfo(mctlCfg)
-			if err != nil {
-				return ErrProviderInfo(err)
-			}
-
-			isValidProvider := false
-
-			for k := range availableProviders {
-				if provider == k {
-					isValidProvider = true
-				}
-			}
-
-			if !isValidProvider {
-				return ErrValidProvider()
+			if err := validateProvider(mctlCfg, provider); err != nil {
+				return err
 			}
 		}
 
@@ -236,6 +253,10 @@ mesheryctl system provider set [provider]
 	},
 }
 
+var runSwitchRestart = func(cmd *cobra.Command) error {
+	return restartCmd.RunE(cmd, nil)
+}
+
 var switchProviderCmd = &cobra.Command{
 	Use:   "switch [provider]",
 	Short: "Switch provider and redeploy",
@@ -244,15 +265,7 @@ var switchProviderCmd = &cobra.Command{
 // Switch provider and redeploy Meshery
 mesheryctl system provider switch [provider]
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
-		const errMsg = "Usage: mesheryctl system provider switch [provider]\nRun 'mesheryctl system provider list' to see the available providers\n"
-		if len(args) == 0 {
-			return fmt.Errorf("provider not specified\n\n%v", errMsg)
-		} else if len(args) > 1 {
-			return fmt.Errorf("too many arguments.\n\n%v", errMsg)
-		}
-		return nil
-	},
+	Args: validateProviderArgs("switch"),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		//Check prerequisite
 		hcOptions := &HealthCheckOptions{
@@ -267,6 +280,11 @@ mesheryctl system provider switch [provider]
 		return hc.RunPreflightHealthChecks()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		provider, err := extractProviderArg(args)
+		if err != nil {
+			return err
+		}
+
 		userResponse := false
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
@@ -278,29 +296,58 @@ mesheryctl system provider switch [provider]
 		if focusedContext == "" {
 			focusedContext = mctlCfg.CurrentContext
 		}
+		// Ask the Meshery server of the context in focus for its providers. This
+		// changes only the in-memory config, not the saved current-context.
+		if err := mctlCfg.SetCurrentContext(focusedContext); err != nil {
+			return ErrSettingTemporaryContext(err)
+		}
+
+		// Check the provider before asking to replace the deployment, so an
+		// unknown provider fails without a confirmation prompt.
+		if err := validateProvider(mctlCfg, provider); err != nil {
+			return err
+		}
 
 		//skip asking confirmation if -y flag used
 		if utils.SilentFlag {
 			userResponse = true
 		} else {
 			// ask user for confirmation
-			userResponse = utils.AskForConfirmation("The Meshery deployment in context '" + focusedContext + "' will be replaced with a new Meshery deployment with provider set to '" + args[0] + "'. Are you sure you want to continue")
+			userResponse, err = utils.AskForConfirmation("The Meshery deployment in context '" + focusedContext + "' will be replaced with a new Meshery deployment with provider set to '" + provider + "'. Are you sure you want to continue")
+			if err != nil {
+				return err
+			}
 		}
 
 		if !userResponse {
 			return errors.New("provider switch aborted")
 		}
 
-		err = setProviderCmd.RunE(cmd, args)
+		err = setProviderCmd.RunE(cmd, []string{provider})
 		if err != nil {
 			return err
 		}
-		err = restartCmd.RunE(cmd, args)
+		err = runSwitchRestart(cmd)
 		if err != nil {
 			return err
 		}
 		return nil
 	},
+}
+
+// validateProvider returns an error unless provider is one of the providers
+// offered by the Meshery server.
+func validateProvider(mctlCfg *config.MesheryCtlConfig, provider string) error {
+	availableProviders, err := utils.GetProviderInfo(mctlCfg)
+	if err != nil {
+		return ErrProviderInfo(err)
+	}
+
+	if _, ok := availableProviders[provider]; !ok {
+		return ErrValidProvider()
+	}
+
+	return nil
 }
 
 // resetProviderCmd represents the reset command

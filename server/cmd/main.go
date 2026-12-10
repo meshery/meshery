@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path"
 	"strings"
+	"syscall"
 	"time"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -16,7 +19,6 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/helpers"
@@ -94,7 +96,9 @@ func main() {
 		log.SetLevel(logrus.Level(viper.GetInt("LOG_LEVEL")))
 	})
 
-	instanceID, err := uuid.NewV4()
+	// Use INSTANCE_ID from the environment or config when it is a valid UUID,
+	// else generate one, and store it for every reader (see configureInstanceID).
+	instanceID, err := configureInstanceID(viper.GetViper(), log)
 	if err != nil {
 		log.Error(ErrCreatingUUIDInstance(err))
 		os.Exit(1)
@@ -115,7 +119,6 @@ func main() {
 	viper.SetDefault("OS", "meshery")
 	viper.SetDefault("COMMITSHA", commitsha)
 	viper.SetDefault("RELEASE_CHANNEL", releasechannel)
-	viper.SetDefault("INSTANCE_ID", &instanceID)
 	viper.SetDefault(constants.ProviderENV, "")
 	// Seed the canonical active remote-provider list (install/providers.env) so a
 	// server started without PROVIDER_BASE_URLS still registers the default providers.
@@ -223,7 +226,11 @@ func main() {
 	}
 	defer preferencePersister.ClosePersister()
 
-	dbHandler := models.GetNewDBInstance()
+	dbHandler, err := models.GetNewDBInstance()
+	if err != nil {
+		log.Error(err)
+		os.Exit(1)
+	}
 	regManager, err := meshmodel.NewRegistryManager(dbHandler)
 	if err != nil {
 		log.Error(ErrInitializingRegistryManager(err))
@@ -349,7 +356,7 @@ func main() {
 	// provider - an enforced deployment pinned to nothing, which redirects in a
 	// loop rather than failing closed.
 	providerEnvVar := strings.TrimSpace(viper.GetString(constants.ProviderENV))
-	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString("PROVIDER_BASE_URLS"), ", \t\n\r")
+	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString(constants.ProviderURLsENV), ", \t\n\r")
 	for _, providerurl := range RemoteProviderURLs {
 		parsedURL, err := url.Parse(providerurl)
 		if err != nil {
@@ -432,7 +439,7 @@ func main() {
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
 	} else if providerEnvVar != "" {
-		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). Set PROVIDER to a registered name, or unset it to keep the chooser", providerEnvVar))
+		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). %s", providerEnvVar, models.UnregisteredEnforcedProviderRemedy))
 		os.Exit(1)
 	}
 
@@ -481,7 +488,7 @@ func main() {
 		dbHandler,
 		hc.EventBroadcaster,
 		nil,
-		&instanceID,
+		instanceID,
 	)
 	connToInstanceTracker := machines.ConnectionToStateMachineInstanceTracker{
 		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine, 0),
@@ -514,18 +521,62 @@ func main() {
 	})
 
 	port := viper.GetInt("PORT")
-	r := router.NewRouter(ctx, h, port, g, gp)
-	c := make(chan os.Signal, 1)
-	signal.Notify(c, os.Interrupt)
+	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
+	shutdown, stopShutdownNotify := notifyShutdown()
 
 	go func() {
 		log.Info("Meshery Server listening on: ", port)
 		if err := r.Run(); err != nil {
+			// ErrServerClosed is the expected return once Shutdown drains
+			// the listener after the signal, not a crash.
+			if errors.Is(err, http.ErrServerClosed) {
+				log.Info("Meshery Server HTTP listener closed")
+				return
+			}
 			log.Error(ErrListenAndServe(err))
 			os.Exit(1)
 		}
 	}()
-	<-c
+	sig := <-shutdown
+	// Restore default handling, so a second signal during cleanup terminates
+	// the process instead of being swallowed.
+	stopShutdownNotify()
+	log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	// Drain the HTTP listener before cleanup closes the resources in-flight
+	// requests use, so no request runs against a closed provider session or
+	// database. Shutdown ends open SSE streams at once, waits up to
+	// httpShutdownTimeout for other active requests to finish, then closes
+	// the connections still open.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), httpShutdownTimeout)
+	defer cancelShutdown()
+	if err := r.Shutdown(shutdownCtx); err != nil {
+		log.Error(fmt.Errorf("failed to shut down HTTP server gracefully: %w", err))
+	}
+	models.GetMeshSyncRegistrationQueue().Close()
+	if arh := mhelpers.GetAutoRegistrationSingleton(); arh != nil {
+		shutdownDeadline, _ := shutdownCtx.Deadline()
+		const (
+			shutdownCleanupReserve = 5 * time.Second
+			workerJoinReserve      = 2 * time.Second
+		)
+		drainBudget := time.Until(shutdownDeadline) - shutdownCleanupReserve - workerJoinReserve
+		if drainBudget < 0 {
+			drainBudget = 0
+		}
+		drainCtx, cancelDrain := context.WithTimeout(shutdownCtx, drainBudget)
+		drainErr := arh.Stop(drainCtx)
+		cancelDrain()
+		if drainErr != nil {
+			joinCtx, cancelJoin := context.WithTimeout(context.Background(), workerJoinReserve)
+			joinErr := arh.Stop(joinCtx)
+			cancelJoin()
+			if joinErr != nil {
+				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
+				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+				return
+			}
+		}
+	}
 	regManager.Cleanup()
 	log.Info("Doing seeded content cleanup...")
 
@@ -559,4 +610,23 @@ func main() {
 	}
 
 	log.Info("Shutting down Meshery Server...")
+}
+
+// httpShutdownTimeout bounds how long the HTTP listener drains in-flight
+// requests after the shutdown signal before it is forced closed, and how long
+// auto-registration workers are given to drain before cleanup proceeds.
+const httpShutdownTimeout = 30 * time.Second
+
+// shutdownSignals start a graceful shutdown: Ctrl-C (SIGINT) interactively,
+// and SIGTERM, which is how Kubernetes, Docker and systemd stop a process.
+// Trapping only SIGINT meant every Pod restart killed the server outright, so
+// provider de-registration, session logout and the database close never ran.
+var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
+
+// notifyShutdown returns a channel that receives the first shutdown signal,
+// and the function that stops the trap again.
+func notifyShutdown() (<-chan os.Signal, func()) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, shutdownSignals...)
+	return c, func() { signal.Stop(c) }
 }

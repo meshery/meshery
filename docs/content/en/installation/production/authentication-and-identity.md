@@ -47,7 +47,7 @@ Two environment variables control provider behavior. Set them via the Helm chart
 (`env.*`) or your deployment's environment. See the
 [environment variables reference]({{< ref "installation/advanced/environment-variables.md" >}}).
 
-- **`PROVIDER`** - hard-enforces a single provider at **server boot**. Set it to your Remote Provider's registered name (for example `Meshery`). When it is set to a remote, the Local Provider is not registered and cannot be selected via the chooser, cookie, header, or `?provider=`. Setting `PROVIDER=Local` (or the legacy alias `None`) pins the Local Provider; avoid that in production. If `PROVIDER` is set but does not match a registered provider, Meshery **refuses to start** rather than falling back to the chooser.
+- **`PROVIDER`** - hard-enforces a single provider at **server boot**. Set it to your Remote Provider's registered name (for example `Meshery`) or to its base URL as listed in `PROVIDER_BASE_URLS`. A URL resolves without contacting the provider, while a name the provider publishes resolves only if its capabilities load at startup, from the provider or from `PROVIDER_CAPABILITIES_FILEPATH` when that is set. When it is set to a remote, the Local Provider is not registered and cannot be selected via the chooser, cookie, header, or `?provider=`. Setting `PROVIDER=Local` (or the legacy alias `None`) pins the Local Provider; avoid that in production. If `PROVIDER` is set but does not match a registered provider, Meshery **refuses to start** rather than falling back to the chooser.
 - **`PROVIDER_BASE_URLS`** - the comma-separated list of Remote Provider base URLs Meshery registers at startup. Restrict this to the provider you intend to pin rather than the full default list. This setting is read at process start; change it and restart (for example with `helm upgrade`) to re-point an existing deployment. Provider-bound data does not migrate. `mesheryctl system provider switch` changes `PROVIDER` only, never this list - see [below](#preselecting-the-provider).
 
 ```bash
@@ -86,13 +86,14 @@ Meshery's internal address differs from the external URL, so you must tell
 Meshery its external callback address:
 
 - **`MESHERY_SERVER_CALLBACK_URL`** - overrides the OAuth callback URL. Set it to
-  Meshery's external base URL; the effective callback path is
-  `/api/user/token`.
+  Meshery's full external callback URL, including the `/api/user/token` path.
+  Meshery uses the value as-is and does not append the path for you, so a
+  bare host sends users back to the login screen in a loop after sign-in.
 
 ```bash
 helm install meshery meshery/meshery --namespace meshery --create-namespace \
   --set env.PROVIDER=Meshery \
-  --set env.MESHERY_SERVER_CALLBACK_URL=https://meshery.example.com
+  --set env.MESHERY_SERVER_CALLBACK_URL=https://meshery.example.com/api/user/token
 ```
 
 Symptoms of a missing or wrong callback URL include login redirect loops, "redirect

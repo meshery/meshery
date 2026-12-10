@@ -32,15 +32,7 @@ import {
 import { ConnectionStateChip } from '../ConnectionChip';
 import { ContentContainer, ConnectionStyledSelect, InnerTableContainer } from '../styles';
 import { useSelector } from 'react-redux';
-import { updateProgress } from '@/store/slices/mesheryUi';
 import MeshSyncEmptyState from './MeshSyncEmptyState';
-
-const ACTION_TYPES = {
-  FETCH_MESHSYNC_RESOURCES: {
-    name: 'FETCH_MESHSYNC_RESOURCES',
-    error_msg: 'Failed to fetch meshsync resources',
-  },
-};
 
 export default function MeshSyncTable(props) {
   const { selectedResourceId, updateUrlWithResourceId, tabs } = props;
@@ -137,7 +129,7 @@ export default function MeshSyncTable(props) {
       ['model', 'm'],
       ['metadata.namespace', 'xs'],
       ['cluster_id', 'na'],
-      ['pattern_resources', 'na'],
+      ['pattern_resource', 'na'],
       ['metadata.creationTimestamp', 'l'],
       ['status', 'xs'],
       ['metadata', 'na'],
@@ -278,12 +270,11 @@ export default function MeshSyncTable(props) {
       },
     },
     {
-      name: 'pattern_resources',
+      name: 'pattern_resource',
       label: 'Pattern resources',
       options: {
         sort: true,
         sortThirdClickReset: true,
-        display: false,
         customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
           return (
             <SortableTableCell
@@ -379,8 +370,8 @@ export default function MeshSyncTable(props) {
                   callbackRef?.current?.(tableMeta);
                   setRegisterConnection({
                     capabilities: componentMetadata?.capabilities,
-                    metadata: JsonParse(componentMetadata.metadata),
-                    resourceID: tableMeta.rowData[tableMeta.rowData.length - 1],
+                    metadata: JsonParse(componentMetadata?.metadata),
+                    resourceID: getColumnValue(tableMeta.rowData, 'id', columns),
                   });
                 }}
                 disableUnderline
@@ -476,6 +467,7 @@ export default function MeshSyncTable(props) {
           break;
         case 'changeRowsPerPage':
           setPageSize(tableState.rowsPerPage.toString());
+          setPage(0);
           break;
         case 'sort':
           if (sortInfo.length == 2) {
@@ -566,21 +558,6 @@ export default function MeshSyncTable(props) {
       );
     },
   };
-
-  const handleError = (action) => (error) => {
-    updateProgress({ showProgress: false });
-    notify({
-      message: `${action.error_msg}: ${error}`,
-      event_type: EVENT_TYPES.ERROR,
-      details: error.toString(),
-    });
-  };
-
-  useEffect(() => {
-    if (meshSyncError) {
-      handleError(ACTION_TYPES.FETCH_MESHSYNC_RESOURCES)(meshSyncError);
-    }
-  }, [meshSyncError]);
 
   // Consolidate multiple useRef hooks into a single object
   const expansionFlags = useRef({

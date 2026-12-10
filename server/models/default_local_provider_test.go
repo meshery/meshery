@@ -1,10 +1,13 @@
 package models
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -28,6 +31,22 @@ func newTestProviderWithCredentialDB(t *testing.T) *DefaultLocalProvider {
 	return &DefaultLocalProvider{
 		GenericPersister: &database.Handler{DB: db},
 	}
+}
+
+func newTestProviderWithEventDB(t *testing.T) (*DefaultLocalProvider, *gorm.DB) {
+	t.Helper()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&events.Event{}); err != nil {
+		t.Fatalf("failed to migrate event schema: %v", err)
+	}
+
+	return &DefaultLocalProvider{
+		EventsPersister: &EventsPersister{DB: &database.Handler{DB: db}},
+	}, db
 }
 
 // TestSaveUserCredentialReturnsPopulatedCredential verifies that SaveUserCredential
@@ -147,7 +166,7 @@ func TestEventsPersisterPersistEventAcceptsStructValue(t *testing.T) {
 		Build()
 	built.ID = eventID
 
-	if err := persister.PersistEvent(*built, ""); err != nil {
+	if _, err := persister.PersistEvent(*built, ""); err != nil {
 		t.Fatalf("PersistEvent returned error: %v", err)
 	}
 
@@ -192,8 +211,66 @@ func TestEventsPersisterPersistSystemEventAcceptsStructValue(t *testing.T) {
 		Build()
 	built.ID = eventID
 
-	if err := persister.PersistSystemEvent(*built); err != nil {
+	if _, err := persister.PersistSystemEvent(*built); err != nil {
 		t.Fatalf("PersistSystemEvent returned error: %v", err)
+	}
+}
+
+func TestMarkAllEventsReadUpdatesOnlyAuthenticatedUsersUnreadEvents(t *testing.T) {
+	provider, db := newTestProviderWithEventDB(t)
+	userID := uuid.Must(uuid.NewV4())
+	otherUserID := uuid.Must(uuid.NewV4())
+
+	testEvents := []events.Event{
+		{ID: uuid.Must(uuid.NewV4()), Owner: &userID, Status: events.Unread},
+		{ID: uuid.Must(uuid.NewV4()), Owner: &userID, Status: events.Read},
+		{ID: uuid.Must(uuid.NewV4()), Owner: &otherUserID, Status: events.Unread},
+		{ID: uuid.Must(uuid.NewV4()), Owner: nil, Status: events.Unread},
+	}
+	if err := db.Create(&testEvents).Error; err != nil {
+		t.Fatalf("failed to seed events: %v", err)
+	}
+
+	if err := provider.MarkAllEventsRead(context.Background(), "test-token", userID); err != nil {
+		t.Fatalf("MarkAllEventsRead returned error: %v", err)
+	}
+
+	wantStatuses := []events.EventStatus{events.Read, events.Read, events.Unread, events.Unread}
+	for i, testEvent := range testEvents {
+		var stored events.Event
+		if err := db.First(&stored, "id = ?", testEvent.ID).Error; err != nil {
+			t.Fatalf("failed to load event %s: %v", testEvent.ID, err)
+		}
+		if stored.Status != wantStatuses[i] {
+			t.Errorf("event %s status = %q, want %q", testEvent.ID, stored.Status, wantStatuses[i])
+		}
+	}
+}
+
+func TestMarkAllEventsReadRejectsMissingEventsPersister(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider *DefaultLocalProvider
+	}{
+		{
+			name:     "nil events persister",
+			provider: &DefaultLocalProvider{},
+		},
+		{
+			name: "nil events database",
+			provider: &DefaultLocalProvider{
+				EventsPersister: &EventsPersister{},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.provider.MarkAllEventsRead(context.Background(), "test-token", uuid.Nil)
+			if !errors.Is(err, ErrDBConnection) {
+				t.Fatalf("MarkAllEventsRead error = %v, want ErrDBConnection", err)
+			}
+		})
 	}
 }
 
@@ -374,5 +451,50 @@ func TestDefaultLocalProviderInstallExtension_ReplacesMatchingNavigatorExtension
 	}
 	if provider.Extensions.Navigator[0].Component != "/provider/navigator/meshmap/index.js?packageVersion=new" {
 		t.Fatalf("expected replacement component to be stored, got %q", provider.Extensions.Navigator[0].Component)
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+
+	if err := db.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate k8s context tables: %v", err)
+	}
+
+	dbHandler := &database.Handler{DB: db}
+	provider := &DefaultLocalProvider{
+		GenericPersister:           dbHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: dbHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: dbHandler},
+	}
+
+	k8sCtx := K8sContext{
+		ID:      "ctx-1",
+		Name:    "unreachable-without-instance-id",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+
+	conn, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if err != nil {
+		t.Fatalf("SaveK8sContext failed with nil MesheryInstanceID: %v", err)
+	}
+	if conn.ID == uuid.Nil {
+		t.Fatal("expected persisted connection to receive a non-nil UUID")
+	}
+	if got, _ := conn.Metadata["mesheryInstanceId"].(string); got != "" {
+		t.Fatalf("expected empty mesheryInstanceId metadata for nil MesheryInstanceID, got %q", got)
+	}
+	if got, _ := conn.Metadata["kubernetesServerId"].(string); got != "" {
+		t.Fatalf("expected empty kubernetesServerId metadata for nil KubernetesServerID, got %q", got)
 	}
 }

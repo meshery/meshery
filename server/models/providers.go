@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
@@ -110,7 +111,7 @@ type Extensions struct {
 	Navigator    NavigatorExtensions    `json:"navigator,omitempty"`
 	UserPrefs    UserPrefsExtensions    `json:"userPrefs,omitempty"`
 	GraphQL      GraphQLExtensions      `json:"graphql,omitempty"`
-	Acccount     AccountExtensions      `json:"account,omitempty"`
+	Account      AccountExtensions      `json:"account,omitempty"`
 	Collaborator CollaboratorExtensions `json:"collaborator,omitempty"`
 }
 
@@ -423,6 +424,21 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 	return false
 }
 
+// UnregisteredEnforcedProviderRemedy is the operator fix appended to every log
+// line reporting that PROVIDER names no registered provider. Remote providers
+// are registered only from PROVIDER_BASE_URLS and Local is always registered.
+// A URL-valued PROVIDER resolves against the registered URLs, while a published
+// name such as "Meshery" resolves only once ResolveProviderKeyWithProbe has
+// loaded capabilities, from the remote or from PROVIDER_CAPABILITIES_FILEPATH,
+// so an already-listed remote that is down at startup also lands here when no
+// such file is set. The variable names come from the constants the server reads them by,
+// so the message cannot name a variable the server ignores.
+const UnregisteredEnforcedProviderRemedy = "Remote providers are registered only from " + constants.ProviderURLsENV +
+	": list the provider's URL there and set " + constants.ProviderENV +
+	" to that URL, which resolves without contacting the provider, or unset " + constants.ProviderENV +
+	" to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, " +
+	"from the provider's capabilities probe or from " + PROVIDER_CAPABILITIES_FILEPATH_ENV + " when that is set."
+
 // RestrictToEnforcedProvider drops every registration except the given map
 // key. Used at boot when PROVIDER is set so the Local Provider and any other
 // remotes are not addressable. No-op when enforcedKey is empty or is not in
@@ -569,14 +585,23 @@ func VerifyMesheryProvider(provider string, supportedProviders map[string]Provid
 // them write to the same local `events` table, so nothing about where these
 // events land changes with the provider a deployment is pinned to.
 type SystemEventPersister interface {
-	// PersistSystemEvent persists a system-initiated event to the local database.
-	PersistSystemEvent(event events.Event) error
+	// PersistSystemEvent persists a system-initiated event to the local database
+	// and returns it as stored, which is the event to broadcast (see
+	// PersistAndPublishSystemEvent).
+	PersistSystemEvent(event events.Event) (PersistedEvent, error)
+}
+
+// GenericPersisterGetter allows consumers to access only database persistence
+// without coupling to the entire Provider lifecycle or methods.
+type GenericPersisterGetter interface {
+	GetGenericPersister() *database.Handler
 }
 
 // Provider - interface for providers
 type Provider interface {
 	PreferencePersister
 	CapabilitiesPersister
+	GenericPersisterGetter
 	// MesheryEvents
 
 	// Initialize will initialize a provider instance
@@ -621,12 +646,28 @@ type Provider interface {
 	RecordPreferences(req *http.Request, userID string, data *Preference) error
 
 	// PersistEvent persists a user-initiated event to the remote provider using the given auth token.
-	PersistEvent(event events.Event, token string) error
+	// It returns the event as stored and what persisting it did: for an occurrence counted on, or a
+	// resolution of, an open condition, the stored event is the condition's, with its own ID, and is
+	// the one to broadcast or return.
+	// The event is the server's own: one that names no source is recorded with source meshery-server.
+	PersistEvent(event events.Event, token string) (PersistedEvent, error)
+
+	// PersistClientEvent persists an event a client sent (POST /api/events) as PersistEvent does,
+	// but with its source as sent: one that names no source is recorded without one.
+	PersistClientEvent(event events.Event, token string) (PersistedEvent, error)
+
+	// CorrelatesConditions reports whether the provider is known to apply the createEvent
+	// condition correlation contract to the events PersistEvent sends it, counting a create that
+	// carries an open condition's correlationKey as an occurrence instead of recording a new event.
+	// A Recurrence is persisted only while it does: a provider that ignores correlationKey would
+	// store every repeat as a new event.
+	CorrelatesConditions() bool
 
 	// PersistSystemEvent persists a system-initiated event (e.g. MeshSync updates, registry seeding,
 	// auto-registration) that occurs outside of a user request context and has no auth token.
-	// These events are persisted to the local database.
-	PersistSystemEvent(event events.Event) error
+	// These events are persisted to the local database. Like PersistEvent, it returns the event as
+	// stored, which is the one to broadcast.
+	PersistSystemEvent(event events.Event) (PersistedEvent, error)
 
 	SaveK8sContext(token string, k8sContext K8sContext, metadata map[string]any) (connections.Connection, error)
 	GetK8sContexts(token, page, pageSize, search, order string, withStatus string, withCredentials bool) ([]byte, error)
@@ -637,8 +678,6 @@ type Provider interface {
 	SMPTestConfigGet(req *http.Request, testUUID string) (*perfprofile.PerformanceTestConfig, error)
 	SMPTestConfigFetch(req *http.Request, page, pageSize, search, order string) ([]byte, error)
 	SMPTestConfigDelete(req *http.Request, testUUID string) error
-
-	GetGenericPersister() *database.Handler
 
 	SetKubeClient(client *mesherykube.Client)
 	GetKubeClient() *mesherykube.Client
@@ -696,6 +735,20 @@ type Provider interface {
 	UpdateConnection(req *http.Request, conn *connections.Connection) (*connections.Connection, error)
 	UpdateConnectionById(token string, conn *connections.ConnectionPayload, connId string) (*connections.Connection, error)
 	UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error)
+
+	// UpdateConnectionStatusIf updates a connection's status to newStatus
+	// only when its stored status is one of fromStatuses, and reports
+	// whether the write applied. The check and the write are one atomic
+	// step in the store, so no status change can slip between them: a
+	// background Discovery uses it to refuse to move a connection the
+	// user has since disconnected, deleted or ignored back to connected
+	// (issue #23248). A local provider evaluates the condition in a
+	// single UPDATE ... WHERE status IN (...) statement; a remote
+	// provider has no conditional-update API and evaluates it
+	// best-effort by reading the stored status immediately before the
+	// write, so callers must not rely on it alone for the remote path.
+	UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error)
+
 	DeleteConnection(req *http.Request, connID core.Uuid) (*connections.Connection, error)
 	DeleteMesheryConnection() error
 	// LogoutMesheryServer revokes the server-cached user session against the
@@ -743,6 +796,7 @@ type Provider interface {
 	GetEventTypes(token string, userID core.Uuid, sysID core.Uuid) (EventTypesResponse, error)
 	UpdateEventStatus(token string, eventID core.Uuid, status string) error
 	BulkUpdateEventStatus(token string, eventIDs []*core.Uuid, status string) error
+	MarkAllEventsRead(ctx context.Context, token string, userID core.Uuid) error
 	DeleteEvent(token string, eventID core.Uuid) error
 	BulkDeleteEvent(token string, eventIDs []*core.Uuid) error
 }
