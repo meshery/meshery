@@ -14,6 +14,8 @@ const panelTag = 'PrometheusPanels';
 const taggedApi = api.enhanceEndpoints({ addTagTypes: [panelTag] });
 
 const base = (connectionID: string) => `telemetry/prometheus/${connectionID}`;
+const isPanelListResponse = (response: Response, body: unknown) =>
+  response.ok && Array.isArray(body);
 
 const telemetryPrometheusApi = taggedApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -84,7 +86,7 @@ const telemetryPrometheusApi = taggedApi.injectEndpoints({
         url: mesheryApiPath(`${base(connectionID)}/panels`),
         method: 'GET',
         credentials: 'include',
-        validateStatus: (response, body) => response.ok && Array.isArray(body),
+        validateStatus: isPanelListResponse,
       }),
       providesTags: (_result, _err, arg) => [{ type: panelTag, id: arg.connectionID }],
     }),
@@ -97,6 +99,7 @@ const telemetryPrometheusApi = taggedApi.injectEndpoints({
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: panels,
+        validateStatus: isPanelListResponse,
       }),
       invalidatesTags: (_result, _err, arg) => [{ type: panelTag, id: arg.connectionID }],
     }),

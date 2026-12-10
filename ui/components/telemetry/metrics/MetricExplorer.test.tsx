@@ -22,6 +22,7 @@ const renderExplorer = () =>
       <MetricExplorer
         connectionID="prometheus-connection"
         timeWindow={{ start: 1, end: 2, step: 15 }}
+        saving={false}
         onAdd={vi.fn()}
       />
     </SistentThemeProvider>,

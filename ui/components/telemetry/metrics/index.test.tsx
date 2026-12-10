@@ -24,7 +24,7 @@ vi.mock('@/rtk-query/connection', () => ({
 vi.mock('@/rtk-query/telemetryPrometheus', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/rtk-query/telemetryPrometheus')>()),
   useLazyQueryPrometheusRangeQuery: () => [vi.fn(), {}],
-  useListPrometheusMetricsQuery: () => ({}),
+  useListPrometheusMetricsQuery: () => ({ data: ['process_cpu_seconds_total'] }),
   usePrometheusMetricMetadataQuery: () => ({}),
   usePingPrometheusConnectionQuery: () => ({ data: { reachable: true } }),
   useUpdatePrometheusPanelsMutation: () => useUpdatePanels(),
@@ -131,7 +131,7 @@ describe('TelemetryMetrics', () => {
         const body = await request.json();
         post(path, body);
         if (path === prodPath) prodPanels = body;
-        return Response.json({});
+        return Response.json(body);
       }
       if (request.method === 'GET' && path === stagingPath) return Response.json(staging);
       if (request.method === 'GET' && path === prodPath) {
@@ -230,6 +230,8 @@ describe('TelemetryMetrics', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add panel' })).toBeDisabled());
 
     const expectDraftBlocked = () => {
+      expect(screen.getByLabelText('Panel title')).toBeEnabled();
+      expect(screen.getByPlaceholderText('PromQL expression')).toBeEnabled();
       expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
       expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue(draft.expr);
       expect(screen.getByText('Add metric').closest('button')).toBeDisabled();
@@ -309,35 +311,95 @@ describe('TelemetryMetrics', () => {
     },
   );
 
-  it('keeps a failed save editable and closes only after a successful retry', async () => {
+  it.each([
+    { status: 200, written: false },
+    { status: 500, written: true },
+  ])('keeps the draft and retries once after a $status save error', async ({ status, written }) => {
     setConnections('prod');
     useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
+    const sibling = {
+      ...draft,
+      id: 'other',
+      title: 'Memory',
+      gridPos: { x: 0, y: 0, w: 12, h: 8 },
+    };
+    const moved = { x: 0, y: 16, w: 24, h: 8 };
+    let saved: MetricPanel[] = [];
     const firstSave = Promise.withResolvers<Response>();
     const retrySave = Promise.withResolvers<Response>();
     const post = vi
       .fn()
       .mockReturnValueOnce(firstSave.promise)
       .mockReturnValueOnce(retrySave.promise);
-    fetchPanels.mockImplementation(async (request: Request) =>
-      request.method === 'POST' ? post(await request.json()) : Response.json([]),
-    );
+    fetchPanels.mockImplementation(async (request: Request) => {
+      if (request.method === 'GET') return Response.json(saved);
+      const panels = await request.json();
+      return post(panels);
+    });
     renderMetrics();
     fireEvent.click(await screen.findByRole('button', { name: 'Explore metrics' }));
     enterDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('button', { name: 'Add panel' })).toBeDisabled();
-    firstSave.resolve(Response.json({ error: 'Panel write failed' }, { status: 503 }));
+    expect(screen.getByRole('button', { name: 'process_cpu_seconds_total' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(screen.getByRole('combobox', { name: /Visualization/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(screen.getByLabelText('Panel title')).toBeDisabled();
+    expect(screen.getByPlaceholderText('PromQL expression')).toBeDisabled();
+    expect(screen.getByLabelText('Unit (optional)')).toBeDisabled();
+    const [submitted] = post.mock.calls[0][0] as MetricPanel[];
+    expect(submitted).toMatchObject({ ...draft, id: expect.any(String) });
+    saved = written ? [{ ...submitted, gridPos: moved }, sibling] : [sibling];
+    firstSave.resolve(Response.json({ error: 'Panel write failed' }, { status }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Panel write failed');
     expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
     expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue(draft.expr);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add panel' })).toBeEnabled());
+    const revised = { ...draft, id: submitted.id, title: 'Revised panel' };
+    fireEvent.change(screen.getByLabelText('Panel title'), { target: { value: revised.title } });
     fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post).toHaveBeenLastCalledWith([expect.objectContaining(draft)]);
-    expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
-    retrySave.resolve(Response.json({}));
+    expect(post).toHaveBeenLastCalledWith(
+      written
+        ? [{ ...revised, gridPos: moved }, sibling]
+        : [sibling, expect.objectContaining(revised)],
+    );
+    expect(screen.getByLabelText('Panel title')).toHaveValue(revised.title);
+    saved = post.mock.calls[1][0];
+    retrySave.resolve(Response.json(saved));
     await waitFor(() => expect(screen.queryByLabelText('Panel title')).not.toBeInTheDocument());
+  });
+
+  it.each(['success', 'failure'])('ignores late %s from a dismissed draft', async (outcome) => {
+    setConnections('prod');
+    fetchPanels.mockImplementation(async () => Response.json([]));
+    const save = Promise.withResolvers<MetricPanel[]>();
+    updatePanels.mockReturnValue({ unwrap: () => save.promise });
+    renderMetrics();
+    fireEvent.click(await screen.findByRole('button', { name: 'Explore metrics' }));
+    enterDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
+    expect(screen.getByRole('button', { name: 'Add panel' })).toBeDisabled();
+    if (outcome === 'success') {
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Preview' }), { key: 'Escape' });
+    } else {
+      fireEvent.click(document.querySelector('.MuiBackdrop-root')!);
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Add metric' }));
+    fireEvent.change(screen.getByLabelText('Panel title'), { target: { value: 'Another panel' } });
+    await act(async () => {
+      if (outcome === 'success') save.resolve([]);
+      else save.reject({ data: { error: 'Earlier write failed' } });
+    });
+    expect(screen.getByLabelText('Panel title')).toHaveValue('Another panel');
+    expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('blocks a still-visible remove button during tag invalidation of the subscribed list', async () => {
