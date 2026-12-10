@@ -478,17 +478,22 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if _, ok := supportedProviders[provider]; ok {
 		return []string{provider}
 	}
-	var named []string
+	var addressed, named []string
 	for key, p := range supportedProviders {
 		props := p.GetProviderProperties()
 		if strings.EqualFold(provider, key) ||
-			matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL()) {
-			return []string{key}
+			matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL(), configuredProviderURL(p)) {
+			addressed = append(addressed, key)
+			continue
 		}
 		if strings.EqualFold(provider, props.ProviderName) ||
 			strings.EqualFold(provider, p.Name()) {
 			named = append(named, key)
 		}
+	}
+	if len(addressed) > 0 {
+		sort.Strings(addressed)
+		return addressed
 	}
 	sort.Strings(named)
 	return named

@@ -294,3 +294,32 @@ func TestUnregisteredEnforcedProviderRemedy_NamesTheVariablesTheServerReads(t *t
 		t.Errorf("UnregisteredEnforcedProviderRemedy = %q, want the boot refusal's remedy %q", UnregisteredEnforcedProviderRemedy, remedy)
 	}
 }
+
+// Two remotes that advertise the same providerUrl are not told apart by that
+// URL or its host, so addressing them by it must not pin whichever one map
+// iteration reaches first. Their configured base URLs still name one each.
+func TestResolveProviderKey_SharedAdvertisedURLIsAmbiguous(t *testing.T) {
+	listed := []string{"https://provider-a.invalid", "https://provider-b.invalid"}
+	providers := map[string]Provider{}
+	for _, baseURL := range listed {
+		remote := newTestRemoteProvider(t, baseURL)
+		remote.SetProviderProperties(ProviderProperties{
+			ProviderName: "Meshery",
+			ProviderType: RemoteProviderType,
+			ProviderURL:  "https://cloud.layer5.io",
+		})
+		providers[strings.TrimPrefix(baseURL, "https://")] = remote
+	}
+
+	for _, shared := range []string{"https://cloud.layer5.io", "cloud.layer5.io"} {
+		if key, ok := ResolveProviderKey(shared, providers); ok {
+			t.Errorf("ResolveProviderKey(%q) pinned %q; want no match for a URL two remotes advertise", shared, key)
+		}
+	}
+	for _, baseURL := range listed {
+		want := strings.TrimPrefix(baseURL, "https://")
+		if key, ok := ResolveProviderKey(baseURL, providers); !ok || key != want {
+			t.Errorf("ResolveProviderKey(%q) = %q, %v; want %q", baseURL, key, ok, want)
+		}
+	}
+}
