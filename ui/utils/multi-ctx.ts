@@ -70,8 +70,8 @@ export function ctxUrl(url, ctx) {
  *  their respective cluster IDs associated to them
  *
  * @param {Array.<string>} selectedContexts
- * @param {Array.<string>} k8sconfig
- * @returns
+ * @param {Array.<Object>} k8sconfig
+ * @returns {Array.<string>}
  */
 export const getK8sClusterIdsFromCtxId = (selectedContexts, k8sconfig) => {
   if (
@@ -107,7 +107,7 @@ export const getK8sClusterIdsFromCtxId = (selectedContexts, k8sconfig) => {
 /**
  *
  * @param {Array.<string>} selectedK8sContexts
- * @param {Array.<string>} k8sConfig
+ * @param {Array.<Object>} k8sConfig
  * @returns {string} The context ID
  */
 export function getFirstCtxIdFromSelectedCtxIds(selectedK8sContexts, k8sConfig) {
@@ -128,7 +128,7 @@ export function getFirstCtxIdFromSelectedCtxIds(selectedK8sContexts, k8sConfig) 
 /**
  * Get the k8sConfigIds of K8sconfig
  * @param {Array.<Object>} k8sConfig
- * @returns
+ * @returns {Array.<string>}
  */
 export function getK8sConfigIdsFromK8sConfig(k8sConfig) {
   if (!Array.isArray(k8sConfig) || !k8sConfig.length) {
@@ -173,7 +173,7 @@ export const getK8sClusterNamesFromCtxId = (selectedContexts, k8sconfig) => {
  *
  * @param {string} clusterId Kubernetes Cluster ID
  * @param {Array<Object>} k8sConfig Kubernetes config
- * @returns {string} Kubernetes context
+ * @returns {Object} Kubernetes context
  */
 export function getK8sContextFromClusterId(clusterId, k8sConfig) {
   if (!Array.isArray(k8sConfig) || clusterId == null || clusterId === '') {
@@ -205,7 +205,7 @@ export function getClusterNameFromClusterId(clusterId, k8sConfig) {
 
 /**
  *
- * @param {string} connectionId Kubernetes Connection ID
+ * @param {string} connId Kubernetes Connection ID
  * @param {Array<Object>} k8sConfig Kubernetes config
  * @returns {string} Kubernetes cluster name
  */
@@ -256,7 +256,7 @@ export function getClusterNameFromCtxId(ctxId, k8sConfig) {
 
 /**
  *
- * @param {Array<Object>} contextIDs Kubernetes context ids
+ * @param {Array<string>} contexts Kubernetes context ids
  * @param {Array<Object>} k8sConfig Kubernetes config
  * @returns {Array<string>} array of connection ID for given kubernetes contexts
  */
@@ -299,7 +299,7 @@ function getConnectionStatus(config) {
  * and log noise. A missing/embedded mode is treated as non-operator (matching
  * the embedded default), and a missing status is treated as not-connected.
  *
- * @param {Array<Object>} contexts Kubernetes context ids
+ * @param {Array<string>} contexts Kubernetes context ids
  * @param {Array<Object>} k8sConfig Kubernetes config
  * @returns {Array<string>} connection IDs eligible for controller-status polling
  */
