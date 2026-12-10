@@ -146,6 +146,7 @@ tests in adapters are end-to-end tests and use patternfile. The reusable workflo
 ### Pre-requisite for referencing this workflow
 
 1. A patternfile has to be uploaded as an artifact named "patternfile" with `actions/upload-artifact@v4` or later. The workflow downloads it with a current `actions/download-artifact`, which cannot read artifacts uploaded by v3 or earlier, and GitHub fails any job that still uses v1–v3 of either action.
+   The patternfile must also be in a format that Meshery's design import accepts: a design with `schemaVersion: designs.meshery.io/v1beta3`, or a plain Kubernetes manifest. The older `name:`/`services:` patternfile format is rejected on import ("The `schemaVersion` key is either empty or has an incorrect value"), and the workflow then fails at the `Pattern apply` step.
 2. The name of the uploaded patternfile should be passed in
 
 ---
@@ -192,9 +193,9 @@ in the repository root.
 ### Functionality of Central Workflow
 
 1. Checks out the code of the repository(on the ref of latest commit of branch which made the PR) in which it is referenced.
-2. Starts a minikube cluster, once for each Kubernetes version in the workflow's test matrix.
+2. Starts a minikube cluster, once for each Kubernetes version in the workflow's test matrix (currently `v1.31.4` and `v1.32.0`). The `k8s_version` input is declared but not read by the workflow, so passing it does not pin the cluster version.
 3. Builds a docker image of the adapter and sets minikube to use docker's registry.
-4. Starts Meshery Server with the Meshery install script, and starts the adapter from its deployment and service YAML (the `deployment_url` and `service_url` inputs).
+4. Starts Meshery Server with the Meshery install script, and starts the adapter from its deployment and service YAML (the `deployment_url` and `service_url` inputs). Both URLs are required whenever `adapter_name` is not `meshery`: the step downloads `deployment_url` with `curl` and applies `service_url` with `kubectl apply -f`, so an empty value fails the step.
    NOTE: The adapter name has to passed in:
 
 ---
@@ -280,9 +281,11 @@ These are the inputs declared in `test_adaptersv2.yaml`; check that file for the
 
 ### Expected outputs of this workflow
 
-Each resource passed in `expected_resources` must have started in the matching namespace from `expected_resources_namespaces`: a `pod` must be `Running`, and a resource of any other kind must exist. If not, the workflow fails.
+Each resource passed in `expected_resources` must have started in the matching namespace from `expected_resources_namespaces`: a `pod` must be `Running`, and a resource of any other kind must exist. If not, the workflow fails. The type must be the literal `pod` for the `Running` check; any other value, including `pods`, only gets the existence check.
 
-The results are written as JSON to `output_filename` and uploaded as an artifact with that name and as `<output_filename>-<Kubernetes version>` (both prefixed with `<job_type>-` when `job_type` is set). Adapters download this artifact to publish their compatibility results.
+The results are always written as JSON to `data.json`, but the upload steps read `./<output_filename>`, so pass `output_filename: data.json`. With any other name the upload finds no file (it only warns) and no results artifact is produced.
+
+The file is uploaded twice for each Kubernetes version: as `<output_filename>-<Kubernetes version>` and as `<output_filename>` (both prefixed with `<job_type>-` when `job_type` is set). Both matrix legs upload the unversioned `<output_filename>` artifact under the same name with `overwrite: true`, so it only keeps the results of whichever Kubernetes version finished last. Adapters that publish compatibility results should download the versioned `<output_filename>-<Kubernetes version>` artifacts instead. If a workflow calls this reusable workflow more than once in the same run, give each call a distinct `job_type` so their artifacts do not overwrite each other.
 
 ## Automated Builds
 
