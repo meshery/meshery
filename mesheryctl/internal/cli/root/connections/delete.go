@@ -43,6 +43,9 @@ mesheryctl connection delete [connection-id]
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errMultiArgMsg, deleteUsageMsg))
 		}
 
+		// Accept a connection ID padded with surrounding whitespace, then use the
+		// trimmed value for validation and for the request path.
+		args[0] = strings.TrimSpace(args[0])
 		if !utils.IsUUID(args[0]) {
 			return utils.ErrInvalidUUID(fmt.Errorf("invalid connection ID: %q", args[0]))
 		}
