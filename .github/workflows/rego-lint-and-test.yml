@@ -271,6 +271,14 @@ jobs:
             echo "::error::$FAILED Rego tests failed"
             exit 1
           fi
+
+          # A non-zero opa exit with no counted failures means a tool-level failure
+          # (opa missing, parse error, no tests discovered), which must not pass.
+          OPA_EXIT="${{ steps.opa-test.outputs.opa-exit-code }}"
+          if [ "${OPA_EXIT:-0}" -ne 0 ]; then
+            echo "::error::opa test exited with code $OPA_EXIT but no failed tests were counted"
+            exit 1
+          fi
           
           # Check Go test exit code
           if [ "$GO_EXIT" -ne 0 ]; then
