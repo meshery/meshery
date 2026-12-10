@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -461,53 +462,88 @@ func RestrictToEnforcedProvider(provs map[string]Provider, enforcedKey string) {
 // registration-map key Meshery uses internally for routing. It accepts the
 // canonical local name/legacy alias, an existing map key, a remote
 // providerName published from /capabilities, or the remote URL/host.
+//
+// It reports no match for a providerName that more than one registration
+// publishes: the name identifies none of them, and routing to whichever one map
+// iteration reached first would send the user to a host chosen at random.
 func ResolveProviderKey(provider string, supportedProviders map[string]Provider) (string, bool) {
-	provider = NormalizeProviderName(strings.TrimSpace(provider))
-	if provider == "" {
+	keys := matchProviderKeys(NormalizeProviderName(strings.TrimSpace(provider)), supportedProviders)
+	if len(keys) != 1 {
 		return "", false
 	}
-	if _, ok := supportedProviders[provider]; ok {
-		return provider, true
-	}
-	for key, p := range supportedProviders {
-		if strings.EqualFold(provider, key) {
-			return key, true
-		}
-		props := p.GetProviderProperties()
-		if strings.EqualFold(provider, props.ProviderName) ||
-			strings.EqualFold(provider, p.Name()) ||
-			matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL()) {
-			return key, true
-		}
-	}
-	return "", false
+	return keys[0], true
 }
 
-// ResolveProviderKeyWithProbe is the boot-time recovery path for canonical
-// remote names such as "Meshery". Remotes are registered under a stable
-// internal key (usually URL host) before their /capabilities probe lands, so
-// a configured PROVIDER may need one bounded probe round to discover which key
-// currently publishes the requested providerName.
-//
-// It first tries the probe-less ResolveProviderKey and only fans out when that
-// misses, so the common case (the tracker has already published properties)
-// returns immediately and never probes. When a probe is required, every
-// registered remote is probed in parallel with a per-remote 15s timeout, so
-// this adds at most ~15s of startup latency before the server starts serving
-// — e.g. when a configured remote is unreachable in an air-gapped deployment.
-// The boot caller (main) logs when this probe meaningfully delays startup.
-func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supportedProviders map[string]Provider) (string, bool) {
-	if key, ok := ResolveProviderKey(provider, supportedProviders); ok {
-		return key, true
-	}
-
-	provider = NormalizeProviderName(strings.TrimSpace(provider))
+// matchProviderKeys returns the registration keys provider names, sorted. A map
+// key, a base URL or its host names one registration and wins over a
+// providerName, which several registrations can publish: two remotes can serve
+// the same name, and with PROVIDER_CAPABILITIES_FILEPATH set every remote
+// loads the same file and so publishes its providerName.
+func matchProviderKeys(provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
-		return "", false
+		return nil
 	}
+	if _, ok := supportedProviders[provider]; ok {
+		return []string{provider}
+	}
+	var named []string
+	for key, p := range supportedProviders {
+		props := p.GetProviderProperties()
+		if strings.EqualFold(provider, key) ||
+			matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL()) {
+			return []string{key}
+		}
+		if strings.EqualFold(provider, props.ProviderName) ||
+			strings.EqualFold(provider, p.Name()) {
+			named = append(named, key)
+		}
+	}
+	sort.Strings(named)
+	return named
+}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+// ResolveProviderKeyWithProbe is the boot-time resolver for PROVIDER. Remotes
+// are registered under a stable internal key (usually URL host) before their
+// /capabilities probe lands, so a canonical remote name such as "Meshery" may
+// need one bounded probe round to discover which key publishes it.
+//
+// It first tries the probe-less match and only fans out when nothing matches,
+// so a key or URL returns immediately and never probes. When a probe is
+// required, every registered remote is probed in parallel with a per-remote 15s
+// timeout, and the result waits for every probe: a name is pinned only when
+// exactly one remote publishes it, which an early answer cannot show. This adds
+// at most ~15s of startup latency before the server starts serving - e.g. when
+// a configured remote is unreachable in an air-gapped deployment. The boot
+// caller (main) logs when this probe meaningfully delays startup.
+//
+// It returns ErrUnregisteredEnforcedProvider when no registration answers to
+// provider and ErrAmbiguousEnforcedProvider when more than one does.
+func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supportedProviders map[string]Provider) (string, error) {
+	provider = NormalizeProviderName(strings.TrimSpace(provider))
+	keys := matchProviderKeys(provider, supportedProviders)
+	if len(keys) == 0 {
+		keys = probeProviderKeys(ctx, provider, supportedProviders)
+	}
+	switch len(keys) {
+	case 0:
+		return "", ErrUnregisteredEnforcedProvider(provider)
+	case 1:
+		return keys[0], nil
+	default:
+		urls := make([]string, 0, len(keys))
+		for _, key := range keys {
+			urls = append(urls, supportedProviders[key].GetProviderURL())
+		}
+		return "", ErrAmbiguousEnforcedProvider(provider, urls)
+	}
+}
+
+// probeProviderKeys probes every registered remote and returns, sorted, the
+// keys whose capabilities publish provider as their name or URL.
+func probeProviderKeys(ctx context.Context, provider string, supportedProviders map[string]Provider) []string {
+	if provider == "" {
+		return nil
+	}
 
 	type result struct {
 		key   string
@@ -517,7 +553,6 @@ func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supported
 
 	results := make(chan result, len(supportedProviders))
 	var wg sync.WaitGroup
-	launched := 0
 
 	for key, p := range supportedProviders {
 		// A non-nil interface can still wrap a typed nil pointer; guard
@@ -526,41 +561,30 @@ func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supported
 		if !ok || rp == nil {
 			continue
 		}
-		launched++
 		wg.Add(1)
 		go func(key string, rp *RemoteProvider) {
 			defer wg.Done()
 			probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
 			defer probeCancel()
 			props, err := rp.VerifyAvailability(probeCtx)
-			select {
-			case results <- result{key: key, props: props, err: err}:
-			case <-ctx.Done():
-			}
+			results <- result{key: key, props: props, err: err}
 		}(key, rp)
 	}
+	wg.Wait()
+	close(results)
 
-	if launched == 0 {
-		return "", false
-	}
-
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
+	var keys []string
 	for res := range results {
 		if res.err != nil {
 			continue
 		}
 		if strings.EqualFold(provider, res.props.ProviderName) ||
 			matchesProviderAddress(provider, res.props.ProviderURL) {
-			cancel()
-			return res.key, true
+			keys = append(keys, res.key)
 		}
 	}
-
-	return "", false
+	sort.Strings(keys)
+	return keys
 }
 
 func VerifyMesheryProvider(provider string, supportedProviders map[string]Provider) bool {

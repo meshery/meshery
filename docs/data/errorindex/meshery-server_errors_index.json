@@ -8093,6 +8093,37 @@
         "Retry the request.",
         "Verify the configured provider is reachable and supports event persistence."
       ]
+    },
+    {
+      "code": "meshery-server-1521",
+      "moniker": "ErrUnregisteredEnforcedProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1521",
+      "severity": "fatal",
+      "shortDescription": "Configured PROVIDER names no registered provider",
+      "probableCause": [
+        "The value names no listed remote provider, or names a provider whose capabilities did not load at startup"
+      ]
+    },
+    {
+      "code": "meshery-server-1522",
+      "moniker": "ErrAmbiguousEnforcedProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1522",
+      "severity": "fatal",
+      "shortDescription": "Configured PROVIDER names more than one registered provider",
+      "probableCause": [
+        "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName"
+      ],
+      "suggestedRemediation": [
+        "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
+      ]
     }
   ],
   "schemaVersion": 2

@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 )
 
@@ -82,9 +84,9 @@ func TestResolveProviderKeyWithProbe_ResolvesCanonicalRemoteName(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	key, ok := ResolveProviderKeyWithProbe(ctx, "Meshery", providers)
-	if !ok {
-		t.Fatal("ResolveProviderKeyWithProbe did not resolve canonical remote provider name")
+	key, err := ResolveProviderKeyWithProbe(ctx, "Meshery", providers)
+	if err != nil {
+		t.Fatalf("ResolveProviderKeyWithProbe did not resolve canonical remote provider name: %v", err)
 	}
 	if key != parsed.Host {
 		t.Fatalf("resolved key = %q, want %q", key, parsed.Host)
@@ -130,8 +132,65 @@ func TestResolveProviderKeyWithProbe_ResolvesNameFromCapabilitiesFile(t *testing
 	remote.Initialize()
 	providers := map[string]Provider{"provider-a.invalid": remote}
 
-	if key, ok := ResolveProviderKeyWithProbe(context.Background(), "Meshery", providers); !ok || key != "provider-a.invalid" {
-		t.Fatalf("ResolveProviderKeyWithProbe = (%q, %v), want (%q, true)", key, ok, "provider-a.invalid")
+	if key, err := ResolveProviderKeyWithProbe(context.Background(), "Meshery", providers); err != nil || key != "provider-a.invalid" {
+		t.Fatalf("ResolveProviderKeyWithProbe = (%q, %v), want (%q, nil)", key, err, "provider-a.invalid")
+	}
+}
+
+// Every remote listed in PROVIDER_BASE_URLS loads the one capabilities file, so
+// they all publish its providerName and the name identifies none of them.
+// Pinning whichever probe answered first sent logins to a host the operator
+// never chose, so the boot refuses and names every remote that shares the name.
+func TestResolveProviderKeyWithProbe_RefusesNameEveryListedRemoteLoadsFromCapabilitiesFile(t *testing.T) {
+	capabilities := filepath.Join(t.TempDir(), "capabilities.json")
+	if err := os.WriteFile(capabilities, []byte(`{"providerName":"Meshery","providerType":"remote","capabilities":[]}`), 0o600); err != nil {
+		t.Fatalf("write capabilities file: %v", err)
+	}
+	viper.Set(PROVIDER_CAPABILITIES_FILEPATH_ENV, capabilities)
+	t.Cleanup(func() { viper.Set(PROVIDER_CAPABILITIES_FILEPATH_ENV, "") })
+
+	listed := []string{"https://provider-a.invalid", "https://provider-b.invalid", "https://provider-c.invalid"}
+	providers := map[string]Provider{}
+	for _, baseURL := range listed {
+		remote := newTestRemoteProvider(t, baseURL)
+		remote.Initialize()
+		providers[strings.TrimPrefix(baseURL, "https://")] = remote
+	}
+
+	key, err := ResolveProviderKeyWithProbe(context.Background(), "Meshery", providers)
+	if err == nil {
+		t.Fatalf("ResolveProviderKeyWithProbe pinned %q; want a refusal naming every listed remote", key)
+	}
+	if code := meshkiterrors.GetCode(err); code != ErrAmbiguousEnforcedProviderCode {
+		t.Fatalf("error code = %q, want %q (%v)", code, ErrAmbiguousEnforcedProviderCode, err)
+	}
+	for _, baseURL := range listed {
+		if !strings.Contains(err.Error(), baseURL) {
+			t.Errorf("refusal does not name %s: %v", baseURL, err)
+		}
+	}
+}
+
+// Request-path form of the same rule: a provider chooser link carrying
+// ?provider=Meshery must not route to whichever same-named remote map iteration
+// reaches first. Each remote stays reachable by its base URL.
+func TestResolveProviderKey_RefusesNameTwoRemotesPublish(t *testing.T) {
+	providers := map[string]Provider{}
+	for _, baseURL := range []string{"https://provider-a.invalid", "https://provider-b.invalid"} {
+		remote := newTestRemoteProvider(t, baseURL)
+		remote.SetProviderProperties(ProviderProperties{
+			ProviderName: "Meshery",
+			ProviderType: RemoteProviderType,
+			ProviderURL:  baseURL,
+		})
+		providers[strings.TrimPrefix(baseURL, "https://")] = remote
+	}
+
+	if key, ok := ResolveProviderKey("Meshery", providers); ok {
+		t.Fatalf("ResolveProviderKey(%q) = (%q, true), want no match", "Meshery", key)
+	}
+	if key, ok := ResolveProviderKey("https://provider-b.invalid", providers); !ok || key != "provider-b.invalid" {
+		t.Fatalf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", "https://provider-b.invalid", key, ok, "provider-b.invalid")
 	}
 }
 

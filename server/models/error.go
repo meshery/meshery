@@ -184,6 +184,8 @@ const (
 	ErrInvalidPerformanceProfileCode      = "meshery-server-1502"
 	ErrInvalidWorkspaceCode               = "meshery-server-1504"
 	ErrInvalidEnvironmentCode             = "meshery-server-1505"
+	ErrUnregisteredEnforcedProviderCode   = "meshery-server-1521"
+	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
 )
 
 var (
@@ -641,6 +643,30 @@ func ErrShareFilter(err error) error {
 func ErrUnreachableRemoteProvider(err error) error {
 	return errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."})
 }
+
+// ErrUnregisteredEnforcedProvider is the boot refusal for a PROVIDER that names
+// no registered provider. Falling back to the provider chooser would offer the
+// unauthenticated Local Provider, which PROVIDER exists to rule out.
+func ErrUnregisteredEnforcedProvider(provider string) error {
+	return errors.New(ErrUnregisteredEnforcedProviderCode, errors.Fatal,
+		[]string{"Configured PROVIDER names no registered provider"},
+		[]string{fmt.Sprintf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider)", provider)},
+		[]string{"The value names no listed remote provider, or names a provider whose capabilities did not load at startup"},
+		[]string{UnregisteredEnforcedProviderRemedy})
+}
+
+// ErrAmbiguousEnforcedProvider is the boot refusal for a PROVIDER naming a
+// providerName that more than one listed remote publishes. The name identifies
+// none of them, so pinning one would send every login to a host the operator
+// did not choose.
+func ErrAmbiguousEnforcedProvider(provider string, urls []string) error {
+	return errors.New(ErrAmbiguousEnforcedProviderCode, errors.Fatal,
+		[]string{"Configured PROVIDER names more than one registered provider"},
+		[]string{fmt.Sprintf("configured PROVIDER %q is published by each of %s, so it identifies none of them; refusing to start rather than pin one", provider, strings.Join(urls, ", "))},
+		[]string{"With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName"},
+		[]string{"Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"})
+}
+
 func ErrPersistEvent(err error) error {
 	return errors.New(ErrPersistEventCode, errors.Alert, []string{"Could not persist event"}, []string{err.Error()}, []string{"Database could be down or not reachable", "Meshery Database handler is not accessible to perform operations"}, []string{"Restart Meshery Server or Perform Hard Reset"})
 }

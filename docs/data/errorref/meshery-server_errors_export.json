@@ -4579,6 +4579,24 @@
         "short_description": "Could not mark all notifications as read.",
         "probable_cause": "The database is unavailable.\nThe remote provider is unreachable or rejected the request.\nThe current provider does not support event persistence.",
         "suggested_remediation": "Retry the request.\nVerify the configured provider is reachable and supports event persistence."
+      },
+      "1521": {
+        "name": "ErrUnregisteredEnforcedProviderCode",
+        "code": "1521",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Configured PROVIDER names no registered provider",
+        "probable_cause": "The value names no listed remote provider, or names a provider whose capabilities did not load at startup",
+        "suggested_remediation": ""
+      },
+      "1522": {
+        "name": "ErrAmbiguousEnforcedProviderCode",
+        "code": "1522",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Configured PROVIDER names more than one registered provider",
+        "probable_cause": "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName",
+        "suggested_remediation": "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
       }
     }
   }
