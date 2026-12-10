@@ -90,7 +90,7 @@ func TestConnectionDeleteCmd(t *testing.T) {
 		},
 		{
 			Name: "given a whitespace-padded connectionID provided when running mesheryctl connection delete then the connection is deleted",
-			Args: []string{"delete", "  " + connectionId + "  "},
+			Args: []string{"delete", " \t" + connectionId + "\n "},
 			URLs: []utils.MockURL{
 				{
 					Method:       "DELETE",
