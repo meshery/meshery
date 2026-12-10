@@ -23,6 +23,7 @@ var (
 	ErrPurgeRemoveCode           = "mesheryctl-1251"
 	ErrPurgeUnsafePathCode       = "mesheryctl-1252"
 	ErrRegistryInitCode          = "mesheryctl-1277"
+	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
 )
 
 func errString(err error) string {
@@ -30,6 +31,22 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+func ErrGeneratePrerequisites(err error, cause string) error {
+	meshErr := errors.New(ErrGeneratePrerequisitesCode, errors.Alert,
+		[]string{"Prerequisite check failed for registry generate"},
+		[]string{errString(err)},
+		[]string{"Prerequisites to run registry generate were not met"},
+		[]string{
+			"Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery",
+			"Check your git remote configuration with 'git remote -v'",
+			"Navigate to the root directory of your Meshery fork before running this command",
+		})
+	if cause != "" {
+		meshErr.ProbableCause = []string{cause}
+	}
+	return meshErr
 }
 
 func ErrUpdateRegistry(err error, path string) error {

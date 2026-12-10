@@ -904,3 +904,168 @@ func TestGetMesheryPatternsHandler_InvalidPagination_ReturnsBadRequest(t *testin
 		})
 	}
 }
+
+func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	saveErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("invalid semantic version"))
+	meshkitBody, err := json.Marshal(saveErr)
+	if err != nil {
+		t.Fatalf("marshal error body: %v", err)
+	}
+	var typedNilProvider *models.DefaultLocalProvider
+
+	tests := []struct {
+		name         string
+		body         []byte
+		err          error
+		eventBuilder *_events.EventBuilder
+		provider     models.Provider
+		wantCode     string
+	}{
+		{
+			name:         "nil log with meshkit error body",
+			body:         meshkitBody,
+			err:          saveErr,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:         "nil log with non-JSON body",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("storage unavailable"),
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantCode:     ErrSavePatternCode,
+		},
+		{
+			name:         "nil log and nil error with non-JSON body",
+			body:         []byte("plain failure"),
+			err:          nil,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantCode:     ErrSavePatternCode,
+		},
+		{
+			name:         "nil eventBuilder and nil provider",
+			body:         meshkitBody,
+			err:          saveErr,
+			eventBuilder: nil,
+			provider:     nil,
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:         "typed-nil provider",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("storage unavailable"),
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     typedNilProvider,
+			wantCode:     ErrSavePatternCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{
+				log:    nil,
+				config: &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+			}
+			rec := httptest.NewRecorder()
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("handleProviderPatternSaveError panicked: %v", r)
+				}
+			}()
+
+			h.handleProviderPatternSaveError(rec, tc.eventBuilder, userID, tc.body, tc.err, tc.provider, "test-token")
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected status 400 Bad Request, got %d (body: %s)", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Errorf("expected response to contain %q, got %s", tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandleProviderPatternGetError_NilDependencies_DoesNotPanic(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	getErr := models.ErrInvalidDesignVersion("bad-design", fmt.Errorf("invalid design"))
+	meshkitBody, err := json.Marshal(getErr)
+	if err != nil {
+		t.Fatalf("marshal error body: %v", err)
+	}
+	var typedNilProvider *models.DefaultLocalProvider
+
+	tests := []struct {
+		name         string
+		body         []byte
+		err          error
+		eventBuilder *_events.EventBuilder
+		provider     models.Provider
+		wantStatus   int
+		wantCode     string
+	}{
+		{
+			name:         "nil log with meshkit error body",
+			body:         meshkitBody,
+			err:          getErr,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction("get"),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusBadRequest,
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:         "nil log with non-JSON body",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("provider unavailable"),
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction("get"),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusInternalServerError,
+			wantCode:     ErrGetPatternCode,
+		},
+		{
+			name:         "nil eventBuilder and nil provider",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("provider unavailable"),
+			eventBuilder: nil,
+			provider:     nil,
+			wantStatus:   http.StatusInternalServerError,
+			wantCode:     ErrGetPatternCode,
+		},
+		{
+			name:         "typed-nil provider",
+			body:         meshkitBody,
+			err:          getErr,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction("get"),
+			provider:     typedNilProvider,
+			wantStatus:   http.StatusBadRequest,
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{
+				log:    nil,
+				config: &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+			}
+			rec := httptest.NewRecorder()
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("handleProviderPatternGetError panicked: %v", r)
+				}
+			}()
+
+			h.handleProviderPatternGetError(rec, tc.eventBuilder, userID, tc.body, tc.err, tc.provider, "test-token")
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("expected status %d, got %d (body: %s)", tc.wantStatus, rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Errorf("expected response to contain %q, got %s", tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
