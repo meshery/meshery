@@ -71,6 +71,9 @@ export default function getMostRecentVersion(versionList: unknown): string | und
   return stableList?.[0] || betaList?.[0] || alphaList?.[0] || fallback;
 }
 
+// Pure decimal-digit segment (excludes scientific notation like "1e2", hex like "0x10", and "").
+const DECIMAL_DIGITS = /^\d+$/;
+
 /**
  * Sorts version in "INCREASING ORDER", apply reverse if wanted to sort in decreasing order
  *
@@ -98,6 +101,7 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
   const verA = versionA.split('.');
   const verB = versionB.split('.');
   const maxLen = Math.max(verA.length, verB.length);
+  let inPrerelease = false;
 
   for (let i = 0; i < maxLen; i++) {
     let segA = verA[i];
@@ -109,18 +113,26 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
       if (segB !== undefined) segB = removeVFromVersion(segB);
     }
 
-    const numA = segA !== undefined ? Number(segA) : 0;
-    const numB = segB !== undefined ? Number(segB) : 0;
+    // Missing numeric release segments behave as "0" so shorter stable releases (e.g. "1" or "1.0")
+    // still outrank pre-releases of the same base version ("1.0-alpha", "1.0.0-alpha"). Once inside
+    // pre-release identifiers, a missing trailing segment stays "" so longer pre-releases rank higher.
+    const effectiveA = segA ?? (inPrerelease ? '' : '0');
+    const effectiveB = segB ?? (inPrerelease ? '' : '0');
 
-    const diff = numA - numB;
-    if (diff !== 0 && !Number.isNaN(diff)) {
-      return diff;
-    }
-    if (Number.isNaN(diff)) {
-      const cmp = compareSegmentNaturally(segA ?? '', segB ?? '');
+    const isNumA = DECIMAL_DIGITS.test(effectiveA);
+    const isNumB = DECIMAL_DIGITS.test(effectiveB);
+
+    if (isNumA && isNumB) {
+      const diff = Number(effectiveA) - Number(effectiveB);
+      if (diff !== 0) {
+        return diff;
+      }
+    } else {
+      const cmp = compareSegmentNaturally(effectiveA, effectiveB);
       if (cmp !== 0) {
         return cmp;
       }
+      inPrerelease = true;
     }
   }
 
