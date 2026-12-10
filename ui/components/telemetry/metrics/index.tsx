@@ -160,6 +160,9 @@ const TelemetryMetrics: React.FC = () => {
     if (read.isSuccess && !state.panelWrites[connectionID]) return read.data;
   };
   const canWrite = !!useSelector(selectWritablePanels);
+  const awaitingRead = useSelector(
+    (state: RootState) => state.panelWrites[connectionID] === 'awaitingRead',
+  );
 
   const openExplorer = () => {
     if (selectPanels(store.getState()).isSuccess) setEditor({ id: newId(), saving: false });
@@ -237,9 +240,13 @@ const TelemetryMetrics: React.FC = () => {
     );
   }
 
-  const panelLoadError = panelsError && !fetchingPanels && (
+  const panelListRetry = !fetchingPanels && (panelsError || (panels && awaitingRead)) && (
     <>
-      <TelemetryError error={panelsError} fallback="Could not load saved panels" />
+      {panelsError ? (
+        <TelemetryError error={panelsError} fallback="Could not load saved panels" />
+      ) : (
+        <Typography>Reload the saved panels to continue editing.</Typography>
+      )}
       <Button variant="outlined" onClick={() => refetchPanels()}>
         Retry
       </Button>
@@ -279,12 +286,13 @@ const TelemetryMetrics: React.FC = () => {
         />
       </Toolbar>
 
-      {panelLoadError ? (
-        !editor && <Centered>{panelLoadError}</Centered>
-      ) : !panels ? (
-        <Centered>
-          <CircularProgress aria-label="Loading saved panels" />
-        </Centered>
+      {!editor && panelListRetry && <Centered>{panelListRetry}</Centered>}
+      {!panels ? (
+        !panelListRetry && (
+          <Centered>
+            <CircularProgress aria-label="Loading saved panels" />
+          </Centered>
+        )
       ) : panels.length === 0 ? (
         <Centered>
           <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />
@@ -320,7 +328,7 @@ const TelemetryMetrics: React.FC = () => {
               ? `Browsing ${selectedConnection.name}`
               : 'Browse and add metrics'}
           </Typography>
-          {panelLoadError}
+          {editor && panelListRetry}
           {editor?.error != null && (
             <TelemetryError error={editor.error} fallback="Could not save panel" />
           )}

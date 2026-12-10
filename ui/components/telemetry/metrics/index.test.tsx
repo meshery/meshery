@@ -512,6 +512,76 @@ describe('TelemetryMetrics', () => {
     await waitFor(() => expect(screen.queryByLabelText('Panel title')).not.toBeInTheDocument());
   });
 
+  it('retries an evicted list when the returning connection read overlaps its save', async () => {
+    setConnections('staging', 'prod');
+    useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
+    const cpu = { id: 'a', title: 'Staging CPU' };
+    const save = Promise.withResolvers<Response>();
+    const staleRead = Promise.withResolvers<Response>();
+    const retry = Promise.withResolvers<Response>();
+    const stagingReads = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([cpu]))
+      .mockReturnValueOnce(staleRead.promise)
+      .mockReturnValueOnce(retry.promise)
+      .mockImplementation(async () => Response.json([]));
+    const post = vi.fn();
+    fetchPanels.mockImplementation(async (request: Request) => {
+      if (new URL(request.url).pathname.endsWith('/prod/panels')) return Response.json([]);
+      if (request.method === 'GET') return stagingReads();
+      const body = await request.json();
+      post(body);
+      return post.mock.calls.length === 1 ? save.promise : Response.json(body);
+    });
+
+    const { store, rerender } = renderMetrics();
+    const endpoint = api.endpoints.getPrometheusPanels;
+    await screen.findByText('Staging CPU');
+    await store.dispatch(endpoint.initiate({ connectionID: 'prod' }, { subscribe: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove panel' }));
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith([]));
+    fireEvent.click(screen.getByRole('button', { name: 'Select production' }));
+    await screen.findByText('No panels yet');
+    const [cached] = api.util.selectInvalidatedBy(store.getState(), [
+      { type: 'PrometheusPanels', id: 'staging' },
+    ]);
+    store.dispatch(api.internalActions.removeQueryResult({ queryCacheKey: cached!.queryCacheKey }));
+    expect(endpoint.select({ connectionID: 'staging' })(store.getState()).isUninitialized).toBe(
+      true,
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+
+    setConnections('staging');
+    rerender(<TelemetryMetrics />);
+    await waitFor(() => expect(stagingReads).toHaveBeenCalledTimes(2));
+    const [pendingWrite] = store.dispatch(api.util.getRunningMutationsThunk());
+    const returningRead = store.dispatch(
+      api.util.getRunningQueryThunk('getPrometheusPanels', { connectionID: 'staging' }),
+    );
+    await act(async () => {
+      save.resolve(Response.json([]));
+      await pendingWrite;
+      staleRead.resolve(Response.json([cpu]));
+      await returningRead;
+    });
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Remove panel' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add metric' }));
+    enterDraft();
+    const add = screen.getByRole('button', { name: 'Add panel' });
+    expect(add).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(stagingReads).toHaveBeenCalledTimes(3));
+    expect(add).toBeDisabled();
+    expect(screen.getByLabelText('Panel title')).toHaveValue(draft.title);
+    retry.resolve(Response.json([]));
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await waitFor(() => expect(post).toHaveBeenNthCalledWith(2, [expect.objectContaining(draft)]));
+    await waitFor(() => expect(screen.queryByLabelText('Panel title')).not.toBeInTheDocument());
+  });
+
   it('blocks a still-visible remove button during tag invalidation of the subscribed list', async () => {
     setConnections('prod');
     useUpdatePanels.mockImplementation(api.useUpdatePrometheusPanelsMutation);
