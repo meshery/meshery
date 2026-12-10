@@ -14,7 +14,7 @@ function versionWithoutGroup(apiVersion: string): string {
  * Orders two pre-release apiVersions of the same level (both alpha or both beta)
  * in increasing order: numerically by major, then by pre-release number, so
  * v1beta10 > v1beta2 and v2beta1 > v1beta3. Kubernetes-shaped versions rank above
- * free-form ones, which fall back to a string comparison.
+ * free-form ones, which fall back to the natural version comparator.
  */
 function preReleaseComparatorFn(a: string, b: string): number {
   const verA = versionWithoutGroup(a);
@@ -103,7 +103,7 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
     let segA = verA[i];
     let segB = verB[i];
 
-    // index 0 is the start of the version, remove v if present for proper sorting
+    // At the start of the version, remove v/V only when it prefixes a numeric version.
     if (i === 0) {
       if (segA !== undefined) segA = removeVFromVersion(segA);
       if (segB !== undefined) segB = removeVFromVersion(segB);

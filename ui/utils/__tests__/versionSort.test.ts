@@ -114,6 +114,7 @@ describe('versionSortComparatorFn', () => {
     expect(versionSortComparatorFn('v1.0.0', '2.0.0')).toBeLessThan(0);
     expect(versionSortComparatorFn('v2.0.0', 'v1.0.0')).toBeGreaterThan(0);
     expect(versionSortComparatorFn('V10', 'V2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('version10', 'version2')).toBeGreaterThan(0);
   });
 
   it('compares pre-release segments numerically and ranks stable releases above pre-releases', () => {
@@ -220,6 +221,14 @@ describe('getGreaterVersion', () => {
 });
 
 describe('sortAndGroupVersionsInModel', () => {
+  it('sorts pre-release and stable versions numerically inside grouped models', () => {
+    const result = sortAndGroupVersionsInModel([
+      { name: 'foo', version: ['v1beta2', 'v1beta10', 'v1'] },
+    ]);
+
+    expect(result[0].version).toEqual([WILDCARD_V, 'v1', 'v1beta10', 'v1beta2']);
+  });
+
   it('groups duplicate model names and de-duplicates versions', () => {
     const models = [
       { name: 'foo', version: '1.0.0' },
