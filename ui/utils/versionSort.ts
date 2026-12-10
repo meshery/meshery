@@ -28,7 +28,7 @@ function preReleaseComparatorFn(a: string, b: string): number {
   }
   if (matchA) return 1;
   if (matchB) return -1;
-  return verA.localeCompare(verB);
+  return versionSortComparatorFn(verA, verB) ?? verA.localeCompare(verB);
 }
 
 /**
@@ -117,7 +117,7 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
       return diff;
     }
     if (Number.isNaN(diff)) {
-      const cmp = String(segA ?? '').localeCompare(String(segB ?? ''));
+      const cmp = compareSegmentNaturally(segA ?? '', segB ?? '');
       if (cmp !== 0) {
         return cmp;
       }
@@ -131,9 +131,56 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
   return 0;
 }
 
+function compareSegmentNaturally(segA: string, segB: string): number {
+  const tokensA = segA.match(/\d+|\D+/g) ?? [];
+  const tokensB = segB.match(/\d+|\D+/g) ?? [];
+  const minLen = Math.min(tokensA.length, tokensB.length);
+
+  for (let i = 0; i < minLen; i++) {
+    const tokA = tokensA[i];
+    const tokB = tokensB[i];
+    const isNumA = /^\d+$/.test(tokA);
+    const isNumB = /^\d+$/.test(tokB);
+
+    if (isNumA && isNumB) {
+      const numDiff = Number(tokA) - Number(tokB);
+      if (numDiff !== 0) {
+        return numDiff;
+      }
+      if (tokA !== tokB) {
+        return tokA < tokB ? -1 : 1;
+      }
+    } else if (!isNumA && !isNumB) {
+      const lowerA = tokA.toLowerCase();
+      const lowerB = tokB.toLowerCase();
+      if (lowerA !== lowerB) {
+        return lowerA < lowerB ? -1 : 1;
+      }
+      if (tokA !== tokB) {
+        return tokA < tokB ? -1 : 1;
+      }
+    } else {
+      return tokA < tokB ? -1 : 1;
+    }
+  }
+
+  if (tokensA.length !== tokensB.length) {
+    const extraToken = tokensA.length > tokensB.length ? tokensA[minLen] : tokensB[minLen];
+    const extraIsPrereleaseSuffix = !/^\d+$/.test(extraToken);
+    if (extraIsPrereleaseSuffix) {
+      // A release without a pre-release suffix (e.g. "1" or "0") sorts higher than
+      // one carrying a pre-release tag (e.g. "1beta1" or "0-alpha").
+      return tokensA.length > tokensB.length ? -1 : 1;
+    }
+    return tokensA.length - tokensB.length;
+  }
+
+  return 0;
+}
+
 function removeVFromVersion(version: unknown): string | undefined {
   if (typeof version !== 'string' || !version) return;
-  if (version.startsWith('v')) {
+  if (/^v(?=\d)/i.test(version)) {
     return version.substring(1);
   }
   return version;
