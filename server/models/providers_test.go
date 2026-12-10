@@ -344,3 +344,39 @@ func TestResolveProviderKey_ConfiguredURLWinsOverAdvertisedURL(t *testing.T) {
 		t.Fatalf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", "https://provider-b.invalid", key, ok, "provider-b.invalid")
 	}
 }
+
+// The boot probe must rank what it learns the way the cached match does, or a
+// PROVIDER that resolves to one remote at request time stops the boot as
+// ambiguous. Here one remote advertises the URL https://cloud.layer5.io and
+// another, self-hosted, publishes that host as its providerName; an address
+// outranks a name in both paths.
+func TestResolveProviderKeyWithProbe_AdvertisedURLOutranksNameAsCachedMatchDoes(t *testing.T) {
+	serve := func(capabilities string) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(capabilities))
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	advertising := serve(`{"providerName":"Meshery","providerType":"remote","providerUrl":"https://cloud.layer5.io","capabilities":[]}`)
+	naming := serve(`{"providerName":"cloud.layer5.io","providerType":"remote","capabilities":[]}`)
+
+	providers := map[string]Provider{}
+	for _, server := range []*httptest.Server{advertising, naming} {
+		remote := newTestRemoteProvider(t, server.URL)
+		remote.Initialize()
+		providers[strings.TrimPrefix(server.URL, "http://")] = remote
+	}
+	want := strings.TrimPrefix(advertising.URL, "http://")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	key, err := ResolveProviderKeyWithProbe(ctx, "cloud.layer5.io", providers)
+	if err != nil || key != want {
+		t.Fatalf("ResolveProviderKeyWithProbe = (%q, %v), want (%q, nil)", key, err, want)
+	}
+	if cached, ok := ResolveProviderKey("cloud.layer5.io", providers); !ok || cached != want {
+		t.Fatalf("ResolveProviderKey after the probe = (%q, %v), want (%q, true)", cached, ok, want)
+	}
+}

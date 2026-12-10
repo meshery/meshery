@@ -495,7 +495,14 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 			named = append(named, key)
 		}
 	}
-	for _, keys := range [][]string{configured, advertised, named} {
+	return firstMatchTier(configured, advertised, named)
+}
+
+// firstMatchTier returns, sorted, the first of tiers that holds any key. Both
+// the cached match and the boot probe rank their matches through it, so a
+// PROVIDER resolves to the same remote before and after the capabilities load.
+func firstMatchTier(tiers ...[]string) []string {
+	for _, keys := range tiers {
 		if len(keys) > 0 {
 			sort.Strings(keys)
 			return keys
@@ -551,7 +558,9 @@ func configuredProviderURL(p Provider) string {
 }
 
 // probeProviderKeys probes every registered remote and returns, sorted, the
-// keys whose capabilities publish provider as their name or URL.
+// keys whose capabilities publish provider as their URL or, when none does, as
+// their name: the order matchProviderKeys applies once the capabilities are
+// cached. Its caller probes only when no key or configured base URL matched.
 func probeProviderKeys(ctx context.Context, provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
 		return nil
@@ -585,18 +594,19 @@ func probeProviderKeys(ctx context.Context, provider string, supportedProviders 
 	wg.Wait()
 	close(results)
 
-	var keys []string
+	var advertised, named []string
 	for res := range results {
 		if res.err != nil {
 			continue
 		}
-		if strings.EqualFold(provider, res.props.ProviderName) ||
-			matchesProviderAddress(provider, res.props.ProviderURL) {
-			keys = append(keys, res.key)
+		switch {
+		case matchesProviderAddress(provider, res.props.ProviderURL):
+			advertised = append(advertised, res.key)
+		case strings.EqualFold(provider, res.props.ProviderName):
+			named = append(named, res.key)
 		}
 	}
-	sort.Strings(keys)
-	return keys
+	return firstMatchTier(advertised, named)
 }
 
 func VerifyMesheryProvider(provider string, supportedProviders map[string]Provider) bool {
