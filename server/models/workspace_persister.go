@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/meshery/schemas/models/core"
@@ -63,8 +62,8 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 	}
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(name) like ?", like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(name) like ? escape '\'`, like)
 	}
 
 	if page == "" {
@@ -392,8 +391,8 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	}
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(e.name) LIKE ? OR lower(e.description) LIKE ?", like, like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(e.name) LIKE ? ESCAPE '\' OR lower(e.description) LIKE ? ESCAPE '\'`, like, like)
 	}
 
 	// Apply additional filters
@@ -581,8 +580,8 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	}
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(d.name) LIKE ?", like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(d.name) LIKE ? ESCAPE '\'`, like)
 	}
 
 	dynamicKeys := []string{"owner", "organization_id"}
@@ -774,8 +773,8 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	}
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(v.name) LIKE ?", like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(v.name) LIKE ? ESCAPE '\'`, like)
 	}
 
 	dynamicKeys := []string{"owner", "organization_id"}
@@ -929,8 +928,8 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 	}
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(t.name) LIKE ?", like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(t.name) LIKE ? ESCAPE '\'`, like)
 	}
 
 	dynamicKeys := []string{"owner", "organization_id"}

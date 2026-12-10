@@ -57,15 +57,21 @@ func SanitizeOrderInput(order string, validColumns []string) string {
 // the escape character itself.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// containsLikePattern returns a lowercase LIKE pattern that matches any value
-// containing search as a literal substring. Without escaping, a search for
-// "my_design" would also match "my-design", and a search for "%" would match
-// every row.
+// LiteralContainsPattern returns a LIKE pattern that matches any value
+// containing search as a literal substring, keeping the case of search.
+// Without escaping, a search for "my_design" would also match "my-design", and
+// a search for "%" would match every row.
 //
 // The pattern relies on a backslash escape character, so it must be used with
-// an explicit escape clause: `lower(name) LIKE ? ESCAPE '\'`.
+// an explicit escape clause: `name LIKE ? ESCAPE '\'`.
+func LiteralContainsPattern(search string) string {
+	return "%" + likeEscaper.Replace(search) + "%"
+}
+
+// containsLikePattern is LiteralContainsPattern for a lowercased search, for
+// use against a lowercased column: `lower(name) LIKE ? ESCAPE '\'`.
 func containsLikePattern(search string) string {
-	return "%" + likeEscaper.Replace(strings.ToLower(search)) + "%"
+	return LiteralContainsPattern(strings.ToLower(search))
 }
 
 // toSnakeCase folds a camelCase wire identifier onto the snake_case database

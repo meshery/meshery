@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/meshery/schemas/models/core"
@@ -47,8 +46,8 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 	}
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(name) like ?", like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(name) like ? escape '\'`, like)
 	}
 
 	dynamicKeys := []string{"owner", "organization_id"}
@@ -383,8 +382,8 @@ func (ep *EnvironmentPersister) GetEnvironmentConnections(environmentID core.Uui
 
 	// Apply search filter
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(connections.name) LIKE ?", like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(connections.name) LIKE ? ESCAPE '\'`, like)
 	}
 
 	// Apply additional filters

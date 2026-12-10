@@ -171,7 +171,7 @@ func filterByNamespaces(query *gorm.DB, namespaces []string) *gorm.DB {
 
 func searchResources(query *gorm.DB, search string) *gorm.DB {
 	if search != "" {
-		return query.Where("kubernetes_resource_object_meta.name LIKE ?", "%"+search+"%")
+		return query.Where(`kubernetes_resource_object_meta.name LIKE ? ESCAPE '\'`, models.LiteralContainsPattern(search))
 	}
 	return query
 }
