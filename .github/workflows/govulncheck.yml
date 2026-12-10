@@ -5,8 +5,11 @@ on:
     branches:
       - master
     paths:
-      - "go.mod"
-      - "go.sum"
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/go.work"
+      - "**/go.work.sum"
       - ".github/workflows/govulncheck.yml"
   schedule:
     - cron: "0 4 * * 1" # Mondays at 04:00 UTC
