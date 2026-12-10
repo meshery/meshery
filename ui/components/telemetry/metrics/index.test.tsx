@@ -114,12 +114,12 @@ function setConnections(...ids: string[]) {
 }
 
 function renderMetrics(servers: Record<string, PanelServer> = {}) {
-  vi.stubGlobal('fetch', async (request: Request) => {
-    const match = /^\/api\/telemetry\/prometheus\/([^/]+)\/panels$/.exec(new URL(request.url).pathname);
+  vi.stubGlobal('fetch', async (req: Request) => {
+    const match = /^\/api\/telemetry\/prometheus\/([^/]+)\/panels$/.exec(new URL(req.url).pathname);
     const server = match && servers[match[1]!];
-    if (server && request.method === 'GET') return server.get();
-    if (server && request.method === 'POST') return server.post(await request.json());
-    throw new Error(`Unexpected ${request.method} ${request.url}`);
+    if (server && req.method === 'GET') return server.get();
+    if (server && req.method === 'POST') return server.post(await req.json());
+    throw new Error(`Unexpected ${req.method} ${req.url}`);
   });
 
   setConnections(...Object.keys(servers));
