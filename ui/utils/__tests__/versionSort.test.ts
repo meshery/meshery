@@ -34,6 +34,23 @@ describe('getMostRecentVersion', () => {
     expect(getMostRecentVersion(['1.0.0-beta', '1.0.0-beta.foo'])).toBe('1.0.0-beta.foo');
   });
 
+  it('orders mixed scientific-notation and alphanumeric pre-release segments without cycles', () => {
+    const a = '1.0.0-beta.1e2';
+    const b = '1.0.0-beta.99';
+    const c = '1.0.0-beta.2foo';
+    const permutations = [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ];
+    permutations.forEach((list) => {
+      expect(getMostRecentVersion(list)).toBe(b);
+    });
+  });
+
   it('handles semantic versions for stable releases', () => {
     expect(getMostRecentVersion(['v1.0.0', 'v2.1.0', 'v1.9.0'])).toBe('v2.1.0');
     expect(getMostRecentVersion(['1.0.0', '2.0.0'])).toBe('2.0.0');
@@ -140,6 +157,25 @@ describe('versionSortComparatorFn', () => {
     expect(versionSortComparatorFn('1.0.1', '1.0')).toBeGreaterThan(0);
     expect(versionSortComparatorFn('2.0', '2.0.0')).toBeLessThan(0);
     expect(versionSortComparatorFn('2.0.0', '2.0')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1', '1.0-alpha')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0-alpha', '1')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0', '1.0.0-alpha')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0.0-alpha', '1.0')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1', '1.0.0-alpha')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1', '1.0.1-alpha')).toBeLessThan(0);
+  });
+
+  it('maintains strict transitive ordering for non-decimal numeric-like segments', () => {
+    const a = '1.0.0-beta.1e2';
+    const b = '1.0.0-beta.99';
+    const c = '1.0.0-beta.2foo';
+    // Natural token order: 1 (from 1e2) < 2 (from 2foo) < 99
+    expect(versionSortComparatorFn(a, c)).toBeLessThan(0);
+    expect(versionSortComparatorFn(c, a)).toBeGreaterThan(0);
+    expect(versionSortComparatorFn(c, b)).toBeLessThan(0);
+    expect(versionSortComparatorFn(b, c)).toBeGreaterThan(0);
+    expect(versionSortComparatorFn(a, b)).toBeLessThan(0);
+    expect(versionSortComparatorFn(b, a)).toBeGreaterThan(0);
   });
 });
 
