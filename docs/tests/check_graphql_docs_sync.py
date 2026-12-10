@@ -15,6 +15,12 @@ import sys
 
 BUILTIN_SCALARS = {"Boolean", "Float", "ID", "Int", "String"}
 
+_TYPE_REF = r"\[?[A-Za-z0-9_]+!?\]?!?"
+_DIRECTIVES = r"(?:\s*@[A-Za-z0-9_]+(?:\([^)]*\))?)*"
+_FIELD_TYPE_RE = re.compile(rf"({_TYPE_REF}){_DIRECTIVES}")
+_ARG_RE = re.compile(rf"([A-Za-z0-9_]+)\s*:\s*({_TYPE_REF}){_DIRECTIVES}")
+_SCALAR_LINE_RE = re.compile(rf"\s*scalar\s+([A-Za-z0-9_]+){_DIRECTIVES}\s*")
+
 
 @dataclass
 class GraphQLSchema:
@@ -27,7 +33,13 @@ class GraphQLSchema:
 
 
 def _strip_directive(type_expr: str) -> str:
-    return re.sub(r"\s*@[A-Za-z0-9_]+(?:\([^)]*\))?.*$", "", type_expr).strip()
+    m = _FIELD_TYPE_RE.fullmatch(type_expr.strip())
+    if not m:
+        raise ValueError(
+            "Unsupported field type the docs parity check cannot parse: "
+            f"{type_expr!r}"
+        )
+    return m.group(1)
 
 
 def _parse_args(arg_blob: str) -> dict[str, str]:
@@ -38,8 +50,31 @@ def _parse_args(arg_blob: str) -> dict[str, str]:
         line = raw.split("#", 1)[0].strip().rstrip(",")
         if not line:
             continue
-        for part in re.findall(r"([A-Za-z0-9_]+)\s*:\s*([^\s,]+)", line):
-            args[part[0]] = part[1]
+        if "=" in line:
+            raise ValueError(
+                "Unsupported GraphQL argument default the docs parity check "
+                f"cannot parse: {line!r}"
+            )
+        pos = 0
+        while pos < len(line):
+            m = _ARG_RE.match(line, pos)
+            if not m:
+                raise ValueError(
+                    "Unsupported GraphQL argument the docs parity check cannot "
+                    f"parse: {line!r}"
+                )
+            args[m.group(1)] = m.group(2)
+            pos = m.end()
+            sep = re.match(r"\s*,\s*", line[pos:])
+            if sep:
+                pos += sep.end()
+            elif line[pos:].strip():
+                raise ValueError(
+                    "Unsupported GraphQL argument the docs parity check cannot "
+                    f"parse: {line!r}"
+                )
+            else:
+                break
     return args
 
 
@@ -92,7 +127,16 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     uncommented = "\n".join(
         l for l in schema_text.splitlines() if not l.lstrip().startswith("#")
     )
-    for sm in re.finditer(r"^\s*scalar\s+([A-Za-z0-9_]+)", uncommented, re.M):
+    for raw in uncommented.splitlines():
+        line = raw.split("#", 1)[0]
+        if "scalar" not in line:
+            continue
+        sm = _SCALAR_LINE_RE.fullmatch(line)
+        if not sm:
+            raise ValueError(
+                "Unsupported GraphQL scalar declaration the docs parity check "
+                f"cannot parse: {line.strip()!r}"
+            )
         scalars.add(sm.group(1))
 
     unsupported = re.search(r"^\s*(interface|union|extend)\b", uncommented, re.M)
@@ -106,8 +150,10 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
         r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)\s*\{([^}]*)\}",
         re.M | re.S,
     )
+    consumed: set[str] = set()
     for m in block_re.finditer(uncommented):
         kind, name, body = m.group(1), m.group(2), m.group(3)
+        consumed.add(name)
         if kind == "enum":
             vals = set()
             for raw in body.splitlines():
@@ -124,10 +170,9 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
         else:
             objects[name] = _parse_fields(body)
 
-    parsed_types = set(objects) | set(inputs) | set(enums) | {"Query", "Mutation"}
     declared_re = re.compile(r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)", re.M)
     for dm in declared_re.finditer(uncommented):
-        if dm.group(2) not in parsed_types:
+        if dm.group(2) not in consumed:
             raise ValueError(
                 f"Unsupported GraphQL {dm.group(1)} declaration '{dm.group(2)}' - "
                 "extend the docs parity check before adding it to the schema"
