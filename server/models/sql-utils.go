@@ -52,9 +52,10 @@ func SanitizeOrderInput(order string, validColumns []string) string {
 	return ""
 }
 
-// likeEscaper escapes the characters that LIKE treats specially, so that a
-// user's search text matches literally. The backslash is escaped first, being
-// the escape character itself.
+// likeEscaper escapes the characters that LIKE treats specially (%, _ and the
+// backslash escape character itself) so that a user's search text matches
+// literally. strings.NewReplacer substitutes them all in a single pass, so the
+// order of the pairs does not matter.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // LiteralContainsPattern returns a LIKE pattern that matches any value
