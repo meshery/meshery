@@ -14,7 +14,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
-import telemetryPrometheusApi, {
+import prometheusApi, {
   useGetPrometheusPanelsQuery,
   usePingPrometheusConnectionQuery,
   useUpdatePrometheusPanelsMutation,
@@ -84,6 +84,8 @@ const newId = () =>
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 
+type PanelEditor = { id: string; saving: boolean; error?: unknown };
+
 /**
  * TelemetryMetrics is the root of the Prometheus-native telemetry experience. A
  * user picks a Prometheus connection, explores its metrics, writes PromQL, and
@@ -115,62 +117,52 @@ const TelemetryMetrics: React.FC = () => {
     [connectionsData],
   );
 
-  const [connectionID, setConnectionID] = useState('');
+  const [connectionID, setActiveConnection] = useState('');
   const [durationSec, setDurationSec] = useState(DEFAULT_RANGE.durationSec);
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
-  const [editor, setEditor] = useState<{ id: string; saving: boolean; error?: unknown } | null>(
-    null,
-  );
+  const [editor, setEditor] = useState<PanelEditor | null>(null);
 
-  const selectConnection = useCallback((id: string) => {
-    setConnectionID(id);
+  const setConnectionID = useCallback((id: string) => {
+    setActiveConnection(id);
     setEditor(null);
   }, []);
 
   useEffect(() => {
     if (connections.length === 0) {
-      if (connectionID) selectConnection('');
+      if (connectionID) setConnectionID('');
       return;
     }
     if (!connections.some((c) => c.id === connectionID)) {
-      selectConnection(connections[0].id);
+      setConnectionID(connections[0].id);
     }
-  }, [connections, connectionID, selectConnection]);
+  }, [connections, connectionID, setConnectionID]);
 
   const selectedConnection = connections.find((c) => c.id === connectionID);
 
-  const {
-    currentData: panelsData,
-    error: panelsError,
-    isFetching: fetchingPanels,
-    refetch: refetchPanels,
-  } = useGetPrometheusPanelsQuery({ connectionID }, { skip: !canViewMetrics || !connectionID });
-  // A save replaces the whole list. Only edit a confirmed list for this connection.
-  const panels = fetchingPanels || panelsError ? undefined : panelsData;
+  const read = useGetPrometheusPanelsQuery(
+    { connectionID },
+    { skip: !canViewMetrics || !connectionID },
+  );
+  const panels = read.isFetching || read.error ? undefined : read.currentData;
   const [updatePanels] = useUpdatePrometheusPanelsMutation();
 
   // Fresh absolute window whenever range or refresh signal changes.
   const timeWindow = useMemo(() => resolveWindow(durationSec), [durationSec, refreshSignal]);
 
-  const { getPrometheusPanels } = telemetryPrometheusApi.endpoints;
-  const selectPanels = getPrometheusPanels.select({ connectionID });
-  const selectWritablePanels = (state: RootState) => {
-    const read = selectPanels(state);
-    if (read.isSuccess && !state.panelWrites[connectionID]) return read.data;
-  };
-  const canWrite = !!useSelector(selectWritablePanels);
-  const awaitingRead = useSelector(
-    (state: RootState) => state.panelWrites[connectionID] === 'awaitingRead',
-  );
+  const selectPanels = prometheusApi.endpoints.getPrometheusPanels.select({ connectionID });
+  const write = useSelector((state: RootState) => state.panelWrites[connectionID]);
+  const canWrite = panels && !write;
 
   const openExplorer = () => {
     if (selectPanels(store.getState()).isSuccess) setEditor({ id: newId(), saving: false });
   };
 
   const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
-    const current = selectWritablePanels(store.getState());
-    if (current) return updatePanels({ connectionID, panels: edit(current) });
+    const state = store.getState();
+    const current = selectPanels(state);
+    if (!current.isSuccess || state.panelWrites[connectionID]) return;
+    return updatePanels({ connectionID, panels: edit(current.data) });
   };
 
   const handleAdd = async (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
@@ -185,18 +177,15 @@ const TelemetryMetrics: React.FC = () => {
     if (!request) return;
     const pending = { id, saving: true };
     setEditor(pending);
-    // A response from a closed editor must not change a newer draft.
-    try {
-      await request.unwrap();
-      setEditor((active) => (active === pending ? null : active));
-    } catch (error) {
-      setEditor((active) => (active === pending ? { id, saving: false, error } : active));
-    }
+    const result = await request;
+    setEditor((active) => {
+      if (active !== pending) return active;
+      return 'error' in result ? { ...editor, error: result.error } : null;
+    });
   };
 
-  const handleRemove = (panel: MetricPanel) => {
-    persist((current) => current.filter((p) => p.id !== panel.id));
-  };
+  const handleRemove = (panel: MetricPanel) =>
+    persist((list) => list.filter((p) => p.id !== panel.id));
 
   if (!canViewMetrics) {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
@@ -240,18 +229,19 @@ const TelemetryMetrics: React.FC = () => {
     );
   }
 
-  const panelListRetry = !fetchingPanels && (panelsError || (panels && awaitingRead)) && (
-    <>
-      {panelsError ? (
-        <TelemetryError error={panelsError} fallback="Could not load saved panels" />
-      ) : (
-        <Typography>Reload the saved panels to continue editing.</Typography>
-      )}
-      <Button variant="outlined" onClick={() => refetchPanels()}>
-        Retry
-      </Button>
-    </>
-  );
+  const panelListRetry = !read.isFetching &&
+    (read.error || (panels && write === 'awaitingRead')) && (
+      <>
+        {read.error ? (
+          <TelemetryError error={read.error} fallback="Could not load saved panels" />
+        ) : (
+          <Typography>Reload the saved panels to continue editing.</Typography>
+        )}
+        <Button variant="outlined" onClick={() => read.refetch()}>
+          Retry
+        </Button>
+      </>
+    );
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -259,7 +249,7 @@ const TelemetryMetrics: React.FC = () => {
         <ConnectionPicker
           connections={connections}
           value={connectionID}
-          onChange={selectConnection}
+          onChange={setConnectionID}
           label="Prometheus connection"
         />
         {connectionID && (

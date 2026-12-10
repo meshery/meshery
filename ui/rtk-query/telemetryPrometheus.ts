@@ -11,13 +11,15 @@ import type { MetricPanel } from '@/components/telemetry/metrics/types';
  * resolve label values, run PromQL, and save panels per connection.
  */
 
-const panelTag = 'PrometheusPanels';
-const taggedApi = api.enhanceEndpoints({ addTagTypes: [panelTag] });
+const TAGS = {
+  PANELS: 'PrometheusPanels' as const,
+};
 
 const base = (connectionID: string) => `telemetry/prometheus/${connectionID}`;
 const isPanelListResponse = (response: Response, body: unknown) =>
   response.ok && Array.isArray(body);
 
+const taggedApi = api.enhanceEndpoints({ addTagTypes: [TAGS.PANELS] });
 const telemetryPrometheusApi = taggedApi.injectEndpoints({
   endpoints: (builder) => ({
     // Health-check a Prometheus connection (reachability + version).
@@ -89,7 +91,7 @@ const telemetryPrometheusApi = taggedApi.injectEndpoints({
         credentials: 'include',
         validateStatus: isPanelListResponse,
       }),
-      providesTags: (_result, _err, arg) => [{ type: panelTag, id: arg.connectionID }],
+      providesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
     }),
 
     // Replace the user's saved panels for a connection.
@@ -105,32 +107,26 @@ const telemetryPrometheusApi = taggedApi.injectEndpoints({
         body: panels,
         validateStatus: isPanelListResponse,
       }),
-      invalidatesTags: (_result, _err, arg) => [{ type: panelTag, id: arg.connectionID }],
+      invalidatesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
     }),
   }),
 });
 
 const { getPrometheusPanels, updatePrometheusPanels } = telemetryPrometheusApi.endpoints;
-export const panelWrites = createReducer<Record<string, 'pending' | 'awaitingRead'>>(
-  {},
-  (builder) => {
-    builder
-      .addCase(api.util.resetApiState, () => ({}))
-      .addMatcher(updatePrometheusPanels.matchPending, (state, action) => {
-        state[action.meta.arg.originalArgs.connectionID] = 'pending';
-      })
-      .addMatcher(
-        isAnyOf(updatePrometheusPanels.matchFulfilled, updatePrometheusPanels.matchRejected),
-        (state, action) => {
-          state[action.meta.arg.originalArgs.connectionID] = 'awaitingRead';
-        },
-      )
-      .addMatcher(getPrometheusPanels.matchPending, (state, action) => {
-        const { connectionID } = action.meta.arg.originalArgs;
-        if (state[connectionID] === 'awaitingRead') delete state[connectionID];
-      });
-  },
-);
+const { matchPending, matchFulfilled, matchRejected } = updatePrometheusPanels;
+type PanelWrites = Record<string, 'pending' | 'awaitingRead'>;
+export const panelWrites = createReducer<PanelWrites>({}, (builder) => {
+  builder
+    .addCase(api.util.resetApiState, () => ({}))
+    .addMatcher(isAnyOf(matchPending, matchFulfilled, matchRejected), (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      state[connectionID] = matchPending(action) ? 'pending' : 'awaitingRead';
+    })
+    .addMatcher(getPrometheusPanels.matchPending, (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      if (state[connectionID] === 'awaitingRead') delete state[connectionID];
+    });
+});
 
 export const {
   usePingPrometheusConnectionQuery,
