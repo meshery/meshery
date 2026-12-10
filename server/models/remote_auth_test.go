@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
@@ -590,6 +591,66 @@ func TestRemoteProviderInitiateLogin_RefCookieCarriesOnlyThisAttemptsDestination
 						t.Fatalf("ref cookie carrying %q was emitted as a deletion", ck.Value)
 					}
 				})
+			}
+		})
+	}
+}
+
+// unsignedTestJWT builds a JWT with the given header and payload JSON and a
+// placeholder signature, for exercising what VerifyToken reads before it checks
+// the signature.
+func unsignedTestJWT(header, payload string) string {
+	encode := base64.RawURLEncoding.EncodeToString
+	return encode([]byte(header)) + "." + encode([]byte(payload)) + "." + encode([]byte("signature"))
+}
+
+// TestVerifyToken_RejectsMalformedUnverifiedFields pins that VerifyToken returns
+// an error, rather than panicking, for client-controlled fields it reads before
+// verifying the signature, and that it does so without fetching the JWKS.
+func TestVerifyToken_RejectsMalformedUnverifiedFields(t *testing.T) {
+	const validHeader = `{"alg":"none","kid":"test-key"}`
+
+	tests := []struct {
+		name        string
+		accessToken string
+		wantCode    string
+		wantMessage string
+	}{
+		{"missing kid", unsignedTestJWT(`{"alg":"none"}`, `{}`), ErrPraseUnverifiedCode, "kid"},
+		{"non-string kid", unsignedTestJWT(`{"alg":"none","kid":123}`, `{}`), ErrPraseUnverifiedCode, "kid"},
+		{"empty kid", unsignedTestJWT(`{"alg":"none","kid":""}`, `{}`), ErrPraseUnverifiedCode, "kid"},
+		{"non-numeric exp", unsignedTestJWT(validHeader, `{"exp":"x"}`), ErrPraseUnverifiedCode, "exp"},
+		{"null exp", unsignedTestJWT(validHeader, `{"exp":null}`), ErrPraseUnverifiedCode, "exp"},
+		{"fewer than two segments", "single-segment", ErrPraseUnverifiedCode, "segments"},
+		// Control: well-formed fields still reach the expiry check.
+		{"expired numeric exp", unsignedTestJWT(validHeader, `{"exp":1}`), meshkiterrors.GetCode(ErrTokenExpired), ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				http.Error(w, "unexpected request", http.StatusInternalServerError)
+			}))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			claims, err := provider.VerifyToken(encodeTestToken(t, oauth2.Token{AccessToken: tt.accessToken}))
+			if err == nil {
+				t.Fatalf("expected an error, got claims %v", claims)
+			}
+			if claims != nil {
+				t.Errorf("expected nil claims, got %v", claims)
+			}
+			if got := meshkiterrors.GetCode(err); got != tt.wantCode {
+				t.Errorf("error code = %q, want %q (error: %v)", got, tt.wantCode, err)
+			}
+			if !strings.Contains(err.Error(), tt.wantMessage) {
+				t.Errorf("error = %q, want it to mention %q", err, tt.wantMessage)
+			}
+			if got := requests.Load(); got != 0 {
+				t.Errorf("expected no request to the provider, got %d", got)
 			}
 		})
 	}

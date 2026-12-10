@@ -395,7 +395,13 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 	if err != nil {
 		return nil, ErrPraseUnverified(err)
 	}
-	kid := tokenUP.Header["kid"].(string)
+	if len(x) < 2 {
+		return nil, ErrPraseUnverified(fmt.Errorf("token has %d segments, expected at least 2", len(x)))
+	}
+	kid, ok := tokenUP.Header["kid"].(string)
+	if !ok || kid == "" {
+		return nil, ErrPraseUnverified(fmt.Errorf("token header kid is missing, empty or not a string"))
+	}
 
 	var jtk map[string]interface{}
 	t, _ := base64.RawStdEncoding.DecodeString(x[1])
@@ -405,10 +411,12 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 
 	// TODO: Once hydra fixes https://github.com/ory/hydra/issues/1542
 	// we should rather configure hydra auth server to remove nbf field in the token
-	_, ok := jtk["exp"]
-	if ok {
-		exp := int64(jtk["exp"].(float64))
-		if time.Now().Unix() > exp {
+	if rawExp, exists := jtk["exp"]; exists {
+		exp, ok := rawExp.(float64)
+		if !ok {
+			return nil, ErrPraseUnverified(fmt.Errorf("token claim exp is not a number"))
+		}
+		if time.Now().Unix() > int64(exp) {
 			return nil, ErrTokenExpired
 		}
 	}
