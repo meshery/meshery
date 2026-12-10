@@ -1,0 +1,121 @@
+name: No-mistakes Help Comment
+
+# Comments fix-it instructions on a pull request whose
+# "PR must be raised via no-mistakes" check failed, updates that comment on
+# later failures, and deletes it once the check passes.
+#
+# Runs on workflow_run so it has a write token on pull requests from forks.
+# It never checks out or runs pull request code: it reads only run metadata
+# and the check result through the API, and posts a fixed comment body.
+on:
+  workflow_run:
+    workflows: ["Require no-mistakes"]
+    types: [completed]
+
+permissions:
+  checks: read
+  pull-requests: write
+
+concurrency:
+  group: no-mistakes-help-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: github.repository == 'meshery/meshery' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Add, update, or remove the instructions comment
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            const CHECK_NAME = 'PR must be raised via no-mistakes';
+            const MARKER = '<!-- no-mistakes-help-comment -->';
+            const BOT = 'github-actions[bot]';
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+
+            if (run.path !== '.github/workflows/no-mistakes-required.yml') {
+              core.info(`Ignoring run of ${run.path}.`);
+              return;
+            }
+
+            // workflow_run.pull_requests is empty for fork pull requests, so
+            // find the pull request by its head branch and only accept one
+            // whose current head is the commit this run checked.
+            const headOwner = run.head_repository && run.head_repository.owner.login;
+            if (!headOwner || !run.head_branch) {
+              core.info('Run has no head repository or branch.');
+              return;
+            }
+            const candidates = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', base: 'master',
+              head: `${headOwner}:${run.head_branch}`, per_page: 100,
+            });
+            const pr = candidates.find((p) => p.head.sha === run.head_sha);
+            if (!pr) {
+              core.info(`No open pull request has head ${run.head_sha}; it has moved on or closed.`);
+              return;
+            }
+
+            // Several runs can check the same commit (description edits) and
+            // finish out of order, so act on the newest check run for the
+            // commit rather than on the run that triggered this workflow.
+            const checkRuns = await github.paginate(github.rest.checks.listForRef, {
+              owner, repo, ref: run.head_sha, check_name: CHECK_NAME, per_page: 100,
+            });
+            if (checkRuns.length === 0) {
+              core.info('No check run found for this commit.');
+              return;
+            }
+            const latest = checkRuns.reduce((a, b) =>
+              new Date(b.started_at) > new Date(a.started_at) ? b : a);
+            if (latest.status !== 'completed') {
+              core.info('A newer check run is still in progress; its completion will update the comment.');
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pr.number, per_page: 100,
+            });
+            const existing = comments.find((c) => c.user.login === BOT && c.body.includes(MARKER));
+
+            if (latest.conclusion === 'success') {
+              if (existing) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+                core.info(`Check passed; removed comment ${existing.id} from #${pr.number}.`);
+              }
+              return;
+            }
+            if (latest.conclusion !== 'failure') {
+              core.info(`Check concluded ${latest.conclusion}; leaving the comment as is.`);
+              return;
+            }
+
+            const body = [
+              MARKER,
+              '**The `PR must be raised via no-mistakes` check failed on this pull request.**',
+              '',
+              `It passes only when the pull request description carries a no-mistakes pipeline attestation for the current head commit (\`${run.head_sha.slice(0, 7)}\`). The usual causes:`,
+              '',
+              '| What happened | Fix |',
+              '|---|---|',
+              '| The pull request was not opened or updated through no-mistakes | From your branch, run `no-mistakes axi run --intent "<what this change does>"`. It pushes and updates this pull request. |',
+              '| A commit was pushed outside no-mistakes, GitHub\'s **Update branch** button was used, or your local branch has diverged from the pull request branch | The attestation now points at an older commit. Run `no-mistakes axi status`; if its `branch_sync.next_action` says `sync`, run `no-mistakes axi sync`. To bring in `master`, run `git fetch origin master` and `git merge --signoff origin/master`. Then re-run no-mistakes. Avoid **Update branch**. |',
+              '| The **Pipeline** section of the description was removed or changed | Re-run no-mistakes to restore it, and edit only the text outside that section. |',
+              '| A pipeline step (review, test, document) did not complete | Run `no-mistakes axi status`, address what it reports, and re-run. |',
+              '',
+              'Full setup and usage: [Running the pre-landing Quality Gate](https://docs.meshery.io/project/contributing#no-mistakes-quality-gate)',
+            ].join('\n');
+
+            if (existing) {
+              if (existing.body === body) {
+                core.info(`Comment ${existing.id} on #${pr.number} is already current.`);
+              } else {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+                core.info(`Updated comment ${existing.id} on #${pr.number}.`);
+              }
+            } else {
+              const { data } = await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+              core.info(`Added comment ${data.id} on #${pr.number}.`);
+            }

@@ -95,6 +95,8 @@ Any other pull request must show a green no-mistakes run for the current head. T
 
 The workflow always reports the check, including on exempt pull requests, so branch protection can require it. Requiring a check that does not run blocks the pull request. `master` branch protection today requires `DCO`. After this workflow is on `master`, add `PR must be raised via no-mistakes` beside it. Adding that context before the workflow is on `master` leaves every open pull request without a reported check.
 
+When the check fails, `.github/workflows/no-mistakes-help-comment.yml` comments on the pull request with the common causes and their fixes. It runs on `workflow_run` after `Require no-mistakes` completes, so it can comment on pull requests from forks. It keeps one comment per pull request, updates it on later failures, and deletes it once the check passes. It acts on the newest `PR must be raised via no-mistakes` check run for the pull request's current head, and never checks out pull request code. When the gate's fix-it steps change, update the comment text in that workflow too.
+
 Agents drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`. A clone without a `no-mistakes` remote needs `no-mistakes init` once, then `no-mistakes axi run --intent "<goal>"`.
 
 Human contributors should follow the step-by-step setup and daily usage guide under [Running the pre-landing Quality Gate (No-Mistakes)]({{< ref "project/contributing/_index.md#no-mistakes-quality-gate" >}}).
