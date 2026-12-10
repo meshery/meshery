@@ -63,6 +63,10 @@ updates:
   labels:
   - kind/chore
   - pr/dependencies
+  ignore:
+  # Pinned by the generated pull-request-reviewer.lock.yml; bump via `gh aw compile`.
+  - dependency-name: "github/gh-aw-actions"
+  - dependency-name: "github/gh-aw-actions/*"
   groups:
     github-actions:
       patterns:
