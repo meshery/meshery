@@ -301,7 +301,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
 
-	for eventType != NoOp {
+	for eventType != NoOp && eventType != Exit {
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
 			sm.Log.Error(err)
