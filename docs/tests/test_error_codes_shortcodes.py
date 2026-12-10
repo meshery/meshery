@@ -85,6 +85,8 @@ class ErrorCodesShortcodesTests(unittest.TestCase):
             self.assertIn(required_type, partial_src)
 
         self.assertIn('{{ $componentCodeID := printf "%s-%v" ($component.component_name | urlize) $err_code.code }}', detail_src)
+        self.assertIn('{{ $legacyCodeID := "" }}', detail_src)
+        self.assertIn('<span id="{{ $legacyCodeID }}"></span>', detail_src)
         self.assertIn('<td id="{{ $componentCodeID }}"', detail_src)
         self.assertIn('{{ $detailsID := printf "%s-%s-%v-more-info" ($component.component_name | urlize) $err_code.name $err_code.code }}', detail_src)
 
@@ -123,6 +125,15 @@ class ErrorCodesShortcodesTests(unittest.TestCase):
                 )
                 seen_code_ids[code_id] = path.name
 
+                if comp_type in ("adapter", "client", "library"):
+                    legacy_id = f"{anchor}-{err['code']}"
+                    self.assertNotIn(
+                        legacy_id,
+                        seen_code_ids,
+                        f"Legacy cell ID collision {legacy_id!r} between {seen_code_ids.get(legacy_id)} and {path.name}",
+                    )
+                    seen_code_ids[legacy_id] = path.name
+
                 self.assertNotIn(
                     details_id,
                     seen_details_ids,
@@ -149,30 +160,38 @@ function makeDom(hashValue) {
   const hiddenRow2 = { id: "mesheryctl-ErrUnauthenticatedCode-1155-more-info", style: { display: "none", visibility: "hidden" } };
   const hiddenOp = { id: "meshery-operator-ErrGetMeshsyncCode-1001-more-info", style: { display: "none", visibility: "hidden" } };
   const hiddenSync = { id: "meshsync-ErrInitConfigCode-1000-more-info", style: { display: "none", visibility: "hidden" } };
+  const hiddenCilium = { id: "cilium-ErrInstallCiliumCode-1000-more-info", style: { display: "none", visibility: "hidden" } };
 
   const tr1 = { id: "ErrUnauthenticatedCode-1001", dataset: { detailsId: hiddenRow1.id }, closest: (s) => (s === "tr" ? tr1 : null) };
   const tr2 = { id: "ErrUnauthenticatedCode-1155", dataset: { detailsId: hiddenRow2.id }, closest: (s) => (s === "tr" ? tr2 : null) };
   const trOp = { id: "ErrGetMeshsyncCode-1001", dataset: { detailsId: hiddenOp.id }, closest: (s) => (s === "tr" ? trOp : null) };
   const trSync = { id: "ErrInitConfigCode-1000", dataset: { detailsId: hiddenSync.id }, closest: (s) => (s === "tr" ? trSync : null) };
+  const trCilium = { id: "ErrInstallCiliumCode-1000", dataset: { detailsId: hiddenCilium.id }, closest: (s) => (s === "tr" ? trCilium : null) };
 
   const td1 = { id: "mesheryctl-1001", closest: (s) => (s === "tr" ? tr1 : null) };
   const td2 = { id: "mesheryctl-1155", closest: (s) => (s === "tr" ? tr2 : null) };
   const tdOp = { id: "meshery-operator-1001", closest: (s) => (s === "tr" ? trOp : null) };
   const tdSync = { id: "meshsync-1000", closest: (s) => (s === "tr" ? trSync : null) };
+  const tdCilium = { id: "cilium-1000", closest: (s) => (s === "tr" ? trCilium : null) };
+  const spanLegacyCilium = { id: "meshery-adapter-for-cilium-1000", closest: (s) => (s === "tr" ? trCilium : null) };
 
   const byId = new Map([
     [hiddenRow1.id, hiddenRow1],
     [hiddenRow2.id, hiddenRow2],
     [hiddenOp.id, hiddenOp],
     [hiddenSync.id, hiddenSync],
+    [hiddenCilium.id, hiddenCilium],
     [tr1.id, tr1],
     [tr2.id, tr2],
     [trOp.id, trOp],
     [trSync.id, trSync],
+    [trCilium.id, trCilium],
     [td1.id, td1],
     [td2.id, td2],
     [tdOp.id, tdOp],
     [tdSync.id, tdSync],
+    [tdCilium.id, tdCilium],
+    [spanLegacyCilium.id, spanLegacyCilium],
   ]);
 
   const listeners = {};
@@ -188,7 +207,7 @@ function makeDom(hashValue) {
   };
   vm.runInNewContext(handlerCode, sandbox);
   listeners["doc:DOMContentLoaded"]();
-  return { hiddenRow1, hiddenRow2, hiddenOp, hiddenSync };
+  return { hiddenRow1, hiddenRow2, hiddenOp, hiddenSync, hiddenCilium };
 }
 
 let res = makeDom("#mesheryctl-1155");
@@ -202,6 +221,9 @@ assert.strictEqual(res.hiddenSync.style.visibility, "hidden");
 res = makeDom("#meshsync-1000");
 assert.strictEqual(res.hiddenSync.style.visibility, "visible");
 assert.strictEqual(res.hiddenOp.style.visibility, "hidden");
+
+res = makeDom("#meshery-adapter-for-cilium-1000");
+assert.strictEqual(res.hiddenCilium.style.visibility, "visible");
 """
         proc = subprocess.run(
             ["node", "-e", node_script, str(self.handler_path)],

@@ -43,6 +43,10 @@
           {{ $componentSlug := printf "%s-%s" $component.component_type $component.component_name | urlize }}
           {{ $errorSlug := printf "%s-%s" $err_code.name $err_code.code | urlize }}
           {{ $componentCodeID := printf "%s-%v" ($component.component_name | urlize) $err_code.code }}
+          {{ $legacyCodeID := "" }}
+          {{ if or (eq $component.component_type "adapter") (eq $component.component_type "client") (eq $component.component_type "library") }}
+            {{ $legacyCodeID = printf "%s-%v" $meta.anchor $err_code.code }}
+          {{ end }}
           {{ $detailsID := printf "%s-%s-%v-more-info" ($component.component_name | urlize) $err_code.name $err_code.code }}
           {{ $severityClass := "tbl-severity-info" }}
           {{ if eq (lower $err_code.severity) "fatal" }}
@@ -53,6 +57,9 @@
           <tr id="{{ $err_code.name }}-{{ $err_code.code }}" class="tbl-body-row hover-effect" data-details-id="{{ $detailsID }}" onclick="toggle_visibility('{{ $detailsID }}');">
             <td class="{{ $severityClass }}">{{ $err_code.severity }}</td>
             <td id="{{ $componentCodeID }}" class="error-name-code">
+              {{- if and $legacyCodeID (ne $legacyCodeID $componentCodeID) -}}
+                <span id="{{ $legacyCodeID }}"></span>
+              {{- end -}}
               <a href="{{ printf "reference/error-codes/%s/%s/" $componentSlug $errorSlug | relURL }}"><code>{{ $err_code.name }}-{{ $err_code.code }}</code></a>
             </td>
             <td>{{ $err_code.short_description }}</td>
