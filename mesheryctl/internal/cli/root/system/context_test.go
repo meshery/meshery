@@ -433,7 +433,7 @@ func TestContextCreateCmd(t *testing.T) {
 
 }
 
-func TestContextCreateCmdTrimsURLAndPlatform(t *testing.T) {
+func TestContextCreateCmdTrimsFlagValues(t *testing.T) {
 	_, filename, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("Not able to get current working directory")
@@ -444,39 +444,50 @@ func TestContextCreateCmdTrimsURLAndPlatform(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	resetCreateFlags := func() {
+		resetVariables()
+		contextCreateFlags = cmdContextCreateFlags{}
+		for _, flagName := range []string{"url", "platform", "provider", "components", "set"} {
+			if flag := createContextCmd.Flags().Lookup(flagName); flag != nil {
+				flag.Changed = false
+			}
+		}
+	}
+
 	tests := []struct {
 		name         string
 		url          string
 		platform     string
+		provider     string
 		wantEndpoint string
 		wantPlatform string
+		wantProvider string
 	}{
 		{
 			name:         "trims valid values",
 			url:          " http://localhost:9082 ",
 			platform:     " docker ",
+			provider:     " Meshery ",
 			wantEndpoint: "http://localhost:9082",
 			wantPlatform: "docker",
+			wantProvider: "Meshery",
 		},
 		{
 			name:         "treats whitespace-only values as omitted",
 			url:          "   ",
 			platform:     "\t",
+			provider:     "  ",
 			wantEndpoint: utils.TemplateContext.Endpoint,
 			wantPlatform: utils.TemplateContext.Platform,
+			wantProvider: utils.TemplateContext.Provider,
 		},
 	}
 
 	mesheryctlflags.InitValidators(SystemCmd)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetVariables()
-			contextCreateFlags = cmdContextCreateFlags{}
-			for _, flagName := range []string{"url", "platform"} {
-				if flag := createContextCmd.Flags().Lookup(flagName); flag != nil {
-					flag.Changed = false
-				}
-			}
+			resetCreateFlags()
+			t.Cleanup(resetCreateFlags)
 
 			configPath := filepath.Join(t.TempDir(), "meshconfig.yaml")
 			if err := os.WriteFile(configPath, configTemplate, 0o600); err != nil {
@@ -488,7 +499,12 @@ func TestContextCreateCmdTrimsURLAndPlatform(t *testing.T) {
 			defer buf.Reset()
 			SystemCmd.SetOut(buf)
 			SystemCmd.SetErr(buf)
-			SystemCmd.SetArgs([]string{"context", "create", "trimmed", "--url", tt.url, "--platform", tt.platform})
+			SystemCmd.SetArgs([]string{
+				"context", "create", "trimmed",
+				"--url", tt.url,
+				"--platform", tt.platform,
+				"--provider", tt.provider,
+			})
 			if err := SystemCmd.Execute(); err != nil {
 				t.Fatalf("expected context creation to succeed, got %v", err)
 			}
@@ -503,6 +519,7 @@ func TestContextCreateCmdTrimsURLAndPlatform(t *testing.T) {
 			created := mesheryConfig.Contexts["trimmed"]
 			assert.Equal(t, tt.wantEndpoint, created.Endpoint)
 			assert.Equal(t, tt.wantPlatform, created.Platform)
+			assert.Equal(t, tt.wantProvider, created.Provider)
 		})
 	}
 }
