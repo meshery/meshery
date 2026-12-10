@@ -14,7 +14,7 @@ import (
 // meshery-provider cookie carries and what /api/providers is keyed by, so it
 // must be unique and stable across restarts with the same PROVIDER_BASE_URLS.
 //
-// A remote is keyed by its URL host. When a later URL shares that host, the
+// A remote is keyed by its URL host in lower case, as host names ignore it. When a later URL shares that host, the
 // later one takes the host key and the earlier one moves to its full URL:
 //   - a cookie holding the host keeps routing to the last listed URL on that
 //     host, as it did when only one URL per host was registered;
@@ -25,13 +25,14 @@ import (
 // compared as PROVIDER is matched against them: case-insensitively and
 // ignoring a trailing slash.
 //
-// A URL without a scheme and host is not registered: it can never answer a
-// request. One without a host would also be keyed by an empty string, which a
+// A URL without an http or https scheme and a host is not registered: it can
+// never answer a request. One without a host would also be keyed by an empty string, which a
 // PROVIDER naming it resolves to and then reads as unset - exposing the
 // provider chooser, Local included, on a deployment meant to be pinned.
 func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteProvider, log logger.Handler) (string, error) {
 	u, err := url.Parse(rp.RemoteProviderURL)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	// url.Parse lower-cases the scheme.
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", ErrInvalidURLSkippingProvider(rp.RemoteProviderURL)
 	}
 
@@ -45,30 +46,29 @@ func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteP
 		}
 	}
 
-	key := u.Host
-	existing, taken := provs[key]
-	if !taken {
-		provs[key] = rp
-		if sharedHost {
-			rp.SharedHostKey = key
+	key := strings.ToLower(u.Host)
+	// A provider that is not a remote, such as Local, keeps its name in every
+	// letter case, because lookups ignore case.
+	for name, p := range provs {
+		if _, remote := p.(*models.RemoteProvider); !remote && strings.EqualFold(name, key) {
+			urlKey := fullURLKey(rp.RemoteProviderURL)
+			provs[urlKey] = rp
+			rp.SharedHostKey = urlKey
+			log.Infof("the host of remote provider %q is the name of the %q provider; %q is registered under %q.", rp.RemoteProviderURL, name, rp.RemoteProviderURL, urlKey)
+			return urlKey, nil
 		}
-		return key, nil
 	}
-	if earlier, ok := existing.(*models.RemoteProvider); ok {
+
+	if earlier, ok := provs[key].(*models.RemoteProvider); ok {
 		earlierKey := fullURLKey(earlier.RemoteProviderURL)
 		provs[earlierKey] = earlier
-		provs[key] = rp
 		earlier.SharedHostKey, rp.SharedHostKey = earlierKey, key
 		log.Infof("remote providers %q and %q share the host %q: %q is registered under %q and %q under %q.", earlier.RemoteProviderURL, rp.RemoteProviderURL, key, rp.RemoteProviderURL, key, earlier.RemoteProviderURL, earlierKey)
-		return key, nil
+	} else if sharedHost {
+		rp.SharedHostKey = key
 	}
-	// The host equals the key of a provider that is not a remote, such as
-	// Local, which keeps its key.
-	urlKey := fullURLKey(rp.RemoteProviderURL)
-	provs[urlKey] = rp
-	rp.SharedHostKey = urlKey
-	log.Infof("the host of remote provider %q is the key of the %q provider; %q is registered under %q.", rp.RemoteProviderURL, key, rp.RemoteProviderURL, urlKey)
-	return urlKey, nil
+	provs[key] = rp
+	return key, nil
 }
 
 // fullURLKey is the key of a remote that does not hold its host's key: its

@@ -57,9 +57,10 @@ func registerListed(t *testing.T, urls ...string) (map[string]models.Provider, m
 }
 
 func TestRegisterRemoteProviderKeepsEveryURLOnASharedHost(t *testing.T) {
-	a := "https://provider.invalid/a"
+	// Host names ignore letter case, so these three share one host.
+	a := "https://Provider.invalid/a"
 	b := "https://provider.invalid/b"
-	c := "http://provider.invalid"
+	c := "http://PROVIDER.INVALID"
 	provs, byURL := registerListed(t, a, b, c)
 
 	// The last URL on the host keeps the host key, which a meshery-provider
@@ -258,13 +259,29 @@ func TestRegisterRemoteProviderTokenKeepsThePublishedName(t *testing.T) {
 	}
 }
 
-// TestRegisterRemoteProviderRejectsAURLWithoutASchemeAndHost covers entries
+// TestRegisterRemoteProviderLeavesLocalItsName lists a remote whose host reads
+// as "Local" in another letter case. Lookups ignore case, so keying it by host
+// would let it answer for the Local provider.
+func TestRegisterRemoteProviderLeavesLocalItsName(t *testing.T) {
+	listed := "http://LOCAL"
+	provs, byURL := registerListed(t, listed)
+
+	if provs[listed] != byURL[listed] || len(provs) != 2 {
+		t.Errorf("registered = %v; want Local and %q", keysOf(provs), listed)
+	}
+	if key, ok := models.ResolveProviderKey("local", provs); !ok || key != models.LocalProviderName {
+		t.Errorf("ResolveProviderKey(%q) = %q, %v; want %q", "local", key, ok, models.LocalProviderName)
+	}
+}
+
+// TestRegisterRemoteProviderRejectsAURLItCannotRequest covers entries
 // that can never answer a request. A bare name was registered under an empty
 // key; PROVIDER naming it resolved to that key and was then read as unset, so
 // a deployment meant to be pinned served the provider chooser with Local in
-// it. A "//host" entry has a host but no scheme to send a request with.
-func TestRegisterRemoteProviderRejectsAURLWithoutASchemeAndHost(t *testing.T) {
-	for _, listed := range []string{"provider.invalid", "//provider.invalid/a"} {
+// it. A "//host" entry has a host but no scheme to send a request with, and
+// requests to a remote are only ever sent over HTTP.
+func TestRegisterRemoteProviderRejectsAURLItCannotRequest(t *testing.T) {
+	for _, listed := range []string{"provider.invalid", "//provider.invalid/a", "ftp://provider.invalid"} {
 		t.Run(listed, func(t *testing.T) {
 			log := newRegistrationTestLogger(t)
 			provs := map[string]models.Provider{models.LocalProviderName: &models.DefaultLocalProvider{}}
