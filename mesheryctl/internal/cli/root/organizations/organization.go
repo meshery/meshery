@@ -14,6 +14,7 @@ var (
 	availableSubcommands = []*cobra.Command{listOrgCmd}
 	organizationsApiPath = "api/identity/orgs"
 	count                bool
+	fetchOrganizations   = api.Fetch[models.OrganizationsPage]
 )
 
 var OrgCmd = &cobra.Command{
@@ -41,9 +42,12 @@ mesheryctl organization list
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if count {
-			orgs, err := api.Fetch[models.OrganizationsPage](fmt.Sprintf("%s?pagesize=all", organizationsApiPath))
+			orgs, err := fetchOrganizations(fmt.Sprintf("%s?pagesize=all", organizationsApiPath))
 			if err != nil {
 				return err
+			}
+			if orgs == nil {
+				return utils.ErrInvalidAPIResponse(fmt.Errorf("expected an organizations page object, got nil (%s)", utils.ErrInvalidAPIResponseCode))
 			}
 			utils.DisplayCount("organizations", int64(orgs.TotalCount))
 			return nil
