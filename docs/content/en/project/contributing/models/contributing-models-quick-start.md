@@ -20,11 +20,11 @@ To get started quickly, check out the [Creating Models]({{< ref "guides/configur
 
 1. Fork and clone the [meshery/meshery](https://github.com/meshery/meshery) repository.
 1. Create a new branch in your fork.
-1. Generate or scaffold your model files (for example, using `mesheryctl model init` or `mesheryctl registry generate`) and place the model definition under `models/<model-name>/<model-version>/`.
+1. Generate or scaffold your model files (for example, using `mesheryctl registry generate` or `mesheryctl model init`) and place the model definition under `models/<model-name>/<model-version>/<definition-version>/` (for example, `models/example/v1.0.0/v1.0.0/`). While `mesheryctl registry generate` creates this nested structure automatically, `mesheryctl model init example --path models --version v1.0.0` writes `model.json`, `components/`, and `relationships/` directly under `models/example/v1.0.0/`, so move those generated files into a definition-version subdirectory such as `models/example/v1.0.0/v1.0.0/` for the Meshery Server seeder to detect `model.json`.
 1. Commit your signed-off changes (`git commit -s`) and create a pull request to the `meshery/meshery` repository.
 1. Once your pull request is merged, your model will be included in the next Meshery release.
 
-> To publish an exported model to the online [Meshery Catalog](https://meshery.io/catalog), see the [Model Catalog issue template](https://github.com/meshery/meshery/blob/master/.github/ISSUE_TEMPLATE/model-catalog.md).
+> To package and import a model as an OCI image, see [Push or Pull a Model Image]({{< ref "guides/configuration-management/push-pull-model-image.md" >}}) (`mesheryctl model build <model-name>/<model-version>` and `mesheryctl model import`), or visit the [Meshery Catalog](https://meshery.io/catalog).
 
 ### Next Steps
 
