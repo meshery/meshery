@@ -135,9 +135,9 @@ Name: **"Local"** (legacy alias: **"None"**)
 
 - No user authentication.
 - Immediate login - users are redirected directly to the dashboard without authentication prompts.
-- Container-local storage of test results. Ephemeral.
+- Performance results are stored in the container-local database, including when
+  remote shipping cannot proceed; local storage is ephemeral.
 - Environment setup not saved.
-- No performance test result history.
 - Server events are stored locally in database. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
 - Free to use.
 
@@ -253,6 +253,9 @@ Accepted values:
 - `Local` - Enforces the Local Provider (no authentication). `None` is accepted as a legacy alias.
 - `Meshery` - Enforces the Meshery (Meshery Cloud) Remote Provider
 - Any other registered remote provider name
+- A remote provider's base URL as listed in `PROVIDER_BASE_URLS`
+
+A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if its capabilities load at startup, from the provider or from [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) when that is set, and the server refuses to start otherwise. Remote providers are registered by host, so when two listed base URLs share a host, only the later one is registered.
 
 Example: `PROVIDER=Local`
 

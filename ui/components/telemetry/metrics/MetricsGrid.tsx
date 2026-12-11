@@ -11,7 +11,7 @@ interface MetricsGridProps {
   connectionID: string;
   panels: MetricPanel[];
   timeWindow: TimeWindow;
-  onRemove: (panel: MetricPanel) => void;
+  onRemove: ((panel: MetricPanel) => void) | undefined;
 }
 
 interface PanelState {
@@ -128,7 +128,12 @@ const MetricsGrid: React.FC<MetricsGridProps> = ({
           >
             <Actions className="panel-actions">
               <Tooltip title="Remove panel">
-                <IconButton size="small" onClick={() => onRemove(panel)} aria-label="Remove panel">
+                <IconButton
+                  size="small"
+                  disabled={!onRemove}
+                  onClick={() => onRemove?.(panel)}
+                  aria-label="Remove panel"
+                >
                   <DeleteIcon fontSize="small" />
                 </IconButton>
               </Tooltip>

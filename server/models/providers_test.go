@@ -6,8 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/spf13/viper"
 )
 
 // TestRestrictedAccessJSONTagCanonicalSpelling pins the wire-side spelling
@@ -90,6 +94,44 @@ func TestResolveProviderKeyWithProbe_ResolvesCanonicalRemoteName(t *testing.T) {
 	// (probe-less) resolver can now map "Meshery" to the remote's host key.
 	if resolvedKey, ok := ResolveProviderKey("Meshery", providers); !ok || resolvedKey != parsed.Host {
 		t.Fatalf("ResolveProviderKey after probe = (%q, %v), want (%q, true)", resolvedKey, ok, parsed.Host)
+	}
+}
+
+// UnregisteredEnforcedProviderRemedy tells operators to set PROVIDER to a URL
+// listed in PROVIDER_BASE_URLS because that form resolves without contacting the
+// provider. Nothing answers for these remotes, and ResolveProviderKey never
+// probes, so only the address match can resolve them.
+func TestResolveProviderKey_ResolvesUnprobedRemoteByURL(t *testing.T) {
+	first := newTestRemoteProvider(t, "https://provider-a.invalid")
+	first.Initialize()
+	second := newTestRemoteProvider(t, "https://provider-b.invalid")
+	second.Initialize()
+	providers := map[string]Provider{"provider-a.invalid": first, "provider-b.invalid": second}
+
+	for _, pinned := range []string{"https://provider-b.invalid", "https://provider-b.invalid/"} {
+		if key, ok := ResolveProviderKey(pinned, providers); !ok || key != "provider-b.invalid" {
+			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", pinned, key, ok, "provider-b.invalid")
+		}
+	}
+}
+
+// UnregisteredEnforcedProviderRemedy tells operators that a published name also
+// resolves from PROVIDER_CAPABILITIES_FILEPATH. Nothing answers for this remote,
+// so only the file can supply the name.
+func TestResolveProviderKeyWithProbe_ResolvesNameFromCapabilitiesFile(t *testing.T) {
+	capabilities := filepath.Join(t.TempDir(), "capabilities.json")
+	if err := os.WriteFile(capabilities, []byte(`{"providerName":"Meshery","providerType":"remote","capabilities":[]}`), 0o600); err != nil {
+		t.Fatalf("write capabilities file: %v", err)
+	}
+	viper.Set(PROVIDER_CAPABILITIES_FILEPATH_ENV, capabilities)
+	t.Cleanup(func() { viper.Set(PROVIDER_CAPABILITIES_FILEPATH_ENV, "") })
+
+	remote := newTestRemoteProvider(t, "https://provider-a.invalid")
+	remote.Initialize()
+	providers := map[string]Provider{"provider-a.invalid": remote}
+
+	if key, ok := ResolveProviderKeyWithProbe(context.Background(), "Meshery", providers); !ok || key != "provider-a.invalid" {
+		t.Fatalf("ResolveProviderKeyWithProbe = (%q, %v), want (%q, true)", key, ok, "provider-a.invalid")
 	}
 }
 

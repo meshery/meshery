@@ -8,21 +8,10 @@
 <tbody>
   {{ range $fileName, $fileData := site.Data.errorref }}
     {{ $component := $fileData.errors_export }}
-    {{ $link := "" }}
-    {{ if eq $component.component_type "adapter" }}
-      {{ $link = printf "meshery-adapter-for-%s" ($component.component_name | lower) }}
-    {{ else if eq $component.component_type "component" }}
-      {{ $link = "meshery-server" }}
-    {{ else if eq $component.component_type "client" }}
-      {{ $link = printf "meshery-client-for-%s" ($component.component_name | lower) }}
-    {{ else if eq $component.component_type "library" }}
-      {{ $link = printf "meshery-library-for-%s" ($component.component_name | lower) }}
-    {{ else }}
-      {{ $link = printf "%s-%s" ($component.component_name | lower) $component.component_type }}
-    {{ end }}
+    {{ $meta := partial "error-codes/component-meta.html" $component }}
     <tr>
       <td style="text-align:left">{{ $component.component_type }}</td>
-      <td class="title"><a href="#{{ $link }}">{{ $component.component_name }}</a></td>
+      <td class="title"><a href="#{{ $meta.anchor }}">{{ $component.component_name }}</a></td>
     </tr>
   {{ end }}
 </tbody>
