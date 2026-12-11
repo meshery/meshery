@@ -189,20 +189,10 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 	maps := componentMapCache{}
 
 	for _, ss := range *relDef.Selectors {
-		// Keep every selector for a kind, not just the last one. Selectors
-		// for the same kind can name different models, and overwriting by
-		// kind alone dropped all but one of them.
-		fromSelByKind := make(map[string][]relationship.SelectorItem)
-		for _, fromSel := range ss.Allow.From {
-			kind := selectorItemKind(fromSel)
-			fromSelByKind[kind] = append(fromSelByKind[kind], fromSel)
-		}
-
 		bindingKinds := collectBindingKindsTyped(ss.Allow.From)
-		toSelByPair := indexToSelectorsByKindPairTyped(ss.Allow.To)
 
-		fromComps := filterComponentsByKindSetTyped(design.Components, fromSelByKind)
-		toComps := filterComponentsByToSelectorsTyped(design.Components, ss.Allow.To)
+		fromComps := filterComponentsBySelectorsTyped(design.Components, ss.Allow.From)
+		toComps := filterComponentsBySelectorsTyped(design.Components, ss.Allow.To)
 
 		// Iterate kinds in sorted order so identification output (and thus
 		// generated relationship IDs) does not depend on map iteration randomness.
@@ -232,9 +222,8 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 					if toDecl.ID == bindingDecl.ID {
 						continue
 					}
-					toKind := toDecl.Component.Kind
-					for _, toSel := range toSelByPair[toKind+"#"+bindingKind] {
-						if !isRelationshipFeasible(toSel, toDecl) {
+					for _, toSel := range ss.Allow.To {
+						if !isRelationshipFeasible(toSel, toDecl) || !selectorNamesBindingKind(toSel, bindingDecl.Component.Kind) {
 							continue
 						}
 						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
@@ -246,14 +235,12 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 			}
 
 			for _, fromDecl := range fromComps {
-				fromKind := fromDecl.Component.Kind
-				for _, fromSel := range fromSelByKind[fromKind] {
+				for _, fromSel := range ss.Allow.From {
 					if !isRelationshipFeasible(fromSel, fromDecl) {
 						continue
 					}
 					// A from selector only pairs with a binding kind its
-					// match fields name, the same pairing the to side gets
-					// from its kind pair index. Without this, a selector
+					// match fields name. Without this, a selector
 					// could bind through an unrelated binding kind when
 					// the compared values happen to pass.
 					if !selectorNamesBindingKind(fromSel, bindingKind) {
@@ -338,31 +325,6 @@ func collectBindingKindsTyped(fromSels []relationship.SelectorItem) map[string]b
 		}
 	}
 	return kinds
-}
-
-// indexToSelectorsByKindPairTyped indexes to selectors by "toKind#matchKind".
-// Every selector for a pair is kept, since selectors for the same kind can
-// name different models.
-func indexToSelectorsByKindPairTyped(toSels []relationship.SelectorItem) map[string][]relationship.SelectorItem {
-	result := make(map[string][]relationship.SelectorItem)
-	for _, toSel := range toSels {
-		toKind := selectorItemKind(toSel)
-		if toSel.Match == nil {
-			continue
-		}
-		for _, matchSels := range []*[]relationship.MatchSelectorItem{toSel.Match.From, toSel.Match.To} {
-			if matchSels == nil {
-				continue
-			}
-			for _, mSel := range *matchSels {
-				if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") {
-					key := toKind + "#" + mSel.Kind
-					result[key] = append(result[key], toSel)
-				}
-			}
-		}
-	}
-	return result
 }
 
 // copyMatchSelector creates a deep copy of a MatchSelector, isolating MatchSelectorItem
@@ -560,29 +522,13 @@ func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind st
 	return result
 }
 
-// filterComponentsByKindSetTyped returns components that are feasible for
-// at least one selector indexed under their kind, so a component from a
-// foreign model is dropped before candidate pairing starts.
-func filterComponentsByKindSetTyped(comps []*component.ComponentDefinition, kindSet map[string][]relationship.SelectorItem) []*component.ComponentDefinition {
+// filterComponentsBySelectorsTyped returns components feasible for at least
+// one selector, including its kind and model pattern.
+func filterComponentsBySelectorsTyped(comps []*component.ComponentDefinition, selectors []relationship.SelectorItem) []*component.ComponentDefinition {
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
-		for _, sel := range kindSet[comp.Component.Kind] {
+		for _, sel := range selectors {
 			if isRelationshipFeasible(sel, comp) {
-				result = append(result, comp)
-				break
-			}
-		}
-	}
-	return result
-}
-
-// filterComponentsByToSelectorsTyped returns components that are feasible
-// for at least one to selector, kind and model both matching.
-func filterComponentsByToSelectorsTyped(comps []*component.ComponentDefinition, toSels []relationship.SelectorItem) []*component.ComponentDefinition {
-	var result []*component.ComponentDefinition
-	for _, comp := range comps {
-		for _, toSel := range toSels {
-			if isRelationshipFeasible(toSel, comp) {
 				result = append(result, comp)
 				break
 			}

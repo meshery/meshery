@@ -55,6 +55,7 @@ func TestMatchName(t *testing.T) {
 		{"Namespace", "Namespace", true},
 		{"Namespace", "Service", false},
 		{"Deployment", "Deploy.*", true},
+		{"RoleBinding", "Role", false},
 	}
 
 	for _, tt := range tests {
@@ -355,4 +356,3 @@ func TestCanonicalSeedTypedStructIsAddressIndependent(t *testing.T) {
 		t.Fatalf("canonicalSeed leaked pointer addresses for typed struct:\n  a=%s\n  b=%s", a, b)
 	}
 }
-

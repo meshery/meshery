@@ -373,6 +373,64 @@ func TestIdentifyBindingRelationships_SelectorModelIsolation(t *testing.T) {
 	}
 }
 
+func TestIdentifyBindingRelationshipsSelectorKindPatterns(t *testing.T) {
+	tests := []struct {
+		name string
+		set  func(*relationship.SelectorSetItem)
+	}{
+		{
+			name: "from selector wildcard",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.From[0].Kind = strPtr("*")
+			},
+		},
+		{
+			name: "from selector regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.From[0].Kind = strPtr("Role$")
+			},
+		},
+		{
+			name: "to selector wildcard",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.To[0].Kind = strPtr("*")
+			},
+		},
+		{
+			name: "to selector regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.To[0].Kind = strPtr("ServiceAccount$")
+			},
+		},
+		{
+			name: "from binding match regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				(*ss.Allow.From[0].Match.To)[0].Kind = "RoleBind.*"
+			},
+		},
+		{
+			name: "to binding match regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				(*ss.Allow.To[0].Match.From)[0].Kind = "RoleBind.*"
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			selectorSet := (*relDef.Selectors)[0]
+			tt.set(&selectorSet)
+			(*relDef.Selectors)[0] = selectorSet
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != 1 {
+				t.Fatalf("identified %d relationships, want 1", len(got))
+			}
+		})
+	}
+}
+
 // BenchmarkIdentifyBindingWildcard is BenchmarkIdentifyBinding with a "_"
 // wildcard in the RoleBinding -> ServiceAccount refs, so the generic-map
 // conversion that wildcard resolution needs is part of the measured work.
