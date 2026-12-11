@@ -14,6 +14,93 @@ import (
 	"github.com/meshery/meshery/server/models"
 )
 
+func TestShouldLockUserPreferences(t *testing.T) {
+	tests := []struct {
+		name string
+		req  *http.Request
+		want bool
+	}{
+		{
+			name: "nil request",
+			req:  nil,
+			want: false,
+		},
+		{
+			name: "nil URL",
+			req:  &http.Request{Method: http.MethodPost},
+			want: false,
+		},
+		{
+			name: "system sync GET",
+			req:  httptest.NewRequest(http.MethodGet, "/api/system/sync", nil),
+			want: true,
+		},
+		{
+			name: "system sync POST",
+			req:  httptest.NewRequest(http.MethodPost, "/api/system/sync", nil),
+			want: true,
+		},
+		{
+			name: "adapter manage POST",
+			req:  httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", nil),
+			want: true,
+		},
+		{
+			name: "adapter manage DELETE",
+			req:  httptest.NewRequest(http.MethodDelete, "/api/system/adapter/manage", nil),
+			want: true,
+		},
+		{
+			name: "user prefs GET",
+			req:  httptest.NewRequest(http.MethodGet, "/api/user/prefs", nil),
+			want: false,
+		},
+		{
+			name: "user prefs HEAD",
+			req:  httptest.NewRequest(http.MethodHead, "/api/user/prefs", nil),
+			want: false,
+		},
+		{
+			name: "user prefs OPTIONS",
+			req:  httptest.NewRequest(http.MethodOptions, "/api/user/prefs", nil),
+			want: false,
+		},
+		{
+			name: "user prefs POST",
+			req:  httptest.NewRequest(http.MethodPost, "/api/user/prefs", nil),
+			want: true,
+		},
+		{
+			name: "user prefs PUT",
+			req:  httptest.NewRequest(http.MethodPut, "/api/user/prefs", nil),
+			want: true,
+		},
+		{
+			name: "user prefs PATCH",
+			req:  httptest.NewRequest(http.MethodPatch, "/api/user/prefs", nil),
+			want: true,
+		},
+		{
+			name: "user prefs DELETE",
+			req:  httptest.NewRequest(http.MethodDelete, "/api/user/prefs", nil),
+			want: true,
+		},
+		{
+			name: "unrelated path",
+			req:  httptest.NewRequest(http.MethodPost, "/api/system/version", nil),
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldLockUserPreferences(tc.req); got != tc.want {
+				t.Fatalf("shouldLockUserPreferences(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestAdapterPreferenceLockSetSerializesSameUser(t *testing.T) {
 	var locks adapterPreferenceLockSet
 
