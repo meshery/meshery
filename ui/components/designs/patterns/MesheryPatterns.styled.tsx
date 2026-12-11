@@ -38,6 +38,11 @@ export const SearchWrapper = styled(Box)(({ theme }) => ({
     flexWrap: 'wrap',
     gap: '0.5rem',
   },
+  [theme.breakpoints.down('sm')]: {
+    width: '100%',
+    justifyContent: 'center',
+    gap: '0.5rem',
+  },
 }));
 
 export const BtnText = styled('span')(() => ({
