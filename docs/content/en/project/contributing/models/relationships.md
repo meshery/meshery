@@ -150,6 +150,21 @@ Include:
 - `evaluationQuery`: Deprecated. Set it to `""` as every in-tree definition does; the evaluation engine enters through the fixed `data.relationship_evaluation_policy` package and dispatches on `kind`/`type`/`subType`.
 - `metadata.description`: A characterization of the relationship, its purpose, and constraints.
 
+You can create the JSON file in Meshery UI.
+
+1. Open the Registry's **Relationships** tab and select **Create Relationship**.
+   Enter the file name and choose the relationship's model. Use the model
+   version, definition version, and registry ID to distinguish entries with the
+   same name.
+2. Fill in **Relationship Properties**. In **Selectors**, enter the kind and
+   select the model for each endpoint. For a Service-to-Pod relationship, open
+   **Allow**, set the `from` kind to `Service` and the `to` kind to `Pod`, and
+   choose the Kubernetes model record for each.
+3. Select **Next** to validate the definition against the v1beta2 relationship
+   schema. If validation fails, correct the reported field or model selection
+   and try again. In **JSON Preview**, check both endpoints and select
+   **Download JSON** to save the exact definition shown.
+
 {{% alert title="Use Existing Relationships as Examples" color="info" %}}
 Browse the <a href='https://github.com/meshery/meshery/tree/master/models'>existing relationships in the Meshery repository</a> and the pedagogical examples in <code>.agents/skills/gen-relationship/examples/</code>. For a prior pull request as a template, see <a href='https://github.com/meshery/meshery/pull/9880/files'>PR #9880</a>.
 {{% /alert %}}
