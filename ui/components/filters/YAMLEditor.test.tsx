@@ -192,7 +192,7 @@ describe('YAMLEditor', () => {
     );
     expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v1');
 
-      const nextFilter = {
+    const nextFilter = {
       ...filter,
       id: 'f-2',
       filterResource: JSON.stringify({
