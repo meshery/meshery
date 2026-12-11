@@ -6,12 +6,15 @@ setup() {
 }
 
 teardown() {
-  local model_name
+  local model_name cleanup_status=0
   for model_name in "${search_fixture_models[@]}"; do
     run $MESHERYCTL_BIN model delete "$model_name"
-    assert_success
-    assert_output --partial "has been deleted"
+    if [[ $status -ne 0 || $output != *"has been deleted"* ]]; then
+      printf 'Failed to delete %s (exit %s): %s\n' "$model_name" "$status" "$output" >&2
+      cleanup_status=1
+    fi
   done
+  return "$cleanup_status"
 }
 
 @test "[cut=Model][tg=Model Search] mesheryctl model search displays usage instructions when no query provided" {
