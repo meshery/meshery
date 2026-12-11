@@ -69,7 +69,7 @@ func run(root, modelsDir string, out io.Writer) error {
 		}
 	}
 	if g.heldBack > 0 {
-		fmt.Fprintf(out, "Held back %d relationship definitions. Correct their selector kinds in the Relationships sheet of the Integrations spreadsheet.\n", g.heldBack)
+		fmt.Fprintf(out, "Held back %s. Correct their selector kinds in the Relationships sheet of the Integrations spreadsheet.\n", definitions(g.heldBack))
 	} else {
 		fmt.Fprintln(out, "Every relationship definition the sync wrote names kinds its model has.")
 	}
@@ -92,7 +92,7 @@ func run(root, modelsDir string, out io.Writer) error {
 			}
 			lines = append(lines, fmt.Sprintf("  %s: %s", shown, strings.Join(violations[file], ", ")))
 		}
-		return fmt.Errorf("%d seeded relationship definitions name a kind their model does not have, and no committed definition replaces them:\n%s", len(files), strings.Join(lines, "\n"))
+		return fmt.Errorf("these seeded relationship definitions name a kind their model does not have, and no committed definition replaces them:\n%s", strings.Join(lines, "\n"))
 	}
 	return nil
 }
@@ -177,6 +177,13 @@ func (g *guard) unknownKinds(p string, raw []byte) ([]string, error) {
 		return nil, fmt.Errorf("parsing %s: %w", p, err)
 	}
 	return g.index.UnknownSelectorKinds(definition), nil
+}
+
+func definitions(n int) string {
+	if n == 1 {
+		return "1 relationship definition"
+	}
+	return fmt.Sprintf("%d relationship definitions", n)
 }
 
 // git runs git in dir and returns its standard output.
