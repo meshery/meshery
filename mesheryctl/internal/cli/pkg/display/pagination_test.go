@@ -334,12 +334,12 @@ func TestPromptAsyncPagination(t *testing.T) {
 				&result,
 			)
 
-			if tt.expectError {
+			switch {
+			case tt.errContains != "":
+				assert.ErrorContains(t, err, tt.errContains)
+			case tt.expectError:
 				assert.Error(t, err)
-				if tt.errContains != "" {
-					assert.Contains(t, err.Error(), tt.errContains)
-				}
-			} else {
+			default:
 				assert.NoError(t, err)
 				if tt.expectItem != nil {
 					assert.Equal(t, tt.expectItem.ID, result.ID)
