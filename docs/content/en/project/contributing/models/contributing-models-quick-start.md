@@ -18,11 +18,13 @@ To get started quickly, check out the [Creating Models]({{< ref "guides/configur
 
 ### Contributing a Model Definition
 
-1. Fork the [meshery/meshery.io](https://github.com/meshery/meshery.io) repository.
-1. Create a new branch in your fork of the meshery/meshery.io repository.
-1. Add your model definition to the `collections/_models` directory.
-1. Create a pull request to the meshery/meshery.io repository.
-1. Once your pull request is merged, your model will be available in the next Meshery release.
+1. Fork and clone the [meshery/meshery](https://github.com/meshery/meshery) repository.
+1. Create a new branch in your fork.
+1. Generate or scaffold your model files (for example, using `mesheryctl model init` or `mesheryctl registry generate`) and place the model definition under `models/<model-name>/<model-version>/`.
+1. Commit your signed-off changes (`git commit -s`) and create a pull request to the `meshery/meshery` repository.
+1. Once your pull request is merged, your model will be included in the next Meshery release.
+
+> To publish an exported model to the online [Meshery Catalog](https://meshery.io/catalog), see the [Model Catalog issue template](https://github.com/meshery/meshery/blob/master/.github/ISSUE_TEMPLATE/model-catalog.md).
 
 ### Next Steps
 
