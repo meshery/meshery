@@ -16,6 +16,22 @@ ARCHIVE_DIR=".github/meetings/archive"
 
 CURL_OPTS=(--silent --show-error --location --fail --retry 3 --retry-delay 5 --max-time 30)
 
+# Responses are written to a file and only read once curl succeeds, so data from
+# failed retry attempts can never leak into the captured body.
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+fetch_json() {
+    local url="$1"
+    local output="$TMP_DIR/response.json"
+    rm -f "$output"
+    if curl "${CURL_OPTS[@]}" --output "$output" "$url" 2>/dev/null; then
+        cat "$output"
+    else
+        return 1
+    fi
+}
+
 # Ensure archive directory exists
 mkdir -p "$ARCHIVE_DIR"
 
@@ -23,11 +39,11 @@ echo "Fetching latest posts from $DISCOURSE_URL tag: $TAG"
 
 # Fetch the meetings tag JSON
 # Discourse API: /tag/{tag}.json
-TAG_JSON=$(curl "${CURL_OPTS[@]}" "${DISCOURSE_URL}/tag/${TAG}.json" 2>/dev/null || echo "")
+TAG_JSON=$(fetch_json "${DISCOURSE_URL}/tag/${TAG}.json" || echo "")
 
 if [ -z "$TAG_JSON" ]; then
     echo "Warning: Could not fetch tag JSON, trying alternate URL format"
-    TAG_JSON=$(curl "${CURL_OPTS[@]}" "${DISCOURSE_URL}/tags/${TAG}.json" 2>/dev/null || echo "")
+    TAG_JSON=$(fetch_json "${DISCOURSE_URL}/tags/${TAG}.json" || echo "")
 fi
 
 # Check if we have valid JSON
@@ -88,7 +104,7 @@ echo "Found meeting topic: $TOPIC_TITLE (ID: $TOPIC_ID)"
 
 # Fetch the full topic content
 TOPIC_URL="${DISCOURSE_URL}/t/${TOPIC_SLUG}/${TOPIC_ID}.json"
-TOPIC_DATA=$(curl "${CURL_OPTS[@]}" "$TOPIC_URL" 2>/dev/null || echo "")
+TOPIC_DATA=$(fetch_json "$TOPIC_URL" || echo "")
 
 if [ -z "$TOPIC_DATA" ]; then
     echo "Warning: Could not fetch topic data from $TOPIC_URL"
