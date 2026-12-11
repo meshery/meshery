@@ -68,7 +68,7 @@ jobs:
                 # Extract emails from commit messages
                 gh pr view "$pr" --json commits \
                   --jq '.commits[].messageBody' | \
-                  grep -i "Signed-off-by:" | \
+                  grep -i "^Signed-off-by:" | \
                   sed -n 's/.*<\([^>]*\)>.*/\1/p' | \
                   tr '[:upper:]' '[:lower:]' >> "$emails_file"
               else
