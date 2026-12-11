@@ -34,6 +34,11 @@ Build the MeshSync binary to `bin/meshsync`:
 
 MeshSync runs in one of two modes; run `meshsync --help` for all input parameters.
 
+To check which build a binary is, run `meshsync --version`. It prints the embedded version and
+commit, for example `meshsync version=v1.0.4 commit=1a2b3c4d`, and exits without contacting a
+cluster or broker. A value the build did not embed prints as `unknown`; `make build` embeds
+neither, so a local build prints `meshsync version=unknown commit=unknown`.
+
 **NATS mode** (default) connects to a NATS server and publishes Kubernetes resource updates
 to a subject that the Meshery Broker forwards to Meshery Server - how MeshSync runs when
 deployed alongside Meshery Operator and Broker. For local development, start a NATS server
