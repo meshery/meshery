@@ -373,7 +373,7 @@ func TestInitiateLogin_PersistsRegistrationKey(t *testing.T) {
 
 	// Two providers share the display name "Meshery". The server answers
 	// /api/token with that display name, as RemoteProvider.ExtractToken
-	// does (meshery-provider is l.Name()), and login persists the response
+	// does for a remote alone on its host, and login persists the response
 	// unchanged for later requests. Login must persist the registration
 	// key instead, or later requests would send the shared display name
 	// and route nondeterministically. The providers carry no URL so the
@@ -439,6 +439,70 @@ func TestInitiateLogin_PersistsRegistrationKey(t *testing.T) {
 	}
 	if providerCookie != "cloud-b" {
 		t.Fatalf("authenticated request got meshery-provider cookie %q, want %q", providerCookie, "cloud-b")
+	}
+}
+
+// TestInitiateLogin_InteractiveSendsRegistrationKey picks, at the prompt,
+// each of two remotes on one host that publish one display name; the server
+// registers both. The token request must name the remote picked by its
+// registration key: the server reads the shared display name as naming
+// neither and answers with its provider chooser instead of a token. On this
+// path login persists the server's answer unchanged. The providers carry no
+// URL so the test exercises the token exchange without the browser flow.
+func TestInitiateLogin_InteractiveSendsRegistrationKey(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+
+	provs := map[string]Provider{
+		"provider.invalid":          {ProviderName: "Meshery"},
+		"http://provider.invalid/a": {ProviderName: "Meshery"},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/providers":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(provs)
+		case "/api/token":
+			cookie, err := r.Cookie("meshery-provider")
+			if err != nil {
+				http.Redirect(w, r, "/provider", http.StatusFound)
+				return
+			}
+			if _, registered := provs[cookie.Value]; !registered {
+				http.Redirect(w, r, "/provider", http.StatusFound)
+				return
+			}
+			// A remote sharing its host is answered with its registration
+			// key, as RemoteProvider.ExtractToken exports SharedHostKey.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"meshery-provider":%q,"meshery-token":"tok"}`, cookie.Value)
+		case "/provider":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, "<html>provider chooser</html>")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	keys, _, _ := providerPromptEntries(provs)
+	for picked, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			prompt := providerPrompt
+			t.Cleanup(func() { providerPrompt = prompt })
+			providerPrompt = func(string, []string) (int, error) { return picked, nil }
+
+			data, err := InitiateLogin(newTestMctCfg(server.URL), "")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var persisted map[string]string
+			if err := json.Unmarshal(data, &persisted); err != nil {
+				t.Fatalf("login returned %q, not the token JSON: %v", data, err)
+			}
+			if persisted["meshery-provider"] != key || persisted["meshery-token"] != "tok" {
+				t.Fatalf("persisted %v, want meshery-provider %q and meshery-token %q", persisted, key, "tok")
+			}
+		})
 	}
 }
 
