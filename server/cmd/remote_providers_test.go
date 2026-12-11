@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
@@ -296,6 +299,45 @@ func TestRegisterRemoteProviderRejectsAURLItCannotRequest(t *testing.T) {
 				t.Errorf("ResolveProviderKey(%q) = %q, true; want no match, so the server refuses to start", listed, key)
 			}
 		})
+	}
+}
+
+// TestRegisterRemoteProviderKeepsEachLoginDestination starts a login at each
+// registered provider in one browser. Each must still hold the page its own
+// login asked for: providers on one host used to share one cookie, and a URL
+// with a port named a cookie that was never set.
+func TestRegisterRemoteProviderKeepsEachLoginDestination(t *testing.T) {
+	listed := []string{
+		"http://localhost:9876/a",
+		"http://localhost:9876/b",
+		"https://provider.invalid/a",
+		"https://provider.invalid/b",
+	}
+	_, byURL := registerListed(t, listed...)
+
+	browser := map[string]string{}
+	for _, u := range listed {
+		rp := byURL[u]
+		rp.Log = newRegistrationTestLogger(t)
+		rp.LoginCookieDuration = time.Hour
+		request := httptest.NewRequest(http.MethodGet, "/user/login?ref="+url.QueryEscape("/from/"+u), nil)
+		request = request.WithContext(context.WithValue(request.Context(), models.MesheryServerCallbackURL, "http://meshery.invalid/api/user/token"))
+		response := httptest.NewRecorder()
+		rp.InitiateLogin(response, request, false)
+		for _, cookie := range response.Result().Cookies() {
+			browser[cookie.Name] = cookie.Value
+		}
+	}
+
+	for _, u := range listed {
+		if got, want := browser[byURL[u].RefCookieName], "/from/"+u; got != want {
+			t.Errorf("destination saved for %q = %q, want %q; cookies: %v", u, got, want, browser)
+		}
+	}
+	// A login already under way when the server is upgraded saved its page
+	// under the host's name, which the provider holding that host still reads.
+	if got := byURL["https://provider.invalid/b"].RefCookieName; got != "provider.invalid_ref" {
+		t.Errorf("RefCookieName = %q, want %q", got, "provider.invalid_ref")
 	}
 }
 

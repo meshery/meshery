@@ -90,7 +90,8 @@ type RemoteProvider struct {
 	// host does not identify it alone, and empty otherwise.
 	SharedHostKey string
 
-	SessionName   string
+	// RefCookieName names the cookie holding this provider's post-login
+	// destination. No two registered providers share one.
 	RefCookieName string
 
 	TokenStore               map[string]string

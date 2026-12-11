@@ -365,8 +365,6 @@ func main() {
 		}
 		cp := &models.RemoteProvider{
 			RemoteProviderURL:             parsedURL.String(),
-			RefCookieName:                 parsedURL.Host + "_ref",
-			SessionName:                   parsedURL.Host,
 			TokenStore:                    make(map[string]string),
 			LoginCookieDuration:           1 * time.Hour,
 			SessionPreferencePersister:    &models.SessionPreferencePersister{DB: dbHandler},

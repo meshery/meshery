@@ -10,7 +10,7 @@ import (
 )
 
 // registerRemoteProvider adds rp to provs and returns the key it is
-// registered under. That key is what the provider chooser sends, what the
+// registered under, naming rp's ref cookie after it. That key is what the provider chooser sends, what the
 // meshery-provider cookie carries and what /api/providers is keyed by, so it
 // must be unique and stable across restarts with the same PROVIDER_BASE_URLS.
 //
@@ -52,7 +52,7 @@ func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteP
 	for name, p := range provs {
 		if _, remote := p.(*models.RemoteProvider); !remote && strings.EqualFold(name, key) {
 			urlKey := fullURLKey(rp.RemoteProviderURL)
-			provs[urlKey] = rp
+			setKey(provs, urlKey, rp)
 			rp.SharedHostKey = urlKey
 			log.Infof("the host of remote provider %q is the name of the %q provider; %q is registered under %q.", rp.RemoteProviderURL, name, rp.RemoteProviderURL, urlKey)
 			return urlKey, nil
@@ -61,14 +61,38 @@ func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteP
 
 	if earlier, ok := provs[key].(*models.RemoteProvider); ok {
 		earlierKey := fullURLKey(earlier.RemoteProviderURL)
-		provs[earlierKey] = earlier
+		setKey(provs, earlierKey, earlier)
 		earlier.SharedHostKey, rp.SharedHostKey = earlierKey, key
 		log.Infof("remote providers %q and %q share the host %q: %q is registered under %q and %q under %q.", earlier.RemoteProviderURL, rp.RemoteProviderURL, key, rp.RemoteProviderURL, key, earlier.RemoteProviderURL, earlierKey)
 	} else if sharedHost {
 		rp.SharedHostKey = key
 	}
-	provs[key] = rp
+	setKey(provs, key, rp)
 	return key, nil
+}
+
+// setKey registers rp under key. The ref cookie follows the key, so that a
+// login at one provider cannot overwrite the destination another one saved.
+func setKey(provs map[string]models.Provider, key string, rp *models.RemoteProvider) {
+	provs[key] = rp
+	rp.RefCookieName = refCookieName(key)
+}
+
+// refCookieName is key + "_ref", with every byte but letters, digits, '.',
+// '-' and '_' percent-encoded: http.SetCookie silently drops a cookie whose
+// name holds a ':' or '/', as a key with a port or a full URL does. '%' is
+// encoded too, so two keys cannot yield one name.
+func refCookieName(key string) string {
+	var name strings.Builder
+	for _, b := range []byte(key) {
+		switch {
+		case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9', b == '.', b == '-', b == '_':
+			name.WriteByte(b)
+		default:
+			fmt.Fprintf(&name, "%%%02X", b)
+		}
+	}
+	return name.String() + "_ref"
 }
 
 // fullURLKey is the key of a remote that does not hold its host's key: its
