@@ -1,0 +1,215 @@
+"""Tests for GraphQL schema vs docs/content/en/reference/graphql-apis.md parity (Issue #21171)."""
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_graphql_docs_sync import check_sync, get_repo_root  # noqa: E402
+
+
+class GraphQLDocsSyncTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = get_repo_root()
+        cls.schema_text = (
+            root / "server" / "internal" / "graphql" / "schema" / "schema.graphql"
+        ).read_text(encoding="utf-8")
+        cls.doc_text = (
+            root / "docs" / "content" / "en" / "reference" / "graphql-apis.md"
+        ).read_text(encoding="utf-8")
+
+    def test_live_schema_and_docs_are_in_sync(self) -> None:
+        errors = check_sync(self.schema_text, self.doc_text)
+        self.assertEqual(errors, [])
+
+    def test_detects_missing_field(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="perfprofilemetadata"></a>`metadata` | [`Map`](#map) |  |\n',
+            "",
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(any("PerfProfile: missing field `metadata`" in e for e in errors))
+
+    def test_detects_stale_renamed_field(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="perfprofileowner"></a>`owner` | [`String!`](#string) |  |',
+            '| <a id="perfprofileuser_id"></a>`user_id` | [`String!`](#string) |  |',
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(any("PerfProfile: missing field `owner`" in e for e in errors))
+        self.assertTrue(any("PerfProfile: stale field `user_id`" in e for e in errors))
+
+    def test_detects_field_type_mismatch(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="perfprofileowner"></a>`owner` | [`String!`](#string) |  |',
+            '| <a id="perfprofileowner"></a>`owner` | [`String`](#string) |  |',
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(
+            any("PerfProfile.owner: documented type `String` != schema `String!`" in e for e in errors)
+        )
+
+    def test_detects_stale_removed_object_type(self) -> None:
+        stale_section = (
+            "\n### `Resource`\n\n#### **Fields**\n\n"
+            "| Name | Type | Description |\n| ---- | ---- | ----------- |\n"
+            '| <a id="resourcecount"></a>`count` | [`Int!`](#int) |  |\n'
+        )
+        drifted_doc = self.doc_text.replace("### `TelemetryComp`", stale_section + "\n### `TelemetryComp`")
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(any("Object types: stale section `Resource`" in e for e in errors))
+
+    def test_detects_missing_enum_value(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="meshsynceventtypedeleted"></a>`DELETED` |  |\n',
+            "",
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(
+            any("Enum MeshSyncEventType: missing value `DELETED`" in e for e in errors)
+        )
+
+    def test_detects_missing_query_argument(self) -> None:
+        drifted_doc = self.doc_text.replace(
+            '| <a id="queryfetchresultsprofileid"></a>`profileID` | [`String!`](#string) |  |\n',
+            "",
+        )
+        errors = check_sync(self.schema_text, drifted_doc)
+        self.assertTrue(
+            any("Query.fetchResults: missing field `profileID`" in e for e in errors)
+        )
+
+    def test_rejects_field_with_arguments(self) -> None:
+        schema_with_arguments = self.schema_text.replace(
+            "  concurrent_request: Int!\n",
+            "  concurrent_request(limit: Int): Int!\n",
+            1,
+        )
+        self.assertNotEqual(schema_with_arguments, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "cannot parse"):
+            check_sync(schema_with_arguments, self.doc_text)
+
+    def test_rejects_unsupported_definitions(self) -> None:
+        definitions = {
+            "interface": "interface Node {\n  id: ID!\n}",
+            "union": "union SearchResult = PerfProfile | TelemetryComp",
+            "extend": "extend type PerfProfile {\n  extra: String\n}",
+        }
+        for keyword, definition in definitions.items():
+            with self.subTest(keyword=keyword):
+                with self.assertRaisesRegex(ValueError, "Unsupported GraphQL definition"):
+                    check_sync(f"{self.schema_text}\n{definition}\n", self.doc_text)
+
+    def test_accepts_float_scalar_section(self) -> None:
+        doc_with_float = self.doc_text.replace(
+            "### `ID`\n",
+            "### `Float`\n\nSigned double-precision floating-point value.\n\n### `ID`\n",
+            1,
+        )
+        self.assertNotEqual(doc_with_float, self.doc_text)
+        self.assertEqual(check_sync(self.schema_text, doc_with_float), [])
+
+    def test_rejects_operation_trailing_field_text(self) -> None:
+        schema_with_trailing_field = self.schema_text.replace(
+            "  ): Status!  @KubernetesMiddleware\n",
+            "  ): Status!  @KubernetesMiddleware undocumentedQuery: Status!\n",
+            1,
+        )
+        self.assertNotEqual(schema_with_trailing_field, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "cannot parse"):
+            check_sync(schema_with_trailing_field, self.doc_text)
+
+    def test_rejects_annotated_type_declaration(self) -> None:
+        schema_with_annotation = (
+            f"{self.schema_text}\n"
+            "directive @doc on OBJECT\n"
+            "type Undocumented @doc {\n  value: String\n}\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Unsupported GraphQL type declaration"):
+            check_sync(schema_with_annotation, self.doc_text)
+
+    def test_rejects_annotated_root_types(self) -> None:
+        for root in ("Query", "Mutation"):
+            with self.subTest(root=root):
+                schema_with_annotation = self.schema_text.replace(
+                    f"type {root} {{", f"type {root} @doc {{", 1
+                )
+                self.assertNotEqual(schema_with_annotation, self.schema_text)
+                with self.assertRaisesRegex(
+                    ValueError, "Unsupported GraphQL type declaration"
+                ):
+                    check_sync(schema_with_annotation, self.doc_text)
+
+    def test_rejects_field_with_adjacent_definition(self) -> None:
+        schema_with_adjacent_field = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map @deprecated(reason: "legacy") undocumented: String\n',
+            1,
+        )
+        self.assertNotEqual(schema_with_adjacent_field, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "cannot parse"):
+            check_sync(schema_with_adjacent_field, self.doc_text)
+
+    def test_accepts_field_directives(self) -> None:
+        schema_with_directive = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map @deprecated(reason: "legacy")\n',
+            1,
+        )
+        self.assertNotEqual(schema_with_directive, self.schema_text)
+        self.assertEqual(check_sync(schema_with_directive, self.doc_text), [])
+
+    def test_rejects_argument_default(self) -> None:
+        schema_with_default = self.schema_text.replace(
+            "profileID: String!): PerfPageResult!",
+            'profileID: String! = "default-profile"): PerfPageResult!',
+            1,
+        )
+        self.assertNotEqual(schema_with_default, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "argument default"):
+            check_sync(schema_with_default, self.doc_text)
+
+    def test_rejects_scalar_second_declaration_on_same_line(self) -> None:
+        schema_with_two_scalars = self.schema_text.replace(
+            "scalar Any\n", "scalar Any scalar Extra\n", 1
+        )
+        self.assertNotEqual(schema_with_two_scalars, self.schema_text)
+        with self.assertRaisesRegex(ValueError, "scalar declaration"):
+            check_sync(schema_with_two_scalars, self.doc_text)
+
+    def test_accepts_field_name_starting_with_scalar(self) -> None:
+        schema_with_scalar_field = self.schema_text.replace(
+            "  metadata: Map\n", "  scalarMetadata: Map\n", 1
+        )
+        self.assertNotEqual(schema_with_scalar_field, self.schema_text)
+        doc_with_scalar_field = self.doc_text.replace(
+            '| <a id="perfprofilemetadata"></a>`metadata` | [`Map`](#map) |  |',
+            '| <a id="perfprofilemetadata"></a>`scalarMetadata` | [`Map`](#map) |  |',
+            1,
+        )
+        self.assertNotEqual(doc_with_scalar_field, self.doc_text)
+        self.assertEqual(
+            check_sync(schema_with_scalar_field, doc_with_scalar_field), []
+        )
+
+    def test_resolves_non_null_mutation_input(self) -> None:
+        schema_with_non_null_input = self.schema_text.replace(
+            "changeAdapterStatus(input: AdapterStatusInput): Status!",
+            "changeAdapterStatus(input: AdapterStatusInput!): Status!",
+            1,
+        )
+        self.assertNotEqual(schema_with_non_null_input, self.schema_text)
+        doc_with_non_null_input = self.doc_text.replace(
+            "**Input type:** `AdapterStatusInput`",
+            "**Input type:** `AdapterStatusInput!`",
+            1,
+        )
+        self.assertNotEqual(doc_with_non_null_input, self.doc_text)
+        self.assertEqual(
+            check_sync(schema_with_non_null_input, doc_with_non_null_input), []
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
