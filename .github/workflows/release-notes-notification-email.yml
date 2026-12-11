@@ -29,12 +29,40 @@ jobs:
     runs-on: "ubuntu-24.04"
     steps:
       - name: grab release notes
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
-          curl https://raw.githubusercontent.com/meshery/meshery/master/docs/content/en/project/releases/${{inputs.release-tag}}.md | sed -e '1,5d' > meshery-release-notification.html
-          echo "
-          
-          ## 🛝 Access ${{inputs.release-tag}} in the [Meshery Playground](https://playground.meshery.io) 
-          " >> meshery-release-notification.html
+          set -euo pipefail
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "::error::release-tag input is required"
+            exit 1
+          fi
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release-tag must be a stable release tag such as v1.0.86, got: ${RELEASE_TAG}"
+            exit 1
+          fi
+          tmp_notes="$(mktemp)"
+          trap 'rm -f "$tmp_notes"' EXIT
+          curl -fsSL "https://raw.githubusercontent.com/meshery/meshery/master/docs/content/en/project/releases/${RELEASE_TAG}.md" -o "$tmp_notes"
+          awk '
+            NR == 1 && /^---[[:space:]]*$/ { in_fm = 1; next }
+            in_fm && /^---[[:space:]]*$/ { in_fm = 0; skip_blank = 1; next }
+            in_fm { next }
+            skip_blank && /^[[:space:]]*$/ { next }
+            { skip_blank = 0; print }
+            END {
+              if (in_fm) {
+                print "::error::release notes front matter is never closed" > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' "$tmp_notes" > meshery-release-notification.html
+          if ! grep -q '[^[:space:]]' meshery-release-notification.html; then
+            echo "::error::release notes for ${RELEASE_TAG} are empty after stripping front matter"
+            exit 1
+          fi
+          printf '\n## 🛝 Access %s in the [Meshery Playground](https://playground.meshery.io)\n' "$RELEASE_TAG" >> meshery-release-notification.html
       - name: Send email
         uses: dawidd6/action-send-mail@v6
         with:
@@ -70,7 +98,5 @@ jobs:
           ignore_cert: true
           # Optional converting Markdown to HTML (set content_type to text/html too):
           convert_markdown: false
-          # Optional attachments:
-          attachments: attachments.zip,git.diff,./dist/static/*.js
           # Optional priority: 'high', 'normal' (default) or 'low'
           priority: low
