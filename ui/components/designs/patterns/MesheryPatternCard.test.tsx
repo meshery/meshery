@@ -1,7 +1,23 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+let mockThemeMode: 'light' | 'dark' = 'light';
+
+const lightThemePalette = {
+  mode: 'light',
+  icon: { default: '#15272F' },
+  text: { secondary: '#3C494F' },
+  background: { constant: { white: '#F6F8F8' } },
+};
+
+const darkThemePalette = {
+  mode: 'dark',
+  icon: { default: '#D2D8DA' },
+  text: { secondary: '#B1B9BC' },
+  background: { constant: { white: '#F6F8F8' } },
+};
 
 vi.mock('@/utils/can', () => ({
   default: () => true,
@@ -40,15 +56,14 @@ vi.mock('@sistent/sistent', () => {
         {children}
       </button>
     ),
-    Typography: ({ children }: any) => <span>{children}</span>,
+    Typography: ({ children, variant: _variant, component: _component, ...props }: any) => (
+      <span {...props}>{children}</span>
+    ),
     CustomTooltip: ({ children }: any) => <div>{children}</div>,
     Link: ({ children }: any) => <a>{children}</a>,
     Avatar: () => <div data-testid="avatar" />,
     useTheme: () => ({
-      palette: {
-        icon: { default: 'icon-default' },
-        background: { constant: { white: 'white' } },
-      },
+      palette: mockThemeMode === 'dark' ? darkThemePalette : lightThemePalette,
     }),
     useHasPermission: () => true,
     VisibilityChipMenu: ({ value }: any) => <div data-testid="visibility-chip">{value}</div>,
@@ -62,8 +77,8 @@ vi.mock('@sistent/sistent', () => {
 });
 
 vi.mock('@/assets/icons', () => ({
-  Delete: () => <svg data-testid="delete-icon" />,
-  Save: () => <svg data-testid="save-icon" />,
+  Delete: ({ fill, ...props }: any) => <svg data-testid="delete-icon" fill={fill} {...props} />,
+  Save: ({ fill, ...props }: any) => <svg data-testid="save-icon" fill={fill} {...props} />,
   Public: () => <svg data-testid="public-icon" />,
   GetApp: () => <svg data-testid="get-app-icon" />,
   DoneAll: () => <svg data-testid="done-all-icon" />,
@@ -176,6 +191,10 @@ vi.mock('./ActionButton', () => ({
 import MesheryPatternCard from './MesheryPatternCard';
 
 describe('MesheryPatternCard', () => {
+  beforeEach(() => {
+    mockThemeMode = 'light';
+  });
+
   const defaultProps = {
     id: 'pattern-1',
     name: 'Sample Pattern',
@@ -218,5 +237,49 @@ describe('MesheryPatternCard', () => {
     render(<MesheryPatternCard {...defaultProps} isReadOnly={true} />);
 
     expect(screen.queryByTestId('pattern-btn-action-delete')).not.toBeInTheDocument();
+  });
+
+  it('uses theme.palette.icon.default for card-back Save and Delete icons in light and dark modes', () => {
+    mockThemeMode = 'light';
+    const { rerender } = render(<MesheryPatternCard {...defaultProps} isReadOnly={false} />);
+
+    let saveIcon = within(screen.getByTestId('pattern-btn-save')).getByTestId('save-icon');
+    let deleteIcon = within(screen.getByTestId('pattern-btn-delete')).getByTestId('delete-icon');
+
+    expect(saveIcon).toHaveAttribute('fill', lightThemePalette.icon.default);
+    expect(saveIcon).not.toHaveAttribute('fill', lightThemePalette.background.constant.white);
+    expect(deleteIcon).toHaveAttribute('fill', lightThemePalette.icon.default);
+    expect(deleteIcon).not.toHaveAttribute('fill', lightThemePalette.background.constant.white);
+
+    mockThemeMode = 'dark';
+    rerender(<MesheryPatternCard {...defaultProps} isReadOnly={false} />);
+
+    saveIcon = within(screen.getByTestId('pattern-btn-save')).getByTestId('save-icon');
+    deleteIcon = within(screen.getByTestId('pattern-btn-delete')).getByTestId('delete-icon');
+
+    expect(saveIcon).toHaveAttribute('fill', darkThemePalette.icon.default);
+    expect(deleteIcon).toHaveAttribute('fill', darkThemePalette.icon.default);
+  });
+
+  it('uses theme.palette.text.secondary for Modified On and Created at timestamps in light and dark modes', () => {
+    mockThemeMode = 'light';
+    const { rerender } = render(<MesheryPatternCard {...defaultProps} />);
+
+    expect(screen.getByTestId('pattern-card-modified-on')).toHaveStyle({
+      color: lightThemePalette.text.secondary,
+    });
+    expect(screen.getByTestId('pattern-card-created-at')).toHaveStyle({
+      color: lightThemePalette.text.secondary,
+    });
+
+    mockThemeMode = 'dark';
+    rerender(<MesheryPatternCard {...defaultProps} />);
+
+    expect(screen.getByTestId('pattern-card-modified-on')).toHaveStyle({
+      color: darkThemePalette.text.secondary,
+    });
+    expect(screen.getByTestId('pattern-card-created-at')).toHaveStyle({
+      color: darkThemePalette.text.secondary,
+    });
   });
 });
