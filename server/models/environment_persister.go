@@ -341,7 +341,8 @@ func (ep *EnvironmentPersister) GetEnvironmentConnections(environmentID core.Uui
 		return nil, ErrDBConnection
 	}
 	// Sanitize the order input
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = mapConnectionOrderAlias(order)
+	order = SanitizeOrderInput(order, connectionOrderColumns)
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
 	}
