@@ -2,6 +2,7 @@ package relationships
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,6 +30,12 @@ func TestGenerateErrorOutput(t *testing.T) {
 		ErrorSubstring string
 		ExpectedError  error
 	}{
+		{
+			Name:          "rejects positional arguments before processing the CSV",
+			Args:          []string{"generate", "extra", "--file", "relationships.csv"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("too many arguments specified\n\nUsage: mesheryctl relationship generate [flags]\nRun 'mesheryctl relationship generate --help' to see detailed help message")),
+		},
 		{
 			Name:           "Given no input flags, when generate runs, then it errors with missing required flag",
 			Args:           []string{"generate"},
