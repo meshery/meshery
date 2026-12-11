@@ -72,6 +72,16 @@ jobs:
             echo "::error::allure-path and project inputs must be non-empty."
             exit 1
           fi
+          case "$RESULTS_SUBDIR" in
+            /*|*../*|*/..|..|*/../*|*\\*)
+              echo "::error::Invalid allure-path (absolute paths and '..' traversal are not allowed): ${RESULTS_SUBDIR}"
+              exit 1
+              ;;
+          esac
+          if ! [[ "$PROJECT" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$PROJECT" == *".."* ]]; then
+            echo "::error::Invalid project name (must match ^[A-Za-z0-9._-]+$ without '..'): ${PROJECT}"
+            exit 1
+          fi
           make project-results-sync RESULTS_DIR="./${RESULTS_SUBDIR}" PROJECT="${PROJECT}"
     
       - name: Commit & push to qa
@@ -84,4 +94,3 @@ jobs:
             commit_user_email: ci@meshery.io
         env:
             GITHUB_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
-
