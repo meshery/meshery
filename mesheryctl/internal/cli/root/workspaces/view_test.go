@@ -123,6 +123,28 @@ func TestViewWorkspace(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    expectedViewFlagError("invalid", testOrgId),
 		},
+		{
+			Name:             "given whitespace-only orgId when running workspace view then report orgId as missing",
+			Args:             []string{"view", testWorkspaceID, "--orgId", "   "},
+			HttpMethod:       "GET",
+			HttpStatusCode:   200,
+			URL:              fmt.Sprintf("/%s/%s?orgId=%s", workspacesApiPath, testWorkspaceID, testOrgId),
+			Fixture:          "view.workspace.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    expectedViewFlagError("yaml", ""),
+		},
+		{
+			Name:             "given orgId with surrounding whitespace when running workspace view then display workspace details",
+			Args:             []string{"view", testWorkspaceID, "--orgId", "  " + testOrgId + "  "},
+			HttpMethod:       "GET",
+			HttpStatusCode:   200,
+			URL:              fmt.Sprintf("/%s/%s?orgId=%s", workspacesApiPath, testWorkspaceID, testOrgId),
+			Fixture:          "view.workspace.api.response.golden",
+			ExpectedResponse: "view.workspace.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	utils.InvokeMesheryctlTestCommand(t, update, WorkSpaceCmd, tests, currDir, "workspace")
