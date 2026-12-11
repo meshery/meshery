@@ -57,7 +57,7 @@ Meshery uses the **OpenAPI v3** specification with a **modular, versioned, and e
 
 Before contributing, ensure you have the following installed:
 
-### 1. Go (v1.26.4+)
+### 1. Go (version specified in `meshery/schemas/go.mod`, currently v1.26.4+)
 
 ```bash
 # Verify installation
@@ -1158,10 +1158,9 @@ Before submitting a PR, verify:
   **Steps:**
   - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
   - Update `<construct>.yaml` if new properties are needed
-  - Run (note that `make generate-golang` runs `bundle-openapi` first so `make generate-ts` sees the updated bundle):
+  - Run (`bundle-openapi` is a `Makefile` prerequisite of `generate-golang`, not `generate-ts`, so running `make generate-golang` first updates the OpenAPI bundle before TypeScript generation):
   ```bash 
-  make generate-golang
-  make generate-ts
+  make generate-golang && make generate-ts
   ```
   - Implement the CLI logic
   - Add tests (Check existing unit tests for format)
@@ -1180,10 +1179,9 @@ Before submitting a PR, verify:
   **Steps:**
   - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
   - Update `<construct>.yaml` if new properties are needed
-  - Run (note that `make generate-golang` runs `bundle-openapi` first so `make generate-ts` sees the updated bundle):
+  - Run (`bundle-openapi` is a `Makefile` prerequisite of `generate-golang`, not `generate-ts`, so running `make generate-golang` first updates the OpenAPI bundle before TypeScript generation):
   ```bash 
-  make generate-golang
-  make generate-ts
+  make generate-golang && make generate-ts
   ```
   - Update the CLI logic
   - Add/Adjust tests if needed
