@@ -12,6 +12,7 @@ function RJSFWrapper(props) {
     formData,
     jsonSchema,
     onChange,
+    debounceChanges = true,
     hideTitle,
     uiSchema = {},
     formRef = null,
@@ -27,6 +28,7 @@ function RJSFWrapper(props) {
   const [isLoading, setIsLoading] = React.useState(true);
 
   React.useEffect(() => {
+    if (!debounceChanges) return;
     // Apply debouncing mechanism for the state propagation
     const timer = setTimeout(() => {
       // callback fired, that triggers save operations, and other related side-effects
@@ -34,7 +36,7 @@ function RJSFWrapper(props) {
     }, 400);
 
     return () => clearTimeout(timer);
-  }, [data]);
+  }, [data, debounceChanges]);
 
   React.useEffect(() => {
     const rjsfSchema = getRefinedJsonSchema(jsonSchema, hideTitle, errorHandler);
@@ -62,6 +64,7 @@ function RJSFWrapper(props) {
         liveValidate={liveValidate}
         onChange={(e) => {
           setData(e.formData);
+          if (!debounceChanges) onChange?.(e.formData);
         }}
         jsonSchema={jsonSchema}
         {...restProps}
