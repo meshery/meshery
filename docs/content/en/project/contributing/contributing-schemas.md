@@ -1158,10 +1158,10 @@ Before submitting a PR, verify:
   **Steps:**
   - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
   - Update `<construct>.yaml` if new properties are needed
-  - Run:
+  - Run (note that `make generate-golang` runs `bundle-openapi` first so `make generate-ts` sees the updated bundle):
   ```bash 
-  make generate-ts
   make generate-golang
+  make generate-ts
   ```
   - Implement the CLI logic
   - Add tests (Check existing unit tests for format)
@@ -1180,10 +1180,10 @@ Before submitting a PR, verify:
   **Steps:**
   - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
   - Update `<construct>.yaml` if new properties are needed
-  - Run:
+  - Run (note that `make generate-golang` runs `bundle-openapi` first so `make generate-ts` sees the updated bundle):
   ```bash 
-  make generate-ts
   make generate-golang
+  make generate-ts
   ```
   - Update the CLI logic
   - Add/Adjust tests if needed
