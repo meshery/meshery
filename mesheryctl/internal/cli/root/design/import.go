@@ -236,7 +236,7 @@ func isWindowsDrivePath(file string) bool {
 		return false
 	}
 	drive := file[0]
-	if !((drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')) {
+	if (drive < 'a' || drive > 'z') && (drive < 'A' || drive > 'Z') {
 		return false
 	}
 	// A drive letter followed by "//" is a single-letter URL scheme such as
