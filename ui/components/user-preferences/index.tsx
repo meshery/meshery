@@ -52,6 +52,7 @@ import {
   useGetUserPrefQuery,
   useUpdateUserPrefMutation,
   useUpdateUserPrefWithContextMutation,
+  isPreferenceSavedLocallyError,
 } from '@/rtk-query/user';
 import { ThemeTogglerCore } from '@/theme/hooks';
 import { SecondaryTab, SecondaryTabs } from '../dashboard/style';
@@ -60,6 +61,9 @@ import { toggleCatalogContent, updateProgress } from '@/store/slices/mesheryUi';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../general/error-404/index';
 import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
+
+const PREFERENCE_SAVED_LOCALLY_WARNING =
+  'Your preference was saved locally, but remote synchronization was not queued.';
 
 interface ThemeTogglerProps {
   handleUpdateUserPref: (_theme: string) => void;
@@ -204,7 +208,15 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
-      .catch(() => {
+      .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          lastSavedCatalogContentRef.current = catalogContent;
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
         const saved = lastSavedCatalogContentRef.current;
         setCatalogContent(saved);
         dispatch(toggleCatalogContent({ catalogVisibility: saved }));
@@ -263,7 +275,19 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
           notify({ message: msg, event_type: val ? EVENT_TYPES.SUCCESS : EVENT_TYPES.INFO });
         }
       })
-      .catch(() => {
+      .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          // The backend committed this preference locally. Keep the UI in
+          // sync with that saved value, while warning that remote sync is pending.
+          lastSavedAnalyticsRef.current = JSON.parse(requestBody);
+          updateProgress({ showProgress: false });
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
+
         // The switch was flipped before the request; put it back so it
         // matches the preference that is still saved.
         const saved = lastSavedAnalyticsRef.current;
