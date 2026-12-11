@@ -15,9 +15,9 @@ import (
 // /api/providers is keyed by, so it must be unique and stable across restarts
 // with the same PROVIDER_BASE_URLS.
 //
-// A remote is keyed by its URL host in lower case, as host names ignore case.
-// When a later URL shares that host, the later one takes the host key and the
-// earlier one moves to its fullURLKey:
+// A remote is keyed by its URL host in lower case, as host names ignore case,
+// made cookieSafe. When a later URL shares that host, the later one takes the
+// host key and the earlier one moves to its fullURLKey:
 //   - a cookie holding the host keeps routing to the last listed URL on that
 //     host, as it did when only one URL per host was registered;
 //   - every listed URL stays registered, and PROVIDER set to any listed URL
@@ -49,7 +49,7 @@ func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteP
 		}
 	}
 
-	key := strings.ToLower(u.Host)
+	key := cookieSafe(strings.ToLower(u.Host))
 	// A provider that is not a remote, such as Local, keeps its name and its
 	// aliases in every letter case, because lookups normalize and ignore case:
 	// a remote keyed "none" would be read as Local and never selected.
@@ -90,20 +90,29 @@ func refCookieName(key string) string {
 }
 
 // fullURLKey is the key of a remote that does not hold its host's key: its
-// URL, which holds a "://" and so never equals a host key.
-//
-// The key travels in a cookie, and http.SetCookie silently drops '"', ';',
-// '\' and every byte outside printable ASCII from a value. A URL holding any
-// of them is keyed by its cookieToken instead, which holds neither ':' nor
-// '/': it can equal no host key and no listed URL, so PROVIDER naming another
-// URL never resolves to it.
+// URL, made cookieSafe. A URL left as it is holds a "://", which no host key
+// does.
 func fullURLKey(providerURL string) string {
-	for _, b := range []byte(providerURL) {
-		if b < 0x20 || b >= 0x7f || strings.IndexByte(`";\`, b) >= 0 {
-			return cookieToken(providerURL)
+	return cookieSafe(providerURL)
+}
+
+// cookieSafe is s, or its cookieToken when s holds a byte http.SetCookie
+// silently drops from a cookie value ('"', ';', '\' or one outside printable
+// ASCII) or a '%'. Every key travels in the meshery-provider cookie, and one
+// that loses bytes on the way names no provider when it comes back.
+//
+// A '%' is tokenized as well, because url.Parse unescapes "%25" in a host to
+// '%': a host could otherwise read as another remote's token, and two remotes
+// would claim one key. So a key holds a '%' exactly when it is a token, and a
+// token, holding no ':', equals no listed URL: PROVIDER naming another URL
+// never resolves to it.
+func cookieSafe(s string) string {
+	for _, b := range []byte(s) {
+		if b < 0x20 || b >= 0x7f || strings.IndexByte(`";\%`, b) >= 0 {
+			return cookieToken(s)
 		}
 	}
-	return providerURL
+	return s
 }
 
 // cookieToken is s with every byte but letters, digits, '.', '-' and '_'

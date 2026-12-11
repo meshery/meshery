@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,38 +151,41 @@ func TestRegisterRemoteProviderGivesTheHostToTheLastListing(t *testing.T) {
 	}
 }
 
-// TestRegisterRemoteProviderKeySurvivesTheCookie covers an earlier URL on a
-// shared host, keyed by its URL, whose path holds characters http.SetCookie
-// drops. The provider chosen is the one the meshery-provider cookie carries
-// back on the next request.
+// TestRegisterRemoteProviderKeySurvivesTheCookie covers keys holding bytes
+// http.SetCookie drops from a value: an earlier URL on a shared host, keyed by
+// its URL, whose path holds them, and a host outside ASCII, which keys both
+// URLs on it. The provider chosen is the one the meshery-provider cookie
+// carries back on the next request.
 func TestRegisterRemoteProviderKeySurvivesTheCookie(t *testing.T) {
-	later := "https://provider.invalid/later"
-	for _, earlier := range []string{
-		"https://provider.invalid/a;b",
-		`https://provider.invalid/a"b`,
-		`https://provider.invalid/a\b`,
-		"https://provider.invalid/équipe",
+	for _, listed := range [][]string{
+		{"https://provider.invalid/a;b", "https://provider.invalid/later"},
+		{`https://provider.invalid/a"b`, "https://provider.invalid/later"},
+		{`https://provider.invalid/a\b`, "https://provider.invalid/later"},
+		{"https://provider.invalid/équipe", "https://provider.invalid/later"},
+		{"https://éxample.invalid/a", "https://éxample.invalid/b"},
 	} {
-		t.Run(earlier, func(t *testing.T) {
-			provs, byURL := registerListed(t, earlier, later)
+		t.Run(listed[0], func(t *testing.T) {
+			provs, byURL := registerListed(t, listed...)
 
-			chosen, ok := models.ResolveProviderKey(earlier, provs)
-			if !ok || provs[chosen] != byURL[earlier] {
-				t.Fatalf("ResolveProviderKey(%q) = %q, %v; want the key of that URL", earlier, chosen, ok)
-			}
-			response := httptest.NewRecorder()
-			http.SetCookie(response, &http.Cookie{Name: "meshery-provider", Value: chosen})
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
-			for _, cookie := range response.Result().Cookies() {
-				request.AddCookie(cookie)
-			}
-			sent, err := request.Cookie("meshery-provider")
-			if err != nil {
-				t.Fatalf("request.Cookie() failed with error: %v", err)
-			}
+			for _, providerURL := range listed {
+				chosen, ok := models.ResolveProviderKey(providerURL, provs)
+				if !ok || provs[chosen] != byURL[providerURL] {
+					t.Fatalf("ResolveProviderKey(%q) = %q, %v; want the key of that URL", providerURL, chosen, ok)
+				}
+				response := httptest.NewRecorder()
+				http.SetCookie(response, &http.Cookie{Name: "meshery-provider", Value: chosen})
+				request := httptest.NewRequest(http.MethodGet, "/", nil)
+				for _, cookie := range response.Result().Cookies() {
+					request.AddCookie(cookie)
+				}
+				sent, err := request.Cookie("meshery-provider")
+				if err != nil {
+					t.Fatalf("request.Cookie() failed with error: %v", err)
+				}
 
-			if key, ok := models.ResolveProviderKey(sent.Value, provs); !ok || provs[key] != byURL[earlier] {
-				t.Errorf("cookie %q resolved to %q, %v; want the provider at %q", sent.Value, key, ok, earlier)
+				if key, ok := models.ResolveProviderKey(sent.Value, provs); !ok || provs[key] != byURL[providerURL] {
+					t.Errorf("cookie %q resolved to %q, %v; want the provider at %q", sent.Value, key, ok, providerURL)
+				}
 			}
 		})
 	}
@@ -197,6 +201,26 @@ func TestRegisterRemoteProviderPinsTheHostHolderInAnyLetterCase(t *testing.T) {
 	for range 100 {
 		if key, ok := models.ResolveProviderKey("PROVIDER.INVALID", provs); !ok || key != "provider.invalid" {
 			t.Fatalf("ResolveProviderKey(%q) = %q, %v; want %q", "PROVIDER.INVALID", key, ok, "provider.invalid")
+		}
+	}
+}
+
+// TestRegisterRemoteProviderKeepsKeysDistinctInAnyLetterCase lists, after an
+// earlier URL on a shared host keyed by its cookieToken, a host url.Parse
+// unescapes to that token in lower case. PROVIDER may name a key in any letter
+// case, and matchProviderKeys relies on registration keeping keys distinct
+// that way, so each key in either case must pin the remote registered under it.
+func TestRegisterRemoteProviderKeepsKeysDistinctInAnyLetterCase(t *testing.T) {
+	provs, _ := registerListed(t, "https://provider.invalid/é", "https://provider.invalid/later", "https://https%253A%252F%252Fprovider.invalid%252F%25C3%25A9/")
+
+	for key, p := range provs {
+		if _, remote := p.(*models.RemoteProvider); !remote {
+			continue
+		}
+		for _, named := range []string{strings.ToLower(key), strings.ToUpper(key)} {
+			if got, ok := models.ResolveProviderKey(named, provs); !ok || provs[got] != p {
+				t.Errorf("ResolveProviderKey(%q) = %q, %v; want the remote registered under %q", named, got, ok, key)
+			}
 		}
 	}
 }
