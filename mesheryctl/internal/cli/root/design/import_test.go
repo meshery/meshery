@@ -352,6 +352,21 @@ func TestImportCmdFlagValidationAndSchemes(t *testing.T) {
 		}
 	})
 
+	t.Run("reports a missing host separately from unsupported schemes", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer utils.StopMockery(t)
+		defer resetVariables()
+		utils.TokenFlag = utils.GetToken(t)
+
+		for _, rawURL := range []string{"http:///design.yaml", "https:///design.yaml"} {
+			_, err := importPattern("", rawURL, testContext.BaseURL+"/api/pattern/import")
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "is missing a host")
+			assert.NotContains(t, err.Error(), "unsupported URL scheme")
+		}
+	})
+
 	t.Run("accepts and trims padded --name and --source-type flags", func(t *testing.T) {
 		testContext := utils.InitTestEnvironment(t)
 		_ = utils.SetupMeshkitLoggerTesting(t, false)
