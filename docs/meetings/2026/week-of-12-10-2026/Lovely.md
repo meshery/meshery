@@ -1,4 +1,4 @@
-Hi everyone 👋
+Hi everyone!
 
 I’m Lovely Mahour, a Computer Science graduate from the University of Delhi. I’m interested in software development, AI/ML, and open-source technologies. I enjoy working with Python, React.js, Node.js, and building projects that solve real-world problems.
 I have also been involved in open-source projects through GirlScript and Meshery, where I enjoy learning, collaborating with other developers, and improving my technical skills. I'm interested in Meshery because I want to learn more about cloud-native technologies, Kubernetes, and infrastructure management while contributing to real-world projects.
