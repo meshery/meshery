@@ -95,6 +95,7 @@ const WorkspaceGridView = ({
             </span>
 
             <L5DeleteIcon
+              aria-label="Delete selected workspaces"
               onClick={handleDeleteWorkspacesModalOpen}
               disabled={selectedWorkspaces.length > 0 ? !isDeleteAllowed : true}
             />
