@@ -30,7 +30,7 @@ const SharedContent = () => {
   const visibilityItems = [VISIBILITY.PUBLIC, VISIBILITY.PRIVATE];
 
   const [filters, setFilters] = useState({
-    type: getDefaultFilterType(),
+    type: getDefaultFilterType(isViewVisible),
     searchQuery: '',
     sortBy: 'updated_at desc',
     author: '',
@@ -38,6 +38,12 @@ const SharedContent = () => {
     designsPage: 0,
     viewsPage: 0,
   });
+
+  useEffect(() => {
+    if (!isViewVisible && filters.type === RESOURCE_TYPE.VIEW) {
+      setFilters((prev) => ({ ...prev, type: RESOURCE_TYPE.DESIGN }));
+    }
+  }, [isViewVisible, filters.type]);
 
   const handleTypeChange = useCallback((event) => {
     setFilters((prev) => ({
@@ -137,7 +143,7 @@ const SharedContent = () => {
       shared: true,
     },
     {
-      skip: filters.type !== RESOURCE_TYPE.VIEW,
+      skip: filters.type !== RESOURCE_TYPE.VIEW || !isViewVisible,
     },
   );
   const refetch = useCallback(() => {
@@ -237,7 +243,7 @@ const SharedContent = () => {
               refetch={refetch}
             />
           )}
-          {filters.type == RESOURCE_TYPE.VIEW && (
+          {filters.type == RESOURCE_TYPE.VIEW && isViewVisible && (
             <MainViewsContent
               key={'shared-views-content'}
               page={filters.viewsPage}

@@ -48,13 +48,19 @@ const WorkspaceContent = ({ workspace }) => {
   const visibilityItems = [VISIBILITY.PUBLIC, VISIBILITY.PRIVATE];
 
   const [filters, setFilters] = useState({
-    type: getDefaultFilterType(),
+    type: getDefaultFilterType(isViewVisible),
     searchQuery: '',
     sortBy: 'updated_at desc',
     visibility: visibilityItems,
     designsPage: 0,
     viewsPage: 0,
   });
+
+  useEffect(() => {
+    if (!isViewVisible && filters.type === RESOURCE_TYPE.VIEW) {
+      setFilters((prev) => ({ ...prev, type: RESOURCE_TYPE.DESIGN }));
+    }
+  }, [isViewVisible, filters.type]);
 
   const handleTypeChange = useCallback((event) => {
     setFilters((prev) => ({
@@ -143,7 +149,7 @@ const WorkspaceContent = ({ workspace }) => {
       order: 'updated_at desc',
     },
     {
-      skip: filters.type !== RESOURCE_TYPE.VIEW || !workspace?.id,
+      skip: filters.type !== RESOURCE_TYPE.VIEW || !workspace?.id || !isViewVisible,
     },
   );
 
@@ -309,7 +315,7 @@ const WorkspaceContent = ({ workspace }) => {
               isMultiSelectMode={true}
             />
           )}
-          {filters.type == RESOURCE_TYPE.VIEW && (
+          {filters.type == RESOURCE_TYPE.VIEW && isViewVisible && (
             <MainViewsContent
               showWorkspaceName={false}
               showOrganizationName={false}

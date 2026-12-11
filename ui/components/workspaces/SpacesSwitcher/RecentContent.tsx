@@ -30,7 +30,7 @@ const RecentContent = () => {
   const visibilityItems = [VISIBILITY.PUBLIC, VISIBILITY.PRIVATE];
 
   const [filters, setFilters] = useState({
-    type: getDefaultFilterType(),
+    type: getDefaultFilterType(isViewVisible),
     searchQuery: '',
     author: '',
     sortBy: 'updated_at desc',
@@ -38,6 +38,12 @@ const RecentContent = () => {
     designsPage: 0,
     viewsPage: 0,
   });
+
+  useEffect(() => {
+    if (!isViewVisible && filters.type === RESOURCE_TYPE.VIEW) {
+      setFilters((prev) => ({ ...prev, type: RESOURCE_TYPE.DESIGN }));
+    }
+  }, [isViewVisible, filters.type]);
 
   const handleTypeChange = useCallback((event) => {
     setFilters((prev) => ({
@@ -135,7 +141,7 @@ const RecentContent = () => {
       search: filters.searchQuery,
     },
     {
-      skip: filters.type !== RESOURCE_TYPE.VIEW,
+      skip: filters.type !== RESOURCE_TYPE.VIEW || !isViewVisible,
     },
   );
 
@@ -243,7 +249,7 @@ const RecentContent = () => {
               refetch={refetch}
             />
           )}
-          {filters.type == RESOURCE_TYPE.VIEW && (
+          {filters.type == RESOURCE_TYPE.VIEW && isViewVisible && (
             <MainViewsContent
               key={RESOURCE_TYPE.VIEW}
               page={filters.viewsPage}
