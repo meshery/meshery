@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-var invalidDesignSourceType = "invalid-source"
-
 func TestDeployCmd(t *testing.T) {
 	// create a test helper
 	testContext := utils.NewTestHelper(t)
@@ -27,22 +25,10 @@ func TestDeployCmd(t *testing.T) {
 	// test scenrios for fetching data
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{
-			Name:             "given valid file and source type when design deploy then design is deployed",
-			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "-s", "Kubernetes Manifest"},
+			Name:             "given valid file when design deploy then design is deployed",
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
 			ExpectedResponse: "deploy.output.golden",
 			URLs: []utils.MockURL{
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern/types",
-					Response:     "view.designTypes.response.golden",
-					ResponseCode: 200,
-				},
-				{
-					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/Kubernetes%20Manifest",
-					Response:     "deploy.applicationSave.response.golden",
-					ResponseCode: 200,
-				},
 				{
 					Method:       "POST",
 					URL:          testContext.BaseURL + "/api/pattern/import",
@@ -60,63 +46,23 @@ func TestDeployCmd(t *testing.T) {
 		},
 		{
 			Name:             "given valid file and --skip-save when design deploy then design is deployed without being saved",
-			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save", "-s", "Kubernetes Manifest"},
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
 			ExpectedResponse: "deploy.output.golden",
 			URLs: []utils.MockURL{
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern/types",
-					Response:     "view.designTypes.response.golden",
-					ResponseCode: 200,
-				},
-				{
-					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern",
-					Response:     "apply.designSave.response.golden",
-					ResponseCode: 200,
-				},
 				{
 					Method:       "POST",
 					URL:          testContext.BaseURL + "/api/pattern/deploy",
 					Response:     "deploy.designdeploy.response.golden",
 					ResponseCode: 200,
 				},
-				{
-					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/import",
-					Response:     "apply.designSave.response.golden",
-					ResponseCode: 200,
-				},
 			},
 			ExpectError: false,
-		},
-		{
-			Name:             "given invalid source type when design deploy then throw error",
-			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "-s", invalidDesignSourceType},
-			ExpectedResponse: "",
-			URLs: []utils.MockURL{
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern/types",
-					Response:     "view.designTypes.response.golden",
-					ResponseCode: 200,
-				},
-			},
-			ExpectError:    true,
-			IsOutputGolden: false,
-			ExpectedError:  utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --source-type '%s': valid values are helm chart, docker compose, kubernetes manifest", invalidDesignSourceType)),
 		},
 		{
 			Name:             "given non-existent design name when design deploy then throw error",
 			Args:             []string{"deploy", "nonexistent-design"},
 			ExpectedResponse: "",
 			URLs: []utils.MockURL{
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern/types",
-					Response:     "view.designTypes.response.golden",
-					ResponseCode: 200,
-				},
 				{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nonexistent-design",

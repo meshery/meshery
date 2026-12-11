@@ -31,7 +31,7 @@ Deploy design by providing file path
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design deploy -f [filepath] -s [source type]
+mesheryctl design deploy -f [filepath]
 
 </div>
 </div>
@@ -41,10 +41,9 @@ mesheryctl design deploy -f [filepath] -s [source type]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string          Path to design file
-  -h, --help                 help for deploy
-      --skip-save            Skip saving a design
-  -s, --source-type string   Type of source file (ex. manifest / compose / helm)
+  -f, --file string   Path to design file
+  -h, --help          help for deploy
+      --skip-save     Skip saving a design
 
 </div>
 </pre>
