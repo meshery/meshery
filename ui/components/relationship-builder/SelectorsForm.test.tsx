@@ -2,8 +2,6 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-const useMeshModelComponentsMock = vi.fn();
-
 vi.mock('@sistent/sistent', () => ({
   Accordion: ({ children, expanded, onChange }: any) => (
     <div data-testid="accordion" data-expanded={String(!!expanded)}>
@@ -74,11 +72,24 @@ vi.mock('../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
   ),
 }));
 
-vi.mock('@/utils/hooks/useMeshModelComponents', () => ({
-  useMeshModelComponents: () => useMeshModelComponentsMock(),
-}));
+import ProductionSelectorsForm from './SelectorsForm';
 
-import SelectorsForm from './SelectorsForm';
+const catalog = {
+  models: {
+    Kubernetes: [{ name: 'pod', id: '1', displayName: 'Pod', registrant: { kind: 'native' } }],
+  },
+  categories: [{ name: 'Kubernetes' }, { name: 'Networking' }],
+  getModelFromCategory: vi.fn(),
+};
+
+function SelectorsForm({ selectorsSchema, formData, onChange }) {
+  return (
+    <ProductionSelectorsForm
+      {...{ catalog, selectorsSchema, formData }}
+      onChange={(edit) => onChange(edit(formData))}
+    />
+  );
+}
 
 describe('SelectorsForm', () => {
   const selectorsSchema = {
@@ -101,16 +112,6 @@ describe('SelectorsForm', () => {
     },
   };
 
-  beforeEach(() => {
-    useMeshModelComponentsMock.mockReturnValue({
-      models: {
-        Kubernetes: [{ name: 'pod', id: '1', displayName: 'Pod', registrant: { kind: 'native' } }],
-      },
-      categories: [{ name: 'Kubernetes' }, { name: 'Networking' }],
-      getModelFromCategory: vi.fn(),
-    });
-  });
-
   it('renders the empty state message when no selectors exist', () => {
     render(<SelectorsForm selectorsSchema={selectorsSchema} formData={{}} onChange={vi.fn()} />);
     expect(screen.getAllByText(/No from selectors added yet/i).length).toBeGreaterThan(0);
@@ -126,7 +127,7 @@ describe('SelectorsForm', () => {
 
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.selectors.allow.from).toHaveLength(1);
+    expect(lastCall.selectors[0].allow.from).toHaveLength(1);
   });
 
   it('switches to the Deny tab', () => {
@@ -144,13 +145,15 @@ describe('SelectorsForm', () => {
       <SelectorsForm
         selectorsSchema={selectorsSchema}
         formData={{
-          selectors: {
-            allow: {
-              from: [{ kind: 'ClusterRole', model: { name: '', registrant: { kind: '' } } }],
-              to: [],
+          selectors: [
+            {
+              allow: {
+                from: [{ kind: 'ClusterRole', model: { name: '', registrant: { kind: '' } } }],
+                to: [],
+              },
+              deny: { from: [], to: [] },
             },
-            deny: { from: [], to: [] },
-          },
+          ],
         }}
         onChange={onChange}
       />,
@@ -161,7 +164,7 @@ describe('SelectorsForm', () => {
 
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.selectors.allow.from).toHaveLength(0);
+    expect(lastCall.selectors[0].allow.from).toHaveLength(0);
   });
 
   it('updates a selector kind via TextField change', () => {
@@ -170,10 +173,15 @@ describe('SelectorsForm', () => {
       <SelectorsForm
         selectorsSchema={selectorsSchema}
         formData={{
-          selectors: {
-            allow: { from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }], to: [] },
-            deny: { from: [], to: [] },
-          },
+          selectors: [
+            {
+              allow: {
+                from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }],
+                to: [],
+              },
+              deny: { from: [], to: [] },
+            },
+          ],
         }}
         onChange={onChange}
       />,
@@ -184,7 +192,7 @@ describe('SelectorsForm', () => {
 
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.selectors.allow.from[0].kind).toBe('Role');
+    expect(lastCall.selectors[0].allow.from[0].kind).toBe('Role');
   });
 
   it('updates match settings via the embedded RJSF wrapper', () => {
@@ -193,10 +201,15 @@ describe('SelectorsForm', () => {
       <SelectorsForm
         selectorsSchema={selectorsSchema}
         formData={{
-          selectors: {
-            allow: { from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }], to: [] },
-            deny: { from: [], to: [] },
-          },
+          selectors: [
+            {
+              allow: {
+                from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }],
+                to: [],
+              },
+              deny: { from: [], to: [] },
+            },
+          ],
         }}
         onChange={onChange}
       />,

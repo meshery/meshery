@@ -17,17 +17,21 @@ import {
 } from '@sistent/sistent';
 import RJSFWrapper from '../meshery-mesh-interface/PatternService/RJSF_wrapper';
 import cloneDeep from 'lodash/cloneDeep';
-import { useMeshModelComponents } from '@/utils/hooks/useMeshModelComponents';
+import { modelOptionLabel, relationshipModelReference } from './relationshipModel';
 import omit from 'lodash/omit';
 
-const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
+const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
   const [tabValue, setTabValue] = React.useState(0);
-  const [selectorsData, setSelectorsData] = React.useState(
-    formData?.selectors || {
-      allow: { from: [], to: [] },
-      deny: { from: [], to: [] },
-    },
-  );
+  const emptyGroup = () => ({ allow: { from: [], to: [] }, deny: { from: [], to: [] } });
+  const selectorsData = formData.selectors?.[0] ?? emptyGroup();
+  const editGroup = (edit) => {
+    onChange((document) => {
+      const [first, ...rest] = document.selectors ?? [];
+      const group = cloneDeep(first ?? emptyGroup());
+      edit(group);
+      return { ...document, selectors: [group, ...rest] };
+    });
+  };
   const matchSchema = {
     type: 'object',
     properties: omit(selectorsSchema.items.properties.allow.properties.from.items.properties, [
@@ -37,8 +41,7 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
   };
 
   const [expandedPanels, setExpandedPanels] = React.useState({});
-  const [selectedModelInfo, setSelectedModelInfo] = React.useState({});
-  const { models, categories, getModelFromCategory } = useMeshModelComponents();
+  const { models, categories, getModelFromCategory } = catalog;
   const [categorySelections, setCategorySelections] = React.useState({});
 
   const handleTabChange = (event, newValue) => {
@@ -66,86 +69,25 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
     getModelFromCategory(category);
   };
 
-  const handleModelChange = (type, direction, index, event) => {
-    const modelName = event.target.value;
-    const panelKey = `${type}.${direction}.${index}`;
-    const category = categorySelections[panelKey]?.category;
-
-    if (category && modelName) {
-      const modelData = models[category]?.find((model) => model.name === modelName);
-
-      if (modelData) {
-        const updatedSelectors = cloneDeep(selectorsData);
-        updatedSelectors[type][direction][index].model = {
-          name: modelData.name,
-          id: modelData.id,
-          registrant: { kind: modelData.registrant.kind },
-        };
-
-        setSelectorsData(updatedSelectors);
-        onChange({
-          ...formData,
-          selectors: updatedSelectors,
-        });
-
-        setCategorySelections((prev) => ({
-          ...prev,
-          [panelKey]: {
-            ...prev[panelKey],
-            model: modelName,
-          },
-        }));
-
-        setSelectedModelInfo({
-          ...selectedModelInfo,
-          [panelKey]: modelData,
-        });
-      }
-    }
+  const handleModelChange = (type, direction, index, category, event) => {
+    const record = models[category]?.find((model) => model.id === event.target.value);
+    if (record)
+      updateSelector(type, direction, index, { model: relationshipModelReference(record) });
   };
 
   const addSelector = (type, direction) => {
-    const newSelector = {
-      kind: '',
-      model: {
-        name: '',
-        registrant: { kind: '' },
-      },
-    };
-
-    const updatedSelectors = cloneDeep(selectorsData);
-    updatedSelectors[type][direction].push(newSelector);
-
-    setSelectorsData(updatedSelectors);
-    onChange({
-      ...formData,
-      selectors: updatedSelectors,
-    });
+    editGroup((group) => group[type][direction].push({ kind: '' }));
   };
 
-  const updateSelector = (type, direction, index, selectorData) => {
-    const updatedSelectors = cloneDeep(selectorsData);
-    updatedSelectors[type][direction][index] = {
-      ...updatedSelectors[type][direction][index],
-      ...selectorData,
-    };
-
-    setSelectorsData(updatedSelectors);
-    onChange({
-      ...formData,
-      selectors: updatedSelectors,
+  const updateSelector = (type, direction, index, values) => {
+    editGroup((group) => {
+      const selector = group[type][direction][index];
+      if (selector) Object.assign(selector, values);
     });
   };
 
   const removeSelector = (type, direction, index) => {
-    const updatedSelectors = cloneDeep(selectorsData);
-    updatedSelectors[type][direction].splice(index, 1);
-
-    setSelectorsData(updatedSelectors);
-    onChange({
-      ...formData,
-      selectors: updatedSelectors,
-    });
+    editGroup((group) => group[type][direction].splice(index, 1));
   };
 
   const renderSelectorForm = (type, direction) => {
@@ -172,8 +114,11 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
           selectors.map((selector, index) => {
             const panelKey = `${type}.${direction}.${index}`;
             const panelExpanded = expandedPanels[panelKey] || false;
-            const currentCategory = categorySelections[panelKey]?.category;
-            const currentModel = categorySelections[panelKey]?.model;
+            const currentCategory =
+              categorySelections[panelKey]?.category ??
+              Object.keys(models).find((category) =>
+                models[category].some((model) => model.id === selector.model?.id),
+              );
 
             return (
               <Accordion
@@ -213,8 +158,7 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
                           label="Kind"
                           value={selector.kind || ''}
                           onChange={(e) => {
-                            const updatedSelector = { ...selector, kind: e.target.value };
-                            updateSelector(type, direction, index, updatedSelector);
+                            updateSelector(type, direction, index, { kind: e.target.value });
                           }}
                           fullWidth
                           variant="outlined"
@@ -252,8 +196,10 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
                           select={true}
                           disabled={!currentCategory}
                           label="Model Name"
-                          value={currentModel || ''}
-                          onChange={(e) => handleModelChange(type, direction, index, e)}
+                          value={selector.model?.id || ''}
+                          onChange={(e) =>
+                            handleModelChange(type, direction, index, currentCategory, e)
+                          }
                           fullWidth
                           variant="outlined"
                           helperText="Select the model name"
@@ -261,9 +207,9 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
                           <MenuItem value="" disabled>
                             <em>Select Model</em>
                           </MenuItem>
-                          {models?.[currentCategory]?.map((model, idx) => (
-                            <MenuItem key={`${model.name}-${idx}`} value={model.name}>
-                              {model.displayName || model.name}
+                          {models?.[currentCategory]?.map((model) => (
+                            <MenuItem key={model.id} value={model.id}>
+                              {modelOptionLabel(model)}
                             </MenuItem>
                           ))}
                         </TextField>
@@ -279,9 +225,14 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
                         <AccordionDetails>
                           <RJSFWrapper
                             jsonSchema={matchSchema}
-                            formData={selector}
+                            formData={omit(selector, ['kind', 'model'])}
                             onChange={(updatedData) => {
-                              updateSelector(type, direction, index, updatedData);
+                              updateSelector(
+                                type,
+                                direction,
+                                index,
+                                omit(updatedData, ['kind', 'model']),
+                              );
                             }}
                             className="relationship-selectors-form"
                             liveValidate={false}

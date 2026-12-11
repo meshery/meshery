@@ -27,6 +27,7 @@ import omit from 'lodash/omit';
 import { useMeshModelComponents } from '@/utils/hooks/useMeshModelComponents';
 import pick from 'lodash/pick';
 import SelectorsForm from './SelectorsForm';
+import { modelOptionLabel, relationshipModelReference } from './relationshipModel';
 
 const StyledSummaryBox = styled(Box)(({ theme }) => ({
   backgroundColor: theme.palette.background.blur?.heavy,
@@ -76,33 +77,11 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
 
   const [selectedCategory, setSelectedCategory] = React.useState(null);
   const [selectedModel, setSelectedModel] = React.useState(null);
-  const { models, meshmodelComponents, getModelFromCategory, getComponentsFromModel, categories } =
-    useMeshModelComponents();
+  const catalog = useMeshModelComponents({ groupVersions: false });
+  const { models, getModelFromCategory, categories } = catalog;
 
-  const handleFormChange = (formData) => {
-    if (selectedModel && selectedCategory) {
-      const modelData = models[selectedCategory]?.find((model) => model.name === selectedModel);
-
-      if (modelData) {
-        formData = {
-          ...formData,
-          model: {
-            ...formData.model,
-            id: modelData.id,
-            name: modelData.name,
-            schemaVersion: modelData.schemaVersion,
-            subCategory: modelData.subCategory,
-            status: modelData.status,
-            version: modelData.version,
-            displayName: modelData.displayName,
-            registrant: modelData.registrant,
-            metadata: modelData.metadata,
-          },
-        };
-      }
-    }
-
-    setFormData(formData);
+  const handleFormChange = (data) => {
+    setFormData({ ...data, model: selectedModel });
   };
 
   const handleDownload = () => {
@@ -121,30 +100,11 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   };
 
   const handleModelChange = (event) => {
-    if (event.target.value) {
-      getComponentsFromModel(event.target.value);
-      setSelectedModel(event.target.value);
-
-      const modelData = models[selectedCategory]?.find(
-        (model) => model.name === event.target.value,
-      );
-      if (modelData) {
-        setFormData((prevData) => ({
-          ...prevData,
-          model: {
-            ...formData.model,
-            id: modelData.id,
-            name: modelData.name,
-            schemaVersion: modelData.schemaVersion,
-            subCategory: modelData.subCategory,
-            status: modelData.status,
-            version: modelData.version,
-            displayName: modelData.displayName,
-            registrant: modelData.registrant,
-            metadata: modelData.metadata,
-          },
-        }));
-      }
+    const record = models[selectedCategory]?.find((model) => model.id === event.target.value);
+    if (record) {
+      const reference = relationshipModelReference(record);
+      setSelectedModel(reference);
+      setFormData((previous) => ({ ...previous, model: reference }));
     }
   };
 
@@ -239,16 +199,12 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
                         style: { zIndex: 1500 },
                         getContentAnchorEl: null,
                       },
-                      renderValue: (selected) => {
-                        if (!selected || selected.length === 0) {
-                          return <em>Select Model</em>;
-                        }
-                        return selected;
-                      },
+                      renderValue: () =>
+                        selectedModel ? modelOptionLabel(selectedModel) : <em>Select Model</em>,
                       displayEmpty: true,
                     }}
                     id="model-selector"
-                    value={selectedModel || ''}
+                    value={selectedModel?.id || ''}
                     onChange={handleModelChange}
                     fullWidth
                     variant="outlined"
@@ -257,9 +213,9 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
                     <MenuItem value="" disabled>
                       <em>Select Model</em>
                     </MenuItem>
-                    {models?.[selectedCategory]?.map((model, idx) => (
-                      <MenuItem key={`${model.name}-${idx}`} value={model.name}>
-                        {model.displayName}
+                    {models?.[selectedCategory]?.map((model) => (
+                      <MenuItem key={model.id} value={model.id}>
+                        {modelOptionLabel(model)}
                       </MenuItem>
                     ))}
                   </TextField>
@@ -293,10 +249,10 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
               <Typography>Define your relationship properties using the form below.</Typography>
             </Box>
 
-            {selectedModel && meshmodelComponents[selectedModel] && (
+            {selectedModel && (
               <Box sx={{ mb: 3, mt: 2 }}>
                 <Typography variant="subtitle1" mb={1}>
-                  Selected Model: <strong>{selectedModel}</strong>
+                  Selected Model: <strong>{modelOptionLabel(selectedModel)}</strong>
                 </Typography>
                 <Typography variant="body2" color="textSecondary">
                   The form below will be pre-populated with some values from your selected model.
@@ -329,9 +285,10 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
         component: (
           <div>
             <SelectorsForm
+              catalog={catalog}
               selectorsSchema={selectorsSchema.selectors}
               formData={formData}
-              onChange={handleFormChange}
+              onChange={setFormData}
             />
           </div>
         ),
