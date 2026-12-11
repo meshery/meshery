@@ -104,7 +104,7 @@ function PerformanceCalendar({ style }) {
     error,
   } = useGetPerformanceResultsQuery({
     page: '0',
-    pagesize: '10',
+    pagesize: '1000',
     search: '',
     order: '',
     from: time.start,
