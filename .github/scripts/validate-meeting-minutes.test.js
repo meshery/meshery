@@ -89,3 +89,43 @@ test('listAllChangedFiles follows pagination (not a single 100-file page)', asyn
   assert.equal(calledWith.params.per_page, 100);
   assert.equal(calledWith.params.pull_number, 20161);
 });
+
+test('rejects path traversal and non-canonical segments inside docs/meetings/', () => {
+  const traversal = validateFiles([
+    { filename: 'docs/meetings/../.github/workflows/evil.yml' },
+  ]);
+  assert.equal(traversal.isValid, false);
+  assert.deepEqual(traversal.invalidFiles, [
+    'docs/meetings/../.github/workflows/evil.yml',
+  ]);
+
+  const dotSegment = validateFiles([
+    { filename: 'docs/meetings/./week-1.md' },
+  ]);
+  assert.equal(dotSegment.isValid, false);
+
+  const emptySegment = validateFiles([
+    { filename: 'docs/meetings//week-1.md' },
+  ]);
+  assert.equal(emptySegment.isValid, false);
+
+  const backslash = validateFiles([
+    { filename: 'docs/meetings/2026\\..\\evil.yml' },
+  ]);
+  assert.equal(backslash.isValid, false);
+});
+
+test('fails closed on non-array input and malformed file records', () => {
+  assert.equal(validateFiles(null).isValid, false);
+  assert.equal(validateFiles(undefined).isValid, false);
+
+  const malformed = validateFiles([{ filename: '' }, { filename: 123 }, null]);
+  assert.equal(malformed.isValid, false);
+  assert.equal(malformed.invalidFiles.length, 3);
+
+  const badPrev = validateFiles([
+    { filename: 'docs/meetings/2026/a.md', previous_filename: 42 },
+  ]);
+  assert.equal(badPrev.isValid, false);
+  assert.deepEqual(badPrev.invalidFiles, ['<invalid-previous-filename>']);
+});
