@@ -80,13 +80,17 @@ jobs:
               core.setFailed('Unable to determine the release tag for the docs update.');
               return;
             }
+            if (!/^[A-Za-z0-9._+-]+$/.test(tag) || tag === '.' || tag === '..' || tag.includes('..')) {
+              core.setFailed(`Invalid release tag for release notes filename: ${JSON.stringify(tag)}`);
+              return;
+            }
 
             const processedBody = body.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
             const content = [
               '---',
-              `title: ${tag}`,
-              `date: ${new Date().toISOString().slice(0, 10)}`,
-              `tag: ${tag}`,
+              `title: ${JSON.stringify(tag)}`,
+              `date: ${JSON.stringify(new Date().toISOString().slice(0, 10))}`,
+              `tag: ${JSON.stringify(tag)}`,
               `prerelease: ${prerelease}`,
               '---',
               '',
@@ -94,9 +98,16 @@ jobs:
               '',
             ].join('\n');
 
-            const releaseFile = path.join(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases', `${tag}.md`);
+            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
+            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
+            if (!releaseFile.startsWith(releasesDir + path.sep)) {
+              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
+              return;
+            }
             const tempFile = path.join(process.env.RUNNER_TEMP, `release-notes-${tag}.md`);
 
+            fs.mkdirSync(releasesDir, { recursive: true });
+            fs.mkdirSync(path.dirname(tempFile), { recursive: true });
             fs.writeFileSync(releaseFile, content, 'utf8');
             fs.writeFileSync(tempFile, content, 'utf8');
 
@@ -110,7 +121,9 @@ jobs:
           RELEASE_FILE: ${{ steps.prepare_release_notes.outputs.release_file }}
           RELEASE_TAG: ${{ steps.prepare_release_notes.outputs.release_tag }}
           TEMP_FILE: ${{ steps.prepare_release_notes.outputs.temp_file }}
+          ACTOR: ${{ github.actor }}
         run: |
+          set -euo pipefail
           git config user.name l5io
           git config user.email ci@meshery.io
 
@@ -120,6 +133,7 @@ jobs:
             git checkout master
             git reset --hard origin/master
 
+            mkdir -p "$(dirname "$RELEASE_FILE")"
             cp "$TEMP_FILE" "$RELEASE_FILE"
             git add "$RELEASE_FILE"
 
@@ -128,7 +142,7 @@ jobs:
               exit 0
             fi
 
-            git commit --signoff -m "[Docs] Release Notes for Meshery ${RELEASE_TAG}" --author="${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>"
+            git commit --signoff -m "[Docs] Release Notes for Meshery ${RELEASE_TAG}" --author="${ACTOR} <${ACTOR}@users.noreply.github.com>"
 
             if git push origin HEAD:master; then
               exit 0
@@ -142,7 +156,10 @@ jobs:
           exit 1
 
       - name: 🚨 Email Alert on Failure
-        if: failure()
+        env:
+          MAIL_USER: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASS: ${{ secrets.MAIL_PASSWORD }}
+        if: failure() && env.MAIL_USER != '' && env.MAIL_PASS != ''
         uses: dawidd6/action-send-mail@v7
         with:
           server_address: smtp.gmail.com
