@@ -300,7 +300,7 @@ An empty string. The property is deprecated (see the schema's deprecation notice
 
 1. To apply a relationship across models, set the selector `model.name` to `*`. To limit it to one model, specify that model name (case sensitive).
 2. Absence of a selector property is interpreted as the wildcard `*`.
-3. Values for `kind`, `version`, and `model` are case-sensitive.
+3. Values for `kind`, `version`, and `model` are case-sensitive. For `kind` and `model`, exact values, `*`, and regular-expression patterns are supported.
 
 #### Actions
 
