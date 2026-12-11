@@ -53,7 +53,7 @@ func TestSearchComponent(t *testing.T) {
 			ExpectedResponse: "",
 			ExpectError:      true,
 			IsOutputGolden:   false,
-			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errInvalidArg, searchUsageMsg)),
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errBlankQuery, searchUsageMsg)),
 		},
 		{
 			Name:             "given valid name provided when component search then display matching results",
