@@ -1,4 +1,5 @@
 import React from 'react';
+import userEvent from '@testing-library/user-event';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { RelationshipDefinitionV1Beta2OpenApiSchema } from '@meshery/schemas';
@@ -111,9 +112,10 @@ vi.mock('../meshery-mesh-interface/PatternService/RJSF', async () => {
   const { default: Form } = await import('@rjsf/core');
   const { default: validator } = await import('@rjsf/validator-ajv8');
   return {
-    default: ({ schema, data, onChange, experimental_defaultFormStateBehavior }) => (
+    default: ({ schema, data, onChange, idPrefix, experimental_defaultFormStateBehavior }) => (
       <Form
         experimental_defaultFormStateBehavior={experimental_defaultFormStateBehavior}
+        idPrefix={idPrefix}
         schema={schema.rjsfSchema}
         validator={validator}
         formData={data}
@@ -316,9 +318,17 @@ describe('RelationshipFormStepper', () => {
     expect(screen.queryByText('Download JSON')).toBeNull();
     change(screen.getAllByLabelText('Model Name')[1], second.id);
     expect(screen.queryByRole('alert')).toBeNull();
-    const serviceRefs = document.getElementById('root_match_refs')!;
+    const user = userEvent.setup();
+    const [serviceForm, podForm] = document.querySelectorAll('form');
+    const serviceId = '10000000-0000-4000-8000-000000000006';
+    const podId = '10000000-0000-4000-8000-000000000007';
+    await user.click(within(serviceForm).getByText('id', { selector: 'label' }));
+    await user.paste(serviceId);
+    await user.click(within(podForm).getByText('id', { selector: 'label' }));
+    await user.paste(podId);
+    const serviceRefs = within(serviceForm).getByRole('group', { name: 'refs', exact: true });
     fireEvent.click(within(serviceRefs).getByRole('button', { name: 'Add', exact: true }));
-    const path = document.getElementById('root_match_refs_0')!;
+    const path = within(serviceRefs).getByRole('group');
     fireEvent.click(within(path).getByRole('button', { name: 'Add', exact: true }));
     change(within(path).getByRole('textbox'), 'metadata');
     click('Deny');
@@ -348,8 +358,8 @@ describe('RelationshipFormStepper', () => {
     expect(doc.model).toEqual(second);
     expect(doc.selectors).toHaveLength(1);
     expect(doc.selectors[0].allow).toEqual({
-      from: [{ kind: 'Service', model: first, match: { refs: [['metadata']] } }],
-      to: [{ kind: 'Pod', model: second }],
+      from: [{ id: serviceId, kind: 'Service', model: first, match: { refs: [['metadata']] } }],
+      to: [{ id: podId, kind: 'Pod', model: second }],
     });
   });
 });

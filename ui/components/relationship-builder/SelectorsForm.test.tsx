@@ -65,8 +65,9 @@ vi.mock('@sistent/sistent', () => ({
 vi.mock('@/theme', () => ({}));
 vi.mock('../ErrorHandling', () => ({ default: () => vi.fn() }));
 vi.mock('../meshery-mesh-interface/PatternService/RJSF', () => ({
-  default: ({ schema, data, onChange, experimental_defaultFormStateBehavior }) => (
+  default: ({ schema, data, onChange, idPrefix, experimental_defaultFormStateBehavior }) => (
     <Form
+      idPrefix={idPrefix}
       schema={schema.rjsfSchema}
       validator={validator}
       formData={data}

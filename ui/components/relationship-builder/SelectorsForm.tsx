@@ -37,13 +37,16 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
       return { ...document, selectors: [group] };
     });
   };
-  const matchSchema = {
-    type: 'object',
-    properties: omit(selectorsSchema.items.properties.allow.properties.from.items.properties, [
-      'kind',
-      'model',
-    ]),
-  };
+  const matchSchema = React.useMemo(
+    () => ({
+      type: 'object',
+      properties: omit(selectorsSchema.items.properties.allow.properties.from.items.properties, [
+        'kind',
+        'model',
+      ]),
+    }),
+    [selectorsSchema],
+  );
 
   const { models, categories, getModelFromCategory } = catalog;
   const [editors, setEditors] = React.useState(() =>
@@ -229,6 +232,7 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
                         </AccordionSummary>
                         <AccordionDetails>
                           <RJSFWrapper
+                            idPrefix={editor.key}
                             jsonSchema={matchSchema}
                             formData={omit(selector, ['kind', 'model'])}
                             onChange={(updatedData) => {
