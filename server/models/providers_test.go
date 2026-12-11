@@ -197,11 +197,12 @@ func TestResolveProviderKey_RefusesNameTwoRemotesPublish(t *testing.T) {
 }
 
 // The server registers Local with the primary remote's URL as its base URL, and
-// the docs tell operators that setting PROVIDER to a listed URL pins that
-// remote. Local must not answer to that URL, or PROVIDER=https://cloud.meshery.io
-// names two registrations and the boot refuses to start. The map is keyed the
-// way the server keys it before any capabilities load.
-func TestResolveProviderKeyWithProbe_PrimaryURLPinsTheRemoteNotLocal(t *testing.T) {
+// the docs tell operators that setting PROVIDER to a listed URL or its host pins
+// that remote. Local must not answer to that address, or
+// PROVIDER=https://cloud.meshery.io names two registrations and the boot refuses
+// to start. The map is keyed the way the server keys it before any capabilities
+// load, and both resolvers must agree.
+func TestResolveProviderKey_PrimaryURLPinsTheRemoteNotLocal(t *testing.T) {
 	local := &DefaultLocalProvider{ProviderBaseURL: PrimaryProviderURL}
 	local.Initialize()
 	remote := newTestRemoteProvider(t, PrimaryProviderURL)
@@ -210,29 +211,34 @@ func TestResolveProviderKeyWithProbe_PrimaryURLPinsTheRemoteNotLocal(t *testing.
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	key, err := ResolveProviderKeyWithProbe(ctx, PrimaryProviderURL, providers)
-	if err != nil {
-		t.Fatalf("ResolveProviderKeyWithProbe(%q): %v", PrimaryProviderURL, err)
-	}
-	if key != "cloud.meshery.io" {
-		t.Fatalf("ResolveProviderKeyWithProbe(%q) = %q, want %q", PrimaryProviderURL, key, "cloud.meshery.io")
-	}
-	for _, pinned := range []string{PrimaryProviderURL + "/", "cloud.meshery.io"} {
-		if key, ok := ResolveProviderKey(pinned, providers); !ok || key != "cloud.meshery.io" {
-			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", pinned, key, ok, "cloud.meshery.io")
+	for _, tc := range []struct{ provider, want string }{
+		{PrimaryProviderURL, "cloud.meshery.io"},
+		{PrimaryProviderURL + "/", "cloud.meshery.io"},
+		{"cloud.meshery.io", "cloud.meshery.io"},
+		// Not a map key, so it reaches the address comparison Local used to
+		// answer to instead of the exact-key lookup.
+		{"Cloud.Meshery.IO", "cloud.meshery.io"},
+		{LocalProviderName, LocalProviderName},
+		{LocalProviderLegacyAlias, LocalProviderName},
+	} {
+		if key, err := ResolveProviderKeyWithProbe(ctx, tc.provider, providers); err != nil || key != tc.want {
+			t.Errorf("ResolveProviderKeyWithProbe(%q) = (%q, %v), want %q", tc.provider, key, err, tc.want)
 		}
-	}
-	for _, name := range []string{LocalProviderName, LocalProviderLegacyAlias} {
-		if key, ok := ResolveProviderKey(name, providers); !ok || key != LocalProviderName {
-			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", name, key, ok, LocalProviderName)
+		if key, ok := ResolveProviderKey(tc.provider, providers); !ok || key != tc.want {
+			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", tc.provider, key, ok, tc.want)
 		}
 	}
 
-	// With no remote listed at that URL, pinning Local instead would give the
-	// operator the opposite of the remote they asked for.
+	// With no remote listed at that address, pinning Local instead would give
+	// the operator the opposite of the remote they asked for.
 	localOnly := map[string]Provider{local.Name(): local}
-	if key, err := ResolveProviderKeyWithProbe(ctx, PrimaryProviderURL, localOnly); meshkiterrors.GetCode(err) != ErrUnregisteredEnforcedProviderCode {
-		t.Errorf("ResolveProviderKeyWithProbe(%q) with only Local = (%q, %v), want error %s", PrimaryProviderURL, key, err, ErrUnregisteredEnforcedProviderCode)
+	for _, pinned := range []string{PrimaryProviderURL, "cloud.meshery.io"} {
+		if key, err := ResolveProviderKeyWithProbe(ctx, pinned, localOnly); meshkiterrors.GetCode(err) != ErrUnregisteredEnforcedProviderCode {
+			t.Errorf("ResolveProviderKeyWithProbe(%q) with only Local = (%q, %v), want error %s", pinned, key, err, ErrUnregisteredEnforcedProviderCode)
+		}
+		if key, ok := ResolveProviderKey(pinned, localOnly); ok {
+			t.Errorf("ResolveProviderKey(%q) with only Local = (%q, true), want no match", pinned, key)
+		}
 	}
 }
 
