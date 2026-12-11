@@ -10,12 +10,14 @@ import (
 )
 
 // registerRemoteProvider adds rp to provs and returns the key it is
-// registered under, naming rp's ref cookie after it. That key is what the provider chooser sends, what the
-// meshery-provider cookie carries and what /api/providers is keyed by, so it
-// must be unique and stable across restarts with the same PROVIDER_BASE_URLS.
+// registered under, naming rp's ref cookie after it. That key is what the
+// provider chooser sends, what the meshery-provider cookie carries and what
+// /api/providers is keyed by, so it must be unique and stable across restarts
+// with the same PROVIDER_BASE_URLS.
 //
-// A remote is keyed by its URL host in lower case, as host names ignore it. When a later URL shares that host, the
-// later one takes the host key and the earlier one moves to its full URL:
+// A remote is keyed by its URL host in lower case, as host names ignore case.
+// When a later URL shares that host, the later one takes the host key and the
+// earlier one moves to its fullURLKey:
 //   - a cookie holding the host keeps routing to the last listed URL on that
 //     host, as it did when only one URL per host was registered;
 //   - every listed URL stays registered, and PROVIDER set to any listed URL
@@ -26,9 +28,10 @@ import (
 // ignoring a trailing slash.
 //
 // A URL without an http or https scheme and a host is not registered: it can
-// never answer a request. One without a host would also be keyed by an empty string, which a
-// PROVIDER naming it resolves to and then reads as unset - exposing the
-// provider chooser, Local included, on a deployment meant to be pinned.
+// never answer a request. One without a host would also be keyed by an empty
+// string, which a PROVIDER naming it resolves to and then reads as unset -
+// exposing the provider chooser, Local included, on a deployment meant to be
+// pinned.
 func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteProvider, log logger.Handler) (string, error) {
 	u, err := url.Parse(rp.RemoteProviderURL)
 	// url.Parse lower-cases the scheme.
@@ -47,10 +50,11 @@ func registerRemoteProvider(provs map[string]models.Provider, rp *models.RemoteP
 	}
 
 	key := strings.ToLower(u.Host)
-	// A provider that is not a remote, such as Local, keeps its name in every
-	// letter case, because lookups ignore case.
+	// A provider that is not a remote, such as Local, keeps its name and its
+	// aliases in every letter case, because lookups normalize and ignore case:
+	// a remote keyed "none" would be read as Local and never selected.
 	for name, p := range provs {
-		if _, remote := p.(*models.RemoteProvider); !remote && strings.EqualFold(name, key) {
+		if _, remote := p.(*models.RemoteProvider); !remote && strings.EqualFold(name, models.NormalizeProviderName(key)) {
 			urlKey := fullURLKey(rp.RemoteProviderURL)
 			setKey(provs, urlKey, rp)
 			rp.SharedHostKey = urlKey
@@ -78,39 +82,43 @@ func setKey(provs map[string]models.Provider, key string, rp *models.RemoteProvi
 	rp.RefCookieName = refCookieName(key)
 }
 
-// refCookieName is key + "_ref", with every byte but letters, digits, '.',
-// '-' and '_' percent-encoded: http.SetCookie silently drops a cookie whose
-// name holds a ':' or '/', as a key with a port or a full URL does. '%' is
-// encoded too, so two keys cannot yield one name.
+// refCookieName is key + "_ref", encoded as cookieToken: http.SetCookie
+// silently drops a cookie whose name holds a ':' or '/', as a key with a port
+// or a full URL does.
 func refCookieName(key string) string {
-	var name strings.Builder
-	for _, b := range []byte(key) {
-		switch {
-		case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9', b == '.', b == '-', b == '_':
-			name.WriteByte(b)
-		default:
-			fmt.Fprintf(&name, "%%%02X", b)
-		}
-	}
-	return name.String() + "_ref"
+	return cookieToken(key) + "_ref"
 }
 
 // fullURLKey is the key of a remote that does not hold its host's key: its
-// URL, which always contains a "/" and so never takes a host key.
+// URL, which holds a "://" and so never equals a host key.
 //
 // The key travels in a cookie, and http.SetCookie silently drops '"', ';',
-// '\' and every byte outside printable ASCII from a value, so those are
-// percent-encoded. '%' is encoded with them so two URLs cannot yield one key.
+// '\' and every byte outside printable ASCII from a value. A URL holding any
+// of them is keyed by its cookieToken instead, which holds neither ':' nor
+// '/': it can equal no host key and no listed URL, so PROVIDER naming another
+// URL never resolves to it.
 func fullURLKey(providerURL string) string {
-	var key strings.Builder
 	for _, b := range []byte(providerURL) {
-		if b < 0x20 || b >= 0x7f || strings.IndexByte(`";\%`, b) >= 0 {
-			fmt.Fprintf(&key, "%%%02X", b)
-			continue
+		if b < 0x20 || b >= 0x7f || strings.IndexByte(`";\`, b) >= 0 {
+			return cookieToken(providerURL)
 		}
-		key.WriteByte(b)
 	}
-	return key.String()
+	return providerURL
+}
+
+// cookieToken is s with every byte but letters, digits, '.', '-' and '_'
+// percent-encoded. '%' is encoded too, so two strings cannot yield one token.
+func cookieToken(s string) string {
+	var token strings.Builder
+	for _, b := range []byte(s) {
+		switch {
+		case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9', b == '.', b == '-', b == '_':
+			token.WriteByte(b)
+		default:
+			fmt.Fprintf(&token, "%%%02X", b)
+		}
+	}
+	return token.String()
 }
 
 func sameRemoteProviderURL(a, b string) bool {

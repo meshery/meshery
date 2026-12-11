@@ -263,17 +263,47 @@ func TestRegisterRemoteProviderTokenKeepsThePublishedName(t *testing.T) {
 }
 
 // TestRegisterRemoteProviderLeavesLocalItsName lists a remote whose host reads
-// as "Local" in another letter case. Lookups ignore case, so keying it by host
-// would let it answer for the Local provider.
+// as "Local" or its legacy alias "None" in some letter case. Lookups normalize
+// both to Local and ignore case, so keying such a remote by host would let it
+// answer for the Local provider, and the chooser could never select it.
 func TestRegisterRemoteProviderLeavesLocalItsName(t *testing.T) {
-	listed := "http://LOCAL"
-	provs, byURL := registerListed(t, listed)
+	for _, listed := range []string{"http://LOCAL", "http://none"} {
+		t.Run(listed, func(t *testing.T) {
+			provs, byURL := registerListed(t, listed)
 
-	if provs[listed] != byURL[listed] || len(provs) != 2 {
-		t.Errorf("registered = %v; want Local and %q", keysOf(provs), listed)
+			if provs[listed] != byURL[listed] || len(provs) != 2 {
+				t.Errorf("registered = %v; want Local and %q", keysOf(provs), listed)
+			}
+			if key, ok := models.ResolveProviderKey(listed, provs); !ok || provs[key] != byURL[listed] {
+				t.Errorf("ResolveProviderKey(%q) = %q, %v; want the remote's own key", listed, key, ok)
+			}
+			for _, alias := range []string{"local", "none"} {
+				if key, ok := models.ResolveProviderKey(alias, provs); !ok || key != models.LocalProviderName {
+					t.Errorf("ResolveProviderKey(%q) = %q, %v; want %q", alias, key, ok, models.LocalProviderName)
+				}
+			}
+		})
 	}
-	if key, ok := models.ResolveProviderKey("local", provs); !ok || key != models.LocalProviderName {
-		t.Errorf("ResolveProviderKey(%q) = %q, %v; want %q", "local", key, ok, models.LocalProviderName)
+}
+
+// TestRegisterRemoteProviderKeyNeverNamesAnotherListedURL lists two URLs on
+// one host whose paths differ only in how they are escaped. The earlier one
+// moves to a key derived from its URL; PROVIDER naming the later URL must
+// still pin the later provider, not the one whose key reads the same.
+func TestRegisterRemoteProviderKeyNeverNamesAnotherListedURL(t *testing.T) {
+	for _, listed := range [][]string{
+		{"https://provider.invalid/a%2Fb", "https://provider.invalid/a%252Fb"},
+		{"https://provider.invalid/a;b", "https://provider.invalid/a%3Bb"},
+	} {
+		t.Run(listed[0]+" then "+listed[1], func(t *testing.T) {
+			provs, byURL := registerListed(t, listed...)
+
+			for _, u := range listed {
+				if key, ok := models.ResolveProviderKey(u, provs); !ok || provs[key] != byURL[u] {
+					t.Errorf("ResolveProviderKey(%q) = %q, %v; want the provider listed at %q", u, key, ok, u)
+				}
+			}
+		})
 	}
 }
 
