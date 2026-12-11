@@ -195,6 +195,12 @@ const Environments = () => {
   }, [currentConnections]);
 
   useEffect(() => {
+    if (environments.length === 0 && page > 0) {
+      setPage((p) => Math.max(0, p - 1));
+    }
+  }, [environments]);
+
+  useEffect(() => {
     if (!currentEnvironmentConnections) return;
     if (environmentConnectionsDataRtk.length > 0) {
       setEnvironmentConnectionsData((prevData) => {

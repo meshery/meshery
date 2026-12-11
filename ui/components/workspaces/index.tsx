@@ -205,6 +205,12 @@ const Workspaces = ({ onSelectWorkspace }) => {
   const [deleteWorkspace] = useDeleteWorkspaceMutation();
 
   const workspaces = workspacesData?.workspaces ? workspacesData.workspaces : [];
+
+  useEffect(() => {
+    if (workspaces.length === 0 && page > 0) {
+      setPage((p) => Math.max(0, p - 1));
+    }
+  }, [workspaces]);
   const handleCreateWorkspace = ({ organizationId, name, description }) => {
     createWorkspace({
       workspacePayload: {
