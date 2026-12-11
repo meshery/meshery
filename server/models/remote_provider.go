@@ -1100,12 +1100,8 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	// `"preferences": null` from the remote provider overwrites it to nil.
 	// Nothing to merge or persist in that case.
 	if up.Preferences != nil {
-		if merged, write, keepLocalVersion := mergeRemoteUserPreferences(prefLocal, up.Preferences); write {
-			if keepLocalVersion {
-				_ = l.writePreservingUpdatedAt(up.ID.String(), merged)
-			} else {
-				_ = l.WriteToPersister(up.ID.String(), merged)
-			}
+		if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
+			_ = l.writePreservingUpdatedAt(up.ID.String(), merged)
 		}
 	}
 
@@ -1128,23 +1124,22 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 // local changes, such as an adapter recorded while its remote sync is still
 // queued, with the stale remote copy.
 //
-// keepLocalVersion is true for that field-only refresh: it is not a local
-// edit, so the caller must persist it without advancing UpdatedAt. Advancing
-// it would mark the unchanged Meshery-owned fields as newer than they are, and
-// a later remote copy carrying genuinely newer Meshery-owned fields, but older
-// than the refresh, would be rejected as stale.
-func mergeRemoteUserPreferences(local, remote *Preference) (merged *Preference, write, keepLocalVersion bool) {
+// In both cases the caller must persist without advancing UpdatedAt: neither a
+// field-only refresh nor adopting a remote copy is a local edit, and stamping
+// time.Now() would make the persisted state appear newer than it is so a later
+// remote copy with an intermediate timestamp would be rejected as stale.
+func mergeRemoteUserPreferences(local, remote *Preference) (*Preference, bool) {
 	if remote == nil {
-		return nil, false, false
+		return nil, false
 	}
 	if local == nil || remote.UpdatedAt.After(local.UpdatedAt) {
-		return remote, true, false
+		return remote, true
 	}
 	if reflect.DeepEqual(remote.RemoteProviderPreferences, local.RemoteProviderPreferences) {
-		return nil, false, false
+		return nil, false
 	}
 	local.RemoteProviderPreferences = remote.RemoteProviderPreferences
-	return local, true, true
+	return local, true
 }
 
 func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, error) {

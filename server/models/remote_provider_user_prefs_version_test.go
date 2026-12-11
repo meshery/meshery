@@ -148,3 +148,87 @@ func TestSessionPreferencePersister_WritePreservingUpdatedAt(t *testing.T) {
 		t.Fatalf("UpdatedAt = %v after a normal write, want it stamped after %v", got.UpdatedAt, fixed)
 	}
 }
+
+// Adopting a newer remote copy onto an existing local row must preserve
+// remote.UpdatedAt rather than stamping time.Now(), so a subsequent remote copy
+// with an intermediate timestamp (newer than the adopted copy, older than
+// wall-clock now) is not rejected as stale.
+func TestGetUserDetails_NewerRemoteAdoptionPreservesRemoteVersionForLaterRemoteCopy(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4()).String()
+
+	var remoteCopy atomic.Value // map[string]interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id":          userID,
+			"preferences": remoteCopy.Load(),
+		})
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: UsersProfile, Endpoint: "/user"}}
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+
+	now := time.Now().UTC()
+	t1 := now.Add(-2 * time.Hour)
+	t2 := now.Add(-1 * time.Hour)
+	t4 := now.Add(-30 * time.Minute)
+
+	if err := provider.WriteToPersister(userID, &Preference{
+		UpdatedAt:    t1,
+		MeshAdapters: []*Adapter{{Location: userPrefsTestAdapterM1}},
+	}); err != nil {
+		t.Fatalf("seed local preferences: %v", err)
+	}
+
+	getUserDetails := func() {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+		req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+		user, err := provider.GetUserDetails(req)
+		if err != nil {
+			t.Fatalf("GetUserDetails: %v", err)
+		}
+		if user == nil || user.ID.String() != userID {
+			t.Fatalf("remote user ID was not decoded (got %v)", user)
+		}
+	}
+
+	remoteCopy.Store(map[string]interface{}{
+		"meshAdapters":              []map[string]interface{}{{"adapterLocation": userPrefsTestAdapterM2}},
+		"remoteProviderPreferences": map[string]interface{}{"badges": "remote-1"},
+		"updatedAt":                 t2.Format(time.RFC3339Nano),
+	})
+	getUserDetails()
+
+	adopted, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read adopted local preferences: %v", err)
+	}
+	if got, want := userPrefsTestAdapterLocations(adopted), []string{userPrefsTestAdapterM2}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("local adapters after adoption = %v, want %v", got, want)
+	}
+	if !adopted.UpdatedAt.Equal(t2) {
+		t.Fatalf("adopting newer remote copy stamped UpdatedAt = %v, want remote %v", adopted.UpdatedAt, t2)
+	}
+
+	remoteCopy.Store(map[string]interface{}{
+		"meshAdapters":              []map[string]interface{}{{"adapterLocation": userPrefsTestAdapterM3}},
+		"remoteProviderPreferences": map[string]interface{}{"badges": "remote-2"},
+		"updatedAt":                 t4.Format(time.RFC3339Nano),
+	})
+	getUserDetails()
+
+	after, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read local preferences after later remote copy: %v", err)
+	}
+	want := []string{userPrefsTestAdapterM3}
+	if got := userPrefsTestAdapterLocations(after); !reflect.DeepEqual(got, want) {
+		t.Fatalf("local adapters = %v, want %v: remote copy at %v was rejected after adoption at %v", got, want, t4, t2)
+	}
+	if !after.UpdatedAt.Equal(t4) {
+		t.Fatalf("UpdatedAt = %v, want %v", after.UpdatedAt, t4)
+	}
+}
