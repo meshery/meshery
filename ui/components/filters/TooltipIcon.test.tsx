@@ -48,5 +48,4 @@ describe('TooltipIcon', () => {
     );
     expect(screen.getByRole('button', { name: /enter fullscreen/i })).toBeInTheDocument();
   });
-
 });
