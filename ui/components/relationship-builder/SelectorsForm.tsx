@@ -292,7 +292,7 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange }) => {
                         <AccordionDetails>
                           <RJSFWrapper
                             jsonSchema={matchSchema}
-                            formData={selector}
+                            formData={omit(selector, ['kind', 'model'])}
                             onChange={(updatedData) => {
                               updateSelector(type, direction, index, updatedData);
                             }}

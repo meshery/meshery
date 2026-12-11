@@ -62,16 +62,21 @@ vi.mock('@sistent/sistent', () => ({
 }));
 
 vi.mock('../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: ({ formData, onChange }: any) => (
-    <div data-testid="rjsf-wrapper">
-      <button
-        data-testid="trigger-match-change"
-        onClick={() => onChange({ ...formData, match: { property: 'value' } })}
-      >
-        change-match
-      </button>
-    </div>
-  ),
+  default: ({ formData, onChange }: any) => {
+    // Mirror the real RJSF_wrapper: seed data once from formData and do not
+    // resync from later formData prop changes.
+    const [data] = React.useState({ ...formData });
+    return (
+      <div data-testid="rjsf-wrapper">
+        <button
+          data-testid="trigger-match-change"
+          onClick={() => onChange({ ...data, match: { property: 'value' } })}
+        >
+          change-match
+        </button>
+      </div>
+    );
+  },
 }));
 
 vi.mock('@/utils/hooks/useMeshModelComponents', () => ({
@@ -219,6 +224,41 @@ describe('SelectorsForm', () => {
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
     expect(lastCall.selectors.allow.from[0].kind).toBe('Role');
+  });
+
+  it('keeps the cleared model when Match Settings are edited after a category change', () => {
+    const onChange = vi.fn();
+    render(
+      <SelectorsForm
+        selectorsSchema={selectorsSchema}
+        formData={{
+          selectors: {
+            allow: {
+              from: [{ kind: 'Pod', model: { name: 'pod', registrant: { kind: 'native' } } }],
+              to: [],
+            },
+            deny: { from: [], to: [] },
+          },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    // Change the category, which clears the model.
+    fireEvent.change(screen.getByTestId('select-Model Category'), {
+      target: { value: 'Networking' },
+    });
+
+    // The Match Settings wrapper keeps its mount-time data; emitting it must
+    // not restore the pre-reset model.
+    const triggers = screen.getAllByTestId('trigger-match-change');
+    fireEvent.click(triggers[0]);
+
+    const lastCall = onChange.mock.calls.at(-1)![0];
+    expect(lastCall.selectors.allow.from[0].model).toEqual({
+      name: '',
+      registrant: { kind: '' },
+    });
   });
 
   it('updates match settings via the embedded RJSF wrapper', () => {
