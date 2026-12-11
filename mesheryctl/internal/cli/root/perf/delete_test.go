@@ -49,6 +49,15 @@ func TestDeleteCmd(t *testing.T) {
 			ExpectedResponse: "delete.success.output.golden",
 		},
 		{
+			Name: "given a padded profile name when delete with yes then trim it and delete the exact profile",
+			Args: []string{"delete", "  istio-test  ", "--yes"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.delete.single.response.golden", ResponseCode: 200},
+				{Method: "DELETE", URL: deleteURL, Response: "profile.delete.success.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "delete.success.output.golden",
+		},
+		{
 			Name: "given an exact profile id when delete with yes then delete it directly via GET endpoint",
 			Args: []string{"delete", profileID, "--yes"},
 			URLs: []utils.MockURL{
@@ -63,6 +72,18 @@ func TestDeleteCmd(t *testing.T) {
 		{
 			Name:          "given no argument when delete then throw no profile name error",
 			Args:          []string{"delete"},
+			ExpectError:   true,
+			ExpectedError: ErrNoProfileName(),
+		},
+		{
+			Name:          "given an empty argument when delete then throw no profile name error",
+			Args:          []string{"delete", ""},
+			ExpectError:   true,
+			ExpectedError: ErrNoProfileName(),
+		},
+		{
+			Name:          "given a whitespace-only argument when delete then throw no profile name error",
+			Args:          []string{"delete", "   "},
 			ExpectError:   true,
 			ExpectedError: ErrNoProfileName(),
 		},
