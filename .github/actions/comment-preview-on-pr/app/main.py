@@ -36,15 +36,12 @@ def get_pr_details(repo, event) -> Tuple[Optional[int], Optional[str]]:
             return None, None
         commit = repo.get_commit(sha=head_sha)
         pulls = commit.get_pulls()
-        first_pr = None
         open_pr = None
         for pr in pulls:
-            if first_pr is None:
-                first_pr = pr
             if getattr(pr, "state", None) == "open":
                 open_pr = pr
                 break
-        selected_pr = open_pr or first_pr
+        selected_pr = open_pr
         if selected_pr is not None:
             selected_head = getattr(getattr(selected_pr, "head", None), "sha", None)
             return selected_pr.number, selected_head or head_sha

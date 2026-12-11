@@ -74,6 +74,19 @@ class CommentPreviewTest(unittest.TestCase):
         )
         self.assertEqual((pr_number, sha), (11, "newsha"))
 
+    def test_workflow_run_with_only_closed_pr_returns_none(self):
+        closed_pr = SimpleNamespace(
+            number=10, state="closed", head=SimpleNamespace(sha="oldsha")
+        )
+        commit = SimpleNamespace(get_pulls=lambda: [closed_pr])
+        repo = SimpleNamespace(get_commit=lambda sha: commit)
+
+        pr_number, sha = comment_preview_main.get_pr_details(
+            repo, {"workflow_run": {"head_commit": {"id": "headsha"}}}
+        )
+        self.assertIsNone(pr_number)
+        self.assertEqual(sha, "headsha")
+
     def test_workflow_run_without_head_commit_returns_none(self):
         pr_number, sha = comment_preview_main.get_pr_details(
             None, {"workflow_run": {"head_commit": {}}}
