@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -771,8 +773,10 @@ func registryComponentDefinitionToV1beta1(entity interface{}) (*component.Compon
 
 // runRelationshipEvaluation runs eval behind a panic-recovery boundary and
 // fans the result out to both the per-request channels and the coalescing
-// tracker so coalesced followers unblock on every termination path
-// (success, error, cancellation, panic).
+// tracker so the leader and coalesced followers unblock on every termination
+// path (success, error, panic, timeout). It is the only publisher of the
+// result. respCh and errCh must be buffered; exactly one of them receives a
+// value.
 //
 // A panic inside EvaluateDesign (engine bug, malformed design, nil deref
 // deep in the registry) used to crash the whole Meshery process: an
@@ -795,42 +799,45 @@ func runRelationshipEvaluation(
 	respCh chan<- pattern.EvaluationResponse,
 	errCh chan<- error,
 ) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		// Stack stays server-side: ErrPolicyEval flows the inner error
-		// string into the JSON longDescription returned to API clients,
-		// so the full stack is logged here and only the panic value
-		// propagates to errCh / coalesced followers / the response body.
-		panicErr := fmt.Errorf("panic during relationship evaluation: %v", r)
-		if log != nil {
-			log.Error(fmt.Errorf("%s\n%s", panicErr.Error(), debug.Stack()))
-		}
-		tracker.publish(designKey, evalResult{err: panicErr})
-		// Non-blocking send: if the leader's select already returned
-		// via ctx.Done() the receiver is gone and a blocking send
-		// would leak this goroutine forever.
-		select {
-		case errCh <- panicErr:
-		default:
-		}
-	}()
-
 	if ctx.Err() != nil {
 		tracker.publish(designKey, evalResult{err: ctx.Err()})
+		errCh <- ctx.Err()
 		return
 	}
 
-	resp, err := eval()
-	if err != nil {
-		tracker.publish(designKey, evalResult{err: err})
-		errCh <- err
-		return
+	resultCh := make(chan evalResult, 1)
+	go func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			// Stack stays server-side: ErrPolicyEval flows the inner error
+			// string into the JSON longDescription returned to API clients,
+			// so the full stack is logged here and only the panic value
+			// propagates to errCh / coalesced followers / the response body.
+			panicErr := fmt.Errorf("panic during relationship evaluation: %v", r)
+			if log != nil {
+				log.Error(fmt.Errorf("%s\n%s", panicErr.Error(), debug.Stack()))
+			}
+			resultCh <- evalResult{err: panicErr}
+		}()
+		resp, err := eval()
+		resultCh <- evalResult{resp: resp, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		tracker.publish(designKey, evalResult{err: errEvalTimeout})
+		errCh <- errEvalTimeout
+	case result := <-resultCh:
+		tracker.publish(designKey, result)
+		if result.err != nil {
+			errCh <- result.err
+			return
+		}
+		respCh <- result.resp
 	}
-	tracker.publish(designKey, evalResult{resp: resp})
-	respCh <- resp
 }
 
 func (h *Handler) EvaluateRelationshipPolicy(
@@ -852,8 +859,8 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		return
 	}
 
-	// Wall-clock timeout bounds the HTTP response; the eval goroutine
-	// may still run to completion in the background.
+	// evalCtx bounds this request's wait; the shared evaluation runs on its
+	// own timeout, independent of any single request.
 	evalTimeout := h.policyEvalTimeout()
 	evalCtx, cancel := context.WithTimeout(r.Context(), evalTimeout)
 	defer cancel()
@@ -913,8 +920,14 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	patternUUID := relationshipPolicyEvalPayload.Design.ID
 	eventBuilder.ActedUpon(patternUUID)
 
+	if evalCtx.Err() != nil {
+		h.writeEvalCtxError(rw, evalCtx, evalTimeout)
+		return
+	}
+
 	// Coalesce concurrent evaluations of the same design (rage-click guard).
-	designKey := patternUUID.String()
+	bodyHash := sha256.Sum256(body)
+	designKey := patternUUID.String() + ":" + hex.EncodeToString(bodyHash[:])
 	leader, waitCh := h.evalTracker.acquire(designKey)
 
 	if !leader {
@@ -935,26 +948,26 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	evalRespChan := make(chan pattern.EvaluationResponse, 1)
 	evalErrChan := make(chan error, 1)
 
-	go runRelationshipEvaluation(
-		evalCtx,
-		h.log,
-		h.evalTracker,
-		designKey,
-		func() (pattern.EvaluationResponse, error) {
-			return h.EvaluateDesign(relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
-		},
-		evalRespChan,
-		evalErrChan,
-	)
+	workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(r.Context()), evalTimeout)
+	go func() {
+		defer cancelWork()
+		runRelationshipEvaluation(
+			workCtx,
+			h.log,
+			h.evalTracker,
+			designKey,
+			func() (pattern.EvaluationResponse, error) {
+				return h.EvaluateDesign(relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
+			},
+			evalRespChan,
+			evalErrChan,
+		)
+	}()
 
 	select {
 
 	case err := <-evalErrChan:
-		if h.log != nil {
-			h.log.Debug(err)
-		}
-		// log an event
-		writeMeshkitError(rw, ErrPolicyEval(err), http.StatusInternalServerError)
+		h.writeEvaluationResult(rw, evalResult{err: err})
 		return
 
 	case evaluationResponse := <-evalRespChan:
@@ -978,15 +991,21 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		}
 
 		h.writeEvaluationResult(rw, evalResult{resp: evaluationResponse})
-	case <-evalCtx.Done():
-		// Unblock any followers waiting on this designID.
-		h.evalTracker.publish(designKey, evalResult{err: errEvalTimeout})
-		h.writeEvalCtxError(rw, evalCtx, evalTimeout)
+	case <-r.Context().Done():
+		h.writeEvalCtxError(rw, r.Context(), evalTimeout)
 		return
 	}
 }
 
 func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResult) {
+	if errors.Is(result.err, errEvalTimeout) {
+		timeout := h.policyEvalTimeout()
+		if h.log != nil {
+			h.log.Warnf("relationship policy evaluation exceeded %s", timeout)
+		}
+		writeMeshkitError(rw, ErrPolicyEvalTimeout(timeout), http.StatusGatewayTimeout)
+		return
+	}
 	if result.err != nil {
 		if h.log != nil {
 			h.log.Debug(result.err)
