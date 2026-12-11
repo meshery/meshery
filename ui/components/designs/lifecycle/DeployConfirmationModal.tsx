@@ -42,7 +42,8 @@ import PatternIcon from '@/assets/icons/Pattern';
 import { useNotification } from '@/utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import { K8sEmptyState } from '../../shared/EmptyState/K8sContextEmptyState';
-import { ACTIONS } from '../../../utils/Enum';
+import { ACTIONS, CoreConnectionKinds } from '../../../utils/Enum';
+import { getConnectionIconSrc } from '@/utils/fallback';
 
 import { Keys } from '@meshery/schemas/permissions';
 import { TooltipWrappedConnectionChip } from '../../connections/ConnectionChip';
@@ -91,7 +92,11 @@ const ConfirmationMsg: FC<ConfirmationMsgProps> = (props) => {
   const [context, setContexts] = useState<any[]>([]);
   const { notify } = useNotification();
   const [triggerPing] = useLazyPingKubernetesQuery();
-  const { selectedK8sContexts, k8sConfig: k8scontext } = useSelector((state: any) => state.ui);
+  const {
+    selectedK8sContexts,
+    k8sConfig: k8scontext,
+    connectionMetadataState,
+  } = useSelector((state: any) => state.ui);
 
   const isDisabled = !selectedK8sContexts?.length;
   const dispatch = useDispatch();
@@ -363,7 +368,10 @@ const ConfirmationMsg: FC<ConfirmationMsgProps> = (props) => {
                       <TooltipWrappedConnectionChip
                         title={ctx.name}
                         handlePing={() => handleKubernetesClick(ctx.connectionId)}
-                        iconSrc={'/static/img/integrations/kubernetes.svg'}
+                        iconSrc={getConnectionIconSrc(
+                          CoreConnectionKinds.kubernetes,
+                          connectionMetadataState,
+                        )}
                       />
                     </div>
                   ))}

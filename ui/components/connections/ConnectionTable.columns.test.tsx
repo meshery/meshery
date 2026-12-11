@@ -260,4 +260,21 @@ describe('useConnectionColumns chip ping wiring', () => {
     const chip = renderNameCell(columns, { id: 'conn-4', kind: 'github' }, 'github-repo');
     expect(chip.handlePing).toBeUndefined();
   });
+
+  it('uses kindLogo from the connection definition and falls back on placeholder values', () => {
+    const columns = renderColumns();
+    const customChip = renderNameCell(
+      columns,
+      { id: 'conn-5', kind: 'kubernetes', kindLogo: 'static/img/custom-k8s.svg' },
+      'cluster-custom',
+    );
+    expect(customChip.iconSrc).toBe('/static/img/custom-k8s.svg');
+
+    const fallbackChip = renderNameCell(
+      columns,
+      { id: 'conn-6', kind: 'kubernetes', kindLogo: 'null' },
+      'cluster-fallback',
+    );
+    expect(fallbackChip.iconSrc).toBe('/static/img/integrations/kubernetes.svg');
+  });
 });

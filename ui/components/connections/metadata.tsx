@@ -27,7 +27,8 @@ import useKubernetesHook, {
 } from '@/utils/hooks/useKubernetesHook';
 import { TooltipWrappedConnectionChip } from './ConnectionChip';
 import { ControllerLogsButton, controllerHasLogs } from './controllerLogs';
-import { CONTROLLER_STATES, MESHSYNC_DEPLOYMENT_TYPE } from '../../utils/Enum';
+import { CONTROLLER_STATES, CoreConnectionKinds, MESHSYNC_DEPLOYMENT_TYPE } from '../../utils/Enum';
+import { getConnectionIconSrc, type ConnectionMetadataMap } from '@/utils/fallback';
 import { formatToTitleCase } from '../../utils/utils';
 import { KUBERNETES } from '@/constants/common';
 
@@ -183,7 +184,22 @@ const ControllerDiagnosticsSection = ({ connectionId, statusKey }) => {
   );
 };
 
-const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, metadata }) => {
+const KubernetesMetadataFormatter = ({
+  meshsyncControllerState,
+  connection,
+  metadata,
+  connectionMetadataState,
+}: {
+  meshsyncControllerState: unknown;
+  connection: {
+    id: string;
+    kind?: string;
+    kindLogo?: string;
+    status?: string;
+  };
+  metadata: Record<string, any>;
+  connectionMetadataState?: ConnectionMetadataMap;
+}) => {
   const pingKubernetes = useKubernetesHook();
   const { ping: pingMesheryOperator } = useMesheryOperator();
   const { ping: pingMeshSync } = useMeshsSyncController();
@@ -225,7 +241,11 @@ const KubernetesMetadataFormatter = ({ meshsyncControllerState, connection, meta
                     tooltip={`Server: ${metadata.server}`}
                     title={metadata.name}
                     status={connection.status}
-                    iconSrc={'/static/img/integrations/kubernetes.svg'}
+                    iconSrc={getConnectionIconSrc(
+                      connection?.kind || CoreConnectionKinds.kubernetes,
+                      connectionMetadataState,
+                      connection?.kindLogo,
+                    )}
                     handlePing={handleKubernetesClick}
                   />
                 </ListItem>
@@ -544,9 +564,13 @@ export const MeshSyncDataFormatter = ({ metadata }) => {
   );
 };
 
-const FormatConnectionMetadata = (props) => {
+const FormatConnectionMetadata = (props: {
+  connection: Record<string, any>;
+  meshsyncControllerState?: unknown;
+  connectionMetadataState?: ConnectionMetadataMap;
+}) => {
   const theme = useTheme();
-  const { connection, meshsyncControllerState } = props;
+  const { connection, meshsyncControllerState, connectionMetadataState } = props;
   let formatter;
 
   switch (connection.kind) {
@@ -554,8 +578,9 @@ const FormatConnectionMetadata = (props) => {
       formatter = (
         <KubernetesMetadataFormatter
           meshsyncControllerState={meshsyncControllerState}
-          connection={connection}
+          connection={connection as any}
           metadata={connection.metadata}
+          connectionMetadataState={connectionMetadataState}
         />
       );
       break;

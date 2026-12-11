@@ -645,6 +645,7 @@ const ConnectionTable = ({
     columns,
     filteredConnections,
     meshsyncControllerState,
+    connectionMetadataState,
     selectedConnectionId,
     updateUrlWithConnectionId,
     expansionFlags,

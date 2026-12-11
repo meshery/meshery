@@ -14,7 +14,11 @@ import {
 import { Keys } from '@meshery/schemas/permissions';
 import { ALL_VIEW } from './resources/config';
 import { FALLBACK_MESHERY_IMAGE_PATH } from '@/constants/common';
-import { normalizeStaticImagePath } from '@/utils/fallback';
+import {
+  getConnectionIconSrc,
+  normalizeStaticImagePath,
+  type ConnectionMetadataMap,
+} from '@/utils/fallback';
 import { iconXLarge } from 'css/icons.styles';
 import { getK8sContextFromClusterId } from '@/utils/multi-ctx';
 import useKubernetesHook from '@/utils/hooks/useKubernetesHook';
@@ -72,6 +76,7 @@ type DashboardViewProps = {
   setView: (view: string) => void;
   resource?: Record<string, any> | null;
   k8sConfig: unknown;
+  connectionMetadataState?: ConnectionMetadataMap;
 };
 
 type DashboardTitleProps = {
@@ -81,7 +86,7 @@ type DashboardTitleProps = {
   model?: string;
 };
 
-const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
+const View = ({ setView, resource, k8sConfig, connectionMetadataState }: DashboardViewProps) => {
   const ping = useKubernetesHook();
   const { getResourceCleanData } = useResourceCleanData();
   const router = useRouter();
@@ -214,7 +219,11 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
                     : undefined
                 }
                 status={connectionStatus}
-                iconSrc={'/static/img/integrations/kubernetes.svg'}
+                iconSrc={getConnectionIconSrc(
+                  connection?.kind || CoreConnectionKinds.kubernetes,
+                  connectionMetadataState,
+                  connection?.kindLogo,
+                )}
               />
             </HeaderRight>
           </Header>

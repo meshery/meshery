@@ -21,7 +21,7 @@ import MultiSelectWrapper from '../general/multi-select-wrapper';
 
 import { Keys } from '@meshery/schemas/permissions';
 import { CustomTextTooltip } from '../meshery-mesh-interface/PatternService/CustomTextTooltip';
-import { getFallbackImageBasedOnKind, normalizeStaticImagePath } from '@/utils/fallback';
+import { getConnectionIconSrc } from '@/utils/fallback';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import type { EnvironmentOption, RowData } from './ConnectionTable.types';
 
@@ -185,9 +185,10 @@ export const useConnectionColumns = ({
             const name = getColumnValue(tableMeta.rowData, 'metadata.name', nextColumns);
             const kind = getColumnValue(tableMeta.rowData, 'kind', nextColumns);
             const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
-            const iconSrc = normalizeStaticImagePath(
-              getColumnValue(tableMeta.rowData, 'kindLogo', nextColumns) ||
-                getFallbackImageBasedOnKind(kind),
+            const iconSrc = getConnectionIconSrc(
+              kind,
+              undefined,
+              getColumnValue(tableMeta.rowData, 'kindLogo', nextColumns),
             );
 
             // Only attach handlePing for kinds that support a chip ping. An
