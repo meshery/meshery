@@ -19,8 +19,9 @@ import (
 	"github.com/meshery/meshery/server/policies"
 )
 
-// guard decides, against the commit the sync started from (HEAD), what each
-// relationship definition the sync wrote may keep.
+// guard decides, against HEAD - in the workflow, the master the sync is about
+// to commit on, after the pre-commit pull - what each relationship definition
+// the sync wrote may keep.
 type guard struct {
 	root      string
 	modelsDir string
@@ -69,9 +70,11 @@ func run(root, modelsDir string, out io.Writer) error {
 		}
 	}
 	if g.heldBack > 0 {
-		fmt.Fprintf(out, "Held back %s. Correct their selector kinds in the Relationships sheet of the Integrations spreadsheet.\n", definitions(g.heldBack))
-	} else {
-		fmt.Fprintln(out, "Every relationship definition the sync wrote names kinds its model has.")
+		if _, err := fmt.Fprintf(out, "Held back %s. Correct their selector kinds in the Relationships sheet of the Integrations spreadsheet.\n", definitions(g.heldBack)); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintln(out, "Every relationship definition the sync wrote names kinds its model has."); err != nil {
+		return err
 	}
 
 	violations, err := index.SeededViolations()
@@ -116,7 +119,9 @@ func (g *guard) check(p string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(g.out, "restored %s: the sync wrote %s, which its model does not have\n", p, kinds)
+		if _, err := fmt.Fprintf(g.out, "restored %s: the sync wrote %s, which its model does not have\n", p, kinds); err != nil {
+			return err
+		}
 		return os.WriteFile(filepath.Join(g.root, p), previous, 0o644)
 	}
 
@@ -125,10 +130,14 @@ func (g *guard) check(p string) error {
 		return err
 	}
 	if source != "" {
-		fmt.Fprintf(g.out, "carried %s forward to %s: the sync wrote %s, which its model does not have\n", source, p, kinds)
+		if _, err := fmt.Fprintf(g.out, "carried %s forward to %s: the sync wrote %s, which its model does not have\n", source, p, kinds); err != nil {
+			return err
+		}
 		return os.WriteFile(filepath.Join(g.root, p), carried, 0o644)
 	}
-	fmt.Fprintf(g.out, "dropped %s: the sync wrote %s, which its model does not have, and no committed version corrects it\n", p, kinds)
+	if _, err := fmt.Fprintf(g.out, "dropped %s: the sync wrote %s, which its model does not have, and no committed version corrects it\n", p, kinds); err != nil {
+		return err
+	}
 	return os.Remove(filepath.Join(g.root, p))
 }
 
