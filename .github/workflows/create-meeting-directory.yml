@@ -1,0 +1,110 @@
+# Workflow: Create Newcomer Meeting Directory
+# Purpose: Creates the docs/meetings/<year>/week-of-MM-DD-YYYY/ directory (with an index.md)
+# for the upcoming Thursday before every newcomer's meeting, so the host does not have to
+# raise a setup PR by hand. The pull request it opens only touches docs/meetings/, so the
+# existing "Auto-Merge Meeting Minutes" workflow approves and merges it.
+# This is a CI-only change set and is exempt from the no-mistakes pipeline requirement.
+
+name: Create Newcomer Meeting Directory
+
+on:
+  schedule:
+    # Every Friday at 06:00 UTC. The meeting is on the following Thursday.
+    - cron: '0 6 * * 5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: create-meeting-directory
+  cancel-in-progress: false
+
+jobs:
+  create-meeting-directory:
+    name: Create the upcoming Thursday's meeting directory
+    runs-on: ubuntu-24.04
+    if: github.repository == 'meshery/meshery'
+    env:
+      INDEX_CONTENT: Mark your attendance by committing your markdown files with names.
+    steps:
+      - name: Compute the upcoming Thursday
+        id: date
+        run: |
+          set -euo pipefail
+          # Thursday is weekday 3. Take the next Thursday strictly after today, so a run on a
+          # Thursday itself targets the following week and a run on Friday targets next week.
+          read -r thursday year month day < <(python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+
+          today = datetime.now(timezone.utc).date()
+          days_ahead = (3 - today.weekday()) % 7 or 7
+          thursday = today + timedelta(days=days_ahead)
+          print(thursday.isoformat(), thursday.year, f"{thursday.month:02d}", f"{thursday.day:02d}")
+          PY
+          )
+          dir="docs/meetings/${year}/week-of-${month}-${day}-${year}"
+          echo "thursday=${thursday}" >> "$GITHUB_OUTPUT"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+          echo "Upcoming Thursday: ${thursday} -> ${dir}"
+
+      - name: Check whether the directory already exists
+        id: exists
+        env:
+          DIR: ${{ steps.date.outputs.dir }}
+        run: |
+          set -euo pipefail
+          if [ -d "${DIR}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "${DIR} already exists; nothing to do."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.exists.outputs.skip == 'false'
+        uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          fetch-depth: 0
+
+      - name: Create the directory and its index.md
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          DIR: ${{ steps.date.outputs.dir }}
+          THURSDAY: ${{ steps.date.outputs.thursday }}
+          BRANCH: meeting-directory/${{ steps.date.outputs.thursday }}
+        run: |
+          set -euo pipefail
+          git config user.name "meshery-ci"
+          git config user.email "ci@meshery.io"
+          git checkout -b "${BRANCH}"
+
+          # Never overwrite an existing directory or file.
+          if [ -e "${DIR}/index.md" ]; then
+            echo "${DIR}/index.md already exists; refusing to overwrite it."
+            exit 1
+          fi
+          mkdir -p "${DIR}"
+          printf '%s\n' "${INDEX_CONTENT}" > "${DIR}/index.md"
+
+          git add "${DIR}/index.md"
+          git commit --signoff -m "chore(meetings): create newcomer meeting directory for ${THURSDAY}"
+          git push --set-upstream origin "${BRANCH}"
+
+      - name: Open the pull request
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          DIR: ${{ steps.date.outputs.dir }}
+          THURSDAY: ${{ steps.date.outputs.thursday }}
+          BRANCH: meeting-directory/${{ steps.date.outputs.thursday }}
+        run: |
+          set -euo pipefail
+          body=$(printf 'Creates `%s` with an `index.md` for the newcomer meeting on %s.\n\nThe pull request only touches `docs/meetings/`, so the Auto-Merge Meeting Minutes workflow can approve and merge it.\n\nSigned-off-by the scheduled Create Newcomer Meeting Directory workflow.' "${DIR}" "${THURSDAY}")
+          gh pr create \
+            --base master \
+            --head "${BRANCH}" \
+            --title "chore(meetings): create newcomer meeting directory for ${THURSDAY}" \
+            --body "${body}"
