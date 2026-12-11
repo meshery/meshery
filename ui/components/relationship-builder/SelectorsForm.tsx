@@ -24,18 +24,29 @@ import mapValues from 'lodash/mapValues';
 import uniqueId from 'lodash/uniqueId';
 import { produce } from 'immer';
 
-const emptyGroup = () => ({ allow: { from: [], to: [] }, deny: { from: [], to: [] } });
+const directions = (side) => ({ from: side?.from ?? [], to: side?.to ?? [] });
 const newEditor = () => ({ key: uniqueId('selector-'), expanded: false, category: '' });
+const groupEditors = (group) =>
+  mapValues(group, (side) => mapValues(side, (rows) => rows.map(newEditor)));
 
 const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
   const [tabValue, setTabValue] = React.useState(0);
-  const selectorsData = formData.selectors?.[0] ?? emptyGroup();
-  const editGroup = (edit) => {
-    onChange((document) => {
-      const group = cloneDeep(document.selectors?.[0] ?? emptyGroup());
-      edit(group);
-      return { ...document, selectors: [group] };
-    });
+  const group = formData.selectors?.[0];
+  const selectorsData = { allow: directions(group?.allow), deny: directions(group?.deny) };
+  const [editorState, setEditorState] = React.useState(() => ({
+    group,
+    rows: groupEditors(selectorsData),
+  }));
+  let editors = editorState.rows;
+  if (editorState.group !== group) {
+    editors = groupEditors(selectorsData);
+    setEditorState({ group, rows: editors });
+  }
+  const editGroup = (edit, rows = editors) => {
+    const next = cloneDeep(selectorsData);
+    edit(next);
+    setEditorState({ group: next, rows });
+    onChange((document) => ({ ...document, selectors: [next] }));
   };
   const matchSchema = React.useMemo(
     () => ({
@@ -49,25 +60,19 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
   );
 
   const { models, categories, getModelFromCategory } = catalog;
-  const [editors, setEditors] = React.useState(() =>
-    mapValues(selectorsData, (directions) => mapValues(directions, (rows) => rows.map(newEditor))),
-  );
-  const editRows = (type, direction, edit) => {
-    setEditors(
-      produce((draft) => {
-        edit(draft[type][direction]);
-      }),
-    );
-  };
+  const editRows = (type, direction, edit) =>
+    produce(editors, (draft) => {
+      edit(draft[type][direction]);
+    });
 
   const handleCategoryChange = (type, direction, index, event) => {
     const category = event.target.value;
-    editRows(type, direction, (rows) => {
+    const editors = editRows(type, direction, (rows) => {
       rows[index].category = category;
     });
     editGroup((group) => {
       delete group[type][direction][index].model;
-    });
+    }, editors);
     getModelFromCategory(category);
   };
 
@@ -79,8 +84,8 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
 
   const addSelector = (type, direction) => {
     const editor = newEditor();
-    editRows(type, direction, (rows) => rows.push(editor));
-    editGroup((group) => group[type][direction].push({ kind: '' }));
+    const editors = editRows(type, direction, (rows) => rows.push(editor));
+    editGroup((group) => group[type][direction].push({ kind: '' }), editors);
   };
 
   const updateSelector = (type, direction, index, values) => {
@@ -91,12 +96,12 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
   };
 
   const removeSelector = (type, direction, index) => {
-    editRows(type, direction, (rows) => rows.splice(index, 1));
-    editGroup((group) => group[type][direction].splice(index, 1));
+    const editors = editRows(type, direction, (rows) => rows.splice(index, 1));
+    editGroup((group) => group[type][direction].splice(index, 1), editors);
   };
 
   const renderSelectorForm = (type, direction) => {
-    const selectors = selectorsData[type][direction] || [];
+    const selectors = selectorsData[type][direction];
 
     return (
       <Box sx={{ mt: 2 }}>
@@ -129,8 +134,11 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
                 key={editor.key}
                 expanded={editor.expanded}
                 onChange={(_, expanded) =>
-                  editRows(type, direction, (rows) => {
-                    rows[index].expanded = expanded;
+                  setEditorState({
+                    group,
+                    rows: editRows(type, direction, (rows) => {
+                      rows[index].expanded = expanded;
+                    }),
                   })
                 }
               >

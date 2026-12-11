@@ -291,16 +291,25 @@ describe('RelationshipFormStepper', () => {
       metadata_styles_svgColor: '<svg/>',
       metadata_styles_svgWhite: '<svg/>',
       metadata_styles_opacity: '2',
+      metadata_styles_lineOpacity: '2',
       metadata_styles_zIndex: '100000',
     })) {
       change(document.getElementById('root_' + field)!, value);
     }
     click('Next');
     click('Next');
-    expect(screen.getByRole('alert')).toHaveTextContent(/metadata\.styles\.opacity/);
+    const diagnostics = within(screen.getByRole('alert')).getAllByRole('listitem');
+    expect(diagnostics).toHaveLength(2);
+    expect(diagnostics.map((item) => item.textContent)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/metadata\.styles\.opacity/),
+        expect.stringMatching(/metadata\.styles\.lineOpacity/),
+      ]),
+    );
     expect(screen.queryByRole('button', { name: 'Download JSON' })).toBeNull();
     click('Back');
     change(document.getElementById('root_metadata_styles_opacity')!, '1');
+    change(document.getElementById('root_metadata_styles_lineOpacity')!, '1');
     click('Next');
     expect(screen.queryByRole('alert')).toBeNull();
     for (const [index, endpoint] of [

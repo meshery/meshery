@@ -100,6 +100,7 @@ const catalog = {
 
 function SelectorsForm({ selectorsSchema, formData: initial, onChange }) {
   const [formData, setFormData] = React.useState(initial);
+  React.useEffect(() => setFormData(initial), [initial]);
   return (
     <ProductionSelectorsForm
       {...{ catalog, selectorsSchema, formData }}
@@ -199,6 +200,34 @@ describe('SelectorsForm', () => {
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
     expect(lastCall.selectors[0].allow.from[0].kind).toBe('Role');
+  });
+
+  it('edits a late partial group and replaces a same-length row with its own match settings', () => {
+    const onChange = vi.fn();
+    const form = (formData) => <SelectorsForm {...{ selectorsSchema, formData, onChange }} />;
+    const { rerender } = render(form({}));
+    const group = (kind, ref) => ({ allow: { to: [{ kind, match: { refs: [[ref]] } }] } });
+    rerender(form({ selectors: [group('Pod', 'labels')] }));
+    fireEvent.change(screen.getByTestId('select-Model Category'), {
+      target: { value: 'Networking' },
+    });
+    expect(screen.getByTestId('select-Model Category')).toHaveValue('Networking');
+
+    rerender(form({ selectors: [group('Deployment', 'annotations')] }));
+    expect(screen.getByTestId('select-Model Category')).toHaveValue('');
+    fireEvent.change(screen.getByDisplayValue('annotations'), { target: { value: 'metadata' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add from' }));
+    fireEvent.click(screen.getByTestId('tab-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to' }));
+    expect(onChange.mock.lastCall[0].selectors).toEqual([
+      {
+        allow: {
+          from: [{ kind: '' }],
+          to: [{ kind: 'Deployment', match: { refs: [['metadata']] } }],
+        },
+        deny: { from: [], to: [{ kind: '' }] },
+      },
+    ]);
   });
 
   it('retains the surviving editor and clears its model when its category changes', () => {

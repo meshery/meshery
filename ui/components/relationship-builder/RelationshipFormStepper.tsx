@@ -82,7 +82,7 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   const [relationshipName, setRelationshipName] = React.useState('');
   const [formData, setFormData] = React.useState<Record<string, any>>({});
   const [jsonOutput, setJsonOutput] = React.useState('');
-  const [validationMessage, setValidationMessage] = React.useState('');
+  const [validationMessages, setValidationMessages] = React.useState<string[]>([]);
 
   const [selectedCategory, setSelectedCategory] = React.useState(null);
   const selectedModel = formData.model;
@@ -90,7 +90,7 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   const { models, getModelFromCategory, categories } = catalog;
 
   const updateDocument = (edit: React.SetStateAction<typeof formData>) => {
-    setValidationMessage('');
+    setValidationMessages([]);
     setFormData(edit);
   };
 
@@ -299,7 +299,15 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
               formData={formData}
               onChange={updateDocument}
             />
-            {validationMessage && <p role="alert">{validationMessage}</p>}
+            {validationMessages.length > 0 && (
+              <div role="alert">
+                <ul>
+                  {validationMessages.map((message, index) => (
+                    <li key={index}>{message}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         ),
         icon: FilterAltIcon,
@@ -381,9 +389,7 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
       nextAction: () => {
         const { errors } = validator.validateFormData(formData, relationshipSchema);
         if (errors.length) {
-          setValidationMessage(
-            errors.map(({ property, message }) => `${property} ${message}`).join('\n'),
-          );
+          setValidationMessages(errors.map(({ property, message }) => `${property} ${message}`));
           return;
         }
         setJsonOutput(JSON.stringify(formData, null, 2));

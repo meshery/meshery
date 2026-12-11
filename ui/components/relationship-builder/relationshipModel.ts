@@ -5,5 +5,8 @@ export function relationshipModelReference(record) {
 }
 
 export function modelOptionLabel(record) {
-  return `${record.displayName || record.name} (${record.model?.version}, definition ${record.version}) · ${record.id}`;
+  const versions = [record.model?.version, record.version && `definition ${record.version}`]
+    .filter(Boolean)
+    .join(', ');
+  return `${record.displayName || record.name}${versions ? ` (${versions})` : ''} · ${record.id}`;
 }
