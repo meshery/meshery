@@ -25,7 +25,7 @@ jobs:
           bash .github/scripts/fetch_meeting_minutes.sh
       
       - name: Pull changes from remote
-        run: git pull origin master
+        run: git pull --rebase --autostash origin master
       
       - name: Commit changes
         uses: stefanzweifel/git-auto-commit-action@v7
