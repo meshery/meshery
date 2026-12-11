@@ -155,8 +155,9 @@ func ValidateSafeURL(rawURL string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// SafeDialContext returns a dial function that resolves hostnames and verifies
-// that every returned IP address is safe/public before establishing a TCP connection.
+// SafeDialContext returns a dial function that resolves hostnames, verifies
+// that every returned IP address is safe/public, and tries each validated IP
+// in order until a connection succeeds (bounded overall by timeout when > 0).
 // If allowPrivate is true (for testing only), private/loopback address filtering is bypassed.
 func SafeDialContext(timeout time.Duration, allowPrivate bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return safeDialContext(timeout, allowPrivate, net.DefaultResolver)
