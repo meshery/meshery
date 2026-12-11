@@ -83,7 +83,14 @@ jobs:
             exit 1
           fi
           make project-results-sync RESULTS_DIR="./${RESULTS_SUBDIR}" PROJECT="${PROJECT}"
-    
+
+      # The qa repo can receive a push from go-testing-ci.yml between the pull
+      # above and the commit below; integrate again so the publish push is a
+      # fast-forward. --autostash keeps the just-written results intact.
+      - name: Integrate concurrent qa pushes
+        working-directory: qa
+        run: git pull --rebase --autostash origin master
+
       - name: Commit & push to qa
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
