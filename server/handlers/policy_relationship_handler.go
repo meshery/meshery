@@ -934,7 +934,7 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		return
 	}
 
-	// Coalesce concurrent evaluations of the same design (rage-click guard).
+	// Coalesce concurrent evaluations of the same design and payload (rage-click guard).
 	bodyHash := sha256.Sum256(body)
 	designKey := patternUUID.String() + ":" + hex.EncodeToString(bodyHash[:])
 	leader, waitCh := h.evalTracker.acquire(designKey)
@@ -1056,7 +1056,7 @@ func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResul
 	}
 }
 
-// writeEvalCtxError reports why evalCtx ended. timeout is the value that
+// writeEvalCtxError reports why ctx ended. timeout is the value that
 // bounded the evaluation, so the log line and the 504 name the same timeout.
 func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context, timeout time.Duration) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

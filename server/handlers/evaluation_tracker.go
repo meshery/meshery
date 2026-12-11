@@ -11,7 +11,7 @@ type evalResult struct {
 	err  error
 }
 
-// evaluationTracker coalesces concurrent evaluations of the same design:
+// evaluationTracker coalesces concurrent evaluations sharing the same key:
 // the first caller runs the evaluation, the rest wait for its result.
 type evaluationTracker struct {
 	mu       sync.Mutex
