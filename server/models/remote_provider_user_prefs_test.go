@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,5 +184,79 @@ func TestMergeRemoteUserPreferences(t *testing.T) {
 		&Preference{UpdatedAt: older, RemoteProviderPreferences: map[string]interface{}{"badges": "same"}},
 	); ok {
 		t.Error("stale remote copy with equal RemoteProviderPreferences: want no write")
+	}
+}
+
+func TestGetUserDetails_FirstRecordPreferencesKeepsNewerLocalPreferences(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4()).String()
+	var serveStalePrefs atomic.Bool
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			w.Header().Set("Content-Type", "application/json")
+			var prefs interface{}
+			if serveStalePrefs.Load() {
+				prefs = staleRemoteUserPreferences(map[string]interface{}{"badges": "remote"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"id":          userID,
+				"preferences": prefs,
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/preferences":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{
+		{Feature: UsersProfile, Endpoint: "/user"},
+		{Feature: SyncPrefs, Endpoint: "/preferences"},
+	}
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+	t.Cleanup(provider.StopSyncPreferences)
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+	getReq.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+	if _, err := provider.GetUserDetails(getReq); err != nil {
+		t.Fatalf("initial GetUserDetails: %v", err)
+	}
+
+	postReq := httptest.NewRequest(http.MethodPost, "/api/system/adapter/manage", nil)
+	postReq.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+	err := provider.RecordPreferences(postReq, userID, &Preference{
+		MeshAdapters:              []*Adapter{{Location: userPrefsTestAdapterM1}, {Location: userPrefsTestAdapterM2}},
+		RemoteProviderPreferences: map[string]interface{}{"badges": "local"},
+	})
+	if err != nil {
+		t.Fatalf("RecordPreferences: %v", err)
+	}
+
+	recorded, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read recorded preferences: %v", err)
+	}
+	if recorded.UpdatedAt.IsZero() {
+		t.Fatal("first RecordPreferences write left UpdatedAt zero")
+	}
+
+	serveStalePrefs.Store(true)
+	if _, err := provider.GetUserDetails(getReq); err != nil {
+		t.Fatalf("subsequent GetUserDetails: %v", err)
+	}
+
+	after, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read local preferences after GetUserDetails: %v", err)
+	}
+	want := []string{userPrefsTestAdapterM1, userPrefsTestAdapterM2}
+	if got := userPrefsTestAdapterLocations(after); !reflect.DeepEqual(got, want) {
+		t.Fatalf("local adapters = %v, want %v: stale remote copy overwrote first local write", got, want)
+	}
+	if got := after.RemoteProviderPreferences["badges"]; got != "remote" {
+		t.Fatalf("RemoteProviderPreferences[badges] = %v, want remote", got)
 	}
 }

@@ -4615,6 +4615,9 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 		l.Log.Error(ErrOperationNotAvailable)
 		return ErrInvalidCapability("SyncPrefs", l.Name())
 	}
+	if data != nil {
+		data.UpdatedAt = time.Now()
+	}
 	if err := l.WriteToPersister(userID, data); err != nil {
 		return err
 	}
