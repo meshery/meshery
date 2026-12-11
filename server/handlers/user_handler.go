@@ -220,6 +220,15 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 	}
 
 	if err := provider.RecordPreferences(req, user.ID.String(), prefObj); err != nil {
+		var notQueuedErr *models.PreferenceSavedButRemoteSyncNotQueuedError
+		if errors.As(err, &notQueuedErr) {
+			if h != nil && h.log != nil {
+				h.log.Error(ErrSavingUserPreference(err))
+			}
+			writeMeshkitError(w, ErrSavingUserPreference(err), http.StatusServiceUnavailable)
+			return
+		}
+
 		err := fmt.Errorf("unable to save user preferences: %v", err)
 		if h != nil && h.log != nil {
 			h.log.Error(ErrSavingUserPreference(err))
