@@ -153,16 +153,20 @@ Include:
 You can create the JSON file in Meshery UI.
 
 1. Open the Registry's **Relationships** tab and select **Create Relationship**.
-   Enter the file name and choose the relationship's model. Use the model
-   version, definition version, and registry ID to distinguish entries with the
-   same name.
-2. Fill in **Relationship Properties**. In **Selectors**, enter the kind and
-   select the model for each endpoint. For a Service-to-Pod relationship, open
-   **Allow**, set the `from` kind to `Service` and the `to` kind to `Pod`, and
-   choose the Kubernetes model record for each.
-3. Select **Next** to validate the definition against the v1beta2 relationship
-   schema. If validation fails, correct the reported field or model selection
-   and try again. In **JSON Preview**, check both endpoints and select
+   Enter the file name and choose the relationship's model. The registry ID
+   distinguishes entries with the same name. Each entry also shows the model
+   and definition versions when available.
+2. In **Relationship Properties**, you can edit the relationship's definition
+   `version`. The wizard sets `schemaVersion` to
+   `relationships.meshery.io/v1beta2`.
+3. In **Selectors**, set a kind for each `from` and `to` row under **Allow**
+   and **Deny**. Enter `*` to match any kind, or remove an unused row.
+   For a Service-to-Pod relationship, set the **Allow** `from` kind to
+   `Service` and the `to` kind to `Pod`. Choose the Kubernetes model record
+   for each endpoint.
+4. Select **Next** to validate the definition. If a kind is blank, the wizard
+   identifies the row to correct. Resolve any reported errors and select
+   **Next** again. In **JSON Preview**, check both endpoints and select
    **Download JSON** to save the exact definition shown.
 
 {{% alert title="Use Existing Relationships as Examples" color="info" %}}
