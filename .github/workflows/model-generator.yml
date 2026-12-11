@@ -78,6 +78,22 @@ jobs:
             --spreadsheet-cred "$CRED" \
             2>&1 | tee "$RUNNER_TEMP/update.log"
 
+      # The Relationships sheet can carry selector kinds a model does not have
+      # (meshery/meshery#25107). Keep the committed definition of any
+      # relationship the sync rewrote with one, and commit nothing that would
+      # fail TestRelationshipSelectorKindsExistInTheirModel.
+      - name: Hold back invalid relationship selector kinds
+        id: guard-selector-kinds
+        run: |
+          go run ./server/policies/cmd/selectorkindguard -models models \
+            2>&1 | tee "$RUNNER_TEMP/selector-kind-guard.log"
+          {
+            echo "### Relationship selector kinds"
+            echo '```'
+            cat "$RUNNER_TEMP/selector-kind-guard.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Pull changes from remote
         id: pull-pre-commit
         run: |
@@ -119,6 +135,10 @@ jobs:
             FAILED_STAGE="Run Model Updater"
             CATEGORY="Model Generation"
             LOG_FILE="$RUNNER_TEMP/update.log"
+          elif [ "${{ steps.guard-selector-kinds.outcome }}" = "failure" ]; then
+            FAILED_STAGE="Hold back invalid relationship selector kinds"
+            CATEGORY="Model Generation"
+            LOG_FILE="$RUNNER_TEMP/selector-kind-guard.log"
           elif [ "${{ steps.pull-pre-commit.outcome }}" = "failure" ]; then
             FAILED_STAGE="Pre-commit git pull"
             CATEGORY="Git Synchronization"

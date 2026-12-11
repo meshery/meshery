@@ -336,6 +336,15 @@ Every `mutatorRef`/`mutatedRef` path rooted at `configuration.` must resolve aga
 - **Where it runs.** `server/policies/relationship_schema_conformance_test.go`, executed by the policies test workflow on every change under `models/**`.
 - **When it fails, fix the path.** The `knownUnresolvedMutationPaths` allowlist exists only for known pre-existing defects, and cites the open follow-up issue tracking their repair ([#21490](https://github.com/meshery/meshery/issues/21490)). An allowlisted entry must keep failing, so repairing one of those definitions means deleting its line in the same pull request.
 
+#### Selector Kinds
+
+Every selector `kind` must be a component kind of the model the selector names, in that model's **newest** version directory. A selector matches a component only when both its model and its kind match, so a misspelled or miscased kind (`Taskdefination`, `Api` for `API`) can never match anything.
+
+- **Where it runs.** `TestRelationshipSelectorKindsExistInTheirModel` in `server/policies/relationship_selector_kinds_test.go` checks every seeded relationship. The rule itself lives in `server/policies/selector_kinds.go`, which the model sync shares.
+- **The model sync cannot bring an invalid kind back.** The scheduled [Model Component Generator and Updater](https://github.com/meshery/meshery/actions/workflows/model-generator.yml) workflow regenerates every relationship definition from the Relationships sheet of the Integrations spreadsheet. Before it commits, `server/policies/cmd/selectorkindguard` checks each definition the sync changed or added. When one names a kind its model does not have, the committed definition stays: the guard restores the committed file, carries the newest committed copy of that file into a model version the sync added, or drops a new definition nothing committed corrects. If any seeded selector still names an unknown kind, the workflow fails and commits nothing. The run's summary lists each held-back definition.
+- **When the guard holds a definition back, fix the sheet row.** Correcting the kind in a repository file alone works only while the guard keeps that file; the sheet row is the source the sync reads.
+- **A kind the model does not model at all** (as opposed to a misspelling) is pinned in `knownUnmodelledSelectorKinds` in `selector_kinds.go`, tracked in [#23093](https://github.com/meshery/meshery/issues/23093). A pinned kind must stay missing from its model, so modelling it means deleting its pin in the same pull request.
+
 <a id="relationship-contribution"></a>
 
 ### 6. Contribute your relationship to the Meshery project
