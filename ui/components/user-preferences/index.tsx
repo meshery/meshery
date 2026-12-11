@@ -544,8 +544,8 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                               ? '#3D4F57'
                               : '#293B43'
                             : index % 2 === 0
-                            ? '#E7EFF3'
-                            : '#C9DBE3',
+                              ? '#E7EFF3'
+                              : '#C9DBE3',
                       }}
                     >
                       <Typography variant="body1" style={{ overflowWrap: 'anywhere' }}>
@@ -562,8 +562,8 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                               ? '#3D4F57'
                               : '#293B43'
                             : index % 2 === 0
-                            ? '#E7EFF3'
-                            : '#C9DBE3',
+                              ? '#E7EFF3'
+                              : '#C9DBE3',
                       }}
                     >
                       <Typography variant="body1" style={{ overflowWrap: 'anywhere' }}>
