@@ -49,15 +49,6 @@ func TestDeleteCmd(t *testing.T) {
 			ExpectedResponse: "delete.success.output.golden",
 		},
 		{
-			Name: "given a padded profile name when delete with yes then trim it and delete the exact profile",
-			Args: []string{"delete", "  istio-test  ", "--yes"},
-			URLs: []utils.MockURL{
-				{Method: "GET", URL: profileURL, Response: "profile.delete.single.response.golden", ResponseCode: 200},
-				{Method: "DELETE", URL: deleteURL, Response: "profile.delete.success.response.golden", ResponseCode: 200},
-			},
-			ExpectedResponse: "delete.success.output.golden",
-		},
-		{
 			Name: "given an exact profile id when delete with yes then delete it directly via GET endpoint",
 			Args: []string{"delete", profileID, "--yes"},
 			URLs: []utils.MockURL{
@@ -161,6 +152,45 @@ func TestDeleteCmd(t *testing.T) {
 
 	utils.RunMesheryctlMultiURLTests(t, update, PerfCmd, listTests, currDir, "perf", resetVariables)
 	utils.RunMesheryctlMultiURLTests(t, update, PerfCmd, errorTests, currDir, "perf", resetVariables)
+}
+
+func TestDeleteCmdTrimsPaddedProfileName(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	previousToken := utils.TokenFlag
+	previousLog := utils.Log
+	utils.TokenFlag = utils.GetToken(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(PerfCmd, t)
+		resetVariables()
+		utils.TokenFlag = previousToken
+		utils.Log = previousLog
+	})
+
+	profileID := "a947dff3-1415-4ca6-8922-e35b3232bd78"
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+	deleteURL := profileURL + "/" + profileID
+	profileResponse := fmt.Sprintf(`{"page":0,"pageSize":25,"totalCount":1,"profiles":[{"id":"%s","name":"istio-test"}]}`, profileID)
+	httpmock.RegisterResponder("GET", profileURL, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("search") != "istio-test" {
+			return httpmock.NewStringResponse(http.StatusNotFound, ""), nil
+		}
+		return httpmock.NewStringResponse(http.StatusOK, profileResponse), nil
+	})
+	deleted := false
+	httpmock.RegisterResponder("DELETE", deleteURL, func(_ *http.Request) (*http.Response, error) {
+		deleted = true
+		return httpmock.NewStringResponse(http.StatusOK, ""), nil
+	})
+
+	PerfCmd.SetArgs([]string{"delete", "  istio-test  ", "--yes"})
+	if err := PerfCmd.Execute(); err != nil {
+		t.Fatalf("unexpected error deleting padded profile name: %v", err)
+	}
+	if !deleted {
+		t.Fatal("expected the exact profile to be deleted")
+	}
 }
 
 func TestDeleteCmdRejectsIncompleteProfileLookup(t *testing.T) {
