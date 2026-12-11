@@ -140,7 +140,7 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
         return diff;
       }
     } else {
-      const cmp = compareSegmentNaturally(effectiveA, effectiveB);
+      const cmp = compareSegmentNaturally(effectiveA, effectiveB, !inPrerelease);
       if (cmp !== 0) {
         return cmp;
       }
@@ -155,7 +155,11 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
   return 0;
 }
 
-function compareSegmentNaturally(segA: string, segB: string): number {
+function compareSegmentNaturally(
+  segA: string,
+  segB: string,
+  allowReleaseBoundary: boolean,
+): number {
   const tokensA = segA.match(/\d+|\D+/g) ?? [];
   const tokensB = segB.match(/\d+|\D+/g) ?? [];
   const minLen = Math.min(tokensA.length, tokensB.length);
@@ -163,8 +167,8 @@ function compareSegmentNaturally(segA: string, segB: string): number {
   for (let i = 0; i < minLen; i++) {
     const tokA = tokensA[i];
     const tokB = tokensB[i];
-    const isNumA = /^\d+$/.test(tokA);
-    const isNumB = /^\d+$/.test(tokB);
+    const isNumA = DECIMAL_DIGITS.test(tokA);
+    const isNumB = DECIMAL_DIGITS.test(tokB);
 
     if (isNumA && isNumB) {
       const numDiff = Number(tokA) - Number(tokB);
@@ -187,8 +191,9 @@ function compareSegmentNaturally(segA: string, segB: string): number {
 
   if (tokensA.length !== tokensB.length) {
     const extraToken = tokensA.length > tokensB.length ? tokensA[minLen] : tokensB[minLen];
-    const extraIsPrereleaseSuffix = !/^\d+$/.test(extraToken);
-    const isReleaseBoundary = minLen === 1 && /^\d+$/.test(tokensA[0]);
+    const extraIsPrereleaseSuffix = !DECIMAL_DIGITS.test(extraToken);
+    const isReleaseBoundary =
+      allowReleaseBoundary && minLen === 1 && DECIMAL_DIGITS.test(tokensA[0]);
     if (isReleaseBoundary && extraIsPrereleaseSuffix) {
       // A release without a pre-release suffix (e.g. "1" or "0") sorts higher than
       // one carrying a pre-release tag (e.g. "1beta1" or "0-alpha").
