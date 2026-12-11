@@ -13,7 +13,12 @@ func shouldLockUserPreferences(req *http.Request) bool {
 	case "/api/system/sync", "/api/system/adapter/manage":
 		return true
 	case "/api/user/prefs":
-		return req.Method != http.MethodGet
+		switch req.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			return true
+		default:
+			return false
+		}
 	default:
 		return false
 	}
