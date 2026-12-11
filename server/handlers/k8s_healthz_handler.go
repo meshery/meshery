@@ -56,7 +56,7 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 			// Check if navigator extensions are configured
 			if len(providerProps.Extensions.Navigator) > 0 {
 				// Check if the extension package exists on filesystem
-				packageLocation := provider.PackageLocation()
+				packageLocation := providerProps.PackageLocation()
 				if packageLocation != "" {
 					// Check if GraphQL extension path exists
 					if len(providerProps.Extensions.GraphQL) > 0 {

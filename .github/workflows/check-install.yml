@@ -24,6 +24,9 @@ on:
       - ".github/workflows/check-install.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   check-install:
     name: Verify install artifacts match install/providers.env
