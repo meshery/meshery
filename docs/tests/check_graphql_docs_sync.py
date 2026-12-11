@@ -19,6 +19,7 @@ _TYPE_REF = r"\[?[A-Za-z0-9_]+!?\]?!?"
 _DIRECTIVES = r"(?:\s*@[A-Za-z0-9_]+(?:\([^)]*\))?)*"
 _FIELD_TYPE_RE = re.compile(rf"({_TYPE_REF}){_DIRECTIVES}")
 _ARG_RE = re.compile(rf"([A-Za-z0-9_]+)\s*:\s*({_TYPE_REF}){_DIRECTIVES}")
+_SCALAR_DECL_RE = re.compile(r"^\s*scalar\b")
 _SCALAR_LINE_RE = re.compile(rf"\s*scalar\s+([A-Za-z0-9_]+){_DIRECTIVES}\s*")
 
 
@@ -129,7 +130,7 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     )
     for raw in uncommented.splitlines():
         line = raw.split("#", 1)[0]
-        if "scalar" not in line:
+        if not _SCALAR_DECL_RE.match(line):
             continue
         sm = _SCALAR_LINE_RE.fullmatch(line)
         if not sm:

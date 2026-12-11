@@ -178,6 +178,21 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scalar declaration"):
             check_sync(schema_with_two_scalars, self.doc_text)
 
+    def test_accepts_field_name_starting_with_scalar(self) -> None:
+        schema_with_scalar_field = self.schema_text.replace(
+            "  metadata: Map\n", "  scalarMetadata: Map\n", 1
+        )
+        self.assertNotEqual(schema_with_scalar_field, self.schema_text)
+        doc_with_scalar_field = self.doc_text.replace(
+            '| <a id="perfprofilemetadata"></a>`metadata` | [`Map`](#map) |  |',
+            '| <a id="perfprofilemetadata"></a>`scalarMetadata` | [`Map`](#map) |  |',
+            1,
+        )
+        self.assertNotEqual(doc_with_scalar_field, self.doc_text)
+        self.assertEqual(
+            check_sync(schema_with_scalar_field, doc_with_scalar_field), []
+        )
+
     def test_resolves_non_null_mutation_input(self) -> None:
         schema_with_non_null_input = self.schema_text.replace(
             "changeAdapterStatus(input: AdapterStatusInput): Status!",
