@@ -23,6 +23,7 @@ import {
 } from '@/assets/icons';
 import { downloadFileFromContent } from '@/utils/fileDownloader';
 import RJSFWrapper from '../meshery-mesh-interface/PatternService/RJSF_wrapper';
+import cloneDeep from 'lodash/cloneDeep';
 import omit from 'lodash/omit';
 import { useMeshModelComponents } from '@/utils/hooks/useMeshModelComponents';
 import pick from 'lodash/pick';
@@ -43,16 +44,17 @@ const StyledDocsRedirectLink = styled('a')(({ theme }) => ({
 
 const relationshipSchema =
   RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition;
-const editableProperties = omit(relationshipSchema.properties, [
+const editorSchema = cloneDeep(relationshipSchema);
+const editableProperties = omit(editorSchema.properties, [
   'capabilities',
   'selectors',
   'model',
   'model_id',
 ]);
 const propertiesSchema = {
-  ...relationshipSchema,
+  ...editorSchema,
   properties: editableProperties,
-  required: relationshipSchema.required.filter((field) => field in editableProperties),
+  required: editorSchema.required.filter((field) => field in editableProperties),
 };
 const propertyNames = Object.keys(editableProperties);
 
@@ -87,8 +89,16 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   const catalog = useMeshModelComponents({ groupVersions: false });
   const { models, getModelFromCategory, categories } = catalog;
 
+  const updateDocument = (edit: React.SetStateAction<typeof formData>) => {
+    setValidationMessage('');
+    setFormData(edit);
+  };
+
   const handleFormChange = (data) => {
-    setFormData((previous) => ({ ...omit(previous, propertyNames), ...pick(data, propertyNames) }));
+    updateDocument((previous) => ({
+      ...omit(previous, propertyNames),
+      ...pick(data, propertyNames),
+    }));
   };
 
   const handleDownload = () => {
@@ -98,14 +108,14 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   const handleCategoryChange = (event) => {
     setSelectedCategory(event.target.value);
     getModelFromCategory(event.target.value);
-    setFormData((previous) => omit(previous, 'model'));
+    updateDocument((previous) => omit(previous, 'model'));
   };
 
   const handleModelChange = (event) => {
     const record = models[selectedCategory]?.find((model) => model.id === event.target.value);
     if (record) {
       const reference = relationshipModelReference(record);
-      setFormData((previous) => ({ ...previous, model: reference }));
+      updateDocument((previous) => ({ ...previous, model: reference }));
     }
   };
 
@@ -285,9 +295,9 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
           <div>
             <SelectorsForm
               catalog={catalog}
-              selectorsSchema={relationshipSchema.properties.selectors}
+              selectorsSchema={editorSchema.properties.selectors}
               formData={formData}
-              onChange={setFormData}
+              onChange={updateDocument}
             />
             {validationMessage && <p role="alert">{validationMessage}</p>}
           </div>
@@ -376,7 +386,6 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
           );
           return;
         }
-        setValidationMessage('');
         setJsonOutput(JSON.stringify(formData, null, 2));
         relationshipStepper.handleNext();
       },

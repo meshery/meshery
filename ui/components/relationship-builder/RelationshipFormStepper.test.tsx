@@ -111,24 +111,17 @@ vi.mock('../meshery-mesh-interface/PatternService/RJSF', async () => {
   const { default: Form } = await import('@rjsf/core');
   const { default: validator } = await import('@rjsf/validator-ajv8');
   return {
-    default: ({ className, jsonSchema, data, onChange, experimental_defaultFormStateBehavior }) =>
-      className === 'relationship-form-wrapper' ? (
-        <Form
-          experimental_defaultFormStateBehavior={experimental_defaultFormStateBehavior}
-          schema={jsonSchema}
-          validator={validator}
-          formData={data}
-          onChange={onChange}
-        >
-          <div />
-        </Form>
-      ) : (
-        <input
-          aria-label="Match reference"
-          value={data.match?.refs?.[0]?.[0] ?? ''}
-          onChange={(event) => onChange({ formData: { match: { refs: [[event.target.value]] } } })}
-        />
-      ),
+    default: ({ schema, data, onChange, experimental_defaultFormStateBehavior }) => (
+      <Form
+        experimental_defaultFormStateBehavior={experimental_defaultFormStateBehavior}
+        schema={schema.rjsfSchema}
+        validator={validator}
+        formData={data}
+        onChange={onChange}
+      >
+        <div />
+      </Form>
+    ),
   };
 });
 
@@ -240,6 +233,11 @@ describe('RelationshipFormStepper', () => {
   });
 
   it('blocks invalid references and downloads the corrected Service-to-Pod preview', async () => {
+    const validate = addFormats(new Ajv({ strict: false, allErrors: true })).compile(
+      structuredClone(
+        RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition,
+      ),
+    );
     const duplicate = { ...second, id: '10000000-0000-4000-8000-000000000004' };
     const invalid = {
       ...first,
@@ -276,6 +274,7 @@ describe('RelationshipFormStepper', () => {
     change(screen.getByTestId('select-model-selector'), second.id);
     click('Next');
     expect(screen.getByText(new RegExp(second.id))).toBeInTheDocument();
+    expect(document.getElementById('root_model')).toBeNull();
     expect(document.getElementById('root_model_id')).toBeNull();
     const kindField = document.getElementById('root_kind')!;
     const edgeOption = within(kindField).getByRole('option', { name: 'edge' }) as HTMLOptionElement;
@@ -284,13 +283,24 @@ describe('RelationshipFormStepper', () => {
       id: '10000000-0000-4000-8000-000000000003',
       schemaVersion: 'relationships.meshery.io/v1beta2',
       version: '1.0.0',
-
       type: 'non-binding',
       subType: 'network',
+      metadata_styles_primaryColor: '#00B39F',
+      metadata_styles_svgColor: '<svg/>',
+      metadata_styles_svgWhite: '<svg/>',
+      metadata_styles_opacity: '2',
+      metadata_styles_zIndex: '100000',
     })) {
       change(document.getElementById('root_' + field)!, value);
     }
     click('Next');
+    click('Next');
+    expect(screen.getByRole('alert')).toHaveTextContent(/metadata\.styles\.opacity/);
+    expect(screen.queryByRole('button', { name: 'Download JSON' })).toBeNull();
+    click('Back');
+    change(document.getElementById('root_metadata_styles_opacity')!, '1');
+    click('Next');
+    expect(screen.queryByRole('alert')).toBeNull();
     for (const [index, endpoint] of [
       { direction: 'from', kind: 'Service', model: first },
       { direction: 'to', kind: 'Pod', model: second },
@@ -305,10 +315,15 @@ describe('RelationshipFormStepper', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/selectors.0.allow.to.0.model.displayName/);
     expect(screen.queryByText('Download JSON')).toBeNull();
     change(screen.getAllByLabelText('Model Name')[1], second.id);
-    change(screen.getAllByLabelText('Match reference')[0], 'metadata');
+    expect(screen.queryByRole('alert')).toBeNull();
+    const serviceRefs = document.getElementById('root_match_refs')!;
+    fireEvent.click(within(serviceRefs).getByRole('button', { name: 'Add', exact: true }));
+    const path = document.getElementById('root_match_refs_0')!;
+    fireEvent.click(within(path).getByRole('button', { name: 'Add', exact: true }));
+    change(within(path).getByRole('textbox'), 'metadata');
     click('Deny');
     click('Allow');
-    expect(screen.getAllByLabelText('Match reference')[0]).toHaveValue('metadata');
+    expect(screen.getByDisplayValue('metadata')).toBeInTheDocument();
     click('Next');
     expect(screen.getByRole('button', { name: 'Download JSON' })).toBeInTheDocument();
     click('Back');
@@ -327,11 +342,9 @@ describe('RelationshipFormStepper', () => {
       'application/json',
     );
     const doc = JSON.parse(preview!);
-    const validate = addFormats(new Ajv({ strict: false, allErrors: true })).compile(
-      RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition,
-    );
     expect(validate(doc), JSON.stringify(validate.errors)).toBe(true);
     expect(doc.subType).toBe('network');
+    expect(doc.metadata.styles).toMatchObject({ opacity: 1, zIndex: 100000 });
     expect(doc.model).toEqual(second);
     expect(doc.selectors).toHaveLength(1);
     expect(doc.selectors[0].allow).toEqual({

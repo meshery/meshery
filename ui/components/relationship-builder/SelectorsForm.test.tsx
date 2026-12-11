@@ -1,4 +1,6 @@
 import React from 'react';
+import Form from '@rjsf/core';
+import validator from '@rjsf/validator-ajv8';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { RelationshipDefinitionV1Beta2OpenApiSchema } from '@meshery/schemas';
@@ -60,20 +62,20 @@ vi.mock('@sistent/sistent', () => ({
   Typography: ({ children }: any) => <span>{children}</span>,
 }));
 
-vi.mock('../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: function MatchEditor({ formData, onChange }) {
-    const [ref, setRef] = React.useState(formData.match?.refs?.[0]?.[0] ?? '');
-    return (
-      <input
-        aria-label="Match reference"
-        value={ref}
-        onChange={(event) => {
-          setRef(event.target.value);
-          onChange({ ...formData, match: { refs: [[event.target.value]] } });
-        }}
-      />
-    );
-  },
+vi.mock('@/theme', () => ({}));
+vi.mock('../ErrorHandling', () => ({ default: () => vi.fn() }));
+vi.mock('../meshery-mesh-interface/PatternService/RJSF', () => ({
+  default: ({ schema, data, onChange, experimental_defaultFormStateBehavior }) => (
+    <Form
+      schema={schema.rjsfSchema}
+      validator={validator}
+      formData={data}
+      onChange={onChange}
+      experimental_defaultFormStateBehavior={experimental_defaultFormStateBehavior}
+    >
+      <div />
+    </Form>
+  ),
 }));
 
 import ProductionSelectorsForm from './SelectorsForm';
@@ -110,9 +112,10 @@ function SelectorsForm({ selectorsSchema, formData: initial, onChange }) {
 }
 
 describe('SelectorsForm', () => {
-  const selectorsSchema =
+  const selectorsSchema = structuredClone(
     RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition.properties
-      .selectors;
+      .selectors,
+  );
 
   it('renders the empty state message when no selectors exist', () => {
     render(<SelectorsForm selectorsSchema={selectorsSchema} formData={{}} onChange={vi.fn()} />);
@@ -221,11 +224,11 @@ describe('SelectorsForm', () => {
     });
     fireEvent.click(screen.getAllByTestId('accordion-toggle')[2]);
     fireEvent.click(screen.getAllByTestId('secondary-btn-error')[0]);
-    expect(screen.getByLabelText('Match reference')).toHaveValue('labels');
+    const reference = screen.getByDisplayValue('labels');
     expect(screen.getAllByTestId('accordion')[0]).toHaveAttribute('data-expanded', 'true');
     expect(screen.getByTestId('select-Model Category')).toHaveValue('Kubernetes');
 
-    fireEvent.change(screen.getByLabelText('Match reference'), { target: { value: 'metadata' } });
+    fireEvent.change(reference, { target: { value: 'metadata' } });
     fireEvent.click(screen.getByTestId('tab-0'));
     fireEvent.click(screen.getByTestId('tab-1'));
     expect(onChange.mock.lastCall[0].selectors[0].deny.to).toEqual([
