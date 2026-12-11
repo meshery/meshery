@@ -115,7 +115,7 @@ func TestUndeployCmd(t *testing.T) {
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError: ErrUndeployDesign(
-				fmt.Errorf("provide either a design ID or -f [filepath]"),
+				fmt.Errorf("provide either a design ID or -f [file | URL]"),
 			),
 		},
 		{
@@ -126,7 +126,7 @@ func TestUndeployCmd(t *testing.T) {
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError: ErrUndeployDesign(
-				fmt.Errorf("Usage: mesheryctl design undeploy -f [filepath]"),
+				fmt.Errorf("Usage: mesheryctl design undeploy -f [file | URL]"),
 			),
 		},
 		{

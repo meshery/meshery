@@ -44,13 +44,13 @@ mesheryctl design undeploy -f [file | URL]
 
 	Args: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("file") && strings.TrimSpace(file) == "" {
-			errMsg := `Usage: mesheryctl design undeploy -f [filepath]`
+			errMsg := `Usage: mesheryctl design undeploy -f [file | URL]`
 			return ErrUndeployDesign(fmt.Errorf("%s", errMsg))
 		}
 
 		if len(args) == 0 && file == "" {
 			return ErrUndeployDesign(
-				fmt.Errorf("provide either a design ID or -f [filepath]"),
+				fmt.Errorf("provide either a design ID or -f [file | URL]"),
 			)
 		}
 
