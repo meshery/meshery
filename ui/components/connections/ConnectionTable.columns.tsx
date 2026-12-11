@@ -21,7 +21,7 @@ import MultiSelectWrapper from '../general/multi-select-wrapper';
 
 import { Keys } from '@meshery/schemas/permissions';
 import { CustomTextTooltip } from '../meshery-mesh-interface/PatternService/CustomTextTooltip';
-import { getConnectionIconSrc } from '@/utils/fallback';
+import { getConnectionIconSrc, type ConnectionMetadataMap } from '@/utils/fallback';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import type { EnvironmentOption, RowData } from './ConnectionTable.types';
 
@@ -103,6 +103,7 @@ type UseConnectionColumnsArgs = {
   // Per-kind connection state machine, keyed by connection kind. Sourced from
   // the connection definitions' `transitionMap` (see `_app.tsx`).
   transitionMapByKind: Record<string, ConnectionTransitionMap | undefined> | null;
+  connectionMetadataState?: ConnectionMetadataMap;
 };
 
 export const useConnectionColumns = ({
@@ -120,6 +121,7 @@ export const useConnectionColumns = ({
   pingPrometheus,
   pingMeshery,
   transitionMapByKind,
+  connectionMetadataState,
 }: UseConnectionColumnsArgs) => {
   const canAssignConnectionsToEnv = useHasPermission(
     Keys.WorkspaceManagementAssignConnectionsToEnvironment,
@@ -187,7 +189,7 @@ export const useConnectionColumns = ({
             const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
             const iconSrc = getConnectionIconSrc(
               kind,
-              undefined,
+              connectionMetadataState,
               getColumnValue(tableMeta.rowData, 'kindLogo', nextColumns),
             );
 
@@ -566,6 +568,7 @@ export const useConnectionColumns = ({
     pingPrometheus,
     pingMeshery,
     transitionMapByKind,
+    connectionMetadataState,
     updatingConnection,
     url,
   ]);

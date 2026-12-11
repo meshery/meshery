@@ -277,4 +277,36 @@ describe('useConnectionColumns chip ping wiring', () => {
     );
     expect(fallbackChip.iconSrc).toBe('/static/img/integrations/kubernetes.svg');
   });
+
+  it('uses connectionMetadataState icon when row kindLogo is a placeholder or blank', () => {
+    const columns = renderColumns({
+      connectionMetadataState: {
+        github: { icon: 'static/img/meshmodels/github/color/github-color.svg' },
+        kubernetes: { icon: 'static/img/meshmodels/kubernetes/color/kubernetes-color.svg' },
+      },
+    });
+
+    const githubChip = renderNameCell(
+      columns,
+      { id: 'conn-7', kind: 'github', kindLogo: 'null' },
+      'github-conn',
+    );
+    expect(githubChip.iconSrc).toBe('/static/img/meshmodels/github/color/github-color.svg');
+
+    const k8sPlaceholderChip = renderNameCell(
+      columns,
+      { id: 'conn-8', kind: 'kubernetes', kindLogo: '   ' },
+      'k8s-conn',
+    );
+    expect(k8sPlaceholderChip.iconSrc).toBe(
+      '/static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+    );
+
+    const k8sRowLogoChip = renderNameCell(
+      columns,
+      { id: 'conn-9', kind: 'kubernetes', kindLogo: 'static/img/custom-k8s.svg' },
+      'k8s-custom',
+    );
+    expect(k8sRowLogoChip.iconSrc).toBe('/static/img/custom-k8s.svg');
+  });
 });

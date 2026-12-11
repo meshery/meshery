@@ -39,6 +39,7 @@ import {
 } from './ConnectionTable.constants';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import { useConnectionActions } from './ConnectionTable.hooks';
+import { normalizeStaticImagePath } from '@/utils/fallback';
 import { useConnectionColumns } from './ConnectionTable.columns';
 import { useConnectionTableOptions } from './ConnectionTable.options';
 import { ConnectionActionMenu } from './ConnectionActionMenu';
@@ -304,7 +305,9 @@ const ConnectionTable = ({
     return connectionData.connections.filter(Boolean).map((connection) => ({
       ...connection,
       nextStatus: connection.nextStatus || connectionMetadataState?.[connection.kind]?.transitions,
-      kindLogo: connection.kindLogo || connectionMetadataState?.[connection.kind]?.icon,
+      kindLogo: normalizeStaticImagePath(connection.kindLogo)
+        ? connection.kindLogo
+        : connectionMetadataState?.[connection.kind]?.icon,
     }));
   }, [connectionData?.connections, connectionMetadataState]) as ConnectionRow[];
 
@@ -623,6 +626,7 @@ const ConnectionTable = ({
     pingPrometheus,
     pingMeshery,
     transitionMapByKind,
+    connectionMetadataState,
   });
   const columnNames = useMemo(
     () => columns.map((column) => column.name),
