@@ -1,4 +1,6 @@
+import { createReducer, isAnyOf } from '@reduxjs/toolkit';
 import { api, mesheryApiPath } from './index';
+import type { MetricPanel } from '@/components/telemetry/metrics/types';
 
 /**
  * RTK Query slice for the Prometheus-native telemetry API (backend routes under
@@ -10,12 +12,15 @@ import { api, mesheryApiPath } from './index';
  */
 
 const TAGS = {
-  PANELS: 'PrometheusPanels',
+  PANELS: 'PrometheusPanels' as const,
 };
 
 const base = (connectionID: string) => `telemetry/prometheus/${connectionID}`;
+const isPanelListResponse = (response: Response, body: unknown) =>
+  response.ok && Array.isArray(body);
 
-const telemetryPrometheusApi = api.injectEndpoints({
+const taggedApi = api.enhanceEndpoints({ addTagTypes: [TAGS.PANELS] });
+const telemetryPrometheusApi = taggedApi.injectEndpoints({
   endpoints: (builder) => ({
     // Health-check a Prometheus connection (reachability + version).
     pingPrometheusConnection: builder.query({
@@ -79,27 +84,48 @@ const telemetryPrometheusApi = api.injectEndpoints({
     }),
 
     // Read the user's saved panels for a connection.
-    getPrometheusPanels: builder.query({
+    getPrometheusPanels: builder.query<MetricPanel[], { connectionID: string }>({
       query: ({ connectionID }) => ({
         url: mesheryApiPath(`${base(connectionID)}/panels`),
         method: 'GET',
         credentials: 'include',
+        validateStatus: isPanelListResponse,
       }),
       providesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
     }),
 
     // Replace the user's saved panels for a connection.
-    updatePrometheusPanels: builder.mutation({
+    updatePrometheusPanels: builder.mutation<
+      MetricPanel[],
+      { connectionID: string; panels: MetricPanel[] }
+    >({
       query: ({ connectionID, panels }) => ({
         url: mesheryApiPath(`${base(connectionID)}/panels`),
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: panels,
+        validateStatus: isPanelListResponse,
       }),
       invalidatesTags: (_result, _err, arg) => [{ type: TAGS.PANELS, id: arg.connectionID }],
     }),
   }),
+});
+
+const { getPrometheusPanels, updatePrometheusPanels } = telemetryPrometheusApi.endpoints;
+const { matchPending, matchFulfilled, matchRejected } = updatePrometheusPanels;
+type PanelWrites = Record<string, 'pending' | 'awaitingRead'>;
+export const panelWrites = createReducer<PanelWrites>({}, (builder) => {
+  builder
+    .addCase(api.util.resetApiState, () => ({}))
+    .addMatcher(isAnyOf(matchPending, matchFulfilled, matchRejected), (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      state[connectionID] = matchPending(action) ? 'pending' : 'awaitingRead';
+    })
+    .addMatcher(getPrometheusPanels.matchPending, (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      if (state[connectionID] === 'awaitingRead') delete state[connectionID];
+    });
 });
 
 export const {
