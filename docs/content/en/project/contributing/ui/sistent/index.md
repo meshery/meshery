@@ -78,7 +78,7 @@ Roles specify the context for applying colors. Different roles can share the sam
 - Utilize the `useTheme` hook to access theme properties and apply them to your components, such as setting the background style of the `Button`.
 
 ```javascript
-import {Button, useTheme} from "@sistent/sistent";
+import { Button, useTheme } from "@sistent/sistent";
 
 function MyComponent({ onClick }) {
   const theme = useTheme();
