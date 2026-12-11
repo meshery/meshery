@@ -5,6 +5,15 @@ setup() {
   _load_bats_libraries
 }
 
+teardown() {
+  local model_name
+  for model_name in "${search_fixture_models[@]}"; do
+    run $MESHERYCTL_BIN model delete "$model_name"
+    assert_success
+    assert_output --partial "has been deleted"
+  done
+}
+
 @test "[cut=Model][tg=Model Search] mesheryctl model search displays usage instructions when no query provided" {
   run $MESHERYCTL_BIN model search
   assert_failure
@@ -34,19 +43,41 @@ setup() {
   run $MESHERYCTL_BIN model search "  accurate  "
   assert_success
 
+  assert_line "Total number of models: 1"
   assert_output --partial "accurate"
   assert_output --partial "MODEL"
 }
 
 @test "[cut=Model][tg=Model Search] mesheryctl model search limits the first page to two results" {
-  run $MESHERYCTL_BIN model search a --page 1 --pagesize 2
+  local source="$BATS_TEST_DIRNAME/fixtures/model-import/valid-model/0.7.2/v1.0.0"
+  local fixture_root query model_name model_dir i
+  fixture_root=$(mktemp -d "$BATS_TEST_TMPDIR/model-search-XXXXXXXX")
+  query=${fixture_root##*/}
+  query=${query,,}
+
+  # Create more matches than fit on the first page using the existing import fixture.
+  for i in 1 2 3; do
+    model_name="$query-$i"
+    model_dir="$fixture_root/$model_name/0.7.2/v1.0.0"
+    mkdir -p "$model_dir/components"
+    jq --arg name "$model_name" '.name = $name | .displayName = $name' \
+      "$source/model.json" > "$model_dir/model.json"
+    jq --arg name "$model_name" '.model.name = $name | .model.displayName = $name' \
+      "$source/components/component.json" > "$model_dir/components/component.json"
+
+    run $MESHERYCTL_BIN model import -f "$fixture_root/$model_name"
+    assert_success
+    search_fixture_models+=("$model_name")
+  done
+
+  run $MESHERYCTL_BIN model search "$query" --page 1 --pagesize 2
   assert_success
 
-  assert_equal "${#lines[@]}" 5
-  assert_line --index 1 "Page: 1"
-  assert_line --index 2 --regexp "^ID[[:space:]]+MODEL[[:space:]]+CATEGORY[[:space:]]+VERSION"
-  assert_line --index 3 --regexp "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[[:space:]]"
-  assert_line --index 4 --regexp "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[[:space:]]"
+  assert_line "Total number of models: 3"
+  assert_line "Page: 1"
+  assert_line --regexp '^ID[[:space:]]+MODEL[[:space:]]+CATEGORY[[:space:]]+VERSION'
+  local uuid_row='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[[:space:]]'
+  assert_equal "$(printf '%s\n' "${lines[@]}" | grep -cE "$uuid_row")" 2
 }
 
 @test "[cut=Model][tg=Model Search] mesheryctl model search rejects a whitespace-only query" {
