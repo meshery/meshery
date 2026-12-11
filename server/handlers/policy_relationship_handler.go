@@ -771,6 +771,13 @@ func registryComponentDefinitionToV1beta1(entity interface{}) (*component.Compon
 	return dst, true
 }
 
+func evalContextError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errEvalTimeout
+	}
+	return ctx.Err()
+}
+
 // runRelationshipEvaluation runs eval behind a panic-recovery boundary and
 // fans the result out to both the per-request channels and the coalescing
 // tracker so the leader and coalesced followers unblock on every termination
@@ -800,8 +807,9 @@ func runRelationshipEvaluation(
 	errCh chan<- error,
 ) {
 	if ctx.Err() != nil {
-		tracker.publish(designKey, evalResult{err: ctx.Err()})
-		errCh <- ctx.Err()
+		err := evalContextError(ctx)
+		tracker.publish(designKey, evalResult{err: err})
+		errCh <- err
 		return
 	}
 
@@ -828,8 +836,9 @@ func runRelationshipEvaluation(
 
 	select {
 	case <-ctx.Done():
-		tracker.publish(designKey, evalResult{err: errEvalTimeout})
-		errCh <- errEvalTimeout
+		err := evalContextError(ctx)
+		tracker.publish(designKey, evalResult{err: err})
+		errCh <- err
 	case result := <-resultCh:
 		tracker.publish(designKey, result)
 		if result.err != nil {

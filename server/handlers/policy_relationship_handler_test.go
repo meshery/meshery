@@ -1618,6 +1618,145 @@ func TestRunRelationshipEvaluation_LateResultDoesNotReachNewGroup(t *testing.T) 
 	}
 }
 
+func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
+	t.Run("pre-start deadline maps to errEvalTimeout", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-pre-deadline")
+		_, waitCh := tracker.acquire("design-pre-deadline")
+
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+		evalCalled := false
+
+		runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-pre-deadline",
+			func() (pattern.EvaluationResponse, error) {
+				evalCalled = true
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		assert.False(t, evalCalled)
+		assert.ErrorIs(t, <-errCh, errEvalTimeout)
+		assert.ErrorIs(t, (<-waitCh).err, errEvalTimeout)
+	})
+
+	t.Run("pre-start cancel maps to context.Canceled", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-pre-cancel")
+		_, waitCh := tracker.acquire("design-pre-cancel")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+		evalCalled := false
+
+		runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-pre-cancel",
+			func() (pattern.EvaluationResponse, error) {
+				evalCalled = true
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		assert.False(t, evalCalled)
+		err := <-errCh
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.NotErrorIs(t, err, errEvalTimeout)
+		followerRes := <-waitCh
+		assert.ErrorIs(t, followerRes.err, context.Canceled)
+		assert.NotErrorIs(t, followerRes.err, errEvalTimeout)
+	})
+
+	t.Run("mid-evaluation deadline maps to errEvalTimeout", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-mid-deadline")
+		_, waitCh := tracker.acquire("design-mid-deadline")
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+
+		go runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-mid-deadline",
+			func() (pattern.EvaluationResponse, error) {
+				close(started)
+				<-release
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		<-started
+		assert.ErrorIs(t, <-errCh, errEvalTimeout)
+		assert.ErrorIs(t, (<-waitCh).err, errEvalTimeout)
+	})
+
+	t.Run("mid-evaluation cancel maps to context.Canceled", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-mid-cancel")
+		_, waitCh := tracker.acquire("design-mid-cancel")
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+
+		ctx, cancel := context.WithCancel(context.Background())
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+
+		go runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-mid-cancel",
+			func() (pattern.EvaluationResponse, error) {
+				close(started)
+				<-release
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		<-started
+		cancel()
+
+		err := <-errCh
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.NotErrorIs(t, err, errEvalTimeout)
+		followerRes := <-waitCh
+		assert.ErrorIs(t, followerRes.err, context.Canceled)
+		assert.NotErrorIs(t, followerRes.err, errEvalTimeout)
+	})
+}
+
 func TestParsePolicyEvalTimeout(t *testing.T) {
 	tests := []struct {
 		name    string
