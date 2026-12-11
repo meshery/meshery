@@ -521,7 +521,12 @@ func firstMatchTier(tiers ...[]string) []string {
 // so a key or URL returns immediately and never probes. When a probe is
 // required, every registered remote is probed in parallel with a per-remote 15s
 // timeout, and the result waits for every probe: a name is pinned only when
-// exactly one remote publishes it, which an early answer cannot show. This adds
+// exactly one remote that answers publishes it, which an early answer cannot
+// show. A remote whose probe fails is left out of the match, so a listed remote
+// that is down at startup neither stops the boot nor keeps another remote that
+// publishes the name from being pinned; a URL never probes, so it is what ties
+// sign-in to one remote. Nothing falls back to Local or to another provider:
+// when no remote that answers publishes the name, the boot refuses. This adds
 // at most ~15s of startup latency before the server starts serving - e.g. when
 // a configured remote is unreachable in an air-gapped deployment. The boot
 // caller (main) logs when this probe meaningfully delays startup.
@@ -575,7 +580,8 @@ func remoteAddresses(p Provider) (configured, advertised string) {
 // probeProviderKeys probes every registered remote and returns, sorted, the
 // keys whose capabilities publish provider as their URL or, when none does, as
 // their name: the order matchProviderKeys applies once the capabilities are
-// cached. Its caller probes only when no key or configured base URL matched.
+// cached. A remote whose probe fails publishes nothing and matches nothing. Its
+// caller probes only when no key or configured base URL matched.
 func probeProviderKeys(ctx context.Context, provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
 		return nil

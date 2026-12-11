@@ -242,6 +242,58 @@ func TestResolveProviderKey_PrimaryURLPinsTheRemoteNotLocal(t *testing.T) {
 	}
 }
 
+// A listed remote that is down at startup must not stop a name-valued PROVIDER
+// from pinning the remote that answers and publishes the name, the behavior
+// chosen in review over refusing whenever any listed remote is unreachable. A
+// pinned provider is the deployment's only identity system, so a name that no
+// remote answering at startup publishes, whether misspelled or published only
+// by the remote that is down, must refuse the boot rather than pin Local or
+// any other provider.
+func TestResolveProviderKeyWithProbe_NameIsMatchedAmongRemotesThatAnswer(t *testing.T) {
+	reachable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"providerName":"Meshery","providerType":"remote","capabilities":[]}`))
+	}))
+	t.Cleanup(reachable.Close)
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	reachableKey := strings.TrimPrefix(reachable.URL, "http://")
+	downKey := strings.TrimPrefix(down.URL, "http://")
+
+	local := &DefaultLocalProvider{ProviderBaseURL: PrimaryProviderURL}
+	local.Initialize()
+	remotes := map[string]Provider{}
+	for key, url := range map[string]string{reachableKey: reachable.URL, downKey: down.URL} {
+		remote := newTestRemoteProvider(t, url)
+		remote.Initialize()
+		remotes[key] = remote
+	}
+	registered := func(keys ...string) map[string]Provider {
+		providers := map[string]Provider{local.Name(): local}
+		for _, key := range keys {
+			providers[key] = remotes[key]
+		}
+		return providers
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if key, err := ResolveProviderKeyWithProbe(ctx, "Meshery", registered(reachableKey, downKey)); err != nil || key != reachableKey {
+		t.Errorf("ResolveProviderKeyWithProbe(%q) with one remote down = (%q, %v), want (%q, nil)", "Meshery", key, err, reachableKey)
+	}
+	for _, tc := range []struct {
+		name, provider string
+		providers      map[string]Provider
+	}{
+		{"name published only by the remote that is down", "Meshery", registered(downKey)},
+		{"misspelled name", "Mesehry", registered(reachableKey)},
+	} {
+		if key, err := ResolveProviderKeyWithProbe(ctx, tc.provider, tc.providers); meshkiterrors.GetCode(err) != ErrUnregisteredEnforcedProviderCode {
+			t.Errorf("%s: ResolveProviderKeyWithProbe(%q) = (%q, %v), want error %s", tc.name, tc.provider, key, err, ErrUnregisteredEnforcedProviderCode)
+		}
+	}
+}
+
 func TestRestrictToEnforcedProvider(t *testing.T) {
 	local := &DefaultLocalProvider{}
 	local.Initialize()
