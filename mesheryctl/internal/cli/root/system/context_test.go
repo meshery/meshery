@@ -493,7 +493,12 @@ func TestContextCreateCmdTrimsFlagValues(t *testing.T) {
 			if err := os.WriteFile(configPath, configTemplate, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			utils.SetupCustomContextEnv(t, configPath)
+			// The command uses the global Viper. Isolate its overrides for this subtest.
+			active := viper.GetViper()
+			previous := *active
+			t.Cleanup(func() { *active = previous })
+			*active = *viper.New()
+			active.SetConfigFile(configPath)
 
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
 			defer buf.Reset()
@@ -509,14 +514,20 @@ func TestContextCreateCmdTrimsFlagValues(t *testing.T) {
 				t.Fatalf("expected context creation to succeed, got %v", err)
 			}
 
-			if err := viper.ReadInConfig(); err != nil {
+			// Read only the file, without the command's in-memory overrides.
+			saved := viper.New()
+			saved.SetConfigFile(configPath)
+			if err := saved.ReadInConfig(); err != nil {
 				t.Fatal(err)
 			}
-			mesheryConfig, err := config.GetMesheryCtl(viper.GetViper())
+			mesheryConfig, err := config.GetMesheryCtl(saved)
 			if err != nil {
 				t.Fatal(err)
 			}
-			created := mesheryConfig.Contexts["trimmed"]
+			created, ok := mesheryConfig.Contexts["trimmed"]
+			if !ok {
+				t.Fatal("created context missing from saved config")
+			}
 			assert.Equal(t, tt.wantEndpoint, created.Endpoint)
 			assert.Equal(t, tt.wantPlatform, created.Platform)
 			assert.Equal(t, tt.wantProvider, created.Provider)
