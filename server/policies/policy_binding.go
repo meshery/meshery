@@ -251,6 +251,14 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 					if !isRelationshipFeasible(fromSel, fromDecl) {
 						continue
 					}
+					// A from selector only pairs with a binding kind its
+					// match fields name, the same pairing the to side gets
+					// from its kind pair index. Without this, a selector
+					// could bind through an unrelated binding kind when
+					// the compared values happen to pass.
+					if !selectorNamesBindingKind(fromSel, bindingKind) {
+						continue
+					}
 
 					for _, bindingDecl := range bindingDecls {
 						if fromDecl.ID == bindingDecl.ID {
@@ -581,6 +589,25 @@ func filterComponentsByToSelectorsTyped(comps []*component.ComponentDefinition, 
 		}
 	}
 	return result
+}
+
+// selectorNamesBindingKind reports whether a selector match field names
+// the given binding kind.
+func selectorNamesBindingKind(sel relationship.SelectorItem, bindingKind string) bool {
+	if sel.Match == nil {
+		return false
+	}
+	for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
+		if matchSels == nil {
+			continue
+		}
+		for _, mSel := range *matchSels {
+			if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") && matchName(bindingKind, mSel.Kind) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // bindingComponentModelFeasible checks the binding component against the
