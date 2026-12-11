@@ -92,7 +92,7 @@ Meshery contributors who want to customize the visual representation of a Mesher
 
 Contributors can also override these settings for individual components if needed. For example, if a component has a different SVG color than its model, you can specify a custom SVG color for that component.
 
-Component icons will be written to the `/meshmodel/components/<model-name>/icon/...` directory upon registration.
+Component icons will be written to `ui/public/static/img/meshmodels/<model-name>/<color|white|complete>/<component>-<color|white|complete>.svg` upon registration (and served by Meshery Server from `/ui/public/static/img/meshmodels/`).
 
 ## Development
 
@@ -100,12 +100,14 @@ Component icons will be written to the `/meshmodel/components/<model-name>/icon/
 
 ### 3. Create a Component Definition as a JSON file
 
-Create a component definition as a JSON file, placing this new definition file into its respective model folder (see [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})). Component definition files are commonly named after the component kind as a convention, however, this name is not required. A model may include any number of component definitions. Include the following attributes in your component definition:
+Create a component definition as a JSON file, placing this new definition file into its respective model folder (for example, `models/<model-name>/<model-version>/<def-version>/components/<Kind>.json`; see [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})). Component definition files are commonly named after the component kind as a convention, however, this name is not required. A model may include any number of component definitions. Include the key attributes defined by the `v1beta1` Component schema in your component definition:
 
-- `kind`: The genre of component (e.g., `Pod`).
-- `model`: The model to which the component belongs (e.g., `kubernetes`).
+- `schemaVersion`: Schema version of the component definition (e.g., `components.meshery.io/v1beta1`).
 - `version`: The version of the component definition (e.g., `v1.0.0`).
+- `displayName`: Human-readable component name shown in the UI (e.g., `Pod`).
 - `description`: A characterization of the component, its purpose and behavior.
+- `model`: The model object to which the component belongs (e.g., `name: "kubernetes"`).
+- `component`: Component specification containing `kind` (e.g., `Pod`), `version` (e.g., `v1`), and `schema` (the JSON-encoded resource schema).
 
 {{% alert color="info" title="Use Existing Components as Examples" %}}Browse the <a href='https://github.com/meshery/meshery/tree/master/models'>existing components in the Meshery repository</a> to find examples of existing components, using them as a template.{{% /alert %}}
 
