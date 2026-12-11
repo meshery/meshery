@@ -187,6 +187,9 @@ func TestDefaultLocalProvider_UpdateEnvironmentKeepsOmittedFields(t *testing.T) 
 	if updated.Metadata["team"] != "platform" {
 		t.Errorf("metadata: got %v, want team=platform", updated.Metadata)
 	}
+	if updated.Description != "original description" {
+		t.Errorf("description: got %q, want %q", updated.Description, "original description")
+	}
 
 	listed, err := provider.GetEnvironments("", "0", "10", "", "", "", orgID.String())
 	if err != nil {
@@ -240,14 +243,6 @@ func TestDefaultLocalProvider_UpdateEnvironmentAppliesProvidedFields(t *testing.
 		t.Errorf("metadata: got %v, want tier=gold", updated.Metadata)
 	}
 
-	// An empty description still clears it: that is how a client removes one.
-	cleared, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{Name: "renamed"}, saved.ID.String())
-	if err != nil {
-		t.Fatalf("UpdateEnvironment failed: %v", err)
-	}
-	if cleared.Description != "" {
-		t.Errorf("description: got %q, want it cleared", cleared.Description)
-	}
 }
 
 func TestDefaultLocalProvider_UpdateNonExistentEnvironmentReturnsNotFound(t *testing.T) {

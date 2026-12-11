@@ -443,14 +443,17 @@ func (l *DefaultLocalProvider) UpdateEnvironment(_ *http.Request, environmentPay
 	// Start from the stored row. Save() writes every column, so a payload that
 	// omits organizationId (a rename sending only `name`) would otherwise move
 	// the environment to the nil organization, dropping it from its
-	// organization's list, and discard its metadata. Only values that can never
-	// be intended fall back to the stored ones: a nil organization, an empty
-	// name and absent metadata. Description is taken as sent, because an empty
-	// description is how a client clears it.
+	// organization's list, and discard its metadata. A nil organization, an
+	// empty name, an empty description and absent metadata keep the stored
+	// values. Description is a plain string, so an omitted one cannot be told
+	// apart from "", and an empty description therefore leaves it unchanged,
+	// as UpdateWorkspace already does for workspaces.
 	env := existingEnv
-	env.Description = environmentPayload.Description
 	if environmentPayload.Name != "" {
 		env.Name = environmentPayload.Name
+	}
+	if environmentPayload.Description != "" {
+		env.Description = environmentPayload.Description
 	}
 	if orgID := core.Uuid(environmentPayload.OrgID); orgID != uuid.Nil {
 		env.OrganizationID = orgID
