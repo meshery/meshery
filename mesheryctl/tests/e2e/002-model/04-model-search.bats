@@ -9,7 +9,7 @@ teardown() {
   local model_name cleanup_status=0
   for model_name in "${search_fixture_models[@]}"; do
     run $MESHERYCTL_BIN model delete "$model_name"
-    if [[ $status -ne 0 || $output != *"has been deleted"* ]]; then
+    if [[ $status -ne 0 || ( $output != *"has been deleted"* && $output != *"No model(s) found"* ) ]]; then
       printf 'Failed to delete %s (exit %s): %s\n' "$model_name" "$status" "$output" >&2
       cleanup_status=1
     fi
@@ -68,9 +68,9 @@ teardown() {
     jq --arg name "$model_name" '.model.name = $name | .model.displayName = $name' \
       "$source/components/component.json" > "$model_dir/components/component.json"
 
+    search_fixture_models+=("$model_name")
     run $MESHERYCTL_BIN model import -f "$fixture_root/$model_name"
     assert_success
-    search_fixture_models+=("$model_name")
   done
 
   run $MESHERYCTL_BIN model search "$query" --page 1 --pagesize 2
