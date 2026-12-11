@@ -36,7 +36,8 @@ func persistLocalProviderCapabilitiesForUser(user *models.User, provider *models
 	if user.ID.String() == "" || user.ID.String() == "00000000-0000-0000-0000-000000000000" {
 		return nil
 	}
-	return provider.WriteCapabilitiesForUser(user.ID.String(), &provider.ProviderProperties)
+	props := provider.GetProviderProperties()
+	return provider.WriteCapabilitiesForUser(user.ID.String(), &props)
 }
 
 // InstallExtensionHandler installs an extension for the local provider.
