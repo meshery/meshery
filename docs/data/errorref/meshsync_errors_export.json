@@ -218,6 +218,15 @@
         "short_description": "Error setting config object; the current discovery config stays in effect",
         "probable_cause": "The configuration provider rejected the write",
         "suggested_remediation": "Check the MeshSync logs for the configuration provider's error and restart MeshSync if it persists"
+      },
+      "1024": {
+        "name": "ErrNilBrokerCode",
+        "code": "1024",
+        "severity": "Alert",
+        "long_description": "Handler has no active broker handler initialized",
+        "short_description": "Broker handler is nil",
+        "probable_cause": "Handler was invoked with an uninitialized or nil Broker handler",
+        "suggested_remediation": "Supply a valid broker.Handler to meshsync.New"
       }
     }
   }

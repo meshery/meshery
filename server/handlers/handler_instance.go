@@ -43,9 +43,10 @@ type Handler struct {
 	applyControllersConfigToCluster         func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error)
 	// notFoundProbeThrottle gates background Discovery probes of NOTFOUND
 	// Kubernetes connections; see notFoundProbeThrottle in middlewares.go.
-	notFoundProbeThrottle *notFoundProbeThrottle
-	evalTracker           *evaluationTracker
-	adapterOperations     *adapterOperationOwners
+	notFoundProbeThrottle  *notFoundProbeThrottle
+	evalTracker            *evaluationTracker
+	adapterOperations      *adapterOperationOwners
+	adapterPreferenceLocks adapterPreferenceLockSet
 	// policyEvalTimeoutWarnOnce limits the invalid POLICY_EVAL_TIMEOUT
 	// warning to one per Handler; see policyEvalTimeout.
 	policyEvalTimeoutWarnOnce sync.Once

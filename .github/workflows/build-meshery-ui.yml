@@ -10,6 +10,9 @@ on:
         value: 'meshery-provider-ui'
     secrets: {}
 
+permissions:
+  contents: read
+
 jobs:
   ui-build:
     name: UI build
