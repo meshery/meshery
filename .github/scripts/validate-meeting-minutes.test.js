@@ -130,6 +130,29 @@ test('fails closed on non-array input and malformed file records', () => {
   assert.deepEqual(badPrev.invalidFiles, ['<invalid-previous-filename>']);
 });
 
+test('treats null previous_filename as absent, rejects empty, and rejects NUL bytes', () => {
+  // Non-rename records project `previous_filename` as null; the record must
+  // stay valid or every ordinary auto-merge PR would be blocked.
+  const nullPrev = validateFiles([
+    { filename: 'docs/meetings/2026/a.md', previous_filename: null },
+  ]);
+  assert.equal(nullPrev.isValid, true);
+  assert.deepEqual(nullPrev.validFiles, ['docs/meetings/2026/a.md']);
+  assert.deepEqual(nullPrev.invalidFiles, []);
+
+  const emptyPrev = validateFiles([
+    { filename: 'docs/meetings/2026/a.md', previous_filename: '' },
+  ]);
+  assert.equal(emptyPrev.isValid, false);
+  assert.deepEqual(emptyPrev.invalidFiles, ['<invalid-previous-filename>']);
+
+  const nulByte = validateFiles([
+    { filename: 'docs/meetings/2026/a\u0000.md' },
+  ]);
+  assert.equal(nulByte.isValid, false);
+  assert.deepEqual(nulByte.invalidFiles, ['docs/meetings/2026/a\u0000.md']);
+});
+
 test('rejects rename traversal in previous_filename and accepts plain valid meeting paths', () => {
   const renameTraversal = validateFiles([
     {
