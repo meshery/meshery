@@ -486,10 +486,11 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	var configured, advertised, named []string
 	for key, p := range supportedProviders {
 		props := p.GetProviderProperties()
+		configuredURL, advertisedURL := remoteAddresses(p)
 		switch {
-		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredProviderURL(p)):
+		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredURL):
 			configured = append(configured, key)
-		case matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL()):
+		case matchesProviderAddress(provider, advertisedURL):
 			advertised = append(advertised, key)
 		case strings.EqualFold(provider, props.ProviderName) || strings.EqualFold(provider, p.Name()):
 			named = append(named, key)
@@ -555,6 +556,20 @@ func configuredProviderURL(p Provider) string {
 		return rp.RemoteProviderURL
 	}
 	return p.GetProviderURL()
+}
+
+// remoteAddresses returns the base URL a remote was registered from and the
+// URL its capabilities advertise. Only a remote answers to an address. Local's
+// GetProviderURL is the primary remote's URL, kept to build package and result
+// paths, so matching it would make PROVIDER=https://cloud.meshery.io name both
+// Local and that remote and stop the boot as ambiguous. Local stays selectable
+// by its name.
+func remoteAddresses(p Provider) (configured, advertised string) {
+	rp, ok := p.(*RemoteProvider)
+	if !ok || rp == nil {
+		return "", ""
+	}
+	return rp.RemoteProviderURL, rp.GetProviderURL()
 }
 
 // probeProviderKeys probes every registered remote and returns, sorted, the

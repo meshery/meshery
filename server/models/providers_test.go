@@ -196,6 +196,46 @@ func TestResolveProviderKey_RefusesNameTwoRemotesPublish(t *testing.T) {
 	}
 }
 
+// The server registers Local with the primary remote's URL as its base URL, and
+// the docs tell operators that setting PROVIDER to a listed URL pins that
+// remote. Local must not answer to that URL, or PROVIDER=https://cloud.meshery.io
+// names two registrations and the boot refuses to start. The map is keyed the
+// way the server keys it before any capabilities load.
+func TestResolveProviderKeyWithProbe_PrimaryURLPinsTheRemoteNotLocal(t *testing.T) {
+	local := &DefaultLocalProvider{ProviderBaseURL: PrimaryProviderURL}
+	local.Initialize()
+	remote := newTestRemoteProvider(t, PrimaryProviderURL)
+	remote.Initialize()
+	providers := map[string]Provider{local.Name(): local, remote.Name(): remote}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	key, err := ResolveProviderKeyWithProbe(ctx, PrimaryProviderURL, providers)
+	if err != nil {
+		t.Fatalf("ResolveProviderKeyWithProbe(%q): %v", PrimaryProviderURL, err)
+	}
+	if key != "cloud.meshery.io" {
+		t.Fatalf("ResolveProviderKeyWithProbe(%q) = %q, want %q", PrimaryProviderURL, key, "cloud.meshery.io")
+	}
+	for _, pinned := range []string{PrimaryProviderURL + "/", "cloud.meshery.io"} {
+		if key, ok := ResolveProviderKey(pinned, providers); !ok || key != "cloud.meshery.io" {
+			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", pinned, key, ok, "cloud.meshery.io")
+		}
+	}
+	for _, name := range []string{LocalProviderName, LocalProviderLegacyAlias} {
+		if key, ok := ResolveProviderKey(name, providers); !ok || key != LocalProviderName {
+			t.Errorf("ResolveProviderKey(%q) = (%q, %v), want (%q, true)", name, key, ok, LocalProviderName)
+		}
+	}
+
+	// With no remote listed at that URL, pinning Local instead would give the
+	// operator the opposite of the remote they asked for.
+	localOnly := map[string]Provider{local.Name(): local}
+	if key, err := ResolveProviderKeyWithProbe(ctx, PrimaryProviderURL, localOnly); meshkiterrors.GetCode(err) != ErrUnregisteredEnforcedProviderCode {
+		t.Errorf("ResolveProviderKeyWithProbe(%q) with only Local = (%q, %v), want error %s", PrimaryProviderURL, key, err, ErrUnregisteredEnforcedProviderCode)
+	}
+}
+
 func TestRestrictToEnforcedProvider(t *testing.T) {
 	local := &DefaultLocalProvider{}
 	local.Initialize()
