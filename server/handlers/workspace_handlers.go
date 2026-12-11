@@ -173,7 +173,6 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 	// saved under the nil organization and never appears in any organization's
 	// list, so reject the request instead of creating an orphan.
 	if workspace.OrganizationID == uuid.Nil {
-		h.log.Error(fmt.Errorf("organizationId is required"))
 		writeJSONError(w, "organizationId is required", http.StatusBadRequest)
 		return
 	}

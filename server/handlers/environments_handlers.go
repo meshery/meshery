@@ -148,7 +148,6 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	// saved under the nil organization and never appears in any organization's
 	// list, so reject the request instead of creating an orphan.
 	if environment.OrgID == uuid.Nil {
-		h.log.Error(errors.New("organizationId is required"))
 		writeJSONError(w, "organizationId is required", http.StatusBadRequest)
 		return
 	}
