@@ -74,6 +74,11 @@ export default function getMostRecentVersion(versionList: unknown): string | und
 // Pure decimal-digit segment (excludes scientific notation like "1e2", hex like "0x10", and "").
 const DECIMAL_DIGITS = /^\d+$/;
 
+function stripBuildMetadata(version: string): string {
+  const plusIndex = version.indexOf('+');
+  return plusIndex > 0 ? version.slice(0, plusIndex) : version;
+}
+
 /**
  * Sorts version in "INCREASING ORDER", apply reverse if wanted to sort in decreasing order
  *
@@ -98,8 +103,15 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
     return 1;
   }
 
-  const verA = versionA.split('.');
-  const verB = versionB.split('.');
+  const normalizedA = stripBuildMetadata(versionA);
+  const normalizedB = stripBuildMetadata(versionB);
+
+  if (normalizedA === normalizedB) {
+    return 0;
+  }
+
+  const verA = normalizedA.split('.');
+  const verB = normalizedB.split('.');
   const maxLen = Math.max(verA.length, verB.length);
   let inPrerelease = false;
 
