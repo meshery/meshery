@@ -1097,9 +1097,8 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 
 	// Guard up.Preferences: up is pre-initialized with a non-nil Preferences, so
 	// an absent `preferences` field stays non-nil; but an explicit
-	// `"preferences": null` from the remote provider overwrites it to nil, and
-	// dereferencing UpdatedAt / RemoteProviderPreferences below would then panic.
-	// Nothing to persist in that case.
+	// `"preferences": null` from the remote provider overwrites it to nil.
+	// Nothing to merge or persist in that case.
 	if up.Preferences != nil {
 		if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
 			_ = l.WriteToPersister(up.ID.String(), merged)
@@ -1117,13 +1116,13 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 //
 // A newer remote copy (or no local copy) replaces the local one. Otherwise
 // the local copy is at least as recent: Meshery-owned fields (adapters,
-// extensions, usage stats, Grafana/Prometheus, load-test preferences) stay
-// local, and only RemoteProviderPreferences, which the remote provider owns
-// (badges, getting-started state) and may change without advancing
-// UpdatedAt, is taken from the remote copy when it differs. Replacing the
-// whole local copy in that case would overwrite newer local changes, such as
-// an adapter recorded while its remote sync is still queued, with the stale
-// remote copy.
+// extensions, usage stats, dashboard, organization/workspace, and load-test
+// preferences) stay local, and only RemoteProviderPreferences, which the
+// remote provider owns (theme, badges, getting-started state) and may change
+// without advancing UpdatedAt, is taken from the remote copy when it
+// differs. Replacing the whole local copy in that case would overwrite newer
+// local changes, such as an adapter recorded while its remote sync is still
+// queued, with the stale remote copy.
 func mergeRemoteUserPreferences(local, remote *Preference) (*Preference, bool) {
 	if remote == nil {
 		return nil, false
