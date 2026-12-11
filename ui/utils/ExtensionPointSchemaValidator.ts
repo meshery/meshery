@@ -181,7 +181,8 @@ function prepareHref(href) {
 
     if (href.external) return href.uri;
 
-    return '/extension' + href.uri;
+    // Ensure internal URIs without a leading slash still resolve under /extension/
+    return '/extension' + normalizeURI(href.uri);
   }
 
   return '';

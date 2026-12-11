@@ -37,9 +37,11 @@ describe('ExtensionPointSchemaValidator', () => {
       const out = decode([
         { title: 'Docs', href: { external: true, uri: 'https://docs.example.com' } },
         { title: 'Local', href: { uri: '/inside' } },
+        { title: 'NoLeadingSlash', href: { uri: 'kanvas' } },
       ]);
       expect(out[0].href).toBe('https://docs.example.com');
       expect(out[1].href).toBe('/extension/inside');
+      expect(out[2].href).toBe('/extension/kanvas');
     });
 
     it('uses an empty string for the href when external uri is missing', () => {
@@ -199,6 +201,7 @@ describe('ExtensionPointSchemaValidator', () => {
     it('decodes account entries with defaults and prepends /extension to internal hrefs', () => {
       const out = decode([
         { title: 'Profile', href: { uri: '/profile' }, component: 'ProfileView', link: true },
+        { title: 'Billing', href: { uri: 'billing' }, component: 'BillingView' },
       ]);
       expect(out).toEqual([
         {
@@ -210,6 +213,16 @@ describe('ExtensionPointSchemaValidator', () => {
           children: [],
           full_page: undefined,
           isHtmlLink: true,
+        },
+        {
+          title: 'Billing',
+          href: '/extension/billing',
+          component: 'BillingView',
+          onClickCallback: 0,
+          show: false,
+          children: [],
+          full_page: undefined,
+          isHtmlLink: undefined,
         },
       ]);
     });
