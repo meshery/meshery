@@ -11,6 +11,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -424,11 +425,14 @@ func TestParseDesignImportURLTreatsWindowsDrivePathsAsLocal(t *testing.T) {
 func TestParseDesignImportURLTreatsColonFileNamesAsLocal(t *testing.T) {
 	// A colon is legal in a Linux/macOS file name, so url.Parse must not turn
 	// the prefix into a URL scheme and bypass the local file read error.
-	for _, file := range []string{"designs:2024.yaml", "foo:bar/design.yml"} {
+	for _, file := range []string{"designs:2024.yaml", "foo:bar/design.yml", "2024:designs/design.yml", "my file:v1.yml", "_tmp:design.yml"} {
 		t.Run(file, func(t *testing.T) {
 			parsed, err := parseDesignImportURL(file)
 			assert.NoError(t, err)
 			assert.Nil(t, parsed)
+
+			_, err = importPattern("", file, "http://127.0.0.1:1/api/pattern/import")
+			assert.Equal(t, utils.ErrFileReadCode, meshkiterrors.GetCode(err))
 		})
 	}
 }

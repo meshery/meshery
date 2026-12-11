@@ -203,6 +203,12 @@ func parseDesignImportURL(file string) (*url.URL, error) {
 	if isWindowsDrivePath(file) {
 		return nil, nil
 	}
+	// Only a "://" marks a remote source here. Everything else - including
+	// colon file names like "2024:designs/design.yml" whose prefix url.Parse
+	// would reject as an invalid scheme - keeps the local-file error path.
+	if !strings.Contains(file, "://") {
+		return nil, nil
+	}
 	if _, err := os.Stat(file); err == nil {
 		return nil, nil
 	}
@@ -211,10 +217,7 @@ func parseDesignImportURL(file string) (*url.URL, error) {
 	if err != nil {
 		return nil, utils.ErrParsingUrl(err)
 	}
-	// url.Parse also assigns a Scheme to strings like "designs:2024.yaml",
-	// which are ordinary file names on Linux and macOS. Only a "://" marks a
-	// remote source here, so everything else keeps the local-file error path.
-	if parsed.Scheme == "" || !strings.Contains(file, "://") {
+	if parsed.Scheme == "" {
 		return nil, nil
 	}
 
