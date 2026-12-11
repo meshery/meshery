@@ -1100,13 +1100,42 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	// `"preferences": null` from the remote provider overwrites it to nil, and
 	// dereferencing UpdatedAt / RemoteProviderPreferences below would then panic.
 	// Nothing to persist in that case.
-	if up.Preferences != nil && (prefLocal == nil || up.Preferences.UpdatedAt.After(prefLocal.UpdatedAt) || !reflect.DeepEqual(up.Preferences.RemoteProviderPreferences, prefLocal.RemoteProviderPreferences)) {
-		_ = l.WriteToPersister(up.ID.String(), up.Preferences)
+	if up.Preferences != nil {
+		if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
+			_ = l.WriteToPersister(up.ID.String(), merged)
+		}
 	}
 
 	// Uncomment when Debug verbosity is figured out project wide. | @leecalcote
 	// l.Log.Debug("retrieved user: %v", up.User)
 	return &up.User, nil
+}
+
+// mergeRemoteUserPreferences decides what GetUserDetails persists locally
+// from the remote provider's copy of the user's preferences, and reports
+// whether anything should be written.
+//
+// A newer remote copy (or no local copy) replaces the local one. Otherwise
+// the local copy is at least as recent: Meshery-owned fields (adapters,
+// extensions, usage stats, Grafana/Prometheus, load-test preferences) stay
+// local, and only RemoteProviderPreferences, which the remote provider owns
+// (badges, getting-started state) and may change without advancing
+// UpdatedAt, is taken from the remote copy when it differs. Replacing the
+// whole local copy in that case would overwrite newer local changes, such as
+// an adapter recorded while its remote sync is still queued, with the stale
+// remote copy.
+func mergeRemoteUserPreferences(local, remote *Preference) (*Preference, bool) {
+	if remote == nil {
+		return nil, false
+	}
+	if local == nil || remote.UpdatedAt.After(local.UpdatedAt) {
+		return remote, true
+	}
+	if reflect.DeepEqual(remote.RemoteProviderPreferences, local.RemoteProviderPreferences) {
+		return nil, false
+	}
+	local.RemoteProviderPreferences = remote.RemoteProviderPreferences
+	return local, true
 }
 
 func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, error) {
