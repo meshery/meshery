@@ -220,6 +220,57 @@ func TestDefaultLocalProvider_UpdateEnvironmentPartialPayloadKeepsStoredFields(t
 	})
 }
 
+func TestEnvironmentPersister_UpdateEnvironmentPartialPayloadKeepsStoredFields(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+	envID := uuid.Must(uuid.NewV4())
+	orgID := uuid.Must(uuid.NewV4())
+	metadata := core.Map{"team": "platform"}
+	if err := provider.EnvironmentPersister.DB.Create(&environment.Environment{
+		ID:             envID,
+		Name:           "original",
+		Description:    "original description",
+		OrganizationID: core.Uuid(orgID),
+		Metadata:       metadata,
+		Purpose:        environment.EnvironmentPurposeUser,
+		CreatedAt:      time.Now().Add(-time.Hour),
+		UpdatedAt:      time.Now().Add(-time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+
+	t.Run("empty payload preserves stored fields", func(t *testing.T) {
+		updated, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), &environment.EnvironmentPayload{})
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if updated.Name != "original" ||
+			updated.Description != "original description" ||
+			updated.OrganizationID != core.Uuid(orgID) ||
+			!reflect.DeepEqual(updated.Metadata, metadata) {
+			t.Errorf("UpdateEnvironment changed stored fields: %+v", updated)
+		}
+	})
+
+	t.Run("set fields are applied", func(t *testing.T) {
+		newOrgID := uuid.Must(uuid.NewV4())
+		newMetadata := core.Map{"team": "network", "tier": "prod"}
+		updated, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), &environment.EnvironmentPayload{
+			Name:     "renamed",
+			OrgID:    newOrgID,
+			Metadata: newMetadata,
+		})
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if updated.Name != "renamed" ||
+			updated.OrganizationID != core.Uuid(newOrgID) ||
+			!reflect.DeepEqual(updated.Metadata, newMetadata) ||
+			updated.Description != "original description" {
+			t.Errorf("UpdateEnvironment returned unexpected row: %+v", updated)
+		}
+	})
+}
+
 func TestDefaultLocalProvider_UpdateNonExistentEnvironmentReturnsNotFound(t *testing.T) {
 	provider := newTestLocalProviderWithEnvironmentDB(t)
 	nonExistentID := uuid.Must(uuid.NewV4()).String()
