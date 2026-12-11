@@ -2,6 +2,7 @@ import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
+import { diagnosticCount, forEachDiagnostic, forceLinting } from '@codemirror/lint';
 
 // Load the real @uiw/react-codemirror synchronously instead of through next/dynamic,
 // so the configurator's editor runs real CodeMirror 6 in this test.
@@ -103,5 +104,39 @@ describe('Design Configurator code editor (#15199)', () => {
 
     expect(view.state.doc.line(2).text).toBe('replicas:');
     expect(view.state.selection.main.head).toBe(firstLineEnd + insert.length);
+  });
+});
+
+describe('Design Configurator code editor parse errors (#25360)', () => {
+  it('marks invalid YAML inline, at the line it occurs', async () => {
+    const { container } = render(<Configurator />);
+    const view = await waitFor(() => {
+      const dom = container.querySelector('.cm-editor') as HTMLElement | null;
+      const found = dom && EditorView.findFromDOM(dom);
+      expect(found?.state.doc.toString()).toContain('name: Untitled Design');
+      return found as EditorView;
+    });
+
+    // Open a flow sequence on a new second line and leave it unclosed.
+    const firstLineEnd = view.state.doc.line(1).to;
+    act(() => {
+      view.dispatch({
+        changes: { from: firstLineEnd, insert: '\nreplicas: [1, 2' },
+        userEvent: 'input.type',
+      });
+    });
+    act(() => {
+      forceLinting(view);
+    });
+
+    await waitFor(() => expect(diagnosticCount(view.state)).toBeGreaterThan(0));
+    const lines: number[] = [];
+    forEachDiagnostic(view.state, (diagnostic) => {
+      expect(diagnostic.severity).toBe('error');
+      lines.push(view.state.doc.lineAt(diagnostic.from).number);
+    });
+    // js-yaml reports the unclosed sequence at or after the line it opens on,
+    // never on the untouched first line.
+    expect(Math.min(...lines)).toBeGreaterThanOrEqual(2);
   });
 });
