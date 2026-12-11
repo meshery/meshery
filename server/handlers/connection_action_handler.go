@@ -207,29 +207,35 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	// controller-status SSE stream reflects the deploy/undeploy progress.
 	// Detach from the request lifecycle but keep context values (token, etc.).
 	detachedCtx := context.WithoutCancel(req.Context())
-	// The goroutine builds its failure event from its own copy of the builder:
-	// Build() returns a pointer into the builder, so sharing eventBuilder would
-	// let the failure event overwrite the success event built below. The copy
-	// keeps the operation's OperationID.
+	// Keep the failure builder independent from the success builder. Build()
+	// returns a pointer into the builder, and both events must retain the
+	// operation's shared OperationID without overwriting each other.
 	failureBuilder := *eventBuilder
 	go func() {
-		if rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider); rerr != nil {
+		reconciled, rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider)
+		if rerr != nil {
 			h.log.Error(rerr)
 			event := failureBuilder.WithSeverity(events.Error).
 				WithDescription(fmt.Sprintf("MeshSync mode saved as '%s' but redeploy failed for connection %s", newMode, updated.Name)).
 				WithMetadata(map[string]any{"error": rerr, "connectionId": connectionID}).Build()
 			h.persistAndPublish(provider, token, userID, event)
+			return
 		}
-	}()
 
-	description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
-	event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
-		"meshsyncDeploymentModeOld": oldMode,
-		"meshsyncDeploymentModeNew": newMode,
-		"connectionId":              connectionID,
-	}).Build()
-	h.persistAndPublish(provider, token, userID, event)
-	h.log.Info(description)
+		// A disconnected connection is a successful skip, not a completed redeploy.
+		if !reconciled {
+			return
+		}
+
+		description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
+		event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
+			"meshsyncDeploymentModeOld": oldMode,
+			"meshsyncDeploymentModeNew": newMode,
+			"connectionId":              connectionID,
+		}).Build()
+		h.persistAndPublish(provider, token, userID, event)
+		h.log.Info(description)
+	}()
 
 	writeJSONMessage(w, updated, http.StatusOK)
 }
@@ -334,58 +340,66 @@ func (h *Handler) flushMeshsyncAction(
 // reconcileMeshsyncDeploymentMode drives the FSM's controller helper to tear
 // down the previous MeshSync setup and (re)deploy it for newMode. Teardown
 // never uninstalls the cluster-scoped Meshery Operator. It reads the live
-// machine context, so it must run after the connection's FSM exists (i.e. the
-// connection is connected). Safe to run in a detached goroutine.
+// machine context, so it requires the connection's FSM in the tracker, and
+// skips reconciliation via WithConnectedK8sContext when the connection is
+// disconnected, returning (false, nil) instead of reporting completion. Safe to
+// run in a detached goroutine.
 //
 // merged is the connection's resolved (layered) controllers configuration. It
 // is stashed on the helper before the handlers are re-attached because the
 // operator controller handler is constructed with the Helm chart version that
 // document resolves to (`operator.version`). Pass nil only when the intended
 // configuration is genuinely unknown.
-func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, merged *controllersconfig.MesheryControllersConfig, userID core.Uuid, provider models.Provider) error {
+func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectionID core.Uuid, newMode connections.MeshsyncDeploymentMode, merged *controllersconfig.MesheryControllersConfig, userID core.Uuid, provider models.Provider) (bool, error) {
 	if h.SystemID == nil {
-		return ErrMeshsyncReconcile("system id is not configured")
+		return false, ErrMeshsyncReconcile("system id is not configured")
 	}
 	mesheryInstanceID := *h.SystemID
 
 	tracker := h.ConnectionToStateMachineInstanceTracker
 	if tracker == nil {
-		return ErrMeshsyncReconcile("state machine instance tracker is nil")
+		return false, ErrMeshsyncReconcile("state machine instance tracker is nil")
 	}
 	machine, ok := tracker.Get(connectionID)
 	if !ok || machine == nil {
-		return ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
+		return false, ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
 	}
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil {
-		return ErrMeshsyncReconcile(err.Error())
+		return false, ErrMeshsyncReconcile(err.Error())
 	}
 	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
-		return ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
+		return false, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
 
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
-	// One snapshot for the whole reconcile: teardown and redeploy must agree
-	// on the same context even if a credential refresh lands mid-reconcile.
-	k8sCtx := machineCtx.K8sContextSnapshot()
+	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
+		// Tear down the previous MeshSync setup for this context. The cluster's
+		// Meshery Operator stays installed: it is cluster-scoped, and switching this
+		// connection to embedded mode does not speak for the others using it.
+		ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
 
-	// Tear down the previous MeshSync setup for this context. The cluster's
-	// Meshery Operator stays installed: it is cluster-scoped, and switching this
-	// connection to embedded mode does not speak for the others using it.
-	ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
-
-	// Deploy MeshSync for the new mode. The resolved configuration is stashed
-	// first: AddCtxControllerHandlers constructs the operator controller handler
-	// with the Helm chart version it resolves to (operator.version).
-	if merged != nil {
-		ctrlHelper.SetControllersConfig(merged)
+		// Deploy MeshSync for the new mode. The resolved configuration is stashed
+		// first: AddCtxControllerHandlers constructs the operator controller handler
+		// with the Helm chart version it resolves to (operator.version).
+		if merged != nil {
+			ctrlHelper.SetControllersConfig(merged)
+		}
+		ctrlHelper.
+			SetMeshsyncDeploymentMode(newMode).
+			AddCtxControllerHandlers(k8sCtx).
+			UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
+			DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+		return nil
+	})
+	if err != nil {
+		return false, ErrMeshsyncReconcile(err.Error())
 	}
-	ctrlHelper.
-		SetMeshsyncDeploymentMode(newMode).
-		AddCtxControllerHandlers(k8sCtx).
-		UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
-		DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+	if !connected {
+		h.log.Debugf("controllers config: skipped MeshSync deployment mode reconciliation for disconnected connection %s; configuration applies on next connect", connectionID)
+		return false, nil
+	}
 
-	return nil
+	return true, nil
 }

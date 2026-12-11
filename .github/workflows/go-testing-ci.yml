@@ -8,6 +8,10 @@ on:
       - "**.golden"
       - ".github/workflows/go-testing-ci.yml"
       - ".github/.golangci.yml"
+      - "go.mod"
+      - "go.sum"
+      - "server/tools/go.mod"
+      - "server/tools/go.sum"
   pull_request:
     branches:
       - "master"
@@ -16,6 +20,10 @@ on:
       - "**.golden"
       - ".github/workflows/go-testing-ci.yml"
       - ".github/.golangci.yml"
+      - "go.mod"
+      - "go.sum"
+      - "server/tools/go.mod"
+      - "server/tools/go.sum"
   workflow_dispatch:
     inputs:
       logLevel:
@@ -63,6 +71,15 @@ jobs:
           args: --config=../.github/.golangci.yml --timeout=10m
           only-new-issues: ${{ github.event_name == 'pull_request' }}
           working-directory: ./server
+      # server/tools is its own Go module (it needs qri-io/jsonschema, which the
+      # server no longer uses), so the run above doesn't cover it.
+      - name: golangci-lint (server/tools module)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.12.2
+          args: --config=../../.github/.golangci.yml --timeout=10m
+          only-new-issues: ${{ github.event_name == 'pull_request' }}
+          working-directory: ./server/tools
       # gorm's Order() interpolates a string into the SQL verbatim - the sink
       # behind every Meshery CVE. models.SanitizeOrderInput closes it, and this
       # analyzer is what keeps a new call site from skipping it. It covers the
@@ -92,6 +109,11 @@ jobs:
         run: |
           go test -json --short ./server/... -race -coverprofile=server-coverage.txt -covermode=atomic | tee server-test-output.json
           exit "${PIPESTATUS[0]}"
+      - name: Run server/tools tests
+        # server/tools is its own Go module (it needs qri-io/jsonschema, which the
+        # server no longer uses), so ./server/... above doesn't include it.
+        working-directory: ./server/tools
+        run: go test --short -race -count=1 ./...
       - name: Convert Go test results to Allure
         if: ${{ !cancelled() }}
         run: |

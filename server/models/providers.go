@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
@@ -423,6 +425,13 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 	return false
 }
 
+// UnregisteredEnforcedProviderRemedy is ErrUnregisteredEnforcedProvider's
+// remedy, appended to the handler log lines that report a PROVIDER naming no
+// registered provider. errorutil exports only text written as a string literal
+// in the errors.New call, so the remedy lives there and is read back here; a
+// test keeps it naming the variables the server reads.
+var UnregisteredEnforcedProviderRemedy = errors.GetRemedy(ErrUnregisteredEnforcedProvider(""))
+
 // RestrictToEnforcedProvider drops every registration except the given map
 // key. Used at boot when PROVIDER is set so the Local Provider and any other
 // remotes are not addressable. No-op when enforcedKey is empty or is not in
@@ -445,53 +454,138 @@ func RestrictToEnforcedProvider(provs map[string]Provider, enforcedKey string) {
 // registration-map key Meshery uses internally for routing. It accepts the
 // canonical local name/legacy alias, an existing map key, a remote
 // providerName published from /capabilities, or the remote URL/host.
+//
+// It reports no match for a providerName, or an advertised URL, that more than
+// one registration shares: the value identifies none of them, and routing to
+// whichever one map iteration reached first would send the user to a host
+// chosen at random.
 func ResolveProviderKey(provider string, supportedProviders map[string]Provider) (string, bool) {
-	provider = NormalizeProviderName(strings.TrimSpace(provider))
-	if provider == "" {
+	keys := matchProviderKeys(NormalizeProviderName(strings.TrimSpace(provider)), supportedProviders)
+	if len(keys) != 1 {
 		return "", false
 	}
-	if _, ok := supportedProviders[provider]; ok {
-		return provider, true
-	}
-	for key, p := range supportedProviders {
-		if strings.EqualFold(provider, key) {
-			return key, true
-		}
-		props := p.GetProviderProperties()
-		if strings.EqualFold(provider, props.ProviderName) ||
-			strings.EqualFold(provider, p.Name()) ||
-			matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL()) {
-			return key, true
-		}
-	}
-	return "", false
+	return keys[0], true
 }
 
-// ResolveProviderKeyWithProbe is the boot-time recovery path for canonical
-// remote names such as "Meshery". Remotes are registered under a stable
-// internal key (usually URL host) before their /capabilities probe lands, so
-// a configured PROVIDER may need one bounded probe round to discover which key
-// currently publishes the requested providerName.
-//
-// It first tries the probe-less ResolveProviderKey and only fans out when that
-// misses, so the common case (the tracker has already published properties)
-// returns immediately and never probes. When a probe is required, every
-// registered remote is probed in parallel with a per-remote 15s timeout, so
-// this adds at most ~15s of startup latency before the server starts serving
-// — e.g. when a configured remote is unreachable in an air-gapped deployment.
-// The boot caller (main) logs when this probe meaningfully delays startup.
-func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supportedProviders map[string]Provider) (string, bool) {
-	if key, ok := ResolveProviderKey(provider, supportedProviders); ok {
-		return key, true
-	}
-
-	provider = NormalizeProviderName(strings.TrimSpace(provider))
+// matchProviderKeys returns, sorted, the registration keys provider names. It
+// tries three tiers and the first with any match decides: a map key or the
+// base URL a remote was registered from (or its host), then the URL a remote's
+// capabilities advertise (or its host), then a published providerName. So a
+// configured address wins over another remote advertising it, and either wins
+// over a name. A tier can match several registrations: remotes can advertise
+// one URL or publish one name, and with PROVIDER_CAPABILITIES_FILEPATH set every
+// remote loads the same file and so publishes its providerName. Callers treat
+// more than one key as naming none of them.
+func matchProviderKeys(provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
-		return "", false
+		return nil
 	}
+	if _, ok := supportedProviders[provider]; ok {
+		return []string{provider}
+	}
+	var configured, advertised, named []string
+	for key, p := range supportedProviders {
+		props := p.GetProviderProperties()
+		configuredURL, advertisedURL := remoteAddresses(p)
+		switch {
+		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredURL):
+			configured = append(configured, key)
+		case matchesProviderAddress(provider, advertisedURL):
+			advertised = append(advertised, key)
+		case strings.EqualFold(provider, props.ProviderName) || strings.EqualFold(provider, p.Name()):
+			named = append(named, key)
+		}
+	}
+	return firstMatchTier(configured, advertised, named)
+}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+// firstMatchTier returns, sorted, the first of tiers that holds any key. Both
+// the cached match and the boot probe rank their matches through it, so a
+// PROVIDER resolves to the same remote before and after the capabilities load.
+func firstMatchTier(tiers ...[]string) []string {
+	for _, keys := range tiers {
+		if len(keys) > 0 {
+			sort.Strings(keys)
+			return keys
+		}
+	}
+	return nil
+}
+
+// ResolveProviderKeyWithProbe is the boot-time resolver for PROVIDER. Remotes
+// are registered under a stable internal key (usually URL host) before their
+// /capabilities probe lands, so a canonical remote name such as "Meshery" may
+// need one bounded probe round to discover which key publishes it.
+//
+// It first tries the probe-less match and only fans out when nothing matches,
+// so a key or URL returns immediately and never probes. When a probe is
+// required, every registered remote is probed in parallel with a per-remote 15s
+// timeout, and the result waits for every probe: a name is pinned only when
+// exactly one remote that answers publishes it, which an early answer cannot
+// show. A remote whose probe fails is left out of the match, so a listed remote
+// that is down at startup neither stops the boot nor keeps another remote that
+// publishes the name from being pinned; a URL never probes, so it is what ties
+// sign-in to one remote. Nothing falls back to Local or to another provider:
+// when no remote that answers publishes the name, the boot refuses. This adds
+// at most ~15s of startup latency before the server starts serving - e.g. when
+// a configured remote is unreachable in an air-gapped deployment. The boot
+// caller (main) logs when this probe meaningfully delays startup.
+//
+// It returns ErrUnregisteredEnforcedProvider when no registration answers to
+// provider and ErrAmbiguousEnforcedProvider when more than one does.
+func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supportedProviders map[string]Provider) (string, error) {
+	provider = NormalizeProviderName(strings.TrimSpace(provider))
+	keys := matchProviderKeys(provider, supportedProviders)
+	if len(keys) == 0 {
+		keys = probeProviderKeys(ctx, provider, supportedProviders)
+	}
+	switch len(keys) {
+	case 0:
+		return "", ErrUnregisteredEnforcedProvider(provider)
+	case 1:
+		return keys[0], nil
+	default:
+		urls := make([]string, 0, len(keys))
+		for _, key := range keys {
+			urls = append(urls, configuredProviderURL(supportedProviders[key]))
+		}
+		return "", ErrAmbiguousEnforcedProvider(provider, urls)
+	}
+}
+
+// configuredProviderURL returns the base URL a remote was registered from. A
+// remote's GetProviderURL follows the providerUrl its capabilities advertise,
+// which several remotes can share, so it cannot tell them apart.
+func configuredProviderURL(p Provider) string {
+	if rp, ok := p.(*RemoteProvider); ok && rp != nil {
+		return rp.RemoteProviderURL
+	}
+	return p.GetProviderURL()
+}
+
+// remoteAddresses returns the base URL a remote was registered from and the
+// URL its capabilities advertise. Only a remote answers to an address. Local's
+// GetProviderURL is the primary remote's URL, kept to build package and result
+// paths, so matching it would make PROVIDER=https://cloud.meshery.io name both
+// Local and that remote and stop the boot as ambiguous. Local stays selectable
+// by its name.
+func remoteAddresses(p Provider) (configured, advertised string) {
+	rp, ok := p.(*RemoteProvider)
+	if !ok || rp == nil {
+		return "", ""
+	}
+	return rp.RemoteProviderURL, rp.GetProviderURL()
+}
+
+// probeProviderKeys probes every registered remote and returns, sorted, the
+// keys whose capabilities publish provider as their URL or, when none does, as
+// their name: the order matchProviderKeys applies once the capabilities are
+// cached. A remote whose probe fails publishes nothing and matches nothing. Its
+// caller probes only when no key or configured base URL matched.
+func probeProviderKeys(ctx context.Context, provider string, supportedProviders map[string]Provider) []string {
+	if provider == "" {
+		return nil
+	}
 
 	type result struct {
 		key   string
@@ -501,7 +595,6 @@ func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supported
 
 	results := make(chan result, len(supportedProviders))
 	var wg sync.WaitGroup
-	launched := 0
 
 	for key, p := range supportedProviders {
 		// A non-nil interface can still wrap a typed nil pointer; guard
@@ -510,41 +603,31 @@ func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supported
 		if !ok || rp == nil {
 			continue
 		}
-		launched++
 		wg.Add(1)
 		go func(key string, rp *RemoteProvider) {
 			defer wg.Done()
 			probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
 			defer probeCancel()
 			props, err := rp.VerifyAvailability(probeCtx)
-			select {
-			case results <- result{key: key, props: props, err: err}:
-			case <-ctx.Done():
-			}
+			results <- result{key: key, props: props, err: err}
 		}(key, rp)
 	}
+	wg.Wait()
+	close(results)
 
-	if launched == 0 {
-		return "", false
-	}
-
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
+	var advertised, named []string
 	for res := range results {
 		if res.err != nil {
 			continue
 		}
-		if strings.EqualFold(provider, res.props.ProviderName) ||
-			matchesProviderAddress(provider, res.props.ProviderURL) {
-			cancel()
-			return res.key, true
+		switch {
+		case matchesProviderAddress(provider, res.props.ProviderURL):
+			advertised = append(advertised, res.key)
+		case strings.EqualFold(provider, res.props.ProviderName):
+			named = append(named, res.key)
 		}
 	}
-
-	return "", false
+	return firstMatchTier(advertised, named)
 }
 
 func VerifyMesheryProvider(provider string, supportedProviders map[string]Provider) bool {
