@@ -51,9 +51,9 @@ func (s *SessionPreferencePersister) WriteToPersister(userID string, data *Prefe
 	return s.writePreferences(userID, data, true)
 }
 
-// writePreservingUpdatedAt persists data exactly as given, without stamping
-// UpdatedAt. It is for refreshes that are not local edits, so the version of
-// the fields that did not change is not advanced.
+// writePreservingUpdatedAt persists data as given, without stamping UpdatedAt.
+// It is for remote-originated writes rather than local edits, so neither an
+// adopted remote timestamp nor a local version is overwritten with time.Now().
 func (s *SessionPreferencePersister) writePreservingUpdatedAt(userID string, data *Preference) error {
 	return s.writePreferences(userID, data, false)
 }
