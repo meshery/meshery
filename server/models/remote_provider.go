@@ -1395,7 +1395,7 @@ func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error 
 		// gets the token from the request headers
 		ck, err := req.Cookie(TokenCookieName)
 		if err == nil {
-			err = l.revokeToken(req.Context(), ck.Value)
+			err = l.revokeToken(context.WithoutCancel(req.Context()), ck.Value)
 		}
 		if err != nil {
 			l.Log.Error(ErrLogout(fmt.Errorf("token cannot be revoked:%v", err)))
