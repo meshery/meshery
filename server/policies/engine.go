@@ -206,7 +206,7 @@ func buildTrace(actions []PolicyAction, originalDesign, finalDesign *pattern.Pat
 				trace.ComponentsRemoved = append(trace.ComponentsRemoved, *comp)
 			}
 
-		case UpdateComponentOp, UpdateComponentConfigurationOp:
+		case UpdateComponentOp, UpdateComponentConfigurationOp, RemoveComponentConfigurationOp:
 			if action.ID == "" || updatedCompIDs[action.ID] {
 				continue
 			}
