@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -112,7 +113,10 @@ func (h *Handler) AdapterPingHandler(w http.ResponseWriter, req *http.Request, p
 
 // MeshAdapterConfigHandler is used to persist adapter config
 func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	meshAdapters := prefObj.MeshAdapters
+	originalMeshAdapters := prefObj.MeshAdapters
+	meshAdapters := originalMeshAdapters
+	var adapterToAdd *models.Adapter
+	var adapterToRemove *models.Adapter
 	if meshAdapters == nil {
 		meshAdapters = []*models.Adapter{}
 	}
@@ -128,13 +132,20 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 			writeMeshkitError(w, ErrAddAdapter, http.StatusBadRequest)
 			return
 		}
-		meshAdapters, err = h.addAdapter(req.Context(), meshAdapters, prefObj, meshLocationURL, provider)
+		meshAdapters, adapterToAdd, err = h.resolveAndAppendAdapter(req.Context(), meshAdapters, meshLocationURL)
 		if err != nil {
 			h.log.Error(ErrRetrieveData(err))
 			writeMeshkitError(w, ErrRetrieveData(err), http.StatusInternalServerError)
 			return // error is handled appropriately in the relevant method
 		}
 	case http.MethodDelete:
+		adapterLoc := req.URL.Query().Get("adapter")
+		for _, adapter := range meshAdapters {
+			if adapter.Location == adapterLoc {
+				adapterToRemove = adapter
+				break
+			}
+		}
 		meshAdapters, err = h.deleteAdapter(meshAdapters, w, req)
 		if err != nil {
 			return // error is handled appropriately in the relevant method
@@ -146,12 +157,41 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
+	applyTrackerUpdate := func() {
+		if h.config == nil || h.config.AdapterTracker == nil {
+			return
+		}
+		if adapterToAdd != nil {
+			h.config.AdapterTracker.AddAdapter(req.Context(), *adapterToAdd)
+		}
+		if adapterToRemove != nil {
+			h.config.AdapterTracker.RemoveAdapter(req.Context(), *adapterToRemove)
+		}
+	}
+
 	prefObj.MeshAdapters = meshAdapters
 	err = provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil {
+		var notQueuedErr *models.PreferenceSavedButRemoteSyncNotQueuedError
+		if !errors.As(err, &notQueuedErr) {
+			// The local preference write failed. Restore the original slice
+			// and leave the runtime tracker unchanged.
+			prefObj.MeshAdapters = originalMeshAdapters
+			h.log.Error(ErrRecordPreferences(err))
+			writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
+			return
+		}
+
+		// The local preference write succeeded, even though remote sync
+		// could not be queued. Keep the runtime tracker consistent with it.
+		applyTrackerUpdate()
 		h.log.Error(ErrRecordPreferences(err))
-		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusInternalServerError)
-		return
+		if req.Method != http.MethodDelete {
+			writeMeshkitError(w, ErrRecordPreferences(err), http.StatusServiceUnavailable)
+			return
+		}
+	} else {
+		applyTrackerUpdate()
 	}
 
 	err = json.NewEncoder(w).Encode(meshAdapters)
@@ -168,6 +208,17 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 }
 
 func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter, _ *models.Preference, meshLocationURL string, _ models.Provider) ([]*models.Adapter, error) {
+	updatedAdapters, added, err := h.resolveAndAppendAdapter(ctx, meshAdapters, meshLocationURL)
+	if err != nil {
+		return updatedAdapters, err
+	}
+	if added != nil && h.config != nil && h.config.AdapterTracker != nil {
+		h.config.AdapterTracker.AddAdapter(ctx, *added)
+	}
+	return updatedAdapters, nil
+}
+
+func (h *Handler) resolveAndAppendAdapter(ctx context.Context, meshAdapters []*models.Adapter, meshLocationURL string) ([]*models.Adapter, *models.Adapter, error) {
 	alreadyConfigured := false
 	for _, adapter := range meshAdapters {
 		if adapter.Location == meshLocationURL {
@@ -178,7 +229,7 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 
 	if alreadyConfigured {
 		h.log.Debug("Adapter already configured...")
-		return meshAdapters, nil
+		return meshAdapters, nil, nil
 	}
 	mClient, err := meshes.CreateClient(ctx, meshLocationURL)
 	if err != nil {
@@ -194,7 +245,7 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 		// tickets. The wrapped ErrMeshClient is still what we return — the
 		// public error shape stays unchanged.
 		h.log.Debugf("adapter unreachable at %s (%s): %v", meshLocationURL, ErrMeshClientCode, err)
-		return meshAdapters, ErrMeshClient
+		return meshAdapters, nil, ErrMeshClient
 	}
 	h.log.Debug("created client for adapter: ", meshLocationURL)
 	defer func() {
@@ -203,13 +254,13 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 	respOps, err := mClient.MClient.SupportedOperations(ctx, &meshes.SupportedOperationsRequest{})
 	if err != nil {
 		h.log.Debugf("adapter %s did not return supported operations: %v", meshLocationURL, err)
-		return meshAdapters, err
+		return meshAdapters, nil, err
 	}
 	h.log.Debug("retrieved supported ops for adapter: ", meshLocationURL)
 	meshInfo, err := mClient.MClient.ComponentInfo(ctx, &meshes.ComponentInfoRequest{})
 	if err != nil {
 		h.log.Debugf("adapter %s did not return component info: %v", meshLocationURL, err)
-		return meshAdapters, err
+		return meshAdapters, nil, err
 	}
 	h.log.Debug("retrieved name for adapter: ", meshLocationURL)
 	result := &models.Adapter{
@@ -220,9 +271,8 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 		Ops:          respOps.GetOps(),
 	}
 
-	h.config.AdapterTracker.AddAdapter(ctx, *result)
 	meshAdapters = append(meshAdapters, result)
-	return meshAdapters, nil
+	return meshAdapters, result, nil
 }
 
 func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseWriter, req *http.Request) ([]*models.Adapter, error) {
@@ -241,10 +291,6 @@ func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseW
 		h.log.Error(ErrValidAdapter)
 		writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
 		return meshAdapters, ErrValidAdapter
-	}
-
-	if h.config != nil && h.config.AdapterTracker != nil {
-		h.config.AdapterTracker.RemoveAdapter(req.Context(), *meshAdapters[aID])
 	}
 
 	newMeshAdapters := []*models.Adapter{}
