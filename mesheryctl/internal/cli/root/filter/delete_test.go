@@ -85,6 +85,37 @@ func TestDeleteCmd(t *testing.T) {
 			},
 			ExpectedResponse: "delete.rollout.output.golden",
 			ExpectError:      false,
+		}, {
+			Name: "Delete RolloutAndIstio with surrounding whitespace",
+			Args: []string{"delete", "  RolloutAndIstio  "},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/filter/d0e09134-acb6-4c71-b051-3d5611653f70",
+					Response:     "delete.rollout.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000&page=1",
+					Response:     "filter.list.empty.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?page_size=10000",
+					Response:     "filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.rollout.output.golden",
+			ExpectError:      false,
 		},
 	}
 
@@ -102,6 +133,16 @@ func TestDeleteCmdArgs(t *testing.T) {
 		{
 			name:          "Zero arguments fails",
 			args:          []string{},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
+		},
+		{
+			name:          "Empty argument fails",
+			args:          []string{""},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
+		},
+		{
+			name:          "Whitespace-only argument fails",
+			args:          []string{"   "},
 			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
 		},
 		{
