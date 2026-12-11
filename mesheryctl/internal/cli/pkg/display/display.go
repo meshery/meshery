@@ -122,7 +122,7 @@ func SelectFromPagedResults[T any](rows []T, formatLabel promptLabelBuilder[T], 
 		if i == len(rows) {
 			// No more items to show
 			if isLastPage {
-				return zero, false, fmt.Errorf("no more items available")
+				return zero, false, errNoMoreItems
 			}
 			return zero, false, nil
 		}
