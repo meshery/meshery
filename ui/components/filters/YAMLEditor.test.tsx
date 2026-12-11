@@ -200,10 +200,10 @@ describe('YAMLEditor', () => {
         configuration: { config: 'apiVersion: v2' },
       }),
     };
-    rerender(<YAMLEditor filter={nextFilter} onClose={() => {}} onSubmit={() => {}} />);
+       rerender(<YAMLEditor filter={nextFilter} onClose={() => {}} onSubmit={() => {}} />);
     expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v2');
   });
-  
+
   it('exposes accessible names on fullscreen and exit icon buttons', async () => {
     const user = userEvent.setup();
     render(<YAMLEditor filter={filter} onClose={vi.fn()} onSubmit={vi.fn()} />);
