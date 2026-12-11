@@ -37,16 +37,17 @@ The Sistent design system includes a variety of base components such as `Button`
 - **Import any base or custom component from `@sistent/sistent`**. Here's how you can do it:
 
 ```javascript
-import {Button} from `@sistent/sistent`
+import { Button } from "@sistent/sistent";
 
-function MyComponent() {
-    return (
+function MyComponent({ onClick }) {
+  return (
     <div>
       <Button
         variant="contained"
         onClick={onClick}
       >
-      {/* Text to display */}
+        {/* Text to display */}
+        Click Me
       </Button>
     </div>
   );
@@ -77,9 +78,9 @@ Roles specify the context for applying colors. Different roles can share the sam
 - Utilize the `useTheme` hook to access theme properties and apply them to your components, such as setting the background style of the `Button`.
 
 ```javascript
-import {Button, useTheme} from "@sistent/sistent";
+import { Button, useTheme } from "@sistent/sistent";
 
-function MyComponent() {
+function MyComponent({ onClick }) {
   const theme = useTheme();
   return (
     <div>
@@ -88,7 +89,7 @@ function MyComponent() {
         onClick={onClick}
         style={{
           background: theme.palette.background.default,
-          text: theme.palette.text.secondary,
+          color: theme.palette.text.secondary,
         }}
       >
         {/* Text to display */}
