@@ -7,10 +7,10 @@
         "name": "ErrInitConfigCode",
         "code": "1000",
         "severity": "Alert",
-        "long_description": "Missing or outdated CRD. ",
-        "short_description": "Error while initializing MeshSync configuration. ",
-        "probable_cause": "Missing or outdated CRD.",
-        "suggested_remediation": "Confirm that meshsyncs custom resource is present in the cluster."
+        "long_description": "",
+        "short_description": "Error while initializing MeshSync configuration",
+        "probable_cause": "MeshSync custom resource is missing, uses an outdated schema, or has an invalid watch-list",
+        "suggested_remediation": "Confirm that the meshsyncs.meshery.io CRD and meshery-meshsync custom resource are up to date and have a valid spec.watch-list"
       },
       "1001": {
         "name": "ErrListCode",
@@ -218,6 +218,51 @@
         "short_description": "Error setting config object; the current discovery config stays in effect",
         "probable_cause": "The configuration provider rejected the write",
         "suggested_remediation": "Check the MeshSync logs for the configuration provider's error and restart MeshSync if it persists"
+      },
+      "1024": {
+        "name": "ErrNilBrokerCode",
+        "code": "1024",
+        "severity": "Alert",
+        "long_description": "Handler has no active broker handler initialized",
+        "short_description": "Broker handler is nil",
+        "probable_cause": "Handler was invoked with an uninitialized or nil Broker handler",
+        "suggested_remediation": "Supply a valid broker.Handler to meshsync.New"
+      },
+      "1025": {
+        "name": "ErrNilMeshsyncCRCode",
+        "code": "1025",
+        "severity": "Alert",
+        "long_description": "Received a nil MeshSync custom resource when parsing watch-list configuration",
+        "short_description": "MeshSync custom resource is nil",
+        "probable_cause": "The MeshSync custom resource could not be retrieved or decoded",
+        "suggested_remediation": "Confirm that the meshsyncs.meshery.io CRD and meshery-meshsync custom resource are present in the cluster"
+      },
+      "1026": {
+        "name": "ErrInvalidMeshsyncSpecCode",
+        "code": "1026",
+        "severity": "Alert",
+        "long_description": "Unable to convert MeshSync custom resource spec to map",
+        "short_description": "Invalid MeshSync custom resource spec",
+        "probable_cause": "The MeshSync custom resource spec has an unexpected type or schema",
+        "suggested_remediation": "Confirm that the meshsyncs.meshery.io CRD and meshery-meshsync custom resource match the expected schema"
+      },
+      "1027": {
+        "name": "ErrEmptyWatchListCode",
+        "code": "1027",
+        "severity": "Alert",
+        "long_description": "Both whitelisted and blacklisted resources are empty in the MeshSync watch-list",
+        "short_description": "Empty MeshSync watch-list configuration",
+        "probable_cause": "Neither whitelist nor blacklist contains any entries in the watch-list configuration",
+        "suggested_remediation": "Specify either a non-empty whitelist or a non-empty blacklist in spec.watch-list"
+      },
+      "1028": {
+        "name": "ErrConflictingWatchListCode",
+        "code": "1028",
+        "severity": "Alert",
+        "long_description": "Both whitelisted and blacklisted resources are set simultaneously, which is not supported",
+        "short_description": "Conflicting MeshSync watch-list configuration",
+        "probable_cause": "Both whitelist and blacklist are populated in spec.watch-list",
+        "suggested_remediation": "Specify either whitelist or blacklist in spec.watch-list, not both"
       }
     }
   }

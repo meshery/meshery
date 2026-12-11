@@ -36,18 +36,29 @@ concurrency:
 jobs:
   update_release_notes_docs:
     runs-on: ubuntu-24.04
+    env:
+      MAIL_CONFIGURED: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
     steps:
       - name: 🔍 Introspect Inputs
+        env:
+          DEBUG_MODE_INPUT: ${{ inputs.debug_mode || false }}
+          RELEASE_TAG_INPUT: ${{ inputs['release-tag'] || '' }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease || false }}
+          ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.ref }}
+          RELEASE_TAG_EVENT: ${{ github.event.release.tag_name || '' }}
+          RELEASE_PRERELEASE_EVENT: ${{ github.event.release.prerelease || false }}
         run: |
           echo "::group::Workflow Inputs"
-          echo "Debug Mode: ${{ inputs.debug_mode || false }}"
-          echo "Release Tag Input: ${{ inputs['release-tag'] || '' }}"
-          echo "Prerelease Input: ${{ inputs.prerelease || false }}"
-          echo "Actor: ${{ github.actor }}"
-          echo "Event Name: ${{ github.event_name }}"
-          echo "Ref: ${{ github.ref }}"
-          echo "Release Tag From Event: ${{ github.event.release.tag_name || '' }}"
-          echo "Release Prerelease From Event: ${{ github.event.release.prerelease || false }}"
+          printf 'Debug Mode: %s\n' "$DEBUG_MODE_INPUT"
+          printf 'Release Tag Input: %s\n' "$RELEASE_TAG_INPUT"
+          printf 'Prerelease Input: %s\n' "$PRERELEASE_INPUT"
+          printf 'Actor: %s\n' "$ACTOR"
+          printf 'Event Name: %s\n' "$EVENT_NAME"
+          printf 'Ref: %s\n' "$WORKFLOW_REF"
+          printf 'Release Tag From Event: %s\n' "$RELEASE_TAG_EVENT"
+          printf 'Release Prerelease From Event: %s\n' "$RELEASE_PRERELEASE_EVENT"
           echo "::endgroup::"
 
       - name: Checkout
@@ -80,13 +91,17 @@ jobs:
               core.setFailed('Unable to determine the release tag for the docs update.');
               return;
             }
+            if (!/^[A-Za-z0-9._+-]+$/.test(tag) || tag === '.' || tag === '..' || tag.includes('..')) {
+              core.setFailed(`Invalid release tag for release notes filename: ${JSON.stringify(tag)}`);
+              return;
+            }
 
             const processedBody = body.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
             const content = [
               '---',
-              `title: ${tag}`,
+              `title: ${JSON.stringify(tag)}`,
               `date: ${new Date().toISOString().slice(0, 10)}`,
-              `tag: ${tag}`,
+              `tag: ${JSON.stringify(tag)}`,
               `prerelease: ${prerelease}`,
               '---',
               '',
@@ -94,9 +109,16 @@ jobs:
               '',
             ].join('\n');
 
-            const releaseFile = path.join(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases', `${tag}.md`);
+            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
+            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
+            if (!releaseFile.startsWith(releasesDir + path.sep)) {
+              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
+              return;
+            }
             const tempFile = path.join(process.env.RUNNER_TEMP, `release-notes-${tag}.md`);
 
+            fs.mkdirSync(releasesDir, { recursive: true });
+            fs.mkdirSync(path.dirname(tempFile), { recursive: true });
             fs.writeFileSync(releaseFile, content, 'utf8');
             fs.writeFileSync(tempFile, content, 'utf8');
 
@@ -110,7 +132,9 @@ jobs:
           RELEASE_FILE: ${{ steps.prepare_release_notes.outputs.release_file }}
           RELEASE_TAG: ${{ steps.prepare_release_notes.outputs.release_tag }}
           TEMP_FILE: ${{ steps.prepare_release_notes.outputs.temp_file }}
+          ACTOR: ${{ github.actor }}
         run: |
+          set -euo pipefail
           git config user.name l5io
           git config user.email ci@meshery.io
 
@@ -120,6 +144,7 @@ jobs:
             git checkout master
             git reset --hard origin/master
 
+            mkdir -p "$(dirname "$RELEASE_FILE")"
             cp "$TEMP_FILE" "$RELEASE_FILE"
             git add "$RELEASE_FILE"
 
@@ -128,7 +153,7 @@ jobs:
               exit 0
             fi
 
-            git commit --signoff -m "[Docs] Release Notes for Meshery ${RELEASE_TAG}" --author="${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>"
+            git commit --signoff -m "[Docs] Release Notes for Meshery ${RELEASE_TAG}" --author="${ACTOR} <${ACTOR}@users.noreply.github.com>"
 
             if git push origin HEAD:master; then
               exit 0
@@ -142,7 +167,7 @@ jobs:
           exit 1
 
       - name: 🚨 Email Alert on Failure
-        if: failure()
+        if: failure() && env.MAIL_CONFIGURED == 'true'
         uses: dawidd6/action-send-mail@v7
         with:
           server_address: smtp.gmail.com
