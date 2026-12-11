@@ -54,9 +54,17 @@ jobs:
 
           while IFS= read -r -d '' modfile; do
             module_dir=$(dirname "${modfile}")
-            echo "=== govulncheck module: ${module_dir} ===" >> "${report}"
 
-            if (cd "${module_dir}" && govulncheck -format text ./... >> "${report}" 2>&1); then
+            # The WASM policy module only builds under js/wasm (see Makefile); scan it with
+            # that target, since a native scan silently skips its source.
+            scan_env=()
+            if [ "${module_dir}" = "./server/policies/wasm" ]; then
+              scan_env=(GOOS=js GOARCH=wasm)
+            fi
+
+            echo "=== govulncheck module: ${module_dir} ${scan_env[*]} ===" >> "${report}"
+
+            if (cd "${module_dir}" && env "${scan_env[@]}" govulncheck -format text ./... >> "${report}" 2>&1); then
               scan_status=0
             else
               scan_status=$?
@@ -72,10 +80,6 @@ jobs:
             fi
           done < <(find . -name go.mod -not -path './.git/*' -print0 | sort -z)
 
-          if [ "${unexpected_status}" -ne 0 ]; then
-            exit "${unexpected_status}"
-          fi
-
           total=$(wc -l < "${report}")
           {
             echo "### govulncheck"
@@ -88,11 +92,20 @@ jobs:
             tail -n 80 "${report}"
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
-          # Exit code 3 means vulnerabilities were found; anything else non-zero is a tool/build failure.
+          # Reachable vulnerabilities (exit 3) are advisory: warn now, before any verdict.
           if [ "${vulnerabilities_found}" -eq 1 ]; then
             echo "::warning title=govulncheck::reachable vulnerabilities found, see the job summary"
-            [ "${ENFORCE:-false}" = "true" ] && exit 1
-            exit 0
+          fi
+
+          # A tool or build failure (non-zero and not 3) is always fatal, including in advisory mode.
+          if [ "${unexpected_status}" -ne 0 ]; then
+            echo "::error title=govulncheck::tool or build failure (exit ${unexpected_status}), see the job summary"
+            exit "${unexpected_status}"
+          fi
+
+          # Reachable vulnerabilities fail the job only when enforcement is enabled.
+          if [ "${vulnerabilities_found}" -eq 1 ] && [ "${ENFORCE:-false}" = "true" ]; then
+            exit 1
           fi
           exit 0
       - name: Upload full govulncheck output
