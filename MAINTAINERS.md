@@ -43,7 +43,6 @@ UI maintainers are responsible for the development and maintenance of Meshery's 
 | Antonette Caldwell | @acald-creator  | Acquia        |
 | Aabid Sofi         | @aabidsofi19    | Independent   |
 | Yash Sharma        | @Yashsharma1911 | UiPath        |
-| Sudhanshu Dasgupta | @sudhanshutech  | SafeDep       |
 | Ian Whitney        | @ianrwhitney    | Intuit        |
 
 Repositories:
