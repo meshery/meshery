@@ -36,6 +36,9 @@ concurrency:
 jobs:
   update_release_notes_docs:
     runs-on: ubuntu-24.04
+    env:
+      MAIL_USER: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASS: ${{ secrets.MAIL_PASSWORD }}
     steps:
       - name: 🔍 Introspect Inputs
         run: |
@@ -89,7 +92,7 @@ jobs:
             const content = [
               '---',
               `title: ${JSON.stringify(tag)}`,
-              `date: ${JSON.stringify(new Date().toISOString().slice(0, 10))}`,
+              `date: ${new Date().toISOString().slice(0, 10)}`,
               `tag: ${JSON.stringify(tag)}`,
               `prerelease: ${prerelease}`,
               '---',
@@ -156,9 +159,6 @@ jobs:
           exit 1
 
       - name: 🚨 Email Alert on Failure
-        env:
-          MAIL_USER: ${{ secrets.MAIL_USERNAME }}
-          MAIL_PASS: ${{ secrets.MAIL_PASSWORD }}
         if: failure() && env.MAIL_USER != '' && env.MAIL_PASS != ''
         uses: dawidd6/action-send-mail@v7
         with:
