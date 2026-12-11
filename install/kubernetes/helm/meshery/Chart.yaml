@@ -59,7 +59,7 @@ dependencies:
     version: 0.7.0
     condition: meshery-cilium.enabled
   - name: meshery-operator
-    version: 1.0.6
+    version: 1.0.7
     repository: "file://../meshery-operator"
     condition: meshery-operator.enabled
 
