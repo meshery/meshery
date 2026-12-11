@@ -145,18 +145,18 @@ func TestMergeRemoteUserPreferences(t *testing.T) {
 	older := time.Now().Add(-time.Hour)
 	newer := time.Now()
 
-	if _, ok := mergeRemoteUserPreferences(&Preference{}, nil); ok {
+	if _, write, _ := mergeRemoteUserPreferences(&Preference{}, nil); write {
 		t.Error("nil remote copy: want no write")
 	}
 
 	remote := &Preference{UpdatedAt: older}
-	if got, ok := mergeRemoteUserPreferences(nil, remote); !ok || got != remote {
-		t.Error("no local copy: want the remote copy written")
+	if got, write, keep := mergeRemoteUserPreferences(nil, remote); !write || keep || got != remote {
+		t.Error("no local copy: want the remote copy written as a normal write")
 	}
 
 	remote = &Preference{UpdatedAt: newer}
-	if got, ok := mergeRemoteUserPreferences(&Preference{UpdatedAt: older}, remote); !ok || got != remote {
-		t.Error("newer remote copy: want the remote copy written")
+	if got, write, keep := mergeRemoteUserPreferences(&Preference{UpdatedAt: older}, remote); !write || keep || got != remote {
+		t.Error("newer remote copy: want the remote copy written as a normal write")
 	}
 
 	local := &Preference{
@@ -169,9 +169,15 @@ func TestMergeRemoteUserPreferences(t *testing.T) {
 		MeshAdapters:              []*Adapter{{Location: userPrefsTestAdapterM1}},
 		RemoteProviderPreferences: map[string]interface{}{"badges": "remote"},
 	}
-	got, ok := mergeRemoteUserPreferences(local, remote)
-	if !ok || got != local {
+	got, write, keep := mergeRemoteUserPreferences(local, remote)
+	if !write || got != local {
 		t.Fatal("stale remote copy with different RemoteProviderPreferences: want the local copy written")
+	}
+	if !keep {
+		t.Error("field-only refresh must keep the local version (UpdatedAt)")
+	}
+	if !got.UpdatedAt.Equal(newer) {
+		t.Errorf("UpdatedAt = %v, want the unchanged local %v", got.UpdatedAt, newer)
 	}
 	if got.MeshAdapters[0].Location != userPrefsTestAdapterM2 || got.RemoteProviderPreferences["badges"] != "remote" {
 		t.Errorf("merged = adapters %v, remote prefs %v; want local adapters and remote RemoteProviderPreferences",
@@ -179,10 +185,10 @@ func TestMergeRemoteUserPreferences(t *testing.T) {
 	}
 
 	same := map[string]interface{}{"badges": "same"}
-	if _, ok := mergeRemoteUserPreferences(
+	if _, write, _ := mergeRemoteUserPreferences(
 		&Preference{UpdatedAt: newer, RemoteProviderPreferences: same},
 		&Preference{UpdatedAt: older, RemoteProviderPreferences: map[string]interface{}{"badges": "same"}},
-	); ok {
+	); write {
 		t.Error("stale remote copy with equal RemoteProviderPreferences: want no write")
 	}
 }
