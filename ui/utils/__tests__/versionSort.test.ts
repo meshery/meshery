@@ -177,6 +177,16 @@ describe('versionSortComparatorFn', () => {
     expect(versionSortComparatorFn(a, b)).toBeLessThan(0);
     expect(versionSortComparatorFn(b, a)).toBeGreaterThan(0);
   });
+
+  it('ignores semver +build metadata for version precedence', () => {
+    expect(versionSortComparatorFn('1.0.0+build.1', '1.0.0-rc.1')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0.0-rc.1', '1.0.0+build.1')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0.0+build.1', '1.0.0')).toBe(0);
+    expect(versionSortComparatorFn('1.0.0+build.1', '1.0.0+build.2')).toBe(0);
+    expect(versionSortComparatorFn('1.0.0-alpha.1+build.9', '1.0.0-alpha.2+build.1')).toBeLessThan(
+      0,
+    );
+  });
 });
 
 describe('sortByVersionInDecreasingOrder', () => {
@@ -252,6 +262,8 @@ describe('getGreaterVersion', () => {
     expect(getGreaterVersion('1.0.0-beta', '1.0.0-beta.foo')).toBe('1.0.0-beta.foo');
     expect(getGreaterVersion('v1beta2', 'v1beta10')).toBe('v1beta10');
     expect(getGreaterVersion('V2', 'V10')).toBe('V10');
+    expect(getGreaterVersion('1.0.0+build.1', '1.0.0-rc.1')).toBe('1.0.0+build.1');
+    expect(getGreaterVersion('1.0.0-rc.1', '1.0.0+build.1')).toBe('1.0.0+build.1');
   });
 
   it('treats v-prefixed versions consistently with bare numbers', () => {
