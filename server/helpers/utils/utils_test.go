@@ -111,4 +111,10 @@ func TestWriteSVGHelperRejectsPathTraversal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outside, "keep-color.svg")); !os.IsNotExist(err) {
 		t.Fatalf("SVG written outside the asset directory: %v", err)
 	}
+
+	writeSVGHelper("<svg/>", "", "", "model", "component")
+	valid := filepath.Join(workingDir, "..", "..", "ui", "public", "static", "img", "meshmodels", "model", "color", "component-color.svg")
+	if _, err := os.Stat(valid); err != nil {
+		t.Fatalf("valid SVG not written inside the asset directory: %v", err)
+	}
 }
