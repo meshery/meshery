@@ -1012,7 +1012,7 @@ model:
         - mesheryctl model export [model-name] --discard-components
         - mesheryctl model export [model-name] -t yaml
         - mesheryctl model export [model-name] -o tar
-        - mesheryctl model export [model-name] --version v0.7.3
+        - mesheryctl model export meshery-core --version 0.7.2
       flags:
         discard-components:
           name: --discard-components, -c
@@ -1036,7 +1036,7 @@ model:
           usage: mesheryctl model export [model-name] --output-type [oci|tar]
         version:
           name: --version
-          description: (optional) model version to export, in vX.X.X format
+          description: (optional) exact registered model version (e.g. 0.7.2 or v0.7.2)
           usage: mesheryctl model export [model-name] --version [version]
     generate:
       name: generate

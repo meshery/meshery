@@ -21,7 +21,7 @@ The **Telemetry → Metrics** view is a Prometheus-native explorer. Where Grafan
 
 ## Explore metrics and build a query
 
-Open the **metric explorer** to compose a query:
+Once the panels load, select **Add metric**. If loading fails, select **Retry**.
 
 1. **Search metrics** - type to filter the list of available metric names served by your Prometheus.
 2. **Inspect metadata** - select a metric to see its type (counter, gauge, histogram, ...), help text, and unit.
@@ -37,9 +37,10 @@ When a query is showing what you want:
 1. Give the panel a **title**.
 2. Choose a **visualization type** - time series, stat, gauge, or bar.
 3. Optionally set a **unit** for axis/value formatting.
-4. **Save** the panel. It is added to your metrics grid.
+4. Select **Add panel**. The explorer closes on success or shows the save error.
 
-Saved panels can be **edited** (title, type, unit) or **deleted** at any time. They are stored on the Prometheus connection itself, so your grid persists and travels with the connection.
+Drafts survive list reloads and errors until dismissal or a connection switch.
+Wait for a fresh list to add or remove panels. Panels stay with the connection.
 
 ## Read the grid
 

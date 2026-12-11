@@ -377,9 +377,54 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 		}
 		utils.Log.Debug(string(data))
 
+		hasSuccess, errMsgs := parseLoadTestEvents(data)
+		if len(errMsgs) > 0 {
+			return utils.ErrMesheryServerInternalError(fmt.Errorf("%s", strings.Join(errMsgs, "; ")))
+		}
+		if !hasSuccess {
+			return utils.ErrMesheryServerInternalError(fmt.Errorf("load test ended without a completion status"))
+		}
+
 		utils.Log.Info("Test Completed!")
 		return nil
 	},
+}
+
+type loadTestSSEEvent struct {
+	Status  servermodels.LoadTestStatus `json:"status"`
+	Message string                      `json:"message"`
+}
+
+func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		payload, ok := strings.CutPrefix(line, "data:")
+		if !ok {
+			continue
+		}
+		payload = strings.TrimSpace(payload)
+		if payload == "" {
+			continue
+		}
+
+		var event loadTestSSEEvent
+		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			errMsgs = append(errMsgs, fmt.Sprintf("malformed SSE event payload: %v", err))
+			continue
+		}
+
+		switch event.Status {
+		case servermodels.LoadTestSuccess:
+			hasSuccess = true
+		case servermodels.LoadTestError:
+			msg := strings.TrimSpace(event.Message)
+			if msg == "" {
+				msg = "load test failed"
+			}
+			errMsgs = append(errMsgs, msg)
+		}
+	}
+	return hasSuccess, errMsgs
 }
 
 func init() {
