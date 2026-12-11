@@ -129,3 +129,22 @@ test('fails closed on non-array input and malformed file records', () => {
   assert.equal(badPrev.isValid, false);
   assert.deepEqual(badPrev.invalidFiles, ['<invalid-previous-filename>']);
 });
+
+test('rejects rename traversal in previous_filename and accepts plain valid meeting paths', () => {
+  const renameTraversal = validateFiles([
+    {
+      filename: 'docs/meetings/2026/week-1.md',
+      previous_filename: 'docs/meetings/../.github/workflows/evil.yml',
+      status: 'renamed',
+    },
+  ]);
+  assert.equal(renameTraversal.isValid, false);
+  assert.deepEqual(renameTraversal.invalidFiles, [
+    'docs/meetings/../.github/workflows/evil.yml',
+  ]);
+
+  const valid = validateFiles([{ filename: 'docs/meetings/2026/week-1.md' }]);
+  assert.equal(valid.isValid, true);
+  assert.deepEqual(valid.validFiles, ['docs/meetings/2026/week-1.md']);
+  assert.deepEqual(valid.invalidFiles, []);
+});
