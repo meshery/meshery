@@ -160,6 +160,27 @@ func TestIdentifyInventoryAdditions_SkipsWhenParentAlreadyPresent(t *testing.T) 
 	assert.Empty(t, actions, "must not emit add_component when a matching parent already exists in the design")
 }
 
+func TestIdentifyInventoryAdditions_IgnoresParentFromDifferentModel(t *testing.T) {
+	t.Parallel()
+	design, _ := makePodWithNamespace(t, "default")
+	foreignID, err := uuid.NewV4()
+	require.NoError(t, err)
+	design.Components = append(design.Components, &component.ComponentDefinition{
+		ID:             foreignID,
+		Component:      component.Component{Kind: "Namespace", Version: "v1"},
+		DisplayName:    "default",
+		ModelReference: modelv1beta1.ModelReference{Name: "custom-model"},
+	})
+
+	actions := identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{kubernetesInventoryRelationship()})
+	require.Len(t, actions, 1)
+	assert.Equal(t, AddComponentOp, actions[0].Op)
+	require.NotNil(t, actions[0].Component)
+	assert.Equal(t, "Namespace", actions[0].Component.Component.Kind)
+	assert.Equal(t, "kubernetes", actions[0].Component.ModelReference.Name)
+	assert.Equal(t, "default", string(actions[0].Component.DisplayName))
+}
+
 // makeDeploymentInNamespace builds a Deployment with metadata.namespace set
 // to the given value, for designs where several children share one parent.
 func makeDeploymentInNamespace(t *testing.T, ns string) *component.ComponentDefinition {
