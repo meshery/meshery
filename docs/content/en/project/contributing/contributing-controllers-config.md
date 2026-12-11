@@ -672,8 +672,9 @@ Unit coverage that exists today:
   addresses, and `ReleaseOperatorClaimOnRefresh` / `forgetDeparted` release and
   guard stale cluster claims across refreshes while retaining
   same-URL-without-ID claims until a URL/ID change or detach.
-- `server/machines/kubernetes/refresh_claim_test.go` - `RefreshK8sContext` and
-  `DiscoverAction.Execute` releasing prior cluster claims across refreshes,
+- `server/machines/kubernetes/refresh_claim_test.go` - `RefreshK8sContext`
+  releasing prior cluster claims across refreshes, `DiscoverAction.Execute`
+  verifying that a returning server ID can be claimed after discovery completes,
   keeping claims and departed guards intact when a refresh fails, and
   re-enabling claims when server IDs are synced or discovered.
 
