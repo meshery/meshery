@@ -17,6 +17,28 @@ teardown() {
   return "$cleanup_status"
 }
 
+seed_search_models() {
+  local source="$BATS_TEST_DIRNAME/fixtures/model-import/valid-model/0.7.2/v1.0.0"
+  local count=$1 fixture_root model_name model_dir i
+  fixture_root=$(mktemp -d "$BATS_TEST_TMPDIR/model-search-XXXXXXXX")
+  search_query=${fixture_root##*/}
+  search_query=${search_query,,}
+
+  for ((i = 1; i <= count; i++)); do
+    model_name="$search_query-$i"
+    model_dir="$fixture_root/$model_name/0.7.2/v1.0.0"
+    mkdir -p "$model_dir/components"
+    jq --arg name "$model_name" '.name = $name | .displayName = $name' \
+      "$source/model.json" > "$model_dir/model.json"
+    jq --arg name "$model_name" '.model.name = $name | .model.displayName = $name' \
+      "$source/components/component.json" > "$model_dir/components/component.json"
+
+    search_fixture_models+=("$model_name")
+    run $MESHERYCTL_BIN model import -f "$fixture_root/$model_name"
+    assert_success
+  done
+}
+
 @test "[cut=Model][tg=Model Search] mesheryctl model search displays usage instructions when no query provided" {
   run $MESHERYCTL_BIN model search
   assert_failure
@@ -43,37 +65,21 @@ teardown() {
 }
 
 @test "[cut=Model][tg=Model Search] mesheryctl model search trims surrounding whitespace" {
-  run $MESHERYCTL_BIN model search "  accurate  "
+  seed_search_models 1
+
+  run $MESHERYCTL_BIN model search "  $search_query  "
   assert_success
 
   assert_line "Total number of models: 1"
-  assert_output --partial "accurate"
+  assert_output --partial "$search_query-1"
   assert_output --partial "MODEL"
 }
 
 @test "[cut=Model][tg=Model Search] mesheryctl model search limits the first page to two results" {
-  local source="$BATS_TEST_DIRNAME/fixtures/model-import/valid-model/0.7.2/v1.0.0"
-  local fixture_root query model_name model_dir i
-  fixture_root=$(mktemp -d "$BATS_TEST_TMPDIR/model-search-XXXXXXXX")
-  query=${fixture_root##*/}
-  query=${query,,}
+  # Create more matches than fit on the first page.
+  seed_search_models 3
 
-  # Create more matches than fit on the first page using the existing import fixture.
-  for i in 1 2 3; do
-    model_name="$query-$i"
-    model_dir="$fixture_root/$model_name/0.7.2/v1.0.0"
-    mkdir -p "$model_dir/components"
-    jq --arg name "$model_name" '.name = $name | .displayName = $name' \
-      "$source/model.json" > "$model_dir/model.json"
-    jq --arg name "$model_name" '.model.name = $name | .model.displayName = $name' \
-      "$source/components/component.json" > "$model_dir/components/component.json"
-
-    search_fixture_models+=("$model_name")
-    run $MESHERYCTL_BIN model import -f "$fixture_root/$model_name"
-    assert_success
-  done
-
-  run $MESHERYCTL_BIN model search "$query" --page 1 --pagesize 2
+  run $MESHERYCTL_BIN model search "$search_query" --page 1 --pagesize 2
   assert_success
 
   assert_line "Total number of models: 3"
