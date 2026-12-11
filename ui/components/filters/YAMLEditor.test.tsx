@@ -192,7 +192,7 @@ describe('YAMLEditor', () => {
     );
     expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v1');
 
-    const nextFilter = {
+       const nextFilter = {
       ...filter,
       id: 'f-2',
       filterResource: JSON.stringify({
@@ -200,7 +200,7 @@ describe('YAMLEditor', () => {
         configuration: { config: 'apiVersion: v2' },
       }),
     };
-       rerender(<YAMLEditor filter={nextFilter} onClose={() => {}} onSubmit={() => {}} />);
+    rerender(<YAMLEditor filter={nextFilter} onClose={() => {}} onSubmit={() => {}} />);
     expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v2');
   });
 
@@ -216,4 +216,5 @@ describe('YAMLEditor', () => {
     expect(screen.getByRole('button', { name: /exit fullscreen/i })).toBeInTheDocument();
   });
 });
+
 
