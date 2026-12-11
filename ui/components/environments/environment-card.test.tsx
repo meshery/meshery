@@ -25,11 +25,12 @@ vi.mock('@sistent/sistent', () => {
   };
 
   return {
+    useHasPermission: () => can(),
     DeleteIcon: () => <svg data-testid="delete-icon" />,
     EditIcon: () => <svg data-testid="edit-icon" />,
     Grid2: ({ children, ...props }: any) => <div {...props}>{children}</div>,
     SyncAltIcon: () => <svg data-testid="sync-icon" />,
-    IconButton: ({ children, onClick, disabled, ...props }: any) => (
+    IconButton: ({ children, onClick, disabled, permissionKey: _permissionKey, ...props }: any) => (
       <button data-testid="sistent-icon-button" onClick={onClick} disabled={disabled} {...props}>
         {children}
       </button>
@@ -188,6 +189,32 @@ describe('EnvironmentCard', () => {
     expect(screen.getAllByTestId('env-name')[0]).toHaveTextContent('dev');
     expect(screen.getByTestId('description')).toHaveTextContent('dev env');
     expect(screen.getByTestId('tab-count')).toHaveTextContent('7');
+    expect(getEnvironmentConnectionsQuery).toHaveBeenCalledWith(
+      { environmentId: 'env-1' },
+      { skip: false },
+    );
+  });
+
+  it('skips the connections lookup when the view permission is denied', () => {
+    can.mockReturnValue(false);
+
+    render(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(getEnvironmentConnectionsQuery).toHaveBeenCalledWith(
+      { environmentId: 'env-1' },
+      { skip: true },
+    );
+    expect(screen.getByTestId('tab-count')).toHaveTextContent('—');
+    expect(screen.getByTestId('tab-title')).toHaveTextContent('Connections');
   });
 
   it('distinguishes a failed connections lookup from a genuine zero count', () => {
