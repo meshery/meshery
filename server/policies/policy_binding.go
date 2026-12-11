@@ -171,20 +171,31 @@ func findMatchSelectorComponent(mSel relationship.MatchSelectorItem, design *pat
 }
 
 // identifyBindingRelationships identifies 3-party binding relationships.
+// A candidate only takes part when its kind and model both match the
+// selector, checked with isRelationshipFeasible, the same gate the
+// non-binding identification path uses. Matching by kind alone bound a
+// foreign model component as if it belonged to the selector model.
 func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, design *pattern.PatternFile) []*relationship.RelationshipDefinition {
 	if relDef.Selectors == nil {
 		return nil
 	}
 	var identified []*relationship.RelationshipDefinition
+	// The same triple can be reached through more than one selector for a
+	// kind. Its generated ID is derived from the triple, so keep one copy.
+	seen := make(map[uuid.UUID]bool)
 
 	// Every component takes part in O(N) candidate pairs below. Share its
 	// generic-map form across all of them instead of re-encoding it per pair.
 	maps := componentMapCache{}
 
 	for _, ss := range *relDef.Selectors {
-		fromSelByKind := make(map[string]relationship.SelectorItem)
+		// Keep every selector for a kind, not just the last one. Selectors
+		// for the same kind can name different models, and overwriting by
+		// kind alone dropped all but one of them.
+		fromSelByKind := make(map[string][]relationship.SelectorItem)
 		for _, fromSel := range ss.Allow.From {
-			fromSelByKind[selectorItemKind(fromSel)] = fromSel
+			kind := selectorItemKind(fromSel)
+			fromSelByKind[kind] = append(fromSelByKind[kind], fromSel)
 		}
 
 		bindingKinds := collectBindingKindsTyped(ss.Allow.From)
@@ -222,66 +233,76 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						continue
 					}
 					toKind := toDecl.Component.Kind
-					toSel, exists := toSelByPair[toKind+"#"+bindingKind]
-					if !exists {
-						continue
+					for _, toSel := range toSelByPair[toKind+"#"+bindingKind] {
+						if !isRelationshipFeasible(toSel, toDecl) {
+							continue
+						}
+						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
+							continue
+						}
+						validToDecls[bindingDecl.ID] = append(validToDecls[bindingDecl.ID], toMatch{decl: toDecl, sel: toSel})
 					}
-					if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
-						continue
-					}
-					validToDecls[bindingDecl.ID] = append(validToDecls[bindingDecl.ID], toMatch{decl: toDecl, sel: toSel})
 				}
 			}
 
 			for _, fromDecl := range fromComps {
 				fromKind := fromDecl.Component.Kind
-				fromSel, exists := fromSelByKind[fromKind]
-				if !exists {
-					continue
-				}
-
-				for _, bindingDecl := range bindingDecls {
-					if fromDecl.ID == bindingDecl.ID {
-						continue
-					}
-					if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
+				for _, fromSel := range fromSelByKind[fromKind] {
+					if !isRelationshipFeasible(fromSel, fromDecl) {
 						continue
 					}
 
-					for _, tm := range validToDecls[bindingDecl.ID] {
-						toDecl, toSel := tm.decl, tm.sel
-
-						if ss.Deny != nil && isRelationshipDenied(fromDecl, toDecl, ss.Deny) {
+					for _, bindingDecl := range bindingDecls {
+						if fromDecl.ID == bindingDecl.ID {
+							continue
+						}
+						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
 							continue
 						}
 
-						newFromSel := patchBindingSelectorIDsTyped(&fromSel, fromDecl.ID.String(), bindingDecl.ID.String())
-						newFromSel.ID = &fromDecl.ID
+						for _, tm := range validToDecls[bindingDecl.ID] {
+							toDecl, toSel := tm.decl, tm.sel
 
-						newToSel := patchBindingSelectorIDsTyped(&toSel, bindingDecl.ID.String(), toDecl.ID.String())
-						newToSel.ID = &toDecl.ID
+							if !bindingComponentModelFeasible(bindingDecl, fromSel, toSel) {
+								continue
+							}
 
-						selectorSetItem := relationship.SelectorSetItem{
-							Allow: relationship.Selector{
-								From: []relationship.SelectorItem{newFromSel},
-								To:   []relationship.SelectorItem{newToSel},
-							},
+							if ss.Deny != nil && isRelationshipDenied(fromDecl, toDecl, ss.Deny) {
+								continue
+							}
+
+							newFromSel := patchBindingSelectorIDsTyped(&fromSel, fromDecl.ID.String(), bindingDecl.ID.String())
+							newFromSel.ID = &fromDecl.ID
+
+							newToSel := patchBindingSelectorIDsTyped(&toSel, bindingDecl.ID.String(), toDecl.ID.String())
+							newToSel.ID = &toDecl.ID
+
+							selectorSetItem := relationship.SelectorSetItem{
+								Allow: relationship.Selector{
+									From: []relationship.SelectorItem{newFromSel},
+									To:   []relationship.SelectorItem{newToSel},
+								},
+							}
+
+							seed := map[string]any{
+								"from":    fromDecl.ID.String(),
+								"binding": bindingDecl.ID.String(),
+								"to":      toDecl.ID.String(),
+								"relId":   relDef.ID.String(),
+							}
+
+							decl := deepCopyRelDef(relDef)
+							decl.ID = staticUUID(seed)
+							if seen[decl.ID] {
+								continue
+							}
+							seen[decl.ID] = true
+							selectors := relationship.SelectorSet{selectorSetItem}
+							decl.Selectors = &selectors
+							setRelStatus(decl, StatusApproved)
+
+							identified = append(identified, decl)
 						}
-
-						seed := map[string]any{
-							"from":    fromDecl.ID.String(),
-							"binding": bindingDecl.ID.String(),
-							"to":      toDecl.ID.String(),
-							"relId":   relDef.ID.String(),
-						}
-
-						decl := deepCopyRelDef(relDef)
-						decl.ID = staticUUID(seed)
-						selectors := relationship.SelectorSet{selectorSetItem}
-						decl.Selectors = &selectors
-						setRelStatus(decl, StatusApproved)
-
-						identified = append(identified, decl)
 					}
 				}
 			}
@@ -312,8 +333,10 @@ func collectBindingKindsTyped(fromSels []relationship.SelectorItem) map[string]b
 }
 
 // indexToSelectorsByKindPairTyped indexes to selectors by "toKind#matchKind".
-func indexToSelectorsByKindPairTyped(toSels []relationship.SelectorItem) map[string]relationship.SelectorItem {
-	result := make(map[string]relationship.SelectorItem)
+// Every selector for a pair is kept, since selectors for the same kind can
+// name different models.
+func indexToSelectorsByKindPairTyped(toSels []relationship.SelectorItem) map[string][]relationship.SelectorItem {
+	result := make(map[string][]relationship.SelectorItem)
 	for _, toSel := range toSels {
 		toKind := selectorItemKind(toSel)
 		if toSel.Match == nil {
@@ -325,7 +348,8 @@ func indexToSelectorsByKindPairTyped(toSels []relationship.SelectorItem) map[str
 			}
 			for _, mSel := range *matchSels {
 				if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") {
-					result[toKind+"#"+mSel.Kind] = toSel
+					key := toKind + "#" + mSel.Kind
+					result[key] = append(result[key], toSel)
 				}
 			}
 		}
@@ -528,28 +552,56 @@ func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind st
 	return result
 }
 
-// filterComponentsByKindSetTyped returns components whose kind is in the given set.
-func filterComponentsByKindSetTyped(comps []*component.ComponentDefinition, kindSet map[string]relationship.SelectorItem) []*component.ComponentDefinition {
+// filterComponentsByKindSetTyped returns components that are feasible for
+// at least one selector indexed under their kind, so a component from a
+// foreign model is dropped before candidate pairing starts.
+func filterComponentsByKindSetTyped(comps []*component.ComponentDefinition, kindSet map[string][]relationship.SelectorItem) []*component.ComponentDefinition {
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
-		if _, exists := kindSet[comp.Component.Kind]; exists {
-			result = append(result, comp)
+		for _, sel := range kindSet[comp.Component.Kind] {
+			if isRelationshipFeasible(sel, comp) {
+				result = append(result, comp)
+				break
+			}
 		}
 	}
 	return result
 }
 
-// filterComponentsByToSelectorsTyped returns components matching any to selector kind.
+// filterComponentsByToSelectorsTyped returns components that are feasible
+// for at least one to selector, kind and model both matching.
 func filterComponentsByToSelectorsTyped(comps []*component.ComponentDefinition, toSels []relationship.SelectorItem) []*component.ComponentDefinition {
-	toKinds := make(map[string]bool)
-	for _, toSel := range toSels {
-		toKinds[selectorItemKind(toSel)] = true
-	}
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
-		if toKinds[comp.Component.Kind] || toKinds["*"] {
-			result = append(result, comp)
+		for _, toSel := range toSels {
+			if isRelationshipFeasible(toSel, comp) {
+				result = append(result, comp)
+				break
+			}
 		}
 	}
 	return result
+}
+
+// bindingComponentModelFeasible checks the binding component against the
+// models named by the from and to selectors. The binding kind comes from
+// the match fields, which carry no model of their own, so the selector
+// models are the only model the relationship declares. The binding must
+// belong to at least one of them, which keeps a cross model relationship
+// working when the binding sits on one side, and rejects a foreign model
+// binding when both selectors name the same model. A selector with no
+// model, or a wildcard model, places no restriction, matching
+// isRelationshipFeasible.
+func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, fromSel, toSel relationship.SelectorItem) bool {
+	named := false
+	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
+		if sel.Model == nil || sel.Model.Name == "" {
+			continue
+		}
+		named = true
+		if matchName(bindingDecl.ModelReference.Name, sel.Model.Name) {
+			return true
+		}
+	}
+	return !named
 }
