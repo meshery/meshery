@@ -60,7 +60,7 @@
         "to": [
           {
             "id": null,
-            "kind": "StorageAccountsQueueService",
+            "kind": "StorageAccountQueueService",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",
