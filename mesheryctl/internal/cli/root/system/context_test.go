@@ -602,6 +602,41 @@ func TestContextSwitchCmd(t *testing.T) {
 	}
 }
 
+func TestContextSwitchCmdDoesNotReportSuccessWhenSaveFails(t *testing.T) {
+	resetVariables()
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	currDir := filepath.Dir(filename)
+
+	source, err := os.ReadFile(filepath.Join(currDir, "testdata/context/ExpectedSwitch.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, source, 0444); err != nil {
+		t.Fatal(err)
+	}
+	// viper.WriteConfig truncates this file in place, so a read-only file makes the
+	// save fail the same way a locked-down or missing config file would.
+	if err := os.Chmod(configPath, 0444); err != nil {
+		t.Fatal(err)
+	}
+
+	utils.SetupCustomContextEnv(t, configPath)
+	t.Cleanup(viper.Reset)
+
+	buf := utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetOut(buf)
+	SystemCmd.SetErr(buf)
+	SystemCmd.SetArgs([]string{"context", "switch", "local2"})
+	err = SystemCmd.Execute()
+
+	assert.Error(t, err)
+	assert.NotContains(t, buf.String(), "switched to context")
+}
+
 func resetVariables() {
 	//reset context before tests
 	tempCntxt = ""
