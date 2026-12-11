@@ -184,6 +184,17 @@ const ControllerDiagnosticsSection = ({ connectionId, statusKey }) => {
   );
 };
 
+type ConnectionDetails = {
+  id?: string;
+  kind?: string;
+  kindLogo?: string;
+  status?: string;
+  createdAt?: string | number | Date | null;
+  updatedAt?: string | number | Date | null;
+  metadata?: Record<string, any>;
+  [key: string]: any;
+};
+
 const KubernetesMetadataFormatter = ({
   meshsyncControllerState,
   connection,
@@ -191,12 +202,7 @@ const KubernetesMetadataFormatter = ({
   connectionMetadataState,
 }: {
   meshsyncControllerState: unknown;
-  connection: {
-    id: string;
-    kind?: string;
-    kindLogo?: string;
-    status?: string;
-  };
+  connection: ConnectionDetails;
   metadata: Record<string, any>;
   connectionMetadataState?: ConnectionMetadataMap;
 }) => {
@@ -318,7 +324,7 @@ const KubernetesMetadataFormatter = ({
                       iconSrc="/static/img/integrations/meshery-operator.svg"
                       width="9rem"
                     />
-                    {controllerHasLogs(operatorState) && (
+                    {connection.id && controllerHasLogs(operatorState) && (
                       <ControllerLogsButton connectionId={connection.id} controller="operator" />
                     )}
                   </ListItem>
@@ -338,7 +344,7 @@ const KubernetesMetadataFormatter = ({
                           iconSrc="/static/img/extensions/meshsync.svg"
                           width="9rem"
                         />
-                        {controllerHasLogs(meshSyncState) && (
+                        {connection.id && controllerHasLogs(meshSyncState) && (
                           <ControllerLogsButton
                             connectionId={connection.id}
                             controller="meshsync"
@@ -358,7 +364,7 @@ const KubernetesMetadataFormatter = ({
                           iconSrc="/static/img/integrations/nats-icon-color.svg"
                           width="9rem"
                         />
-                        {controllerHasLogs(natsState) && (
+                        {connection.id && controllerHasLogs(natsState) && (
                           <ControllerLogsButton connectionId={connection.id} controller="broker" />
                         )}
                       </ListItem>
@@ -565,7 +571,7 @@ export const MeshSyncDataFormatter = ({ metadata }) => {
 };
 
 const FormatConnectionMetadata = (props: {
-  connection: Record<string, any>;
+  connection: ConnectionDetails;
   meshsyncControllerState?: unknown;
   connectionMetadataState?: ConnectionMetadataMap;
 }) => {
@@ -578,8 +584,8 @@ const FormatConnectionMetadata = (props: {
       formatter = (
         <KubernetesMetadataFormatter
           meshsyncControllerState={meshsyncControllerState}
-          connection={connection as any}
-          metadata={connection.metadata}
+          connection={connection}
+          metadata={connection.metadata || {}}
           connectionMetadataState={connectionMetadataState}
         />
       );
