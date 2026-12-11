@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -124,7 +125,9 @@ func executeOrgCountCommand(t *testing.T, args []string) (string, error) {
 
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
 	OrgCmd.SetOut(w)
+	defer OrgCmd.SetOut(nil)
 	OrgCmd.SetArgs(args)
+	defer OrgCmd.SetArgs(nil)
 	execErr := OrgCmd.Execute()
 
 	_ = w.Close()
@@ -167,6 +170,14 @@ func TestOrganizationCount(t *testing.T) {
 	})
 
 	t.Run("displays total organization count from HTTP response", func(t *testing.T) {
+		origTokenFlag := utils.TokenFlag
+		origDefaultConfigPath := utils.DefaultConfigPath
+		t.Cleanup(func() {
+			utils.StopMockery(t)
+			utils.TokenFlag = origTokenFlag
+			utils.DefaultConfigPath = origDefaultConfigPath
+		})
+
 		testContext := utils.InitTestEnvironment(t)
 		utils.TokenFlag = utils.GetToken(t)
 
@@ -180,6 +191,6 @@ func TestOrganizationCount(t *testing.T) {
 
 		out, err := executeOrgCountCommand(t, []string{"--count"})
 		require.NoError(t, err)
-		assert.Contains(t, utils.StripAnsiEscapeCodes(out), "Total number of organizations: 1")
+		assert.Equal(t, "Total number of organizations: 1", strings.TrimSpace(utils.StripAnsiEscapeCodes(out)))
 	})
 }
