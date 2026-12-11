@@ -2,10 +2,19 @@ import React from 'react';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { RelationshipDefinitionV1Beta2OpenApiSchema } from '@meshery/schemas';
-import { render, screen, fireEvent } from '@testing-library/react';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-const useMeshModelComponentsMock = vi.fn();
+import { useMeshModelComponents } from '@/utils/hooks/useMeshModelComponents';
+import { getModelFromCategoryApi } from '@/api/meshmodel';
 const useStepperMock = vi.fn();
 const downloadFileMock = vi.fn();
 
@@ -18,7 +27,13 @@ vi.mock('@sistent/sistent', () => {
     Accordion: ({ children }) => <div>{children}</div>,
     AccordionSummary: ({ children }) => <div>{children}</div>,
     AccordionDetails: ({ children }) => <div>{children}</div>,
-    Tabs: ({ children }) => <div>{children}</div>,
+    Tabs: ({ children, onChange }) => (
+      <div>
+        {React.Children.map(children, (child, index) => (
+          <button onClick={(event) => onChange(event, index)}>{child.props.label}</button>
+        ))}
+      </div>
+    ),
     Tab: () => null,
     ExpandMoreIcon: () => null,
     ModalFooter: ({ children }: any) => <div data-testid="modal-footer">{children}</div>,
@@ -90,33 +105,36 @@ vi.mock('@/utils/fileDownloader', () => ({
   downloadFileFromContent: (...args: any[]) => downloadFileMock(...args),
 }));
 
-vi.mock('../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: function Form({ className, formData, onChange }) {
-    const initial = React.useRef(() => onChange(formData));
-    return className === 'relationship-form-wrapper' ? (
-      <button
-        onClick={() =>
-          onChange({
-            ...formData,
-            id: '10000000-0000-4000-8000-000000000003',
-            schemaVersion: 'relationships.meshery.io/v1beta2',
-            version: '1.0.0',
-            kind: 'edge',
-            type: 'non-binding',
-            subType: 'network',
-          })
-        }
-      >
-        Enter relationship properties
-      </button>
-    ) : (
-      <button onClick={initial.current}>Deliver initial match settings</button>
-    );
-  },
-}));
+vi.mock('../ErrorHandling', () => ({ default: () => vi.fn() }));
 
-vi.mock('@/utils/hooks/useMeshModelComponents', () => ({
-  useMeshModelComponents: () => useMeshModelComponentsMock(),
+vi.mock('../meshery-mesh-interface/PatternService/RJSF', async () => {
+  const { default: Form } = await import('@rjsf/core');
+  const { default: validator } = await import('@rjsf/validator-ajv8');
+  return {
+    default: ({ className, jsonSchema, data, onChange, experimental_defaultFormStateBehavior }) =>
+      className === 'relationship-form-wrapper' ? (
+        <Form
+          experimental_defaultFormStateBehavior={experimental_defaultFormStateBehavior}
+          schema={jsonSchema}
+          validator={validator}
+          formData={data}
+          onChange={onChange}
+        >
+          <div />
+        </Form>
+      ) : (
+        <input
+          aria-label="Match reference"
+          value={data.match?.refs?.[0]?.[0] ?? ''}
+          onChange={(event) => onChange({ formData: { match: { refs: [[event.target.value]] } } })}
+        />
+      ),
+  };
+});
+
+vi.mock('@/api/meshmodel', () => ({
+  fetchCategories: async () => ({ categories: [{ name: 'Kubernetes' }] }),
+  getModelFromCategoryApi: vi.fn(),
 }));
 
 import RelationshipFormStepper from './RelationshipFormStepper';
@@ -141,17 +159,6 @@ const makeStepperMock = (overrides: any = {}) => {
 describe('RelationshipFormStepper', () => {
   beforeEach(() => {
     downloadFileMock.mockReset();
-    useMeshModelComponentsMock.mockReturnValue({
-      models: {
-        Kubernetes: [
-          { name: 'pod', displayName: 'Pod', id: '1', model: { version: 'v1' }, version: '1.0.0' },
-        ],
-      },
-      meshmodelComponents: {},
-      getModelFromCategory: vi.fn(),
-      getComponentsFromModel: vi.fn(),
-      categories: [{ name: 'Kubernetes' }],
-    });
   });
 
   it('renders the active step content and a Next button', () => {
@@ -209,25 +216,38 @@ describe('RelationshipFormStepper', () => {
     expect(stepper.goBack).toHaveBeenCalled();
   });
 
-  it('downloads the preview as a schema-valid relationship using the selected registry records', () => {
-    const first = {
-      id: '10000000-0000-4000-8000-000000000001',
-      name: 'kubernetes',
-      displayName: 'Kubernetes',
-      version: '1.0.0',
-      model: { version: 'v1.34.0' },
-      registrant: { kind: 'github' },
-    };
-    const second = {
+  const first = {
+    id: '10000000-0000-4000-8000-000000000001',
+    name: 'kubernetes',
+    displayName: 'Kubernetes',
+    version: '1.0.0',
+    model: { version: 'v1.34.0' },
+    registrant: { kind: 'github' },
+  };
+  const second = {
+    ...first,
+    id: '10000000-0000-4000-8000-000000000002',
+    version: '1.1.0',
+    model: { version: 'v1.35.0' },
+  };
+
+  it('keeps the combined version list for default catalog consumers', async () => {
+    vi.mocked(getModelFromCategoryApi).mockResolvedValue({ models: [first, second] });
+    const { result } = renderHook(() => useMeshModelComponents());
+    await act(() => result.current.getModelFromCategory('Kubernetes'));
+    await waitFor(() => expect(result.current.models.Kubernetes).toHaveLength(1));
+    expect(result.current.models.Kubernetes[0].version).toEqual(['All Versions', '1.1.0', '1.0.0']);
+  });
+
+  it('blocks invalid references and downloads the corrected Service-to-Pod preview', async () => {
+    const duplicate = { ...second, id: '10000000-0000-4000-8000-000000000004' };
+    const invalid = {
       ...first,
-      id: '10000000-0000-4000-8000-000000000002',
-      version: '1.1.0',
-      model: { version: 'v1.35.0' },
+      id: '10000000-0000-4000-8000-000000000005',
+      displayName: 'PGO (CrunchyData)',
     };
-    useMeshModelComponentsMock.mockReturnValue({
-      models: { Kubernetes: [first, second] },
-      categories: [{ name: 'Kubernetes' }],
-      getModelFromCategory: vi.fn(),
+    vi.mocked(getModelFromCategoryApi).mockResolvedValue({
+      models: [first, second, duplicate, invalid],
     });
     useStepperMock.mockImplementation(({ steps }) => {
       const [index, setIndex] = React.useState(0);
@@ -246,10 +266,30 @@ describe('RelationshipFormStepper', () => {
     const change = (input: HTMLElement, value: string) =>
       fireEvent.change(input, { target: { value } });
     change(screen.getByTestId('input-relationship-name'), 'service-to-pod');
+    await screen.findByRole('option', { name: 'Kubernetes' });
     change(screen.getByTestId('select-category-selector'), 'Kubernetes');
+    const options = within(screen.getByTestId('select-model-selector'));
+    await options.findByRole('option', { name: new RegExp(second.id) });
+    expect(options.getByRole('option', { name: new RegExp(duplicate.id) })).toHaveValue(
+      duplicate.id,
+    );
     change(screen.getByTestId('select-model-selector'), second.id);
     click('Next');
-    click('Enter relationship properties');
+    expect(screen.getByText(new RegExp(second.id))).toBeInTheDocument();
+    expect(document.getElementById('root_model_id')).toBeNull();
+    const kindField = document.getElementById('root_kind')!;
+    const edgeOption = within(kindField).getByRole('option', { name: 'edge' }) as HTMLOptionElement;
+    change(kindField, edgeOption.value);
+    for (const [field, value] of Object.entries({
+      id: '10000000-0000-4000-8000-000000000003',
+      schemaVersion: 'relationships.meshery.io/v1beta2',
+      version: '1.0.0',
+
+      type: 'non-binding',
+      subType: 'network',
+    })) {
+      change(document.getElementById('root_' + field)!, value);
+    }
     click('Next');
     for (const [index, endpoint] of [
       { direction: 'from', kind: 'Service', model: first },
@@ -260,14 +300,21 @@ describe('RelationshipFormStepper', () => {
       change(screen.getAllByLabelText('Model Category')[index], 'Kubernetes');
       change(screen.getAllByLabelText('Model Name')[index], endpoint.model.id);
     }
-    // RJSF can deliver its initial value after the user selects both endpoints.
-    for (const button of screen.getAllByRole('button', {
-      name: 'Deliver initial match settings',
-    })) {
-      fireEvent.click(button);
-    }
+    change(screen.getAllByLabelText('Model Name')[1], invalid.id);
     click('Next');
+    expect(screen.getByRole('alert')).toHaveTextContent(/selectors.0.allow.to.0.model.displayName/);
+    expect(screen.queryByText('Download JSON')).toBeNull();
+    change(screen.getAllByLabelText('Model Name')[1], second.id);
+    change(screen.getAllByLabelText('Match reference')[0], 'metadata');
+    click('Deny');
+    click('Allow');
+    expect(screen.getAllByLabelText('Match reference')[0]).toHaveValue('metadata');
+    click('Next');
+    expect(screen.getByRole('button', { name: 'Download JSON' })).toBeInTheDocument();
     click('Back');
+    click('Back');
+    expect(document.getElementById('root_subType')).toHaveValue('network');
+    click('Next');
     expect(
       screen.getAllByLabelText('Model Name').map((el) => (el as HTMLSelectElement).value),
     ).toEqual([first.id, second.id]);
@@ -284,9 +331,11 @@ describe('RelationshipFormStepper', () => {
       RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition,
     );
     expect(validate(doc), JSON.stringify(validate.errors)).toBe(true);
+    expect(doc.subType).toBe('network');
     expect(doc.model).toEqual(second);
+    expect(doc.selectors).toHaveLength(1);
     expect(doc.selectors[0].allow).toEqual({
-      from: [{ kind: 'Service', model: first }],
+      from: [{ kind: 'Service', model: first, match: { refs: [['metadata']] } }],
       to: [{ kind: 'Pod', model: second }],
     });
   });

@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { RelationshipDefinitionV1Beta2OpenApiSchema } from '@meshery/schemas';
 
 vi.mock('@sistent/sistent', () => ({
   Accordion: ({ children, expanded, onChange }: any) => (
@@ -60,57 +61,58 @@ vi.mock('@sistent/sistent', () => ({
 }));
 
 vi.mock('../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: ({ formData, onChange }: any) => (
-    <div data-testid="rjsf-wrapper">
-      <button
-        data-testid="trigger-match-change"
-        onClick={() => onChange({ ...formData, match: { property: 'value' } })}
-      >
-        change-match
-      </button>
-    </div>
-  ),
+  default: function MatchEditor({ formData, onChange }) {
+    const [ref, setRef] = React.useState(formData.match?.refs?.[0]?.[0] ?? '');
+    return (
+      <input
+        aria-label="Match reference"
+        value={ref}
+        onChange={(event) => {
+          setRef(event.target.value);
+          onChange({ ...formData, match: { refs: [[event.target.value]] } });
+        }}
+      />
+    );
+  },
 }));
 
 import ProductionSelectorsForm from './SelectorsForm';
 
 const catalog = {
   models: {
-    Kubernetes: [{ name: 'pod', id: '1', displayName: 'Pod', registrant: { kind: 'native' } }],
+    Kubernetes: [
+      {
+        name: 'kubernetes',
+        id: '10000000-0000-4000-8000-000000000001',
+        displayName: 'Kubernetes',
+        version: '1.0.0',
+        model: { version: 'v1.35.0' },
+        registrant: { kind: 'github' },
+      },
+    ],
   },
   categories: [{ name: 'Kubernetes' }, { name: 'Networking' }],
   getModelFromCategory: vi.fn(),
 };
 
-function SelectorsForm({ selectorsSchema, formData, onChange }) {
+function SelectorsForm({ selectorsSchema, formData: initial, onChange }) {
+  const [formData, setFormData] = React.useState(initial);
   return (
     <ProductionSelectorsForm
       {...{ catalog, selectorsSchema, formData }}
-      onChange={(edit) => onChange(edit(formData))}
+      onChange={(edit) => {
+        const next = edit(formData);
+        setFormData(next);
+        onChange(next);
+      }}
     />
   );
 }
 
 describe('SelectorsForm', () => {
-  const selectorsSchema = {
-    items: {
-      properties: {
-        allow: {
-          properties: {
-            from: {
-              items: {
-                properties: {
-                  kind: {},
-                  model: {},
-                  matchLabels: { type: 'string' },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  };
+  const selectorsSchema =
+    RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition.properties
+      .selectors;
 
   it('renders the empty state message when no selectors exist', () => {
     render(<SelectorsForm selectorsSchema={selectorsSchema} formData={{}} onChange={vi.fn()} />);
@@ -195,29 +197,46 @@ describe('SelectorsForm', () => {
     expect(lastCall.selectors[0].allow.from[0].kind).toBe('Role');
   });
 
-  it('updates match settings via the embedded RJSF wrapper', () => {
+  it('retains the surviving editor and clears its model when its category changes', () => {
     const onChange = vi.fn();
+    const model = catalog.models.Kubernetes[0];
+    const pod = { kind: 'Pod', model, match: { refs: [['labels']] } };
     render(
       <SelectorsForm
         selectorsSchema={selectorsSchema}
         formData={{
           selectors: [
             {
-              allow: {
-                from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }],
-                to: [],
-              },
-              deny: { from: [], to: [] },
+              allow: { from: [], to: [] },
+              deny: { from: [], to: [{ kind: 'Service' }, pod] },
             },
           ],
         }}
         onChange={onChange}
       />,
     );
+    fireEvent.click(screen.getByTestId('tab-1'));
+    fireEvent.change(screen.getAllByTestId('select-Model Category')[0], {
+      target: { value: 'Networking' },
+    });
+    fireEvent.click(screen.getAllByTestId('accordion-toggle')[2]);
+    fireEvent.click(screen.getAllByTestId('secondary-btn-error')[0]);
+    expect(screen.getByLabelText('Match reference')).toHaveValue('labels');
+    expect(screen.getAllByTestId('accordion')[0]).toHaveAttribute('data-expanded', 'true');
+    expect(screen.getByTestId('select-Model Category')).toHaveValue('Kubernetes');
 
-    const triggers = screen.getAllByTestId('trigger-match-change');
-    fireEvent.click(triggers[0]);
-
-    expect(onChange).toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Match reference'), { target: { value: 'metadata' } });
+    fireEvent.click(screen.getByTestId('tab-0'));
+    fireEvent.click(screen.getByTestId('tab-1'));
+    expect(onChange.mock.lastCall[0].selectors[0].deny.to).toEqual([
+      { kind: 'Pod', model, match: { refs: [['metadata']] } },
+    ]);
+    fireEvent.change(screen.getByTestId('select-Model Category'), {
+      target: { value: 'Networking' },
+    });
+    expect(screen.getByTestId('select-Model Name')).toHaveValue('');
+    expect(onChange.mock.lastCall[0].selectors[0].deny.to).toEqual([
+      { kind: 'Pod', match: { refs: [['metadata']] } },
+    ]);
   });
 });

@@ -19,17 +19,22 @@ import RJSFWrapper from '../meshery-mesh-interface/PatternService/RJSF_wrapper';
 import cloneDeep from 'lodash/cloneDeep';
 import { modelOptionLabel, relationshipModelReference } from './relationshipModel';
 import omit from 'lodash/omit';
+import pick from 'lodash/pick';
+import mapValues from 'lodash/mapValues';
+import uniqueId from 'lodash/uniqueId';
+import { produce } from 'immer';
+
+const emptyGroup = () => ({ allow: { from: [], to: [] }, deny: { from: [], to: [] } });
+const newEditor = () => ({ key: uniqueId('selector-'), expanded: false, category: '' });
 
 const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
   const [tabValue, setTabValue] = React.useState(0);
-  const emptyGroup = () => ({ allow: { from: [], to: [] }, deny: { from: [], to: [] } });
   const selectorsData = formData.selectors?.[0] ?? emptyGroup();
   const editGroup = (edit) => {
     onChange((document) => {
-      const [first, ...rest] = document.selectors ?? [];
-      const group = cloneDeep(first ?? emptyGroup());
+      const group = cloneDeep(document.selectors?.[0] ?? emptyGroup());
       edit(group);
-      return { ...document, selectors: [group, ...rest] };
+      return { ...document, selectors: [group] };
     });
   };
   const matchSchema = {
@@ -40,32 +45,26 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
     ]),
   };
 
-  const [expandedPanels, setExpandedPanels] = React.useState({});
   const { models, categories, getModelFromCategory } = catalog;
-  const [categorySelections, setCategorySelections] = React.useState({});
-
-  const handleTabChange = (event, newValue) => {
-    setTabValue(newValue);
-  };
-
-  const handlePanelChange = (panelId) => (event, isExpanded) => {
-    setExpandedPanels({
-      ...expandedPanels,
-      [panelId]: isExpanded,
-    });
+  const [editors, setEditors] = React.useState(() =>
+    mapValues(selectorsData, (directions) => mapValues(directions, (rows) => rows.map(newEditor))),
+  );
+  const editRows = (type, direction, edit) => {
+    setEditors(
+      produce((draft) => {
+        edit(draft[type][direction]);
+      }),
+    );
   };
 
   const handleCategoryChange = (type, direction, index, event) => {
     const category = event.target.value;
-    setCategorySelections((prev) => ({
-      ...prev,
-      [`${type}.${direction}.${index}`]: {
-        ...prev[`${type}.${direction}.${index}`],
-        category,
-        model: null,
-      },
-    }));
-
+    editRows(type, direction, (rows) => {
+      rows[index].category = category;
+    });
+    editGroup((group) => {
+      delete group[type][direction][index].model;
+    });
     getModelFromCategory(category);
   };
 
@@ -76,6 +75,8 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
   };
 
   const addSelector = (type, direction) => {
+    const editor = newEditor();
+    editRows(type, direction, (rows) => rows.push(editor));
     editGroup((group) => group[type][direction].push({ kind: '' }));
   };
 
@@ -87,6 +88,7 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
   };
 
   const removeSelector = (type, direction, index) => {
+    editRows(type, direction, (rows) => rows.splice(index, 1));
     editGroup((group) => group[type][direction].splice(index, 1));
   };
 
@@ -112,19 +114,22 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
           </Typography>
         ) : (
           selectors.map((selector, index) => {
-            const panelKey = `${type}.${direction}.${index}`;
-            const panelExpanded = expandedPanels[panelKey] || false;
+            const editor = editors[type][direction][index];
             const currentCategory =
-              categorySelections[panelKey]?.category ??
+              editor.category ||
               Object.keys(models).find((category) =>
                 models[category].some((model) => model.id === selector.model?.id),
               );
 
             return (
               <Accordion
-                key={`${type}-${direction}-${index}`}
-                expanded={panelExpanded}
-                onChange={handlePanelChange(panelKey)}
+                key={editor.key}
+                expanded={editor.expanded}
+                onChange={(_, expanded) =>
+                  editRows(type, direction, (rows) => {
+                    rows[index].expanded = expanded;
+                  })
+                }
               >
                 <AccordionSummary expandIcon={<ExpandMoreIcon />}>
                   <Box
@@ -227,12 +232,17 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
                             jsonSchema={matchSchema}
                             formData={omit(selector, ['kind', 'model'])}
                             onChange={(updatedData) => {
-                              updateSelector(
-                                type,
-                                direction,
-                                index,
-                                omit(updatedData, ['kind', 'model']),
-                              );
+                              editGroup((group) => {
+                                const rows = group[type][direction];
+                                rows[index] = {
+                                  ...pick(rows[index], ['kind', 'model']),
+                                  ...omit(updatedData, ['kind', 'model']),
+                                };
+                              });
+                            }}
+                            debounceChanges={false}
+                            experimental_defaultFormStateBehavior={{
+                              emptyObjectFields: 'skipEmptyDefaults',
                             }}
                             className="relationship-selectors-form"
                             liveValidate={false}
@@ -259,7 +269,7 @@ const SelectorsForm = ({ selectorsSchema, formData, onChange, catalog }) => {
 
       <Tabs
         value={tabValue}
-        onChange={handleTabChange}
+        onChange={(_, value) => setTabValue(value)}
         indicatorColor="primary"
         textColor="primary"
         variant="fullWidth"

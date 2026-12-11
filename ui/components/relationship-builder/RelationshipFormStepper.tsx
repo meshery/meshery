@@ -26,6 +26,7 @@ import RJSFWrapper from '../meshery-mesh-interface/PatternService/RJSF_wrapper';
 import omit from 'lodash/omit';
 import { useMeshModelComponents } from '@/utils/hooks/useMeshModelComponents';
 import pick from 'lodash/pick';
+import validator from '@/utils/rjsfValidator';
 import SelectorsForm from './SelectorsForm';
 import { modelOptionLabel, relationshipModelReference } from './relationshipModel';
 
@@ -40,16 +41,22 @@ const StyledDocsRedirectLink = styled('a')(({ theme }) => ({
   textDecoration: 'underline',
 }));
 
+const relationshipSchema =
+  RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition;
+const editableProperties = omit(relationshipSchema.properties, [
+  'capabilities',
+  'selectors',
+  'model',
+  'model_id',
+]);
+const propertiesSchema = {
+  ...relationshipSchema,
+  properties: editableProperties,
+  required: relationshipSchema.required.filter((field) => field in editableProperties),
+};
+const propertyNames = Object.keys(editableProperties);
+
 const RelationshipFormStepper = React.memo(({ handleClose }) => {
-  const RelationshipDefinitionSchema =
-    RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition;
-
-  const filteredSchema = omit(RelationshipDefinitionSchema, [
-    'properties.capabilities',
-    'properties.selectors',
-  ]);
-  const selectorsSchema = pick(RelationshipDefinitionSchema.properties, ['selectors']);
-
   // -> added zIndex so dropdown appears above the modal (mui default zIndex:1300)
   const globalStyles = (
     <GlobalStyles
@@ -71,39 +78,33 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   );
 
   const [relationshipName, setRelationshipName] = React.useState('');
-  const [formData, setFormData] = React.useState({});
+  const [formData, setFormData] = React.useState<Record<string, any>>({});
   const [jsonOutput, setJsonOutput] = React.useState('');
-  const formRef = React.useRef();
+  const [validationMessage, setValidationMessage] = React.useState('');
 
   const [selectedCategory, setSelectedCategory] = React.useState(null);
-  const [selectedModel, setSelectedModel] = React.useState(null);
+  const selectedModel = formData.model;
   const catalog = useMeshModelComponents({ groupVersions: false });
   const { models, getModelFromCategory, categories } = catalog;
 
   const handleFormChange = (data) => {
-    setFormData({ ...data, model: selectedModel });
+    setFormData((previous) => ({ ...omit(previous, propertyNames), ...pick(data, propertyNames) }));
   };
 
   const handleDownload = () => {
-    const jsonContent = JSON.stringify(formData, null, 2);
-    downloadFileFromContent(
-      jsonContent,
-      `${relationshipName || 'relationship'}.json`,
-      'application/json',
-    );
+    downloadFileFromContent(jsonOutput, `${relationshipName}.json`, 'application/json');
   };
 
   const handleCategoryChange = (event) => {
     setSelectedCategory(event.target.value);
     getModelFromCategory(event.target.value);
-    setSelectedModel(null);
+    setFormData((previous) => omit(previous, 'model'));
   };
 
   const handleModelChange = (event) => {
     const record = models[selectedCategory]?.find((model) => model.id === event.target.value);
     if (record) {
       const reference = relationshipModelReference(record);
-      setSelectedModel(reference);
       setFormData((previous) => ({ ...previous, model: reference }));
     }
   };
@@ -254,18 +255,16 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
                 <Typography variant="subtitle1" mb={1}>
                   Selected Model: <strong>{modelOptionLabel(selectedModel)}</strong>
                 </Typography>
-                <Typography variant="body2" color="textSecondary">
-                  The form below will be pre-populated with some values from your selected model.
-                </Typography>
               </Box>
             )}
 
             <Box>
               <RJSFWrapper
-                jsonSchema={filteredSchema}
-                formData={formData}
+                jsonSchema={propertiesSchema}
+                formData={pick(formData, propertyNames)}
                 onChange={handleFormChange}
-                formRef={formRef}
+                debounceChanges={false}
+                experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipEmptyDefaults' }}
                 className="relationship-form-wrapper"
                 liveValidate={false}
                 focusOnFirstError={false}
@@ -286,10 +285,11 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
           <div>
             <SelectorsForm
               catalog={catalog}
-              selectorsSchema={selectorsSchema.selectors}
+              selectorsSchema={relationshipSchema.properties.selectors}
               formData={formData}
               onChange={setFormData}
             />
+            {validationMessage && <p role="alert">{validationMessage}</p>}
           </div>
         ),
         icon: FilterAltIcon,
@@ -320,7 +320,7 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
                   },
                 }}
               >
-                {jsonOutput || 'No JSON preview available. Please go back and try again.'}
+                {jsonOutput}
               </pre>
             </StyledSummaryBox>
             <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center' }}>
@@ -369,8 +369,15 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
       canGoNext: () => true,
       nextButtonText: 'Next',
       nextAction: () => {
-        const jsonContent = JSON.stringify(formData, null, 2);
-        setJsonOutput(jsonContent);
+        const { errors } = validator.validateFormData(formData, relationshipSchema);
+        if (errors.length) {
+          setValidationMessage(
+            errors.map(({ property, message }) => `${property} ${message}`).join('\n'),
+          );
+          return;
+        }
+        setValidationMessage('');
+        setJsonOutput(JSON.stringify(formData, null, 2));
         relationshipStepper.handleNext();
       },
     },
