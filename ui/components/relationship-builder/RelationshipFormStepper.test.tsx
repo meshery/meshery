@@ -278,13 +278,13 @@ describe('RelationshipFormStepper', () => {
     expect(screen.getByText(new RegExp(second.id))).toBeInTheDocument();
     expect(document.getElementById('root_model')).toBeNull();
     expect(document.getElementById('root_model_id')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /schemaVersion/i })).toBeNull();
     const kindField = document.getElementById('root_kind')!;
     const edgeOption = within(kindField).getByRole('option', { name: 'edge' }) as HTMLOptionElement;
     change(kindField, edgeOption.value);
     for (const [field, value] of Object.entries({
       id: '10000000-0000-4000-8000-000000000003',
-      schemaVersion: 'relationships.meshery.io/v1beta2',
-      version: '1.0.0',
+      version: '2.3.4',
       type: 'non-binding',
       subType: 'network',
       metadata_styles_primaryColor: '#00B39F',
@@ -343,6 +343,35 @@ describe('RelationshipFormStepper', () => {
     click('Deny');
     click('Allow');
     expect(screen.getByDisplayValue('metadata')).toBeInTheDocument();
+    click('Add from');
+    click('Next');
+    expect(screen.getByRole('alert')).toHaveTextContent(/allow from.*2.*kind/i);
+    click('Add to');
+    click('Deny');
+    click('Add from');
+    click('Add to');
+    change(screen.getAllByLabelText('Kind')[1], '   ');
+    click('Next');
+    const rowErrors = within(screen.getByRole('alert')).getAllByRole('listitem');
+    expect(rowErrors.map((item) => item.textContent)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/allow from.*2.*kind/i),
+        expect.stringMatching(/allow to.*2.*kind/i),
+        expect.stringMatching(/deny from.*1.*kind/i),
+        expect.stringMatching(/deny to.*1.*kind/i),
+      ]),
+    );
+    expect(screen.queryByRole('button', { name: 'Download JSON' })).toBeNull();
+    expect(screen.getAllByLabelText('Kind')[1]).toHaveValue('   ');
+    change(screen.getAllByLabelText('Kind')[1], '*');
+    const removeNewRow = (number: number) => {
+      const [label] = screen.getAllByText(`Selector ${number}: New Selector`);
+      fireEvent.click(within(label.parentElement!).getByRole('button', { name: 'Remove' }));
+    };
+    removeNewRow(1);
+    click('Allow');
+    removeNewRow(2);
+    removeNewRow(2);
     click('Next');
     expect(screen.getByRole('button', { name: 'Download JSON' })).toBeInTheDocument();
     click('Back');
@@ -360,12 +389,15 @@ describe('RelationshipFormStepper', () => {
       'service-to-pod.json',
       'application/json',
     );
-    const doc = JSON.parse(preview!);
+    const doc = JSON.parse(downloadFileMock.mock.calls[0][0]);
     expect(validate(doc), JSON.stringify(validate.errors)).toBe(true);
+    expect(doc.schemaVersion).toBe('relationships.meshery.io/v1beta2');
+    expect(doc.version).toBe('2.3.4');
     expect(doc.subType).toBe('network');
     expect(doc.metadata.styles).toMatchObject({ opacity: 1, zIndex: 100000 });
     expect(doc.model).toEqual(second);
     expect(doc.selectors).toHaveLength(1);
+    expect(doc.selectors[0].deny).toEqual({ from: [], to: [{ kind: '*' }] });
     expect(doc.selectors[0].allow).toEqual({
       from: [{ id: serviceId, kind: 'Service', model: first, match: { refs: [['metadata']] } }],
       to: [{ id: podId, kind: 'Pod', model: second }],

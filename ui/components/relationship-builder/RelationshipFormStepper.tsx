@@ -47,6 +47,7 @@ const relationshipSchema =
 const editorSchema = cloneDeep(relationshipSchema);
 const editableProperties = omit(editorSchema.properties, [
   'capabilities',
+  'schemaVersion',
   'selectors',
   'model',
   'model_id',
@@ -80,7 +81,9 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   );
 
   const [relationshipName, setRelationshipName] = React.useState('');
-  const [formData, setFormData] = React.useState<Record<string, any>>({});
+  const [formData, setFormData] = React.useState<Record<string, any>>({
+    schemaVersion: 'relationships.meshery.io/v1beta2',
+  });
   const [jsonOutput, setJsonOutput] = React.useState('');
   const [validationMessages, setValidationMessages] = React.useState<string[]>([]);
 
@@ -388,8 +391,21 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
       nextButtonText: 'Next',
       nextAction: () => {
         const { errors } = validator.validateFormData(formData, relationshipSchema);
-        if (errors.length) {
-          setValidationMessages(errors.map(({ property, message }) => `${property} ${message}`));
+        const messages = errors.map(({ property, message }) => `${property} ${message}`);
+        const group = formData.selectors?.[0];
+        for (const side of ['allow', 'deny']) {
+          for (const direction of ['from', 'to']) {
+            group?.[side]?.[direction]?.forEach((selector, index) => {
+              if (!selector.kind?.trim()) {
+                messages.push(
+                  `${side} ${direction} row ${index + 1}: enter a kind (or * for any kind) or remove the row.`,
+                );
+              }
+            });
+          }
+        }
+        if (messages.length) {
+          setValidationMessages(messages);
           return;
         }
         setJsonOutput(JSON.stringify(formData, null, 2));
