@@ -59,6 +59,10 @@ jobs:
             echo "::error::to recipient input must not contain newlines"
             exit 1
           fi
+          if ! [[ "$RECIPIENT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+            echo "::error::to recipient input must be a single email address, got: ${RECIPIENT}"
+            exit 1
+          fi
           if [ -z "$MAIL_USER" ] || [ -z "$MAIL_PASS" ]; then
             echo "::error::MAIL_USERNAME and MAIL_PASSWORD secrets must be configured"
             exit 1
