@@ -791,7 +791,11 @@ func (h *Handler) DeleteMesheryPatternHandler(
 		}).WithDescription("Error: Could not delete design.").Build()
 		_ = provider.PersistEvent(*event, token)
 		go h.config.EventBroadcaster.Publish(userID, event)
-		writeMeshkitError(rw, errPatternDelete, http.StatusInternalServerError)
+		status := providerStatusOrInternal(errPatternDelete)
+		if status == http.StatusInternalServerError && strings.Contains(errPatternDelete.Error(), models.ErrResultNotFoundCode) {
+			status = http.StatusNotFound
+		}
+		writeMeshkitError(rw, errPatternDelete, status)
 		return
 	}
 
@@ -1551,7 +1555,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 
 	if err != nil {
 		h.log.Error(ErrDeletePattern(err))
-		writeMeshkitError(rw, ErrDeletePattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, ErrDeletePattern(err), providerStatusOrInternal(err))
 		return
 	}
 	rw.Header().Set("Content-Type", "application/json")
