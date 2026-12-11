@@ -522,6 +522,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 	// failed to fetch response for server version
 	if err != nil {
 		if hc.Options.PrintLogs { // log if we're supposed to
+			failure++
 			utils.Log.Info("!! failed to check Meshery Server version. try starting Meshery with `mesheryctl system start`")
 			skipServerLogs = true
 		} else {
@@ -531,6 +532,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			if hc.Options.PrintLogs {
+				failure++
 				utils.Log.Info("!! failed to check Meshery Server version. try starting Meshery with `mesheryctl system start`")
 				skipServerLogs = true
 			} else {
@@ -563,6 +565,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 			if isOutdated != nil && !*isOutdated {
 				utils.Log.Infof("✓ Meshery Server is up-to-date (stable-%s)", serverVersion.GetBuild())
 			} else {
+				failure++
 				utils.Log.Info("!! Meshery Server is not up-to-date")
 			}
 		} else { // else we grab the error
@@ -575,6 +578,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 	latestVersions, err := meshkitutils.GetLatestReleaseTagsSorted(c.GetMesheryGitHubOrg(), c.GetMesheryGitHubRepo())
 	if err != nil {
 		if hc.Options.PrintLogs { // log if we're supposed to
+			failure++
 			utils.Log.Info("!! failed to fetch latest release tag of mesheryctl")
 			// skip further for client as we failed to check latest tag on github
 			return nil
@@ -590,6 +594,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		if latest == version {
 			utils.Log.Infof("✓ CLI is up-to-date (stable-%s)", version)
 		} else {
+			failure++
 			utils.Log.Infof("!! CLI is not up-to-date (stable-%s)", version)
 		}
 	} else { // else we grab the error
@@ -667,18 +672,20 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	}
 
 	if !operatorCheck {
-		return errors.New("!! Meshery Operator is not running")
+		utils.Log.Info("!! Meshery Operator is not running")
 	} else {
 		utils.Log.Info("✓ Meshery Operator is running")
 	}
 
 	if !meshsyncCheck {
+		failure++
 		utils.Log.Info("!! Meshsync is not running")
 	} else {
 		utils.Log.Info("✓ Meshsync is running")
 	}
 
 	if !brokerCheck {
+		failure++
 		utils.Log.Info("!! Meshery Broker is not running")
 	} else {
 		utils.Log.Info("✓ Meshery Broker is running")
@@ -698,19 +705,24 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 
 		brokerCR, err := clientMesh.DynamicKubeClient.Resource(brokerGVR).Namespace(utils.MesheryNamespace).Get(context.Background(), brokerName, v1.GetOptions{})
 		if err != nil {
+			failure++
 			utils.Log.Info("!! Could not retrieve Meshery Broker CR")
 		} else {
 			// Check if status.endpoint exists with external and internal parts
 			status, found, err := unstructured.NestedMap(brokerCR.Object, "status")
 			if err != nil {
+				failure++
 				utils.Log.Infof("!! Error parsing Meshery Broker CR status: %v", err)
 			} else if !found {
+				failure++
 				utils.Log.Info("!! Meshery Broker CR does not contain Status section")
 			} else {
 				endpoint, endpointFound, err := unstructured.NestedMap(status, "endpoint")
 				if err != nil {
+					failure++
 					utils.Log.Infof("!! Error parsing Meshery Broker CR status.endpoint: %v", err)
 				} else if !endpointFound {
+					failure++
 					utils.Log.Info("!! Meshery Broker CR does not contain Status.Endpoint")
 				} else {
 					external, externalFound, _ := unstructured.NestedString(endpoint, "external")
@@ -719,6 +731,7 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 					if externalFound && internalFound && external != "" && internal != "" {
 						utils.Log.Infof("✓ Meshery Broker CR contains Status.Endpoint (External: %s, Internal: %s)", external, internal)
 					} else {
+						failure++
 						missingParts := []string{}
 						if !externalFound || external == "" {
 							missingParts = append(missingParts, "External")
@@ -733,6 +746,13 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		}
 	}
 
+	// Return an error at the system check boundary so `mesheryctl system check`
+	// and `--operator` still exit non-zero when the operator is absent. doctor
+	// collects this single error (it does not also increment failure), so the
+	// issue is counted exactly once there.
+	if !operatorCheck {
+		return errors.New("!! Meshery Operator is not running")
+	}
 	return nil
 }
 
@@ -773,6 +793,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 		resp, err := client.Do(req)
 		if err != nil {
 			if hc.Options.PrintLogs { // incase we're printing logs
+				failure++
 				utils.Log.Infof("!! failed to connect to Meshery Adapter for %s ", name)
 			} else { // or we're supposed to grab the errors
 				return utils.ErrFailedToConnectAdapter(name, err)
@@ -785,6 +806,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 
 		if statusCode != http.StatusOK {
 			if hc.Options.PrintLogs { // incase we're printing logs
+				failure++
 				utils.Log.Infof("!! Meshery Adapter for %s is running but not reachable", name)
 			} else { // or we're supposed to grab the errors
 				return utils.ErrAdapterNotReachable(name)
