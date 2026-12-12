@@ -2009,7 +2009,7 @@
       "numericCode": "1128",
       "severity": "alert",
       "probableCause": [
-        "provided sheet id for %s might be incorrect"
+        "The provided sheet id might be incorrect"
       ],
       "suggestedRemediation": [
         "ensure the sheet id is correct"
