@@ -114,19 +114,19 @@ export function getMetadata(rawdata, res) {
     minimum: {
       display: {
         key: 'Minimum',
-        value: `${myRound(1000.0 * res.DurationHistogram.Min, 3)} ms`,
+        value: `${myRound(1000.0 * (res.DurationHistogram?.Min ?? 0), 3)} ms`,
       },
     },
     average: {
       display: {
         key: 'Average',
-        value: `${myRound(1000.0 * res.DurationHistogram.Avg, 3)} ms`,
+        value: `${myRound(1000.0 * (res.DurationHistogram?.Avg ?? 0), 3)} ms`,
       },
     },
     maximum: {
       display: {
         key: 'Maximum',
-        value: `${myRound(1000.0 * res.DurationHistogram.Max, 3)} ms`,
+        value: `${myRound(1000.0 * (res.DurationHistogram?.Max ?? 0), 3)} ms`,
       },
     },
     qps: {
@@ -258,13 +258,10 @@ export function makeTitle(rawdata, res) {
       title.push(`Start Time: ${formatDate(res.StartTime)}`);
     }
   }
-  title.push(`Minimum: ${myRound(1000.0 * res.DurationHistogram.Min, 3)} ms`);
-  title.push(`Average: ${myRound(1000.0 * res.DurationHistogram.Avg, 3)} ms`);
-  title.push(`Maximum: ${myRound(1000.0 * res.DurationHistogram.Max, 3)} ms`);
-  var percStr = `Minimum: ${myRound(1000.0 * res.DurationHistogram.Min, 3)} ms \nAverage: ${myRound(
-    1000.0 * res.DurationHistogram.Avg,
-    3,
-  )} ms \nMaximum: ${myRound(1000.0 * res.DurationHistogram.Max, 3)} ms\n`;
+  const minMs = myRound(1000.0 * (res.DurationHistogram?.Min ?? 0), 3); const avgMs = myRound(1000.0 * (res.DurationHistogram?.Avg ?? 0), 3); const maxMs = myRound(1000.0 * (res.DurationHistogram?.Max ?? 0), 3); title.push(`Minimum: ${minMs} ms`);
+  title.push(`Average: ${avgMs} ms`);
+  title.push(`Maximum: ${maxMs} ms`);
+  var percStr = `Minimum: ${minMs} ms \nAverage: ${avgMs} ms \nMaximum: ${maxMs} ms\n`;
   var percStr_2 = 'Percentiles: ';
   if (res.DurationHistogram.Percentiles) {
     for (var i = 0; i < res.DurationHistogram.Percentiles.length; i++) {
@@ -301,24 +298,20 @@ export function makeTitle(rawdata, res) {
 }
 
 export function fortioResultToJsChartData(rawdata, res) {
-  var dataP = [
-    {
-      x: 0.0,
-      y: 0.0,
-    },
-  ];
-  var len = res.DurationHistogram.Data.length;
+  var histData = res.DurationHistogram?.Data ?? [];
+  var len = histData.length;
+  var dataP = len > 0 ? [{ x: 0.0, y: 0.0 }] : [];
   var prevX = 0.0;
   var prevY = 0.0;
   for (var i = 0; i < len; i++) {
-    var it = res.DurationHistogram.Data[i];
+    var it = histData[i];
     var x = myRound(1000.0 * it.Start);
     if (i === 0) {
       // Extra point, 1/N at min itself
       dataP.push({
         x: x,
         // y: myRound(100.0 / res.DurationHistogram.Count, 3)
-        y: myRound(100.0 / res.DurationHistogram.Count, 2),
+        y: res.DurationHistogram.Count ? myRound(100.0 / res.DurationHistogram.Count, 2) : 0,
       });
     } else {
       if (prevX !== x) {
@@ -339,9 +332,10 @@ export function fortioResultToJsChartData(rawdata, res) {
     prevY = y;
   }
   var dataH = [];
-  var prev = 1000.0 * res.DurationHistogram.Data[0].Start;
+  if (len > 0) {
+    var prev = 1000.0 * histData[0].Start;
   for (i = 0; i < len; i++) {
-    it = res.DurationHistogram.Data[i];
+    it = histData[i];
     var startX = 1000.0 * it.Start;
     var endX = 1000.0 * it.End;
     if (startX !== prev) {
@@ -367,13 +361,14 @@ export function fortioResultToJsChartData(rawdata, res) {
       },
     );
     prev = endX;
+    }
   }
   return {
     title: makeTitle(rawdata, res),
     metadata: getMetadata(rawdata, res),
     dataP: dataP,
     dataH: dataH,
-    percentiles: res.DurationHistogram.Percentiles,
+    percentiles: res.DurationHistogram?.Percentiles,
   };
 }
 
