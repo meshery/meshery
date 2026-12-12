@@ -16,16 +16,26 @@ jobs:
         repo-token: "${{ secrets.GITHUB_TOKEN }}"
 
     # A label added by this workflow's GITHUB_TOKEN does not start the Label
-    # Commenter workflow, so the reminder is posted from here. `new-labels` only
-    # lists labels added by this run, so the comment is posted once per PR.
+    # Commenter workflow, so the reminder is posted from here. The step checks for
+    # its own earlier comment, so a re-run can post a reminder that failed, and a
+    # later push or a re-added label does not post it again.
     - name: Remind about API changes
-      if: contains(steps.labeler.outputs.new-labels, 'component/api')
+      # The surrounding commas make this an exact label name match.
+      if: contains(format(',{0},', steps.labeler.outputs.all-labels), ',component/api,')
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        MARKER: "<!-- api-change-reminder -->"
         BODY: |
-          This PR has been labeled with 'component/api'. It changes Meshery Server API handlers or the REST API reference, so please check whether it changes what the UI sends or receives (request fields, query parameters, response shape).
+          This PR has been labeled with 'component/api', which marks changes to Meshery Server API handlers or the REST API reference. Please check whether it changes what the UI sends or receives (request fields, query parameters, response shape).
 
           - A new or changed HTTP API is defined in `meshery/schemas` first, and the UI consumes the generated RTK Query client (`@meshery/schemas/mesheryApi`) instead of hand-written endpoints in `ui/rtk-query/`. See [Consuming schemas from meshery/meshery](https://docs.meshery.io/project/contributing/contributing-schemas) and [Schema-Driven UI Development](https://docs.meshery.io/project/contributing/ui/schemas).
           - Reviewers: check that the schema, the handler and the UI callers change together, and that no existing UI caller breaks.
-      run: gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+      run: |
+        posted=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+          --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+        if grep -qF -- "$MARKER" <<<"$posted"; then
+          echo "The reminder is already on this pull request."
+          exit 0
+        fi
+        gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$MARKER"$'\n'"$BODY"
