@@ -44,10 +44,27 @@ func formatQPS(qps float64) string {
 	return strconv.FormatFloat(math.Round(qps*1000)/1000, 'f', -1, 64)
 }
 
+// formatLatency renders a latency percentile in milliseconds, or "N/A" when
+// the percentile was not reported so missing data is distinct from 0 ms.
+func formatLatency(v *float64) string {
+	if v == nil {
+		return "N/A"
+	}
+	return strconv.FormatFloat(*v, 'f', -1, 64)
+}
+
+type latencyPercentiles struct {
+	P50 *float64
+	P90 *float64
+	P99 *float64
+}
+
 type resultStruct struct {
-	Name          string
-	StartTime     *time.Time
-	LatenciesMs   *models.LatenciesMs
+	Name        string
+	StartTime   *time.Time
+	LatenciesMs *models.LatenciesMs
+	// Percentiles is authoritative for P50/P90/P99; the matching LatenciesMs fields are left unset.
+	Percentiles   latencyPercentiles
 	QPS           float64
 	URL           string
 	Owner         *core.Uuid
@@ -200,7 +217,15 @@ mesheryctl perf result saturday-profile --view
 			printf("Endpoint: %v\n", a.URL)
 			printf("QPS: %s\n", formatQPS(a.QPS))
 			printf("Test run duration: %v\n", a.Duration)
-			printf("Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %v, P90: %v, P99: %v\n", a.LatenciesMs.Average, a.LatenciesMs.Max, a.LatenciesMs.Min, a.LatenciesMs.P50, a.LatenciesMs.P90, a.LatenciesMs.P99)
+			printf(
+				"Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %s, P90: %s, P99: %s\n",
+				a.LatenciesMs.Average,
+				a.LatenciesMs.Max,
+				a.LatenciesMs.Min,
+				formatLatency(a.Percentiles.P50),
+				formatLatency(a.Percentiles.P90),
+				formatLatency(a.Percentiles.P99),
+			)
 			startTimeStr := "None"
 			if a.StartTime != nil {
 				startTimeStr = a.StartTime.Format("2006-01-02 15:04:05")
@@ -262,7 +287,6 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 		serviceMesh := "No Mesh"
 		p50 := ""
 		p99_9 := ""
-		var P50, P90, P99 float64
 
 		if result.Mesh != "" {
 			serviceMesh = result.Mesh
@@ -282,8 +306,18 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			}
 			return 0, false
 		}
-		if v, ok := percentileValue(50); ok {
-			p50 = fmt.Sprintf("%.8f", v*millisecondsPerSecond)
+		pctMs := func(want float64) *float64 {
+			if v, ok := percentileValue(want); ok {
+				ms := v * millisecondsPerSecond
+				return &ms
+			}
+			return nil
+		}
+		p50Ms := pctMs(50)
+		p90Ms := pctMs(90)
+		p99Ms := pctMs(99)
+		if p50Ms != nil {
+			p50 = fmt.Sprintf("%.8f", *p50Ms)
 		}
 		if v, ok := percentileValue(99.9); ok {
 			p99_9 = fmt.Sprintf("%.8f", v*millisecondsPerSecond)
@@ -293,16 +327,6 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			startTime = result.TestStartTime.Format("2006-01-02 15:04:05")
 		}
 		data = append(data, []string{result.Name, serviceMesh, qps, duration, p50, p99_9, startTime})
-
-		if v, ok := percentileValue(50); ok {
-			P50 = v
-		}
-		if v, ok := percentileValue(90); ok {
-			P90 = v
-		}
-		if v, ok := percentileValue(99); ok {
-			P99 = v
-		}
 
 		// append data for extended output
 		name := "None"
@@ -341,9 +365,11 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 				Average: result.RunnerResults.DurationHistogram.Average * millisecondsPerSecond,
 				Max:     result.RunnerResults.DurationHistogram.Max * millisecondsPerSecond,
 				Min:     result.RunnerResults.DurationHistogram.Min * millisecondsPerSecond,
-				P50:     P50 * millisecondsPerSecond,
-				P90:     P90 * millisecondsPerSecond,
-				P99:     P99 * millisecondsPerSecond,
+			},
+			Percentiles: latencyPercentiles{
+				P50: p50Ms,
+				P90: p90Ms,
+				P99: p99Ms,
 			},
 			StartTime:     result.TestStartTime,
 			MesheryID:     &mesheryid,
