@@ -8,7 +8,7 @@ image: installation/kubernetes/minikube/images/minikube.png
 description: Install Meshery on Minikube. Deploy Meshery in Minikube in-cluster or outside of Minikube out-of-cluster.
 ---
 
-<h1>Quick Start with Minikube <img src="images/minikube.png" style="width:35px;height:35px;" /></h1>
+<h1>Quick Start with Minikube <img src="images/minikube.png" alt="" style="width:35px;height:35px;" /></h1>
 
 Meshery can manage your Minikube clusters, and it is especially useful for multi-cluster management and deployments.
 
