@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Box, CircularProgress, NoSsr, Typography } from '@sistent/sistent';
 
 const parseDuration = (value) => {
@@ -26,6 +26,11 @@ const parseDuration = (value) => {
 const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
   const [dur, setDur] = useState(() => parseDuration(t));
   const [timeLeft, setTimeLeft] = useState(() => parseDuration(t));
+  const countDownCompleteRef = useRef(countDownComplete);
+
+  useEffect(() => {
+    countDownCompleteRef.current = countDownComplete;
+  }, [countDownComplete]);
 
   useEffect(() => {
     setDur(parseDuration(t));
@@ -45,22 +50,23 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
       return undefined;
     }
 
+    let remaining = dur;
     const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          if (countDownComplete) {
-            countDownComplete();
-          }
-          return 0;
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearInterval(interval);
+        setTimeLeft(0);
+        if (typeof countDownCompleteRef.current === 'function') {
+          countDownCompleteRef.current();
         }
+        return;
+      }
 
-        return prev - 1;
-      });
+      setTimeLeft(remaining);
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [countDownComplete, dur, open]);
+  }, [dur, open]);
 
   const formatTime = (seconds) => {
     const totalSeconds = Math.max(0, seconds);

@@ -77,4 +77,91 @@ describe('LoadTestTimerDialog', () => {
     rerender(<LoadTestTimerDialog open={false} t="10s" countDownComplete={vi.fn()} />);
     expect(screen.queryByTestId('time-typography')).not.toBeInTheDocument();
   });
+
+  it('invokes countDownComplete only once under React.StrictMode', () => {
+    const cb = vi.fn();
+    render(
+      <React.StrictMode>
+        <LoadTestTimerDialog open={true} t="2s" countDownComplete={cb} />
+      </React.StrictMode>,
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('0');
+  });
+
+  it('updates parent state on completion without render-phase warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Parent = () => {
+      const [done, setDone] = React.useState(false);
+      return (
+        <div>
+          <span data-testid="parent-status">{done ? 'done' : 'running'}</span>
+          <LoadTestTimerDialog open={!done} t="2s" countDownComplete={() => setDone(true)} />
+        </div>
+      );
+    };
+
+    try {
+      render(<Parent />);
+      expect(screen.getByTestId('parent-status')).toHaveTextContent('running');
+
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+
+      expect(screen.getByTestId('parent-status')).toHaveTextContent('done');
+      expect(errorSpy.mock.calls.flat().join(' ')).not.toContain('Cannot update a component');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('keeps the interval steady and calls latest callback when countDownComplete changes', () => {
+    const cb1 = vi.fn();
+    const cb2 = vi.fn();
+    const { rerender } = render(<LoadTestTimerDialog open={true} t="3s" countDownComplete={cb1} />);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('2');
+
+    rerender(<LoadTestTimerDialog open={true} t="3s" countDownComplete={cb2} />);
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+
+    expect(cb1).not.toHaveBeenCalled();
+    expect(cb2).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets the countdown when t changes mid-countdown', () => {
+    const cb = vi.fn();
+    const { rerender } = render(<LoadTestTimerDialog open={true} t="5s" countDownComplete={cb} />);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('4');
+
+    rerender(<LoadTestTimerDialog open={true} t="2s" countDownComplete={cb} />);
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('2');
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(cb).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('time-typography')).toHaveTextContent('0');
+  });
 });
