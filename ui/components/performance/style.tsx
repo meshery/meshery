@@ -29,13 +29,6 @@ export const PaginationWrapper = styled('div')(() => ({
   marginTop: '2rem',
 }));
 
-export const ViewSwitchBUtton = styled('div')(() => ({
-  justifySelf: 'flex-end',
-  marginLeft: 'auto',
-  paddingLeft: '1rem',
-  display: 'flex',
-}));
-
 export const ProfileContainer = styled('div')(() => ({
   padding: '2rem',
   display: 'flex',
