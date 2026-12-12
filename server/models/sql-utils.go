@@ -52,6 +52,22 @@ func SanitizeOrderInput(order string, validColumns []string) string {
 	return ""
 }
 
+// likeEscaper escapes the characters that LIKE treats specially, so that a
+// user's search text matches literally. The backslash is escaped first, being
+// the escape character itself.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// containsLikePattern returns a lowercase LIKE pattern that matches any value
+// containing search as a literal substring. Without escaping, a search for
+// "my_design" would also match "my-design", and a search for "%" would match
+// every row.
+//
+// The pattern relies on a backslash escape character, so it must be used with
+// an explicit escape clause: `lower(name) LIKE ? ESCAPE '\'`.
+func containsLikePattern(search string) string {
+	return "%" + likeEscaper.Replace(strings.ToLower(search)) + "%"
+}
+
 // toSnakeCase folds a camelCase wire identifier onto the snake_case database
 // column it maps to ("createdAt" -> "created_at", "subType" -> "sub_type").
 // An identifier that is already snake_case has no uppercase runes and so folds
