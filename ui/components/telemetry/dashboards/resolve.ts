@@ -1,7 +1,6 @@
 import type { Datasource, TemplateVar } from './types';
 
-// resolveExpr (PromQL macro + variable substitution) is product-agnostic and
-// lives in ../common/promql; re-exported here so existing imports keep working.
+// Keep the existing import path for dashboard consumers.
 export { resolveExpr } from '../common/promql';
 
 // Grafana's "all" sentinel for template variables.
