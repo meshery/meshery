@@ -5,6 +5,31 @@ import type { TimeWindow } from './types';
 const win: TimeWindow = { start: 1000, end: 4600, step: 15 }; // range 3600s
 
 describe('expandTimeMacros', () => {
+  it.each(["'", '"', '`'])('preserves an unterminated %s literal', (quote) => {
+    const tail = quote === '"' ? "'job', '.*'" : '"job", ".*"';
+    const loneQuote = `sum by (service) (label_replace(up, "service", ${quote}, ${tail}))`;
+    const unfinishedReplacement = `label_replace(up, "service", ${quote}$__interval, ${tail})`;
+    const unfinishedPattern = `label_replace(up, "service", "$__interval", "job", ${quote}`;
+    expect(expandTimeMacros(loneQuote, win)).toBe(loneQuote);
+    expect(expandTimeMacros(unfinishedReplacement, win)).toBe(unfinishedReplacement);
+    expect(expandTimeMacros(unfinishedPattern, win)).toBe(unfinishedPattern);
+  });
+
+  it.each(['\r', '\n', '\r\n'])('resumes macro expansion after a %j line ending', (ending) => {
+    const comment = `# Window filter: $__interval${ending}`;
+    expect(expandTimeMacros(comment + 'up{window="$__interval"}', win)).toBe(
+      comment + 'up{window="15s"}',
+    );
+  });
+
+  it.each(["'", '"', '`'])('respects newlines inside %s literals', (quote) => {
+    const query = (step: string) =>
+      `label_replace(up, "service", ${quote}line\n${step}${quote}, "job", ".*")`;
+    expect(expandTimeMacros(query('$__interval'), win)).toBe(
+      query(quote === '`' ? '15s' : '$__interval'),
+    );
+  });
+
   it.each(['$__interval_service', '${__interval_service}', '$__interval', '${__interval}'])(
     'preserves the native service capture %s while expanding the rate window',
     (replacement) => {

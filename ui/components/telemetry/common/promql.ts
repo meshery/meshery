@@ -103,11 +103,12 @@ function expandReplacement(
     }
     return text;
   });
-  return literal[0] + body.join('') + literal[0];
+  return literal[0] + body.join('') + literal.slice(sourceOffset(value.length));
 }
 
 /** Expand the supported time macros without interpreting native PromQL label replacements. */
 export function expandTimeMacros(expr: string, window: TimeWindow): string {
+  if (!/\$\{?__/.test(expr)) return expr;
   const macros = timeMacros(window);
   const expand = (token: string) =>
     token.replace(/\$\{(__\w+)\}|\$(__\w+)/g, (ref, braced, bare, offset) => {
@@ -120,7 +121,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
 
   const tokens =
     expr.match(
-      /#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\s+|\S/g,
+      /#[^\r\n]*|"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\s+|\S/g,
     ) ?? [];
   const calls: { depth: number; arg: number; replacement?: number }[] = [];
   let depth = 0;
@@ -129,6 +130,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
     if (token.startsWith('#') || !token.trim()) continue;
     const call = calls.at(-1);
     const isString = /^["'`]/.test(token);
+    if (isString && token.length === 1) break;
     if (token === '(' || token === '[' || token === '{') {
       depth++;
       if (token === '(' && previous === 'label_replace') calls.push({ depth, arg: 1 });
