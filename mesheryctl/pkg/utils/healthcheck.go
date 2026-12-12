@@ -86,8 +86,12 @@ func getK8sVersion(versionString string) ([3]int, error) {
 
 // CheckKubectlVersion validates whether the installed kubectl version is
 // running a minimum kubectl version.
+//
+// --client limits kubectl to its own version. Without it kubectl also queries
+// the API server and exits non-zero when no cluster is reachable, which would
+// fail this check even though the installed kubectl is fine.
 func CheckKubectlVersion() error {
-	cmd := exec.Command("kubectl", "version")
+	cmd := exec.Command("kubectl", "version", "--client")
 	bytes, err := cmd.Output()
 	if err != nil {
 		return err
