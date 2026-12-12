@@ -36,7 +36,7 @@ jobs:
       - name: Pull changes from remote
         run: git pull --rebase origin master
       - name: Setup go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: "true"

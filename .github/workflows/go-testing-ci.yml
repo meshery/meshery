@@ -45,7 +45,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Test token file permissions
@@ -60,7 +60,7 @@ jobs:
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
       - uses: actions/checkout@v6
@@ -98,7 +98,7 @@ jobs:
         with:
           fetch-depth: 2
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Setup Node.js
@@ -168,7 +168,7 @@ jobs:
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
       - uses: actions/checkout@v6
@@ -188,7 +188,7 @@ jobs:
         with:
           fetch-depth: 2
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Setup Node.js
@@ -254,7 +254,7 @@ jobs:
       - name: Install lynx for xdg-open support
         run: sudo apt-get update && sudo apt-get install -y lynx || true
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build Mesheryctl Binaries
