@@ -60,7 +60,7 @@
         "to": [
           {
             "id": null,
-            "kind": "StorageAccountsBlobService",
+            "kind": "StorageAccountBlobService",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",
