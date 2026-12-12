@@ -1,0 +1,527 @@
+=== RUN   TestApplyRunsAgainstTheServer
+=== RUN   TestApplyRunsAgainstTheServer/local_file_is_saved_then_deployed
+=== RUN   TestApplyRunsAgainstTheServer/local_file_with_--skip-save_is_only_deployed
+=== RUN   TestApplyRunsAgainstTheServer/github_url_is_downloaded,_saved_then_deployed
+=== RUN   TestApplyRunsAgainstTheServer/github_url_with_--skip-save_is_downloaded_and_deployed
+--- PASS: TestApplyRunsAgainstTheServer (0.05s)
+    --- PASS: TestApplyRunsAgainstTheServer/local_file_is_saved_then_deployed (0.03s)
+    --- PASS: TestApplyRunsAgainstTheServer/local_file_with_--skip-save_is_only_deployed (0.01s)
+    --- PASS: TestApplyRunsAgainstTheServer/github_url_is_downloaded,_saved_then_deployed (0.01s)
+    --- PASS: TestApplyRunsAgainstTheServer/github_url_with_--skip-save_is_downloaded_and_deployed (0.00s)
+=== RUN   TestDeleteWithGithubURLUndeploysTheDownloadedDesign
+--- PASS: TestDeleteWithGithubURLUndeploysTheDownloadedDesign (0.00s)
+=== RUN   TestDeleteWithLocalFileUndeploysWithDeployPayload
+=== RUN   TestDeleteWithLocalFileUndeploysWithDeployPayload/file_flag
+=== RUN   TestDeleteWithLocalFileUndeploysWithDeployPayload/positional_file_argument
+--- PASS: TestDeleteWithLocalFileUndeploysWithDeployPayload (0.01s)
+    --- PASS: TestDeleteWithLocalFileUndeploysWithDeployPayload/file_flag (0.00s)
+    --- PASS: TestDeleteWithLocalFileUndeploysWithDeployPayload/positional_file_argument (0.00s)
+=== RUN   TestFetchDesignFromGithub
+--- PASS: TestFetchDesignFromGithub (0.00s)
+=== RUN   TestFetchDesignFile_GenericURL
+--- PASS: TestFetchDesignFile_GenericURL (0.00s)
+=== RUN   TestFetchDesignFile_GithubURL
+--- PASS: TestFetchDesignFile_GithubURL (0.00s)
+=== RUN   TestIsGithubURL
+--- PASS: TestIsGithubURL (0.00s)
+=== RUN   TestDesignFileName
+--- PASS: TestDesignFileName (0.00s)
+=== RUN   TestApplyCmd
+=== RUN   TestApplyCmd/given_valid_file_when_design_apply_then_design_is_applied
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given valid file when design apply then design is applied' executed
+=== RUN   TestApplyCmd/given_valid_file_when_design_apply_with_--skip-save_then_design_is_applied_without_saving
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given valid file when design apply with --skip-save then design is applied without saving' executed
+=== RUN   TestApplyCmd/given_invalid_file_path_when_design_apply_then_error_is_thrown
+Error: file path /invalid/path/design.yaml is invalid. Enter a valid path | Short Description: File read error | Probable Cause: The provided file is not present or has an invalid path. | Suggested Remediation: To proceed, provide a valid file path with a valid file.
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given invalid file path when design apply then error is thrown' executed
+=== RUN   TestApplyCmd/given_invalid_server_response_when_design_apply_then_error_is_thrown
+Error: Unable to process JSON response from server.
+unexpected end of JSON input | Short Description: Error unmarshalling response | Probable Cause: The JSON format from the response body is not valid. | Suggested Remediation: Ensure a valid JSON is provided for processing.
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given invalid server response when design apply then error is thrown' executed
+=== RUN   TestApplyCmd/given_no_args_and_no_file_flag_when_design_apply_then_validation_error_is_returned
+Error: please provide a design name or specify a file using --file | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given no args and no file flag when design apply then validation error is returned' executed
+=== RUN   TestApplyCmd/given_empty_file_flag_when_design_apply_then_error_is_returned
+Error: file path cannot be empty | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given empty file flag when design apply then error is returned' executed
+=== RUN   TestApplyCmd/given_both_design_name_and_file_flag_when_design_apply_then_error_is_returned
+Error: cannot specify both a design name and the --file flag | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given both design name and file flag when design apply then error is returned' executed
+=== RUN   TestApplyCmd/given_empty_design_name_when_design_apply_then_validation_error_is_returned
+Error: please provide a design name or specify a file using --file | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given empty design name when design apply then validation error is returned' executed
+=== RUN   TestApplyCmd/given_whitespace_design_name_when_design_apply_then_validation_error_is_returned
+Error: please provide a design name or specify a file using --file | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given whitespace design name when design apply then validation error is returned' executed
+=== RUN   TestApplyCmd/given_multi-word_design_name_as_separate_arguments_when_design_apply_then_design_is_applied
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given multi-word design name as separate arguments when design apply then design is applied' executed
+=== RUN   TestApplyCmd/given_quoted_multi-word_design_name_when_design_apply_then_design_is_applied
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given quoted multi-word design name when design apply then design is applied' executed
+=== RUN   TestApplyCmd/given_a_design_name_when_the_lookup_returns_an_empty_list_then_design_not_found_error_is_returned
+Error: No Design found with name, ID or at path: missing-design | Short Description: Design Not Found | Probable Cause: Design with the given name, ID or path is not present | Suggested Remediation: Please check if the given design name or ID is present via 'mesheryctl design list' or provide a valid file path
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given a design name when the lookup returns an empty list then design not found error is returned' executed
+=== RUN   TestApplyCmd/given_a_design_name_when_the_lookup_returns_null_then_design_not_found_error_is_returned
+Error: No Design found with name, ID or at path: missing-design | Short Description: Design Not Found | Probable Cause: Design with the given name, ID or path is not present | Suggested Remediation: Please check if the given design name or ID is present via 'mesheryctl design list' or provide a valid file path
+=== NAME  TestApplyCmd
+    testing.go:806: Test 'given a design name when the lookup returns null then design not found error is returned' executed
+--- PASS: TestApplyCmd (0.36s)
+    --- PASS: TestApplyCmd/given_valid_file_when_design_apply_then_design_is_applied (0.06s)
+    --- PASS: TestApplyCmd/given_valid_file_when_design_apply_with_--skip-save_then_design_is_applied_without_saving (0.02s)
+    --- PASS: TestApplyCmd/given_invalid_file_path_when_design_apply_then_error_is_thrown (0.02s)
+    --- PASS: TestApplyCmd/given_invalid_server_response_when_design_apply_then_error_is_thrown (0.03s)
+    --- PASS: TestApplyCmd/given_no_args_and_no_file_flag_when_design_apply_then_validation_error_is_returned (0.02s)
+    --- PASS: TestApplyCmd/given_empty_file_flag_when_design_apply_then_error_is_returned (0.02s)
+    --- PASS: TestApplyCmd/given_both_design_name_and_file_flag_when_design_apply_then_error_is_returned (0.02s)
+    --- PASS: TestApplyCmd/given_empty_design_name_when_design_apply_then_validation_error_is_returned (0.02s)
+    --- PASS: TestApplyCmd/given_whitespace_design_name_when_design_apply_then_validation_error_is_returned (0.02s)
+    --- PASS: TestApplyCmd/given_multi-word_design_name_as_separate_arguments_when_design_apply_then_design_is_applied (0.03s)
+    --- PASS: TestApplyCmd/given_quoted_multi-word_design_name_when_design_apply_then_design_is_applied (0.02s)
+    --- PASS: TestApplyCmd/given_a_design_name_when_the_lookup_returns_an_empty_list_then_design_not_found_error_is_returned (0.03s)
+    --- PASS: TestApplyCmd/given_a_design_name_when_the_lookup_returns_null_then_design_not_found_error_is_returned (0.03s)
+=== RUN   TestDeleteCmd
+=== RUN   TestDeleteCmd/given_valid_file_when_design_delete_then_design_is_deleted
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given valid file when design delete then design is deleted' executed
+=== RUN   TestDeleteCmd/given_valid_file_as_positional_argument_when_design_delete_then_design_is_deleted
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given valid file as positional argument when design delete then design is deleted' executed
+=== RUN   TestDeleteCmd/given_valid_relative_file_as_positional_argument_when_design_delete_then_design_is_deleted
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given valid relative file as positional argument when design delete then design is deleted' executed
+=== RUN   TestDeleteCmd/given_invalid_file_path_when_design_delete_then_error_is_thrown
+Error: file path /invalid/path/design.yaml is invalid. Enter a valid path | Short Description: File read error | Probable Cause: The provided file is not present or has an invalid path. | Suggested Remediation: To proceed, provide a valid file path with a valid file.
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given invalid file path when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_mistyped_file_path_positionally_when_server_unreachable_then_file_read_error_is_thrown
+Error: file path /invalid/path/design.yaml is invalid. Enter a valid path | Short Description: File read error | Probable Cause: The provided file is not present or has an invalid path. | Suggested Remediation: To proceed, provide a valid file path with a valid file.
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given mistyped file path positionally when server unreachable then file read error is thrown' executed
+=== RUN   TestDeleteCmd/given_nonexistent_design_ID_when_design_delete_then_error_is_thrown
+Error: No Design found with name, ID or at path: a12b3c4d-5e6f-4890-abcd-ef1234567890 | Short Description: Design Not Found | Probable Cause: Design with the given name, ID or path is not present | Suggested Remediation: Please check if the given design name or ID is present via 'mesheryctl design list' or provide a valid file path
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given nonexistent design ID when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_no_arguments_when_design_delete_then_error_is_thrown
+Error: please provide a design name, ID, or file path | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given no arguments when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_empty_positional_argument_when_design_delete_then_error_is_thrown
+Error: target cannot be empty | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given empty positional argument when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_whitespace_positional_argument_when_design_delete_then_error_is_thrown
+Error: target cannot be empty | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given whitespace positional argument when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_multiple_positional_arguments_when_design_delete_then_error_is_thrown
+Error: expected at most one positional argument, got 2 | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given multiple positional arguments when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_both_positional_argument_and_-f_flag_when_design_delete_then_error_is_thrown
+Error: cannot specify both a positional argument and the --file flag | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given both positional argument and -f flag when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_empty_file_flag_when_design_delete_then_error_is_thrown
+Error: file path cannot be empty | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given empty file flag when design delete then error is thrown' executed
+=== RUN   TestDeleteCmd/given_ID_prefix_shared_by_two_designs_when_design_delete_then_ambiguity_error_is_thrown_and_nothing_is_deleted
+Error: "a12" matches 2 IDs, including: a12b3c4d-5e6f-4890-abcd-ef1234567890, a12f9e8d-7c6b-4a59-8d4c-3b2a19087654 | Short Description: Ambiguous ID prefix | Probable Cause: The provided ID prefix is shared by more than one item. | Suggested Remediation: Provide more characters of the ID, or the full ID.
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given ID prefix shared by two designs when design delete then ambiguity error is thrown and nothing is deleted' executed
+=== RUN   TestDeleteCmd/given_generic_remote_URL_with_-f_flag_when_design_delete_then_design_is_deleted
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given generic remote URL with -f flag when design delete then design is deleted' executed
+=== RUN   TestDeleteCmd/given_generic_remote_URL_as_positional_argument_when_design_delete_then_design_is_deleted
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given generic remote URL as positional argument when design delete then design is deleted' executed
+=== RUN   TestDeleteCmd/given_github_URL_with_-f_flag_when_design_delete_then_design_is_deleted
+=== NAME  TestDeleteCmd
+    testing.go:806: Test 'given github URL with -f flag when design delete then design is deleted' executed
+--- PASS: TestDeleteCmd (0.42s)
+    --- PASS: TestDeleteCmd/given_valid_file_when_design_delete_then_design_is_deleted (0.04s)
+    --- PASS: TestDeleteCmd/given_valid_file_as_positional_argument_when_design_delete_then_design_is_deleted (0.02s)
+    --- PASS: TestDeleteCmd/given_valid_relative_file_as_positional_argument_when_design_delete_then_design_is_deleted (0.02s)
+    --- PASS: TestDeleteCmd/given_invalid_file_path_when_design_delete_then_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_mistyped_file_path_positionally_when_server_unreachable_then_file_read_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_nonexistent_design_ID_when_design_delete_then_error_is_thrown (0.04s)
+    --- PASS: TestDeleteCmd/given_no_arguments_when_design_delete_then_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_empty_positional_argument_when_design_delete_then_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_whitespace_positional_argument_when_design_delete_then_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_multiple_positional_arguments_when_design_delete_then_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_both_positional_argument_and_-f_flag_when_design_delete_then_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_empty_file_flag_when_design_delete_then_error_is_thrown (0.02s)
+    --- PASS: TestDeleteCmd/given_ID_prefix_shared_by_two_designs_when_design_delete_then_ambiguity_error_is_thrown_and_nothing_is_deleted (0.04s)
+    --- PASS: TestDeleteCmd/given_generic_remote_URL_with_-f_flag_when_design_delete_then_design_is_deleted (0.02s)
+    --- PASS: TestDeleteCmd/given_generic_remote_URL_as_positional_argument_when_design_delete_then_design_is_deleted (0.02s)
+    --- PASS: TestDeleteCmd/given_github_URL_with_-f_flag_when_design_delete_then_design_is_deleted (0.02s)
+=== RUN   TestDeleteWithGenericURL
+=== RUN   TestDeleteWithGenericURL/delete_with_-f_flag
+=== RUN   TestDeleteWithGenericURL/delete_with_positional_URL
+--- PASS: TestDeleteWithGenericURL (0.05s)
+    --- PASS: TestDeleteWithGenericURL/delete_with_-f_flag (0.02s)
+    --- PASS: TestDeleteWithGenericURL/delete_with_positional_URL (0.02s)
+=== RUN   TestMultiplePatternsConfirmationShowsEachDesign
+--- PASS: TestMultiplePatternsConfirmationShowsEachDesign (0.00s)
+=== RUN   TestDeployCmd
+=== RUN   TestDeployCmd/given_valid_file_and_source_type_when_design_deploy_then_design_is_deployed
+=== NAME  TestDeployCmd
+    testing.go:806: Test 'given valid file and source type when design deploy then design is deployed' executed
+=== RUN   TestDeployCmd/given_valid_file_and_--skip-save_when_design_deploy_then_design_is_deployed_without_being_saved
+=== NAME  TestDeployCmd
+    testing.go:806: Test 'given valid file and --skip-save when design deploy then design is deployed without being saved' executed
+=== RUN   TestDeployCmd/given_invalid_source_type_when_design_deploy_then_throw_error
+Error: Invalid value for --source-type 'invalid-source': valid values are helm chart, docker compose, kubernetes manifest | Short Description: Invalid flag(s) provided | Probable Cause: The value for one or more flags provided is invalid. | Suggested Remediation: Provide valid flag value and try again.
+=== NAME  TestDeployCmd
+    testing.go:806: Test 'given invalid source type when design deploy then throw error' executed
+=== RUN   TestDeployCmd/given_non-existent_design_name_when_design_deploy_then_throw_error
+Error: No Design found with name, ID or at path: nonexistent-design | Short Description: Design Not Found | Probable Cause: Design with the given name, ID or path is not present | Suggested Remediation: Please check if the given design name or ID is present via 'mesheryctl design list' or provide a valid file path
+=== NAME  TestDeployCmd
+    testing.go:806: Test 'given non-existent design name when design deploy then throw error' executed
+--- PASS: TestDeployCmd (0.14s)
+    --- PASS: TestDeployCmd/given_valid_file_and_source_type_when_design_deploy_then_design_is_deployed (0.06s)
+    --- PASS: TestDeployCmd/given_valid_file_and_--skip-save_when_design_deploy_then_design_is_deployed_without_being_saved (0.03s)
+    --- PASS: TestDeployCmd/given_invalid_source_type_when_design_deploy_then_throw_error (0.03s)
+    --- PASS: TestDeployCmd/given_non-existent_design_name_when_design_deploy_then_throw_error (0.02s)
+=== RUN   Test_designDeploy_FlagValidation
+=== RUN   Test_designDeploy_FlagValidation/given_no_file_and_no_design_name_when_design_deploy_then_ErrDeployDesign_is_returned
+=== RUN   Test_designDeploy_FlagValidation/given_whitespace-only_file_flag_when_design_deploy_then_ErrDeployDesign_is_returned
+=== RUN   Test_designDeploy_FlagValidation/given_whitespace-only_design_name_when_design_deploy_then_ErrInvalidArgument_is_returned
+=== RUN   Test_designDeploy_FlagValidation/given_both_design_name_and_--file_flag_when_design_deploy_then_ErrInvalidArgument_is_returned
+=== RUN   Test_designDeploy_FlagValidation/given_valid_file_with_surrounding_whitespace_when_design_deploy_then_whitespace_is_trimmed_and_succeeds
+=== RUN   Test_designDeploy_FlagValidation/given_valid_design_name_when_design_deploy_then_succeeds
+--- PASS: Test_designDeploy_FlagValidation (0.00s)
+    --- PASS: Test_designDeploy_FlagValidation/given_no_file_and_no_design_name_when_design_deploy_then_ErrDeployDesign_is_returned (0.00s)
+    --- PASS: Test_designDeploy_FlagValidation/given_whitespace-only_file_flag_when_design_deploy_then_ErrDeployDesign_is_returned (0.00s)
+    --- PASS: Test_designDeploy_FlagValidation/given_whitespace-only_design_name_when_design_deploy_then_ErrInvalidArgument_is_returned (0.00s)
+    --- PASS: Test_designDeploy_FlagValidation/given_both_design_name_and_--file_flag_when_design_deploy_then_ErrInvalidArgument_is_returned (0.00s)
+    --- PASS: Test_designDeploy_FlagValidation/given_valid_file_with_surrounding_whitespace_when_design_deploy_then_whitespace_is_trimmed_and_succeeds (0.00s)
+    --- PASS: Test_designDeploy_FlagValidation/given_valid_design_name_when_design_deploy_then_succeeds (0.00s)
+=== RUN   TestDesignRemediationFormat
+=== RUN   TestDesignRemediationFormat/ErrDesignManifest
+=== RUN   TestDesignRemediationFormat/ErrDesignFileNotProvided
+=== RUN   TestDesignRemediationFormat/ErrDesignSourceType
+=== RUN   TestDesignRemediationFormat/ErrUndeployDesign
+--- PASS: TestDesignRemediationFormat (0.00s)
+    --- PASS: TestDesignRemediationFormat/ErrDesignManifest (0.00s)
+    --- PASS: TestDesignRemediationFormat/ErrDesignFileNotProvided (0.00s)
+    --- PASS: TestDesignRemediationFormat/ErrDesignSourceType (0.00s)
+    --- PASS: TestDesignRemediationFormat/ErrUndeployDesign (0.00s)
+=== RUN   TestErrUndeployDesignDetail
+=== RUN   TestErrUndeployDesignDetail/nil_error_uses_default_empty_path_detail
+=== RUN   TestErrUndeployDesignDetail/empty_error_string_uses_default_empty_path_detail
+=== RUN   TestErrUndeployDesignDetail/non-nil_error_threads_custom_error_message_as_detail
+--- PASS: TestErrUndeployDesignDetail (0.00s)
+    --- PASS: TestErrUndeployDesignDetail/nil_error_uses_default_empty_path_detail (0.00s)
+    --- PASS: TestErrUndeployDesignDetail/empty_error_string_uses_default_empty_path_detail (0.00s)
+    --- PASS: TestErrUndeployDesignDetail/non-nil_error_threads_custom_error_message_as_detail (0.00s)
+=== RUN   TestSaveEvaluatedDesignKeepsAdditionalProperties
+--- PASS: TestSaveEvaluatedDesignKeepsAdditionalProperties (0.03s)
+=== RUN   TestErrDoRequestNilError
+--- PASS: TestErrDoRequestNilError (0.00s)
+=== RUN   TestFetchPatternDataNonOKStatus
+=== RUN   TestFetchPatternDataNonOKStatus/404_Not_Found
+=== RUN   TestFetchPatternDataNonOKStatus/201_Non-OK_Status_without_MakeRequest_error
+--- PASS: TestFetchPatternDataNonOKStatus (0.01s)
+    --- PASS: TestFetchPatternDataNonOKStatus/404_Not_Found (0.00s)
+    --- PASS: TestFetchPatternDataNonOKStatus/201_Non-OK_Status_without_MakeRequest_error (0.00s)
+=== RUN   TestFetchPatternIDByNameNonOKStatus
+=== RUN   TestFetchPatternIDByNameNonOKStatus/500_Internal_Server_Error
+=== RUN   TestFetchPatternIDByNameNonOKStatus/201_Non-OK_Status_without_MakeRequest_error
+--- PASS: TestFetchPatternIDByNameNonOKStatus (0.00s)
+    --- PASS: TestFetchPatternIDByNameNonOKStatus/500_Internal_Server_Error (0.00s)
+    --- PASS: TestFetchPatternIDByNameNonOKStatus/201_Non-OK_Status_without_MakeRequest_error (0.00s)
+=== RUN   TestGetOwnerNameNonOKStatus
+=== RUN   TestGetOwnerNameNonOKStatus/401_Unauthorized
+=== RUN   TestGetOwnerNameNonOKStatus/201_Non-OK_Status_without_MakeRequest_error
+--- PASS: TestGetOwnerNameNonOKStatus (0.00s)
+    --- PASS: TestGetOwnerNameNonOKStatus/401_Unauthorized (0.00s)
+    --- PASS: TestGetOwnerNameNonOKStatus/201_Non-OK_Status_without_MakeRequest_error (0.00s)
+=== RUN   TestFetchPatternDataSuccess
+--- PASS: TestFetchPatternDataSuccess (0.00s)
+=== RUN   TestExportDesignNonOKDownloadStatus
+--- PASS: TestExportDesignNonOKDownloadStatus (0.00s)
+=== RUN   TestFetchPatternIDByName
+=== RUN   TestFetchPatternIDByName/one_match_returns_its_ID
+=== RUN   TestFetchPatternIDByName/no_match_returns_an_error
+--- PASS: TestFetchPatternIDByName (0.01s)
+    --- PASS: TestFetchPatternIDByName/one_match_returns_its_ID (0.00s)
+    --- PASS: TestFetchPatternIDByName/no_match_returns_an_error (0.00s)
+=== RUN   TestGenerateFilename
+=== RUN   TestGenerateFilename/current/
+=== RUN   TestGenerateFilename/oci/
+=== RUN   TestGenerateFilename/original/Helm_Chart
+=== RUN   TestGenerateFilename/original/Kubernetes_Manifest
+=== RUN   TestGenerateFilename/original/Docker_Compose
+--- PASS: TestGenerateFilename (0.00s)
+    --- PASS: TestGenerateFilename/current/ (0.00s)
+    --- PASS: TestGenerateFilename/oci/ (0.00s)
+    --- PASS: TestGenerateFilename/original/Helm_Chart (0.00s)
+    --- PASS: TestGenerateFilename/original/Kubernetes_Manifest (0.00s)
+    --- PASS: TestGenerateFilename/original/Docker_Compose (0.00s)
+=== RUN   TestExportDesignFileExtension
+=== RUN   TestExportDesignFileExtension/oci_image_is_a_tar
+=== RUN   TestExportDesignFileExtension/original_kubernetes_manifest_is_yaml
+=== RUN   TestExportDesignFileExtension/original_helm_chart_is_a_gzipped_tar
+--- PASS: TestExportDesignFileExtension (0.01s)
+    --- PASS: TestExportDesignFileExtension/oci_image_is_a_tar (0.00s)
+    --- PASS: TestExportDesignFileExtension/original_kubernetes_manifest_is_yaml (0.00s)
+    --- PASS: TestExportDesignFileExtension/original_helm_chart_is_a_gzipped_tar (0.00s)
+=== RUN   TestExportDesignSanitizesName
+=== RUN   TestExportDesignSanitizesName/parent_directory_reference
+=== RUN   TestExportDesignSanitizesName/path_separator_and_space
+=== RUN   TestExportDesignSanitizesName/windows_separator
+--- PASS: TestExportDesignSanitizesName (0.02s)
+    --- PASS: TestExportDesignSanitizesName/parent_directory_reference (0.00s)
+    --- PASS: TestExportDesignSanitizesName/path_separator_and_space (0.00s)
+    --- PASS: TestExportDesignSanitizesName/windows_separator (0.00s)
+=== RUN   TestExportCmdRejectsUnknownType
+Error: invalid --type "helm": use one of current, original or oci | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+--- PASS: TestExportCmdRejectsUnknownType (0.02s)
+=== RUN   Test_designImport_FlagValidation
+=== RUN   Test_designImport_FlagValidation/given_invalid_source_type_when_design_import_then_error_is_thrown
+=== RUN   Test_designImport_FlagValidation/given_missing_file_flag_when_design_import_then_error_is_thrown
+=== RUN   Test_designImport_FlagValidation/given_whitespace_file_flag_when_design_import_then_error_is_thrown
+=== RUN   Test_designImport_FlagValidation/given_unexpected_positional_argument_when_design_import_then_error_is_thrown
+=== RUN   Test_designImport_FlagValidation/given_multiple_unexpected_positional_arguments_when_design_import_then_error_is_thrown
+=== RUN   Test_designImport_FlagValidation/given_valid_file_with_surrounding_whitespace_when_design_import_then_whitespace_is_trimmed_and_succeeds
+--- PASS: Test_designImport_FlagValidation (0.00s)
+    --- PASS: Test_designImport_FlagValidation/given_invalid_source_type_when_design_import_then_error_is_thrown (0.00s)
+    --- PASS: Test_designImport_FlagValidation/given_missing_file_flag_when_design_import_then_error_is_thrown (0.00s)
+    --- PASS: Test_designImport_FlagValidation/given_whitespace_file_flag_when_design_import_then_error_is_thrown (0.00s)
+    --- PASS: Test_designImport_FlagValidation/given_unexpected_positional_argument_when_design_import_then_error_is_thrown (0.00s)
+    --- PASS: Test_designImport_FlagValidation/given_multiple_unexpected_positional_arguments_when_design_import_then_error_is_thrown (0.00s)
+    --- PASS: Test_designImport_FlagValidation/given_valid_file_with_surrounding_whitespace_when_design_import_then_whitespace_is_trimmed_and_succeeds (0.00s)
+=== RUN   Test_importPattern_SendsCamelCaseFileName
+    import_test.go:159: Captured /api/pattern/import request body keys: [file fileName name]
+    import_test.go:160: fileName field value: "sampleDesign.golden"
+--- PASS: Test_importPattern_SendsCamelCaseFileName (0.03s)
+=== RUN   Test_importPattern_PlatformFileName
+--- PASS: Test_importPattern_PlatformFileName (0.03s)
+=== RUN   Test_importPattern_SendsContractUrlPayload
+    import_test.go:223: Captured URL-import request body: {"name":"RemoteApp","url":"https://example.com/design.yaml"}
+    import_test.go:240: mesheryctl output: The design file 'RemoteApp' has been imported. Design ID: 3817ec9a
+--- PASS: Test_importPattern_SendsContractUrlPayload (0.03s)
+=== RUN   Test_importPattern_EmptyResponseCollection
+Error: design import returned no design | Short Description: Invalid API response | Probable Cause: The API response is missing expected fields or has an unexpected format | Suggested Remediation: Ensure the Meshery server is running a compatible version.Check for any issues with the Meshery server that may cause it to return malformed responses
+    import_test.go:270: structured error returned instead of panicking: design import returned no design | Short Description: Invalid API response | Probable Cause: The API response is missing expected fields or has an unexpected format | Suggested Remediation: Ensure the Meshery server is running a compatible version.Check for any issues with the Meshery server that may cause it to return malformed responses
+--- PASS: Test_importPattern_EmptyResponseCollection (0.03s)
+=== RUN   TestImportPatternURLDefaultNameExcludesQuery
+--- PASS: TestImportPatternURLDefaultNameExcludesQuery (0.00s)
+=== RUN   TestImportPatternURLWithoutPathNameRequiresNameFlag
+--- PASS: TestImportPatternURLWithoutPathNameRequiresNameFlag (0.00s)
+=== RUN   TestImportCmdFlagValidationAndSchemes
+=== RUN   TestImportCmdFlagValidationAndSchemes/rejects_whitespace-only_--name_flag
+Error: design name cannot be empty | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== RUN   TestImportCmdFlagValidationAndSchemes/rejects_whitespace-only_--source-type_flag
+Error: source type cannot be empty | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== RUN   TestImportCmdFlagValidationAndSchemes/rejects_unsupported_URL_schemes
+=== RUN   TestImportCmdFlagValidationAndSchemes/reports_a_missing_host_separately_from_unsupported_schemes
+=== RUN   TestImportCmdFlagValidationAndSchemes/accepts_and_trims_padded_--name_and_--source-type_flags
+=== RUN   TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files
+=== RUN   TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/Windows_forward-slash_drive_path
+=== RUN   TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/Windows_backslash_drive_path
+=== RUN   TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/existing_local_file
+=== RUN   TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/hostless_file_URL
+=== RUN   TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/ftp_URL
+--- PASS: TestImportCmdFlagValidationAndSchemes (0.22s)
+    --- PASS: TestImportCmdFlagValidationAndSchemes/rejects_whitespace-only_--name_flag (0.03s)
+    --- PASS: TestImportCmdFlagValidationAndSchemes/rejects_whitespace-only_--source-type_flag (0.02s)
+    --- PASS: TestImportCmdFlagValidationAndSchemes/rejects_unsupported_URL_schemes (0.13s)
+    --- PASS: TestImportCmdFlagValidationAndSchemes/reports_a_missing_host_separately_from_unsupported_schemes (0.01s)
+    --- PASS: TestImportCmdFlagValidationAndSchemes/accepts_and_trims_padded_--name_and_--source-type_flags (0.03s)
+    --- PASS: TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files (0.00s)
+        --- PASS: TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/Windows_forward-slash_drive_path (0.00s)
+        --- PASS: TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/Windows_backslash_drive_path (0.00s)
+        --- PASS: TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/existing_local_file (0.00s)
+        --- PASS: TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/hostless_file_URL (0.00s)
+        --- PASS: TestImportCmdFlagValidationAndSchemes/hasExplicitImportURLScheme_preserves_Windows_drive_paths_and_existing_local_files/ftp_URL (0.00s)
+=== RUN   TestDesignListCmd
+=== RUN   TestDesignListCmd/given_no_arguments_provided_when_design_list_then_design_list_is_displayed
+=== NAME  TestDesignListCmd
+    testing.go:620: List design test
+=== RUN   TestDesignListCmd/given_extra_positional_arguments_when_design_list_then_throw_error
+Error: too many arguments specified
+
+Usage: mesheryctl design list
+Run 'mesheryctl design list --help' to see detailed help message | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDesignListCmd
+    testing.go:620: List design test
+=== RUN   TestDesignListCmd/given_--page_0_when_design_list_then_throw_invalid_flag_error
+Error: Invalid value for --page '0' | Short Description: Invalid flag(s) provided | Probable Cause: The value for one or more flags provided is invalid. | Suggested Remediation: Provide valid flag value and try again.
+=== NAME  TestDesignListCmd
+    testing.go:620: List design test
+=== RUN   TestDesignListCmd/given_a_negative_--page_when_design_list_then_throw_invalid_flag_error
+Error: Invalid value for --page '-1' | Short Description: Invalid flag(s) provided | Probable Cause: The value for one or more flags provided is invalid. | Suggested Remediation: Provide valid flag value and try again.
+=== NAME  TestDesignListCmd
+    testing.go:620: List design test
+=== RUN   TestDesignListCmd/given_--pagesize_0_when_design_list_then_throw_invalid_flag_error
+Error: Invalid value for --pagesize '0' | Short Description: Invalid flag(s) provided | Probable Cause: The value for one or more flags provided is invalid. | Suggested Remediation: Provide valid flag value and try again.
+=== NAME  TestDesignListCmd
+    testing.go:620: List design test
+=== RUN   TestDesignListCmd/given_a_negative_--pagesize_when_design_list_then_throw_invalid_flag_error
+Error: Invalid value for --pagesize '-1' | Short Description: Invalid flag(s) provided | Probable Cause: The value for one or more flags provided is invalid. | Suggested Remediation: Provide valid flag value and try again.
+=== NAME  TestDesignListCmd
+    testing.go:620: List design test
+--- PASS: TestDesignListCmd (0.17s)
+    --- PASS: TestDesignListCmd/given_no_arguments_provided_when_design_list_then_design_list_is_displayed (0.05s)
+    --- PASS: TestDesignListCmd/given_extra_positional_arguments_when_design_list_then_throw_error (0.02s)
+    --- PASS: TestDesignListCmd/given_--page_0_when_design_list_then_throw_invalid_flag_error (0.02s)
+    --- PASS: TestDesignListCmd/given_a_negative_--page_when_design_list_then_throw_invalid_flag_error (0.02s)
+    --- PASS: TestDesignListCmd/given_--pagesize_0_when_design_list_then_throw_invalid_flag_error (0.02s)
+    --- PASS: TestDesignListCmd/given_a_negative_--pagesize_when_design_list_then_throw_invalid_flag_error (0.02s)
+=== RUN   TestProcessDesignDataNilFields
+=== RUN   TestProcessDesignDataNilFields/remote_provider_handles_nil_id,_userId,_and_timestamps
+=== RUN   TestProcessDesignDataNilFields/remote_provider_verbose_handles_nil_id,_userId,_and_timestamps
+=== RUN   TestProcessDesignDataNilFields/local_provider_handles_nil_timestamps_with_valid_id
+=== RUN   TestProcessDesignDataNilFields/remote_provider_verbose_formats_non-nil_fields
+--- PASS: TestProcessDesignDataNilFields (0.00s)
+    --- PASS: TestProcessDesignDataNilFields/remote_provider_handles_nil_id,_userId,_and_timestamps (0.00s)
+    --- PASS: TestProcessDesignDataNilFields/remote_provider_verbose_handles_nil_id,_userId,_and_timestamps (0.00s)
+    --- PASS: TestProcessDesignDataNilFields/local_provider_handles_nil_timestamps_with_valid_id (0.00s)
+    --- PASS: TestProcessDesignDataNilFields/remote_provider_verbose_formats_non-nil_fields (0.00s)
+=== RUN   TestUndeployCmd
+=== RUN   TestUndeployCmd/given_valid_file_when_design_undeploy_then_design_is_undeployed
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given valid file when design undeploy then design is undeployed' executed
+=== RUN   TestUndeployCmd/given_valid_relative_file_when_design_undeploy_then_design_is_undeployed
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given valid relative file when design undeploy then design is undeployed' executed
+=== RUN   TestUndeployCmd/given_invalid_file_path_when_design_undeploy_then_error_is_thrown
+Error: open /invalid/path/design.yaml: The system cannot find the path specified. | Short Description: File read error | Probable Cause: The provided file is not present or has an invalid path. | Suggested Remediation: To proceed, provide a valid file path with a valid file.
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given invalid file path when design undeploy then error is thrown' executed
+=== RUN   TestUndeployCmd/given_URL_when_design_undeploy_then_error_is_thrown
+Error: URLs are not currently supported | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given URL when design undeploy then error is thrown' executed
+=== RUN   TestUndeployCmd/given_no_args_when_design_undeploy_then_usage_error_is_returned
+Error: provide either a design ID or -f [filepath] | Short Description: Undeploying design failed | Probable Cause: File path or design name not provided. | Suggested Remediation: Provide a file path/design name..Usage: mesheryctl design undeploy -f [filepath]
+Example: mesheryctl design undeploy -f ./pattern.yml
+Description: Undeploy design
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given no args when design undeploy then usage error is returned' executed
+=== RUN   TestUndeployCmd/given_empty_file_flag_when_design_undeploy_then_error_is_thrown
+Error: Usage: mesheryctl design undeploy -f [filepath] | Short Description: Undeploying design failed | Probable Cause: File path or design name not provided. | Suggested Remediation: Provide a file path/design name..Usage: mesheryctl design undeploy -f [filepath]
+Example: mesheryctl design undeploy -f ./pattern.yml
+Description: Undeploy design
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given empty file flag when design undeploy then error is thrown' executed
+=== RUN   TestUndeployCmd/given_empty_target_when_design_undeploy_then_error_is_thrown
+Error: target cannot be empty | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given empty target when design undeploy then error is thrown' executed
+=== RUN   TestUndeployCmd/given_too_many_positional_arguments_when_design_undeploy_then_error_is_thrown
+Error: expected at most one positional argument, got 2 | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given too many positional arguments when design undeploy then error is thrown' executed
+=== RUN   TestUndeployCmd/given_both_positional_argument_and_file_flag_when_design_undeploy_then_error_is_thrown
+Error: cannot specify both a positional argument and the --file flag | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given both positional argument and file flag when design undeploy then error is thrown' executed
+=== RUN   TestUndeployCmd/given_nonexistent_design_provided_when_design_undeploy_then_error_is_thrown
+Error: No Design found with name, ID or at path: C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9HPBBAE36RCTYQHS7N2VDYD\mesheryctl\internal\cli\root\design\fixtures\sampleDesign.golden | Short Description: Design Not Found | Probable Cause: Design with the given name, ID or path is not present | Suggested Remediation: Please check if the given design name or ID is present via 'mesheryctl design list' or provide a valid file path
+=== NAME  TestUndeployCmd
+    testing.go:806: Test 'given nonexistent design provided when design undeploy then error is thrown' executed
+--- PASS: TestUndeployCmd (0.22s)
+    --- PASS: TestUndeployCmd/given_valid_file_when_design_undeploy_then_design_is_undeployed (0.03s)
+    --- PASS: TestUndeployCmd/given_valid_relative_file_when_design_undeploy_then_design_is_undeployed (0.02s)
+    --- PASS: TestUndeployCmd/given_invalid_file_path_when_design_undeploy_then_error_is_thrown (0.02s)
+    --- PASS: TestUndeployCmd/given_URL_when_design_undeploy_then_error_is_thrown (0.02s)
+    --- PASS: TestUndeployCmd/given_no_args_when_design_undeploy_then_usage_error_is_returned (0.02s)
+    --- PASS: TestUndeployCmd/given_empty_file_flag_when_design_undeploy_then_error_is_thrown (0.02s)
+    --- PASS: TestUndeployCmd/given_empty_target_when_design_undeploy_then_error_is_thrown (0.02s)
+    --- PASS: TestUndeployCmd/given_too_many_positional_arguments_when_design_undeploy_then_error_is_thrown (0.02s)
+    --- PASS: TestUndeployCmd/given_both_positional_argument_and_file_flag_when_design_undeploy_then_error_is_thrown (0.02s)
+    --- PASS: TestUndeployCmd/given_nonexistent_design_provided_when_design_undeploy_then_error_is_thrown (0.02s)
+=== RUN   TestViewCmdArgs
+=== RUN   TestViewCmdArgs/valid_with_single_design_name
+=== RUN   TestViewCmdArgs/valid_with_single_design_ID
+=== RUN   TestViewCmdArgs/valid_with_zero_arguments_and_--all_flag
+=== RUN   TestViewCmdArgs/invalid_with_single_unexpected_positional_argument
+=== RUN   TestViewCmdArgs/invalid_with_multiple_unexpected_positional_arguments
+=== RUN   TestViewCmdArgs/invalid_with_positional_argument_and_--all_flag
+=== RUN   TestViewCmdArgs/invalid_with_whitespace_positional_argument_and_--all_flag
+=== RUN   TestViewCmdArgs/invalid_with_whitespace_positional_argument_and_no_--all_flag
+=== RUN   TestViewCmdArgs/invalid_with_zero_arguments_and_no_--all_flag
+--- PASS: TestViewCmdArgs (0.00s)
+    --- PASS: TestViewCmdArgs/valid_with_single_design_name (0.00s)
+    --- PASS: TestViewCmdArgs/valid_with_single_design_ID (0.00s)
+    --- PASS: TestViewCmdArgs/valid_with_zero_arguments_and_--all_flag (0.00s)
+    --- PASS: TestViewCmdArgs/invalid_with_single_unexpected_positional_argument (0.00s)
+    --- PASS: TestViewCmdArgs/invalid_with_multiple_unexpected_positional_arguments (0.00s)
+    --- PASS: TestViewCmdArgs/invalid_with_positional_argument_and_--all_flag (0.00s)
+    --- PASS: TestViewCmdArgs/invalid_with_whitespace_positional_argument_and_--all_flag (0.00s)
+    --- PASS: TestViewCmdArgs/invalid_with_whitespace_positional_argument_and_no_--all_flag (0.00s)
+    --- PASS: TestViewCmdArgs/invalid_with_zero_arguments_and_no_--all_flag (0.00s)
+=== RUN   TestDesignView
+=== RUN   TestDesignView/given_name_provided_when_design_view_then_design_is_displayed
+=== NAME  TestDesignView
+    testing.go:806: Test 'given name provided when design view then design is displayed' executed
+=== RUN   TestDesignView/given_id_provided_when_design_view_then_design_is_displayed
+=== NAME  TestDesignView
+    testing.go:806: Test 'given id provided when design view then design is displayed' executed
+=== RUN   TestDesignView/given_no_name_or_ID_specified_when_design_view_then_error_is_thrown
+Error: No design name or ID was provided | Short Description: Design name or ID not specified | Probable Cause: Command requires a design name or ID as argument | Suggested Remediation: Provide a design name or ID, or use '-a' flag to view all designs.
+Run 'mesheryctl design view --help' for usage details
+=== NAME  TestDesignView
+    testing.go:806: Test 'given no name or ID specified when design view then error is thrown' executed
+=== RUN   TestDesignView/given_unexpected_extra_argument_when_design_view_then_error_is_thrown
+Error: unexpected argument(s): ["unexpected-arg"]
+
+Usage: mesheryctl design view [design-name | ID] [flags]
+Run 'mesheryctl design view --help' to see detailed help message | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDesignView
+    testing.go:806: Test 'given unexpected extra argument when design view then error is thrown' executed
+=== RUN   TestDesignView/given_multiple_unexpected_extra_arguments_when_design_view_then_all_names_are_reported
+Error: unexpected argument(s): ["extra-arg1" "extra-arg2"]
+
+Usage: mesheryctl design view [design-name | ID] [flags]
+Run 'mesheryctl design view --help' to see detailed help message | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDesignView
+    testing.go:806: Test 'given multiple unexpected extra arguments when design view then all names are reported' executed
+=== RUN   TestDesignView/given_design_name_and_--all_when_design_view_then_mutually_exclusive_arguments_are_rejected
+Error: --all flag cannot be used when [design-name|design-id] is specified | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDesignView
+    testing.go:806: Test 'given design name and --all when design view then mutually exclusive arguments are rejected' executed
+=== RUN   TestDesignView/given_whitespace_design_name_and_--all_when_design_view_then_--all_conflict_is_rejected
+Error: --all flag cannot be used when [design-name|design-id] is specified | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+=== NAME  TestDesignView
+    testing.go:806: Test 'given whitespace design name and --all when design view then --all conflict is rejected' executed
+=== RUN   TestDesignView/given_whitespace_design_name_and_no_--all_when_design_view_then_name_is_required
+Error: No design name or ID was provided | Short Description: Design name or ID not specified | Probable Cause: Command requires a design name or ID as argument | Suggested Remediation: Provide a design name or ID, or use '-a' flag to view all designs.
+Run 'mesheryctl design view --help' for usage details
+=== NAME  TestDesignView
+    testing.go:806: Test 'given whitespace design name and no --all when design view then name is required' executed
+=== RUN   TestDesignView/given_nonexistent_design_provided_when_design_view_then_error_is_thrown
+Error: No Design found with name, ID or at path: nonexistent-design | Short Description: Design Not Found | Probable Cause: Design with the given name, ID or path is not present | Suggested Remediation: Please check if the given design name or ID is present via 'mesheryctl design list' or provide a valid file path
+=== NAME  TestDesignView
+    testing.go:806: Test 'given nonexistent design provided when design view then error is thrown' executed
+=== RUN   TestDesignView/given_invalid_output_format_when_design_view_then_error_is_returned
+Error: Output format 'invalid' is not supported.  | Short Description: The output format 'invalid' is not supported.  | Probable Cause: An unsupported output format was requested.  | Suggested Remediation: Specify a supported output format. Choices are 'json' or 'yaml'.
+=== NAME  TestDesignView
+    testing.go:806: Test 'given invalid output format when design view then error is returned' executed
+--- PASS: TestDesignView (0.25s)
+    --- PASS: TestDesignView/given_name_provided_when_design_view_then_design_is_displayed (0.04s)
+    --- PASS: TestDesignView/given_id_provided_when_design_view_then_design_is_displayed (0.03s)
+    --- PASS: TestDesignView/given_no_name_or_ID_specified_when_design_view_then_error_is_thrown (0.02s)
+    --- PASS: TestDesignView/given_unexpected_extra_argument_when_design_view_then_error_is_thrown (0.02s)
+    --- PASS: TestDesignView/given_multiple_unexpected_extra_arguments_when_design_view_then_all_names_are_reported (0.02s)
+    --- PASS: TestDesignView/given_design_name_and_--all_when_design_view_then_mutually_exclusive_arguments_are_rejected (0.02s)
+    --- PASS: TestDesignView/given_whitespace_design_name_and_--all_when_design_view_then_--all_conflict_is_rejected (0.02s)
+    --- PASS: TestDesignView/given_whitespace_design_name_and_no_--all_when_design_view_then_name_is_required (0.02s)
+    --- PASS: TestDesignView/given_nonexistent_design_provided_when_design_view_then_error_is_thrown (0.02s)
+    --- PASS: TestDesignView/given_invalid_output_format_when_design_view_then_error_is_returned (0.02s)
+PASS
+ok  	github.com/meshery/meshery/mesheryctl/internal/cli/root/design	(cached)

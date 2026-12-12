@@ -49,7 +49,7 @@ var importCmd = &cobra.Command{
 
 		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
 
-		If you are providing remote URL, it should be a direct URL to a downloadable file.
+		If you are providing a remote URL, it should be a direct http or https URL to a downloadable file.
 		For example, if the file is stored on GitHub, the URL should be 'https://raw.githubusercontent.com/path-to-file'.
 	`,
 	Example: `
@@ -60,7 +60,7 @@ mesheryctl design import -f design.tar
 mesheryctl design import -f design.yml -n design-name
 mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		const errMsg = "Usage: mesheryctl design import -f [file/URL] -s [source-type] -n [name]\n"
 		if len(args) != 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("design import does not accept positional arguments\n\n%s", errMsg))
@@ -69,6 +69,14 @@ mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 		if file == "" {
 			utils.Log.Debug("File path not provided\n" + errMsg)
 			return ErrDesignFileNotProvided()
+		}
+		name = strings.TrimSpace(name)
+		if cmd.Flags().Changed("name") && name == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("design name cannot be empty"))
+		}
+		sourceType = strings.TrimSpace(sourceType)
+		if cmd.Flags().Changed("source-type") && sourceType == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("source type cannot be empty"))
 		}
 
 		return nil
@@ -147,21 +155,36 @@ func importPattern(sourceType string, file string, patternURL string) (*models.M
 	// If design name is not provided
 	// use file name as default
 	var patternName string
+	trimmedName := strings.TrimSpace(name)
 	fileName := filepath.Base(file)
 	if utils.IsValidUrl(file) {
 		parsed, err := url.Parse(file)
 		if err != nil {
 			return nil, utils.ErrParsingUrl(err)
 		}
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", parsed.Scheme))
+		}
 		fileName = path.Base(parsed.Path)
-		if name == "" && (fileName == "." || fileName == "/") {
+		if trimmedName == "" && (fileName == "." || fileName == "/") {
 			return nil, utils.ErrParsingUrl(fmt.Errorf("URL %q has no file name in its path; pass --name to set the design name", file))
 		}
+	} else if hasExplicitImportURLScheme(file) {
+		parsed, _ := url.Parse(file)
+		scheme := ""
+		if parsed != nil {
+			scheme = parsed.Scheme
+		}
+		if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+			return nil, utils.ErrParsingUrl(fmt.Errorf("URL %q is missing a host", file))
+		}
+		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", scheme))
 	}
-	if name == "" {
+	if trimmedName == "" {
 		patternName = fileName
 	} else {
-		patternName = name
+		patternName = trimmedName
 	}
 
 	// Check if the design is a file or a URL and build the matching oneOf arm.
@@ -250,6 +273,17 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 	}
 
 	return response[0], nil
+}
+
+func hasExplicitImportURLScheme(raw string) bool {
+	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
+		return false
+	}
+	if _, err := os.Stat(raw); err == nil {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme != ""
 }
 
 func init() {

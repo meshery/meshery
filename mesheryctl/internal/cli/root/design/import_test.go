@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -310,4 +311,109 @@ func TestImportPatternURLWithoutPathNameRequiresNameFlag(t *testing.T) {
 	_, err := importPattern("", "https://example.com?token=secret", testContext.BaseURL+"/api/pattern/import")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "--name")
+}
+
+func TestImportCmdFlagValidationAndSchemes(t *testing.T) {
+	t.Run("rejects whitespace-only --name flag", func(t *testing.T) {
+		_ = utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+
+		DesignCmd.SetArgs([]string{"import", "-f", "https://example.com/design.yaml", "-n", "   "})
+		err := DesignCmd.Execute()
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "design name cannot be empty")
+	})
+
+	t.Run("rejects whitespace-only --source-type flag", func(t *testing.T) {
+		_ = utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+
+		DesignCmd.SetArgs([]string{"import", "-f", "https://example.com/design.yaml", "-s", "  \t "})
+		err := DesignCmd.Execute()
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "source type cannot be empty")
+	})
+
+	t.Run("rejects unsupported URL schemes", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer utils.StopMockery(t)
+		defer resetVariables()
+		utils.TokenFlag = utils.GetToken(t)
+
+		for _, rawURL := range []string{"ftp://example.com/design.yaml", "file:///tmp/design.yaml"} {
+			_, err := importPattern("", rawURL, testContext.BaseURL+"/api/pattern/import")
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "unsupported URL scheme")
+		}
+	})
+
+	t.Run("reports a missing host separately from unsupported schemes", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer utils.StopMockery(t)
+		defer resetVariables()
+		utils.TokenFlag = utils.GetToken(t)
+
+		for _, rawURL := range []string{"http:///design.yaml", "https:///design.yaml"} {
+			_, err := importPattern("", rawURL, testContext.BaseURL+"/api/pattern/import")
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "is missing a host")
+			assert.NotContains(t, err.Error(), "unsupported URL scheme")
+		}
+	})
+
+	t.Run("accepts and trims padded --name and --source-type flags", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer utils.StopMockery(t)
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/types",
+			httpmock.NewStringResponder(http.StatusOK, `[{"designType":"Kubernetes Manifest"}]`))
+
+		var captured map[string]interface{}
+		httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/import", func(req *http.Request) (*http.Response, error) {
+			if err := json.NewDecoder(req.Body).Decode(&captured); err != nil {
+				return nil, err
+			}
+			return httpmock.NewStringResponse(http.StatusOK, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"my-design"}]`), nil
+		})
+
+		DesignCmd.SetArgs([]string{"import", "-f", "https://example.com/design.yaml", "-n", "  my-design  ", "-s", "  Kubernetes Manifest  "})
+		err := DesignCmd.Execute()
+		assert.NoError(t, err)
+		assert.Equal(t, "my-design", captured["name"])
+	})
+
+	t.Run("hasExplicitImportURLScheme preserves Windows drive paths and existing local files", func(t *testing.T) {
+		existingFile := filepath.Join(t.TempDir(), "local-design.yaml")
+		if err := os.WriteFile(existingFile, []byte("name: local\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cases := []struct {
+			name string
+			raw  string
+			want bool
+		}{
+			{name: "Windows forward-slash drive path", raw: "C:/design.yaml", want: false},
+			{name: "Windows backslash drive path", raw: `C:\design.yaml`, want: false},
+			{name: "existing local file", raw: existingFile, want: false},
+			{name: "hostless file URL", raw: "file:///tmp/design.yaml", want: true},
+			{name: "ftp URL", raw: "ftp://example.com/design.yaml", want: true},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.Equal(t, tc.want, hasExplicitImportURLScheme(tc.raw))
+			})
+		}
+	})
 }
