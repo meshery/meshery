@@ -340,7 +340,11 @@ function K8sContextMenu({
                         </div>
                         <CustomTooltip title="Configure Connections">
                           <div>
-                            <IconButton size="small" onClick={() => setIsConnectionOpenModal(true)}>
+                            <IconButton
+                              size="small"
+                              aria-label="Configure Connections"
+                              onClick={() => setIsConnectionOpenModal(true)}
+                            >
                               <SettingsIcon style={{ ...iconSmall }} />
                             </IconButton>
                           </div>
