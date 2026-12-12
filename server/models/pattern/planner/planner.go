@@ -3,7 +3,9 @@ package planner
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
@@ -89,6 +91,57 @@ func DeclaredDependencies(design string, c *component.ComponentDefinition) ([]st
 	}
 }
 
+func componentLabel(c *component.ComponentDefinition, index int) string {
+	if c.DisplayName != "" && c.DisplayName != uuid.Nil.String() {
+		return fmt.Sprintf("%q", c.DisplayName)
+	}
+	if c.Component.Kind != "" {
+		return fmt.Sprintf("%s (at index %d)", c.Component.Kind, index)
+	}
+	return fmt.Sprintf("component at index %d", index)
+}
+
+func validateComponentIDs(design string, components []*component.ComponentDefinition) error {
+	var missing []string
+	firstSeen := make(map[uuid.UUID]string, len(components))
+	duplicates := map[uuid.UUID][]string{}
+	var duplicateOrder []uuid.UUID
+
+	for i, comp := range components {
+		if comp == nil {
+			missing = append(missing, fmt.Sprintf("component at index %d", i))
+			continue
+		}
+		label := componentLabel(comp, i)
+		if comp.ID == uuid.Nil {
+			missing = append(missing, label)
+			continue
+		}
+		if first, exists := firstSeen[comp.ID]; exists {
+			if _, recorded := duplicates[comp.ID]; !recorded {
+				duplicates[comp.ID] = []string{first}
+				duplicateOrder = append(duplicateOrder, comp.ID)
+			}
+			duplicates[comp.ID] = append(duplicates[comp.ID], label)
+			continue
+		}
+		firstSeen[comp.ID] = label
+	}
+
+	var issues []string
+	if len(missing) > 0 {
+		issues = append(issues, fmt.Sprintf("the following component(s) have no id (nil UUID): %s", strings.Join(missing, ", ")))
+	}
+	for _, id := range duplicateOrder {
+		issues = append(issues, fmt.Sprintf("components %s share duplicate id %s", strings.Join(duplicates[id], ", "), id))
+	}
+	if len(issues) > 0 {
+		return ErrInvalidComponentID(design, strings.Join(issues, "; "))
+	}
+
+	return nil
+}
+
 // CreatePlan takes in the application components and creates a plan of execution for it.
 //
 // A component's "dependsOn" entries name other components of the same design by
@@ -99,6 +152,10 @@ func DeclaredDependencies(design string, c *component.ComponentDefinition) ([]st
 // planning. They are never deployed, so a dependency naming one is always
 // satisfied and contributes no edge.
 func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDefinition, invert bool) (*Plan, error) {
+	if err := validateComponentIDs(design.Name, design.Components); err != nil {
+		return nil, err
+	}
+
 	g := NewGraph()
 
 	idsByName := map[string][]string{}

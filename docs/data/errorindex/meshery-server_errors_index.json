@@ -8129,6 +8129,23 @@
       "suggestedRemediation": [
         "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
       ]
+    },
+    {
+      "code": "meshery-server-1523",
+      "moniker": "ErrInvalidComponentIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1523",
+      "severity": "alert",
+      "shortDescription": "A design contains components with missing or duplicate identifiers",
+      "probableCause": [
+        "The design was hand-edited without component ids, or a component block was copied without assigning a fresh UUID"
+      ],
+      "suggestedRemediation": [
+        "Ensure every component in the design has a unique non-empty id and try again"
+      ]
     }
   ],
   "schemaVersion": 2

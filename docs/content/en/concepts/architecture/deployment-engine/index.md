@@ -71,6 +71,8 @@ This also means a component's fulfiller has to still be there. A model registere
 
 ## What this means when you deploy
 
+**Every component needs a unique ID.** Meshery plans and tracks each component by its `id`, so every component in a design must carry a unique, non-empty UUID. Before anything is deployed or undeployed, Meshery rejects a design whose components have a missing or nil `id` or share a duplicate `id` (`meshery-server-1523`), without dispatching any component.
+
 **Deployment order still holds across paths.** A component that declares a dependency on another component is deployed only once that component has been deployed; everything else is deployed concurrently. A dependency names another component of the same design by its name, and Meshery does not treat it differently because the two components are fulfilled by different paths. Before anything is deployed, Meshery rejects a design whose dependencies name a component the design does not contain, name a component whose name is shared by more than one component, or form a cycle.
 
 **Failure is scoped to a dependency chain, not to a path.** A component whose declared dependency failed to deploy is not dispatched to either path, and is reported as withheld, naming the dependency that failed. What counts here is whether the dependency itself was applied - not whether everything around it went perfectly. Withholding propagates along the chain: whatever depended on the withheld component is withheld in turn. Components that declared no dependency on the failed component are deployed as usual, whichever path fulfills them.

@@ -547,3 +547,46 @@ func TestHydrateComponentWithOriginalTypeRejectsANonObjectSpec(t *testing.T) {
 		}
 	}
 }
+
+// A design whose components omit IDs is rejected before any component is dispatched.
+func TestChainRejectsComponentsWithMissingIDs(t *testing.T) {
+	act := newChainActionProvider(t)
+
+	compA := chainComponent("web-a")
+	compB := chainComponent("web-b")
+	compC := chainComponent("web-c")
+	delete(compA, "id")
+	delete(compB, "id")
+	delete(compC, "id")
+
+	runChain(t, act, compA, compB, compC)
+
+	if order := act.order(); len(order) != 0 {
+		t.Errorf("dispatched %v, want nothing deployed when components have no id", order)
+	}
+
+	if got := errors.GetCode(act.terminated); got != planner.ErrInvalidComponentIDCode {
+		t.Errorf("the chain terminated with error code %s, want %s", got, planner.ErrInvalidComponentIDCode)
+	}
+}
+
+// A design whose components share an ID is rejected before any component is dispatched.
+func TestChainRejectsComponentsWithDuplicateIDs(t *testing.T) {
+	act := newChainActionProvider(t)
+	sharedID := uuid.Must(uuid.NewV4()).String()
+
+	frontend := chainComponent("frontend")
+	backend := chainComponent("backend")
+	frontend["id"] = sharedID
+	backend["id"] = sharedID
+
+	runChain(t, act, frontend, backend)
+
+	if order := act.order(); len(order) != 0 {
+		t.Errorf("dispatched %v, want nothing deployed when components share an id", order)
+	}
+
+	if got := errors.GetCode(act.terminated); got != planner.ErrInvalidComponentIDCode {
+		t.Errorf("the chain terminated with error code %s, want %s", got, planner.ErrInvalidComponentIDCode)
+	}
+}

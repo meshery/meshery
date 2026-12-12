@@ -12,6 +12,7 @@ const (
 	ErrAmbiguousDependencyCode  = "meshery-server-1477"
 	ErrUnknownPlanNodeCode      = "meshery-server-1478"
 	ErrCyclicDependencyCode     = "meshery-server-1479"
+	ErrInvalidComponentIDCode   = "meshery-server-1523"
 )
 
 // Each error below divides its text between the two audiences that read it,
@@ -93,5 +94,19 @@ func ErrUnknownPlanNode(missing, referencedBy string) error {
 		[]string{fmt.Sprintf("%s refers to %s, but no component with that identifier is being acted on", referencedBy, missing)},
 		[]string{"The design is internally inconsistent: it declares a dependency on a component that it does not contain"},
 		[]string{"Open the design in Meshery, remove or repoint the dangling dependency, and try again"},
+	)
+}
+
+// ErrInvalidComponentID reports a design that contains components without an
+// identifier or components sharing the same identifier, which would collapse
+// into a single node in the execution plan.
+func ErrInvalidComponentID(design, reason string) error {
+	return errors.New(
+		ErrInvalidComponentIDCode,
+		errors.Alert,
+		[]string{"A design contains components with missing or duplicate identifiers"},
+		[]string{fmt.Sprintf("Design %q cannot be planned because %s. Each component in a design must carry a unique non-empty UUID so Meshery can plan and track every component.", design, reason)},
+		[]string{"The design was hand-edited without component ids, or a component block was copied without assigning a fresh UUID"},
+		[]string{"Ensure every component in the design has a unique non-empty id and try again"},
 	)
 }

@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -400,5 +401,118 @@ func TestCreatePlanRejectsCyclicDependencies(t *testing.T) {
 
 	if feasible {
 		t.Error("Plan.IsFeasible() = true, want false for a dependency cycle")
+	}
+}
+
+func TestCreatePlanRejectsMissingComponentIDs(t *testing.T) {
+	for _, invert := range []bool{false, true} {
+		a := newComponent("web-a")
+		b := newComponent("web-b")
+		c := newComponent("web-c")
+		a.ID = uuid.Nil
+		b.ID = uuid.Nil
+		c.ID = uuid.Nil
+
+		design := newDesign("missing-ids", a, b, c)
+		plan, err := CreatePlan(design, nil, invert)
+		if plan != nil {
+			t.Errorf("CreatePlan(invert=%v) returned a plan for components with nil IDs, want none", invert)
+		}
+
+		if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+			t.Errorf("CreatePlan(invert=%v) error code = %s, want %s", invert, got, ErrInvalidComponentIDCode)
+		}
+
+		desc := errors.GetLDescription(err)
+		for _, name := range []string{"web-a", "web-b", "web-c"} {
+			if !strings.Contains(desc, name) {
+				t.Errorf("CreatePlan(invert=%v) error description %q does not name component %q", invert, desc, name)
+			}
+		}
+	}
+}
+
+func TestCreatePlanRejectsDuplicateComponentIDs(t *testing.T) {
+	sharedID := uuid.Must(uuid.NewV4())
+
+	for _, invert := range []bool{false, true} {
+		frontend := newComponent("frontend")
+		backend := newComponent("backend")
+		db := newComponent("db")
+		frontend.ID = sharedID
+		backend.ID = sharedID
+
+		design := newDesign("duplicate-ids", frontend, backend, db)
+		plan, err := CreatePlan(design, nil, invert)
+		if plan != nil {
+			t.Errorf("CreatePlan(invert=%v) returned a plan for components sharing an ID, want none", invert)
+		}
+
+		if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+			t.Errorf("CreatePlan(invert=%v) error code = %s, want %s", invert, got, ErrInvalidComponentIDCode)
+		}
+
+		desc := errors.GetLDescription(err)
+		for _, want := range []string{"frontend", "backend", sharedID.String()} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("CreatePlan(invert=%v) error description %q does not contain %q", invert, desc, want)
+			}
+		}
+		if strings.Contains(desc, `"db"`) {
+			t.Errorf("CreatePlan(invert=%v) error description %q unexpectedly names unaffected component \"db\"", invert, desc)
+		}
+	}
+}
+
+func TestCreatePlanRejectsMissingComponentIDWithoutDisplayName(t *testing.T) {
+	a := &component.ComponentDefinition{
+		ID:          uuid.Nil,
+		DisplayName: uuid.Nil.String(),
+		Component:   component.Component{Kind: "Namespace"},
+	}
+	b := &component.ComponentDefinition{
+		ID:        uuid.Nil,
+		Component: component.Component{Kind: "Deployment"},
+	}
+
+	design := newDesign("unnamed-missing-ids", a, b)
+	plan, err := CreatePlan(design, nil, false)
+	if plan != nil {
+		t.Error("CreatePlan() returned a plan for unnamed components with nil IDs, want none")
+	}
+
+	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+		t.Errorf("CreatePlan() error code = %s, want %s", got, ErrInvalidComponentIDCode)
+	}
+
+	desc := errors.GetLDescription(err)
+	for _, want := range []string{"Namespace (at index 0)", "Deployment (at index 1)"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("CreatePlan() error description %q does not contain %q", desc, want)
+		}
+	}
+}
+
+func TestCreatePlanRejectsNilComponentEntry(t *testing.T) {
+	valid := newComponent("web-a")
+	design := newDesign("nil-entry", valid, nil)
+
+	for _, invert := range []bool{false, true} {
+		plan, err := CreatePlan(design, nil, invert)
+		if plan != nil {
+			t.Errorf("CreatePlan(invert=%v) returned a plan when design contains a nil component entry, want none", invert)
+		}
+
+		if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+			t.Errorf("CreatePlan(invert=%v) error code = %s, want %s", invert, got, ErrInvalidComponentIDCode)
+		}
+
+		desc := errors.GetLDescription(err)
+		if !strings.Contains(desc, "component at index 1") {
+			t.Errorf("CreatePlan(invert=%v) error description %q does not name \"component at index 1\"", invert, desc)
+		}
+		if strings.Contains(desc, `"web-a"`) {
+			t.Errorf("CreatePlan(invert=%v) error description %q unexpectedly names valid component \"web-a\"", invert, desc)
+		}
 	}
 }
