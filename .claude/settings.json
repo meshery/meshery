@@ -1,5 +1,23 @@
 {
   "enabledPlugins": {
     "helm-chart-builder@claude-code-skills": true
+  },
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "includeCoAuthoredBy": false,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/no-ai-attribution.sh\""
+          }
+        ]
+      }
+    ]
   }
 }
