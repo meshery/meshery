@@ -258,6 +258,55 @@ code snippet
 
 Whenever the code tags are detected, the clipboard javascript file is automatically loaded. Each code element is given a custom id and a clipboard-copy icon to copy the content.
 
+### Light and Dark Modes
+
+Meshery Docs supports light mode, dark mode, and the operating system preference.
+The active theme is represented by the `dark-mode` class on the `body` element.
+
+#### Theme selection and persistence
+
+- `docs/layouts/_default/baseof.html` applies the saved or system theme before
+  the page content is rendered to avoid a flash of the wrong theme.
+- `docs/static/js/navbar.js` handles the `#mode-toggle-btn` button and stores
+  the selection in `localStorage` under the `mode` key. The values are
+  `light-mode` and `dark-mode`.
+- When `mode` is not set, the site follows `prefers-color-scheme`. Changes to the
+  operating system theme are applied only while no explicit choice is stored.
+  If `window.matchMedia` is unavailable, the site defaults to dark mode.
+- Theme changes are synchronized across open tabs through the `storage` event.
+- The early theme script exposes `window.applyDocsTheme` so the navbar script can
+  reuse the same class and image update logic.
+
+The toggle is rendered in `docs/layouts/partials/header.html`. Images that need
+separate light and dark variants use the `logo-dark-light` class with
+`data-logo-for-dark` and `data-logo-for-light` attributes.
+
+#### Styling files and variables
+
+Theme colors are defined in `docs/assets/scss/_root-variables.scss`:
+
+- `:root` contains the default light-mode variables.
+- `.dark-mode` overrides colors, backgrounds, shadows, sidebar colors, and code
+  colors for dark mode.
+- Component-specific overrides, such as the dark sidebar search field, live in
+  `docs/assets/scss/_sidebar.scss` under `.dark-mode .sidebar-container`.
+
+Use the existing CSS variables instead of hard-coded colors so components work
+in both themes. For example, use `var(--color-secondary-dark)` for primary text,
+`var(--background-light)` for page backgrounds, and `var(--brand-color)` for
+brand accents. When adding a new theme-aware color, define its light value in
+`:root` and its dark value in `.dark-mode`.
+
+#### Debugging theme issues
+
+1. Toggle the theme and confirm that `body` gains or loses the `dark-mode` class.
+2. Inspect `localStorage.mode` to verify whether an explicit choice is stored.
+3. Check the computed value of the relevant CSS variable in browser developer
+   tools rather than only inspecting the SCSS source.
+4. Test with `localStorage.mode` cleared and the page reloaded to follow the operating system setting.
+5. Verify both themes at desktop and mobile widths, including images and
+   component-specific overrides.
+
 ## Documentation Contribution Flow Summary
 
 {{% alert color="light" title="Note" %}}
