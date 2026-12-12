@@ -13,6 +13,7 @@ import (
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
@@ -96,99 +97,8 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				return "", model.ErrEmptyHandler
 			}
 
-			// Held for the whole workflow, including the seeding goroutine below,
-			// and shared with the REST reset path so the two cannot overlap.
-			// dbHandler's own lock is released when this function returns, which
-			// leaves the goroutine unprotected: a second reset could acquire it
-			// and drop tables mid-seed. seedingStarted makes sure every early
-			// return below still releases.
-			if !models.TryAcquireResetLock() {
-				return "", handlers.ErrResetInProgress()
-			}
-			seedingStarted := false
-			defer func() {
-				if !seedingStarted {
-					models.ReleaseResetLock()
-				}
-			}()
-
-			dbHandler.Lock()
-			defer dbHandler.Unlock()
-
-			if r.Log != nil {
-				r.Log.Info("Dropping Meshery Database")
-			}
-			tables, err := dbHandler.Migrator().GetTables()
-			if err != nil {
-				if r.Log != nil {
-					r.Log.Error(ErrGormDatabase(err))
-				}
+			if err := r.resetAndSeedDatabase(ctx, provider, dbHandler); err != nil {
 				return "", err
-			}
-
-			for _, table := range tables {
-				if table == "events" {
-					continue
-				}
-				if err := dbHandler.Migrator().DropTable(table); err != nil {
-					if r.Log != nil {
-						r.Log.Error(ErrGormDatabase(err))
-					}
-					return "", err
-				}
-			}
-
-			if r.Log != nil {
-				r.Log.Info("Migrating Meshery Database")
-			}
-			// The events table is intentionally left in place above; re-migrating
-			// it here is idempotent. Share models.SystemDatabaseModels with boot
-			// and the database reset handler so the hard reset can never
-			// re-create only a stale subset of tables.
-			err = models.AutoMigrateSystemTables(dbHandler)
-			if err != nil {
-				if r.Log != nil {
-					r.Log.Error(err)
-				}
-				return "", err
-			}
-
-			krh, err := models.NewKeysRegistrationHelper(dbHandler, r.Log)
-			if err != nil {
-				return "", err
-			}
-
-			rm, err := registry.NewRegistryManager(dbHandler)
-			if err != nil {
-				return "", err
-			}
-
-			if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-				if err := lp.SeedDefaultOrganization(); err != nil {
-					if r.Log != nil {
-						r.Log.Error(err)
-					}
-					return "", err
-				}
-			}
-
-			seedingStarted = true
-			go func() {
-				defer models.ReleaseResetLock()
-				models.RunSeedStage(r.Log, "user keys", func() {
-					krh.SeedKeys(viper.GetString("KEYS_PATH"))
-				})
-				models.RunSeedStage(r.Log, "content", func() {
-					if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-						lp.SeedContent(r.Log)
-					}
-				})
-				models.RunSeedStage(r.Log, "models", func() {
-					models.SeedComponents(r.Log, r.Config, rm, dbHandler)
-				})
-			}()
-			if r.Log != nil {
-				r.Log.Info("Hard reset complete.")
 			}
 		} else { //Delete meshsync objects coming from a particular cluster
 			k8sctxs, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
@@ -313,4 +223,108 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 		}
 	}
 	return model.StatusProcessing, nil
+}
+
+// resetAndSeedDatabase drops and re-migrates system tables, refreshes the
+// shared Handler.registryManager, and kicks off background seeding.
+func (r *Resolver) resetAndSeedDatabase(ctx context.Context, provider models.Provider, dbHandler *database.Handler) error {
+	// Held for the whole workflow, including the seeding goroutine below,
+	// and shared with the REST reset path so the two cannot overlap.
+	// dbHandler's own lock is released when this function returns, which
+	// leaves the goroutine unprotected: a second reset could acquire it
+	// and drop tables mid-seed. seedingStarted makes sure every early
+	// return below still releases.
+	if !models.TryAcquireResetLock() {
+		return handlers.ErrResetInProgress()
+	}
+	seedingStarted := false
+	defer func() {
+		if !seedingStarted {
+			models.ReleaseResetLock()
+		}
+	}()
+
+	dbHandler.Lock()
+	defer dbHandler.Unlock()
+
+	if r.Log != nil {
+		r.Log.Info("Dropping Meshery Database")
+	}
+	tables, err := dbHandler.Migrator().GetTables()
+	if err != nil {
+		if r.Log != nil {
+			r.Log.Error(ErrGormDatabase(err))
+		}
+		return err
+	}
+
+	for _, table := range tables {
+		if table == "events" {
+			continue
+		}
+		if err := dbHandler.Migrator().DropTable(table); err != nil {
+			if r.Log != nil {
+				r.Log.Error(ErrGormDatabase(err))
+			}
+			return err
+		}
+	}
+
+	if r.Log != nil {
+		r.Log.Info("Migrating Meshery Database")
+	}
+	// The events table is intentionally left in place above; re-migrating
+	// it here is idempotent. Share models.SystemDatabaseModels with boot
+	// and the database reset handler so the hard reset can never
+	// re-create only a stale subset of tables.
+	if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
+		return err
+	}
+
+	krh, err := models.NewKeysRegistrationHelper(dbHandler, r.Log)
+	if err != nil {
+		return err
+	}
+
+	rm, err := registry.NewRegistryManager(dbHandler)
+	if err != nil {
+		return err
+	}
+	if setter, ok := ctx.Value(models.HandlerKey).(interface {
+		SetRegistryManager(*registry.RegistryManager)
+	}); ok && setter != nil {
+		setter.SetRegistryManager(rm)
+	}
+
+	if lp, ok := provider.(*models.DefaultLocalProvider); ok {
+		if err := lp.SeedDefaultOrganization(); err != nil {
+			if r.Log != nil {
+				r.Log.Error(err)
+			}
+			return err
+		}
+	}
+
+	seedingStarted = true
+	go func() {
+		defer models.ReleaseResetLock()
+		models.RunSeedStage(r.Log, "user keys", func() {
+			krh.SeedKeys(viper.GetString("KEYS_PATH"))
+		})
+		models.RunSeedStage(r.Log, "content", func() {
+			if lp, ok := provider.(*models.DefaultLocalProvider); ok {
+				lp.SeedContent(r.Log)
+			}
+		})
+		models.RunSeedStage(r.Log, "models", func() {
+			models.SeedComponents(r.Log, r.Config, rm, dbHandler)
+		})
+	}()
+	if r.Log != nil {
+		r.Log.Info("Hard reset complete.")
+	}
+	return nil
 }

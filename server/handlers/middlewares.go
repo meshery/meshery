@@ -475,7 +475,7 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 		ctx := context.WithValue(req.Context(), models.TokenCtxKey, token)
 		ctx = context.WithValue(ctx, models.PerfObjCtxKey, prefObj)
 		ctx = context.WithValue(ctx, models.UserCtxKey, user)
-		ctx = context.WithValue(ctx, models.RegistryManagerKey, h.registryManager)
+		ctx = context.WithValue(ctx, models.RegistryManagerKey, h.GetRegistryManager())
 		ctx = context.WithValue(ctx, models.HandlerKey, h)
 		ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
 		req1 := req.WithContext(ctx)
@@ -580,7 +580,7 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 			OperatorTracker:    operatorTracker,
 			K8scontextChannel:  k8scontextChannel,
 			EventBroadcaster:   eventBroadcaster,
-			RegistryManager:    h.registryManager,
+			RegistryManager:    h.GetRegistryManager(),
 		}
 		connectionUUID := uuid.FromStringOrNil(k8sContext.ConnectionID)
 
@@ -916,7 +916,7 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 		OperatorTracker:    operatorTracker,
 		K8scontextChannel:  k8scontextChannel,
 		EventBroadcaster:   eventBroadcaster,
-		RegistryManager:    h.registryManager,
+		RegistryManager:    h.GetRegistryManager(),
 	}
 	connectionUUID := uuid.FromStringOrNil(k8sContext.ConnectionID)
 

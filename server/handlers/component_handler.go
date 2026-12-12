@@ -72,7 +72,7 @@ func (h *Handler) GetMeshmodelModelsByCategories(rw http.ResponseWriter, r *http
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(filter)
 	var modelDefs []_model.ModelDefinition
 	for _, model := range entities {
 		model, ok := model.(*_model.ModelDefinition)
@@ -117,7 +117,7 @@ func (h *Handler) GetMeshmodelModelsByCategoriesByModel(rw http.ResponseWriter, 
 	}
 	returnAnnotationComp := queryParams.Get("annotations")
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ModelFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.ModelFilter{
 		Category:    cat,
 		Name:        model,
 		Version:     queryParams.Get("version"),
@@ -189,7 +189,7 @@ func (h *Handler) GetMeshmodelModels(rw http.ResponseWriter, r *http.Request) {
 		filter.Greedy = true
 	}
 
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(filter)
 	var modelDefs []_model.ModelDefinition
 	for _, model := range entities {
 		model, ok := model.(*_model.ModelDefinition)
@@ -232,7 +232,7 @@ func (h *Handler) GetMeshmodelModelsByName(rw http.ResponseWriter, r *http.Reque
 	}
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ModelFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.ModelFilter{
 		Name:        name,
 		Version:     v,
 		Limit:       limit,
@@ -292,7 +292,7 @@ func (h *Handler) GetMeshmodelCategories(rw http.ResponseWriter, r *http.Request
 		filter.Name = search
 	}
 
-	categories, count, _, _ := h.registryManager.GetEntities(filter)
+	categories, count, _, _ := h.GetRegistryManager().GetEntities(filter)
 
 	var pgSize int64
 
@@ -327,7 +327,7 @@ func (h *Handler) GetMeshmodelCategoriesByName(rw http.ResponseWriter, r *http.R
 	if search == queryParamTrue {
 		greedy = true
 	}
-	categories, count, _, _ := h.registryManager.GetEntities(&regv1beta1.CategoryFilter{
+	categories, count, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.CategoryFilter{
 		Name:    name,
 		Limit:   limit,
 		Greedy:  greedy,
@@ -375,7 +375,7 @@ func (h *Handler) GetMeshmodelComponentsByNameByModelByCategory(rw http.Response
 	cat := mux.Vars(r)["category"]
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.ComponentFilter{
 		Name:         name,
 		CategoryName: cat,
 		ModelName:    typ,
@@ -428,7 +428,7 @@ func (h *Handler) GetMeshmodelComponentsByNameByCategory(rw http.ResponseWriter,
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.ComponentFilter{
 		Name:         name,
 		ModelName:    queryParams.Get("model"),
 		CategoryName: cat,
@@ -482,7 +482,7 @@ func (h *Handler) GetMeshmodelComponentsByNameByModel(rw http.ResponseWriter, r 
 
 	returnAnnotationComp := queryParams.Get("annotations")
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.ComponentFilter{
 		Name:        name,
 		ModelName:   typ,
 		APIVersion:  queryParams.Get("apiVersion"),
@@ -531,7 +531,7 @@ func (h *Handler) GetAllMeshmodelComponentsByName(rw http.ResponseWriter, r *htt
 	}
 	v := queryParams.Get("version")
 	returnAnnotationComp := queryParams.Get("annotations")
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1beta1.ComponentFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1beta1.ComponentFilter{
 		Name:        name,
 		Trim:        queryParams.Get("trim") == queryParamTrue,
 		APIVersion:  queryParams.Get("apiVersion"),
@@ -595,7 +595,7 @@ func (h *Handler) GetMeshmodelComponentByModel(rw http.ResponseWriter, r *http.R
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(filter)
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -646,7 +646,7 @@ func (h *Handler) GetMeshmodelComponentByModelByCategory(rw http.ResponseWriter,
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(filter)
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -695,7 +695,7 @@ func (h *Handler) GetMeshmodelComponentByCategory(rw http.ResponseWriter, r *htt
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(filter)
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -743,7 +743,7 @@ func (h *Handler) GetAllMeshmodelComponents(rw http.ResponseWriter, r *http.Requ
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	entities, count, _, _ := h.registryManager.GetEntities(filter)
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(filter)
 	comps := processComponentDefinitions(entities)
 
 	var pgSize int64
@@ -801,7 +801,7 @@ func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Re
 			return
 		}
 		utils.WriteSVGsOnFileSystem(&c)
-		isRegistranError, isModelError, err = h.registryManager.RegisterEntity(cc.Connection, &c)
+		isRegistranError, isModelError, err = h.GetRegistryManager().RegisterEntity(cc.Connection, &c)
 		helpers.HandleError(registry.RegistrantHostToV1beta1(cc.Connection), &c, err, isModelError, isRegistranError)
 	}
 	err = helpers.WriteLogsToFiles()
@@ -833,7 +833,7 @@ func (h *Handler) GetMeshmodelRegistrants(rw http.ResponseWriter, r *http.Reques
 		filter.Greedy = true
 		filter.DisplayName = search
 	}
-	hosts, count, err := h.registryManager.GetRegistrants(filter)
+	hosts, count, err := h.GetRegistryManager().GetRegistrants(filter)
 	if err != nil {
 		h.log.Error(ErrGetMeshModels(err))
 		writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
@@ -894,7 +894,7 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 	}
 
 	eventBuilder := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory(entityType).WithAction("update")
-	err = h.registryManager.UpdateEntityStatus(updateData.ID, updateData.Status, entityType)
+	err = h.GetRegistryManager().UpdateEntityStatus(updateData.ID, updateData.Status, entityType)
 	if err != nil {
 		wrappedErr := ErrUpdateEntityStatus(err)
 		eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to update '%s' status to %s", updateData.DisplayName, updateData.Status)).WithMetadata(map[string]interface{}{
@@ -966,7 +966,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 	registrationHelper := registration.NewRegistrationHelper(
 		utils.UI,
-		h.registryManager,
+		h.GetRegistryManager(),
 		regErrorStore,
 	)
 	var dir registration.Dir
@@ -1384,7 +1384,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		Greedy:        true,
 		Version:       version,
 	}
-	e, _, _, err := h.registryManager.GetEntities(modelFilter)
+	e, _, _, err := h.GetRegistryManager().GetEntities(modelFilter)
 	if err != nil {
 		h.log.Error(ErrGetMeshModels(err))
 		writeMeshkitError(rw, ErrGetMeshModels(err), http.StatusInternalServerError)
@@ -1600,7 +1600,7 @@ func RegisterEntity(content []byte, entityType entity.EntityType, h *Handler) er
 		if err != nil {
 			return meshkitutils.ErrUnmarshal(err)
 		}
-		isRegistrantError, isModelError, err := h.registryManager.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
+		isRegistrantError, isModelError, err := h.GetRegistryManager().RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
 			Kind: c.Model.Registrant.Kind,
 		}), &c)
 		helpers.HandleError(connection.Connection{
@@ -1613,7 +1613,7 @@ func RegisterEntity(content []byte, entityType entity.EntityType, h *Handler) er
 		if err != nil {
 			return meshkitutils.ErrUnmarshal(err)
 		}
-		isRegistrantError, isModelError, err := h.registryManager.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
+		isRegistrantError, isModelError, err := h.GetRegistryManager().RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
 			Kind: r.Model.Registrant.Kind,
 		}), &r)
 		helpers.HandleError(connection.Connection{

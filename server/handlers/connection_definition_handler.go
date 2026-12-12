@@ -45,7 +45,7 @@ func (h *Handler) GetConnectionDefinitions(rw http.ResponseWriter, r *http.Reque
 	page, offset, limit, search, order, sort, _ := getPaginationParams(r)
 	q := r.URL.Query()
 
-	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ConnectionFilter{
+	entities, count, _, err := h.GetRegistryManager().GetEntities(&regv1beta1.ConnectionFilter{
 		Name:      search,
 		Greedy:    search != "",
 		Kind:      q.Get("kind"),
@@ -110,7 +110,7 @@ func (h *Handler) GetConnectionDefinitionByID(rw http.ResponseWriter, r *http.Re
 		return
 	}
 
-	entities, _, _, err := h.registryManager.GetEntities(&regv1beta1.ConnectionFilter{
+	entities, _, _, err := h.GetRegistryManager().GetEntities(&regv1beta1.ConnectionFilter{
 		Id:    connectionDefinitionID,
 		Limit: 1,
 	})
@@ -164,7 +164,7 @@ func (h *Handler) RegisterConnectionDefinition(rw http.ResponseWriter, r *http.R
 	}
 
 	registrant := connectionv1beta1.Connection{Kind: def.ModelReference.Registrant.Kind}
-	if _, _, err := h.registryManager.RegisterEntity(registry.RegistrantHostToV1beta3(registrant), &def); err != nil {
+	if _, _, err := h.GetRegistryManager().RegisterEntity(registry.RegistrantHostToV1beta3(registrant), &def); err != nil {
 		_err := ErrFailToSave(err, obj)
 		if h != nil && h.log != nil {
 			h.log.Error(_err)

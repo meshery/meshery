@@ -270,7 +270,7 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			rego := policies.Rego{}
 
 			// reload the rego instance with latest relationships data
-			r, err := policies.NewRegoInstance(models.PoliciesPath, h.registryManager)
+			r, err := policies.NewRegoInstance(models.PoliciesPath, h.GetRegistryManager())
 			if err != nil {
 				h.log.Warn(ErrCreatingOPAInstance(err))
 			} else {

@@ -131,7 +131,7 @@ func (h *Handler) PatternFileHandler(
 	}
 
 	// hydrate pattern before processing to fill in any missing details
-	if errs := patternHelpers.HydratePattern(&patternFile, h.registryManager); errs != nil {
+	if errs := patternHelpers.HydratePattern(&patternFile, h.GetRegistryManager()); errs != nil {
 		h.log.Warnf("failed to hydrate pattern: %v", errs)
 	}
 
@@ -164,7 +164,7 @@ func (h *Handler) PatternFileHandler(
 		SkipCRDAndOperator:     skipCRDAndOperator,
 		UpgradeExistingRelease: upgradeExistingRelease,
 		SkipPrintLogs:          viper.GetBool("DEBUG"),
-		Registry:               h.registryManager,
+		Registry:               h.GetRegistryManager(),
 		EventBroadcaster:       h.config.EventBroadcaster,
 		Log:                    h.log,
 	}

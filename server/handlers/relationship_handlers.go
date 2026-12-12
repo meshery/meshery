@@ -24,7 +24,7 @@ func (h *Handler) GetMeshmodelRelationshipByName(rw http.ResponseWriter, r *http
 		greedy = true
 	}
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1alpha3.RelationshipFilter{
 		Version:   r.URL.Query().Get("version"),
 		Kind:      name,
 		ModelName: typ,
@@ -64,7 +64,7 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 	page, offset, limit, _, order, sort, _ := getPaginationParams(r)
 	typ := mux.Vars(r)["model"]
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
+	entities, count, _, _ := h.GetRegistryManager().GetEntities(&regv1alpha3.RelationshipFilter{
 		Id:               r.URL.Query().Get("id"),
 		Version:          r.URL.Query().Get("version"),
 		ModelName:        typ,
@@ -118,7 +118,7 @@ func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
 		}
-		isRegistranError, isModelError, err = h.registryManager.RegisterEntity(cc.Connection, &r)
+		isRegistranError, isModelError, err = h.GetRegistryManager().RegisterEntity(cc.Connection, &r)
 		helpers.HandleError(registry.RegistrantHostToV1beta1(cc.Connection), &r, err, isModelError, isRegistranError)
 	}
 	err = helpers.WriteLogsToFiles()

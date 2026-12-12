@@ -239,7 +239,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		OperatorTracker:    h.config.OperatorTracker,
 		K8scontextChannel:  h.config.K8scontextChannel,
 		EventBroadcaster:   h.config.EventBroadcaster,
-		RegistryManager:    h.registryManager,
+		RegistryManager:    h.GetRegistryManager(),
 	}
 
 	connectionUUID := contextUUID

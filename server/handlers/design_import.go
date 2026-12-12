@@ -366,7 +366,7 @@ func (h *Handler) DesignFileImportHandler(
 
 	fileToImport := variant.File
 
-	design, sourceFileType, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+	design, sourceFileType, err := ConvertFileToDesign(fileToImport, h.GetRegistryManager(), h.log)
 
 	if err != nil {
 		// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped

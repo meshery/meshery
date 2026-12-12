@@ -495,7 +495,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		// This function requires a valid file extension in the filename to work.
 		// Note: Assuming MesheryPattern is already sanitized and identified, we are again going through
 		// sanitization and identification (which is a redundant step but it's a one off)
-		design, _, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+		design, _, err := ConvertFileToDesign(fileToImport, h.GetRegistryManager(), h.log)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -2364,7 +2364,7 @@ func (h *Handler) convertV1alpha2ToV1beta3(mesheryPattern *models.MesheryPattern
 
 	h.log.Infof("Converted design file with id \"%s\" to v1beta3 format", *mesheryPattern.ID)
 
-	err = mapModelRelatedData(h.registryManager, &v1beta3PatternFile)
+	err = mapModelRelatedData(h.GetRegistryManager(), &v1beta3PatternFile)
 	if err != nil {
 		wrappedErr := ErrGetComponentDefinition(err)
 		eventBuilder.WithSeverity(events.Error).

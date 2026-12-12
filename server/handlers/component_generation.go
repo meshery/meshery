@@ -113,7 +113,7 @@ func (h *Handler) MeshModelGenerationHandler(rw http.ResponseWriter, r *http.Req
 				var isRegistranError bool
 				utils.WriteSVGsOnFileSystem(&comp)
 				host := fmt.Sprintf("%s.artifacthub.meshery", gpi.Name)
-				isRegistranError, isModelError, err = h.registryManager.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
+				isRegistranError, isModelError, err = h.GetRegistryManager().RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
 					Kind: artifacthub.ArtifactHub,
 					Metadata: map[string]interface{}{
 						"name": host,
