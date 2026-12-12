@@ -217,6 +217,16 @@ func mergeBrokerServiceConfig(override, base *controllersconfig.MesheryBrokerSer
 	if override != nil {
 		if override.Type != nil {
 			merged.Type = override.Type
+			// Drop LoadBalancer-only fields inherited from the base layer when
+			// switching away from LoadBalancer so the merged config stays valid.
+			if *override.Type != controllersconfig.LoadBalancer {
+				if override.LoadBalancerClass == nil {
+					merged.LoadBalancerClass = nil
+				}
+				if override.LoadBalancerSourceRanges == nil {
+					merged.LoadBalancerSourceRanges = nil
+				}
+			}
 		}
 		if override.Annotations != nil {
 			merged.Annotations = override.Annotations
