@@ -22,10 +22,15 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
   chartStyle,
   onBack,
 }) => {
-  const runnerResults = testResult?.runnerResults ?? testResult?.runner_results;
-  const mesheryId = testResult?.mesheryId ?? testResult?.meshery_id;
+  const testResults = Array.isArray(testResult) ? testResult : [testResult];
+  const results = testResults.filter(Boolean);
+  const runnerResults = results
+    .map((result) => result.runnerResults ?? result.runner_results)
+    .filter(Boolean);
+  const latestResult = results[results.length - 1];
+  const mesheryId = latestResult?.mesheryId ?? latestResult?.meshery_id;
 
-  if (!runnerResults) {
+  if (runnerResults.length === 0) {
     return null;
   }
 
@@ -48,7 +53,7 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
         </IconButton>
       </Box>
       <div style={chartStyle}>
-        <MesheryChart rawdata={[testResult]} data={[runnerResults]} />
+        <MesheryChart rawdata={results.length === 1 ? results : undefined} data={runnerResults} />
       </div>
     </div>
   );
