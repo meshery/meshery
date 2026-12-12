@@ -78,13 +78,11 @@ func TestGetAllMeshmodelComponentsDistinguishesEmptyRegistryFromReadFailure(t *t
 	require.NoError(t, json.Unmarshal(emptyBody, &emptyResponse))
 	assert.Zero(t, emptyResponse.TotalCount)
 	assert.Empty(t, emptyResponse.Components)
-	t.Logf("GET /api/registry/components with empty SQLite registry: HTTP %d %s", emptyStatus, emptyBody)
 
 	require.NoError(t, db.DBClose())
 	failedStatus, failedBody := getComponents()
 	assert.Equal(t, http.StatusInternalServerError, failedStatus)
 	assert.Contains(t, string(failedBody), ErrGetMeshModelsCode)
-	t.Logf("GET /api/registry/components after SQLite registry close: HTTP %d %s", failedStatus, failedBody)
 }
 
 func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName string) {
