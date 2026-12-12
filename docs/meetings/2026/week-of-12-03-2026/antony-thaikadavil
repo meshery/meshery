@@ -1,0 +1,36 @@
+# Hi, I'm Antony 👋
+
+I'm Antony, a third-year Information Technology student at the National Institute of Technology Karnataka (NITK), Surathkal, India.
+
+I'm interested in systems engineering, cloud-native infrastructure, distributed systems, and AI infrastructure. I enjoy working close to the systems layer, understanding how things work under the hood, and building tools that solve practical engineering problems.
+
+### Technical Interests
+
+- Systems programming and Linux internals
+- Cloud-native infrastructure, Kubernetes, and DevOps
+- Distributed systems and networking
+- GPU computing and AI infrastructure
+- Backend engineering and developer tooling
+
+### What I've Been Working On
+
+I've worked on projects involving C++, Go, Linux, Docker, Kubernetes, and GPU computing. Some of my recent work includes:
+
+- **Conduit:** Exploring GPU-accelerated transaction conflict detection using C++ and CUDA.
+- **MicroVortex:** Building a lightweight microVM orchestrator using Linux KVM, Go, and gRPC.
+- **EYWA-AI:** Developing a tree-based RAG system using FastAPI, React, and vector embeddings.
+
+I've also been exploring open-source development and contributing to projects where I can learn from real-world codebases and collaborate with experienced engineers.
+
+### Why Meshery?
+
+I'm interested in Meshery because it sits at the intersection of several areas I enjoy exploring: cloud-native infrastructure, Kubernetes, distributed systems, and developer tooling.
+
+I'm looking forward to understanding the project's architecture, contributing to its codebase, improving tests and documentation, and learning from the Meshery community.
+
+### Connect
+
+- **GitHub:** [@antonyth18](https://github.com/antonyth18)
+- **Interests:** Systems Engineering | Cloud Native | AI Infrastructure | Open Source
+
+Always happy to connect, collaborate, and learn from the community!
