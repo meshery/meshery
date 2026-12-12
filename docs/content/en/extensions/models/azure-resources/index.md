@@ -14,11 +14,8 @@ components:
   whiteIcon: extensions/models/azure-resources/components/resource-group/icons/white/resource-group-white.svg
   description: 
 components-count: 1
-relationships: 
-- type: "parent"
-  kind: "hierarchical"
-  description: ""
-relationship-count: 1
+relationships:
+relationship-count: 0
 featureList: [
   "Drag-n-drop cloud native infrastructure designer to configure, model, and deploy your workloads.",
   "Invite anyone to review and make changes to your private designs.",
