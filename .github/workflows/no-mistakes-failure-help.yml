@@ -1,0 +1,135 @@
+name: No-mistakes Failure Help
+
+# Posts a short comment with fix-it instructions when the "Require no-mistakes"
+# check fails on a pull request, updates that one comment on later failures,
+# and removes it once the check passes. See meshery/meshery#25388.
+#
+# Security: this runs on workflow_run, from the default branch, so it can
+# comment on pull requests from forks. It never checks out or runs pull request
+# code. It reads only the triggering run's metadata, and it comments only on the
+# open pull request whose current head is the run's head commit.
+
+on:
+  workflow_run:
+    workflows: ["Require no-mistakes"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: no-mistakes-failure-help-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: >-
+      github.repository == 'meshery/meshery' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Create, update or remove the instructions comment
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            const marker = '<!-- no-mistakes-failure-help -->';
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+
+            // Find the open pull request this run belongs to. workflow_run does not
+            // list fork pull requests, so look it up by head owner and branch, then
+            // require its current head to be the commit this run checked.
+            const headOwner = run.head_repository && run.head_repository.owner && run.head_repository.owner.login;
+            const headBranch = run.head_branch;
+            if (!headOwner || !headBranch) {
+              core.info('Run has no head repository or branch; nothing to do.');
+              return;
+            }
+            const { data: pulls } = await github.rest.pulls.list({
+              owner, repo, state: 'open', base: 'master', head: `${headOwner}:${headBranch}`, per_page: 10,
+            });
+            const pr = pulls.find((p) => p.head.sha === run.head_sha);
+            if (!pr) {
+              core.info(`No open pull request has head ${run.head_sha}; the run is stale or the PR closed.`);
+              return;
+            }
+
+            // Act only on the newest gate run for this commit. An `edited` run can fix
+            // the description without changing the head, and handlers can finish out of
+            // order, so an older failure must not restore the comment after a newer pass.
+            const { data: gateRuns } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 50,
+            });
+            const sameBranch = gateRuns.workflow_runs.filter(
+              (r) => r.head_branch === run.head_branch
+                && r.head_repository && r.head_repository.full_name === run.head_repository.full_name,
+            );
+            const newest = sameBranch.reduce(
+              (a, b) => (new Date(b.created_at) > new Date(a.created_at) ? b : a), run,
+            );
+            if (newest.id !== run.id) {
+              core.info(`Run ${run.id} is superseded by newer gate run ${newest.id} for ${run.head_sha}; skipping.`);
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pr.number, per_page: 100,
+            });
+            const existing = comments.find(
+              (c) => c.user && c.user.login === 'github-actions[bot]' && c.body && c.body.includes(marker),
+            );
+
+            if (run.conclusion === 'success') {
+              if (existing) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+                core.info(`Check passed; removed instructions comment from #${pr.number}.`);
+              }
+              return;
+            }
+
+            // Post guidance only when the attestation check itself failed. If the gate
+            // failed earlier (for example the classifier's own tests on a CI-only PR),
+            // or skipped verification because the PR is exempt, these fixes don't apply.
+            const VERIFY_STEP = 'Verify no-mistakes signature and pipeline attestation';
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
+            });
+            const attestationFailed = jobs.some((j) => (j.steps || []).some(
+              (st) => st.name === VERIFY_STEP && st.conclusion === 'failure',
+            ));
+            if (!attestationFailed) {
+              if (existing) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+              }
+              core.info(`Gate failed on #${pr.number} before or outside attestation verification; no guidance posted.`);
+              return;
+            }
+
+            const body = [
+              marker,
+              '**The `PR must be raised via no-mistakes` check failed on this pull request.**',
+              'It passes only when the PR description carries a no-mistakes pipeline attestation for the **current head commit**. The usual causes:',
+              '',
+              '| What happened | Fix |',
+              '|---|---|',
+              '| The PR wasn\'t opened or updated through no-mistakes | From your branch, run `no-mistakes axi run --intent "<what this change does>"`. It pushes and updates this PR. |',
+              '| A commit was pushed outside no-mistakes, GitHub\'s **Update branch** button was used, or your local branch has diverged from the PR branch | The attestation now points at an older commit. Sync locally (`git fetch origin master`, then `git merge --signoff origin/master`) and re-run no-mistakes. If no-mistakes reports the branch has diverged, run `no-mistakes axi sync` before re-running. Avoid **Update branch**. |',
+              '| The **Pipeline** section was removed or altered when editing the description | Re-run no-mistakes to restore it. Edit only the text outside that section. |',
+              '| A pipeline step (review, test, document) didn\'t complete | Run `no-mistakes axi status`, address what it reports, and re-run. |',
+              '',
+              `Failed run: ${run.html_url}`,
+              'Full setup and usage: [Running the pre-landing Quality Gate](https://docs.meshery.io/project/contributing#no-mistakes-quality-gate)',
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              core.info(`Updated instructions comment on #${pr.number}.`);
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+              core.info(`Posted instructions comment on #${pr.number}.`);
+            }
