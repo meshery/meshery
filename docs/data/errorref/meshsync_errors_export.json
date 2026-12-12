@@ -263,6 +263,15 @@
         "short_description": "Conflicting MeshSync watch-list configuration",
         "probable_cause": "Both whitelist and blacklist are populated in spec.watch-list",
         "suggested_remediation": "Specify either whitelist or blacklist in spec.watch-list, not both"
+      },
+      "1029": {
+        "name": "ErrInvalidTierConfigCode",
+        "code": "1029",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
       }
     }
   }

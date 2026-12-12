@@ -2,7 +2,7 @@
 title: Contributing to Meshery UI - Sistent
 description: How to contribute to the Meshery's web-based UI using sistent design system.
 categories: [contributing]
-aliases: [project/contributing/contributing-ui-sistent]
+aliases: [/project/contributing/contributing-ui-sistent]
 ---
 
 <div class="prereqs"><p><strong style="font-size: 20px;">Prerequisite Reading</strong></p>
