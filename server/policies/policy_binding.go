@@ -323,7 +323,7 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 					continue
 				}
 				for _, mSel := range *matchSels {
-					if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") {
+					if isConcreteBindingKind(mSel.Kind) {
 						kinds[mSel.Kind] = true
 					}
 				}
@@ -331,6 +331,12 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 		}
 	}
 	return kinds
+}
+
+func isConcreteBindingKind(kind string) bool {
+	return kind != "" &&
+		kind != "*" &&
+		!strings.EqualFold(kind, "self")
 }
 
 // copyMatchSelector creates a deep copy of a MatchSelector, isolating MatchSelectorItem
@@ -519,6 +525,9 @@ func extractMutatedFromMatch(match *relationship.MatchSelector, comp1, comp2 *co
 
 // filterComponentsByKindTyped returns components matching the given kind.
 func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind string) []*component.ComponentDefinition {
+	if !isConcreteBindingKind(kind) {
+		return nil
+	}
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
 		if matchName(comp.Component.Kind, kind) {
@@ -554,7 +563,7 @@ func selectorNamesBindingKind(sel relationship.SelectorItem, bindingKind string)
 			continue
 		}
 		for _, mSel := range *matchSels {
-			if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") && matchName(bindingKind, mSel.Kind) {
+			if isConcreteBindingKind(mSel.Kind) && matchName(bindingKind, mSel.Kind) {
 				return true
 			}
 		}

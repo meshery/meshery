@@ -427,6 +427,31 @@ func TestIdentifyBindingRelationshipsAbsentOrEmptySelectorModel(t *testing.T) {
 	}
 }
 
+func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
+	t.Run("wildcards on both sides identify nothing", func(t *testing.T) {
+		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+		selectorSet := (*relDef.Selectors)[0]
+		(*selectorSet.Allow.From[0].Match.To)[0].Kind = "*"
+		(*selectorSet.Allow.To[0].Match.From)[0].Kind = "*"
+		(*relDef.Selectors)[0] = selectorSet
+
+		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+			t.Fatalf("identified %d relationships with wildcard match kinds, want 0", len(got))
+		}
+	})
+
+	t.Run("concrete kind remains effective with wildcard sibling", func(t *testing.T) {
+		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+		selectorSet := (*relDef.Selectors)[0]
+		(*selectorSet.Allow.From[0].Match.To)[0].Kind = "*"
+		(*relDef.Selectors)[0] = selectorSet
+
+		if got := identifyBindingRelationships(relDef, design); len(got) != 1 {
+			t.Fatalf("identified %d relationships, want 1 from the concrete to-side match kind", len(got))
+		}
+	})
+}
+
 func TestIdentifyBindingRelationshipsCollectsKindAcrossAllowSides(t *testing.T) {
 	tests := []struct {
 		name  string
