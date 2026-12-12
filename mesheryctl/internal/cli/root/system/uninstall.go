@@ -604,8 +604,9 @@ func deleteNamespace(ns string, client kubernetes.Interface) error {
 }
 
 // waitForMesheryNamespaceDeletion is a variable so tests can exercise the
-// failure and timeout paths without waiting on a real cluster.
-var waitForMesheryNamespaceDeletion = utils.CheckMesheryNsDelete
+// failure and timeout paths without waiting on a real cluster. It waits through
+// the client the namespace was deleted with, never a reloaded kubeconfig.
+var waitForMesheryNamespaceDeletion = utils.CheckNamespaceDeletedWithClient
 
 // forceCleanupCluster is a variable so tests can verify the --force stage
 // cleans up through the resolved client without touching a real cluster.
@@ -625,7 +626,7 @@ func uninstallNamespace(keepNamespace bool, ns string, client kubernetes.Interfa
 		return ErrUninstallMeshery(errors.Wrapf(err, "cannot delete namespace %s", ns))
 	}
 
-	deleted, err := waitForMesheryNamespaceDeletion()
+	deleted, err := waitForMesheryNamespaceDeletion(client, ns)
 	if err != nil {
 		return ErrUninstallMeshery(errors.Wrapf(err, "namespace %s was not deleted", ns))
 	}
