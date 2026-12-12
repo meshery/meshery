@@ -436,22 +436,34 @@ func (l *DefaultLocalProvider) UpdateEnvironment(_ *http.Request, environmentPay
 	if err != nil {
 		return nil, ErrInvalidUUID(err)
 	}
+	if environmentPayload == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment update payload cannot be nil"))
+	}
 	existingEnv, err := l.EnvironmentPersister.GetEnvironment(core.Uuid(id))
 	if err != nil {
 		return nil, err
 	}
-	orgId := core.Uuid(environmentPayload.OrgID)
-	env := &environment.Environment{
-		ID:             id,
-		CreatedAt:      existingEnv.CreatedAt,
-		Description:    environmentPayload.Description,
-		Name:           environmentPayload.Name,
-		OrganizationID: orgId,
-		Owner:          existingEnv.Owner,
-		Purpose:        existingEnv.Purpose,
-		UpdatedAt:      time.Now(),
+
+	// Start from the stored row and apply only the fields the payload sets, the
+	// same way WorkspacePersister.UpdateWorkspace does. Rebuilding the row from
+	// the payload would move a partial update to the nil organization and wipe
+	// the stored metadata.
+	env := *existingEnv
+	if environmentPayload.Name != "" {
+		env.Name = environmentPayload.Name
 	}
-	return l.EnvironmentPersister.UpdateEnvironmentByID(env)
+	if environmentPayload.Description != "" {
+		env.Description = environmentPayload.Description
+	}
+	if orgID := core.Uuid(environmentPayload.OrgID); orgID != uuid.Nil {
+		env.OrganizationID = orgID
+	}
+	if environmentPayload.Metadata != nil {
+		env.Metadata = environmentPayload.Metadata
+	}
+	env.UpdatedAt = time.Now()
+
+	return l.EnvironmentPersister.UpdateEnvironmentByID(&env)
 }
 
 func (l *DefaultLocalProvider) AddConnectionToEnvironment(_ *http.Request, environmentID string, connectionID string) ([]byte, error) {
