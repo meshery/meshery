@@ -18,29 +18,50 @@ function timeMacros(window: TimeWindow): Record<string, string> {
   };
 }
 
-function captureNames(literal: string): Set<string> {
-  let pattern = literal.slice(1, -1);
-  if (literal[0] !== '`') {
-    const control: Record<string, string> = {
-      a: '\x07',
-      b: '\b',
-      f: '\f',
-      n: '\n',
-      r: '\r',
-      t: '\t',
-      v: '\v',
-    };
-    pattern = pattern.replace(
-      /\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3}|.)/gs,
-      (_, escape: string) => {
-        if (escape.length === 1) return control[escape] ?? escape;
-        const octal = /^[0-7]/.test(escape);
-        const code = parseInt(octal ? escape : escape.slice(1), octal ? 8 : 16);
-        return code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
-      },
-    );
-  }
+function stringValue(literal: string, offsets?: number[]): string {
+  const raw = literal.slice(1, -1);
+  if (literal[0] === '`' || !raw.includes('\\')) return raw;
 
+  const control: Record<string, string> = {
+    a: '\x07',
+    b: '\b',
+    f: '\f',
+    n: '\n',
+    r: '\r',
+    t: '\t',
+    v: '\v',
+  };
+  const chars =
+    /((?:\\(?:x[89a-fA-F][\da-fA-F]|[23][0-7]{2}))+)|\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3}|.)|./gsu;
+  let value = '';
+  for (const match of raw.matchAll(chars)) {
+    const [source, byteEscapes, escape] = match;
+    let char = source;
+    if (byteEscapes) {
+      const bytes = byteEscapes
+        .slice(1)
+        .split('\\')
+        .map((byte) => (byte.startsWith('x') ? parseInt(byte.slice(1), 16) : parseInt(byte, 8)));
+      char = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Uint8Array.from(bytes));
+    } else if (escape?.length === 1) {
+      char = control[escape] ?? escape;
+    } else if (escape) {
+      const octal = /^[0-7]/.test(escape);
+      const code = parseInt(octal ? escape : escape.slice(1), octal ? 8 : 16);
+      char = code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
+    }
+    value += char;
+    if (offsets) {
+      for (let i = value.length - char.length + 1; i <= value.length; i++) {
+        offsets[i] = match.index + source.length;
+      }
+    }
+  }
+  return value;
+}
+
+function captureNames(literal: string): Set<string> {
+  const pattern = stringValue(literal);
   const names = new Set<string>();
   const syntax = /\\Q.*?(?:\\E|$)|\\.|\[:\^?[a-z]+:\]|\[|\]|\(\?P?<(\w+)>/gsu;
   let inClass = false;
@@ -59,13 +80,32 @@ function captureNames(literal: string): Set<string> {
   return names;
 }
 
+function expandReplacement(literal: string, macros: Record<string, string>, captures: Set<string>) {
+  const offsets: number[] = [];
+  const value = stringValue(literal, offsets);
+  const referencesAndText = /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)|[^$]+|\$/gu;
+  const parts = [...value.matchAll(referencesAndText)];
+  const expansion = (part?: RegExpMatchArray) => {
+    const name = part?.[1] ?? part?.[2];
+    return name && !captures.has(name) ? macros[`$${name}`] : undefined;
+  };
+  const sourceOffset = (index: number) => 1 + (offsets[index] ?? index);
+  const body = parts.map((part, i) => {
+    const macro = expansion(part);
+    if (macro !== undefined) return macro;
+    if (part[2] && expansion(parts[i + 1]) !== undefined) return `\${${part[2]}}`;
+    return literal.slice(sourceOffset(part.index), sourceOffset(part.index + part[0].length));
+  });
+  return literal[0] + body.join('') + literal[0];
+}
+
 /** Expand the supported time macros without interpreting native PromQL label replacements. */
 export function expandTimeMacros(expr: string, window: TimeWindow): string {
   const macros = timeMacros(window);
-  const expand = (token: string, captures?: Set<string>) =>
+  const expand = (token: string) =>
     token.replace(/\$\{(__\w+)\}|\$(__\w+)/g, (ref, braced, bare) => {
       const name = braced ?? bare;
-      return captures?.has(name) ? ref : (macros[`$${name}`] ?? ref);
+      return macros[`$${name}`] ?? ref;
     });
 
   const tokens =
@@ -93,7 +133,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
       tokens[i] = expand(token);
       if (call?.arg === 5 && call.replacement !== undefined && isString) {
         const replacement = tokens[call.replacement];
-        tokens[call.replacement] = expand(replacement, captureNames(tokens[i]));
+        tokens[call.replacement] = expandReplacement(replacement, macros, captureNames(tokens[i]));
       }
     }
     previous = token;

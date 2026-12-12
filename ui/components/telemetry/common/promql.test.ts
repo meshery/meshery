@@ -50,6 +50,26 @@ describe('expandTimeMacros', () => {
     const query = String.raw`label_replace(up, "service", "$__interval", "job", "\x28?P<\x5f_interval>.+)")`;
     expect(expandTimeMacros(query, win)).toBe(query);
   });
+
+  it.each([
+    ['$name$__interval', '${name}15s'],
+    ['$name${__interval}', '${name}15s'],
+    ['$1$__interval', '${1}15s'],
+    ['$1${__interval}', '${1}15s'],
+    ['${name}$__interval', '${name}15s'],
+    ['$__range$__interval', '${__range}15s'],
+    ['$name$__range', '$name$__range'],
+    ['$__interval$name$__interval_ms', '15s${name}15000'],
+    ['$__interval$__interval_ms', '15s15000'],
+    ['$$name$__interval', '$$name15s'],
+    ['$name$$__interval', '$name$$__interval'],
+    [String.raw`\x24na\x6de$__interval`, '${name}15s'],
+    [String.raw`$name$__interval\xe2\x80\x94$1$__interval`, '${name}15s\\xe2\\x80\\x94${1}15s'],
+  ])('keeps capture boundaries when expanding %s', (replacement, expected) => {
+    const query = (value: string) =>
+      `label_replace(up, "service", "${value}", "job", "(?P<name>[^:]+):(?P<__range>.+)")`;
+    expect(expandTimeMacros(query(replacement), win)).toBe(query(expected));
+  });
 });
 
 describe('resolveExpr', () => {
