@@ -94,7 +94,8 @@ export const notificationCenterApi = api
               page: page,
               // `sort` here is the SQL column name, not a JSON field — the
               // server passes it through to GORM via SanitizeOrderInput which
-              // whitelists DB column names (created_at, updated_at, name).
+              // whitelists DB column names (created_at, updated_at, severity,
+              // category, action, status).
               sort: 'created_at',
               order: 'desc',
               pagesize: 15,
