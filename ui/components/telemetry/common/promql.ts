@@ -128,18 +128,24 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
       return macros[`$${name}`] ?? ref;
     });
 
-  const tokens =
-    expr.match(
-      /#[^\r\n]*|"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\s+|\S/g,
-    ) ?? [];
+  const tokens: string[] = [];
+  const tokenPattern =
+    /#[^\r\n]*|"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\s+|\S/g;
   const calls: { depth: number; arg: number; replacement?: number }[] = [];
   let depth = 0;
   let previous = '';
-  for (const [i, token] of tokens.entries()) {
+  for (const match of expr.matchAll(tokenPattern)) {
+    const token = match[0];
+    const isString = /^["'`]/.test(token);
+    if (isString && token.length === 1) {
+      // No closing quote. Leave the rest for Prometheus to diagnose.
+      tokens.push(expr.slice(match.index));
+      break;
+    }
+    const i = tokens.length;
+    tokens.push(token);
     if (token.startsWith('#') || !token.trim()) continue;
     const call = calls.at(-1);
-    const isString = /^["'`]/.test(token);
-    if (isString && token.length === 1) break;
     if (token === '(' || token === '[' || token === '{') {
       depth++;
       if (token === '(' && previous === 'label_replace') calls.push({ depth, arg: 1 });

@@ -15,6 +15,19 @@ describe('expandTimeMacros', () => {
     expect(expandTimeMacros(unfinishedPattern, win)).toBe(unfinishedPattern);
   });
 
+  it.each(["'", '"'])(
+    'stops at an unfinished %s string after expanding earlier macros',
+    (quote) => {
+      const partial = quote + 'escaped ' + '\\' + quote + ' $__interval';
+      const prefix = 'rate(up[$__interval]) + count(up{job=';
+      const expanded = 'rate(up[15s]) + count(up{job=';
+      expect(expandTimeMacros(prefix + partial, win)).toBe(expanded + partial);
+      expect(expandTimeMacros(prefix + partial + quote + '})', win)).toBe(
+        expanded + partial.replace('$__interval', '15s') + quote + '})',
+      );
+    },
+  );
+
   it.each(['\r', '\n', '\r\n'])('resumes macro expansion after a %j line ending', (ending) => {
     const comment = `# Window filter: $__interval${ending}`;
     expect(expandTimeMacros(comment + 'up{window="$__interval"}', win)).toBe(
