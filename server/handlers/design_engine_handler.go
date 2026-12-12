@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshery/schemas/models/core"
@@ -257,14 +258,16 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			eventsChannel:          opts.EventBroadcaster,
 			opIsDelete:             opts.IsDelete,
 			patternName:            strings.ToLower(opts.Pattern.Name),
+			poolAdapterClients:     true,
 		}
+		defer sap.close()
 
 		chain := stages.CreateChain()
 		chain.
 			// Add(stages.Import(sip, sap)).
 			Add(stages.Format()).
 			// Add(stages.ServiceIdentifierAndMutator(sip, sap)).
-			Add(stages.Filler(opts.SkipPrintLogs)).
+			Add(stages.FillerWithLogger(opts.SkipPrintLogs, sap.log)).
 			// Calling this stage `The Validation stage` is a bit deceiving considering
 			// that the validation stage also formats the `data` (chain function parameter) that the
 			// subsequent stages depend on.
@@ -350,6 +353,79 @@ type serviceActionProvider struct {
 	eventsChannel          *models.Broadcast
 	registry               *meshmodel.RegistryManager
 	patternName            string
+
+	kubeClientsOnce sync.Once
+	kubeClients     []*meshkube.Client
+	kubeClientsErr  error
+
+	poolAdapterClients   bool
+	adapterClientsMu     sync.Mutex
+	adapterClients       map[string]*meshes.MeshClient
+	adapterClientsClosed bool
+}
+
+func (sap *serviceActionProvider) sortedKubeconfigs() []string {
+	if len(sap.ctxTokubeconfig) == 0 {
+		return nil
+	}
+	ctxIDs := make([]string, 0, len(sap.ctxTokubeconfig))
+	for ctxID := range sap.ctxTokubeconfig {
+		ctxIDs = append(ctxIDs, ctxID)
+	}
+	slices.Sort(ctxIDs)
+	kconfigs := make([]string, 0, len(ctxIDs))
+	for _, ctxID := range ctxIDs {
+		kconfigs = append(kconfigs, sap.ctxTokubeconfig[ctxID])
+	}
+	return kconfigs
+}
+
+func (sap *serviceActionProvider) getKubeClients() ([]*meshkube.Client, error) {
+	sap.kubeClientsOnce.Do(func() {
+		sap.kubeClients, sap.kubeClientsErr = patterns.BuildKubeClients(sap.sortedKubeconfigs())
+	})
+	return sap.kubeClients, sap.kubeClientsErr
+}
+
+func (sap *serviceActionProvider) getAdapterClient(ctx context.Context, addr string) (*meshes.MeshClient, bool, error) {
+	if !sap.poolAdapterClients {
+		// Standalone Provision callers without a deployment-wide pool close
+		// each per-host client on return (#20874).
+		time.Sleep(50 * time.Microsecond)
+		mClient, err := meshes.CreateClient(ctx, addr)
+		return mClient, false, err
+	}
+
+	sap.adapterClientsMu.Lock()
+	defer sap.adapterClientsMu.Unlock()
+	if sap.adapterClientsClosed {
+		return nil, true, fmt.Errorf("adapter client pool is closed")
+	}
+	if sap.adapterClients == nil {
+		sap.adapterClients = make(map[string]*meshes.MeshClient)
+	}
+	if cached, ok := sap.adapterClients[addr]; ok && cached != nil {
+		return cached, true, nil
+	}
+	mClient, err := meshes.CreateClient(ctx, addr)
+	if err != nil {
+		return nil, true, err
+	}
+	sap.adapterClients[addr] = mClient
+	return mClient, true, nil
+}
+
+func (sap *serviceActionProvider) close() {
+	sap.adapterClientsMu.Lock()
+	sap.adapterClientsClosed = true
+	clients := sap.adapterClients
+	sap.adapterClients = nil
+	sap.adapterClientsMu.Unlock()
+	for _, client := range clients {
+		if client != nil {
+			_ = client.Close()
+		}
+	}
 }
 
 func (sap *serviceActionProvider) GetRegistry() *meshmodel.RegistryManager {
@@ -588,26 +664,21 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 
 	msgs := []patterns.DeploymentMessagePerContext{}
 	for _, host := range ccp.Hosts {
-		// Hack until adapters fix the concurrent client
-		// creation issue: https://github.com/meshery/meshery-adapter-library/issues/32
-		time.Sleep(50 * time.Microsecond)
-		sap.log.Debug("Execute operations on: ", host.Kind)
+		if sap.log != nil {
+			sap.log.Debug("Execute operations on: ", host.Kind)
+		}
 
 		_hostPort, ok := host.Metadata["port"]
 		// Local call
 		if !ok {
-			//TODO: Accommodate internal calls to use context mapping with kubeconfig
-			var kconfigs []string
-			for _, v := range sap.ctxTokubeconfig {
-				kconfigs = append(kconfigs, v)
-			}
 			ctx := ccp.Context
 			if ctx == nil {
 				ctx = context.TODO()
 			}
-			resp, err := patterns.Process(
+			kclis, initErr := sap.getKubeClients()
+			resp, err := patterns.ProcessWithClients(
 				ctx,
-				kconfigs,
+				kclis,
 				[]component.ComponentDefinition{ccp.Component},
 				sap.opIsDelete,
 				sap.patternName,
@@ -618,6 +689,12 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				sap.skipCrdAndOperator,
 				sap.upgradeExistingRelease,
 			)
+			if initErr != nil {
+				if err != nil {
+					return resp, fmt.Errorf("%w\n%w", initErr, err)
+				}
+				return resp, initErr
+			}
 			return resp, err
 		}
 
@@ -645,8 +722,9 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 	return msgs, nil
 }
 
-// provisionOnAdapter provisions comp through one gRPC adapter, closing its client
-// on return so hosts do not hold connections open until Provision ends.
+// provisionOnAdapter provisions comp through one gRPC adapter, reusing pooled
+// clients across components when adapter pooling is enabled and otherwise closing
+// each per-host client on return.
 func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostName string, hostPort int, comp component.ComponentDefinition) (patterns.DeploymentMessagePerContext, error) {
 	if ctx == nil {
 		ctx = context.TODO()
@@ -655,24 +733,19 @@ func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostNa
 	if hostPort != 0 {
 		addr += ":" + strconv.Itoa(hostPort)
 	}
-	// Create mesh client
-	mClient, err := meshes.CreateClient(
-		ctx,
-		addr,
-	)
+	mClient, pooled, err := sap.getAdapterClient(ctx, addr)
 	if err != nil {
 		return patterns.DeploymentMessagePerContext{}, fmt.Errorf("error creating a mesh client: %v", err)
 	}
-	defer func() {
-		_ = mClient.Close()
-	}()
+	if !pooled {
+		defer func() {
+			_ = mClient.Close()
+		}()
+	}
 
 	// Else it is an  adapter call
 	//TODO: Accommodate gRPC calls to use context mapping with kubeconfig
-	var kconfigs []string
-	for _, v := range sap.ctxTokubeconfig {
-		kconfigs = append(kconfigs, v)
-	}
+	kconfigs := sap.sortedKubeconfigs()
 	compStr, err := utils.Marshal(comp)
 	if err != nil {
 		err = errors.Wrapf(err, "error marshalling component \"%s\" of type : %s", comp.DisplayName, comp.Component.Kind)

@@ -193,3 +193,37 @@ func TestValidateWorkloadOpenAPISchemas(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateWorkloadWithCacheReusesSchemaAndDetectsChange(t *testing.T) {
+	cache := map[string]validatorSchemaCacheEntry{}
+	def1 := componentWithSchema("Replicas", "integer")
+	def1.ID[0] = 1
+	def2 := componentWithSchema("Replicas", "integer")
+	def2.ID[0] = 2
+
+	if err := validateWorkloadWithCache(map[string]interface{}{"replicas": 2}, def1, cache); err != nil {
+		t.Fatalf("first validation failed: %v", err)
+	}
+	if len(cache) != 1 {
+		t.Fatalf("expected 1 cached schema entry, got %d", len(cache))
+	}
+	key := componentSchemaCacheKey(def1)
+	firstPtr := cache[key].schema
+
+	if err := validateWorkloadWithCache(map[string]interface{}{"replicas": 5}, def2, cache); err != nil {
+		t.Fatalf("second validation failed: %v", err)
+	}
+	if len(cache) != 1 || cache[key].schema != firstPtr {
+		t.Fatalf("expected repeated validation across distinct component IDs to reuse compiled *jsonschema.Schema")
+	}
+
+	// Mutating the definition schema must invalidate and reload cleanly.
+	updatedDef := componentWithSchema("Replicas", "string")
+	updatedDef.ID[0] = 3
+	if err := validateWorkloadWithCache(map[string]interface{}{"replicas": "five"}, updatedDef, cache); err != nil {
+		t.Fatalf("updated schema validation failed: %v", err)
+	}
+	if cache[key].schema == firstPtr {
+		t.Fatalf("expected schema update to replace the cached compiled schema")
+	}
+}
