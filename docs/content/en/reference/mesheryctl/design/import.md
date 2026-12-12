@@ -17,6 +17,7 @@ Import a Meshery design
 
 		Import Helm Charts, Kubernetes Manifest, Docker Compose or Meshery designs by passing
 		remote URL or local file system path to the file. Providing source type is optional.
+		When the server returns the saved design, component and relationship counts are printed to stderr.
 
 		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
 
