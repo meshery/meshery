@@ -72,7 +72,6 @@ jobs:
 
           # Create the folder (mkdir -p also creates a new year folder)
           mkdir -p "$dir"
-          echo "Added newcomers directory." > "$dir/index.md"
           echo "Mark your attendance by committing your markdown files with names." > "$dir/index.md"
 
           # Pass the details to the commit step
