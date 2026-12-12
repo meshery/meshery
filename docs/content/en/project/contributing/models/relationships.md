@@ -323,9 +323,12 @@ An empty string. The property is deprecated (see the schema's deprecation notice
 2. Absence or an empty value of a selector `model.name` is interpreted as the
    wildcard `*`.
 3. Values for `kind`, `version`, and `model` are case-sensitive.
-4. Every endpoint must satisfy both its kind and model selector. A component in
-   another model cannot satisfy a model-pinned endpoint even when its kind and
-   configuration values match.
+4. Every explicit `from` and `to` endpoint must satisfy both its kind and model
+   selector. A component in another model cannot satisfy a model-pinned
+   endpoint even when its kind and configuration values match.
+5. For edge bindings, the intermediate binding component is selected by kind
+   in the nested match items, which carry no model. It may belong to either
+   endpoint model, but not to an unrelated model.
 
 #### Actions
 
