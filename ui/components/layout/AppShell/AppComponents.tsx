@@ -7,7 +7,11 @@ import { connectionsToK8sContexts } from '@/rtk-query/transforms';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
 import { CoreConnectionKinds } from '@/utils/Enum';
 import { setK8sContexts, updateK8SConfig } from '@/store/slices/mesheryUi';
-import { loadSelectedK8sContexts, persistSelectedK8sContexts } from '@/utils/multi-ctx';
+import {
+  getDefaultSelectedK8sContexts,
+  loadSelectedK8sContexts,
+  persistSelectedK8sContexts,
+} from '@/utils/multi-ctx';
 import { StyledDrawer, StyledFooterBody, StyledFooterText } from './App.styles';
 
 // Order-insensitive equality for context-id selections: ['a','b'] and
@@ -110,23 +114,25 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
     }
 
     const normalizedK8sContext = connectionsToK8sContexts(connectionData?.connections);
-    const availableIds: string[] = (normalizedK8sContext?.contexts ?? []).map(
-      (ctx: { id: string }) => ctx.id,
-    );
-    const allContexts: string[] = availableIds.length > 0 ? [...availableIds, 'all'] : [];
+    const contexts = normalizedK8sContext?.contexts ?? [];
+    const availableIds: string[] = contexts.map((ctx: { id: string }) => ctx.id);
+    const defaultContexts = getDefaultSelectedK8sContexts(contexts);
 
     // Honor the selection persisted for this browser session instead of
     // force-selecting every context on each refetch of the connections query
     // (which previously wiped the user's include/exclude choices on every
     // navigation-triggered cache refresh).
     const persisted = loadSelectedK8sContexts();
-    let activeContexts = allContexts;
+    let activeContexts = defaultContexts;
     if (persisted !== null && !persisted.includes('all')) {
       const valid = persisted.filter((id) => availableIds.includes(id));
-      if (valid.length === availableIds.length || (valid.length === 0 && persisted.length > 0)) {
-        // Every context is selected (restore the implicit 'all'), or every
-        // persisted id is stale (contexts were replaced) — default to all.
-        activeContexts = allContexts;
+      if (
+        (valid.length === availableIds.length && availableIds.length > 0) ||
+        (valid.length === 0 && persisted.length > 0)
+      ) {
+        // Every context is selected or every persisted id is stale — fall back
+        // to connected defaults (restores implicit 'all' when all are connected).
+        activeContexts = defaultContexts;
       } else {
         // Partial selection — includes the explicit "none selected" case.
         activeContexts = valid;
