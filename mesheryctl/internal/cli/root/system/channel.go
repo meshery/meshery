@@ -290,8 +290,8 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 		}
 
 		// If an invalid subcommand is provided, return error
-		if !utils.IsValidSubcommand(availableSubcommands, args[0]) {
-			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Please provide required options from [set/switch/view]. Use 'mesheryctl system channel --help' to display usage guide.\n", args[0]), "channel")))
+		if !utils.IsValidSubcommand(cmd.Commands(), args[0]) {
+			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Please provide required options from [%s]. Use 'mesheryctl system channel --help' to display usage guide.\n", args[0], utils.SubcommandNames(cmd.Commands())), "channel")))
 		}
 		return nil
 	},

@@ -420,8 +420,8 @@ mesheryctl system provider reset
 		if len(args) == 0 {
 			return errors.New(utils.SystemProviderSubError("please specify a flag or subcommand. Use 'mesheryctl system provider --help' to display user guide.\n", "provider"))
 		}
-		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
-			return errors.New(utils.SystemProviderSubError(fmt.Sprintf("'%s' is an invalid subcommand. Please provide required options from [view]. Use 'mesheryctl system provider --help' to display usage guide.\n", args[0]), "provider"))
+		if ok := utils.IsValidSubcommand(cmd.Commands(), args[0]); !ok {
+			return errors.New(utils.SystemProviderSubError(fmt.Sprintf("'%s' is an invalid subcommand. Please provide required options from [%s]. Use 'mesheryctl system provider --help' to display usage guide.\n", args[0], utils.SubcommandNames(cmd.Commands())), "provider"))
 		}
 		_, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
