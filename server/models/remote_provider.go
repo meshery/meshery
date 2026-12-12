@@ -1285,7 +1285,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	jwtClaims, verifyErr := l.VerifyToken(ts)
 	if verifyErr != nil {
 		// Local verification failed — try introspection as fallback
-		if introspectErr := l.introspectToken(ts); introspectErr == nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr == nil {
 			return nil
 		}
 		l.Log.Info("Token verification and introspection failed, attempting refresh")
@@ -1310,7 +1310,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	// Step 2: If JWT has an expiry claim, introspect to confirm it's not revoked.
 	// Tokens without exp are infinite JWTs — skip introspection for those.
 	if (*jwtClaims)["exp"] != nil {
-		if introspectErr := l.introspectToken(ts); introspectErr != nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr != nil {
 			l.Log.Info("Token introspection failed, attempting refresh")
 			// Introspection failed — attempt token refresh before giving up
 			newts, refreshErr := l.refreshToken(req.Context(), ts)
@@ -1318,7 +1318,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 				l.Log.Error(ErrTokenRefresh(refreshErr))
 				return ErrTokenRefresh(refreshErr)
 			}
-			if introspectErr2 := l.introspectToken(newts); introspectErr2 != nil {
+			if introspectErr2 := l.introspectToken(req.Context(), newts); introspectErr2 != nil {
 				return introspectErr2
 			}
 		}
@@ -1395,7 +1395,7 @@ func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error 
 		// gets the token from the request headers
 		ck, err := req.Cookie(TokenCookieName)
 		if err == nil {
-			err = l.revokeToken(ck.Value)
+			err = l.revokeToken(context.WithoutCancel(req.Context()), ck.Value)
 		}
 		if err != nil {
 			l.Log.Error(ErrLogout(fmt.Errorf("token cannot be revoked:%v", err)))
@@ -5552,7 +5552,7 @@ func (l *RemoteProvider) LogoutMesheryServer() error {
 	}
 	defer l.clearMostRecentToken()
 
-	if err := l.revokeToken(token); err != nil {
+	if err := l.revokeToken(context.Background(), token); err != nil {
 		return ErrLogout(err)
 	}
 	return nil
