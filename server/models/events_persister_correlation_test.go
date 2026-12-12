@@ -1420,3 +1420,76 @@ func TestPersistEventRetryByIDBindsItsIdempotencyKey(t *testing.T) {
 		})
 	}
 }
+
+type namedDialector struct {
+	gorm.Dialector
+	name string
+}
+
+func (d namedDialector) Name() string {
+	return d.name
+}
+
+// TestOpenCorrelatedEventQuery_RowLockingByDialector verifies that
+// openCorrelatedEventQuery emits a FOR UPDATE row lock for non-SQLite
+// dialectors and omits it for SQLite (which does not support FOR UPDATE).
+func TestOpenCorrelatedEventQuery_RowLockingByDialector(t *testing.T) {
+	p := newCorrelationTestPersister(t)
+	sqlDB, err := p.DB.DB.DB()
+	if err != nil {
+		t.Fatalf("get sql.DB: %v", err)
+	}
+
+	pgDB, err := gorm.Open(
+		postgres.New(postgres.Config{Conn: sqlDB, WithoutQuotingCheck: true}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true},
+	)
+	if err != nil {
+		t.Fatalf("open dry-run postgres db: %v", err)
+	}
+
+	owner := mustUUID(t)
+	key := "meshery-server/k8s-connection/test/unreachable"
+
+	cases := []struct {
+		name          string
+		db            *gorm.DB
+		dialector     gorm.Dialector
+		wantForUpdate bool
+	}{
+		{
+			name:          "sqlite omits FOR UPDATE",
+			db:            p.DB.Session(&gorm.Session{DryRun: true}),
+			dialector:     p.DB.Dialector,
+			wantForUpdate: false,
+		},
+		{
+			name:          "postgres adds FOR UPDATE",
+			db:            pgDB.Session(&gorm.Session{DryRun: true}),
+			dialector:     pgDB.Dialector,
+			wantForUpdate: true,
+		},
+		{
+			name:          "mysql adds FOR UPDATE",
+			db:            pgDB.Session(&gorm.Session{DryRun: true}),
+			dialector:     namedDialector{Dialector: pgDB.Dialector, name: "mysql"},
+			wantForUpdate: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := tc.db
+			tx.Dialector = tc.dialector
+
+			sql := tx.ToSQL(func(db *gorm.DB) *gorm.DB {
+				var open events.Event
+				return openCorrelatedEventQuery(db, owner, key).Find(&open)
+			})
+			hasForUpdate := strings.Contains(strings.ToUpper(sql), "FOR UPDATE")
+			if hasForUpdate != tc.wantForUpdate {
+				t.Fatalf("SQL = %q; has FOR UPDATE = %v, want %v", sql, hasForUpdate, tc.wantForUpdate)
+			}
+		})
+	}
+}

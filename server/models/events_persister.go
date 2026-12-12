@@ -416,8 +416,10 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 
 func openCorrelatedEventQuery(tx *gorm.DB, owner core.Uuid, correlationKey string) *gorm.DB {
 	query := tx.Where("owner = ? AND correlation_key = ? AND resolved_at IS NULL", owner, correlationKey)
-	if tx.Name() == "postgres" {
-		// Lock the open row so concurrent updates cannot read stale state.
+	if tx.Dialector != nil && tx.Name() != "sqlite" {
+		// Lock the open row on row-locking dialectors (e.g. PostgreSQL) so
+		// concurrent resolutions or updates cannot read a stale open row and
+		// overwrite an already-resolved event or regress last_seen_at.
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	return query.Limit(1)
