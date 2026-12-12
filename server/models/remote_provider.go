@@ -1097,16 +1097,49 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 
 	// Guard up.Preferences: up is pre-initialized with a non-nil Preferences, so
 	// an absent `preferences` field stays non-nil; but an explicit
-	// `"preferences": null` from the remote provider overwrites it to nil, and
-	// dereferencing UpdatedAt / RemoteProviderPreferences below would then panic.
-	// Nothing to persist in that case.
-	if up.Preferences != nil && (prefLocal == nil || up.Preferences.UpdatedAt.After(prefLocal.UpdatedAt) || !reflect.DeepEqual(up.Preferences.RemoteProviderPreferences, prefLocal.RemoteProviderPreferences)) {
-		_ = l.WriteToPersister(up.ID.String(), up.Preferences)
+	// `"preferences": null` from the remote provider overwrites it to nil.
+	// Nothing to merge or persist in that case.
+	if up.Preferences != nil {
+		if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
+			_ = l.writePreservingUpdatedAt(up.ID.String(), merged)
+		}
 	}
 
 	// Uncomment when Debug verbosity is figured out project wide. | @leecalcote
 	// l.Log.Debug("retrieved user: %v", up.User)
 	return &up.User, nil
+}
+
+// mergeRemoteUserPreferences decides what GetUserDetails persists locally
+// from the remote provider's copy of the user's preferences, and reports
+// whether anything should be written.
+//
+// A newer remote copy (or no local copy) replaces the local one. Otherwise
+// the local copy is at least as recent: Meshery-owned fields (adapters,
+// extensions, usage stats, dashboard, organization/workspace, and load-test
+// preferences) stay local, and only RemoteProviderPreferences, which the
+// remote provider owns (theme, badges, getting-started state) and may change
+// without advancing UpdatedAt, is taken from the remote copy when it
+// differs. Replacing the whole local copy in that case would overwrite newer
+// local changes, such as an adapter recorded while its remote sync is still
+// queued, with the stale remote copy.
+//
+// In both cases the caller must persist without advancing UpdatedAt: neither a
+// field-only refresh nor adopting a remote copy is a local edit, and stamping
+// time.Now() would make the persisted state appear newer than it is so a later
+// remote copy with an intermediate timestamp would be rejected as stale.
+func mergeRemoteUserPreferences(local, remote *Preference) (*Preference, bool) {
+	if remote == nil {
+		return nil, false
+	}
+	if local == nil || remote.UpdatedAt.After(local.UpdatedAt) {
+		return remote, true
+	}
+	if reflect.DeepEqual(remote.RemoteProviderPreferences, local.RemoteProviderPreferences) {
+		return nil, false
+	}
+	local.RemoteProviderPreferences = remote.RemoteProviderPreferences
+	return local, true
 }
 
 func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, error) {
@@ -4585,6 +4618,9 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 	if !l.supportsFeature(SyncPrefs) {
 		l.Log.Error(ErrOperationNotAvailable)
 		return ErrInvalidCapability("SyncPrefs", l.Name())
+	}
+	if data != nil {
+		data.UpdatedAt = time.Now()
 	}
 	if err := l.WriteToPersister(userID, data); err != nil {
 		return err
