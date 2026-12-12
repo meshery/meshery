@@ -338,7 +338,7 @@ const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll, erro
     return (
       <CustomTooltip title={tooltip} placement="top">
         <div>
-          <IconButton onClick={onClick} disabled={disabled}>
+          <IconButton aria-label={tooltip} onClick={onClick} disabled={disabled}>
             <Icon
               {...iconMedium}
               style={{
