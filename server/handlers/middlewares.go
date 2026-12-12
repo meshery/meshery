@@ -442,9 +442,10 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 			writeMeshkitError(w, ErrGetUserDetails(err), http.StatusUnauthorized)
 			return
 		}
-		// Keep adapter preference commits and tracker updates in the same
-		// order across session sync and adapter management requests.
-		if req.URL.Path == "/api/system/sync" || req.URL.Path == "/api/system/adapter/manage" {
+		// Serialize read-modify-write preference operations per user across
+		// session sync, adapter management, and /api/user/prefs writes so
+		// concurrent updates do not overwrite each other with stale snapshots.
+		if shouldLockUserPreferences(req) {
 			unlock := h.adapterPreferenceLocks.lock(user.ID.String())
 			defer unlock()
 		}
