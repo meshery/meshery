@@ -206,6 +206,21 @@ describe('versionSortComparatorFn', () => {
       0,
     );
   });
+
+  it('compares oversized digit runs exactly without precision loss or NaN', () => {
+    // Above Number.MAX_SAFE_INTEGER (2^53)
+    expect(versionSortComparatorFn('r9007199254740992', 'r9007199254740993')).toBeLessThan(0);
+    expect(versionSortComparatorFn('r9007199254740993', 'r9007199254740992')).toBeGreaterThan(0);
+
+    // Above IEEE-754 max finite number (309 digits would become Infinity in Number())
+    const huge = '9'.repeat(309);
+    expect(versionSortComparatorFn(`1.${huge}.2`, `1.${huge}.1`)).toBeGreaterThan(0);
+    expect(versionSortComparatorFn(`1.${huge}.1`, `1.${huge}.2`)).toBeLessThan(0);
+
+    // Leading zeros remain numerically equal
+    expect(versionSortComparatorFn('01.2', '1.2')).toBe(0);
+    expect(versionSortComparatorFn('r01', 'r1')).toBe(0);
+  });
 });
 
 describe('sortByVersionInDecreasingOrder', () => {
