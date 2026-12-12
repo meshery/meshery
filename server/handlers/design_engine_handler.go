@@ -531,7 +531,14 @@ func parseDryRunFailure(settings map[string]interface{}, name string) *patternco
 	dResp.Causes = make([]patterncore.DryRunFailureCause, 0)
 	if kubeStatus.Details != nil && len(kubeStatus.Details.Causes) > 0 {
 		for i, c := range kubeStatus.Details.Causes {
-			msg := longDescription[i+1]
+			var msg string
+			if i+1 < len(longDescription) && longDescription[i+1] != "" {
+				msg = longDescription[i+1]
+			} else if c.Message != "" {
+				msg = c.Message
+			} else {
+				msg = kubeStatus.Message
+			}
 			field := "unknown"
 			typ := "Failure"
 

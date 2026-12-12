@@ -655,6 +655,17 @@ func TestParseDryRunFailure(t *testing.T) {
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "denied"}}},
 		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown"}}},
+		{"empty cause message preserves field name", map[string]interface{}{
+			"status":  "Failure",
+			"message": "validation failed",
+			"details": map[string]interface{}{"causes": []interface{}{
+				cause("FieldValueInvalid", "spec.a", "first error"),
+				cause("FieldValueInvalid", "spec.b", ""),
+			}},
+		}, []patterncore.DryRunFailureCause{
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.a", Message: "first error"},
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.b", Message: "Field 'spec.b': "},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
