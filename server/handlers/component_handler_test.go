@@ -64,7 +64,9 @@ func TestGetAllMeshmodelComponentsDistinguishesEmptyRegistryFromReadFailure(t *t
 		t.Helper()
 		resp, err := server.Client().Get(server.URL + "/api/registry/components")
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() {
+			assert.NoError(t, resp.Body.Close())
+		}()
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		return resp.StatusCode, body
