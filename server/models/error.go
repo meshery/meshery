@@ -278,10 +278,10 @@ func ErrPerfID(err error) error {
 	return errors.New(ErrPerfIDCode, errors.Alert, []string{"Invalid performance profile ID"}, []string{err.Error()}, []string{}, []string{})
 }
 func ErrPublish(err error, obj string) error {
-	return errors.New(ErrPublishCode, errors.Alert, []string{fmt.Sprintf("Error while publishing %s to catlog", obj)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrPublishCode, errors.Alert, []string{fmt.Sprintf("Error while publishing %s to catalog", obj)}, []string{err.Error()}, []string{}, []string{})
 }
 func ErrUnpPublish(err error, obj string) error {
-	return errors.New(ErrUnPublishCode, errors.Alert, []string{fmt.Sprintf("Error while unpublishing %s from catlog", obj)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrUnPublishCode, errors.Alert, []string{fmt.Sprintf("Error while unpublishing %s from catalog", obj)}, []string{err.Error()}, []string{}, []string{})
 }
 func ErrMarshal(err error, obj string) error {
 	return errors.New(ErrMarshalCode, errors.Alert, []string{"Unable to marshal the : ", obj}, []string{err.Error()}, []string{"Object is not a valid json object"}, []string{"Make sure if the object passed has json tags"})
@@ -574,7 +574,7 @@ func ErrPrometheusQueryRange(err error, query string, startTime, endTime time.Ti
 }
 
 func ErrTokenRefresh(err error) error {
-	return errors.New(ErrTokenRefreshCode, errors.Alert, []string{"Error occurred while Refresing the token"}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrTokenRefreshCode, errors.Alert, []string{"Error occurred while Refreshing the token"}, []string{err.Error()}, []string{}, []string{})
 }
 func ErrTokenVerify(err error) error {
 	return errors.New(ErrTokenVerifyCode, errors.Alert, []string{"Validation of refreshed token failed."}, []string{err.Error()}, []string{}, []string{})
@@ -625,7 +625,7 @@ func ErrGettingSeededComponents(err error, content string) error {
 }
 
 func ErrSavingSeededComponents(err error, content string) error {
-	return errors.New(ErrSavingSeededComponentsCode, errors.Alert, []string{"Error while saving sample ", content}, []string{err.Error()}, []string{"User doesn't have permission to save content.\nDatabase unreachable.\nDatabase locked or corrupt.\nContent unsupported."}, []string{"Retry fetching content\nRetry sigining in\nLogin with correct user account\nRetry after deleting '~/.meshery/config'."})
+	return errors.New(ErrSavingSeededComponentsCode, errors.Alert, []string{"Error while saving sample ", content}, []string{err.Error()}, []string{"User doesn't have permission to save content.\nDatabase unreachable.\nDatabase locked or corrupt.\nContent unsupported."}, []string{"Retry fetching content\nRetry signing in\nLogin with correct user account\nRetry after deleting '~/.meshery/config'."})
 }
 
 func ErrDownloadingSeededComponents(err error, content string) error {
@@ -750,7 +750,7 @@ func ErrEmptyMeshSyncHandler() error {
 }
 
 func ErrUpdateConnectionStatus(err error, statusCode int) error {
-	return errors.New(ErrUpdateConnectionStatusCode, errors.Alert, []string{"Unable to update connection status"}, []string{err.Error()}, []string{"Connection was already deleted", "User might not have necessary privileges"}, []string{"Try refresing, you might be seeing stale data on the dashboard", "Check if the user has necessary privileges"})
+	return errors.New(ErrUpdateConnectionStatusCode, errors.Alert, []string{"Unable to update connection status"}, []string{err.Error()}, []string{"Connection was already deleted", "User might not have necessary privileges"}, []string{"Try refreshing, you might be seeing stale data on the dashboard", "Check if the user has necessary privileges"})
 }
 
 func ErrResultNotFound(err error) error {

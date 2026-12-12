@@ -2150,7 +2150,7 @@
         "code": "1254",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error occurred while Refresing the token",
+        "short_description": "Error occurred while Refreshing the token",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -2440,7 +2440,7 @@
         "long_description": "",
         "short_description": "Error while saving sample ",
         "probable_cause": "User doesn't have permission to save content.\nDatabase unreachable.\nDatabase locked or corrupt.\nContent unsupported.",
-        "suggested_remediation": "Retry fetching content\nRetry sigining in\nLogin with correct user account\nRetry after deleting '~/.meshery/config'."
+        "suggested_remediation": "Retry fetching content\nRetry signing in\nLogin with correct user account\nRetry after deleting '~/.meshery/config'."
       },
       "1287": {
         "name": "ErrGettingSeededComponentsCode",
@@ -2670,7 +2670,7 @@
         "long_description": "",
         "short_description": "Unable to update connection status",
         "probable_cause": "Connection was already deleted\nUser might not have necessary privileges",
-        "suggested_remediation": "Try refresing, you might be seeing stale data on the dashboard\nCheck if the user has necessary privileges"
+        "suggested_remediation": "Try refreshing, you might be seeing stale data on the dashboard\nCheck if the user has necessary privileges"
       },
       "1307": {
         "name": "ErrResultNotFoundCode",
