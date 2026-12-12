@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,107 @@ func newPatternPersisterTestDB(t *testing.T) (*gorm.DB, *MesheryPatternPersister
 		t.Fatalf("migrate meshery_patterns: %v", err)
 	}
 	return db, &MesheryPatternPersister{DB: &database.Handler{DB: db}}
+}
+
+func TestGetMesheryPatternsUpdatedAfter(t *testing.T) {
+	_, persister := newPatternPersisterTestDB(t)
+	// Exercise a minute boundary as well as a change of calendar date across zones.
+	cutoff := time.Date(2025, 1, 2, 3, 4, 0, 0, time.UTC)
+	east := time.FixedZone("east", 5*3600+30*60)
+	// Go and the SQLite driver accept offsets beyond SQLite's date parser limit.
+	west := time.FixedZone("west", -(15*3600 + 30*60))
+	for name, stamp := range map[string]time.Time{
+		"before":      cutoff.Add(-time.Nanosecond),
+		"equal":       cutoff,
+		"equal-east":  cutoff.In(east),
+		"microsecond": cutoff.Add(time.Microsecond).In(west),
+		"millisecond": cutoff.Add(100 * time.Millisecond),
+		"next":        cutoff.Add(time.Second).In(time.FixedZone("east15", 15*3600)),
+	} {
+		_, err := persister.SaveMesheryPattern(&MesheryPattern{Name: name, PatternFile: persisterTestDesign, UpdatedAt: &stamp})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []string{"before", "equal", "equal-east", "microsecond", "millisecond", "next"}
+	for _, tc := range []struct {
+		name, after string
+		page, size  uint64
+		want        []string
+		total       int
+	}{
+		{"unfiltered", "", 0, 10, all, 6},
+		{"before all", "2025-01-02 03:03:59", 0, 10, all, 6},
+		{"strict cutoff", "2025-01-02 03:04:00", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"UTC suffix", "2025-01-02 03:04:00Z", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"padded cutoff", " \t2025-01-02T03:04:00Z \n", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"whitespace only", " \t ", 0, 10, nil, 0},
+		{"minute cutoff", "2025-01-02T03:04", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"zoned minute cutoff", "2025-01-01 22:04-05:00", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"date cutoff", "2025-01-02", 0, 10, all, 6},
+		{"malformed cutoff", "2024-02-30", 0, 10, nil, 0},
+		{"SQLite cutoff", "2025-01-02 03:04:00+00:00", 0, 2, []string{"microsecond", "millisecond"}, 3},
+		{"fractional SQLite cutoff", "2025-01-02 08:34:00.000001+05:30", 0, 10, []string{"millisecond", "next"}, 2},
+		{"fractional cutoff", "2025-01-01T22:04:00.000001-05:00", 0, 10, []string{"millisecond", "next"}, 2},
+		{"latest", "2025-01-02 03:04:01", 0, 10, nil, 0},
+		{"second page", "2025-01-02 03:04:00", 1, 2, []string{"next"}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := persister.GetMesheryPatterns("", "name asc", tc.page, tc.size, tc.after, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got MesheryPatternPage
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, p := range got.Patterns {
+				names = append(names, p.Name)
+			}
+			if !slices.Equal(names, tc.want) || got.TotalCount != tc.total {
+				t.Errorf("designs = %v, totalCount = %d; want %v, %d", names, got.TotalCount, tc.want, tc.total)
+			}
+		})
+	}
+}
+
+func TestGetMesheryPatternsUpdatedAfterStoredFormats(t *testing.T) {
+	db, persister := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+	for _, row := range []struct{ name, stored, utc string }{
+		{"minute with offset", "2025-01-02 03:04+05:30", "2025-01-01T21:34:00Z"},
+		{"UTC suffix", "2025-01-02T03:04:00Z", "2025-01-02T03:04:00Z"},
+		{"fractional UTC suffix", "2025-01-02T03:04:00.000001Z", "2025-01-02T03:04:00.000001Z"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			// Preserve the stored spelling instead of letting the Go driver format it.
+			if err := db.Exec("UPDATE meshery_patterns SET updated_at = ? WHERE id = ?", row.stored, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			instant, err := time.Parse(time.RFC3339Nano, row.utc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				offset time.Duration
+				want   int
+			}{{-time.Nanosecond, 1}, {0, 0}, {time.Nanosecond, 0}} {
+				cutoff := instant.Add(tc.offset).Format(time.RFC3339Nano)
+				data, err := persister.GetMesheryPatterns("", "", 0, 10, cutoff, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var page MesheryPatternPage
+				if err := json.Unmarshal(data, &page); err != nil {
+					t.Fatal(err)
+				}
+				if len(page.Patterns) != tc.want || page.TotalCount != tc.want {
+					t.Errorf("cutoff %s: got %d designs, totalCount %d; want %d for both", cutoff, len(page.Patterns), page.TotalCount, tc.want)
+				}
+			}
+		})
+	}
 }
 
 // seedImportedPattern stores a design as an import leaves it: original source,
