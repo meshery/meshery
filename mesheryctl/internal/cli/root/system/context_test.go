@@ -433,6 +433,108 @@ func TestContextCreateCmd(t *testing.T) {
 
 }
 
+func TestContextCreateCmdTrimsFlagValues(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	currDir := filepath.Dir(filename)
+	configTemplate, err := os.ReadFile(filepath.Join(currDir, "testdata/context/ExpectedAdd.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resetCreateFlags := func() {
+		resetVariables()
+		contextCreateFlags = cmdContextCreateFlags{}
+		for _, flagName := range []string{"url", "platform", "provider", "components", "set"} {
+			if flag := createContextCmd.Flags().Lookup(flagName); flag != nil {
+				flag.Changed = false
+			}
+		}
+	}
+
+	tests := []struct {
+		name         string
+		url          string
+		platform     string
+		provider     string
+		wantEndpoint string
+		wantPlatform string
+		wantProvider string
+	}{
+		{
+			name:         "trims valid values",
+			url:          " http://localhost:9082 ",
+			platform:     " docker ",
+			provider:     " Meshery ",
+			wantEndpoint: "http://localhost:9082",
+			wantPlatform: "docker",
+			wantProvider: "Meshery",
+		},
+		{
+			name:         "treats whitespace-only values as omitted",
+			url:          "   ",
+			platform:     "\t",
+			provider:     "  ",
+			wantEndpoint: utils.TemplateContext.Endpoint,
+			wantPlatform: utils.TemplateContext.Platform,
+			wantProvider: utils.TemplateContext.Provider,
+		},
+	}
+
+	mesheryctlflags.InitValidators(SystemCmd)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetCreateFlags()
+			t.Cleanup(resetCreateFlags)
+
+			configPath := filepath.Join(t.TempDir(), "meshconfig.yaml")
+			if err := os.WriteFile(configPath, configTemplate, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// The command uses the global Viper. Isolate its overrides for this subtest.
+			active := viper.GetViper()
+			previous := *active
+			t.Cleanup(func() { *active = previous })
+			*active = *viper.New()
+			active.SetConfigFile(configPath)
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			defer buf.Reset()
+			SystemCmd.SetOut(buf)
+			SystemCmd.SetErr(buf)
+			SystemCmd.SetArgs([]string{
+				"context", "create", "trimmed",
+				"--url", tt.url,
+				"--platform", tt.platform,
+				"--provider", tt.provider,
+			})
+			if err := SystemCmd.Execute(); err != nil {
+				t.Fatalf("expected context creation to succeed, got %v", err)
+			}
+
+			// Read only the file, without the command's in-memory overrides.
+			saved := viper.New()
+			saved.SetConfigFile(configPath)
+			if err := saved.ReadInConfig(); err != nil {
+				t.Fatal(err)
+			}
+			mesheryConfig, err := config.GetMesheryCtl(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			created, ok := mesheryConfig.Contexts["trimmed"]
+			if !ok {
+				t.Fatal("created context missing from saved config")
+			}
+			assert.Equal(t, tt.wantEndpoint, created.Endpoint)
+			assert.Equal(t, tt.wantPlatform, created.Platform)
+			assert.Equal(t, tt.wantProvider, created.Provider)
+		})
+	}
+}
+
 func TestContextAddUppercaseCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
