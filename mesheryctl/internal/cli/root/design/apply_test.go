@@ -64,6 +64,23 @@ func TestApplyCmd(t *testing.T) {
 			ExpectError: false,
 		},
 		{
+			Name:             "given server error 400 when design apply then error is thrown",
+			Args:             []string{"apply", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/deploy",
+					Response:     "apply.designDeploy.response.golden",
+					ResponseCode: 400,
+				},
+			},
+			Token:          filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError:  utils.ErrFailReqStatus(400, "deployed application myapp"),
+		},
+		{
 			Name:             "given invalid file path when design apply then error is thrown",
 			Args:             []string{"apply", "-f", invalidFilePath},
 			ExpectedResponse: "",

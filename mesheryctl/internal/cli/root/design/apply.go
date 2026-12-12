@@ -171,6 +171,7 @@ mesheryctl design apply [design-name]
 		s.Start()
 		res, err := utils.MakeRequest(req)
 		if err != nil {
+			s.Stop()
 			return err
 		}
 
@@ -181,9 +182,13 @@ mesheryctl design apply [design-name]
 			return utils.ErrReadFromBody(err)
 		}
 
-		if res.StatusCode == 200 {
-			utils.Log.Info("design applied")
+		if res.StatusCode != http.StatusOK {
+			err := utils.ErrFailReqStatus(res.StatusCode, string(body))
+			utils.Log.Error(err)
+			return err
 		}
+
+		utils.Log.Info("design applied")
 		utils.Log.Info(string(body))
 		return nil
 	},
