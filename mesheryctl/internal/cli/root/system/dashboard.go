@@ -217,34 +217,16 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 				return err //the func return a meshkit error
 			}
 
-			mesheryEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.Internal.Address, endpoint.Internal.Port)
+			mesheryEndpoint, err = resolveMesheryEndpoint(endpoint, client.RestConfig.Host)
+			if err != nil {
+				return err
+			}
 			utils.Log.Debugf("Set Meshery Endpoint: %s", mesheryEndpoint)
 			currCtx.SetEndpoint(mesheryEndpoint)
-			if !meshkitutils.TcpCheck(&meshkitutils.HostPort{
-				Address: endpoint.Internal.Address,
-				Port:    endpoint.Internal.Port,
-			}, nil) {
-				currCtx.SetEndpoint(fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.External.Address, endpoint.External.Port))
-				if !meshkitutils.TcpCheck(&meshkitutils.HostPort{
-					Address: endpoint.External.Address,
-					Port:    endpoint.External.Port,
-				}, nil) {
-					u, _ := url.Parse(client.RestConfig.Host)
-					if meshkitutils.TcpCheck(&meshkitutils.HostPort{
-						Address: u.Hostname(),
-						Port:    endpoint.External.Port,
-					}, nil) {
-						mesheryEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, u.Hostname(), endpoint.External.Port)
-						currCtx.SetEndpoint(mesheryEndpoint)
-					}
-				}
-			}
 
-			if err == nil {
-				err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName())
-				if err != nil {
-					return err
-				}
+			err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName())
+			if err != nil {
+				return err
 			}
 
 		}
@@ -268,6 +250,54 @@ func keepConnectionAlive(url string) {
 	if utils.Log != nil {
 		utils.Log.Debug("connection request success")
 	}
+}
+
+// tcpCheck checks TCP connectivity to a host/port. Tests replace it.
+var tcpCheck = meshkitutils.TcpCheck
+
+// resolveMesheryEndpoint returns a reachable Meshery endpoint URL, preferring
+// the internal endpoint and falling back to the external endpoint or the
+// Kubernetes API host. Returns an error if the internal endpoint is unreachable
+// and no external endpoint is available.
+func resolveMesheryEndpoint(endpoint *meshkitutils.Endpoint, restConfigHost string) (string, error) {
+	if endpoint == nil {
+		return "", fmt.Errorf("meshery endpoint is nil")
+	}
+
+	if endpoint.Internal != nil && endpoint.Internal.Address != "" && endpoint.Internal.Port != 0 {
+		if tcpCheck(&meshkitutils.HostPort{
+			Address: endpoint.Internal.Address,
+			Port:    endpoint.Internal.Port,
+		}, nil) {
+			return fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.Internal.Address, endpoint.Internal.Port), nil
+		}
+	}
+
+	if endpoint.External != nil && endpoint.External.Port != 0 {
+		if endpoint.External.Address != "" && tcpCheck(&meshkitutils.HostPort{
+			Address: endpoint.External.Address,
+			Port:    endpoint.External.Port,
+		}, nil) {
+			return fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.External.Address, endpoint.External.Port), nil
+		}
+
+		if u, err := url.Parse(restConfigHost); err == nil && u.Hostname() != "" {
+			if tcpCheck(&meshkitutils.HostPort{
+				Address: u.Hostname(),
+				Port:    endpoint.External.Port,
+			}, nil) {
+				return fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, u.Hostname(), endpoint.External.Port), nil
+			}
+		}
+	}
+
+	internalAddr := ""
+	var internalPort int32
+	if endpoint.Internal != nil {
+		internalAddr = endpoint.Internal.Address
+		internalPort = endpoint.Internal.Port
+	}
+	return "", fmt.Errorf("internal endpoint %s:%d is unreachable and no external endpoint is available; run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding", internalAddr, internalPort)
 }
 
 // navigateToBrowser opens a URL in the default browser. Tests replace it.
