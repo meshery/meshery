@@ -25,6 +25,34 @@ describe('getMostRecentVersion', () => {
   it('handles multi-digit stable versions correctly', () => {
     expect(getMostRecentVersion(['v2', 'v10'])).toBe('v10');
     expect(getMostRecentVersion(['v1', 'v9', 'v10'])).toBe('v10');
+    expect(getMostRecentVersion(['V2', 'V10'])).toBe('V10');
+    expect(getMostRecentVersion(['V2', '10'])).toBe('10');
+    expect(getMostRecentVersion(['V2', 'v10'])).toBe('v10');
+  });
+
+  it('orders semver pre-release numbers numerically in getMostRecentVersion', () => {
+    expect(getMostRecentVersion(['v1.2.0-beta.2', 'v1.2.0-beta.10'])).toBe('v1.2.0-beta.10');
+    expect(getMostRecentVersion(['v1.2.0-alpha.2', 'v1.2.0-alpha.10'])).toBe('v1.2.0-alpha.10');
+    expect(getMostRecentVersion(['1.0.0-beta', '1.0.0-beta.foo'])).toBe('1.0.0-beta.foo');
+    expect(getMostRecentVersion(['1.0.0-beta.1', '1.0.0-beta.1a'])).toBe('1.0.0-beta.1a');
+    expect(getMostRecentVersion(['1.0.0-beta.1a', '1.0.0-beta.1'])).toBe('1.0.0-beta.1a');
+  });
+
+  it('orders mixed scientific-notation and alphanumeric pre-release segments without cycles', () => {
+    const a = '1.0.0-beta.1e2';
+    const b = '1.0.0-beta.99';
+    const c = '1.0.0-beta.2foo';
+    const permutations = [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ];
+    permutations.forEach((list) => {
+      expect(getMostRecentVersion(list)).toBe(b);
+    });
   });
 
   it('handles semantic versions for stable releases', () => {
@@ -107,6 +135,36 @@ describe('versionSortComparatorFn', () => {
   it('handles a leading v prefix on either operand', () => {
     expect(versionSortComparatorFn('v1.0.0', '2.0.0')).toBeLessThan(0);
     expect(versionSortComparatorFn('v2.0.0', 'v1.0.0')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('v2', '10')).toBeLessThan(0);
+    expect(versionSortComparatorFn('v10', '10')).toBe(0);
+    expect(versionSortComparatorFn('V2', '10')).toBeLessThan(0);
+    expect(versionSortComparatorFn('10', 'V2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('V10', '10')).toBe(0);
+    expect(versionSortComparatorFn('V1.0.0', 'v1.0.0')).toBe(0);
+    expect(versionSortComparatorFn('V10', 'V2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('version2', 'foo2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('foo2', 'version2')).toBeLessThan(0);
+    expect(versionSortComparatorFn('Version2', 'Foo2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('version10', 'version2')).toBeGreaterThan(0);
+  });
+
+  it('compares pre-release segments numerically and ranks stable releases above pre-releases', () => {
+    expect(versionSortComparatorFn('v1beta10', 'v1beta2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('v1beta2', 'v1beta10')).toBeLessThan(0);
+    expect(versionSortComparatorFn('v10alpha1', 'v2alpha1')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('v1.2.0-beta.10', 'v1.2.0-beta.2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('v1', 'v1beta1')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('v1beta1', 'v1')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0.0', '1.0.0-alpha.1')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0.0-alpha.1', '1.0.0')).toBeLessThan(0);
+    expect(versionSortComparatorFn('v1beta1', 'v1beta')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('v1beta1', 'v1alpha2')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0.0-1', '1.0.0-1a')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0.0-beta.1', '1.0.0-beta.1a')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0.0-beta.1a', '1.0.0-beta.1')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0.0-beta.1', '1.0.0-beta.1foo')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0.0-beta.1', '1.0.0-beta.1e2')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0.0-beta.1', '1.0.0-beta.1-foo')).toBeLessThan(0);
   });
 
   it('compares the second segment when the first is equal', () => {
@@ -118,6 +176,35 @@ describe('versionSortComparatorFn', () => {
     expect(versionSortComparatorFn('1.0.1', '1.0')).toBeGreaterThan(0);
     expect(versionSortComparatorFn('2.0', '2.0.0')).toBeLessThan(0);
     expect(versionSortComparatorFn('2.0.0', '2.0')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1', '1.0-alpha')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0-alpha', '1')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0', '1.0.0-alpha')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0.0-alpha', '1.0')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1', '1.0.0-alpha')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1', '1.0.1-alpha')).toBeLessThan(0);
+  });
+
+  it('maintains strict transitive ordering for non-decimal numeric-like segments', () => {
+    const a = '1.0.0-beta.1e2';
+    const b = '1.0.0-beta.99';
+    const c = '1.0.0-beta.2foo';
+    // Natural token order: 1 (from 1e2) < 2 (from 2foo) < 99
+    expect(versionSortComparatorFn(a, c)).toBeLessThan(0);
+    expect(versionSortComparatorFn(c, a)).toBeGreaterThan(0);
+    expect(versionSortComparatorFn(c, b)).toBeLessThan(0);
+    expect(versionSortComparatorFn(b, c)).toBeGreaterThan(0);
+    expect(versionSortComparatorFn(a, b)).toBeLessThan(0);
+    expect(versionSortComparatorFn(b, a)).toBeGreaterThan(0);
+  });
+
+  it('ignores semver +build metadata for version precedence', () => {
+    expect(versionSortComparatorFn('1.0.0+build.1', '1.0.0-rc.1')).toBeGreaterThan(0);
+    expect(versionSortComparatorFn('1.0.0-rc.1', '1.0.0+build.1')).toBeLessThan(0);
+    expect(versionSortComparatorFn('1.0.0+build.1', '1.0.0')).toBe(0);
+    expect(versionSortComparatorFn('1.0.0+build.1', '1.0.0+build.2')).toBe(0);
+    expect(versionSortComparatorFn('1.0.0-alpha.1+build.9', '1.0.0-alpha.2+build.1')).toBeLessThan(
+      0,
+    );
   });
 });
 
@@ -156,6 +243,38 @@ describe('sortByVersionInDecreasingOrder', () => {
     ]);
   });
 
+  it('sorts pre-release and stable versions in decreasing numeric order', () => {
+    expect(sortByVersionInDecreasingOrder(['v1beta2', 'v1beta10', 'v1alpha10', 'v1'])).toEqual([
+      WILDCARD_V,
+      'v1',
+      'v1beta10',
+      'v1beta2',
+      'v1alpha10',
+    ]);
+    expect(
+      sortByVersionInDecreasingOrder([
+        '1.0.0-alpha.2',
+        '1.0.0-alpha.10',
+        '1.0.0-beta.1',
+        '1.0.0-beta.1a',
+        '1.0.0',
+      ]),
+    ).toEqual([
+      WILDCARD_V,
+      '1.0.0',
+      '1.0.0-beta.1a',
+      '1.0.0-beta.1',
+      '1.0.0-alpha.10',
+      '1.0.0-alpha.2',
+    ]);
+    expect(sortByVersionInDecreasingOrder(['V2', '10', 'v3'])).toEqual([
+      WILDCARD_V,
+      '10',
+      'v3',
+      'V2',
+    ]);
+  });
+
   it('does not mutate the input array', () => {
     const input = ['1.0.0', '2.0.0'];
     sortByVersionInDecreasingOrder(input);
@@ -174,12 +293,39 @@ describe('getGreaterVersion', () => {
     expect(result).toBe('1.0.0');
   });
 
+  it('ranks stable releases above pre-releases and handles uppercase V prefix', () => {
+    expect(getGreaterVersion('v1', 'v1beta1')).toBe('v1');
+    expect(getGreaterVersion('v01', 'v1beta')).toBe('v01');
+    expect(getGreaterVersion('1.0.0', '1.0.0-beta.1')).toBe('1.0.0');
+    expect(getGreaterVersion('1.0.0-beta', '1.0.0-beta.foo')).toBe('1.0.0-beta.foo');
+    expect(getGreaterVersion('1.0.0-beta.1', '1.0.0-beta.1a')).toBe('1.0.0-beta.1a');
+    expect(getGreaterVersion('v1beta2', 'v1beta10')).toBe('v1beta10');
+    expect(getGreaterVersion('V2', 'V10')).toBe('V10');
+    expect(getGreaterVersion('V2', '10')).toBe('10');
+    expect(getGreaterVersion('V2', 'v10')).toBe('v10');
+    expect(getGreaterVersion('version2', 'foo2')).toBe('version2');
+    expect(getGreaterVersion('Version2', 'Foo2')).toBe('Version2');
+    expect(getGreaterVersion('1.0.0+build.1', '1.0.0-rc.1')).toBe('1.0.0+build.1');
+    expect(getGreaterVersion('1.0.0-rc.1', '1.0.0+build.1')).toBe('1.0.0+build.1');
+  });
+
   it('treats v-prefixed versions consistently with bare numbers', () => {
     expect(getGreaterVersion('v2.0.0', 'v1.0.0')).toBe('v2.0.0');
+    expect(getGreaterVersion('v2.0.0', '10.0.0')).toBe('10.0.0');
   });
 });
 
 describe('sortAndGroupVersionsInModel', () => {
+  it('sorts pre-release and stable versions numerically inside grouped models', () => {
+    const result = sortAndGroupVersionsInModel([
+      { name: 'foo', version: ['v1beta2', 'v1beta10', 'v1'] },
+      { name: 'bar', version: ['1.0.0-beta.1', '1.0.0-beta.1a', '1.0.0'] },
+    ]);
+
+    expect(result[0].version).toEqual([WILDCARD_V, 'v1', 'v1beta10', 'v1beta2']);
+    expect(result[1].version).toEqual([WILDCARD_V, '1.0.0', '1.0.0-beta.1a', '1.0.0-beta.1']);
+  });
+
   it('groups duplicate model names and de-duplicates versions', () => {
     const models = [
       { name: 'foo', version: '1.0.0' },
