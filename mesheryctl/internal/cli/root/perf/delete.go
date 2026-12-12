@@ -17,9 +17,11 @@ package perf
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -28,7 +30,10 @@ import (
 var deleteCmd = &cobra.Command{
 	Use:   "delete [profile-name]",
 	Short: "Delete a performance profile",
-	Long: `Delete a performance profile by its name.
+	Long: `Delete a performance profile by name or UUID. Surrounding whitespace is trimmed
+for name searches, but an exact match against the name as entered is preferred.
+Unpadded UUIDs are looked up by ID. Padded UUIDs are checked as names first and
+fall back to an ID lookup only when no matching name is found.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/delete`,
 	Example: `
 // Delete a performance profile (asks for confirmation)
@@ -44,6 +49,11 @@ mesheryctl perf delete test-3 --yes
 		if len(args) > 1 {
 			return ErrorArgumentOverflow()
 		}
+		requestedName := args[0]
+		profileName := strings.TrimSpace(requestedName)
+		if profileName == "" {
+			return ErrNoProfileName()
+		}
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -52,46 +62,81 @@ mesheryctl perf delete test-3 --yes
 		baseURL := mctlCfg.GetBaseMesheryURL()
 
 		var profile perfprofile.PerformanceProfile
-		if utils.IsUUID(args[0]) {
-			p, err := fetchPerformanceProfile(baseURL, args[0])
+		if utils.IsUUID(profileName) && requestedName == profileName {
+			p, err := fetchPerformanceProfile(baseURL, profileName)
 			if err != nil {
 				utils.Log.Error(err)
 				return err
 			}
 			profile = *p
 		} else {
-			profiles, err := fetchAllPerformanceProfiles(baseURL, url.QueryEscape(args[0]))
+			profiles, err := fetchAllPerformanceProfiles(baseURL, url.QueryEscape(profileName))
 			if err != nil {
 				utils.Log.Error(err)
 				return err
 			}
 
 			// The search is a substring match, so prefer profiles named exactly as asked.
+			// Stored names can keep surrounding spaces, so try the argument verbatim
+			// before falling back to its trimmed form.
 			matches := profiles[:0:0]
+			matchedName := requestedName
 			for _, p := range profiles {
-				if p.Name == args[0] {
+				if p.Name == requestedName {
 					matches = append(matches, p)
 				}
 			}
-			// --yes only authorizes the profile named, never a similarly named one.
-			if len(matches) == 0 && !utils.SilentFlag {
-				matches = profiles
-			}
-			if len(matches) == 0 {
-				return ErrNoProfileFound()
-			}
-			if len(matches) > 1 && utils.SilentFlag {
-				return utils.ErrFlagsInvalid(fmt.Errorf("%d profiles are named '%s'; run without --yes to choose one", len(matches), args[0]))
-			}
-
-			index := 0
-			if len(matches) > 1 {
-				index, err = userPrompt("profile", "Enter index of the profile", profilesToStringArrays(matches))
-				if err != nil {
-					return ErrUserPrompt(err)
+			if len(matches) == 0 && requestedName != profileName {
+				matchedName = profileName
+				for _, p := range profiles {
+					if p.Name == profileName {
+						matches = append(matches, p)
+					}
 				}
 			}
-			profile = matches[index]
+			if len(matches) > 1 && utils.SilentFlag {
+				return utils.ErrFlagsInvalid(fmt.Errorf("%d profiles are named '%s'; run without --yes to choose one", len(matches), matchedName))
+			}
+
+			found := false
+			if len(matches) > 0 {
+				index := 0
+				if len(matches) > 1 {
+					index, err = userPrompt("profile", "Enter index of the profile", profilesToStringArrays(matches))
+					if err != nil {
+						return ErrUserPrompt(err)
+					}
+				}
+				profile = matches[index]
+				found = true
+			} else if requestedName != profileName && utils.IsUUID(profileName) {
+				// A padded UUID argument keeps priority on a stored name with those
+				// spaces, so select by ID only when no such name exists.
+				p, err := fetchPerformanceProfile(baseURL, profileName)
+				if err != nil {
+					if meshkiterrors.GetCode(err) != ErrNoProfileFoundCode {
+						utils.Log.Error(err)
+						return err
+					}
+				} else {
+					profile = *p
+					found = true
+				}
+			}
+			// --yes only authorizes the profile named, never a similarly named one.
+			if !found {
+				if utils.SilentFlag || len(profiles) == 0 {
+					return ErrNoProfileFound()
+				}
+				index := 0
+				if len(profiles) > 1 {
+					index, err = userPrompt("profile", "Enter index of the profile", profilesToStringArrays(profiles))
+					if err != nil {
+						return ErrUserPrompt(err)
+					}
+				}
+				profile = profiles[index]
+			}
 		}
 
 		if !utils.SilentFlag {
