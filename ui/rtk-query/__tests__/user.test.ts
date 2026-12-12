@@ -303,7 +303,7 @@ describe('user endpoints', () => {
     fetchMock.mockResolvedValue(okResponse({}));
     const { api, store } = await setupStore();
     const res = await store.dispatch(api.endpoints.getLoadTestPrefs.initiate([]));
-    expect(res.data).toEqual({ c: 0, qps: 0, t: '30s', gen: 'fortio' });
+    expect(res.data).toEqual({ c: 1, qps: 0, t: '30s', gen: 'fortio' });
   });
 
   it('updateLoadTestPrefs POSTs JSON body with context and content-type', async () => {

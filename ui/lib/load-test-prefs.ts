@@ -3,7 +3,7 @@
 const validLoadGenerators = new Set(['fortio']);
 
 export const DEFAULT_LOAD_TEST_PREFS = {
-  c: 0,
+  c: 1,
   qps: 0,
   t: '30s',
   gen: 'fortio',
@@ -18,6 +18,18 @@ type LoadTestPrefsInput =
     }
   | null
   | undefined;
+
+export const toPositiveInt = (value: unknown, fallback = DEFAULT_LOAD_TEST_PREFS.c) => {
+  const parsedValue =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : NaN;
+
+  const truncated = Math.trunc(parsedValue);
+  return Number.isFinite(parsedValue) && truncated >= 1 ? truncated : fallback;
+};
 
 const toNonNegativeNumber = (value: unknown, fallback: number) => {
   const parsedValue =
@@ -51,7 +63,7 @@ const toLoadGenerator = (value: unknown) =>
     : DEFAULT_LOAD_TEST_PREFS.gen;
 
 export const normalizeLoadTestPrefs = (loadTestPrefs: LoadTestPrefsInput = {}) => ({
-  c: toNonNegativeNumber(loadTestPrefs?.c, DEFAULT_LOAD_TEST_PREFS.c),
+  c: toPositiveInt(loadTestPrefs?.c, DEFAULT_LOAD_TEST_PREFS.c),
   qps: toNonNegativeNumber(loadTestPrefs?.qps, DEFAULT_LOAD_TEST_PREFS.qps),
   t: toDuration(loadTestPrefs?.t),
   gen: toLoadGenerator(loadTestPrefs?.gen),
