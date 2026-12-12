@@ -187,7 +187,7 @@ function MesheryPatternCard_({
                     variant="caption"
                     style={{
                       fontStyle: 'italic',
-                      color: theme.palette.type === 'dark' ? 'rgba(255, 255, 255, 0.7)' : '#647881',
+                      color: theme.palette.text.secondary,
                     }}
                     data-testid="pattern-card-modified-on"
                   >
@@ -439,7 +439,7 @@ function MesheryPatternCard_({
                       variant="caption"
                       style={{
                         fontStyle: 'italic',
-                        color: `${theme.palette.type === 'dark' ? 'rgba(255, 255, 255, 0.7)' : '#647881'}`,
+                        color: theme.palette.text.secondary,
                       }}
                       data-testid="pattern-card-created-at"
                     >
@@ -459,7 +459,7 @@ function MesheryPatternCard_({
                       onClick={(ev) => genericClickHandler(ev, updateHandler)}
                       data-testid="pattern-btn-save"
                     >
-                      <Save fill={theme.palette.background.constant.white} />
+                      <Save fill={theme.palette.icon.default} />
                     </IconButton>
                   </CustomTooltip>
 
@@ -470,7 +470,7 @@ function MesheryPatternCard_({
                       onClick={(ev) => genericClickHandler(ev, deleteHandler)}
                       data-testid="pattern-btn-delete"
                     >
-                      <DeleteIcon fill={theme.palette.background.constant.white} />
+                      <DeleteIcon fill={theme.palette.icon.default} />
                     </IconButton>
                   </CustomTooltip>
                 </UpdateDeleteButtons>
