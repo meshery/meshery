@@ -137,7 +137,7 @@
               <td class="{{ $status_class }}">{{ index .Params "timestamp" }}</td>
               <td style="white-space:nowrap;"><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}">{{ $comp }}</a></td>
               <td><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}/releases">{{ $version }}</a></td>
-              <td><a href="https://github.com/meshery/meshery/releases/tag/{{ index .Params "meshery-server-version" }}">{{ index .Params "meshery-server-version" }}</a></td>
+              <td>{{ with index .Params "meshery-server-version" }}<a href="https://github.com/meshery/meshery/releases/tag/{{ . }}">{{ . }}</a>{{ end }}</td>
               {{- $service_mesh := index .Params "service-mesh" | lower -}}
               {{- $adapter_page := site.GetPage (printf "extensions/adapters/%s" $service_mesh) -}}
               <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
@@ -201,7 +201,7 @@
             <td class="{{ $status_class }}">{{ index .Params "timestamp" }}</td>
             <td style="white-space:nowrap;"><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}">{{ $comp }}</a></td>
             <td><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}/releases/tag/{{ index .Params "meshery-component-version" }}">{{ index .Params "meshery-component-version" }}</a></td>
-            <td><a href="https://github.com/meshery/meshery/releases/tag/{{ index .Params "meshery-server-version" }}">{{ index .Params "meshery-server-version" }}</a></td>
+            <td>{{ with index .Params "meshery-server-version" }}<a href="https://github.com/meshery/meshery/releases/tag/{{ . }}">{{ . }}</a>{{ end }}</td>
             {{- $service_mesh := index .Params "service-mesh" | lower -}}
             {{- $adapter_page := site.GetPage (printf "extensions/adapters/%s" $service_mesh) -}}
             <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
