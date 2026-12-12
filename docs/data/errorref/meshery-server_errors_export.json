@@ -4597,6 +4597,15 @@
         "short_description": "Configured PROVIDER names more than one registered provider",
         "probable_cause": "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName",
         "suggested_remediation": "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
+      },
+      "1523": {
+        "name": "ErrMigrateConnectionTypeColumnCode",
+        "code": "1523",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not copy connection types into the column it now reads them from",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       }
     }
   }
