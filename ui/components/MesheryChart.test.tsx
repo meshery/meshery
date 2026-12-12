@@ -116,4 +116,41 @@ describe('MesheryChart', () => {
   it('renders without crashing when data is undefined', () => {
     expect(() => render(<MesheryChart rawdata={{}} data={[]} />)).not.toThrow();
   });
+
+  it('displays "No latency samples" when a single Fortio result has an empty histogram', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          {
+            StartTime: 1,
+            DurationHistogram: { Count: 0, Data: [] },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('No latency samples')).toBeInTheDocument();
+  });
+
+  it('displays "A: No latency samples" and still calls generateMock when comparing an empty result with a non-empty result', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          {
+            StartTime: 1,
+            DurationHistogram: { Count: 0, Data: [] },
+          },
+          {
+            StartTime: 2,
+            DurationHistogram: { Count: 10, Data: [{ Start: 0.001, End: 0.002, Count: 10 }] },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('A: No latency samples')).toBeInTheDocument();
+    expect(generateMock).toHaveBeenCalled();
+  });
 });
