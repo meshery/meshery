@@ -3,13 +3,18 @@ package design
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/pkg/errors"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestApplyCmd verifies the output and errors of design apply for local files.
@@ -148,7 +153,7 @@ func TestApplyCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio%20Service%20Mesh",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio+Service+Mesh",
 					Response:     "list.design.local.api.response.golden",
 					ResponseCode: 200,
 				},
@@ -169,7 +174,7 @@ func TestApplyCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio Service Mesh",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio+Service+Mesh",
 					Response:     "list.design.local.api.response.golden",
 					ResponseCode: 200,
 				},
@@ -223,4 +228,64 @@ func TestApplyCmd(t *testing.T) {
 
 	// Run tests
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, currDir, "design", resetVariables)
+}
+
+func TestApplyCmdEncodesSearchTerm(t *testing.T) {
+	t.Run("whitespace-only name is rejected without making a request", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		defer utils.StopMockery(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		defer resetVariables()
+		defer utils.ResetCommandFlags(DesignCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		var requestCount int
+		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern",
+			func(_ *http.Request) (*http.Response, error) {
+				requestCount++
+				return httpmock.NewStringResponse(http.StatusOK, `{"patterns":[]}`), nil
+			})
+
+		DesignCmd.SetArgs([]string{"apply", "   "})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Equal(t, 0, requestCount)
+	})
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantSearch string
+	}{
+		{name: "reserved characters", args: []string{"apply", "a&b#c%"}, wantSearch: "a&b#c%"},
+		{name: "injected query param", args: []string{"apply", "a&page=99"}, wantSearch: "a&page=99"},
+		{name: "trimmed quoted spaces", args: []string{"apply", "  my design  "}, wantSearch: "my design"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			defer resetVariables()
+			defer utils.ResetCommandFlags(DesignCmd, t)
+			utils.TokenFlag = utils.GetToken(t)
+
+			var queries []url.Values
+			httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/pattern",
+				func(req *http.Request) (*http.Response, error) {
+					queries = append(queries, req.URL.Query())
+					return httpmock.NewStringResponse(http.StatusOK, `{"patterns":[]}`), nil
+				})
+
+			DesignCmd.SetArgs(tt.args)
+			err := DesignCmd.Execute()
+			require.Error(t, err)
+			utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(tt.wantSearch))
+
+			require.Len(t, queries, 1)
+			assert.Equal(t, []string{tt.wantSearch}, queries[0]["search"])
+			assert.Equal(t, []string{"pattern_file"}, queries[0]["populate"])
+		})
+	}
 }
