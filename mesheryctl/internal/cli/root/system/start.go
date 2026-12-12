@@ -223,6 +223,27 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 		if err := resetMesheryConfig(); err != nil {
 			return nil, nil, "", "", "", ErrResetMeshconfig(err)
 		}
+		// The in-memory config (mctlCfg) and current context were loaded before
+		// resetMesheryConfig rewrote the config file, so they are stale. Reload the
+		// config and re-derive the current context to use the freshly reset values.
+		mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			return nil, nil, "", "", "", errors.Wrap(err, "error processing config")
+		}
+
+		if tempContext != "" {
+			if err := mctlCfg.SetCurrentContext(tempContext); err != nil {
+				return nil, nil, "", "", "", errors.Wrap(err, "failed to set temporary context")
+			}
+		}
+
+		currCtx, err = mctlCfg.GetCurrentContext()
+		if err != nil {
+			return nil, nil, "", "", "", errors.Wrap(err, "failed to get current context after reset")
+		}
+		if providerFlag != "" {
+			currCtx.SetProvider(providerFlag)
+		}
 	}
 
 	callbackURL := viper.GetString(pkgconstants.CallbackURLENV)
