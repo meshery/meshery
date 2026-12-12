@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', async () => {
   const { default: Box } = await import('@mui/material/Box');
+  const actual = await vi.importActual<typeof import('@sistent/sistent')>('@sistent/sistent');
   return {
+    PermissionProvider: actual.PermissionProvider,
+    SistentThemeProvider: actual.SistentThemeProvider,
     ArrowDropDownIcon: () => <svg data-testid="dropdown-icon" />,
     Button: ({ children, onClick, permissionKey, permissionAction, ...rest }: any) => (
       <button
@@ -32,21 +35,32 @@ vi.mock('@sistent/sistent', async () => {
         </button>
       </div>
     ),
-    MenuItem: ({ children, onClick, disabled, sx, ...rest }: any) => (
-      <li>
-        <Box
-          component="button"
-          type="button"
+    MenuItem: ({ children, onClick, disabled, sx, permissionKey, ...rest }: any) =>
+      permissionKey ? (
+        <actual.MenuItem
           onClick={onClick}
           disabled={disabled}
           sx={sx}
+          permissionKey={permissionKey}
           {...rest}
         >
           {children}
-        </Box>
-      </li>
-    ),
-    MenuList: ({ children }: any) => <ul>{children}</ul>,
+        </actual.MenuItem>
+      ) : (
+        <li>
+          <Box
+            component="button"
+            type="button"
+            onClick={onClick}
+            disabled={disabled}
+            sx={sx}
+            {...rest}
+          >
+            {children}
+          </Box>
+        </li>
+      ),
+    MenuList: ({ children }: any) => <actual.MenuList>{children}</actual.MenuList>,
     Paper: ({ children, sx }: any) => (
       <Box data-testid="paper" sx={sx}>
         {children}
@@ -57,6 +71,7 @@ vi.mock('@sistent/sistent', async () => {
 });
 
 import ActionButton from './ActionButton';
+import { PermissionProvider, SistentThemeProvider } from '@sistent/sistent';
 
 describe('ActionButton', () => {
   it('renders the default Action button', () => {
@@ -166,5 +181,30 @@ describe('ActionButton', () => {
       minWidth: '160px',
       paddingRight: '36px',
     });
+  });
+  it('reserves the label gutter beside the real shield for a denied split-button action', () => {
+    const permissionKey = { id: 'deploy', function: 'design' };
+    const can = vi.fn(() => false);
+    render(
+      <SistentThemeProvider>
+        <PermissionProvider userHasPermission={can}>
+          <ActionButton
+            defaultActionClick={vi.fn()}
+            options={[
+              { label: 'Restricted Deploy', icon: <svg />, onClick: vi.fn(), permissionKey },
+            ]}
+          />
+        </PermissionProvider>
+      </SistentThemeProvider>,
+    );
+    fireEvent.click(screen.getByTestId('action-btn-toggle'));
+    const item = screen.getByRole('menuitem', { name: 'Restricted Deploy' });
+    const shield = screen.getByTestId('SecurityIcon');
+    expect(can).toHaveBeenCalledWith(permissionKey);
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).toHaveStyle({ minWidth: '160px', paddingRight: '36px' });
+    expect(shield.parentElement).toHaveStyle({ position: 'absolute', right: '8px' });
+    expect(shield.parentElement?.parentElement).toContainElement(item);
+    expect(shield.parentElement?.parentElement).toHaveStyle({ position: 'relative' });
   });
 });
