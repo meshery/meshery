@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isEmptyAtAllDepths, findNestedObject, filterEmptyFields } from '../objects';
+import { isEmptyAtAllDepths, findNestedObject, filterEmptyFields, isSoftDeleted } from '../objects';
 
 describe('isEmptyAtAllDepths', () => {
   it('treats nullish / empty primitives as empty', () => {
@@ -109,5 +109,28 @@ describe('filterEmptyFields', () => {
     const result = filterEmptyFields(data);
     expect(result).not.toBe(data);
     expect(data).toEqual({ a: '', b: 'keep' });
+  });
+});
+
+describe('isSoftDeleted', () => {
+  it('returns false for null, undefined, or empty string', () => {
+    expect(isSoftDeleted(null)).toBe(false);
+    expect(isSoftDeleted(undefined)).toBe(false);
+    expect(isSoftDeleted('')).toBe(false);
+  });
+
+  it('handles SQL/GORM nullable time objects', () => {
+    expect(isSoftDeleted({ Valid: false })).toBe(false);
+    expect(isSoftDeleted({ Time: '0001-01-01T00:00:00Z', Valid: false })).toBe(false);
+    expect(isSoftDeleted({ Time: '2026-01-15T12:00:00Z', Valid: true })).toBe(true);
+  });
+
+  it('handles ISO timestamp strings', () => {
+    expect(isSoftDeleted('2026-01-15T12:00:00Z')).toBe(true);
+  });
+
+  it('treats the Go zero-time string as not deleted', () => {
+    expect(isSoftDeleted('0001-01-01T00:00:00Z')).toBe(false);
+    expect(isSoftDeleted('0001-01-01T00:00:00.000Z')).toBe(false);
   });
 });
