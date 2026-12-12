@@ -59,8 +59,8 @@ func TestDeployMesh(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
-			Name: "Test Deploy Cilium Service Mesh with a hyphenated name",
-			Args: []string{"deploy", "cilium-service-mesh"},
+			Name: "Test Deploy Cilium Service Mesh",
+			Args: []string{"deploy", "cilium service mesh"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -80,8 +80,8 @@ func TestDeployMesh(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
-			Name: "Test Deploy Cilium Service Mesh",
-			Args: []string{"deploy", "cilium", "service", "mesh"},
+			Name: "Test Deploy Cilium Service Mesh with a hyphenated name",
+			Args: []string{"deploy", "cilium-service-mesh"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",

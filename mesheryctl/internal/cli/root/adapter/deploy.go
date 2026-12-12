@@ -29,6 +29,9 @@ var linkDocMeshDeploy = map[string]string{
 	"caption": "Usage of mesheryctl adapter deploy",
 }
 
+var deployUsageMsg = `Usage: mesheryctl adapter deploy [mesh-name] [flags]
+Run 'mesheryctl adapter deploy --help' to see detailed help message`
+
 var (
 	meshName  string
 	deployCmd = &cobra.Command{
@@ -49,6 +52,7 @@ mesheryctl adapter deploy linkerd --namespace linkerd-ns
 mesheryctl adapter deploy linkerd --watch
 		`,
 		Annotations: linkDocMeshDeploy,
+		Args:        validateAdapterArgs(deployUsageMsg),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			utils.Log.Info("Verifying prerequisites...")
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
