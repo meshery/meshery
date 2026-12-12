@@ -369,6 +369,9 @@ func (h *Handler) EvaluateDesign(
 	relationshipPolicyEvalPayload pattern.EvaluationRequest,
 	evalIterations int,
 ) (pattern.EvaluationResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
 
 	// hydrate the design file components from the registry if needed.
 	// meshkit's patternHelpers.HydratePattern is typed against
@@ -810,12 +813,12 @@ func runRelationshipEvaluation(
 	eval func() (pattern.EvaluationResponse, error),
 	respCh chan<- pattern.EvaluationResponse,
 	errCh chan<- error,
-) {
+) evalResult {
 	if ctx.Err() != nil {
-		err := evalContextError(ctx)
-		tracker.publish(designKey, evalResult{err: err, timeout: timeout})
-		errCh <- err
-		return
+		result := evalResult{err: evalContextError(ctx), timeout: timeout}
+		tracker.publish(designKey, result)
+		errCh <- result.err
+		return result
 	}
 
 	resultCh := make(chan evalResult, 1)
@@ -853,9 +856,10 @@ func runRelationshipEvaluation(
 	tracker.publish(designKey, result)
 	if result.err != nil {
 		errCh <- result.err
-		return
+		return result
 	}
 	respCh <- result.resp
+	return result
 }
 
 func (h *Handler) EvaluateRelationshipPolicy(
@@ -963,6 +967,7 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	}
 
 	evalStart := time.Now()
+	serverURL := models.ServerURLFromRequest(r)
 	evalRespChan := make(chan pattern.EvaluationResponse, 1)
 	evalErrChan := make(chan error, 1)
 
@@ -973,7 +978,7 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(r.Context()), evalTimeout)
 	go func() {
 		defer cancelWork()
-		runRelationshipEvaluation(
+		published := runRelationshipEvaluation(
 			workCtx,
 			h.log,
 			h.evalTracker,
@@ -989,6 +994,30 @@ func (h *Handler) EvaluateRelationshipPolicy(
 			evalRespChan,
 			evalErrChan,
 		)
+		if published.err != nil || provider == nil {
+			return
+		}
+
+		// Record the event here so it exists even if the leader's client disconnected.
+		evaluationResponse := published.resp
+		evalDuration := time.Since(evalStart)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if h.log != nil {
+						h.log.Error(fmt.Errorf("recovered from panic in PersistEvent: %v", r))
+					}
+				}
+			}()
+			// the event carries the design's identity and an evaluation summary, never the design itself
+			description := fmt.Sprintf("Relationship evaluation complete: %d changes in '%s' at version '%s'", len(evaluationResponse.Actions), evaluationResponse.Design.Name, evaluationResponse.Design.Version)
+			event := eventBuilder.WithDescription(description).
+				WithMetadata(buildPolicyEvaluationEventMetadata(evaluationResponse, serverURL, evalDuration)).
+				WithSeverity(events.Informational).Build()
+			if event != nil {
+				_, _ = provider.PersistEvent(*event, token)
+			}
+		}()
 	}()
 
 	select {
@@ -998,25 +1027,6 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		return
 
 	case evaluationResponse := <-evalRespChan:
-		evalDuration := time.Since(evalStart)
-		// the event carries the design's identity and an evaluation summary, never the design itself
-		description := fmt.Sprintf("Relationship evaluation complete: %d changes in '%s' at version '%s'", len(evaluationResponse.Actions), evaluationResponse.Design.Name, evaluationResponse.Design.Version)
-		event := eventBuilder.WithDescription(description).
-			WithMetadata(buildPolicyEvaluationEventMetadata(evaluationResponse, models.ServerURLFromRequest(r), evalDuration)).
-			WithSeverity(events.Informational).Build()
-		if provider != nil && event != nil {
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						if h.log != nil {
-							h.log.Error(fmt.Errorf("recovered from panic in PersistEvent: %v", r))
-						}
-					}
-				}()
-				_, _ = provider.PersistEvent(*event, token)
-			}()
-		}
-
 		h.writeEvaluationResult(rw, evalResult{resp: evaluationResponse})
 	case <-r.Context().Done():
 		h.writeEvalCtxError(rw, r.Context(), evalTimeout)

@@ -38,8 +38,17 @@ func newEvaluationTracker() *evaluationTracker {
 // acquireSlot waits for room to run an evaluation and gives up when ctx ends.
 // Each successful call must be paired with releaseSlot.
 func (t *evaluationTracker) acquireSlot(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	select {
 	case t.slots <- struct{}{}:
+		// select picks at random when both cases are ready, so recheck ctx.
+		if err := ctx.Err(); err != nil {
+			<-t.slots
+			return err
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

@@ -1511,6 +1511,17 @@ func TestEvaluateRelationshipPolicy_DifferentBodiesAreNotCoalesced(t *testing.T)
 	}
 }
 
+func TestAcquireSlot_RejectsEndedContextEvenWithFreeSlot(t *testing.T) {
+	tracker := newEvaluationTracker()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	for range 200 {
+		require.ErrorIs(t, tracker.acquireSlot(ctx), context.Canceled)
+		require.Empty(t, tracker.slots)
+	}
+}
+
 func TestEvaluateRelationshipPolicy_EvaluationWaitsForFreeSlot(t *testing.T) {
 	h, gate := newGatedEvalHandler(t)
 	h.evalTracker.slots = make(chan struct{}, 1)
@@ -1539,23 +1550,14 @@ func TestEvaluateRelationshipPolicy_WaitingForSlotTimesOutWithoutRunning(t *test
 	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "300ms")
 	h, gate := newGatedEvalHandler(t)
 	h.evalTracker.slots = make(chan struct{}, 1)
-	designID := uuid.Must(uuid.NewV4())
-	body := func(name string) string {
-		return fmt.Sprintf(`{"design":{"id":"%s","name":"%s","version":"1.0.0"}}`, designID, name)
-	}
+	h.evalTracker.slots <- struct{}{}
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"queued","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
 
-	first := serveEvaluation(context.Background(), h, body("first"))
-	awaitEvaluation(t, gate)
-	second := serveEvaluation(context.Background(), h, body("second"))
+	rec := awaitResponse(t, serveEvaluation(context.Background(), h, body))
 
-	assert.Equal(t, http.StatusGatewayTimeout, awaitResponse(t, second).Code)
-	assert.Equal(t, http.StatusGatewayTimeout, awaitResponse(t, first).Code)
-
-	gate.open()
-	require.Eventually(t, func() bool {
-		return len(h.evalTracker.slots) == 0
-	}, 5*time.Second, time.Millisecond)
+	assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
 	assert.Empty(t, gate.entered)
+	assert.Len(t, h.evalTracker.slots, 1)
 }
 
 func TestEvaluateRelationshipPolicy_LeaderCancelDoesNotFailFollower(t *testing.T) {
@@ -1690,7 +1692,7 @@ func TestRunRelationshipEvaluation_ResultAfterDeadlineIsDiscarded(t *testing.T) 
 	respCh := make(chan pattern.EvaluationResponse, 1)
 	errCh := make(chan error, 1)
 
-	runRelationshipEvaluation(
+	published := runRelationshipEvaluation(
 		ctx,
 		newTestLogger(t),
 		tracker,
@@ -1704,6 +1706,7 @@ func TestRunRelationshipEvaluation_ResultAfterDeadlineIsDiscarded(t *testing.T) 
 		errCh,
 	)
 
+	assert.ErrorIs(t, published.err, errEvalTimeout)
 	assert.Empty(t, respCh)
 	assert.ErrorIs(t, receive(t, errCh), errEvalTimeout)
 	followerRes := receive(t, waitCh)
@@ -1808,8 +1811,8 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 		)
 
 		assert.False(t, evalCalled)
-		assert.ErrorIs(t, <-errCh, errEvalTimeout)
-		assert.ErrorIs(t, (<-waitCh).err, errEvalTimeout)
+		assert.ErrorIs(t, receive(t, errCh), errEvalTimeout)
+		assert.ErrorIs(t, receive(t, waitCh).err, errEvalTimeout)
 	})
 
 	t.Run("pre-start cancel maps to context.Canceled", func(t *testing.T) {
@@ -1839,10 +1842,10 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 		)
 
 		assert.False(t, evalCalled)
-		err := <-errCh
+		err := receive(t, errCh)
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.NotErrorIs(t, err, errEvalTimeout)
-		followerRes := <-waitCh
+		followerRes := receive(t, waitCh)
 		assert.ErrorIs(t, followerRes.err, context.Canceled)
 		assert.NotErrorIs(t, followerRes.err, errEvalTimeout)
 	})
