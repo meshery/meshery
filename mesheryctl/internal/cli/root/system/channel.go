@@ -37,8 +37,9 @@ func PrintChannelAndVersionToStdout(ctx config.Context, contextName string) stri
 	return fmt.Sprintf("Context: %v\nChannel: %v\nVersion: %v", contextName, ctx.Channel, ctx.Version)
 }
 
-// IsBetaOrStable to determine which release channel is being used
-func IsBetaOrStable(str string) bool {
+// IsValidReleaseChannel reports whether str is a valid Meshery release channel.
+// Meshery supports two release channels: "stable" and "edge".
+func IsValidReleaseChannel(str string) bool {
 	return str == "edge" || str == "stable"
 }
 
@@ -53,7 +54,7 @@ func validateChannelArgs(subcommand string) func(cmd *cobra.Command, args []stri
 		channelVersion := args[0]
 		channelNameSeparated := strings.SplitN(channelVersion, "-", 2)
 
-		if !IsBetaOrStable(channelNameSeparated[0]) {
+		if !IsValidReleaseChannel(channelNameSeparated[0]) {
 			return ErrSystemSetInvalidReleaseChannel(channelNameSeparated[0])
 		}
 
@@ -152,7 +153,7 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 
 		channelNameSeparated := strings.SplitN(channelVersion, "-", 2)
 
-		if !IsBetaOrStable(channelNameSeparated[0]) {
+		if !IsValidReleaseChannel(channelNameSeparated[0]) {
 			return ErrSystemSetInvalidReleaseChannel(channelNameSeparated[0])
 		}
 
