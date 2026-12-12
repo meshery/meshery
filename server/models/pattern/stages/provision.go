@@ -93,8 +93,12 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 				return false
 			}
 
+			ccpCtx := ctx
+			if data.Ctx == nil {
+				ccpCtx = nil
+			}
 			ccp := CompConfigPair{
-				Context: ctx,
+				Context: ccpCtx,
 			}
 
 			// meshkit's orchestration.EnrichComponentWithMesheryMetadata operates

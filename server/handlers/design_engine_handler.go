@@ -242,6 +242,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			opIsDelete: opts.IsDelete,
 		}
 		sap := &serviceActionProvider{
+			ctx:                    opts.Context,
 			token:                  token,
 			log:                    opts.Log,
 			provider:               opts.Provider,
@@ -332,6 +333,9 @@ func (sip *serviceInfoProvider) IsDelete() bool {
 }
 
 type serviceActionProvider struct {
+	// ctx is the per-operation request context set in _processPattern. It
+	// must not outlive that operation or be shared across requests.
+	ctx      context.Context
 	token    string
 	log      logger.Handler
 	provider models.Provider
@@ -573,6 +577,19 @@ func getComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
 	return fmt.Sprintf("%s.%s", "settings", path)
 }
 
+// operationContext returns ctx when non-nil, otherwise falls back to the
+// per-operation context stored on sap, or context.Background() if neither is
+// available.
+func (sap *serviceActionProvider) operationContext(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
+	}
+	if sap.ctx != nil {
+		return sap.ctx
+	}
+	return context.Background()
+}
+
 func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patterns.DeploymentMessagePerContext, error) { // Marshal the component
 	// jsonComp, err := json.Marshal(ccp.Component)
 	// if err != nil {
@@ -601,10 +618,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			for _, v := range sap.ctxTokubeconfig {
 				kconfigs = append(kconfigs, v)
 			}
-			ctx := ccp.Context
-			if ctx == nil {
-				ctx = context.TODO()
-			}
+			ctx := sap.operationContext(ccp.Context)
 			resp, err := patterns.Process(
 				ctx,
 				kconfigs,
@@ -631,10 +645,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			return nil, fmt.Errorf("error execute operation on %v: %v", host, err)
 		}
 
-		ctx := ccp.Context
-		if ctx == nil {
-			ctx = context.TODO()
-		}
+		ctx := sap.operationContext(ccp.Context)
 		msg, err := sap.provisionOnAdapter(ctx, hostName, hostPort, ccp.Component)
 		if err != nil {
 			return nil, err
@@ -648,9 +659,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 // provisionOnAdapter provisions comp through one gRPC adapter, closing its client
 // on return so hosts do not hold connections open until Provision ends.
 func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostName string, hostPort int, comp component.ComponentDefinition) (patterns.DeploymentMessagePerContext, error) {
-	if ctx == nil {
-		ctx = context.TODO()
-	}
+	ctx = sap.operationContext(ctx)
 	addr := hostName
 	if hostPort != 0 {
 		addr += ":" + strconv.Itoa(hostPort)
