@@ -166,8 +166,10 @@ func TestPreflightCheckPassesWhenOnlyOtherPlatformChecksFail(t *testing.T) {
 	buf := setupSystemOutCmdTest(t)
 	t.Setenv("DOCKER_HOST", startFakeDockerDaemon(t))
 	// A kubeconfig that does not exist makes the Kubernetes checks fail on
-	// every machine.
+	// every machine. MeshKit tries the in-cluster config first, so also unset
+	// KUBERNETES_SERVICE_HOST in case the tests run inside a pod.
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing-kubeconfig"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	t.Cleanup(func() {
 		failure = 0
 		systemCheckFlags = cmdSystemCheckFlags{}
