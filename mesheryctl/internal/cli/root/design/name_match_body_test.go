@@ -52,7 +52,7 @@ func TestApplyDeploysTheExactNameDesignFromThePageTwo(t *testing.T) {
 	defer func() { file, skipSave = originalFile, originalSkipSave }()
 	file, skipSave = "", false
 
-	require.NoError(t, applyCmd.RunE(applyCmd, []string{"nginx"}))
+	require.NoError(t, applyCmd.RunE(applyCmd, []string{" nginx "}))
 
 	var deployed struct {
 		PatternFile string `json:"patternFile"`
