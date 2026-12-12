@@ -568,7 +568,7 @@
         "long_description": "",
         "short_description": "invalid load test url: ",
         "probable_cause": "URL for load test could be invalid.",
-        "suggested_remediation": "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "suggested_remediation": "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       },
       "1064": {
         "name": "ErrVersionCompareCode",
