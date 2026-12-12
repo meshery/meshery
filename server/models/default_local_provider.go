@@ -67,9 +67,11 @@ type DefaultLocalProvider struct {
 
 	MeshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode
 
-	// mu guards concurrent access to Extensions: InstallExtension and
-	// RemoveExtension take the write lock to mutate it, while readers such as
-	// GetProviderCapabilities/GetProviderProperties take the read lock.
+	// mu guards concurrent access to ProviderProperties (including Extensions):
+	// writers such as Initialize, InstallExtension, RemoveExtension, and
+	// SetProviderProperties take the write lock, while readers such as Name,
+	// Description, GetProviderType, PackageLocation, GetProviderCapabilities,
+	// and GetProviderProperties take the read lock.
 	mu sync.RWMutex
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
@@ -236,6 +238,9 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 
 // Initialize will initialize the local provider
 func (l *DefaultLocalProvider) Initialize() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
 	l.ProviderName = LocalProviderName
 	l.ProviderDescription = []string{
 		"Built-in - no external services required",
@@ -257,6 +262,8 @@ func (l *DefaultLocalProvider) Initialize() {
 
 // Name - Returns Provider's friendly name
 func (l *DefaultLocalProvider) Name() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return l.ProviderName
 }
 
@@ -266,11 +273,15 @@ func (l *DefaultLocalProvider) GetProviderURL() string {
 
 // Description - returns a short description of the provider for display in the Provider UI
 func (l *DefaultLocalProvider) Description() []string {
-	return l.ProviderDescription
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return cloneSlice(l.ProviderDescription)
 }
 
 // GetProviderType - Returns ProviderType
 func (l *DefaultLocalProvider) GetProviderType() ProviderType {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return l.ProviderType
 }
 
@@ -318,19 +329,25 @@ func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUr
 }
 
 func (l *DefaultLocalProvider) SetProviderProperties(providerProperties ProviderProperties) {
-	l.ProviderProperties = providerProperties
+	clonedProperties := cloneProviderProperties(providerProperties)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ProviderProperties = clonedProperties
 }
 
 // GetProviderProperties - Returns all the provider properties required
 func (l *DefaultLocalProvider) GetProviderProperties() ProviderProperties {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.ProviderProperties
+	return cloneProviderProperties(l.ProviderProperties)
 }
 
 // PackageLocation returns the location of where the package for the current
 // provider is located
 func (l *DefaultLocalProvider) PackageLocation() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return filepath.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
 }
 

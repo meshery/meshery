@@ -5,12 +5,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // newTestLocalProvider returns an initialized DefaultLocalProvider with
@@ -414,5 +418,46 @@ func TestPersistLocalProviderCapabilitiesForUser_NilSafety(t *testing.T) {
 	nilUser := &models.User{ID: uuid.Nil}
 	if err := persistLocalProviderCapabilitiesForUser(nilUser, nil); err != nil {
 		t.Fatalf("expected nil error for zero-UUID user, got %v", err)
+	}
+}
+
+func TestInstallExtensionHandler_ConcurrentPersistCapabilities_NoRace(t *testing.T) {
+	dsn := "file:ext_install_race_" + uuid.Must(uuid.NewV4()).String() + "?mode=memory&cache=shared"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&models.UserCapabilities{}))
+
+	lp := newTestLocalProvider()
+	lp.UserCapabilitiesPersister = &models.UserCapabilitiesPersister{DB: &database.Handler{DB: db}}
+	h := newTestHandler(t, map[string]models.Provider{"Local": lp}, "")
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	const workers = 4
+	const iterations = 20
+	codes := make(chan int, workers*iterations)
+
+	var wg sync.WaitGroup
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				payload := `{"extType":"account","extensionMetadata":{"title":"Custom Account Extension"}}`
+				req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(payload))
+				rec := httptest.NewRecorder()
+				h.InstallExtensionHandler(rec, req, nil, user, lp)
+				codes <- rec.Code
+			}
+		}()
+	}
+	wg.Wait()
+	close(codes)
+
+	for code := range codes {
+		require.Equal(t, http.StatusOK, code)
 	}
 }
