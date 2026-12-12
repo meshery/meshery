@@ -141,6 +141,10 @@ func TestPreflightCheckFailsWhenPrerequisitesNotMet(t *testing.T) {
 	// check fails the same way on every machine, including CI runners that
 	// have Docker.
 	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "no-docker.sock"))
+	// The Kubernetes checks still run after Docker fails; keep them off any
+	// real cluster, as in the passing-path test.
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing-kubeconfig"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	t.Cleanup(func() {
 		failure = 0
 		systemCheckFlags = cmdSystemCheckFlags{}
