@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshkit/models/patterns"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -127,6 +128,31 @@ func TestDeployCmd(t *testing.T) {
 			ExpectError:    true,
 			IsOutputGolden: false,
 			ExpectedError:  ErrDesignNotFound("nonexistent-design"),
+		},
+		{
+			Name:             "given malformed pattern file when design deploy by name then throw parse error",
+			Args:             []string{"deploy", "malformed-design"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern/types",
+					Response:     "view.designTypes.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=malformed-design",
+					Response:     "deploy.invalidPattern.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError: func() error {
+				_, err := patterns.GetPatternFormat("{\n  invalid: [yaml")
+				return ErrParseDesignFile(err)
+			}(),
 		},
 	}
 
