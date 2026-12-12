@@ -39,9 +39,6 @@ jobs:
       - name: Install binaryen (wasm-opt)
         run: sudo apt-get update && sudo apt-get install -y binaryen
 
-      - name: Build client-side relationship policy engine (WASM)
-        run: make wasm-engine
-
       - name: Build UIs
         run: make ui-build
           
