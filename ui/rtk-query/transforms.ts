@@ -1,3 +1,11 @@
+import { normalizeStaticImagePath } from '@/utils/fallback';
+
+const pickValidKindLogo = (...candidates: unknown[]): string | undefined =>
+  candidates.find(
+    (candidate): candidate is string =>
+      typeof candidate === 'string' && Boolean(normalizeStaticImagePath(candidate)),
+  );
+
 type PaginatedCollectionResponse<TCollectionKey extends string, TItem> = Partial<
   Record<TCollectionKey, TItem[]>
 > & {
@@ -103,7 +111,7 @@ export const normalizeKubernetesContextsResponse = (response?: KubernetesContext
           createdAt: context.createdAt ?? context.created_at,
           connectionId: context.connectionId ?? context.connection_id,
           isCurrentContext: context.isCurrentContext ?? context.is_current_context,
-          kindLogo: context.kindLogo ?? context.kind_logo,
+          kindLogo: pickValidKindLogo(context.kindLogo, context.kind_logo),
         }))
       : [],
   };
@@ -143,11 +151,12 @@ export const connectionsToK8sContexts = (connections?: KubernetesConnection[]) =
       // surfaced so consumers can gate on it (e.g. only poll controller status
       // for connected connections).
       connectionStatus: connection.status,
-      kindLogo:
-        connection.kindLogo ??
-        connection.kind_logo ??
-        (connection.metadata as { kindLogo?: string; kind_logo?: string } | null)?.kindLogo ??
+      kindLogo: pickValidKindLogo(
+        connection.kindLogo,
+        connection.kind_logo,
+        (connection.metadata as { kindLogo?: string; kind_logo?: string } | null)?.kindLogo,
         (connection.metadata as { kindLogo?: string; kind_logo?: string } | null)?.kind_logo,
+      ),
       createdAt: connection.created_at ?? connection.createdAt,
       updatedAt: connection.updated_at ?? connection.updatedAt,
     }));

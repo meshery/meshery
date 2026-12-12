@@ -222,7 +222,11 @@ const View = ({ setView, resource, k8sConfig, connectionMetadataState }: Dashboa
                 iconSrc={getConnectionIconSrc(
                   connection?.kind || CoreConnectionKinds.kubernetes,
                   connectionMetadataState,
-                  (connection as { kindLogo?: string } | undefined)?.kindLogo,
+                  normalizeStaticImagePath(
+                    (connection as { kindLogo?: string } | undefined)?.kindLogo,
+                  )
+                    ? (connection as { kindLogo?: string }).kindLogo
+                    : (context as { kindLogo?: string } | undefined)?.kindLogo,
                 )}
               />
             </HeaderRight>
