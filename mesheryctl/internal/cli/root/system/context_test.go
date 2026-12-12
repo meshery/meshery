@@ -10,10 +10,25 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"gopkg.in/yaml.v3"
 )
+
+// readOnlyFS delegates reads to the wrapped filesystem but rejects any attempt
+// to open a file for writing, letting tests simulate an unwritable config
+// independently of the process's file-permission capabilities.
+type readOnlyFS struct {
+	afero.Fs
+}
+
+func (fs readOnlyFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
+		return nil, fmt.Errorf("read-only filesystem")
+	}
+	return fs.Fs.OpenFile(name, flag, perm)
+}
 
 func TestContextViewCmd(t *testing.T) {
 	resetVariables()
@@ -615,16 +630,14 @@ func TestContextSwitchCmdDoesNotReportSuccessWhenSaveFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(configPath, source, 0444); err != nil {
-		t.Fatal(err)
-	}
-	// viper.WriteConfig truncates this file in place, so a read-only file makes the
-	// save fail the same way a locked-down or missing config file would.
-	if err := os.Chmod(configPath, 0444); err != nil {
+	if err := os.WriteFile(configPath, source, 0600); err != nil {
 		t.Fatal(err)
 	}
 
 	utils.SetupCustomContextEnv(t, configPath)
+	// Writes are rejected by the filesystem wrapper itself, so the failure does
+	// not depend on the process lacking permission to override a read-only file.
+	viper.SetFs(readOnlyFS{afero.NewOsFs()})
 	t.Cleanup(viper.Reset)
 
 	buf := utils.SetupMeshkitLoggerTesting(t, false)
