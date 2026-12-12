@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/core"
 
@@ -28,7 +29,9 @@ import (
 )
 
 func (h *Handler) handleError(rw http.ResponseWriter, err error, logMsg string) {
-	h.log.Error(err)
+	if h != nil && h.log != nil {
+		h.log.Error(err)
+	}
 	// The caller supplies a human-readable logMsg describing what the server
 	// was trying to do when err fired. Wrap err with logMsg so the client-facing
 	// error field carries both the MeshKit metadata from err and the operation
@@ -44,22 +47,32 @@ func (h *Handler) sendSuccessResponse(rw http.ResponseWriter, userID core.Uuid, 
 	if errMsg != "" {
 		if message != "" {
 			response.ErrMsg = message + ", " + errMsg
-			h.log.Info(response.ErrMsg)
+			if h != nil && h.log != nil {
+				h.log.Info(response.ErrMsg)
+			}
 		} else {
-			h.log.Info(errMsg)
+			if h != nil && h.log != nil {
+				h.log.Info(errMsg)
+			}
 			response.ErrMsg = "Import " + errMsg + "."
 		}
 	} else {
 		response.ErrMsg = message
-		h.log.Info(response.ErrMsg)
+		if h != nil && h.log != nil {
+			h.log.Info(response.ErrMsg)
+		}
 	}
-	h.sendFileEvent(userID, provider, response, token)
+	if h != nil {
+		h.sendFileEvent(userID, provider, response, token)
+	}
 	rw.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(rw).Encode(response); err != nil {
 		// Response body has already been committed with StatusOK —
 		// a fresh http.Error would try to re-write headers and corrupt
 		// the in-flight JSON envelope. Log only.
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
@@ -209,10 +222,16 @@ func incrementCountersOnSuccess(mu *sync.Mutex, entityType entity.EntityType, co
 }
 
 func (h *Handler) sendErrorEvent(userID core.Uuid, provider models.Provider, description string, err error, token string) {
-	event := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(*h.SystemID).WithAction("register").WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+	systemID := uuid.Nil
+	if h != nil && h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	event := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(systemID).WithAction("register").WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
 		"error": err,
 	}).Build()
-	h.persistAndPublish(provider, token, userID, event)
+	if h != nil {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func ModelNames(response *models.RegistryAPIResponse) string {
@@ -357,17 +376,23 @@ func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, resp
 	}
 	description := truncateEventDescription(response.ErrMsg)
 
+	systemID := uuid.Nil
+	if h != nil && h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	event := events.NewEvent().
 		ActedUpon(userID).
 		FromOwner(userID).
-		FromSystem(*h.SystemID).
+		FromSystem(systemID).
 		WithAction("register").
 		WithDescription(description).
 		WithSeverity(eventType).
 		WithMetadata(metadata).
 		Build()
 
-	h.persistAndPublish(provider, token, userID, event)
+	if h != nil {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 // maxEventDescriptionChars is how many characters of a registration message
@@ -400,16 +425,22 @@ func (h *Handler) sendEventForImport(userID core.Uuid, provider models.Provider,
 		metadata["Description"] = fmt.Sprintf("Extracted %v %s for model %s\nModel can be accessed from `.meshery/models`", compsCount, componentWord, modelName)
 		description = fmt.Sprintf("Generated %d %s for model %s", compsCount, componentWord, modelName)
 	}
+	systemID := uuid.Nil
+	if h != nil && h.SystemID != nil {
+		systemID = *h.SystemID
+	}
 	event := events.NewEvent().
 		ActedUpon(userID).
 		FromOwner(userID).
-		FromSystem(*h.SystemID).
+		FromSystem(systemID).
 		WithAction("generate").
 		WithDescription(description).
 		WithSeverity(events.Informational).
 		WithMetadata(metadata).
 		Build()
-	h.persistAndPublish(provider, token, userID, event)
+	if h != nil {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 func writeMessageString(response *models.RegistryAPIResponse) string {
 	var message strings.Builder
