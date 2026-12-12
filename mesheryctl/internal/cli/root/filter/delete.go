@@ -16,6 +16,7 @@ package filter
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -27,6 +28,8 @@ var deleteCmd = &cobra.Command{
 	Use:   "delete [filter-name | ID]",
 	Short: "Delete a filter file",
 	Long: `Delete a filter file using the name or ID of a filter.
+Surrounding whitespace is trimmed, and empty or whitespace-only
+arguments are rejected.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/delete`,
 	Example: `
 // Delete the specified WASM filter file using name or ID
@@ -39,6 +42,9 @@ mesheryctl filter delete [filter-name | ID]
 		case 0:
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
 		case 1:
+			if strings.TrimSpace(args[0]) == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
+			}
 			return nil
 		default:
 			return utils.ErrInvalidArgument(fmt.Errorf("expected exactly one positional argument, got %d\n\n%s", len(args), usage))
@@ -58,13 +64,15 @@ mesheryctl filter delete [filter-name | ID]
 		var filterName string
 		var isValidName bool
 
-		filterID, isValidID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), args[0], "filter")
+		filterArg := strings.TrimSpace(args[0])
+
+		filterID, isValidID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), filterArg, "filter")
 		if err != nil {
 			return utils.ErrInvalidNameOrID(err)
 		}
 
 		if !isValidID {
-			filterName, filterID, isValidName, err = utils.ValidName(mctlCfg.GetBaseMesheryURL(), args[0], "filter")
+			filterName, filterID, isValidName, err = utils.ValidName(mctlCfg.GetBaseMesheryURL(), filterArg, "filter")
 			if err != nil {
 				return utils.ErrInvalidNameOrID(err)
 			}
@@ -87,6 +95,6 @@ mesheryctl filter delete [filter-name | ID]
 			return nil
 		}
 
-		return ErrFilterNotFound(args[0], subCmdUsed)
+		return ErrFilterNotFound(filterArg, subCmdUsed)
 	},
 }
