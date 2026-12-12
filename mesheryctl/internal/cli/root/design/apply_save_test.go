@@ -254,20 +254,37 @@ func TestFetchDesignFile_GithubURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "github design content", string(content))
 
+	port443BlobURL := "https://github.com:443/meshery/meshery/blob/master/sample.yaml"
+	httpmock.RegisterResponder("GET", "https://raw.githubusercontent.com/meshery/meshery/master/sample.yaml", httpmock.NewStringResponder(http.StatusOK, "github design content"))
+	port443Content, err := fetchDesignFile(port443BlobURL)
+	require.NoError(t, err)
+	assert.Equal(t, "github design content", string(port443Content))
+
 	authedRawURL := githubRawURL + "?token=secret123"
 	httpmock.RegisterResponder("GET", authedRawURL, httpmock.NewStringResponder(http.StatusOK, "authed raw content"))
 	authedContent, err := fetchDesignFile(authedRawURL)
 	require.NoError(t, err)
 	assert.Equal(t, "authed raw content", string(authedContent))
+
+	_, err = fetchDesignFile("https://github.com:8443/meshery/meshery/blob/master/sample.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only github urls are supported")
+
+	_, err = fetchDesignFile("http://github.com:443/meshery/meshery/blob/master/sample.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only github urls are supported")
 }
 
-func TestIsGithubURL(t *testing.T) {
-	assert.True(t, isGithubURL(githubBlobURL))
-	assert.True(t, isGithubURL(githubRawURL))
-	assert.False(t, isGithubURL("https://github.com.evil.com/meshery/design.yaml"))
-	assert.False(t, isGithubURL("https://gitlab.com/meshery/design.yaml"))
-	assert.False(t, isGithubURL("https://example.com/design.yaml"))
-	assert.False(t, isGithubURL("not-a-url"))
+func TestIsGithubHost(t *testing.T) {
+	assert.True(t, isGithubHost(githubBlobURL))
+	assert.True(t, isGithubHost(githubRawURL))
+	assert.True(t, isGithubHost("https://GitHub.com/meshery/meshery/blob/master/sample.yaml"))
+	assert.True(t, isGithubHost("https://github.com:443/meshery/meshery/blob/master/sample.yaml"))
+	assert.True(t, isGithubHost("https://github.com:8443/meshery/meshery/blob/master/sample.yaml"))
+	assert.False(t, isGithubHost("https://github.com.evil.com/meshery/design.yaml"))
+	assert.False(t, isGithubHost("https://gitlab.com/meshery/design.yaml"))
+	assert.False(t, isGithubHost("https://example.com/design.yaml"))
+	assert.False(t, isGithubHost("not-a-url"))
 }
 
 func TestDesignFileName(t *testing.T) {
