@@ -53,6 +53,27 @@ func newTestRegistryDB(t *testing.T) (*registry.RegistryManager, *database.Handl
 	return rm, &db
 }
 
+func TestGetAllMeshmodelComponentsDistinguishesEmptyRegistryFromReadFailure(t *testing.T) {
+	rm, db := newTestRegistryDB(t)
+	log, err := logger.New("registry-components-test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+	req := httptest.NewRequest(http.MethodGet, "/api/registry/components", nil)
+
+	empty := httptest.NewRecorder()
+	h.GetAllMeshmodelComponents(empty, req)
+	require.Equal(t, http.StatusOK, empty.Code)
+	var emptyResponse models.MeshmodelComponentsDuplicateAPIResponse
+	require.NoError(t, json.Unmarshal(empty.Body.Bytes(), &emptyResponse))
+	assert.Zero(t, emptyResponse.TotalCount)
+
+	require.NoError(t, db.DBClose())
+	failed := httptest.NewRecorder()
+	h.GetAllMeshmodelComponents(failed, req)
+	assert.Equal(t, http.StatusInternalServerError, failed.Code)
+	assert.Contains(t, failed.Body.String(), ErrGetMeshModelsCode)
+}
+
 func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName string) {
 	t.Helper()
 	conn := connection.Connection{
