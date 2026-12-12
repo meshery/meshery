@@ -197,7 +197,7 @@ var applyCmd = &cobra.Command{
 	Short: "Run a Performance test",
 	Long: `Run Performance test using existing profiles or using flags.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/apply`,
-	Args: cobra.MinimumNArgs(0),
+	Args: validatePerfProfileArgs,
 	Example: `
 // Execute a Performance test with the specified performance profile
 mesheryctl perf apply meshery-profile [flags]
@@ -253,17 +253,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			}
 		}
 
-		// Throw error if a profile name is not provided
-		if len(args) == 0 {
-			return ErrNoProfileName()
-		}
-
-		// Invalid number of arguments
-		if len(args) > 1 {
-			return ErrorArgumentOverflow()
-		}
-
-		profileName = strings.Join(args, " ")
+		profileName = strings.TrimSpace(strings.Join(args, " "))
 		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
@@ -447,7 +437,7 @@ func init() {
 func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string, error) {
 	utils.Log.Debug("Creating new performance profile inside function")
 
-	if profileName == "" {
+	if strings.TrimSpace(profileName) == "" {
 		return "", "", ErrNoProfileName()
 	}
 
