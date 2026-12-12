@@ -1689,3 +1689,195 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
 }
+
+func TestMapGet(t *testing.T) {
+	sampleMap := map[string]interface{}{
+		"name": "meshery",
+		"nested": map[string]interface{}{
+			"version": "v1",
+		},
+		"items": []interface{}{
+			map[string]interface{}{
+				"id": "item-0",
+			},
+			map[string]interface{}{
+				"id": "item-1",
+			},
+		},
+		"typed_items": []map[string]interface{}{
+			{
+				"name": "first",
+			},
+			{
+				"name": "second",
+			},
+		},
+		"scalar": "a-string-value",
+	}
+
+	tests := []struct {
+		name    string
+		mp      map[string]interface{}
+		keys    []string
+		wantVal interface{}
+		wantOk  bool
+	}{
+		{
+			name:    "nil map",
+			mp:      nil,
+			keys:    []string{"name"},
+			wantVal: nil,
+			wantOk:  false,
+		},
+		{
+			name:    "empty key returns map",
+			mp:      sampleMap,
+			keys:    []string{},
+			wantVal: sampleMap,
+			wantOk:  true,
+		},
+		{
+			name:    "top-level existing key",
+			mp:      sampleMap,
+			keys:    []string{"name"},
+			wantVal: "meshery",
+			wantOk:  true,
+		},
+		{
+			name:    "top-level non-existing key",
+			mp:      sampleMap,
+			keys:    []string{"missing"},
+			wantVal: nil,
+			wantOk:  false,
+		},
+		{
+			name:    "nested map traversal",
+			mp:      sampleMap,
+			keys:    []string{"nested", "version"},
+			wantVal: "v1",
+			wantOk:  true,
+		},
+		{
+			name:    "slice of interface traversal",
+			mp:      sampleMap,
+			keys:    []string{"items", "0", "id"},
+			wantVal: "item-0",
+			wantOk:  true,
+		},
+		{
+			name:    "slice of map traversal",
+			mp:      sampleMap,
+			keys:    []string{"typed_items", "1", "name"},
+			wantVal: "second",
+			wantOk:  true,
+		},
+		{
+			name:    "negative index in slice of interface does not panic",
+			mp:      sampleMap,
+			keys:    []string{"items", "-1", "id"},
+			wantVal: sampleMap,
+			wantOk:  false,
+		},
+		{
+			name:    "negative index in slice of map does not panic",
+			mp:      sampleMap,
+			keys:    []string{"typed_items", "-1", "name"},
+			wantVal: sampleMap,
+			wantOk:  false,
+		},
+		{
+			name:    "out of bounds index in slice of interface",
+			mp:      sampleMap,
+			keys:    []string{"items", "99", "id"},
+			wantVal: sampleMap,
+			wantOk:  false,
+		},
+		{
+			name:    "out of bounds index in slice of map",
+			mp:      sampleMap,
+			keys:    []string{"typed_items", "99", "name"},
+			wantVal: sampleMap,
+			wantOk:  false,
+		},
+		{
+			name:    "non-numeric slice index",
+			mp:      sampleMap,
+			keys:    []string{"items", "not-a-number", "id"},
+			wantVal: sampleMap,
+			wantOk:  false,
+		},
+		{
+			name:    "traversal past scalar value returns nil false",
+			mp:      sampleMap,
+			keys:    []string{"scalar", "deeper"},
+			wantVal: nil,
+			wantOk:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotVal, gotOk := MapGet(tt.mp, tt.keys...)
+			if gotOk != tt.wantOk {
+				t.Errorf("MapGet() ok = %v, wantOk %v", gotOk, tt.wantOk)
+			}
+			if !reflect.DeepEqual(gotVal, tt.wantVal) {
+				t.Errorf("MapGet() val = %v, wantVal %v", gotVal, tt.wantVal)
+			}
+		})
+	}
+}
+
+func TestMapSet(t *testing.T) {
+	t.Run("basic and nested map set", func(t *testing.T) {
+		mp := map[string]interface{}{
+			"nested": map[string]interface{}{
+				"key": "old",
+			},
+		}
+		MapSet(mp, "new", "nested", "key")
+		val, ok := MapGet(mp, "nested", "key")
+		if !ok || val != "new" {
+			t.Errorf("expected 'new', got %v (ok: %v)", val, ok)
+		}
+	})
+
+	t.Run("slice of interface valid and negative index", func(t *testing.T) {
+		mp := map[string]interface{}{
+			"items": []interface{}{
+				map[string]interface{}{"val": "a"},
+				map[string]interface{}{"val": "b"},
+			},
+		}
+		// Valid index set
+		MapSet(mp, "updated", "items", "0", "val")
+		val, ok := MapGet(mp, "items", "0", "val")
+		if !ok || val != "updated" {
+			t.Errorf("expected 'updated', got %v (ok: %v)", val, ok)
+		}
+
+		// Negative index should not panic
+		MapSet(mp, "ignored", "items", "-1", "val")
+		// Out of bounds index should not panic
+		MapSet(mp, "ignored", "items", "10", "val")
+	})
+
+	t.Run("slice of map valid and negative index", func(t *testing.T) {
+		mp := map[string]interface{}{
+			"typed": []map[string]interface{}{
+				{"val": "x"},
+			},
+		}
+		// Valid index set
+		MapSet(mp, "y", "typed", "0", "val")
+		val, ok := MapGet(mp, "typed", "0", "val")
+		if !ok || val != "y" {
+			t.Errorf("expected 'y', got %v (ok: %v)", val, ok)
+		}
+
+		// Negative index should not panic
+		MapSet(mp, "ignored", "typed", "-1", "val")
+		// Out of bounds index should not panic
+		MapSet(mp, "ignored", "typed", "5", "val")
+	})
+}

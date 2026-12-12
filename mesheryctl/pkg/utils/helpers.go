@@ -1120,7 +1120,7 @@ func MapGet(mp map[string]interface{}, key ...string) (interface{}, bool) {
 			return mp, false
 		}
 
-		if keyNum >= len(v) {
+		if keyNum < 0 || keyNum >= len(v) {
 			return mp, false
 		}
 
@@ -1142,14 +1142,14 @@ func MapGet(mp map[string]interface{}, key ...string) (interface{}, bool) {
 			return mp, false
 		}
 
-		if keyNum >= len(v) {
+		if keyNum < 0 || keyNum >= len(v) {
 			return mp, false
 		}
 
 		return MapGet(v[keyNum], key[2:]...)
 	}
 
-	return mp, true
+	return nil, false
 }
 
 // MapSet takes in the map that needs to be manipulated, the value that needs to
@@ -1192,7 +1192,7 @@ func MapSet(mp map[string]interface{}, value interface{}, key ...string) {
 				return mp
 			}
 
-			if keyNum >= len(v) {
+			if keyNum < 0 || keyNum >= len(v) {
 				return mp
 			}
 
@@ -1218,7 +1218,7 @@ func MapSet(mp map[string]interface{}, value interface{}, key ...string) {
 				return mp
 			}
 
-			if keyNum >= len(v) {
+			if keyNum < 0 || keyNum >= len(v) {
 				return mp
 			}
 
