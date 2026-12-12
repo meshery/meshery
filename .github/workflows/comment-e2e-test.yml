@@ -26,10 +26,20 @@ jobs:
         github-token: ${{ secrets.MESHERY_CI }}
         run-id: ${{ github.event.workflow_run.id }}
     - name: Retrieve PR Number
+      # Set PULL_REQUEST only when every file the comment needs is present.
+      # ui/test-report.md is uploaded with if-no-files-found: ignore, so it is
+      # missing when Playwright wrote no report; skip the comment in that case.
       run: |
-        echo "PULL_REQUEST=$(cat ./pr/number)" >> $GITHUB_OUTPUT
+        for f in ./pr/number ./pr/sha ./ui/test-report.md; do
+          if [ ! -f "$f" ]; then
+            echo "::notice::$f is missing from the e2e-test-report artifact; not commenting on the pull request."
+            exit 0
+          fi
+        done
+        echo "PULL_REQUEST=$(cat ./pr/number)" >> "$GITHUB_OUTPUT"
       id: pr
     - name: Find Comment
+      if: steps.pr.outputs.PULL_REQUEST != ''
       uses: peter-evans/find-comment@3eae4d37986fb5a8592848f6a574fdf654e61f9e # v3.1.0
       id: fc
       with:
