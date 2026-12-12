@@ -198,9 +198,10 @@ func TestDefaultLocalProvider_UpdateEnvironmentPartialPayloadKeepsStoredFields(t
 		newOrgID := uuid.Must(uuid.NewV4())
 		newMetadata := core.Map{"team": "network", "tier": "prod"}
 		updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{
-			Name:     "renamed",
-			OrgID:    newOrgID,
-			Metadata: newMetadata,
+			Name:        "renamed",
+			Description: "updated description",
+			OrgID:       newOrgID,
+			Metadata:    newMetadata,
 		}, envID.String())
 		if err != nil {
 			t.Fatalf("UpdateEnvironment failed: %v", err)
@@ -214,10 +215,36 @@ func TestDefaultLocalProvider_UpdateEnvironmentPartialPayloadKeepsStoredFields(t
 		if !reflect.DeepEqual(updated.Metadata, newMetadata) {
 			t.Errorf("Metadata = %v, want %v", updated.Metadata, newMetadata)
 		}
-		if updated.Description != "original description" {
-			t.Errorf("Description = %q, want stored %q", updated.Description, "original description")
+		if updated.Description != "updated description" {
+			t.Errorf("Description = %q, want %q", updated.Description, "updated description")
 		}
 	})
+}
+
+func TestDefaultLocalProvider_UpdateEnvironmentNilPayloadReturnsError(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+
+	envID := uuid.Must(uuid.NewV4())
+	if err := provider.EnvironmentPersister.DB.Create(&environment.Environment{
+		ID:        envID,
+		Name:      "original",
+		CreatedAt: time.Now().Add(-time.Hour),
+		UpdatedAt: time.Now().Add(-time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+
+	if _, err := provider.UpdateEnvironment(nil, nil, envID.String()); err == nil {
+		t.Fatal("expected UpdateEnvironment to reject a nil payload")
+	}
+
+	reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+	if err != nil {
+		t.Fatalf("GetEnvironment: %v", err)
+	}
+	if reloaded.Name != "original" {
+		t.Errorf("stored environment changed by rejected update: %+v", reloaded)
+	}
 }
 
 func TestEnvironmentPersister_UpdateEnvironmentPartialPayloadKeepsStoredFields(t *testing.T) {
