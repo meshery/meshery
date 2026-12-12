@@ -362,8 +362,8 @@ func (h *Handler) policyEvalTimeout() time.Duration {
 }
 
 // EvaluateDesign evaluates the design based on the relationship policies.
-// evalIterations is an upper bound on evaluation passes; the loop may stop earlier if no
-// re-evaluation-triggering actions remain.
+// evalIterations is an upper bound on evaluation passes; the loop stops early if
+// ctx ends between passes or if no re-evaluation-triggering actions remain.
 func (h *Handler) EvaluateDesign(
 	ctx context.Context,
 	relationshipPolicyEvalPayload pattern.EvaluationRequest,
