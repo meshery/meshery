@@ -2,45 +2,59 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@sistent/sistent', () => ({
-  ArrowDropDownIcon: () => <svg data-testid="dropdown-icon" />,
-  Button: ({ children, onClick, permissionKey, permissionAction, ...rest }: any) => (
-    <button
-      type="button"
-      onClick={onClick}
-      data-permission-key={
-        typeof permissionKey === 'object' ? JSON.stringify(permissionKey) : permissionKey
-      }
-      data-permission-action={permissionAction}
-      {...rest}
-    >
-      {children}
-    </button>
-  ),
-  ButtonGroup: ({ children, ...rest }: any) => <div {...rest}>{children}</div>,
-  ClickAwayListener: ({ children, onClickAway }: any) => (
-    <div>
-      {children}
+vi.mock('@sistent/sistent', async () => {
+  const { default: Box } = await import('@mui/material/Box');
+  return {
+    ArrowDropDownIcon: () => <svg data-testid="dropdown-icon" />,
+    Button: ({ children, onClick, permissionKey, permissionAction, ...rest }: any) => (
       <button
-        data-testid="click-away"
         type="button"
-        onClick={() => onClickAway?.({ target: null })}
+        onClick={onClick}
+        data-permission-key={
+          typeof permissionKey === 'object' ? JSON.stringify(permissionKey) : permissionKey
+        }
+        data-permission-action={permissionAction}
+        {...rest}
       >
-        away
-      </button>
-    </div>
-  ),
-  MenuItem: ({ children, onClick, disabled, ...rest }: any) => (
-    <li>
-      <button type="button" onClick={onClick} disabled={disabled} {...rest}>
         {children}
       </button>
-    </li>
-  ),
-  MenuList: ({ children }: any) => <ul>{children}</ul>,
-  Paper: ({ children }: any) => <div>{children}</div>,
-  Popper: ({ children, open }: any) => (open ? <div data-testid="popper">{children}</div> : null),
-}));
+    ),
+    ButtonGroup: ({ children, ...rest }: any) => <div {...rest}>{children}</div>,
+    ClickAwayListener: ({ children, onClickAway }: any) => (
+      <div>
+        {children}
+        <button
+          data-testid="click-away"
+          type="button"
+          onClick={() => onClickAway?.({ target: null })}
+        >
+          away
+        </button>
+      </div>
+    ),
+    MenuItem: ({ children, onClick, disabled, sx, ...rest }: any) => (
+      <li>
+        <Box
+          component="button"
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          sx={sx}
+          {...rest}
+        >
+          {children}
+        </Box>
+      </li>
+    ),
+    MenuList: ({ children }: any) => <ul>{children}</ul>,
+    Paper: ({ children, sx }: any) => (
+      <Box data-testid="paper" sx={sx}>
+        {children}
+      </Box>
+    ),
+    Popper: ({ children, open }: any) => (open ? <div data-testid="popper">{children}</div> : null),
+  };
+});
 
 import ActionButton from './ActionButton';
 
@@ -136,5 +150,21 @@ describe('ActionButton', () => {
     fireEvent.click(screen.getByTestId('action-btn-toggle'));
     expect(screen.getByTestId('pattern-btn-action-delete')).toBeInTheDocument();
     expect(screen.getByTestId('action-btn-option-Edit')).toBeInTheDocument();
+  });
+
+  // The approved menu-clearance contract reserves 36px beside each label and a 160px surface.
+  it('reserves shield clearance on the rendered split-button menu', () => {
+    render(
+      <ActionButton
+        defaultActionClick={vi.fn()}
+        options={[{ label: 'Deploy', icon: <svg />, onClick: vi.fn() }]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('action-btn-toggle'));
+    expect(screen.getByTestId('paper')).toHaveStyle({ minWidth: '160px' });
+    expect(screen.getByRole('button', { name: 'Deploy' })).toHaveStyle({
+      minWidth: '160px',
+      paddingRight: '36px',
+    });
   });
 });

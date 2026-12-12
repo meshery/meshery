@@ -17,41 +17,46 @@ vi.mock('@meshery/schemas/permissions', () => ({
   },
 }));
 
-vi.mock('@sistent/sistent', () => ({
-  AccessTimeFilledIcon: () => <svg data-testid="time-icon" />,
-  CustomTooltip: ({ children, title }: any) => (
-    <div data-testid={`tooltip-${title}`}>{children}</div>
-  ),
-  DeleteIcon: () => <svg data-testid="delete-icon" />,
-  EditIcon: () => <svg data-testid="edit-icon" />,
-  GroupAddIcon: () => <svg data-testid="group-add-icon" />,
-  IconButton: ({ children, onClick, disabled, permissionKey, ...props }: any) => (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      data-permission-key={permissionKey?.id ?? ''}
-      {...props}
-    >
-      {children}
-    </button>
-  ),
-  ListItemIcon: ({ children }: any) => <span>{children}</span>,
-  Menu: ({ children, open }: any) => (open ? <div data-testid="menu">{children}</div> : null),
-  MenuItem: ({ children, onClick, disabled, permissionKey }: any) => (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      data-permission-key={permissionKey?.id ?? ''}
-      data-testid="menu-item"
-    >
-      {children}
-    </button>
-  ),
-  MoreVertIcon: () => <svg data-testid="more-vert-icon" />,
-  useTheme: () => ({ palette: { icon: { default: 'icon-default' } } }),
-  useWindowDimensions: () => ({ width }),
-  useHasPermission: (key: any) => mockCan(key?.id || key),
-}));
+vi.mock('@sistent/sistent', async () => {
+  const { default: Box } = await import('@mui/material/Box');
+  return {
+    AccessTimeFilledIcon: () => <svg data-testid="time-icon" />,
+    CustomTooltip: ({ children, title }: any) => (
+      <div data-testid={`tooltip-${title}`}>{children}</div>
+    ),
+    DeleteIcon: () => <svg data-testid="delete-icon" />,
+    EditIcon: () => <svg data-testid="edit-icon" />,
+    GroupAddIcon: () => <svg data-testid="group-add-icon" />,
+    IconButton: ({ children, onClick, disabled, permissionKey, ...props }: any) => (
+      <button
+        onClick={onClick}
+        disabled={disabled}
+        data-permission-key={permissionKey?.id ?? ''}
+        {...props}
+      >
+        {children}
+      </button>
+    ),
+    ListItemIcon: ({ children }: any) => <span>{children}</span>,
+    Menu: ({ children, open }: any) => (open ? <div data-testid="menu">{children}</div> : null),
+    MenuItem: ({ children, onClick, disabled, permissionKey, sx }: any) => (
+      <Box
+        component="button"
+        onClick={onClick}
+        disabled={disabled}
+        sx={sx}
+        data-permission-key={permissionKey?.id ?? ''}
+        data-testid="menu-item"
+      >
+        {children}
+      </Box>
+    ),
+    MoreVertIcon: () => <svg data-testid="more-vert-icon" />,
+    useTheme: () => ({ palette: { icon: { default: 'icon-default' } } }),
+    useWindowDimensions: () => ({ width }),
+    useHasPermission: (key: any) => mockCan(key?.id || key),
+  };
+});
 
 vi.mock('./styles', () => ({
   TableIconsContainer: ({ children }: any) => <span data-testid="icons-container">{children}</span>,
@@ -161,5 +166,14 @@ describe('WorkspaceActionList', () => {
     expect(screen.getByTestId('menu')).toBeInTheDocument();
     // Each of the 4 actions should be rendered as a menu item
     expect(screen.getAllByTestId('menu-item')).toHaveLength(4);
+  });
+  it('reserves shield clearance on every rendered mobile action', async () => {
+    width = 800;
+    const user = userEvent.setup();
+    renderComponent();
+    await user.click(screen.getByRole('button', { name: /more/i }));
+    for (const item of screen.getAllByTestId('menu-item')) {
+      expect(item).toHaveStyle({ minWidth: '160px', paddingRight: '36px' });
+    }
   });
 });
