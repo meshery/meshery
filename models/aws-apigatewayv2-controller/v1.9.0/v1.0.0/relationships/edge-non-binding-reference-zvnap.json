@@ -60,7 +60,7 @@
         "to": [
           {
             "id": null,
-            "kind": "API",
+            "kind": "Api",
             "match": {},
             "match_strategy_matrix": null,
             "model": {

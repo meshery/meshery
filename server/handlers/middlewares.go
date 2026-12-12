@@ -442,6 +442,12 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 			writeMeshkitError(w, ErrGetUserDetails(err), http.StatusUnauthorized)
 			return
 		}
+		// Keep adapter preference commits and tracker updates in the same
+		// order across session sync and adapter management requests.
+		if req.URL.Path == "/api/system/sync" || req.URL.Path == "/api/system/adapter/manage" {
+			unlock := h.adapterPreferenceLocks.lock(user.ID.String())
+			defer unlock()
+		}
 		prefObj, err := provider.ReadFromPersister(user.ID.String())
 		if err != nil {
 			// log underlying error from persister along with high-level context
@@ -453,7 +459,19 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 			prefObj = models.NewDefaultPreference()
 		}
 
-		token := provider.UpdateToken(w, req)
+		var token string
+		if tokenUpdater, ok := provider.(interface {
+			UpdateTokenWithError(http.ResponseWriter, *http.Request) (string, error)
+		}); ok {
+			token, err = tokenUpdater.UpdateTokenWithError(w, req)
+			if err != nil {
+				h.log.Error(err)
+				writeMeshkitError(w, ErrTransientProvider(err), http.StatusServiceUnavailable)
+				return
+			}
+		} else {
+			token = provider.UpdateToken(w, req)
+		}
 		ctx := context.WithValue(req.Context(), models.TokenCtxKey, token)
 		ctx = context.WithValue(ctx, models.PerfObjCtxKey, prefObj)
 		ctx = context.WithValue(ctx, models.UserCtxKey, user)

@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSelector, useStore } from 'react-redux';
+import type { RootState } from '../../../store';
 import {
   AddIcon,
   Box,
@@ -12,7 +14,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
-import {
+import prometheusApi, {
   useGetPrometheusPanelsQuery,
   usePingPrometheusConnectionQuery,
   useUpdatePrometheusPanelsMutation,
@@ -23,6 +25,7 @@ import DefaultError from '../../general/error-404/index';
 import { useConnectionWizardModal } from '@/utils/context/ConnectionWizardContextProvider';
 import ConnectionPicker, { TelemetryConnection } from '../common/ConnectionPicker';
 import PingStatus from '../common/PingStatus';
+import TelemetryError from '../common/TelemetryError';
 import TimeRangePicker from '../common/TimeRangePicker';
 import RefreshControl from '../common/RefreshControl';
 import { DEFAULT_RANGE, resolveWindow } from '../common/time';
@@ -81,6 +84,8 @@ const newId = () =>
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 
+type PanelEditor = { id: string; saving: boolean; error?: unknown };
+
 /**
  * TelemetryMetrics is the root of the Prometheus-native telemetry experience. A
  * user picks a Prometheus connection, explores its metrics, writes PromQL, and
@@ -89,6 +94,7 @@ const newId = () =>
  */
 const TelemetryMetrics: React.FC = () => {
   const theme = useTheme();
+  const store = useStore<RootState>();
   const { openCreateConnection } = useConnectionWizardModal();
   const canViewMetrics = useHasPermission(Keys.MesherySystemViewMetrics);
 
@@ -111,11 +117,16 @@ const TelemetryMetrics: React.FC = () => {
     [connectionsData],
   );
 
-  const [connectionID, setConnectionID] = useState('');
+  const [connectionID, setActiveConnection] = useState('');
   const [durationSec, setDurationSec] = useState(DEFAULT_RANGE.durationSec);
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
-  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [editor, setEditor] = useState<PanelEditor | null>(null);
+
+  const setConnectionID = useCallback((id: string) => {
+    setActiveConnection(id);
+    setEditor(null);
+  }, []);
 
   useEffect(() => {
     if (connections.length === 0) {
@@ -125,35 +136,56 @@ const TelemetryMetrics: React.FC = () => {
     if (!connections.some((c) => c.id === connectionID)) {
       setConnectionID(connections[0].id);
     }
-  }, [connections, connectionID]);
+  }, [connections, connectionID, setConnectionID]);
 
   const selectedConnection = connections.find((c) => c.id === connectionID);
 
-  const { data: panelsData } = useGetPrometheusPanelsQuery(
+  const read = useGetPrometheusPanelsQuery(
     { connectionID },
-    { skip: !canViewMetrics || !connectionID },
+    { skip: !canViewMetrics || !connectionID, refetchOnMountOrArgChange: true },
   );
-  const panels = (panelsData as MetricPanel[] | undefined) ?? [];
+  const panels = read.isFetching || read.error ? undefined : read.currentData;
   const [updatePanels] = useUpdatePrometheusPanelsMutation();
 
   // Fresh absolute window whenever range or refresh signal changes.
   const timeWindow = useMemo(() => resolveWindow(durationSec), [durationSec, refreshSignal]);
 
-  const persist = async (next: MetricPanel[]) => {
-    try {
-      await updatePanels({ connectionID, panels: next }).unwrap();
-    } catch {
-      /* invalidation will resync */
-    }
+  const selectPanels = prometheusApi.endpoints.getPrometheusPanels.select({ connectionID });
+  const write = useSelector((state: RootState) => state.panelWrites[connectionID]);
+  const canWrite = panels && !write;
+
+  const openExplorer = () => {
+    if (selectPanels(store.getState()).isSuccess) setEditor({ id: newId(), saving: false });
   };
 
-  const handleAdd = (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
-    const panel: MetricPanel = { ...draft, id: newId(), gridPos: nextGridPos(panels.length) };
-    persist([...panels, panel]);
-    setExplorerOpen(false);
+  const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
+    const state = store.getState();
+    const current = selectPanels(state);
+    if (!current.isSuccess || state.panelWrites[connectionID]) return;
+    return updatePanels({ connectionID, panels: edit(current.data) });
   };
 
-  const handleRemove = (panel: MetricPanel) => persist(panels.filter((p) => p.id !== panel.id));
+  const handleAdd = async (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
+    if (!editor || editor.saving) return;
+    const { id } = editor;
+    const request = persist((current) => {
+      if (current.some((panel) => panel.id === id)) {
+        return current.map((panel) => (panel.id === id ? { ...panel, ...draft } : panel));
+      }
+      return [...current, { ...draft, id, gridPos: nextGridPos(current.length) }];
+    });
+    if (!request) return;
+    const pending = { id, saving: true };
+    setEditor(pending);
+    const result = await request;
+    setEditor((active) => {
+      if (active !== pending) return active;
+      return 'error' in result ? { ...editor, error: result.error } : null;
+    });
+  };
+
+  const handleRemove = (panel: MetricPanel) =>
+    persist((list) => list.filter((p) => p.id !== panel.id));
 
   if (!canViewMetrics) {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
@@ -197,6 +229,20 @@ const TelemetryMetrics: React.FC = () => {
     );
   }
 
+  const panelListRetry = !read.isFetching &&
+    (read.error || (panels && write === 'awaitingRead')) && (
+      <>
+        {read.error ? (
+          <TelemetryError error={read.error} fallback="Could not load saved panels" />
+        ) : (
+          <Typography>Reload the saved panels to continue editing.</Typography>
+        )}
+        <Button variant="outlined" onClick={() => read.refetch()}>
+          Retry
+        </Button>
+      </>
+    );
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Toolbar data-testid="telemetry-prometheus-toolbar">
@@ -217,8 +263,8 @@ const TelemetryMetrics: React.FC = () => {
         <Button
           variant="outlined"
           startIcon={<AddIcon />}
-          onClick={() => setExplorerOpen(true)}
-          disabled={!connectionID}
+          onClick={openExplorer}
+          disabled={!panels}
         >
           Add metric
         </Button>
@@ -230,7 +276,14 @@ const TelemetryMetrics: React.FC = () => {
         />
       </Toolbar>
 
-      {panels.length === 0 ? (
+      {!editor && panelListRetry && <Centered>{panelListRetry}</Centered>}
+      {!panels ? (
+        !panelListRetry && (
+          <Centered>
+            <CircularProgress aria-label="Loading saved panels" />
+          </Centered>
+        )
+      ) : panels.length === 0 ? (
         <Centered>
           <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />
           <Box>
@@ -242,7 +295,7 @@ const TelemetryMetrics: React.FC = () => {
               monitor them from Meshery.
             </Typography>
           </Box>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setExplorerOpen(true)}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openExplorer}>
             Explore metrics
           </Button>
         </Centered>
@@ -252,12 +305,12 @@ const TelemetryMetrics: React.FC = () => {
             connectionID={connectionID}
             panels={panels}
             timeWindow={timeWindow}
-            onRemove={handleRemove}
+            onRemove={canWrite ? handleRemove : undefined}
           />
         </Content>
       )}
 
-      <Drawer anchor="right" open={explorerOpen} onClose={() => setExplorerOpen(false)}>
+      <Drawer anchor="right" open={!!editor} onClose={() => setEditor(null)}>
         <DrawerBody>
           <Typography variant="h6">Explore metrics</Typography>
           <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
@@ -265,8 +318,17 @@ const TelemetryMetrics: React.FC = () => {
               ? `Browsing ${selectedConnection.name}`
               : 'Browse and add metrics'}
           </Typography>
-          {connectionID && (
-            <MetricExplorer connectionID={connectionID} timeWindow={timeWindow} onAdd={handleAdd} />
+          {editor && panelListRetry}
+          {editor?.error != null && (
+            <TelemetryError error={editor.error} fallback="Could not save panel" />
+          )}
+          {editor && connectionID && (
+            <MetricExplorer
+              connectionID={connectionID}
+              timeWindow={timeWindow}
+              saving={editor.saving}
+              onAdd={canWrite && !editor.saving ? handleAdd : undefined}
+            />
           )}
         </DrawerBody>
       </Drawer>

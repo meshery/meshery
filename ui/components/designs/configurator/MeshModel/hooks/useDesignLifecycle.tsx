@@ -8,6 +8,10 @@ import {
   useLazyGetDesignQuery,
 } from '@/rtk-query/design';
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export default function useDesignLifecycle() {
   const [designId, setDesignId] = useState();
   const [designJson, setDesignJson] = useState({
@@ -22,7 +26,6 @@ export default function useDesignLifecycle() {
   const [fetchDesign] = useLazyGetDesignQuery();
   // The design most recently parsed from the code editor's own text.
   const designFromEditor = useRef(undefined);
-
   useEffect(
     function updateDesignYamlFromJson() {
       // A design parsed from the editor is already shown as the user typed it.
@@ -196,17 +199,21 @@ export default function useDesignLifecycle() {
   const updateDesignData = ({ yamlData }) => {
     // Keep the editor's text as typed, even while it does not parse yet.
     setDesignyaml(yamlData);
+    // YAML is invalid for most of the time it is being typed. The code editor
+    // marks parse errors inline at the line they occur, so they are not raised
+    // as notifications here (#25360); the last valid design is kept instead.
+    let designData;
     try {
-      const designData = jsYaml.load(yamlData);
-      designFromEditor.current = designData;
-      setDesignJson(designData);
-    } catch (err) {
-      notify({
-        message: `Invalid Yaml Data`,
-        event_type: EVENT_TYPES.ERROR,
-        details: err.toString(),
-      });
+      designData = jsYaml.load(yamlData);
+    } catch {
+      return;
     }
+    // A design is a mapping. `---`, `~` and `null` parse to null, and the page
+    // reads designJson.name, so anything else also keeps the last valid design
+    // (#25359).
+    if (!isPlainObject(designData)) return;
+    designFromEditor.current = designData;
+    setDesignJson(designData);
   };
   return {
     designJson,
