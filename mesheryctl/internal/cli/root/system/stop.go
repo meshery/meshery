@@ -23,9 +23,11 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
@@ -274,15 +276,26 @@ func deleteCR(resourceName, instanceName string, client *meshkitkube.Client) err
 	}).Namespace(utils.MesheryNamespace).Delete(context.TODO(), instanceName, metav1.DeleteOptions{})
 }
 
-// invokeDeleteCRs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
+// invokeDeleteCRDs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
 func invokeDeleteCRDs() error {
+	return invokeDeleteCRDsWith(
+		controllerConfig.GetConfig,
+		func(cfg *rest.Config) (apiextension.Interface, error) {
+			return apiextension.NewForConfig(cfg)
+		},
+	)
+}
+
+func invokeDeleteCRDsWith(
+	getConfig func() (*rest.Config, error),
+	newClient func(*rest.Config) (apiextension.Interface, error),
+) error {
 	const (
 		brokerCRDName   = "brokers.meshery.io"
 		meshsyncCRDName = "meshsyncs.meshery.io"
 	)
 
-	cfg := controllerConfig.GetConfigOrDie()
-	client, err := apiextension.NewForConfig(cfg)
+	cfg, err := getConfig()
 	if err != nil {
 		err = ErrStopMeshery(errors.Wrap(err, "cannot invoke delete CRDs"))
 		if !forceDelete {
@@ -290,32 +303,56 @@ func invokeDeleteCRDs() error {
 		}
 
 		utils.Log.Debug(err)
+		return nil
 	}
-
-	if err = deleteCRD(brokerCRDName, client); err != nil {
-		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+brokerCRDName))
+	if cfg == nil {
+		err = ErrStopMeshery(errors.New("cannot invoke delete CRDs: kubeconfig is nil"))
 		if !forceDelete {
 			return err
 		}
 
 		utils.Log.Debug(err)
+		return nil
 	}
 
-	if err = deleteCRD(meshsyncCRDName, client); err != nil {
-		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+meshsyncCRDName))
+	client, err := newClient(cfg)
+	if err != nil || client == nil {
+		if err == nil {
+			err = errors.New("apiextensions client is nil")
+		}
+		err = ErrStopMeshery(errors.Wrap(err, "cannot invoke delete CRDs"))
 		if !forceDelete {
 			return err
 		}
 
 		utils.Log.Debug(err)
+		return nil
+	}
+
+	for _, crdName := range []string{brokerCRDName, meshsyncCRDName} {
+		if err = deleteCRD(crdName, client); err != nil {
+			err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+crdName))
+			if !forceDelete {
+				return err
+			}
+
+			utils.Log.Debug(err)
+		}
 	}
 
 	return nil
 }
 
-// deleteCRs delete the specified CRD in the clusters
-func deleteCRD(name string, client *apiextension.Clientset) error {
-	return client.ApiextensionsV1().CustomResourceDefinitions().Delete(context.TODO(), name, metav1.DeleteOptions{})
+// deleteCRD deletes the specified CRD in the cluster
+func deleteCRD(name string, client apiextension.Interface) error {
+	if client == nil {
+		return errors.New("apiextensions client is nil")
+	}
+	err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(context.TODO(), name, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 func deleteNs(ns string, client *kubernetes.Clientset) error {
