@@ -8,6 +8,7 @@ import (
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
 )
 
 func TestListOrganizations(t *testing.T) {
@@ -90,4 +91,25 @@ func TestListOrganizations(t *testing.T) {
 
 	mesheryctlflags.InitValidators(OrgCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, OrgCmd, tests, currentDirectory, "organization")
+}
+
+func TestProcessOrgData_NilResponse(t *testing.T) {
+	rows, total := processOrgData(nil)
+	if rows == nil || len(rows) != 0 {
+		t.Fatalf("expected non-nil empty rows for nil response, got %v", rows)
+	}
+	if total != 0 {
+		t.Fatalf("expected total 0 for nil response, got %d", total)
+	}
+}
+
+func TestProcessOrgData_EmptyPage(t *testing.T) {
+	page := &models.OrganizationsPage{}
+	rows, total := processOrgData(page)
+	if rows == nil || len(rows) != 0 {
+		t.Fatalf("expected non-nil empty rows for empty page, got %v", rows)
+	}
+	if total != 0 {
+		t.Fatalf("expected total 0 for empty page, got %d", total)
+	}
 }
