@@ -59,9 +59,10 @@ func TestPreflightCmdIntegration(t *testing.T) {
 
 			SystemCmd.SetArgs(tt.Args)
 			err := SystemCmd.Execute()
-			if err != nil {
-				t.Error(err)
-			}
+			// The golden output reports "prerequisites not met", so the
+			// command must fail with ErrPrerequisitesNotMet.
+			assert.Error(t, err)
+			assert.Equal(t, ErrPrerequisitesNotMetCode, errors.GetCode(err))
 
 			output := buf.String()
 			actualResponse := output
@@ -86,6 +87,26 @@ func TestPreflightCmdIntegration(t *testing.T) {
 		})
 		t.Log("PreflightCmdIntegration Test Passed")
 	}
+}
+
+func TestPreflightCheckFailsWhenPrerequisitesNotMet(t *testing.T) {
+	setupContextTestEnv(t)
+	buf := setupSystemOutCmdTest(t)
+	// Point the Docker client at a socket that does not exist so the Docker
+	// check fails the same way on every machine, including CI runners that
+	// have Docker.
+	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "no-docker.sock"))
+	t.Cleanup(func() {
+		failure = 0
+		systemCheckFlags = cmdSystemCheckFlags{}
+	})
+
+	SystemCmd.SetArgs([]string{"check", "--preflight"})
+	err := SystemCmd.Execute()
+
+	assert.Contains(t, buf.String(), "Meshery prerequisites not met")
+	assert.Error(t, err)
+	assert.Equal(t, ErrPrerequisitesNotMetCode, errors.GetCode(err))
 }
 
 func TestCheckCmdArgs(t *testing.T) {

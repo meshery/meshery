@@ -87,6 +87,7 @@ const (
 	ErrSignupTimeoutCode                  = "mesheryctl-1274"
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
+	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
 )
 
 var (
@@ -213,6 +214,19 @@ func ErrUnmarshalDockerCompose(err error, obj string) error {
 		[]string{err.Error()},
 		[]string{"Either the JSON response is invalid or the Response is distorted"},
 		[]string{"Ensure Meshery Server is running and you have a strong network connection"})
+}
+
+// ErrPrerequisitesNotMet is returned by `mesheryctl system check --preflight`
+// when one or more prerequisites for the current context's platform fail, so
+// the command exits non-zero.
+func ErrPrerequisitesNotMet(failed int) error {
+	return errors.New(
+		ErrPrerequisitesNotMetCode,
+		errors.Alert,
+		[]string{"Meshery prerequisites not met"},
+		[]string{fmt.Sprintf("%d preflight check(s) failed for the platform of the current context.", failed)},
+		[]string{"Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version."},
+		[]string{"Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."})
 }
 
 func ErrUnsupportedPlatform(platform string, config string) error {
