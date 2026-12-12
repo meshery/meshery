@@ -409,6 +409,18 @@ func TestIdentifyBindingRelationshipsSelectorKindPatterns(t *testing.T) {
 			},
 		},
 		{
+			name: "mixed exact and pattern binding kinds",
+			set: func(ss *relationship.SelectorSetItem) {
+				exact := ss.Allow.From[0]
+				matchFrom := append([]relationship.MatchSelectorItem(nil), (*exact.Match.From)...)
+				matchTo := append([]relationship.MatchSelectorItem(nil), (*exact.Match.To)...)
+				matchTo[0].Kind = "RoleBind.*"
+				pattern := exact
+				pattern.Match = &relationship.MatchSelector{From: &matchFrom, To: &matchTo}
+				ss.Allow.From = append(ss.Allow.From, pattern)
+			},
+		},
+		{
 			name: "to binding match regex",
 			set: func(ss *relationship.SelectorSetItem) {
 				(*ss.Allow.To[0].Match.From)[0].Kind = "RoleBind.*"

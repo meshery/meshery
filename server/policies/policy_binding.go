@@ -239,16 +239,15 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 					if !isRelationshipFeasible(fromSel, fromDecl) {
 						continue
 					}
-					// A from selector only pairs with a binding kind its
-					// match fields name. Without this, a selector
-					// could bind through an unrelated binding kind when
-					// the compared values happen to pass.
-					if !selectorNamesBindingKind(fromSel, bindingKind) {
-						continue
-					}
-
 					for _, bindingDecl := range bindingDecls {
 						if fromDecl.ID == bindingDecl.ID {
+							continue
+						}
+						// A from selector only pairs with a binding kind its
+						// match fields name. Check the concrete binding kind,
+						// not the collected pattern, so mixed exact and pattern
+						// selectors pair with the same binding component.
+						if !selectorNamesBindingKind(fromSel, bindingDecl.Component.Kind) {
 							continue
 						}
 						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
