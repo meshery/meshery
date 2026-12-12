@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +19,10 @@ vi.mock('@meshery/schemas/permissions', () => ({
 
 vi.mock('@sistent/sistent', async () => {
   const { default: Box } = await import('@mui/material/Box');
+  const actual = await vi.importActual<typeof import('@sistent/sistent')>('@sistent/sistent');
   return {
+    PermissionProvider: actual.PermissionProvider,
+    SistentThemeProvider: actual.SistentThemeProvider,
     AccessTimeFilledIcon: () => <svg data-testid="time-icon" />,
     CustomTooltip: ({ children, title }: any) => (
       <div data-testid={`tooltip-${title}`}>{children}</div>
@@ -38,19 +41,36 @@ vi.mock('@sistent/sistent', async () => {
       </button>
     ),
     ListItemIcon: ({ children }: any) => <span>{children}</span>,
-    Menu: ({ children, open }: any) => (open ? <div data-testid="menu">{children}</div> : null),
-    MenuItem: ({ children, onClick, disabled, permissionKey, sx }: any) => (
-      <Box
-        component="button"
-        onClick={onClick}
-        disabled={disabled}
-        sx={sx}
-        data-permission-key={permissionKey?.id ?? ''}
-        data-testid="menu-item"
-      >
-        {children}
-      </Box>
-    ),
+    Menu: ({ children, open }: any) =>
+      open ? (
+        <div data-testid="menu">
+          <actual.MenuList>{children}</actual.MenuList>
+        </div>
+      ) : null,
+    MenuItem: ({ children, onClick, disabled, permissionKey, sx }: any) =>
+      permissionKey ? (
+        <actual.MenuItem
+          onClick={onClick}
+          disabled={disabled}
+          permissionKey={permissionKey}
+          sx={sx}
+          data-testid="menu-item"
+          data-permission-key={permissionKey?.id ?? ''}
+        >
+          {children}
+        </actual.MenuItem>
+      ) : (
+        <Box
+          component="button"
+          onClick={onClick}
+          disabled={disabled}
+          sx={sx}
+          data-permission-key={permissionKey?.id ?? ''}
+          data-testid="menu-item"
+        >
+          {children}
+        </Box>
+      ),
     MoreVertIcon: () => <svg data-testid="more-vert-icon" />,
     useTheme: () => ({ palette: { icon: { default: 'icon-default' } } }),
     useWindowDimensions: () => ({ width }),
@@ -72,6 +92,7 @@ vi.mock('.', () => ({
 }));
 
 import WorkspaceActionList from './WorkspaceActionList';
+import { PermissionProvider, SistentThemeProvider } from '@sistent/sistent';
 
 describe('WorkspaceActionList', () => {
   const handleTeamsModalOpen = vi.fn();
@@ -90,7 +111,7 @@ describe('WorkspaceActionList', () => {
     width = 1280;
   });
 
-  const renderComponent = () =>
+  const renderComponent = (wrapper?: React.ComponentType<{ children: React.ReactNode }>) =>
     render(
       <WorkspaceActionList
         handleTeamsModalOpen={handleTeamsModalOpen}
@@ -101,6 +122,7 @@ describe('WorkspaceActionList', () => {
         workspaceName={workspace.name}
         selectedWorkspace={workspace}
       />,
+      { wrapper },
     );
 
   it('renders four direct-action buttons on desktop widths', () => {
@@ -175,5 +197,29 @@ describe('WorkspaceActionList', () => {
     for (const item of screen.getAllByTestId('menu-item')) {
       expect(item).toHaveStyle({ minWidth: '160px', paddingRight: '36px' });
     }
+  });
+  it('reserves label gutters beside the real shields for denied mobile workspace actions', async () => {
+    width = 800;
+    const can = vi.fn(() => false);
+    const user = userEvent.setup();
+    renderComponent(({ children }) => (
+      <SistentThemeProvider>
+        <PermissionProvider userHasPermission={can}>{children}</PermissionProvider>
+      </SistentThemeProvider>
+    ));
+    await user.click(screen.getByRole('button', { name: /more/i }));
+    expect(screen.getAllByTestId('SecurityIcon')).toHaveLength(2);
+    for (const name of ['Edit Workspace', 'Delete Workspace']) {
+      const item = screen.getByRole('menuitem', { name });
+      const surface = item.parentElement?.parentElement;
+      const shield = within(surface!).getByTestId('SecurityIcon');
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(item).toHaveStyle({ minWidth: '160px', paddingRight: '36px' });
+      expect(shield.parentElement).toHaveStyle({ position: 'absolute', right: '8px' });
+      expect(surface).toContainElement(item);
+      expect(surface).toHaveStyle({ position: 'relative' });
+    }
+    expect(can).toHaveBeenCalledWith({ id: 'edit', function: 'workspace' });
+    expect(can).toHaveBeenCalledWith({ id: 'delete', function: 'workspace' });
   });
 });
