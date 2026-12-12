@@ -236,6 +236,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 
 	tests := []struct {
 		name           string
+		page           int
 		searchTerm     string
 		errNotFoundMsg string
 		apiItems       []testItem
@@ -254,6 +255,16 @@ func TestPromptAsyncPagination(t *testing.T) {
 			hasToken:       true,
 			expectError:    true,
 			errContains:    "No model with name 'nonexistent' found",
+		},
+		{
+			name:          "Given_Empty_Later_Page_When_PromptAsyncPagination_Then_No_More_Items",
+			page:          1,
+			searchTerm:    "stale-results",
+			apiItems:      []testItem{},
+			apiStatusCode: 200,
+			hasToken:      true,
+			expectError:   true,
+			errContains:   "no more items available",
 		},
 		{
 			name:       "Given_Single_Result_When_PromptAsyncPagination_Then_AutoSelect",
@@ -304,7 +315,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 				t.Fatalf("Failed to marshal API response: %v", err)
 			}
 
-			mockURL := testContext.BaseURL + "/test?page=0&pagesize=10&search=" + tt.searchTerm
+			mockURL := fmt.Sprintf("%s/test?page=%d&pagesize=10&search=%s", testContext.BaseURL, tt.page, tt.searchTerm)
 			httpmock.RegisterResponder("GET", mockURL,
 				httpmock.NewStringResponder(tt.apiStatusCode, string(mApiResponse)))
 
@@ -314,6 +325,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 			err = PromptAsyncPagination(
 				DisplayDataAsync{
 					UrlPath:        "test",
+					Page:           tt.page + 1,
 					SearchTerm:     tt.searchTerm,
 					ErrNotFoundMsg: tt.errNotFoundMsg,
 				},
@@ -322,12 +334,12 @@ func TestPromptAsyncPagination(t *testing.T) {
 				&result,
 			)
 
-			if tt.expectError {
+			switch {
+			case tt.errContains != "":
+				assert.ErrorContains(t, err, tt.errContains)
+			case tt.expectError:
 				assert.Error(t, err)
-				if tt.errContains != "" {
-					assert.Contains(t, err.Error(), tt.errContains)
-				}
-			} else {
+			default:
 				assert.NoError(t, err)
 				if tt.expectItem != nil {
 					assert.Equal(t, tt.expectItem.ID, result.ID)
