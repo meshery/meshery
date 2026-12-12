@@ -134,6 +134,7 @@ More: [build environment gotchas](./docs/content/en/project/contributing/contrib
 
 - Format `[component] descriptive message` (e.g. `[UI] Add workspace filter dropdown`); reference issues with `Fixes #1234`.
 - Always `git commit -s`. The Husky `commit-msg` hook (`ui/.husky/`, from `make ui-setup`) is not a safeguard: a clone without it, or a tool that repoints `core.hooksPath`, bypasses it. To repair a pushed commit with no sign-off, prefer a signed-off remediation commit, which rewrites no history and is the usual repair for the no-mistakes pipeline's own fix commits; see [Contributing](./docs/content/en/project/contributing/_index.md).
+- No AI attribution: never add `Co-Authored-By` or session trailers, "Generated with" footers, or session links to commits, pull requests, issues or comments. It is enforced for Claude Code sessions, local and cloud, by `.claude/hooks/no-ai-attribution.sh` and the `attribution` keys in `.claude/settings.json`.
 
 ## Testing
 
@@ -184,7 +185,7 @@ Before committing: `make golangci` (Go), `make ui-lint` (UI).
 - `.agents/skills/` is the single source of truth for skills, one directory each. Add skills only there; never enumerate them here.
 - `.claude/skills` is a symlink to `../.agents/skills` and nothing else. Never replace it with copies, and never run the AXI installer against a real checkout.
 - Skill content addresses its files as `.agents/skills/...`, never through `.claude/`.
-- Hooks in `.agents/hooks/`: `format-frontend.sh` (post-edit Prettier), `block-lockfiles.sh` (pre-edit lock-file guard).
+- Hooks in `.agents/hooks/`: `format-frontend.sh` (post-edit Prettier), `block-lockfiles.sh` (pre-edit lock-file guard), `no-ai-attribution.sh` (pre-tool AI-attribution guard, wired in `.claude/settings.json`).
 
 ## Worktrees and landing a change
 
