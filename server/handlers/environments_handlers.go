@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gofrs/uuid"
 
@@ -125,6 +126,14 @@ func (h *Handler) GetEnvironmentByIDHandler(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+func validateEnvironmentName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", ErrInvalidRequestObject("environment name cannot be empty or contain only spaces")
+	}
+	return trimmed, nil
+}
+
 func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	bd, err := io.ReadAll(req.Body)
 	if err != nil {
@@ -144,6 +153,13 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	}
 
 	environment := wire.EnvironmentPayload
+	trimmedName, validationErr := validateEnvironmentName(environment.Name)
+	if validationErr != nil {
+		h.log.Error(validationErr)
+		writeMeshkitError(w, validationErr, http.StatusBadRequest)
+		return
+	}
+	environment.Name = trimmedName
 	resp, err := provider.SaveEnvironment(req, &environment, "", false)
 	if err != nil {
 		handlerErr := ErrSaveEnvironment(err)
@@ -209,6 +225,13 @@ func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Requ
 	}
 
 	environment := wire.EnvironmentPayload
+	trimmedName, validationErr := validateEnvironmentName(environment.Name)
+	if validationErr != nil {
+		h.log.Error(validationErr)
+		writeMeshkitError(w, validationErr, http.StatusBadRequest)
+		return
+	}
+	environment.Name = trimmedName
 	resp, err := provider.UpdateEnvironment(req, &environment, environmentID)
 	if err != nil {
 		handlerErr := ErrUpdateEnvironment(err)

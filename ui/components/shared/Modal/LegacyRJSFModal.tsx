@@ -249,6 +249,7 @@ function RJSFModalWrapper({
   widgets = {},
   isSubmitting = false,
   submitDisabled = false,
+  customValidate = undefined,
 }) {
   const formRef = useRef();
   const formStateRef = useRef();
@@ -314,6 +315,7 @@ function RJSFModalWrapper({
             formRef={formRef}
             hideTitle={true}
             widgets={widgets}
+            customValidate={customValidate}
           />
         )}
       </ModalBody>
