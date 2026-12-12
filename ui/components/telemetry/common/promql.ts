@@ -106,7 +106,7 @@ function expandReplacement(
   return literal[0] + body.join('') + literal.slice(sourceOffset(value.length));
 }
 
-/** Expand the supported time macros without interpreting native PromQL label replacements. */
+/** Expand time macros while preserving capture references for Prometheus to resolve. */
 export function expandTimeMacros(expr: string, window: TimeWindow): string {
   if (!/\$\{?__/.test(expr)) return expr;
   const macros = timeMacros(window);
