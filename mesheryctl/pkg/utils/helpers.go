@@ -707,12 +707,24 @@ func StringInSlice(str string, slice []string) bool {
 
 // GetID returns a array of IDs from meshery server endpoint /api/{configurations}
 func GetID(mesheryServerUrl, configuration string) ([]string, error) {
+	configs, err := fetchAllConfigurations(mesheryServerUrl, configuration)
+	idList := make([]string, 0, len(configs))
+	for _, config := range configs {
+		idList = append(idList, config["id"].(string))
+	}
+	return idList, err
+}
+
+// fetchAllConfigurations pages through /api/{configuration} and returns every
+// item that has an ID, de-duplicated by ID. Items fetched before an error are
+// returned along with the error.
+func fetchAllConfigurations(mesheryServerUrl, configuration string) ([]map[string]interface{}, error) {
 	populatePrefix := ""
 	if configuration == "pattern" {
 		populatePrefix = "populate=pattern_file&"
 	}
 	configType := configuration + "s"
-	var idList []string
+	var idList []map[string]interface{}
 	seen := map[string]bool{}
 
 	const pageSize = 10000
@@ -783,7 +795,7 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 				continue
 			}
 			seen[id] = true
-			idList = append(idList, id)
+			idList = append(idList, m)
 		}
 
 		if count, ok := parseTotalCount(dat); ok {
@@ -832,40 +844,34 @@ func parseTotalCount(dat map[string]interface{}) (int64, bool) {
 	return 0, false
 }
 
-// GetName returns a of name:id from meshery server endpoint /api/{configurations}
+// GetName returns a map of name:id from meshery server endpoint /api/{configurations}.
+// If several items share a name, the map holds only one of their IDs; use
+// getNameIDs where duplicate names matter.
 func GetName(mesheryServerUrl, configuration string) (map[string]string, error) {
-	url := mesheryServerUrl + "/api/" + configuration + "?page_size=10000"
-	configType := configuration + "s"
-	nameIdMap := make(map[string]string)
-	req, err := NewRequest("GET", url, nil)
-	if err != nil {
-		return nameIdMap, err
+	nameIDs, err := getNameIDs(mesheryServerUrl, configuration)
+	nameIdMap := make(map[string]string, len(nameIDs))
+	for name, ids := range nameIDs {
+		nameIdMap[name] = ids[0]
 	}
+	return nameIdMap, err
+}
 
-	res, err := MakeRequest(req)
+// getNameIDs returns every ID for each name from /api/{configurations},
+// across all result pages.
+func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, error) {
+	configs, err := fetchAllConfigurations(mesheryServerUrl, configuration)
 	if err != nil {
-		return nameIdMap, err
+		return nil, err
 	}
-
-	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		return nameIdMap, ErrReadResponseBody(err)
+	nameIDs := make(map[string][]string, len(configs))
+	for _, config := range configs {
+		name, ok := config["name"].(string)
+		if !ok {
+			continue
+		}
+		nameIDs[name] = append(nameIDs[name], config["id"].(string))
 	}
-	var dat map[string]interface{}
-	if err = encoding.Unmarshal(body, &dat); err != nil {
-		return nameIdMap, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
-	}
-	if dat == nil {
-		return nameIdMap, ErrNotFound(errors.New("no data found"))
-	}
-	if dat[configType] == nil {
-		return nameIdMap, ErrNotFound(errors.New("no results found"))
-	}
-	for _, config := range dat[configType].([]interface{}) {
-		nameIdMap[config.(map[string]interface{})["name"].(string)] = config.(map[string]interface{})["id"].(string)
-	}
-	return nameIdMap, nil
+	return nameIDs, nil
 }
 
 // DeleteConfiguration deletes configuration from meshery server endpoint /api/{configurations}/{id}
@@ -919,26 +925,44 @@ func ValidId(mesheryServerUrl, args string, configuration string) (string, bool,
 	return args, isID, nil
 }
 
-// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID
+// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID.
+// An exact name match wins over prefix matches. A name shared by more than one
+// item, or a prefix shared by more than one name, is rejected as ambiguous.
 func ValidName(mesheryServerUrl, args string, configuration string) (string, string, bool, error) {
-	isName := false
-	nameIdMap, err := GetName(mesheryServerUrl, configuration)
+	nameIDs, err := getNameIDs(mesheryServerUrl, configuration)
 	if err != nil {
 		return "", "", false, err
 	}
 
-	fullName := ""
-	ID := ""
+	if ids, ok := nameIDs[args]; ok {
+		if len(ids) > 1 {
+			sort.Strings(ids)
+			return "", "", false, ErrAmbiguousName(args, configuration, ids)
+		}
+		return args, ids[0], true, nil
+	}
 
-	for name := range nameIdMap {
+	var matches []string
+	for name := range nameIDs {
 		if strings.HasPrefix(name, args) {
-			fullName = name
-			ID = nameIdMap[name]
-			isName = true
+			matches = append(matches, name)
 		}
 	}
 
-	return fullName, ID, isName, nil
+	switch len(matches) {
+	case 0:
+		return "", "", false, nil
+	case 1:
+		ids := nameIDs[matches[0]]
+		if len(ids) > 1 {
+			sort.Strings(ids)
+			return "", "", false, ErrAmbiguousName(args, configuration, ids)
+		}
+		return matches[0], ids[0], true, nil
+	default:
+		sort.Strings(matches)
+		return "", "", false, ErrAmbiguousName(args, configuration, matches)
+	}
 }
 
 // AskForInput asks the user for an input and checks if it is in the available values.

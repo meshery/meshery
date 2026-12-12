@@ -1,0 +1,21 @@
+{
+  "page": 1,
+  "pageSize": 1,
+  "totalCount": 2,
+  "filters": [
+    {
+      "id": "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b",
+      "name": "envoy-wasm",
+      "owner": "990f779c-708d-4396-84b8-e2ba37c1adcc",
+      "filterFile": "name: envoy-wasm\n",
+      "location": {
+        "branch": "",
+        "host": "",
+        "path": "",
+        "type": "local"
+      },
+      "createdAt": "2021-07-30T13:59:24.971527Z",
+      "updatedAt": "2021-07-30T13:59:24.971536Z"
+    }
+  ]
+}

@@ -93,6 +93,7 @@ var (
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
+	ErrAmbiguousNameCode              = "mesheryctl-1278"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -498,6 +499,16 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 		[]string{fmt.Sprintf("%q matches %d IDs, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
 		[]string{"The provided ID prefix is shared by more than one item."},
 		[]string{"Provide more characters of the ID, or the full ID."})
+}
+
+// ErrAmbiguousName reports that a name or name prefix matches more than one
+// item, listing the matching names or, for a name several items share, their IDs.
+func ErrAmbiguousName(name, configuration string, matches []string) error {
+	return errors.New(ErrAmbiguousNameCode, errors.Alert,
+		[]string{"Ambiguous " + configuration + " name"},
+		[]string{fmt.Sprintf("%q matches %d %ss: %s", name, len(matches), configuration, strings.Join(matches[:min(10, len(matches))], ", "))},
+		[]string{"More than one " + configuration + " has this name, or the name prefix is shared by more than one " + configuration + "."},
+		[]string{"Use the full name, or the " + configuration + " ID."})
 }
 
 // ErrIDLookupIncomplete reports that a paginated ID lookup stopped before
