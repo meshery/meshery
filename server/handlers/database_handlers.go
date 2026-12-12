@@ -77,14 +77,7 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 		Tables:      tables,
 	}
 
-	val, err := json.Marshal(databaseSummary)
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeJSONError(w, "failed to marshal database summary", http.StatusInternalServerError)
-		return
-	}
+	val, _ := json.Marshal(databaseSummary)
 
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(w, string(val)); err != nil && h.log != nil {
