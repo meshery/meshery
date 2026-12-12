@@ -1,16 +1,24 @@
 package organizations
 
 import (
+	"bytes"
 	goerrors "errors"
 	"flag"
+	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var update = flag.Bool("update", false, "update golden files")
@@ -92,4 +100,97 @@ func TestOrganization(t *testing.T) {
 			utils.Equals(t, expectedResponse, actualResponse)
 		})
 	}
+}
+
+func executeOrgCountCommand(t *testing.T, args []string) (string, error) {
+	t.Helper()
+
+	defer utils.ResetCommandFlags(OrgCmd, t)
+	defer func() { count = false }()
+
+	var buf bytes.Buffer
+	originalStdout := os.Stdout
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = r.Close() }()
+
+	drained := make(chan error, 1)
+	go func() {
+		_, copyErr := io.Copy(&buf, r)
+		drained <- copyErr
+	}()
+
+	os.Stdout = w
+	defer func() { os.Stdout = originalStdout }()
+
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	OrgCmd.SetOut(w)
+	defer OrgCmd.SetOut(nil)
+	OrgCmd.SetArgs(args)
+	defer OrgCmd.SetArgs(nil)
+	execErr := OrgCmd.Execute()
+
+	_ = w.Close()
+	require.NoError(t, <-drained)
+
+	return buf.String(), execErr
+}
+
+func TestOrganizationCount(t *testing.T) {
+	t.Run("returns ErrInvalidAPIResponse when fetched OrganizationsPage is nil", func(t *testing.T) {
+		origFetch := fetchOrganizations
+		t.Cleanup(func() { fetchOrganizations = origFetch })
+
+		var gotURL string
+		fetchOrganizations = func(url string) (*models.OrganizationsPage, error) {
+			gotURL = url
+			return nil, nil
+		}
+
+		_, err := executeOrgCountCommand(t, []string{"--count"})
+		require.Equal(t, fmt.Sprintf("%s?pagesize=all", organizationsApiPath), gotURL)
+		require.Error(t, err)
+
+		expectedErr := utils.ErrInvalidAPIResponse(fmt.Errorf("expected an organizations page object, got nil (%s)", utils.ErrInvalidAPIResponseCode))
+		utils.AssertMeshkitErrorsEqual(t, err, expectedErr)
+	})
+
+	t.Run("propagates fetch error", func(t *testing.T) {
+		origFetch := fetchOrganizations
+		t.Cleanup(func() { fetchOrganizations = origFetch })
+
+		expectedErr := utils.ErrFailRequest(goerrors.New("request failed"))
+		fetchOrganizations = func(string) (*models.OrganizationsPage, error) {
+			return nil, expectedErr
+		}
+
+		_, err := executeOrgCountCommand(t, []string{"--count"})
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, expectedErr)
+	})
+
+	t.Run("displays total organization count from HTTP response", func(t *testing.T) {
+		origTokenFlag := utils.TokenFlag
+		origDefaultConfigPath := utils.DefaultConfigPath
+		t.Cleanup(func() {
+			utils.StopMockery(t)
+			utils.TokenFlag = origTokenFlag
+			utils.DefaultConfigPath = origDefaultConfigPath
+		})
+
+		testContext := utils.InitTestEnvironment(t)
+		utils.TokenFlag = utils.GetToken(t)
+
+		_, filename, _, ok := runtime.Caller(0)
+		require.True(t, ok)
+		fixturesDir := filepath.Join(filepath.Dir(filename), "fixtures")
+		apiResponse := utils.NewGoldenFile(t, "list.organization.response.golden", fixturesDir).Load()
+
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/"+organizationsApiPath+"?pagesize=all",
+			httpmock.NewStringResponder(200, apiResponse))
+
+		out, err := executeOrgCountCommand(t, []string{"--count"})
+		require.NoError(t, err)
+		assert.Equal(t, "Total number of organizations: 1", strings.TrimSpace(utils.StripAnsiEscapeCodes(out)))
+	})
 }
