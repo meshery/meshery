@@ -43,7 +43,7 @@ const (
 )
 
 const (
-	errUndeployMsg = `Usage: mesheryctl design undeploy -f [filepath]
+	errUndeployMsg = `Usage: mesheryctl design undeploy -f [file | URL]
 Example: mesheryctl design undeploy -f ./pattern.yml
 Description: Undeploy design`
 	errInvalidPathMsg = "file path %s is invalid. Enter a valid path"
@@ -125,7 +125,7 @@ func ErrUndeployDesign(err error) error {
 		[]string{"Undeploying design failed"},
 		[]string{"Unable to undeploy design due to empty path"},
 		[]string{"File path or design name not provided."},
-		[]string{"Provide a file path/design name.", `Usage: mesheryctl design undeploy -f [filepath]
+		[]string{"Provide a file path/design name.", `Usage: mesheryctl design undeploy -f [file | URL]
 Example: mesheryctl design undeploy -f ./pattern.yml
 Description: Undeploy design`})
 
