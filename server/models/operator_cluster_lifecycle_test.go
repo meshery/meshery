@@ -801,3 +801,39 @@ func TestClaimOperator_TwoStepRefreshBlocksOldID(t *testing.T) {
 		t.Fatalf("stale server-ID claim was restored after two-step refresh: %v", got)
 	}
 }
+
+func TestUninstallOperator_ReleasesRetainedServerIDClaimAfterRefreshWithoutID(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	const urlA, urlPeer = "https://a.example.com:6443", "https://peer.example.com:6443"
+
+	ctxA := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA, KubernetesServerID: &idA}
+	ctxNoID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA}
+	peerCtx := K8sContext{ID: "ctx-peer", ConnectionID: "peer", Server: urlPeer, KubernetesServerID: &idA}
+
+	ot := NewOperatorTracker(false)
+	cluster := newFakeCluster()
+	mch := operatorModeConsumer(t, cluster)
+	peer := operatorModeConsumer(t, cluster)
+
+	mch.DeployUndeployedOperators(ot, ctxA)
+	peer.DeployUndeployedOperators(ot, peerCtx)
+
+	ot.ReleaseOperatorClaimOnRefresh(ctxA, ctxNoID)
+
+	if err := mch.SetOperatorDeployment(ot, ctxNoID, false); err != nil {
+		t.Fatalf("explicit undeploy failed: %v", err)
+	}
+
+	if got, want := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}), []string{"peer"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("consumers under server ID after uninstall = %v, want %v", got, want)
+	}
+	if got := ot.otherOperatorConsumers(peerCtx); len(got) != 0 {
+		t.Fatalf("otherOperatorConsumers for peer = %v, want empty", got)
+	}
+
+	// Uninstall must keep the departed server-ID guard intact against late pre-refresh claims.
+	ot.claimOperator(ctxA)
+	if got, want := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}), []string{"peer"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("late claim restored server-ID consumer after uninstall = %v, want %v", got, want)
+	}
+}
