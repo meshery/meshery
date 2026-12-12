@@ -105,8 +105,8 @@ function MesheryChart(props) {
     setAnchorEl(e.currentTarget);
     setSocialMessage(
       getSocialMessageForPerformanceTest(
-        chartData.options.metadata.qps.display.value.split(' ')[1],
-        chartData.percentiles[4].Value,
+        chartData?.options?.metadata?.qps?.display?.value?.split(' ')?.[1] ?? '0',
+        chartData?.percentiles?.[4]?.Value ?? 0,
       ),
     );
     e.stopPropagation();
@@ -352,6 +352,18 @@ function MesheryChart(props) {
     chartData = singleChart(props.rawdata, tmpData);
   }
 
+  const resultsList = Array.isArray(props.data) ? props.data : [];
+  const hasExplicitEmptyHistogram = (r) =>
+    Array.isArray(r?.DurationHistogram?.Data) && r.DurationHistogram.Data.length === 0;
+  const emptyIndices = resultsList
+    .map((r, idx) => (hasExplicitEmptyHistogram(r) ? idx : -1))
+    .filter((idx) => idx !== -1);
+  const allResultsEmpty = resultsList.length > 0 && emptyIndices.length === resultsList.length;
+  const partialEmptyNotice =
+    !allResultsEmpty && resultsList.length === 2 && emptyIndices.length === 1
+      ? `${emptyIndices[0] === 0 ? 'A' : 'B'}: No latency samples`
+      : null;
+
   return (
     <NoSsr>
       <ShareIconContainer>
@@ -402,7 +414,18 @@ function MesheryChart(props) {
           ))}
         </Grid2>
         <ChartWrapper>
-          <ChartContainer ref={chartRef}></ChartContainer>
+          {partialEmptyNotice ? (
+            <Typography variant="body2" color="textSecondary" align="center">
+              {partialEmptyNotice}
+            </Typography>
+          ) : null}
+          {allResultsEmpty ? (
+            <Typography variant="body2" color="textSecondary" align="center">
+              No latency samples
+            </Typography>
+          ) : (
+            <ChartContainer ref={chartRef}></ChartContainer>
+          )}
           <ChartPercentiles
             ref={(ch) => {
               percentileRef.current = ch;
