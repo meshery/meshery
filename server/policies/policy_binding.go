@@ -189,7 +189,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 	maps := componentMapCache{}
 
 	for _, ss := range *relDef.Selectors {
-		bindingKinds := collectBindingKindsTyped(ss.Allow.From)
+		bindingKinds := collectBindingKindsTyped(ss.Allow.From, ss.Allow.To)
 
 		fromComps := filterComponentsBySelectorsTyped(design.Components, ss.Allow.From)
 		toComps := filterComponentsBySelectorsTyped(design.Components, ss.Allow.To)
@@ -223,7 +223,11 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						continue
 					}
 					for _, toSel := range ss.Allow.To {
-						if !isRelationshipFeasible(toSel, toDecl) || !selectorNamesBindingKind(toSel, bindingDecl.Component.Kind) {
+						if !isRelationshipFeasible(toSel, toDecl) {
+							continue
+						}
+						if !selectorNamesBindingKind(toSel, bindingDecl.Component.Kind) &&
+							!bindingKindNamedBySelectors(ss.Allow.From, bindingDecl.Component.Kind) {
 							continue
 						}
 						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
@@ -247,7 +251,8 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						// match fields name. Check the concrete binding kind,
 						// not the collected pattern, so mixed exact and pattern
 						// selectors pair with the same binding component.
-						if !selectorNamesBindingKind(fromSel, bindingDecl.Component.Kind) {
+						if !selectorNamesBindingKind(fromSel, bindingDecl.Component.Kind) &&
+							!bindingKindNamedBySelectors(ss.Allow.To, bindingDecl.Component.Kind) {
 							continue
 						}
 						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
@@ -305,20 +310,22 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 	return identified
 }
 
-// collectBindingKindsTyped extracts binding component kinds from from selectors' match fields.
-func collectBindingKindsTyped(fromSels []relationship.SelectorItem) map[string]bool {
+// collectBindingKindsTyped extracts binding component kinds from both sides of a selector.
+func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[string]bool {
 	kinds := make(map[string]bool)
-	for _, fromSel := range fromSels {
-		if fromSel.Match == nil {
-			continue
-		}
-		for _, matchSels := range []*[]relationship.MatchSelectorItem{fromSel.Match.From, fromSel.Match.To} {
-			if matchSels == nil {
+	for _, selectors := range selectorSides {
+		for _, sel := range selectors {
+			if sel.Match == nil {
 				continue
 			}
-			for _, mSel := range *matchSels {
-				if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") {
-					kinds[mSel.Kind] = true
+			for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
+				if matchSels == nil {
+					continue
+				}
+				for _, mSel := range *matchSels {
+					if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") {
+						kinds[mSel.Kind] = true
+					}
 				}
 			}
 		}
@@ -550,6 +557,15 @@ func selectorNamesBindingKind(sel relationship.SelectorItem, bindingKind string)
 			if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") && matchName(bindingKind, mSel.Kind) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func bindingKindNamedBySelectors(selectors []relationship.SelectorItem, bindingKind string) bool {
+	for _, sel := range selectors {
+		if selectorNamesBindingKind(sel, bindingKind) {
+			return true
 		}
 	}
 	return false

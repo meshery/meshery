@@ -373,6 +373,40 @@ func TestIdentifyBindingRelationships_SelectorModelIsolation(t *testing.T) {
 	}
 }
 
+func TestIdentifyBindingRelationshipsCollectsKindAcrossAllowSides(t *testing.T) {
+	tests := []struct {
+		name  string
+		clear func(*relationship.SelectorSetItem)
+	}{
+		{
+			name: "binding kind only in to selector",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.From[0].Match.To)[0].Kind = ""
+			},
+		},
+		{
+			name: "binding kind only in from selector",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.To[0].Match.From)[0].Kind = ""
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			selectorSet := (*relDef.Selectors)[0]
+			tt.clear(&selectorSet)
+			(*relDef.Selectors)[0] = selectorSet
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != 1 {
+				t.Fatalf("identified %d relationships, want 1", len(got))
+			}
+		})
+	}
+}
+
 func TestIdentifyBindingRelationshipsSelectorKindPatterns(t *testing.T) {
 	tests := []struct {
 		name string
