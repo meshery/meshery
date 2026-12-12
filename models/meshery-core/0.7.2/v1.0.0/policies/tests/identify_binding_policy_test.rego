@@ -263,6 +263,16 @@ test_identify_binding_accepts_binding_from_either_endpoint_model if {
 	count(to_model_results) == 1
 }
 
+test_identify_binding_missing_from_model_is_unrestricted if {
+	relationship := json.patch(binding_relationship, [
+		{"op": "remove", "path": "/selectors/0/allow/from/0/model"},
+		{"op": "replace", "path": "/selectors/0/allow/to/0/model", "value": model_reference("kubernetes")},
+	])
+	design := binding_design("istio", "istio", "kubernetes")
+	results := relationship_evaluation_policy.identify_relationship(design, relationship)
+	count(results) == 1
+}
+
 test_identify_binding_rejects_binding_from_unrelated_model if {
 	relationship := json.patch(binding_relationship, [
 		{"op": "replace", "path": "/selectors/0/allow/from/0/model", "value": model_reference("kubernetes")},
