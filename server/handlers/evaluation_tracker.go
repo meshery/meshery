@@ -59,7 +59,7 @@ func (t *evaluationTracker) releaseSlot() {
 	<-t.slots
 }
 
-// acquire returns (leader=true, nil) for the first caller per designID;
+// acquire returns (leader=true, nil) for the first caller per key (designID);
 // subsequent callers get (false, waitCh) and must read one value from waitCh.
 func (t *evaluationTracker) acquire(designID string) (leader bool, wait <-chan evalResult) {
 	t.mu.Lock()
@@ -75,7 +75,7 @@ func (t *evaluationTracker) acquire(designID string) (leader bool, wait <-chan e
 }
 
 // publish broadcasts the result to all waiters. Idempotent: subsequent
-// calls for the same designID after the entry is cleared are no-ops.
+// calls for the same key (designID) after the entry is cleared are no-ops.
 func (t *evaluationTracker) publish(designID string, result evalResult) {
 	t.mu.Lock()
 	waiters, ok := t.inFlight[designID]

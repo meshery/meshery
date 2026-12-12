@@ -362,8 +362,9 @@ func (h *Handler) policyEvalTimeout() time.Duration {
 }
 
 // EvaluateDesign evaluates the design based on the relationship policies.
-// evalIterations is an upper bound on evaluation passes; the loop stops early if
-// ctx ends between passes or if no re-evaluation-triggering actions remain.
+// It returns ctx.Err() if ctx has already ended before evaluation starts or
+// ends between passes. evalIterations is an upper bound on evaluation passes;
+// the loop stops early if no re-evaluation-triggering actions remain.
 func (h *Handler) EvaluateDesign(
 	ctx context.Context,
 	relationshipPolicyEvalPayload pattern.EvaluationRequest,
@@ -785,12 +786,12 @@ func evalContextError(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// runRelationshipEvaluation runs eval behind a panic-recovery boundary and
+// runRelationshipEvaluation runs eval behind a panic-recovery boundary,
 // fans the result out to both the per-request channels and the coalescing
 // tracker so the leader and coalesced followers unblock on every termination
-// path (success, error, panic, timeout). It is the only publisher of the
-// result. respCh and errCh must be buffered; exactly one of them receives a
-// value.
+// path (success, error, panic, timeout, cancellation), and returns the
+// published result. It is the only publisher of the result. respCh and errCh
+// must be buffered; exactly one of them receives a value.
 //
 // A panic inside EvaluateDesign (engine bug, malformed design, nil deref
 // deep in the registry) used to crash the whole Meshery process: an
