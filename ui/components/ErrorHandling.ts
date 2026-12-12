@@ -18,7 +18,7 @@ function HandleError() {
    * @param {("error"|"warning")} variant
    */
   const errorH = (err: Error | string, prefixMessage: string, variant: ErrorHandlerVariant) => {
-    console.error('an error occured with severity: ', variant, { err });
+    console.error('an error occurred with severity: ', variant, { err });
     const message = err instanceof Error ? err.message : err;
     return notify({
       message: `${prefixMessage}: ${message}`,

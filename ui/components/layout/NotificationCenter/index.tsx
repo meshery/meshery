@@ -537,7 +537,7 @@ const NotificationCenterDrawer = () => {
   const deleteAllRun = useDeleteAllNotifications(() => handleFilter(requestedFilters.current));
   const drawerRef = useRef();
   const clickwayHandler = (e) => {
-    // checks if event has occured/bubbled up from clicking inside notificationcenter or on the bell icon
+    // checks if event has occurred/bubbled up from clicking inside notificationcenter or on the bell icon
     if (drawerRef.current.contains(e.target) || toggleButtonRef.current.contains(e.target)) {
       return;
     }
