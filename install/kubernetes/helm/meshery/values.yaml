@@ -89,6 +89,8 @@ ingress:
   enabled: false
   ingressClassName:
   # className: # fallback alias for ingressClassName
+  # Ingress API version. Empty renders networking.k8s.io/v1, or
+  # networking.k8s.io/v1beta1 on a cluster that serves only v1beta1.
   apiVersion:
   annotations:
     {}
