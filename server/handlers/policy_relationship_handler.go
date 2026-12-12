@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -190,8 +191,19 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 			dst.ComponentsRemoved = append(dst.ComponentsRemoved, c)
 		}
 	}
+	// A component mutated again by a later pass must report its newer snapshot,
+	// otherwise the trace describes an older state than the design it ships
+	// with. The cross-list compSeen guard still applies to the first sighting.
 	for _, c := range src.ComponentsUpdated {
-		if !compSeen[c.ID] {
+		replaced := false
+		for i := range dst.ComponentsUpdated {
+			if dst.ComponentsUpdated[i].ID == c.ID {
+				dst.ComponentsUpdated[i] = c
+				replaced = true
+				break
+			}
+		}
+		if !replaced && !compSeen[c.ID] {
 			compSeen[c.ID] = true
 			dst.ComponentsUpdated = append(dst.ComponentsUpdated, c)
 		}
@@ -216,13 +228,23 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 	}
 }
 
-// deduplicateActions removes duplicate actions by (op, id) key.
+// deduplicateActions removes duplicate actions by (op, id, path) key.
+//
+// The path is part of the key because one component can legitimately be
+// mutated at several paths in a single evaluation, and keying on (op, id)
+// alone collapsed those into the first one. For a key that does repeat - the
+// same component and path mutated again by a later pass - the later action
+// wins and keeps the earlier one's position, so the reported value matches the
+// design that ships with it rather than the first pass's intermediate value.
+// Ops that carry no path, such as add and delete, serialize to an empty path
+// and so keep their original (op, id) behaviour.
 func deduplicateActions(actions []pattern.Action) []pattern.Action {
 	type key struct {
-		op string
-		id string
+		op   string
+		id   string
+		path string
 	}
-	seen := make(map[key]bool)
+	seen := make(map[key]int)
 	var result []pattern.Action
 	for _, a := range actions {
 		id := ""
@@ -243,19 +265,44 @@ func deduplicateActions(actions []pattern.Action) []pattern.Action {
 				}
 			}
 		}
-		k := key{op: a.Op, id: id}
-		if !seen[k] {
-			seen[k] = true
-			result = append(result, a)
+		path := ""
+		if a.Value != nil {
+			if v, ok := a.Value["path"]; ok {
+				// JSON rather than %v: fmt renders both ["spec", "a b"] and
+				// ["spec a", "b"] as "[spec a b]", which would collapse two
+				// distinct updates into one.
+				if encoded, err := json.Marshal(v); err == nil {
+					path = string(encoded)
+				} else {
+					path = fmt.Sprintf("%v", v)
+				}
+			}
 		}
+		k := key{op: a.Op, id: id, path: path}
+		if idx, ok := seen[k]; ok {
+			result[idx] = a
+			continue
+		}
+		seen[k] = len(result)
+		result = append(result, a)
 	}
 	return result
 }
 
+// doesntNeedReeval reports whether an evaluation produced no action whose effect
+// a later pass could still depend on. Component mutations qualify: side effects
+// for every relationship are generated against the pre-patch design and applied
+// afterwards, so a relationship reading a field another relationship mutates
+// sees the stale value until the next pass. update_component is listed for the
+// same reason as update_component_configuration - the two differ only in
+// whether the mutated path addresses the component envelope or its
+// configuration, so leaving it out left envelope mutations unconverged where
+// configuration mutations converge.
 func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 
 	for _, action := range response.Actions {
-		if action.Op == "delete_component" || action.Op == "add_component" || action.Op == "update_component_configuration" {
+		switch action.Op {
+		case "delete_component", "add_component", "update_component", "update_component_configuration":
 			return false
 		}
 	}
@@ -263,9 +310,21 @@ func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 	return true
 }
 
+// designGraphJSON encodes the components and relationships of a design, the
+// part of a pass's input that its actions change. A pass that leaves them
+// unchanged hands the next pass the same input, so running it cannot progress -
+// as with an update_component to a key the component envelope cannot hold.
+func designGraphJSON(design pattern.PatternFile) ([]byte, error) {
+	return json.Marshal(struct {
+		Components    []*component.ComponentDefinition       `json:"components"`
+		Relationships []*relationship.RelationshipDefinition `json:"relationships"`
+	}{design.Components, design.Relationships})
+}
+
 // MAX_RE_EVALUATION_DEPTH is the maximum number of re-evaluation passes. The loop also
-// stops early when the caller's evalIterations limit is reached, or when the response
-// contains no further re-evaluation-triggering actions. Reaching this depth limit logs a
+// stops early when the caller's evalIterations limit is reached, when the response
+// contains no further re-evaluation-triggering actions, or when a pass leaves the
+// design's components and relationships unchanged. Reaching this depth limit logs a
 // warning and returns a partial result.
 const MAX_RE_EVALUATION_DEPTH = 5
 
@@ -422,6 +481,8 @@ func (h *Handler) EvaluateDesign(
 		var evaluationResponse pattern.EvaluationResponse
 		var err error
 
+		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
+
 		if useGoEngine && h.GoEngine != nil {
 			evaluationResponse, err = h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
 		} else {
@@ -459,7 +520,10 @@ func (h *Handler) EvaluateDesign(
 		lastEvaluationResponse.Actions = append(lastEvaluationResponse.Actions, evaluationResponse.Actions...)
 		mergeTraceUnique(&lastEvaluationResponse.Trace, &evaluationResponse.Trace)
 
-		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) {
+		graphAfter, graphAfterErr := designGraphJSON(evaluationResponse.Design)
+		designUnchanged := graphBeforeErr == nil && graphAfterErr == nil && bytes.Equal(graphBefore, graphAfter)
+
+		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) || designUnchanged {
 			if h.log != nil {
 				h.log.Info("Evaluation completed in iteration ", i+1)
 			}
@@ -477,7 +541,7 @@ func (h *Handler) EvaluateDesign(
 	currentTime := time.Now()
 	lastEvaluationResponse.Timestamp = &currentTime
 
-	// Deduplicate actions by (op, id) to avoid duplicates from re-evaluation iterations.
+	// Deduplicate actions by (op, id, path) to avoid duplicates from re-evaluation iterations.
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
 
 	// dehydrate the design file components to remove unnecessary details.
