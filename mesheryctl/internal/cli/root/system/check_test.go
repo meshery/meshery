@@ -3,6 +3,9 @@ package system
 import (
 	"flag"
 	"fmt"
+	"net"
+	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -50,6 +53,7 @@ func TestPreflightCmdIntegration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
+			restoreCheckCmdSilenceUsage(t)
 			// setting up log to grab logs
 			buf := setupSystemOutCmdTest(t)
 			defer func() {
@@ -89,8 +93,49 @@ func TestPreflightCmdIntegration(t *testing.T) {
 	}
 }
 
+// restoreCheckCmdSilenceUsage puts checkCmd.SilenceUsage back when the test
+// ends. The preflight check sets it before returning ErrPrerequisitesNotMet,
+// and cobra reads it only after RunE returns, so it can't be restored inside
+// RunE; the test suite reuses checkCmd, so restore it here.
+func restoreCheckCmdSilenceUsage(t *testing.T) {
+	t.Helper()
+	prev := checkCmd.SilenceUsage
+	t.Cleanup(func() { checkCmd.SilenceUsage = prev })
+}
+
+// startFakeDockerDaemon serves the Docker Engine API ping endpoint on a unix
+// socket and returns a DOCKER_HOST value for it, so the Docker check passes
+// without a real daemon.
+func startFakeDockerDaemon(t *testing.T) string {
+	t.Helper()
+	// Keep the socket path short: unix socket paths are limited to ~104 bytes.
+	dir, err := os.MkdirTemp("", "mctl-docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	listener, err := net.Listen("unix", filepath.Join(dir, "docker.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			w.Header().Set("Api-Version", "1.45")
+			_, _ = w.Write([]byte("OK"))
+			return
+		}
+		http.NotFound(w, r)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	return "unix://" + listener.Addr().String()
+}
+
 func TestPreflightCheckFailsWhenPrerequisitesNotMet(t *testing.T) {
 	setupContextTestEnv(t)
+	restoreCheckCmdSilenceUsage(t)
 	buf := setupSystemOutCmdTest(t)
 	// Point the Docker client at a socket that does not exist so the Docker
 	// check fails the same way on every machine, including CI runners that
@@ -107,6 +152,35 @@ func TestPreflightCheckFailsWhenPrerequisitesNotMet(t *testing.T) {
 	assert.Contains(t, buf.String(), "Meshery prerequisites not met")
 	assert.Error(t, err)
 	assert.Equal(t, ErrPrerequisitesNotMetCode, errors.GetCode(err))
+}
+
+// The test context's platform is docker, so only the Docker check counts:
+// with Docker reachable, the preflight passes even though the Kubernetes
+// checks fail. The CI integration jobs rely on this path exiting 0.
+func TestPreflightCheckPassesWhenOnlyOtherPlatformChecksFail(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake Docker daemon listens on a unix socket")
+	}
+	setupContextTestEnv(t)
+	restoreCheckCmdSilenceUsage(t)
+	buf := setupSystemOutCmdTest(t)
+	t.Setenv("DOCKER_HOST", startFakeDockerDaemon(t))
+	// A kubeconfig that does not exist makes the Kubernetes checks fail on
+	// every machine.
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing-kubeconfig"))
+	t.Cleanup(func() {
+		failure = 0
+		systemCheckFlags = cmdSystemCheckFlags{}
+	})
+
+	SystemCmd.SetArgs([]string{"check", "--preflight"})
+	err := SystemCmd.Execute()
+
+	output := buf.String()
+	assert.Contains(t, output, "✓ Docker is running")
+	assert.Contains(t, output, "!! cannot initialize Kubernetes client")
+	assert.Contains(t, output, "Meshery prerequisites met")
+	assert.NoError(t, err)
 }
 
 func TestCheckCmdArgs(t *testing.T) {
