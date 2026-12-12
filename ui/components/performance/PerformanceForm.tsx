@@ -18,6 +18,7 @@ import {
   HelpOutlineOutlined as HelpOutlineOutlinedIcon,
 } from '@/assets/icons';
 import { durationOptions } from '../../lib/prePopulatedOptions';
+import { resolveDisplayedMesh } from './helper';
 import { CustomTextTooltip } from '../meshery-mesh-interface/PatternService/CustomTextTooltip';
 import { ExpansionPanelComponent, FormContainer, HelpIcon, RadioButton } from './style';
 import {
@@ -29,8 +30,8 @@ import {
 
 interface PerformanceFormProps {
   profileName: string;
-  meshName: string;
-  selectedMesh: string;
+  meshName?: string | null;
+  selectedMesh?: string | null;
   meshModels: string[];
   url: string;
   urlError: boolean;
@@ -116,27 +117,41 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
       </Grid2>
 
       <Grid2 size={{ xs: 12, md: 6 }}>
-        <TextField
-          select
-          id="meshName"
-          name="meshName"
-          label="Technology"
-          fullWidth
-          value={meshName === '' && selectedMesh !== '' ? selectedMesh : meshName}
-          margin="normal"
-          variant="outlined"
-          onChange={handleChange('meshName')}
-        >
-          <MenuItem key="mh_-_none" value="None">
-            None
-          </MenuItem>
-          {meshModels &&
-            meshModels.map((mesh) => (
-              <MenuItem key={`mh_-_${mesh}`} value={mesh.toLowerCase()}>
-                {mesh}
+        {(() => {
+          const displayedMesh = resolveDisplayedMesh(meshName, selectedMesh);
+          const modelValues = (meshModels || []).map((mesh) => mesh.toLowerCase());
+          const hasMatchingOption =
+            displayedMesh === '' || displayedMesh === 'None' || modelValues.includes(displayedMesh);
+
+          return (
+            <TextField
+              select
+              id="meshName"
+              name="meshName"
+              label="Technology"
+              fullWidth
+              value={displayedMesh}
+              margin="normal"
+              variant="outlined"
+              onChange={handleChange('meshName')}
+            >
+              <MenuItem key="mh_-_none" value="None">
+                None
               </MenuItem>
-            ))}
-        </TextField>
+              {!hasMatchingOption && (
+                <MenuItem key={`mh_-_custom_${displayedMesh}`} value={displayedMesh}>
+                  {displayedMesh}
+                </MenuItem>
+              )}
+              {meshModels &&
+                meshModels.map((mesh) => (
+                  <MenuItem key={`mh_-_${mesh}`} value={mesh.toLowerCase()}>
+                    {mesh}
+                  </MenuItem>
+                ))}
+            </TextField>
+          );
+        })()}
       </Grid2>
       <Grid2 size={{ xs: 12 }}>
         <TextField

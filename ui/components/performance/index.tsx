@@ -6,7 +6,12 @@ import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { formatApiError } from '../../utils/helpers/meshkitError';
 import { EVENT_TYPES } from '../../lib/event-types';
-import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
+import {
+  buildPerformanceRunUrl,
+  generateTestName,
+  generateUUID,
+  resolveDisplayedMesh,
+} from './helper';
 
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '@/components/general/error-404/index';
@@ -93,6 +98,7 @@ const MesheryPerformanceComponent_ = (props) => {
   );
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
+  const meshScanSubscriptionRef = useRef<{ unsubscribe?: () => void } | null>(null);
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [availableAdaptersState, setAvailableAdapters] = useState([]);
@@ -215,13 +221,15 @@ const MesheryPerformanceComponent_ = (props) => {
     closeModal && closeModal();
   };
 
+  const displayedMesh = resolveDisplayedMesh(meshNameState, selectedMeshState);
+
   const submitProfile = (cb) => {
     const profile = generatePerformanceProfile({
       name: profileNameState,
       loadGenerator: loadGeneratorState,
       additional_options: additionalOptionsState,
       endpoint: urlState,
-      serviceMesh: meshNameState,
+      serviceMesh: displayedMesh,
       concurrentRequest: +cState || 1,
       qps: +qpsState || 0,
       duration: tState,
@@ -285,7 +293,7 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const submitLoadTest = (id) => {
-    const computedTestName = generateTestName(testNameState, meshNameState);
+    const computedTestName = generateTestName(testNameState, displayedMesh);
     setTestName(computedTestName);
 
     const t1 = tState.substring(0, tState.length - 1);
@@ -293,7 +301,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const data = {
       name: computedTestName,
-      mesh: meshName === '' || meshName === 'None' ? '' : meshNameState, // to prevent None from getting to the DB
+      mesh: displayedMesh === '' || displayedMesh === 'None' ? '' : displayedMesh, // to prevent None from getting to the DB
       url: urlState,
       qps: qpsState,
       c: cState,
@@ -331,7 +339,7 @@ const MesheryPerformanceComponent_ = (props) => {
           updateLoadTest({
             loadTest: {
               testName: testNameState,
-              meshName: meshNameState,
+              meshName: displayedMesh === 'None' ? '' : displayedMesh,
               url: urlState,
               qps: qpsState,
               c: cState,
@@ -395,9 +403,21 @@ const MesheryPerformanceComponent_ = (props) => {
       eventStream = null;
     }
   }
+  const k8sClusterIDs = Array.isArray(k8sConfig)
+    ? getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig)
+    : [];
+  const k8sClusterKey = k8sClusterIDs.join(',');
+
   useEffect(() => {
     if (!hasPermission) return;
     scanForMeshes();
+    return () => {
+      meshScanSubscriptionRef.current?.unsubscribe?.();
+    };
+  }, [hasPermission, k8sClusterKey]);
+
+  useEffect(() => {
+    if (!hasPermission) return;
     getLoadTestPrefs();
     getSMPMeshes();
     if (props.runTestOnMount) handleSubmit();
@@ -415,12 +435,11 @@ const MesheryPerformanceComponent_ = (props) => {
     setLoadGenerator(loadTestPrefs.gen);
   };
 
-  const getK8sClusterIds = () => {
-    return getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig);
-  };
-
   const scanForMeshes = () => {
-    if (typeof k8sConfig === 'undefined' || !k8sConfig.clusterConfigured) {
+    meshScanSubscriptionRef.current?.unsubscribe?.();
+    if (k8sClusterIDs.length === 0) {
+      setAvailableAdapters((prev) => (prev.length === 0 ? prev : []));
+      setSelectedMesh((prev) => (prev === '' ? prev : ''));
       return;
     }
     /**
@@ -430,34 +449,51 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const ALL_MESH = {
       type: 'ALL_MESH',
-      k8sClusterIDs: getK8sClusterIds(),
+      k8sClusterIDs,
     };
 
-    fetchControlPlanes(ALL_MESH).subscribe({
+    let active = true;
+    const subscription = fetchControlPlanes(ALL_MESH).subscribe({
       next: (res) => {
+        if (!active) return;
         let result = res?.controlPlanesState;
-        if (typeof result !== 'undefined' && Object.keys(result).length > 0) {
+        if (Array.isArray(result) && result.length > 0) {
           const adaptersList = [];
+          let discoveredMesh = '';
           result.forEach((mesh) => {
-            if (mesh?.members.length > 0) {
+            if (mesh?.members?.length > 0) {
               let name = mesh?.name;
-              adaptersList.push(
-                // Capatilize First Letter and replace undersocres
-                name
-                  .split(/ |_/i)
-                  .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-                  .join(' '),
-              );
+              if (name) {
+                discoveredMesh = name;
+                adaptersList.push(
+                  // Capatilize First Letter and replace undersocres
+                  name
+                    .split(/ |_/i)
+                    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+                    .join(' '),
+                );
+              }
             }
           });
           setAvailableAdapters(adaptersList);
-          result.forEach((mesh) => {
-            setSelectedMesh(mesh?.name);
-          });
+          setSelectedMesh(discoveredMesh);
+        } else {
+          setAvailableAdapters((prev) => (prev.length === 0 ? prev : []));
+          setSelectedMesh((prev) => (prev === '' ? prev : ''));
         }
       },
       error: (err) => console.error(err),
     });
+    meshScanSubscriptionRef.current = {
+      unsubscribe: () => {
+        if (!active) return;
+        active = false;
+        if (meshScanSubscriptionRef.current) {
+          meshScanSubscriptionRef.current = null;
+        }
+        subscription?.unsubscribe?.();
+      },
+    };
   };
 
   const getSMPMeshes = () => {
