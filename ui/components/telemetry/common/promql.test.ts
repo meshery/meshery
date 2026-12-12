@@ -67,10 +67,20 @@ describe('expandTimeMacros', () => {
     [String.raw`\x24__interval`, String.raw`\x24__interval`],
     [String.raw`\044{__interval}`, String.raw`\044{__interval}`],
     [String.raw`$\x5f_interval`, String.raw`$\x5f_interval`],
+    [String.raw`\$__interval_ms`, String.raw`\$__interval_ms`],
+    [String.raw`\\$__interval_ms`, String.raw`\\15000`],
   ])('uses the source spelling of %s in matchers and replacements', (source, expected) => {
     const query = (value: string) =>
       `label_replace(up{step="${value}"}, "window", "${value}", "job", ".*")`;
     expect(expandTimeMacros(query(source), win)).toBe(query(expected));
+  });
+
+  it.each([
+    ["'\\$__interval_ms'", "'\\$__interval_ms'"],
+    ['`\\$__interval_ms`', '`\\15000`'],
+  ])('respects the quoting of %s in matchers and replacements', (literal, expected) => {
+    const query = (arg: string) => `label_replace(up{step=${arg}}, "window", ${arg}, "job", ".*")`;
+    expect(expandTimeMacros(query(literal), win)).toBe(query(expected));
   });
 
   it.each([
@@ -87,7 +97,10 @@ describe('expandTimeMacros', () => {
     ['$name$$__interval', '$name$$__interval'],
     ['$name$__interval_ms毫秒', '${name}15000毫秒'],
     [String.raw`$name\x24__interval`, String.raw`$name\x24__interval`],
-    [String.raw`\x24na\x6de$__interval`, '${name}15s'],
+    [String.raw`\x24na\x6de$__interval`, String.raw`\x24{na\x6de}15s`],
+    [String.raw`\$name$__interval`, '\\${name}15s'],
+    [String.raw`$na\me$__interval`, '${na\\me}15s'],
+    ['\\044\\061${__interval}', String.raw`\044{\061}15s`],
     [String.raw`$name$__interval\xe2\x80\x94$1$__interval`, '${name}15s\\xe2\\x80\\x94${1}15s'],
   ])('keeps capture boundaries when expanding %s', (replacement, expected) => {
     const query = (value: string) =>

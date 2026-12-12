@@ -90,16 +90,17 @@ function expandReplacement(
   const referencesAndText = /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)|[^$]+|\$/gu;
   const sourceOffset = (index: number) => 1 + (offsets[index] ?? index);
   const parts = Array.from(value.matchAll(referencesAndText), (part) => {
-    const source = literal.slice(
-      sourceOffset(part.index),
-      sourceOffset(part.index + part[0].length),
-    );
+    const start = sourceOffset(part.index);
+    const source = literal.slice(start, sourceOffset(part.index + part[0].length));
     const name = part[1] ?? part[2];
     const text = name && !captures.has(name) ? expand(source) : source;
-    return { text, bare: part[2], expanded: text !== source };
+    const nameOffset = part[2] ? sourceOffset(part.index + 1) - start : 0;
+    return { text, nameOffset, expanded: text !== source };
   });
-  const body = parts.map(({ text, bare, expanded }, i) => {
-    if (bare && !expanded && parts[i + 1]?.expanded) return `\${${bare}}`;
+  const body = parts.map(({ text, nameOffset, expanded }, i) => {
+    if (nameOffset && !expanded && parts[i + 1]?.expanded) {
+      return `${text.slice(0, nameOffset)}{${text.slice(nameOffset)}}`;
+    }
     return text;
   });
   return literal[0] + body.join('') + literal[0];
@@ -109,7 +110,10 @@ function expandReplacement(
 export function expandTimeMacros(expr: string, window: TimeWindow): string {
   const macros = timeMacros(window);
   const expand = (token: string) =>
-    token.replace(/\$\{(__\w+)\}|\$(__\w+)/g, (ref, braced, bare) => {
+    token.replace(/\$\{(__\w+)\}|\$(__\w+)/g, (ref, braced, bare, offset) => {
+      let start = offset;
+      while (token[start - 1] === '\\') start--;
+      if (token[0] !== '`' && (offset - start) % 2 === 1) return ref;
       const name = braced ?? bare;
       return macros[`$${name}`] ?? ref;
     });
