@@ -30,6 +30,7 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
           text: {
             default: isDark ? darkModePalette.text.default : lightModePalette.text.default,
             primary: isDark ? darkModePalette.text.default : lightModePalette.text.default,
+            secondary: isDark ? darkModePalette.text.secondary : lightModePalette.text.secondary,
             disabled: '#999',
           },
           error: { main: '#B32700' },
@@ -191,5 +192,16 @@ describe('select wrappers', () => {
       </Option>,
     );
     expect(screen.getByText('Production')).toBeInTheDocument();
+  });
+
+  it('styles noOptionsMessage with theme secondary text color in light and dark modes', () => {
+    themeMode = 'dark';
+    render(<MultiSelectWrapper onChange={vi.fn()} options={[]} value={[]} />);
+    expect(lastStyles().noOptionsMessage({}).color).toBe(darkModePalette.text.secondary);
+
+    themeMode = 'light';
+    capturedSelectProps = [];
+    render(<MultiSelectWrapper onChange={vi.fn()} options={[]} value={[]} />);
+    expect(lastStyles().noOptionsMessage({}).color).toBe(lightModePalette.text.secondary);
   });
 });
