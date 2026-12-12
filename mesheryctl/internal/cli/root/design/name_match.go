@@ -1,6 +1,7 @@
 package design
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/meshery/meshery/server/models"
@@ -34,6 +35,7 @@ func exactNameMatches(patterns []models.MesheryPattern, name string) []models.Me
 // gathered or a page comes back empty.
 func fetchAllPatternPages(fetchPage func(page uint) (*models.PatternsAPIResponse, error)) ([]models.MesheryPattern, error) {
 	var all []models.MesheryPattern
+	seen := map[string]struct{}{}
 	for page := uint(0); ; page++ {
 		resp, err := fetchPage(page)
 		if err != nil {
@@ -42,8 +44,23 @@ func fetchAllPatternPages(fetchPage func(page uint) (*models.PatternsAPIResponse
 		if resp == nil {
 			break
 		}
-		all = append(all, resp.Patterns...)
-		if len(resp.Patterns) == 0 || uint(len(all)) >= resp.TotalCount {
+		// Offset paging shifts when a design is updated mid-lookup, so a page
+		// can repeat a design already collected. Keep each design once, and
+		// stop when a page adds nothing new so a repeating server cannot loop
+		// this forever.
+		added := 0
+		for _, p := range resp.Patterns {
+			if p.ID != nil {
+				key := fmt.Sprint(*p.ID)
+				if _, dup := seen[key]; dup {
+					continue
+				}
+				seen[key] = struct{}{}
+			}
+			all = append(all, p)
+			added++
+		}
+		if len(resp.Patterns) == 0 || added == 0 || uint(len(all)) >= resp.TotalCount {
 			break
 		}
 	}
