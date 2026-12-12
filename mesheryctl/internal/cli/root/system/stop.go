@@ -94,11 +94,6 @@ mesheryctl system stop --force
 
 var userResponse bool
 
-// stop stops Meshery without a caller-supplied context.
-func stop() error {
-	return stopContext(context.Background())
-}
-
 // interruptibleContext returns a context that is canceled when ctx is done or
 // on the first interrupt. Once canceled, default interrupt handling is
 // restored so a further interrupt still terminates the process while a step

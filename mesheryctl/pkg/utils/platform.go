@@ -699,14 +699,20 @@ func CreateManifestsFolder() error {
 }
 
 // GetPodList lists all the available pods in the MesheryNamespace
-func GetPodList(client *meshkitkube.Client, namespace string) (*v1core.PodList, error) {
+func GetPodList(ctx context.Context, client *meshkitkube.Client, namespace string) (*v1core.PodList, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Create a pod interface for the given namespace
 	podInterface := client.KubeClient.CoreV1().Pods(namespace)
 
 	// List the pods in the given namespace
-	podList, err := podInterface.List(context.TODO(), metav1.ListOptions{})
+	podList, err := podInterface.List(ctx, metav1.ListOptions{})
 
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, ErrListMesheryPods(err)
 	}
 	return podList, nil

@@ -165,7 +165,7 @@ mesheryctl system status --verbose
 			}
 
 			// List the pods in the MesheryNamespace
-			podList, err := utils.GetPodList(client, utils.MesheryNamespace)
+			podList, err := utils.GetPodList(cmd.Context(), client, utils.MesheryNamespace)
 			if err != nil {
 				return err
 			}

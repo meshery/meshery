@@ -225,7 +225,7 @@ mesheryctl system check --operator
 			if platformDocker == currPlatform {
 				return ErrOperatorUnsupportedPlatform(currPlatform)
 			}
-			if err := hc.runOperatorHealthChecks(); err != nil {
+			if err := hc.runOperatorHealthChecks(cmd.Context()); err != nil {
 				return err
 			}
 		}
@@ -275,7 +275,7 @@ func (hc *HealthChecker) Run(ctx context.Context) error {
 	}
 
 	if hc.Options.RunOperatorChecks {
-		if err := hc.runOperatorHealthChecks(); err != nil {
+		if err := hc.runOperatorHealthChecks(ctx); err != nil {
 			return err
 		}
 	}
@@ -419,6 +419,9 @@ func (hc *HealthChecker) runKubernetesAPIHealthCheck(ctx context.Context) error 
 	podInterface := client.KubeClient.CoreV1().Pods("")
 	_, err = podInterface.List(ctx, v1.ListOptions{})
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if hc.context.Platform == platformKubernetes { // increase failure count
 			failure++
 		}
@@ -635,7 +638,7 @@ func isBrokerPodName(cleanedName string) bool {
 }
 
 // runOperatorHealthChecks executes health-checks for Operators
-func (hc *HealthChecker) runOperatorHealthChecks() error {
+func (hc *HealthChecker) runOperatorHealthChecks(ctx context.Context) error {
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nMeshery Operators \n--------------")
 	}
@@ -645,7 +648,7 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	}
 
 	// List the pods in the `meshery` Namespace
-	podList, err := utils.GetPodList(clientMesh, utils.MesheryNamespace)
+	podList, err := utils.GetPodList(ctx, clientMesh, utils.MesheryNamespace)
 	if err != nil {
 		return err
 	}
@@ -702,8 +705,11 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 			Resource: brokerResource,
 		}
 
-		brokerCR, err := clientMesh.DynamicKubeClient.Resource(brokerGVR).Namespace(utils.MesheryNamespace).Get(context.Background(), brokerName, v1.GetOptions{})
+		brokerCR, err := clientMesh.DynamicKubeClient.Resource(brokerGVR).Namespace(utils.MesheryNamespace).Get(ctx, brokerName, v1.GetOptions{})
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			utils.Log.Info("!! Could not retrieve Meshery Broker CR")
 		} else {
 			// Check if status.endpoint exists with external and internal parts
@@ -805,12 +811,12 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 }
 
 // mesheryReadinessHealthCheck is waiting for Meshery to start, returns (ready, error)
-func mesheryReadinessHealthCheck() (bool, error) {
+func mesheryReadinessHealthCheck(ctx context.Context) (bool, error) {
 	kubeClient, err := meshkitkube.New([]byte(""))
 	if err != nil {
 		return false, err
 	}
-	if err := utils.WaitForPodRunning(kubeClient, "meshery", utils.MesheryNamespace, 300); err != nil {
+	if err := utils.WaitForPodRunning(ctx, kubeClient, "meshery", utils.MesheryNamespace, 300); err != nil {
 		return false, err
 	}
 

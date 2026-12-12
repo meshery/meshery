@@ -15,6 +15,7 @@
 package root
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -94,10 +95,19 @@ mesheryctl --verbose
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the RootCmd.
 func Execute() error {
+	return ExecuteContext(context.Background())
+}
+
+// ExecuteContext executes the root command with the caller's context so
+// commands observe its cancellation.
+func ExecuteContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	//log formatter for improved UX
 	// Removing printing command usage on error
 	RootCmd.SilenceUsage = true
-	err := RootCmd.Execute()
+	err := RootCmd.ExecuteContext(ctx)
 	logErrorCode(err)
 	return err
 }

@@ -15,16 +15,20 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root"
 )
 
 // main is the entrypoint of the mesheryctl command-line tool
 func main() {
-	// Execute the root command
-	err := root.Execute()
-	if err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	context.AfterFunc(ctx, stop)
+	defer stop()
+
+	if err := root.ExecuteContext(ctx); err != nil {
 		os.Exit(1)
 	}
 }

@@ -163,7 +163,7 @@ mesheryctl system update --skip-reset
 			}
 			if !running {
 				// Meshery is not running, run the start command
-				if err := start(); err != nil {
+				if err := start(cmd.Context()); err != nil {
 					return ErrRestartMeshery(err)
 				}
 			}
