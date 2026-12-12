@@ -1,0 +1,6 @@
+Meshery Relationship Definitions,,,,,,,,,,,,,,
+Model,Version,kind,type,subType,metadata.description,docs,metadata.styles,evalPolicy,selectors.deny.from,selectors.deny.to,selectors.allow.from,selectors.allow.to,selector,filename
+model_cli-e2e-relationship,v1.0.0,edge,non-binding,reference,Reference relationship for the generate end-to-end test,,,,,,,,,
+model_cli-e2e-relationship,v1.0.0,hierarchical,parent,inventory,Inventory relationship for the generate end-to-end test,,,,,,,,,
+,v1.0.0,edge,non-binding,reference,Row without a model is skipped,,,,,,,,,
+model_cli-e2e-relationship,v1.0.0,edge
