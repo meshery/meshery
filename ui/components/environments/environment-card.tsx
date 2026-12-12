@@ -254,7 +254,7 @@ const EnvironmentCard = ({
                   >
                     <EditIcon
                       style={{ ...iconMedium, margin: '0 2px' }}
-                      fill={theme?.palette?.icon?.default}
+                      fill="currentColor"
                     />
                   </IconButton>
                 </CustomTooltip>
@@ -272,7 +272,7 @@ const EnvironmentCard = ({
                   >
                     <DeleteIcon
                       style={{ ...iconMedium, margin: '0 2px' }}
-                      fill={theme?.palette?.icon?.default}
+                      fill="currentColor"
                     />
                   </IconButton>
                 </CustomTooltip>
