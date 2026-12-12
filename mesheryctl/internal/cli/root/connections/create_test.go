@@ -2,7 +2,15 @@ package connections
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/viper"
 )
 
 // TestConnectionIDForContext exercises the connection-id resolution that backs
@@ -183,5 +191,58 @@ func TestCreateConnectionArgs(t *testing.T) {
 				t.Fatalf("Args() error = %v, wantErr = %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestGetContextsTimesOutOnUnresponsiveServer pins the fix for a Meshery Server
+// that accepts the kubeconfig upload but never answers: getContexts must give up
+// after getContextsTimeout and return an error instead of hanging
+// `mesheryctl connection create` forever.
+func TestGetContextsTimesOutOnUnresponsiveServer(t *testing.T) {
+	release := make(chan struct{})
+	reached := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+
+	utils.SetupContextEnv(t)
+	viper.Set("contexts.local.endpoint", server.URL)
+	originalToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = originalToken })
+
+	originalTimeout := getContextsTimeout
+	getContextsTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { getContextsTimeout = originalTimeout })
+
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(kubeconfig, []byte("apiVersion: v1\nkind: Config\n"), 0o600); err != nil {
+		t.Fatalf("writing kubeconfig: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := getContexts(kubeconfig)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("getContexts() returned no error for a server that never responded")
+		}
+		select {
+		case <-reached:
+		default:
+			t.Fatalf("getContexts() failed before reaching the server: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("getContexts() did not return within 5s; the HTTP client has no timeout")
 	}
 }
