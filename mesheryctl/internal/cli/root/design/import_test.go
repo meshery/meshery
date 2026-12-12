@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -310,4 +312,133 @@ func TestImportPatternURLWithoutPathNameRequiresNameFlag(t *testing.T) {
 	_, err := importPattern("", "https://example.com?token=secret", testContext.BaseURL+"/api/pattern/import")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "--name")
+}
+
+func TestDesignImportRejectsWhitespaceOnlyNameAndSourceType(t *testing.T) {
+	tests := []struct {
+		name string
+		flag string
+		want error
+	}{
+		{
+			name: "name",
+			flag: "--name",
+			want: utils.ErrInvalidArgument(fmt.Errorf("flag --name must not be blank")),
+		},
+		{
+			name: "source type",
+			flag: "--source-type",
+			want: utils.ErrInvalidArgument(fmt.Errorf("flag --source-type must not be blank")),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			oldName, oldSourceType, oldFile := name, sourceType, file
+			t.Cleanup(func() {
+				name, sourceType, file = oldName, oldSourceType, oldFile
+			})
+			defer utils.ResetCommandFlags(DesignCmd, t)
+
+			if err := importCmd.Flags().Parse([]string{"-f", "fixtures/sampleDesign.golden", tt.flag, " \t "}); err != nil {
+				t.Fatal(err)
+			}
+			err := importCmd.Args(importCmd, nil)
+			if err == nil {
+				t.Fatal("expected whitespace-only flag value to be rejected")
+			}
+			assert.EqualError(t, err, tt.want.Error())
+		})
+	}
+}
+
+func TestDesignImportArgsTrimNameAndSourceType(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	oldName, oldSourceType, oldFile := name, sourceType, file
+	t.Cleanup(func() {
+		name, sourceType, file = oldName, oldSourceType, oldFile
+	})
+	defer utils.ResetCommandFlags(DesignCmd, t)
+
+	if err := importCmd.Flags().Parse([]string{
+		"-f", "fixtures/sampleDesign.golden",
+		"--name", "  Sample Design  ",
+		"--source-type", "  Kubernetes Manifest  ",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := importCmd.Args(importCmd, nil); err != nil {
+		t.Fatalf("expected nonblank values to be accepted, got %v", err)
+	}
+	assert.Equal(t, "Sample Design", name)
+	assert.Equal(t, "Kubernetes Manifest", sourceType)
+}
+
+func TestImportPatternRejectsUnsupportedURLSchemes(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer resetVariables()
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	oldName := name
+	name = "Sample Design"
+	t.Cleanup(func() { name = oldName })
+
+	patternURL := testContext.BaseURL + "/api/pattern/import"
+	var postCalls int
+	httpmock.RegisterResponder("POST", patternURL, func(_ *http.Request) (*http.Response, error) {
+		postCalls++
+		return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"Sample Design"}]`), nil
+	})
+
+	for _, file := range []string{"ftp://example.com/design.yaml", "file:///tmp/design.yaml", "FTP://example.com/design.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			u, err := url.Parse(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = importPattern("", file, patternURL)
+			if err == nil {
+				t.Fatalf("expected unsupported URL scheme %q to be rejected", u.Scheme)
+			}
+			assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme)).Error())
+		})
+	}
+
+	assert.Zero(t, postCalls, "unsupported schemes must be rejected before sending the import request")
+}
+
+func TestParseDesignImportURLTreatsWindowsDrivePathsAsLocal(t *testing.T) {
+	for _, file := range []string{`C:\design.yaml`, `D:/design.yaml`} {
+		t.Run(file, func(t *testing.T) {
+			parsed, err := parseDesignImportURL(file)
+			assert.NoError(t, err)
+			assert.Nil(t, parsed)
+		})
+	}
+}
+
+func TestParseDesignImportURLTreatsColonFileNamesAsLocal(t *testing.T) {
+	// A colon is legal in a Linux/macOS file name, so url.Parse must not turn
+	// the prefix into a URL scheme and bypass the local file read error.
+	for _, file := range []string{"designs:2024.yaml", "foo:bar/design.yml", "2024:designs/design.yml", "my file:v1.yml", "_tmp:design.yml"} {
+		t.Run(file, func(t *testing.T) {
+			parsed, err := parseDesignImportURL(file)
+			assert.NoError(t, err)
+			assert.Nil(t, parsed)
+
+			_, err = importPattern("", file, "http://127.0.0.1:1/api/pattern/import")
+			assert.Equal(t, utils.ErrFileReadCode, meshkiterrors.GetCode(err))
+		})
+	}
+}
+
+func TestParseDesignImportURLRejectsSingleLetterSchemes(t *testing.T) {
+	file := "x://example.com/design.yaml"
+	_, err := parseDesignImportURL(file)
+	assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", "x")).Error())
 }
