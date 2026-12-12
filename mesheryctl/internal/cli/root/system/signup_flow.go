@@ -349,11 +349,11 @@ func describeUnexpectedBody(b []byte, contentType string) string {
 	return truncateForDisplay(string(b))
 }
 
-// sanitizeForDisplay drops control characters (terminal escape sequences
-// included) from text the provider sent before it is printed.
+// sanitizeForDisplay drops control and format characters from provider text
+// before it is printed, including terminal escape sequences and bidi controls.
 func sanitizeForDisplay(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
