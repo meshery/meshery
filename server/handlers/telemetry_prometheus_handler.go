@@ -432,7 +432,17 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 	}
 
 	if req.Method == http.MethodGet {
-		h.writeJSON(w, readMetricPanels(connection))
+		panels, err := readMetricPanels(connection)
+		if err != nil {
+			// A stored list that cannot be decoded must not read back as a
+			// confirmed empty list: the next POST would replace the stored
+			// metadata with only the edited subset and drop the panels that
+			// failed to decode. Surface the failure so clients block editing.
+			h.logErr(err)
+			writeMeshkitError(w, err, http.StatusInternalServerError)
+			return
+		}
+		h.writeJSON(w, panels)
 		return
 	}
 
@@ -478,19 +488,27 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 
 // readMetricPanels extracts the saved metric-panel list from a connection's
 // Metadata, normalizing whatever shape it round-tripped through the DB into a
-// typed slice.
-func readMetricPanels(connection *connections.Connection) []prometheus.MetricPanel {
+// typed slice. An absent or empty stored list returns an empty slice and no
+// error; a stored value that cannot be decoded returns an error rather than
+// an empty or partial list, so callers never mistake undecodable panels for
+// a confirmed empty list.
+func readMetricPanels(connection *connections.Connection) ([]prometheus.MetricPanel, error) {
 	panels := []prometheus.MetricPanel{}
 	raw, ok := connection.Metadata[prometheus.MetadataPanelsKey]
 	if !ok || raw == nil {
-		return panels
+		return panels, nil
 	}
 	// Metadata values come back as generic interfaces after persistence, so
 	// re-marshal and decode into the typed slice.
 	b, err := json.Marshal(raw)
 	if err != nil {
-		return panels
+		return nil, models.ErrMarshal(err, "stored prometheus panels")
 	}
-	_ = json.Unmarshal(b, &panels)
-	return panels
+	if err := json.Unmarshal(b, &panels); err != nil {
+		return nil, models.ErrUnmarshal(err, "stored prometheus panels")
+	}
+	if panels == nil {
+		panels = []prometheus.MetricPanel{}
+	}
+	return panels, nil
 }

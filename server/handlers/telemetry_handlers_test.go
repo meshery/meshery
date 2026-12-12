@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	prometheus "github.com/meshery/meshery/server/models/telemetry/prometheus"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	_events "github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -769,6 +770,116 @@ func TestGrafanaTelemetryQueryRange_SurfacesResolvedDatasourceRetryError(t *test
 			}
 			if strings.Contains(batchResp.Results[0].Error, "was not found") || !strings.Contains(batchResp.Results[0].Error, tc.wantBatchError) {
 				t.Errorf("batch result error = %q, want error containing %q (and not datasource-not-found)", batchResp.Results[0].Error, tc.wantBatchError)
+			}
+		})
+	}
+}
+
+// TestPrometheusTelemetryPanelsHandler_GetStoredMetadata pins the GET panels
+// contract from #25393: a stored panel list that cannot be decoded must
+// surface as a server error, never as a 200 empty or partial list that a
+// client could mistake for a confirmed empty list and overwrite. A genuinely
+// absent or empty stored list still returns 200 [].
+func TestPrometheusTelemetryPanelsHandler_GetStoredMetadata(t *testing.T) {
+	validPanel := map[string]interface{}{
+		"id":      "panel-1",
+		"title":   "CPU",
+		"expr":    "up",
+		"type":    "stat",
+		"gridPos": map[string]interface{}{"x": float64(0), "y": float64(0), "w": float64(6), "h": float64(4)},
+	}
+	cases := []struct {
+		name       string
+		metadata   core.Map
+		wantStatus int
+		wantBody   string
+		wantCode   string
+	}{
+		{
+			name:       "no metadata",
+			metadata:   nil,
+			wantStatus: http.StatusOK,
+			wantBody:   "[]",
+		},
+		{
+			name:       "panels key absent",
+			metadata:   core.Map{"url": "http://localhost:9090"},
+			wantStatus: http.StatusOK,
+			wantBody:   "[]",
+		},
+		{
+			name:       "panels key nil",
+			metadata:   core.Map{prometheus.MetadataPanelsKey: nil},
+			wantStatus: http.StatusOK,
+			wantBody:   "[]",
+		},
+		{
+			name:       "panels empty list",
+			metadata:   core.Map{prometheus.MetadataPanelsKey: []interface{}{}},
+			wantStatus: http.StatusOK,
+			wantBody:   "[]",
+		},
+		{
+			name:       "valid stored panels",
+			metadata:   core.Map{prometheus.MetadataPanelsKey: []interface{}{validPanel}},
+			wantStatus: http.StatusOK,
+			wantBody:   `[{"id":"panel-1","title":"CPU","expr":"up","type":"stat","gridPos":{"x":0,"y":0,"w":6,"h":4}}]`,
+		},
+		{
+			name:       "malformed stored value",
+			metadata:   core.Map{prometheus.MetadataPanelsKey: "not-a-panel-list"},
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   models.ErrUnmarshalCode,
+		},
+		{
+			name: "partially decodable stored list",
+			metadata: core.Map{prometheus.MetadataPanelsKey: []interface{}{
+				validPanel,
+				map[string]interface{}{"id": "panel-2", "gridPos": map[string]interface{}{"x": "wide"}},
+			}},
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   models.ErrUnmarshalCode,
+		},
+		{
+			name:       "unmarshalable stored value",
+			metadata:   core.Map{prometheus.MetadataPanelsKey: func() {}},
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   models.ErrMarshalCode,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			connUUID := uuid.Must(uuid.NewV4())
+			systemID := uuid.Must(uuid.NewV4())
+			h := &Handler{
+				config:   &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+				log:      newTestLogger(t),
+				SystemID: &systemID,
+			}
+			provider := newTelemetrySpyProvider()
+			provider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+				return &connections.Connection{
+					ID:       connUUID,
+					Kind:     "prometheus",
+					Metadata: tc.metadata,
+				}, http.StatusOK, nil
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connUUID.String()+"/panels", nil)
+			req = mux.SetURLVars(req, map[string]string{"connectionID": connUUID.String()})
+			rec := httptest.NewRecorder()
+			h.PrometheusTelemetryPanelsHandler(rec, req, nil, &models.User{}, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("GET panels status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if tc.wantBody != "" && strings.TrimSpace(rec.Body.String()) != tc.wantBody {
+				t.Errorf("GET panels body = %q, want %q", strings.TrimSpace(rec.Body.String()), tc.wantBody)
+			}
+			if tc.wantCode != "" {
+				if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != tc.wantCode {
+					t.Errorf("GET panels error code = %q, want %q", decoded.Code, tc.wantCode)
+				}
 			}
 		})
 	}
