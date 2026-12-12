@@ -302,6 +302,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
               setView={setView}
               resource={selectedResource}
               k8sConfig={k8sConfig}
+              connectionMetadataState={connectionMetadataState}
             />
           )}
         </div>
