@@ -66,27 +66,6 @@
                   "originGroup",
                   "reference",
                   "name"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "ruleSets",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "ruleSets",
-                  "reference",
-                  "kind"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "ruleSets",
-                  "reference",
-                  "name"
                 ]
               ],
               "patchStrategy": "replace"
