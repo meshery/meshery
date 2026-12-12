@@ -80,21 +80,27 @@ function captureNames(literal: string): Set<string> {
   return names;
 }
 
-function expandReplacement(literal: string, macros: Record<string, string>, captures: Set<string>) {
+function expandReplacement(
+  literal: string,
+  expand: (source: string) => string,
+  captures: Set<string>,
+) {
   const offsets: number[] = [];
   const value = stringValue(literal, offsets);
   const referencesAndText = /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)|[^$]+|\$/gu;
-  const parts = [...value.matchAll(referencesAndText)];
-  const expansion = (part?: RegExpMatchArray) => {
-    const name = part?.[1] ?? part?.[2];
-    return name && !captures.has(name) ? macros[`$${name}`] : undefined;
-  };
   const sourceOffset = (index: number) => 1 + (offsets[index] ?? index);
-  const body = parts.map((part, i) => {
-    const macro = expansion(part);
-    if (macro !== undefined) return macro;
-    if (part[2] && expansion(parts[i + 1]) !== undefined) return `\${${part[2]}}`;
-    return literal.slice(sourceOffset(part.index), sourceOffset(part.index + part[0].length));
+  const parts = Array.from(value.matchAll(referencesAndText), (part) => {
+    const source = literal.slice(
+      sourceOffset(part.index),
+      sourceOffset(part.index + part[0].length),
+    );
+    const name = part[1] ?? part[2];
+    const text = name && !captures.has(name) ? expand(source) : source;
+    return { text, bare: part[2], expanded: text !== source };
+  });
+  const body = parts.map(({ text, bare, expanded }, i) => {
+    if (bare && !expanded && parts[i + 1]?.expanded) return `\${${bare}}`;
+    return text;
   });
   return literal[0] + body.join('') + literal[0];
 }
@@ -133,7 +139,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
       tokens[i] = expand(token);
       if (call?.arg === 5 && call.replacement !== undefined && isString) {
         const replacement = tokens[call.replacement];
-        tokens[call.replacement] = expandReplacement(replacement, macros, captureNames(tokens[i]));
+        tokens[call.replacement] = expandReplacement(replacement, expand, captureNames(tokens[i]));
       }
     }
     previous = token;
@@ -149,7 +155,11 @@ export function resolveExpr(
 ): string {
   let out = expr;
   for (const [macro, value] of Object.entries(timeMacros(window))) {
-    out = out.split(macro).join(value).split(`\${${macro.slice(1)}}`).join(value);
+    out = out
+      .split(macro)
+      .join(value)
+      .split(`\${${macro.slice(1)}}`)
+      .join(value);
   }
 
   // A variable that resolves to a regex — the match-all `.*` (unset / "All") or a

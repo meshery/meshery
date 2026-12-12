@@ -80,9 +80,9 @@ describe('MetricExplorer response errors', () => {
 
 it('keeps PromQL captures and expands time macros in preview and saved panel requests', async () => {
   const expr =
-    'label_replace(rate(http_requests_total[$__rate_interval]), "service", "$name$__interval-${__range}", "job", "(?P<name>[^:]+):(?P<__range>.+)")';
+    'label_replace(rate(http_requests_total[$__rate_interval]), "service", "$name$__interval_ms毫秒-${__range}-\\x24__interval", "job", "(?P<name>[^:]+):(?P<__range>.+)")';
   const expected =
-    'label_replace(rate(http_requests_total[60s]), "service", "${name}15s-${__range}", "job", "(?P<name>[^:]+):(?P<__range>.+)")';
+    'label_replace(rate(http_requests_total[60s]), "service", "${name}15000毫秒-${__range}-\\x24__interval", "job", "(?P<name>[^:]+):(?P<__range>.+)")';
   const trigger = vi.fn(() => ({ unwrap: async () => ({ data: { result: [] } }) }));
   previewHook.mockReturnValue([trigger, { isFetching: false }]);
   renderExplorer();

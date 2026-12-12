@@ -11,7 +11,10 @@ describe('expandTimeMacros', () => {
       const group = replacement.includes('service') ? '__interval_service' : '__interval';
       const args = `"service", "${replacement}", "job", "(?P<${group}>[^:]+):.*"`;
       expect(
-        expandTimeMacros(`sum by (service) (label_replace(rate(x[$__rate_interval]), ${args}))`, win),
+        expandTimeMacros(
+          `sum by (service) (label_replace(rate(x[$__rate_interval]), ${args}))`,
+          win,
+        ),
       ).toBe(`sum by (service) (label_replace(rate(x[60s]), ${args}))`);
     },
   );
@@ -20,7 +23,9 @@ describe('expandTimeMacros', () => {
     'expands %s in the replacement when the pattern has no such capture',
     (macro) => {
       const query = `label_replace(up, "window", "step-${macro}", "job", ".*")`;
-      expect(expandTimeMacros(query, win)).toBe('label_replace(up, "window", "step-15s", "job", ".*")');
+      expect(expandTimeMacros(query, win)).toBe(
+        'label_replace(up, "window", "step-15s", "job", ".*")',
+      );
     },
   );
 
@@ -29,7 +34,10 @@ describe('expandTimeMacros', () => {
     const outerArgs = '"copy", `${__interval}-${__range}`, "service", "(?<__interval>.+)"';
     const selector = 'x{step="$__interval", alias="$__interval_service"}';
     expect(
-      expandTimeMacros(`label_replace(label_replace(${selector}, ${innerArgs}), ${outerArgs})`, win),
+      expandTimeMacros(
+        `label_replace(label_replace(${selector}, ${innerArgs}), ${outerArgs})`,
+        win,
+      ),
     ).toBe(
       'label_replace(label_replace(x{step="15s", alias="$__interval_service"}, ' +
         "'service', '$__range-15s', 'job', '(?P<__range>.+)'), " +
@@ -43,12 +51,26 @@ describe('expandTimeMacros', () => {
     '`\\Q(?P<__interval>.*)\\E`',
   ])('expands a macro when %s only matches literal group syntax', (pattern) => {
     const query = `label_replace(up, "window", "$__interval", "job", ${pattern})`;
-    expect(expandTimeMacros(query, win)).toBe(`label_replace(up, "window", "15s", "job", ${pattern})`);
+    expect(expandTimeMacros(query, win)).toBe(
+      `label_replace(up, "window", "15s", "job", ${pattern})`,
+    );
   });
 
   it('recognizes a group after PromQL string unescaping', () => {
     const query = String.raw`label_replace(up, "service", "$__interval", "job", "\x28?P<\x5f_interval>.+)")`;
     expect(expandTimeMacros(query, win)).toBe(query);
+  });
+
+  it.each([
+    ['$__interval_ms毫秒', '15000毫秒'],
+    ['${__interval_ms}毫秒', '15000毫秒'],
+    [String.raw`\x24__interval`, String.raw`\x24__interval`],
+    [String.raw`\044{__interval}`, String.raw`\044{__interval}`],
+    [String.raw`$\x5f_interval`, String.raw`$\x5f_interval`],
+  ])('uses the source spelling of %s in matchers and replacements', (source, expected) => {
+    const query = (value: string) =>
+      `label_replace(up{step="${value}"}, "window", "${value}", "job", ".*")`;
+    expect(expandTimeMacros(query(source), win)).toBe(query(expected));
   });
 
   it.each([
@@ -63,6 +85,8 @@ describe('expandTimeMacros', () => {
     ['$__interval$__interval_ms', '15s15000'],
     ['$$name$__interval', '$$name15s'],
     ['$name$$__interval', '$name$$__interval'],
+    ['$name$__interval_ms毫秒', '${name}15000毫秒'],
+    [String.raw`$name\x24__interval`, String.raw`$name\x24__interval`],
     [String.raw`\x24na\x6de$__interval`, '${name}15s'],
     [String.raw`$name$__interval\xe2\x80\x94$1$__interval`, '${name}15s\\xe2\\x80\\x94${1}15s'],
   ])('keeps capture boundaries when expanding %s', (replacement, expected) => {
