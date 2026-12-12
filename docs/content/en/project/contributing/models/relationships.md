@@ -138,7 +138,11 @@ Once selected, note the relationship's `kind`, `type`, and `subType`. If an exis
 
 ### 3. Create a Relationship Definition as a JSON file
 
-Create a relationship definition as a JSON file, placing this new definition file into its respective model folder (see [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})). A model may include any number of relationship definitions. Filename convention: `{kind}-{type}-{subType}-<suffix>.json`.
+Create a relationship definition as a JSON file, placing this new definition file
+into its respective model folder (see
+[Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})).
+A model may include any number of relationship definitions. Filename convention:
+`{kind}-{type}-{subType}-<suffix>.json`.
 
 Include:
 
@@ -322,7 +326,8 @@ An empty string. The property is deprecated (see the schema's deprecation notice
    may also use regular expressions.
 2. Absence or an empty value of a selector `model.name` is interpreted as the
    wildcard `*`.
-3. Values for `kind`, `version`, and `model` are case-sensitive. For `kind` and `model`, exact values, `*`, and regular-expression patterns are supported.
+3. Values for `kind`, `version`, and `model` are case-sensitive. For `kind` and
+   `model`, exact values, `*`, and regular-expression patterns are supported.
 4. Every endpoint must satisfy both its kind and model selector. A component in
    another model cannot satisfy a model-pinned endpoint even when its kind and
    configuration values match.
