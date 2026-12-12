@@ -132,11 +132,17 @@ mesheryctl design deploy -f [filepath] -s [source type]
 			if len(response.Patterns) == 0 {
 				return ErrDesignNotFound(patternName)
 			} else if len(response.Patterns) == 1 {
-				patternFile, _ = patterns.GetPatternFormat(response.Patterns[0].PatternFile)
+				patternFile, err = patterns.GetPatternFormat(response.Patterns[0].PatternFile)
+				if err != nil {
+					return ErrParseDesignFile(err)
+				}
 			} else {
 				// Multiple patterns with same name
 				index = multiplepatternsConfirmation(response.Patterns)
-				patternFile, _ = patterns.GetPatternFormat(response.Patterns[index].PatternFile)
+				patternFile, err = patterns.GetPatternFormat(response.Patterns[index].PatternFile)
+				if err != nil {
+					return ErrParseDesignFile(err)
+				}
 			}
 		} else if designDeployFlags.SkipSave {
 			patternFile, err = readPatternFromFile(designDeployFlags.File)
@@ -154,10 +160,17 @@ mesheryctl design deploy -f [filepath] -s [source type]
 				return err
 			}
 
-			patternFile, _ = patterns.GetPatternFormat(pattern.PatternFile)
+			patternFile, err = patterns.GetPatternFormat(pattern.PatternFile)
+			if err != nil {
+				return ErrParseDesignFile(err)
+			}
 		}
 
-		patternFileByt, _ := yaml.Marshal(patternFile)
+		patternFileByt, err := yaml.Marshal(patternFile)
+		if err != nil {
+			return utils.ErrMarshal(err)
+		}
+
 		payload := models.MesheryPatternFileDeployPayload{
 			PatternFile: string(patternFileByt),
 		}
