@@ -303,7 +303,8 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   `RefreshK8sContext` or `DiscoverAction.Execute` updates a connection's
   context, `ReleaseOperatorClaimOnRefresh` drops the connection's claim on
   cluster keys the refreshed context no longer reaches (retaining a
-  `kubernetes-server-id:` claim across a same-URL refresh without an ID) and
+  `kubernetes-server-id:` claim across a same-URL refresh without an ID until a
+  URL/ID change, explicit uninstall via `releaseOperatorClaim`, or detach) and
   records those departed keys in `OperatorTracker.departed` so a `claimOperator`
   call from an older pre-refresh snapshot cannot re-add them until a refresh
   reaches those keys again or `ReleaseOperator` clears the record via
@@ -671,7 +672,8 @@ Unit coverage that exists today:
   cluster keys unify one cluster reached through different API server
   addresses, and `ReleaseOperatorClaimOnRefresh` / `forgetDeparted` release and
   guard stale cluster claims across refreshes while retaining
-  same-URL-without-ID claims until a URL/ID change or detach.
+  same-URL-without-ID claims until a URL/ID change, explicit uninstall
+  (keeping the departed guard intact), or detach.
 - `server/machines/kubernetes/refresh_claim_test.go` - `RefreshK8sContext`
   releasing prior cluster claims across refreshes, `DiscoverAction.Execute`
   verifying that a returning server ID can be claimed after discovery completes,
