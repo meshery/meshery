@@ -152,7 +152,7 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 		return nil, utils.ErrParseGithubFile(err, fileURL)
 	}
 
-	rawURL := repoURL
+	var rawURL string
 	if filePath != "" {
 		rawURL = strings.Replace(repoURL, "https://github.com/", "https://raw.githubusercontent.com/", 1) + "/" + filePath
 	} else {
