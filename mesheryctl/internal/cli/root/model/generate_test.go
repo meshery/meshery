@@ -13,8 +13,6 @@ import (
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 func TestModelGenerate(t *testing.T) {
@@ -72,6 +70,26 @@ func TestModelGenerate(t *testing.T) {
 			AssertRequest:    assertRegister(false),
 		},
 		{
+			Name:        "model generate: --file with a positional path",
+			Args:        []string{"generate", "--file", filepath.Join(fixturesDir, "templates", "template-csvs"), testdataDir},
+			ExpectErr:   true,
+			RaisedError: utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errGenerateUsageMsg)),
+		},
+		{
+			Name:        "model generate: positional path before -f",
+			Args:        []string{"generate", testdataDir, "-f", filepath.Join(fixturesDir, "templates", "template-csvs")},
+			ExpectErr:   true,
+			RaisedError: utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errGenerateUsageMsg)),
+		},
+		{
+			Name:             "model generate: from CSV directory as a positional path",
+			Args:             []string{"generate", filepath.Join(fixturesDir, "templates", "template-csvs"), "--skip-registration"},
+			URL:              apiURL,
+			ExpectedResponse: "generate.csv.skipped.output.golden",
+			HttpCode:         200,
+			AssertRequest:    assertRegister(false),
+		},
+		{
 			Name:             "model generate: from CSV directory with skip-registration",
 			Args:             []string{"generate", "--file", filepath.Join(fixturesDir, "templates", "template-csvs"), "--skip-registration"},
 			URL:              apiURL,
@@ -110,22 +128,11 @@ func TestModelGenerate(t *testing.T) {
 		},
 	}
 
-	var resetFlags func(*cobra.Command, *testing.T)
-	resetFlags = func(c *cobra.Command, t *testing.T) {
-		c.Flags().VisitAll(func(f *pflag.Flag) {
-			if err := f.Value.Set(f.DefValue); err != nil {
-				t.Fatalf("failed to reset flag %q: %v", f.Name, err)
-			}
-		})
-		for _, sub := range c.Commands() {
-			resetFlags(sub, t)
-		}
-	}
-
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			httpmock.Reset()
-			resetFlags(ModelCmd, t)
+			// Also clears Changed, which the --file conflict check reads.
+			utils.ResetCommandFlags(ModelCmd, t)
 
 			if tt.URL != "" {
 				// Without a fixture the server answers with an empty body, as it

@@ -65,6 +65,12 @@ mesheryctl model generate -f [path-to-csv-directory] -m [model-name]
 			return utils.ErrInvalidArgument(fmt.Errorf(errGenerateMissingArgsMsg, errGenerateUsageMsg))
 		}
 
+		// RunE prefers --file, so a positional path given with it would be
+		// silently ignored. Reject the combination instead.
+		if (cmd.Flags().Changed("file") || modelGenerateFlags.File != "") && len(args) > 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errGenerateUsageMsg))
+		}
+
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errGenerateUsageMsg))
 		}
