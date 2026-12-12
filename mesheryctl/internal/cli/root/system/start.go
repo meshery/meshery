@@ -232,11 +232,17 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 }
 
 func resolveMesheryImageVersion(currCtx *config.Context) string {
-	if currCtx.GetChannel() == "stable" && currCtx.GetVersion() == "latest" {
+	version := currCtx.GetVersion()
+
+	if version == "" {
 		return "latest"
 	}
 
-	return currCtx.GetVersion()
+	if currCtx.GetChannel() == "stable" && version == "latest" {
+		return "latest"
+	}
+
+	return version
 }
 
 func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, mesheryImageVersion, callbackURL string) error {
