@@ -336,6 +336,7 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 func isConcreteBindingKind(kind string) bool {
 	return kind != "" &&
 		kind != "*" &&
+		kind != ".*" &&
 		!strings.EqualFold(kind, "self")
 }
 
