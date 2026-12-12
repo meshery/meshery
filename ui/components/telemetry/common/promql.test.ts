@@ -109,6 +109,9 @@ describe('expandTimeMacros', () => {
   });
 
   it.each([
+    ['${name$__interval}', '$${name15s}'],
+    ['${name${__interval}}', '$${name15s}'],
+    ['$${name$__interval}', '$${name15s}'],
     ['$name$__interval', '${name}15s'],
     ['$name${__interval}', '${name}15s'],
     ['$1$__interval', '${1}15s'],
