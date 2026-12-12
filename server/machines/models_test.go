@@ -26,9 +26,20 @@ type stubAction struct {
 	execEvent *events.Event
 	execErr   error
 	execCount int
+
+	// entryNext/entryEvent/entryErr mirror the exec* fields for ExecuteOnEntry,
+	// so a test can make the entry action report Exit or fail. Left unset, they
+	// keep ExecuteOnEntry's original behaviour (NoOp, nil event, nil error), so
+	// every existing test is unaffected.
+	entryNext  EventType
+	entryEvent *events.Event
+	entryErr   error
 }
 
 func (a *stubAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (EventType, *events.Event, error) {
+	if a.entryNext != "" || a.entryEvent != nil || a.entryErr != nil {
+		return a.entryNext, a.entryEvent, a.entryErr
+	}
 	return NoOp, nil, nil
 }
 
@@ -1081,5 +1092,125 @@ func TestSendEvent_ExitEventHaltsWithoutInvalidTransition(t *testing.T) {
 	}
 	if provider.lastUpdateTo != connections.ConnectionStatus(REGISTERED) {
 		t.Fatalf("expected connection status persisted as %q, got %q", REGISTERED, provider.lastUpdateTo)
+	}
+}
+
+// TestSendEvent_ExitWithError pins the edge that came up in review: an action
+// that reports Exit together with a failure, from Execute and from
+// ExecuteOnEntry. Exit means "stop here, there is no follow-up transition"; it
+// does not undo the transition the loop has already made. The state the action
+// ran in is persisted, and the action's own Error event and error are returned.
+//
+// The Exit transition registered on DISCOVERED is deliberate: Exit is terminal
+// even when a state declares one, so the loop must not follow it. Without that
+// edge the test would pass whether or not the loop stops on Exit.
+func TestSendEvent_ExitWithError(t *testing.T) {
+	actionErr := errors.New("health check failed")
+
+	for _, tc := range []struct {
+		name   string
+		action *stubAction
+	}{
+		{"Execute returns Exit with an error", &stubAction{execNext: Exit, execErr: actionErr}},
+		{"ExecuteOnEntry returns Exit with an error", &stubAction{entryNext: Exit, entryErr: actionErr}},
+	} {
+		action := tc.action
+		t.Run(tc.name, func(t *testing.T) {
+			// A distinctive event, so the test proves the action's own failure
+			// is what comes back and not a generic fallback built later.
+			failure := events.NewEvent().WithDescription("register failed").WithSeverity(events.Error).Build()
+			if action.execErr != nil {
+				action.execEvent = failure
+			} else {
+				action.entryEvent = failure
+			}
+
+			provider := &fakeProvider{status: connections.CONNECTED}
+			sm := newTestMachine(t, provider, action)
+			sm.States[DISCOVERED] = State{
+				Events: Events{NotFound: NOTFOUND, Register: REGISTERED, Exit: REGISTERED},
+				Action: action,
+			}
+			sm.States[REGISTERED] = State{
+				Events: Events{Connect: CONNECTED, Ignore: IGNORED},
+				Action: &stubAction{execNext: NoOp},
+			}
+
+			event, err := sm.SendEvent(newTestContext(t), Discovery, nil)
+			if !errors.Is(err, actionErr) {
+				t.Fatalf("expected the action's error to be returned, got %v", err)
+			}
+			if event != failure {
+				t.Fatalf("expected the action's own Error event back, got %v", event)
+			}
+			if sm.CurrentState != DISCOVERED {
+				t.Fatalf("expected machine to stay in the entered state %q, got %q", DISCOVERED, sm.CurrentState)
+			}
+			if provider.lastUpdateTo != connections.ConnectionStatus(DISCOVERED) {
+				t.Fatalf("expected the entered state persisted as %q, got %q", DISCOVERED, provider.lastUpdateTo)
+			}
+		})
+	}
+}
+
+// TestSendEvent_RegisterExitWithError covers the user-initiated path named in
+// review: Register, whose entered state's action reports Exit together with a
+// failure. The transition is made and persisted, and the failure is returned to
+// the caller, so a failed Register is not reported as a success.
+func TestSendEvent_RegisterExitWithError(t *testing.T) {
+	actionErr := errors.New("health check failed")
+	failure := events.NewEvent().WithDescription("register failed").WithSeverity(events.Error).Build()
+
+	provider := &fakeProvider{status: connections.ConnectionStatus(DISCOVERED)}
+	sm := newTestMachine(t, provider, &stubAction{execNext: NoOp})
+	// Register is only valid from DISCOVERED, and the action that runs is the
+	// entered state's, so the Exit-with-error stub belongs on REGISTERED.
+	sm.States[REGISTERED] = State{
+		Events: Events{Connect: CONNECTED, Ignore: IGNORED},
+		Action: &stubAction{execNext: Exit, execEvent: failure, execErr: actionErr},
+	}
+	sm.PreviousState = InitialState
+	sm.CurrentState = DISCOVERED
+
+	event, err := sm.SendEvent(newTestContext(t), Register, nil)
+	if !errors.Is(err, actionErr) {
+		t.Fatalf("expected the action's error to be returned, got %v", err)
+	}
+	if event != failure {
+		t.Fatalf("expected the action's own Error event back, got %v", event)
+	}
+	if sm.CurrentState != REGISTERED {
+		t.Fatalf("expected machine to settle in %q, got %q", REGISTERED, sm.CurrentState)
+	}
+	if provider.lastUpdateTo != connections.ConnectionStatus(REGISTERED) {
+		t.Fatalf("expected the entered state persisted as %q, got %q", REGISTERED, provider.lastUpdateTo)
+	}
+}
+
+// TestSendEvent_DirectExitEvent covers the other half of the review comment: a
+// caller sending Exit itself. The transition loop never runs, so no transition
+// is looked up, no action executes, no state changes and nothing is persisted.
+func TestSendEvent_DirectExitEvent(t *testing.T) {
+	provider := &fakeProvider{status: connections.CONNECTED}
+	action := &stubAction{execNext: NoOp}
+	sm := newTestMachine(t, provider, action)
+	initialState := sm.CurrentState
+	initialPreviousState := sm.PreviousState
+
+	event, err := sm.SendEvent(newTestContext(t), Exit, nil)
+	if err != nil {
+		t.Fatalf("expected a direct Exit event to be accepted without an error, got %v", err)
+	}
+	if event == nil || event.Severity != events.Informational {
+		t.Fatalf("expected an Informational confirmation event, got %v", event)
+	}
+	if sm.CurrentState != initialState || sm.PreviousState != initialPreviousState {
+		t.Fatalf("expected state to stay at (%q, %q), got (%q, %q)", initialState, initialPreviousState, sm.CurrentState, sm.PreviousState)
+	}
+	if action.execCount != 0 {
+		t.Fatalf("expected no action to run for a direct Exit event, got %d executions", action.execCount)
+	}
+	if provider.updateCalls != 0 || provider.conditionalCalls != 0 {
+		t.Fatalf("expected no status write for a direct Exit event, got updateCalls=%d conditionalCalls=%d", provider.updateCalls, provider.conditionalCalls)
 	}
 }
