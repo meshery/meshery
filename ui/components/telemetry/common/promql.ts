@@ -95,13 +95,18 @@ function expandReplacement(
     const name = part[1] ?? part[2];
     const text = name && !captures.has(name) ? expand(source) : source;
     const nameOffset = part[2] ? sourceOffset(part.index + 1) - start : 0;
-    const literalBracePrefix = part[0] === '$' && value[part.index + 1] === '{';
-    return { text, nameOffset, literalBracePrefix, expanded: text !== source };
+    const expanded = text !== source;
+    const decoded = expanded ? stringValue(literal[0] + text + literal[0]) : part[0];
+    return { text, nameOffset, decoded, expanded };
   });
   if (!parts.some((part) => part.expanded)) return literal;
-  const body = parts.map(({ text, nameOffset, literalBracePrefix, expanded }, i) => {
+  const expandedValue = parts.map((part) => part.decoded).join('');
+  let offset = 0;
+  const body = parts.map(({ text, nameOffset, decoded, expanded }, i) => {
+    referencesAndText.lastIndex = offset;
+    offset += decoded.length;
     // A literal dollar before a brace must stay literal if expansion forms a capture name.
-    if (literalBracePrefix) return text + '$';
+    if (decoded === '$' && referencesAndText.exec(expandedValue)?.[1]) return text + '$';
     if (nameOffset && !expanded && parts[i + 1]?.expanded) {
       return `${text.slice(0, nameOffset)}{${text.slice(nameOffset)}}`;
     }

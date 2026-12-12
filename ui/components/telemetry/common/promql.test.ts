@@ -109,6 +109,8 @@ describe('expandTimeMacros', () => {
   });
 
   it.each([
+    ['${region-name}:$__interval', '${region-name}:15s'],
+    ['${a-$__interval}/${b${__range_s}}', '${a-15s}/$${b3600}'],
     ['${name$__interval}', '$${name15s}'],
     ['${name${__interval}}', '$${name15s}'],
     ['$${name$__interval}', '$${name15s}'],
