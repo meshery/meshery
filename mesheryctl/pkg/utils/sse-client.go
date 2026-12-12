@@ -81,11 +81,13 @@ func loop(reader *bufio.Reader, events chan Event) {
 
 				if err == nil {
 					ev.Data = data
-					buf.Reset()
 					events <- ev
-					ev = Event{}
 				}
+
 			}
+
+			buf.Reset()
+			ev = Event{}
 
 		default:
 			close(events)
