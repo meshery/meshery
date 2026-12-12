@@ -495,13 +495,12 @@ func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	if option == "" {
-		// Login keeps its previous interactive behaviour of persisting the
-		// display name; only a provider named with --provider persists its
-		// registration key. The sign-up command, which has no legacy
-		// behaviour to preserve, persists the key on both paths.
-		providerKey = ""
-	}
+	// Login keeps its previous interactive behaviour of persisting the
+	// meshery-provider the server answers /api/token with; only a provider
+	// named with --provider persists its registration key. The sign-up
+	// command, which has no legacy behaviour to preserve, persists the key on
+	// both paths.
+	persistKey := option != ""
 
 	var token string
 
@@ -521,11 +520,11 @@ func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, err
 	}
 
 	// Send request with the token to the meshery server. The meshery-provider
-	// cookie carries the registration key when the provider was named with
-	// --provider: /api/providers is keyed by registration key, and two
-	// providers can share a display name, so sending the display name could
-	// route the token request to the other provider. The interactive prompt
-	// path keeps the previous display-name behaviour.
+	// cookie carries the registration key on both paths: /api/providers is
+	// keyed by registration key, and two providers can share a display name,
+	// as remotes on one host can. The server reads a display name that names
+	// more than one provider as naming none and answers with its provider
+	// chooser instead of a token.
 	cookieProvider := provider.ProviderName
 	if providerKey != "" {
 		cookieProvider = providerKey
@@ -536,13 +535,14 @@ func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, err
 	}
 
 	// The server answers /api/token with the provider's display name in
-	// meshery-provider, and login persists that response unchanged for later
-	// requests (AddAuthDetails sends the persisted value as the cookie). A
-	// display name shared by two providers would route those later requests
-	// nondeterministically, so when --provider named a registration key,
-	// persist the key instead: the key is what /api/providers is keyed by
-	// and what the server resolves first.
-	if providerKey != "" {
+	// meshery-provider, or with its registration key when it shares its host
+	// with another remote, and login persists that response unchanged for
+	// later requests (AddAuthDetails sends the persisted value as the cookie).
+	// A display name shared by providers on two hosts would name none of them
+	// on those later requests, so when --provider named the provider, persist
+	// its key instead: the key is what /api/providers is keyed by and what the
+	// server resolves first.
+	if persistKey && providerKey != "" {
 		data = rewriteTokenProvider(data, providerKey)
 	}
 
@@ -716,10 +716,14 @@ func providerPromptEntries(provs map[string]Provider) (keys []string, providers 
 	return keys, providers, names
 }
 
+// providerPrompt asks which provider to use. A test replaces it to choose
+// without a terminal.
+var providerPrompt = RunSelectPrompt
+
 func selectProviderPrompt(provs map[string]Provider) (Provider, string, error) {
 	keys, providers, names := providerPromptEntries(provs)
 
-	i, err := RunSelectPrompt("Select a Provider", names)
+	i, err := providerPrompt("Select a Provider", names)
 	if err != nil {
 		return Provider{}, "", err
 	}
