@@ -219,6 +219,26 @@ func TestDefaultLocalProvider_UpdateEnvironmentPartialPayloadKeepsStoredFields(t
 			t.Errorf("Description = %q, want %q", updated.Description, "updated description")
 		}
 	})
+
+	t.Run("empty metadata map clears stored metadata", func(t *testing.T) {
+		updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{
+			Metadata: core.Map{},
+		}, envID.String())
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if len(updated.Metadata) != 0 {
+			t.Errorf("Metadata = %v, want empty map", updated.Metadata)
+		}
+
+		reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+		if err != nil {
+			t.Fatalf("GetEnvironment: %v", err)
+		}
+		if len(reloaded.Metadata) != 0 {
+			t.Errorf("stored Metadata = %v, want empty map", reloaded.Metadata)
+		}
+	})
 }
 
 func TestDefaultLocalProvider_UpdateEnvironmentNilPayloadReturnsError(t *testing.T) {
@@ -278,6 +298,24 @@ func TestEnvironmentPersister_UpdateEnvironmentPartialPayloadKeepsStoredFields(t
 		}
 	})
 
+	t.Run("nil payload returns error and leaves stored fields unchanged", func(t *testing.T) {
+		_, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), nil)
+		if err == nil {
+			t.Fatal("expected UpdateEnvironment to reject a nil payload")
+		}
+
+		reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+		if err != nil {
+			t.Fatalf("GetEnvironment: %v", err)
+		}
+		if reloaded.Name != "original" ||
+			reloaded.Description != "original description" ||
+			reloaded.OrganizationID != core.Uuid(orgID) ||
+			!reflect.DeepEqual(reloaded.Metadata, metadata) {
+			t.Errorf("stored environment changed by rejected update: %+v", reloaded)
+		}
+	})
+
 	t.Run("set fields are applied", func(t *testing.T) {
 		newOrgID := uuid.Must(uuid.NewV4())
 		newMetadata := core.Map{"team": "network", "tier": "prod"}
@@ -294,6 +332,26 @@ func TestEnvironmentPersister_UpdateEnvironmentPartialPayloadKeepsStoredFields(t
 			!reflect.DeepEqual(updated.Metadata, newMetadata) ||
 			updated.Description != "original description" {
 			t.Errorf("UpdateEnvironment returned unexpected row: %+v", updated)
+		}
+	})
+
+	t.Run("empty metadata map clears stored metadata", func(t *testing.T) {
+		updated, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), &environment.EnvironmentPayload{
+			Metadata: core.Map{},
+		})
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if len(updated.Metadata) != 0 {
+			t.Errorf("Metadata = %v, want empty map", updated.Metadata)
+		}
+
+		reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+		if err != nil {
+			t.Fatalf("GetEnvironment: %v", err)
+		}
+		if len(reloaded.Metadata) != 0 {
+			t.Errorf("stored Metadata = %v, want empty map", reloaded.Metadata)
 		}
 	})
 }
