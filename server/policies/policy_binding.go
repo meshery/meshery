@@ -574,22 +574,19 @@ func bindingKindNamedBySelectors(selectors []relationship.SelectorItem, bindingK
 // bindingComponentModelFeasible checks the binding component against the
 // models named by the from and to selectors. The binding kind comes from
 // the match fields, which carry no model of their own, so the selector
-// models are the only model the relationship declares. The binding must
-// belong to at least one of them, which keeps a cross model relationship
-// working when the binding sits on one side, and rejects a foreign model
-// binding when both selectors name the same model. A selector with no
-// model, or a wildcard model, places no restriction, matching
-// isRelationshipFeasible.
+// models are the only model the relationship declares. An absent, empty or
+// wildcard selector model places no restriction, matching
+// isRelationshipFeasible, so the binding model is only checked when both
+// selectors name a model. Then the binding must belong to at least one of
+// them, which keeps a cross model relationship working when the binding
+// sits on one side, and rejects a foreign model binding when both
+// selectors name the same model.
 func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, fromSel, toSel relationship.SelectorItem) bool {
-	named := false
 	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
-		if sel.Model == nil || sel.Model.Name == "" {
-			continue
-		}
-		named = true
-		if matchName(bindingDecl.ModelReference.Name, sel.Model.Name) {
+		if sel.Model == nil || sel.Model.Name == "" || sel.Model.Name == "*" {
 			return true
 		}
 	}
-	return !named
+	return matchName(bindingDecl.ModelReference.Name, fromSel.Model.Name) ||
+		matchName(bindingDecl.ModelReference.Name, toSel.Model.Name)
 }

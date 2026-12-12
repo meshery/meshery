@@ -373,6 +373,60 @@ func TestIdentifyBindingRelationships_SelectorModelIsolation(t *testing.T) {
 	}
 }
 
+// TestIdentifyBindingRelationshipsAbsentOrEmptySelectorModel checks that an
+// absent, empty or wildcard selector model does not reject an otherwise
+// valid binding, while both selectors naming kubernetes still reject a
+// foreign model binding in the isolation test above.
+func TestIdentifyBindingRelationshipsAbsentOrEmptySelectorModel(t *testing.T) {
+	tests := []struct {
+		name  string
+		clear func(*relationship.SelectorSetItem)
+	}{
+		{
+			name: "absent from selector model",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				selectorSet.Allow.From[0].Model = nil
+			},
+		},
+		{
+			name: "empty from selector model",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				selectorSet.Allow.From[0].Model = &modelv1beta1.ModelReference{Name: ""}
+			},
+		},
+		{
+			name: "wildcard to selector model",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				selectorSet.Allow.To[0].Model = &modelv1beta1.ModelReference{Name: "*"}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			models := map[string]string{
+				"Role":           "kubernetes",
+				"RoleBinding":    "istio",
+				"ServiceAccount": "kubernetes",
+			}
+			for _, comp := range design.Components {
+				comp.ModelReference = modelv1beta1.ModelReference{Name: models[comp.Component.Kind]}
+			}
+			selectorSet := (*relDef.Selectors)[0]
+			selectorSet.Allow.From[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			selectorSet.Allow.To[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			tt.clear(&selectorSet)
+			(*relDef.Selectors)[0] = selectorSet
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != 1 {
+				t.Fatalf("identified %d relationships, want 1", len(got))
+			}
+		})
+	}
+}
+
 func TestIdentifyBindingRelationshipsCollectsKindAcrossAllowSides(t *testing.T) {
 	tests := []struct {
 		name  string
