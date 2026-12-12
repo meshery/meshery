@@ -1,10 +1,15 @@
 name: Notify Email
-on: 
+on:
   workflow_dispatch:
     inputs:
       to:
         description: 'recipient'
-        required: false
+        type: string
+        required: true
+      release-tag:
+        description: 'Release tag to send notes for (e.g. v1.0.86)'
+        type: string
+        required: true
   workflow_call:
     inputs:
       to:
@@ -23,17 +28,45 @@ on:
       MAIL_USERNAME:
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   email:
     name: Prepare email
     runs-on: "ubuntu-24.04"
+    timeout-minutes: 10
     steps:
       - name: grab release notes
+        id: prepare_email
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
+          RECIPIENT: ${{ inputs.to }}
+          MAIL_USER: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASS: ${{ secrets.MAIL_PASSWORD }}
         run: |
           set -euo pipefail
+          RELEASE_TAG="${RELEASE_TAG#"${RELEASE_TAG%%[![:space:]]*}"}"
+          RELEASE_TAG="${RELEASE_TAG%"${RELEASE_TAG##*[![:space:]]}"}"
+          RECIPIENT="${RECIPIENT#"${RECIPIENT%%[![:space:]]*}"}"
+          RECIPIENT="${RECIPIENT%"${RECIPIENT##*[![:space:]]}"}"
+          if [ -z "$RECIPIENT" ]; then
+            echo "::error::to recipient input is required"
+            exit 1
+          fi
+          if [[ "$RECIPIENT" == *$'\n'* || "$RECIPIENT" == *$'\r'* ]]; then
+            echo "::error::to recipient input must not contain newlines"
+            exit 1
+          fi
+          if ! [[ "$RECIPIENT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+            echo "::error::to recipient input must be a single email address, got: ${RECIPIENT}"
+            exit 1
+          fi
+          if [ -z "$MAIL_USER" ] || [ -z "$MAIL_PASS" ]; then
+            echo "::error::MAIL_USERNAME and MAIL_PASSWORD secrets must be configured"
+            exit 1
+          fi
           if [ -z "$RELEASE_TAG" ]; then
             echo "::error::release-tag input is required"
             exit 1
@@ -63,6 +96,14 @@ jobs:
             exit 1
           fi
           printf '\n## 🛝 Access %s in the [Meshery Playground](https://playground.meshery.io)\n' "$RELEASE_TAG" >> meshery-release-notification.html
+          {
+            echo "release_tag<<EOF_RELEASE_TAG"
+            printf '%s\n' "$RELEASE_TAG"
+            echo "EOF_RELEASE_TAG"
+            echo "recipient<<EOF_RECIPIENT"
+            printf '%s\n' "$RECIPIENT"
+            echo "EOF_RECIPIENT"
+          } >> "$GITHUB_OUTPUT"
       - name: Send email
         uses: dawidd6/action-send-mail@v6
         with:
@@ -75,9 +116,9 @@ jobs:
           # Optional (recommended) mail server password:
           password: ${{secrets.MAIL_PASSWORD}}
           # Required mail subject:
-          subject: Meshery ${{inputs.release-tag}} Release Notes
+          subject: Meshery ${{ steps.prepare_email.outputs.release_tag }} Release Notes
           # Required recipients' addresses:
-          to: ${{inputs.to}}
+          to: ${{ steps.prepare_email.outputs.recipient }}
           # Required sender full name (address can be skipped):
           from: |
             "Meshery Releaser" <no-reply@meshery.io>
@@ -85,7 +126,7 @@ jobs:
           secure: true
           # Optional plain body:
           body: |
-            New Release: Meshery ${{inputs.release-tag}}. Find details at https://docs.meshery.io/project/releases/${{inputs.release-tag}}
+            New Release: Meshery ${{ steps.prepare_email.outputs.release_tag }}. Find details at https://docs.meshery.io/project/releases/${{ steps.prepare_email.outputs.release_tag }}
           # Optional HTML body read from file:
           html_body: file://meshery-release-notification.html
           # Optional carbon copy recipients:
@@ -94,8 +135,8 @@ jobs:
           # bcc: r2d2@example.com,hansolo@example.com
           # Optional recipient of the email response:
           reply_to: no-reply@meshery.io
-          # Optional unsigned/invalid certificates allowance:
-          ignore_cert: true
+          # Require TLS certificate verification for smtp.gmail.com:465:
+          ignore_cert: false
           # Optional converting Markdown to HTML (set content_type to text/html too):
           convert_markdown: false
           # Optional priority: 'high', 'normal' (default) or 'low'
