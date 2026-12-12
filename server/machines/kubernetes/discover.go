@@ -103,8 +103,18 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	// Update only the enriched server ID and version under setupLock, preserving
 	// any concurrent updates to other fields on the stored context.
 	machinectx.setupLock.Lock()
+	// Guard against stale snapshot: if the stored context changed between the
+	// top-of-Execute snapshot and now, discard this discovery result to avoid
+	// writing the old cluster's ID onto a refreshed context.
+	if machinectx.K8sContext.ConnectionID != k8sContext.ConnectionID ||
+		machinectx.K8sContext.Server != k8sContext.Server {
+		machinectx.setupLock.Unlock()
+		return machines.NoOp, nil, nil
+	}
+	prev := machinectx.K8sContext
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
+	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
 	machinectx.setupLock.Unlock()
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)

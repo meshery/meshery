@@ -626,3 +626,214 @@ func TestPanickingHelmActionReleasesTheClusterLock(t *testing.T) {
 		t.Fatalf("next connection ran %d installs, want 1", installs)
 	}
 }
+
+func TestReleaseOperatorClaimOnRefresh_ScopedByClusterKey(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	oldURL, newURL := "https://old.example.com:6443", "https://new.example.com:6443"
+
+	tests := []struct {
+		name          string
+		newCtx        K8sContext
+		wantOnPrevURL []string
+		wantOnPrevID  []string
+	}{
+		{"moves to a different cluster", K8sContext{Server: newURL, KubernetesServerID: &idB}, []string{}, []string{}},
+		{"credential rotation, same cluster", K8sContext{Server: oldURL, KubernetesServerID: &idA}, []string{"refreshed"}, []string{"refreshed"}},
+		{"same cluster, other address", K8sContext{Server: newURL, KubernetesServerID: &idA}, []string{}, []string{"refreshed"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ot := NewOperatorTracker(false)
+			oldCtx := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: oldURL, KubernetesServerID: &idA}
+			ot.claimOperator(oldCtx)
+			ot.ReleaseOperatorClaimOnRefresh(oldCtx, tt.newCtx)
+
+			urlOnly := K8sContext{ID: "probe-url", Server: oldURL}
+			idOnly := K8sContext{ID: "probe-id", KubernetesServerID: &idA}
+			if got := ot.OperatorConsumers(urlOnly); !reflect.DeepEqual(got, tt.wantOnPrevURL) {
+				t.Fatalf("consumers under the old server URL = %v, want %v", got, tt.wantOnPrevURL)
+			}
+			if got := ot.OperatorConsumers(idOnly); !reflect.DeepEqual(got, tt.wantOnPrevID) {
+				t.Fatalf("consumers under the old server ID = %v, want %v", got, tt.wantOnPrevID)
+			}
+		})
+	}
+}
+
+func TestClaimOperator_LateClaimAfterRefresh(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	oldURL, newURL := "https://old.example.com:6443", "https://new.example.com:6443"
+	oldCtx := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: oldURL, KubernetesServerID: &idA}
+
+	t.Run("claim outside the refreshed set is ignored", func(t *testing.T) {
+		newCtx := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: newURL, KubernetesServerID: &idB}
+		ot := NewOperatorTracker(false)
+		ot.claimOperator(oldCtx)
+		ot.ReleaseOperatorClaimOnRefresh(oldCtx, newCtx)
+		ot.claimOperator(oldCtx) // late claim from a stale snapshot
+		if got := ot.OperatorConsumers(oldCtx); len(got) != 0 {
+			t.Fatalf("late claim re-added the previous cluster: %v", got)
+		}
+	})
+
+	t.Run("claim for a key the refreshed context still reaches is allowed", func(t *testing.T) {
+		newCtx := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: newURL, KubernetesServerID: &idA}
+		ot := NewOperatorTracker(false)
+		ot.claimOperator(oldCtx)
+		ot.ReleaseOperatorClaimOnRefresh(oldCtx, newCtx)
+		ot.claimOperator(oldCtx)
+		if got := ot.OperatorConsumers(K8sContext{ID: "probe-url", Server: oldURL}); len(got) != 0 {
+			t.Fatalf("stale URL key was re-claimed: %v", got)
+		}
+		if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}); !reflect.DeepEqual(got, []string{"refreshed"}) {
+			t.Fatalf("shared server ID key lost its claim: %v", got)
+		}
+	})
+
+	t.Run("cross-server refresh without ID blocks stale snapshot", func(t *testing.T) {
+		newCtx := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: newURL}
+		ot := NewOperatorTracker(false)
+		ot.claimOperator(oldCtx)
+		ot.ReleaseOperatorClaimOnRefresh(oldCtx, newCtx)
+		ot.claimOperator(oldCtx)
+		if got := ot.OperatorConsumers(K8sContext{ID: "probe-url", Server: oldURL}); len(got) != 0 {
+			t.Fatalf("stale URL key was re-claimed: %v", got)
+		}
+		if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}); len(got) != 0 {
+			t.Fatalf("stale server ID key was re-claimed: %v", got)
+		}
+	})
+
+	t.Run("uninstall style release keeps the guard, detach clears it", func(t *testing.T) {
+		newCtx := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: newURL, KubernetesServerID: &idB}
+		ot := NewOperatorTracker(false)
+		ot.claimOperator(oldCtx)
+		ot.ReleaseOperatorClaimOnRefresh(oldCtx, newCtx)
+		ot.releaseOperatorClaim(newCtx)
+		ot.claimOperator(oldCtx)
+		if got := ot.OperatorConsumers(oldCtx); len(got) != 0 {
+			t.Fatalf("a scoped release cleared the guard: %v", got)
+		}
+		ot.forgetDeparted(newCtx)
+		ot.claimOperator(oldCtx)
+		if got := ot.OperatorConsumers(oldCtx); !reflect.DeepEqual(got, []string{"refreshed"}) {
+			t.Fatalf("claim after detach = %v, want [refreshed]", got)
+		}
+	})
+}
+
+func TestClaimOperator_ServerIDLearnedAfterRefreshIsClaimable(t *testing.T) {
+	id := core.Uuid(uuid.Must(uuid.NewV4()))
+	const url = "https://a.example.com:6443"
+	noID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: url}
+	withID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: url, KubernetesServerID: &id}
+
+	ot := NewOperatorTracker(false)
+	ot.claimOperator(noID)
+	ot.ReleaseOperatorClaimOnRefresh(noID, noID) // credential rotation before the ID is known
+	ot.claimOperator(withID)                     // discovery later learns the ID
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
+		t.Fatalf("claim under the learned server ID = %v, want [refreshed]", got)
+	}
+}
+
+func TestClaimOperator_RefreshBackToOriginalCluster(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	urlA, urlB := "https://a.example.com:6443", "https://b.example.com:6443"
+	ctxA := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA, KubernetesServerID: &idA}
+	ctxB := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlB, KubernetesServerID: &idB}
+
+	ot := NewOperatorTracker(false)
+	ot.claimOperator(ctxA)
+	ot.ReleaseOperatorClaimOnRefresh(ctxA, ctxB) // A to B
+	ot.ReleaseOperatorClaimOnRefresh(ctxB, ctxA) // B back to A
+	ot.claimOperator(ctxA)
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-a", Server: urlA}); !reflect.DeepEqual(got, []string{"refreshed"}) {
+		t.Fatalf("claim after refresh back to original cluster = %v, want [refreshed]", got)
+	}
+}
+
+func TestClaimOperator_RefreshToContextWithoutIDCanReclaim(t *testing.T) {
+	id := core.Uuid(uuid.Must(uuid.NewV4()))
+	const url = "https://a.example.com:6443"
+	withID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: url, KubernetesServerID: &id}
+	noID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: url}
+
+	ot := NewOperatorTracker(false)
+	ot.claimOperator(withID)
+	ot.ReleaseOperatorClaimOnRefresh(withID, noID) // credentials reloaded from a row without the ID
+
+	// Same-URL refresh without ID should keep the server-ID claim alive
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
+		t.Fatalf("server-ID claim lost after same-URL refresh without ID = %v, want [refreshed]", got)
+	}
+
+	ot.claimOperator(withID) // discovery learns the ID again
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
+		t.Fatalf("claim under the re-learned server ID = %v, want [refreshed]", got)
+	}
+}
+
+func TestClaimOperator_TwoStepRefreshBlocksOldID(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+	const urlA, urlB = "https://a.example.com:6443", "https://b.example.com:6443"
+
+	ctxA := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA, KubernetesServerID: &idA}
+	ctxNoID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA}
+	ctxB := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlB, KubernetesServerID: &idB}
+
+	ot := NewOperatorTracker(false)
+	ot.claimOperator(ctxA)
+
+	// Step 1: Refresh to same URL without ID (e.g., credentials reloaded from row without ID)
+	ot.ReleaseOperatorClaimOnRefresh(ctxA, ctxNoID)
+
+	// Step 2: Refresh to different URL with different ID
+	ot.ReleaseOperatorClaimOnRefresh(ctxNoID, ctxB)
+
+	// Late install with old ID should be blocked
+	ot.claimOperator(ctxA)
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}); len(got) != 0 {
+		t.Fatalf("stale server-ID claim was restored after two-step refresh: %v", got)
+	}
+}
+
+func TestUninstallOperator_ReleasesRetainedServerIDClaimAfterRefreshWithoutID(t *testing.T) {
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	const urlA, urlPeer = "https://a.example.com:6443", "https://peer.example.com:6443"
+
+	ctxA := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA, KubernetesServerID: &idA}
+	ctxNoID := K8sContext{ID: "ctx-1", ConnectionID: "refreshed", Server: urlA}
+	peerCtx := K8sContext{ID: "ctx-peer", ConnectionID: "peer", Server: urlPeer, KubernetesServerID: &idA}
+
+	ot := NewOperatorTracker(false)
+	cluster := newFakeCluster()
+	mch := operatorModeConsumer(t, cluster)
+	peer := operatorModeConsumer(t, cluster)
+
+	mch.DeployUndeployedOperators(ot, ctxA)
+	peer.DeployUndeployedOperators(ot, peerCtx)
+
+	ot.ReleaseOperatorClaimOnRefresh(ctxA, ctxNoID)
+
+	if err := mch.SetOperatorDeployment(ot, ctxNoID, false); err != nil {
+		t.Fatalf("explicit undeploy failed: %v", err)
+	}
+
+	if got, want := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}), []string{"peer"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("consumers under server ID after uninstall = %v, want %v", got, want)
+	}
+	if got := ot.otherOperatorConsumers(peerCtx); len(got) != 0 {
+		t.Fatalf("otherOperatorConsumers for peer = %v, want empty", got)
+	}
+
+	// Uninstall must keep the departed server-ID guard intact against late pre-refresh claims.
+	ot.claimOperator(ctxA)
+	if got, want := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &idA}), []string{"peer"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("late claim restored server-ID consumer after uninstall = %v, want %v", got, want)
+	}
+}

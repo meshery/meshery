@@ -94,12 +94,27 @@ func AssignClientSetToContext(machinectx *MachineCtx, eventBuilder *events.Event
 // logger: the stored machine context's own log may be nil on machines built
 // outside the normal init path, and a failed build logs through it.
 func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *events.EventBuilder, log logger.Handler) (bool, error) {
-	if k8sContextCredentialsEqual(m.K8sContext, newCtx) {
-		if m.K8sContext.KubernetesServerID == nil && newCtx.KubernetesServerID != nil {
+	cur := m.K8sContextSnapshot()
+	if k8sContextCredentialsEqual(cur, newCtx) {
+		if cur.KubernetesServerID == nil && newCtx.KubernetesServerID != nil {
 			m.setupLock.Lock()
-			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
+			// Guard against stale snapshot: re-validate under the lock that the
+			// stored context credentials still match newCtx. A concurrent refresh
+			// to a different cluster could have interleaved between the snapshot
+			// and the lock, so if credentials no longer match, return false to
+			// take the full refresh path.
+			if !k8sContextCredentialsEqual(m.K8sContext, newCtx) {
+				m.setupLock.Unlock()
+				return false, nil
+			}
+			if m.K8sContext.KubernetesServerID == nil {
+				prev := m.K8sContext
+				m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
+				m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
+				m.setupLock.Unlock()
+				return true, nil
+			}
 			m.setupLock.Unlock()
-			return true, nil
 		}
 		return false, nil
 	}
@@ -112,6 +127,8 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	// iteration), so a refresh racing a setup cannot hand the goroutine a
 	// half-replaced context.
 	m.setupLock.Lock()
+	// Release the claim on cluster keys the refreshed context no longer reaches.
+	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(m.K8sContext, newCtx)
 	m.K8sContext = newCtx
 	m.clientset = handler
 	m.setupLock.Unlock()

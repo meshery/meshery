@@ -299,6 +299,16 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   cluster - then removes the controller and MeshSync data handlers.
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
   `Undeploy`.
+- **Context refresh releases claims on prior clusters.** When
+  `RefreshK8sContext` or `DiscoverAction.Execute` updates a connection's
+  context, `ReleaseOperatorClaimOnRefresh` drops the connection's claim on
+  cluster keys the refreshed context no longer reaches (retaining a
+  `kubernetes-server-id:` claim across a same-URL refresh without an ID until a
+  URL/ID change, explicit uninstall via `releaseOperatorClaim`, or detach) and
+  records those departed keys in `OperatorTracker.departed` so a `claimOperator`
+  call from an older pre-refresh snapshot cannot re-add them until a refresh
+  reaches those keys again or `ReleaseOperator` clears the record via
+  `forgetDeparted` on detach.
 - **The only uninstall is `SetOperatorDeployment(ot, k8sctx, false)`**, reached
   from the GraphQL `changeOperatorStatus` mutation. It reports its blast radius:
   when other connections on this server hold a claim on the cluster, it emits a
@@ -658,9 +668,17 @@ Unit coverage that exists today:
   lock is per cluster rather than global, a connection that switches to
   embedded mode, disconnects or is deleted leaves a shared operator installed,
   the last consumer leaving leaves it installed too, an explicit removal names
-  the other connections it affected (and stays quiet when there are none), and
+  the other connections it affected (and stays quiet when there are none),
   cluster keys unify one cluster reached through different API server
-  addresses.
+  addresses, and `ReleaseOperatorClaimOnRefresh` / `forgetDeparted` release and
+  guard stale cluster claims across refreshes while retaining
+  same-URL-without-ID claims until a URL/ID change, explicit uninstall
+  (keeping the departed guard intact), or detach.
+- `server/machines/kubernetes/refresh_claim_test.go` - `RefreshK8sContext`
+  releasing prior cluster claims across refreshes, `DiscoverAction.Execute`
+  verifying that a returning server ID can be claimed after discovery completes,
+  keeping claims and departed guards intact when a refresh fails, and
+  re-enabling claims when server IDs are synced or discovered.
 
   These are unit tests and none of them may reach a meshkit `Deploy` or
   `Undeploy`. `reachableK8sContext` yields real meshkit handlers, and meshkit
