@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -360,12 +362,17 @@ func (h *Handler) policyEvalTimeout() time.Duration {
 }
 
 // EvaluateDesign evaluates the design based on the relationship policies.
-// evalIterations is an upper bound on evaluation passes; the loop may stop earlier if no
-// re-evaluation-triggering actions remain.
+// It returns ctx.Err() if ctx has already ended before evaluation starts or
+// ends between passes. evalIterations is an upper bound on evaluation passes;
+// the loop stops early if no re-evaluation-triggering actions remain.
 func (h *Handler) EvaluateDesign(
+	ctx context.Context,
 	relationshipPolicyEvalPayload pattern.EvaluationRequest,
 	evalIterations int,
 ) (pattern.EvaluationResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
 
 	// hydrate the design file components from the registry if needed.
 	// meshkit's patternHelpers.HydratePattern is typed against
@@ -418,6 +425,9 @@ func (h *Handler) EvaluateDesign(
 	}
 
 	for i := range MAX_RE_EVALUATION_DEPTH {
+		if err := ctx.Err(); err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
 
 		var evaluationResponse pattern.EvaluationResponse
 		var err error
@@ -769,10 +779,19 @@ func registryComponentDefinitionToV1beta1(entity interface{}) (*component.Compon
 	return dst, true
 }
 
-// runRelationshipEvaluation runs eval behind a panic-recovery boundary and
+func evalContextError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errEvalTimeout
+	}
+	return ctx.Err()
+}
+
+// runRelationshipEvaluation runs eval behind a panic-recovery boundary,
 // fans the result out to both the per-request channels and the coalescing
-// tracker so coalesced followers unblock on every termination path
-// (success, error, cancellation, panic).
+// tracker so the leader and coalesced followers unblock on every termination
+// path (success, error, panic, timeout, cancellation), and returns the
+// published result. It is the only publisher of the result. respCh and errCh
+// must be buffered; exactly one of them receives a value.
 //
 // A panic inside EvaluateDesign (engine bug, malformed design, nil deref
 // deep in the registry) used to crash the whole Meshery process: an
@@ -791,46 +810,57 @@ func runRelationshipEvaluation(
 	log logger.Handler,
 	tracker *evaluationTracker,
 	designKey string,
+	timeout time.Duration,
 	eval func() (pattern.EvaluationResponse, error),
 	respCh chan<- pattern.EvaluationResponse,
 	errCh chan<- error,
-) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		// Stack stays server-side: ErrPolicyEval flows the inner error
-		// string into the JSON longDescription returned to API clients,
-		// so the full stack is logged here and only the panic value
-		// propagates to errCh / coalesced followers / the response body.
-		panicErr := fmt.Errorf("panic during relationship evaluation: %v", r)
-		if log != nil {
-			log.Error(fmt.Errorf("%s\n%s", panicErr.Error(), debug.Stack()))
-		}
-		tracker.publish(designKey, evalResult{err: panicErr})
-		// Non-blocking send: if the leader's select already returned
-		// via ctx.Done() the receiver is gone and a blocking send
-		// would leak this goroutine forever.
-		select {
-		case errCh <- panicErr:
-		default:
-		}
+) evalResult {
+	if ctx.Err() != nil {
+		result := evalResult{err: evalContextError(ctx), timeout: timeout}
+		tracker.publish(designKey, result)
+		errCh <- result.err
+		return result
+	}
+
+	resultCh := make(chan evalResult, 1)
+	go func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			// Stack stays server-side: ErrPolicyEval flows the inner error
+			// string into the JSON longDescription returned to API clients,
+			// so the full stack is logged here and only the panic value
+			// propagates to errCh / coalesced followers / the response body.
+			panicErr := fmt.Errorf("panic during relationship evaluation: %v", r)
+			if log != nil {
+				log.Error(fmt.Errorf("%s\n%s", panicErr.Error(), debug.Stack()))
+			}
+			resultCh <- evalResult{err: panicErr}
+		}()
+		resp, err := eval()
+		resultCh <- evalResult{resp: resp, err: err}
 	}()
 
+	var result evalResult
+	select {
+	case <-ctx.Done():
+	case result = <-resultCh:
+	}
+	// Both cases can be ready at once, so a result seen after ctx ended is discarded.
 	if ctx.Err() != nil {
-		tracker.publish(designKey, evalResult{err: ctx.Err()})
-		return
+		result = evalResult{err: evalContextError(ctx)}
 	}
+	result.timeout = timeout
 
-	resp, err := eval()
-	if err != nil {
-		tracker.publish(designKey, evalResult{err: err})
-		errCh <- err
-		return
+	tracker.publish(designKey, result)
+	if result.err != nil {
+		errCh <- result.err
+		return result
 	}
-	tracker.publish(designKey, evalResult{resp: resp})
-	respCh <- resp
+	respCh <- result.resp
+	return result
 }
 
 func (h *Handler) EvaluateRelationshipPolicy(
@@ -852,8 +882,8 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		return
 	}
 
-	// Wall-clock timeout bounds the HTTP response; the eval goroutine
-	// may still run to completion in the background.
+	// evalCtx rejects a request that used up the timeout before it could join or
+	// start an evaluation; the shared evaluation runs on its own timeout.
 	evalTimeout := h.policyEvalTimeout()
 	evalCtx, cancel := context.WithTimeout(r.Context(), evalTimeout)
 	defer cancel()
@@ -913,8 +943,14 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	patternUUID := relationshipPolicyEvalPayload.Design.ID
 	eventBuilder.ActedUpon(patternUUID)
 
-	// Coalesce concurrent evaluations of the same design (rage-click guard).
-	designKey := patternUUID.String()
+	if evalCtx.Err() != nil {
+		h.writeEvalCtxError(rw, evalCtx, evalTimeout)
+		return
+	}
+
+	// Coalesce concurrent evaluations of the same design and payload (rage-click guard).
+	bodyHash := sha256.Sum256(body)
+	designKey := patternUUID.String() + ":" + hex.EncodeToString(bodyHash[:])
 	leader, waitCh := h.evalTracker.acquire(designKey)
 
 	if !leader {
@@ -925,68 +961,88 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		case result := <-waitCh:
 			h.writeEvaluationResult(rw, result)
 			return
-		case <-evalCtx.Done():
-			h.writeEvalCtxError(rw, evalCtx, evalTimeout)
+		case <-r.Context().Done():
+			h.writeEvalCtxError(rw, r.Context(), evalTimeout)
 			return
 		}
 	}
 
 	evalStart := time.Now()
+	serverURL := models.ServerURLFromRequest(r)
 	evalRespChan := make(chan pattern.EvaluationResponse, 1)
 	evalErrChan := make(chan error, 1)
 
-	go runRelationshipEvaluation(
-		evalCtx,
-		h.log,
-		h.evalTracker,
-		designKey,
-		func() (pattern.EvaluationResponse, error) {
-			return h.EvaluateDesign(relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
-		},
-		evalRespChan,
-		evalErrChan,
-	)
+	// The timeout bounds waiting and publishing. EvaluateDesign checks workCtx
+	// between passes, so a timed-out evaluation stops after its current pass, which
+	// cannot be interrupted. A slot is held until the evaluation returns, so
+	// timed-out work still counts against maxConcurrentRelationshipEvaluations.
+	workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(r.Context()), evalTimeout)
+	go func() {
+		defer cancelWork()
+		published := runRelationshipEvaluation(
+			workCtx,
+			h.log,
+			h.evalTracker,
+			designKey,
+			evalTimeout,
+			func() (pattern.EvaluationResponse, error) {
+				if err := h.evalTracker.acquireSlot(workCtx); err != nil {
+					return pattern.EvaluationResponse{}, err
+				}
+				defer h.evalTracker.releaseSlot()
+				return h.EvaluateDesign(workCtx, relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
+			},
+			evalRespChan,
+			evalErrChan,
+		)
+		if published.err != nil || provider == nil {
+			return
+		}
+
+		// Record the event here so it exists even if the leader's client disconnected.
+		evaluationResponse := published.resp
+		evalDuration := time.Since(evalStart)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if h.log != nil {
+						h.log.Error(fmt.Errorf("recovered from panic in PersistEvent: %v", r))
+					}
+				}
+			}()
+			// the event carries the design's identity and an evaluation summary, never the design itself
+			description := fmt.Sprintf("Relationship evaluation complete: %d changes in '%s' at version '%s'", len(evaluationResponse.Actions), evaluationResponse.Design.Name, evaluationResponse.Design.Version)
+			event := eventBuilder.WithDescription(description).
+				WithMetadata(buildPolicyEvaluationEventMetadata(evaluationResponse, serverURL, evalDuration)).
+				WithSeverity(events.Informational).Build()
+			if event != nil {
+				_, _ = provider.PersistEvent(*event, token)
+			}
+		}()
+	}()
 
 	select {
 
 	case err := <-evalErrChan:
-		if h.log != nil {
-			h.log.Debug(err)
-		}
-		// log an event
-		writeMeshkitError(rw, ErrPolicyEval(err), http.StatusInternalServerError)
+		h.writeEvaluationResult(rw, evalResult{err: err, timeout: evalTimeout})
 		return
 
 	case evaluationResponse := <-evalRespChan:
-		evalDuration := time.Since(evalStart)
-		// the event carries the design's identity and an evaluation summary, never the design itself
-		description := fmt.Sprintf("Relationship evaluation complete: %d changes in '%s' at version '%s'", len(evaluationResponse.Actions), evaluationResponse.Design.Name, evaluationResponse.Design.Version)
-		event := eventBuilder.WithDescription(description).
-			WithMetadata(buildPolicyEvaluationEventMetadata(evaluationResponse, models.ServerURLFromRequest(r), evalDuration)).
-			WithSeverity(events.Informational).Build()
-		if provider != nil && event != nil {
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						if h.log != nil {
-							h.log.Error(fmt.Errorf("recovered from panic in PersistEvent: %v", r))
-						}
-					}
-				}()
-				_, _ = provider.PersistEvent(*event, token)
-			}()
-		}
-
 		h.writeEvaluationResult(rw, evalResult{resp: evaluationResponse})
-	case <-evalCtx.Done():
-		// Unblock any followers waiting on this designID.
-		h.evalTracker.publish(designKey, evalResult{err: errEvalTimeout})
-		h.writeEvalCtxError(rw, evalCtx, evalTimeout)
+	case <-r.Context().Done():
+		h.writeEvalCtxError(rw, r.Context(), evalTimeout)
 		return
 	}
 }
 
 func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResult) {
+	if errors.Is(result.err, errEvalTimeout) {
+		if h.log != nil {
+			h.log.Warnf("relationship policy evaluation exceeded %s", result.timeout)
+		}
+		writeMeshkitError(rw, ErrPolicyEvalTimeout(result.timeout), http.StatusGatewayTimeout)
+		return
+	}
 	if result.err != nil {
 		if h.log != nil {
 			h.log.Debug(result.err)
@@ -1028,7 +1084,7 @@ func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResul
 	}
 }
 
-// writeEvalCtxError reports why evalCtx ended. timeout is the value that
+// writeEvalCtxError reports why ctx ended. timeout is the value that
 // bounded the evaluation, so the log line and the 504 name the same timeout.
 func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context, timeout time.Duration) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
