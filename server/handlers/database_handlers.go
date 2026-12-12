@@ -27,7 +27,7 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 		Where("type = ?", "table")
 
 	if search != "" {
-		tableFinder = tableFinder.Where("name LIKE ?", "%"+search+"%")
+		tableFinder = tableFinder.Where(`name LIKE ? ESCAPE '\'`, models.LiteralContainsPattern(search))
 	}
 
 	tableFinder.Count(&totalTables)
