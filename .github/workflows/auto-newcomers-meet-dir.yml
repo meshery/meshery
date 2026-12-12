@@ -51,7 +51,6 @@ jobs:
 
           # Start from the given date, or today if none was given
           base=$(date -u -d "${INPUT_DATE:-today}" +%F)
-          base=$(date -u -d "${INPUT_DATE:-today}" +%F)
           if [ "$(date -u -d "$base" +%u)" -ne 5 ]; then
             echo "::error::$base is not a Friday. Pass the Friday date, or leave the input empty for a Friday run."
             exit 1
