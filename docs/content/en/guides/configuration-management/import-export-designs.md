@@ -59,7 +59,8 @@ For example, to import a Kubernetes manifest:
 mesheryctl design import -f ./app-deployment.yaml -n my-app
 ```
 
-`mesheryctl` prints the new design's name and ID.
+`mesheryctl` prints the new design's name and an ID shortened to eight characters.
+Run `mesheryctl design list` to find the full design ID.
 {{< /tabs >}}
 
 ### Import a Kustomize package
