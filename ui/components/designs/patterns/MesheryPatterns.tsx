@@ -125,7 +125,16 @@ function MesheryPatterns({
   });
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const { view } = router.query;
-  const [viewType, setViewType] = useState(view === 'table' ? 'table' : 'grid');
+  const [viewType, setViewType] = useState(
+    router.isReady !== false && view === 'table' ? 'table' : 'grid',
+  );
+
+  useEffect(() => {
+    if (router.isReady === false) {
+      return;
+    }
+    setViewType(view === 'table' ? 'table' : 'grid');
+  }, [router.isReady, view]);
   const { notify } = useNotification();
   const { selectedK8sContexts, catalogVisibility, user } = useSelector((state) => state.ui);
   const [deployPatternMutation] = useDeployPatternMutation();
@@ -284,19 +293,20 @@ function MesheryPatterns({
     };
   }, []);
 
-  useEffect(() => {
-    if (viewType === 'grid') {
-      setSearch('');
-    }
-    router.push(
-      {
-        pathname: router.pathname,
-        query: { ...router.query, view: viewType },
-      },
-      undefined,
-      { shallow: true },
-    );
-  }, [viewType]);
+  const handleViewChange = useCallback(
+    (nextView: string) => {
+      setViewType(nextView);
+      router.replace(
+        {
+          pathname: router.pathname,
+          query: { ...router.query, view: nextView },
+        },
+        undefined,
+        { shallow: true },
+      );
+    },
+    [router],
+  );
 
   useEffect(() => {
     const fetchMeshModels = async () => {
@@ -501,7 +511,7 @@ function MesheryPatterns({
               selectedPattern={selectedPattern}
               patterns={patterns}
               viewType={viewType}
-              setViewType={setViewType}
+              setViewType={handleViewChange}
               disableCreateImportDesignButton={disableCreateImportDesignButton}
               disableUniversalFilter={disableUniversalFilter}
               pageTitle={pageTitle}
