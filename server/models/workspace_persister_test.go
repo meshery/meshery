@@ -117,6 +117,14 @@ func TestWorkspacePersisterUpdateWorkspace_PreservesOrganizationIDWhenOmitted(t 
 	if updated.OrganizationID != organizationID {
 		t.Fatalf("expected organization ID %s to be preserved, got %s", organizationID, updated.OrganizationID)
 	}
+
+	updated, err = persister.UpdateWorkspace(workspaceID, &workspace.WorkspaceUpdatePayload{})
+	if err != nil {
+		t.Fatalf("expected an omitted-name partial update to succeed, got %v", err)
+	}
+	if updated.Name != "Updated Workspace" {
+		t.Fatalf("expected omitted name to preserve the existing value, got %q", updated.Name)
+	}
 }
 
 func TestDefaultLocalProviderUpdateWorkspace_ReturnsErrorForInvalidUUID(t *testing.T) {

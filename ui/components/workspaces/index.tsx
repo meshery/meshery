@@ -55,11 +55,39 @@ import { updateProgress } from '@/store/slices/mesheryUi';
 import { useContext } from 'react';
 import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProvider';
 import { useEffect } from 'react';
+import CustomTextWidget from '../meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomTextWidget';
 
 export const WORKSPACE_ACTION_TYPES = {
   CREATE: 'create',
   EDIT: 'edit',
 };
+
+const validateWorkspaceName = (formData, errors) => {
+  if (
+    typeof formData?.name === 'string' &&
+    formData.name.length > 0 &&
+    formData.name.trim() === ''
+  ) {
+    errors.name.addError('Workspace name must contain at least one non-whitespace character.');
+  }
+  return errors;
+};
+
+const WorkspaceNameWidget = (props) => (
+  <>
+    <CustomTextWidget {...props} />
+    {props.rawErrors?.map((error, index) => (
+      <Typography
+        key={`${index}-${error}`}
+        component="div"
+        variant="caption"
+        sx={{ display: 'block', color: 'error.main', mt: 0.5 }}
+      >
+        {error}
+      </Typography>
+    ))}
+  </>
+);
 
 const columnList = [
   {
@@ -272,7 +300,13 @@ const Workspaces = ({ onSelectWorkspace }) => {
       open: true,
       schema: {
         schema: baseSchema,
-        uiSchema: createAndEditWorkspaceUiSchema,
+        uiSchema: {
+          ...createAndEditWorkspaceUiSchema,
+          name: {
+            ...createAndEditWorkspaceUiSchema.name,
+            'ui:widget': 'WorkspaceNameWidget',
+          },
+        },
       },
     });
   };
@@ -550,6 +584,8 @@ const Workspaces = ({ onSelectWorkspace }) => {
                 initialData={initialData}
                 handleClose={handleWorkspaceModalClose}
                 isSubmitting={createResult.isLoading || updateResult.isLoading}
+                customValidate={validateWorkspaceName}
+                widgets={{ WorkspaceNameWidget }}
               />
             </Modal>
           )}

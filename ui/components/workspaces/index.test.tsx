@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +26,7 @@ const {
   createWorkspace,
   updateWorkspace,
   deleteWorkspace,
+  workspaceForm,
   WORKSPACES_QUERY_RESULT,
   EMPTY_QUERY_RESULT,
   NOOP_MUTATION,
@@ -36,6 +37,7 @@ const {
   createWorkspace: vi.fn(),
   updateWorkspace: vi.fn(),
   deleteWorkspace: vi.fn(),
+  workspaceForm: { name: 'team-space' },
   WORKSPACES_QUERY_RESULT: { data: { workspaces: [], totalCount: 0 } },
   EMPTY_QUERY_RESULT: { data: undefined, isLoading: false },
   NOOP_MUTATION: [vi.fn()],
@@ -88,18 +90,58 @@ vi.mock('@/utils/context/WorkspaceModalContextProvider', () => ({
   }),
 }));
 
-vi.mock('../shared/Modal/Modal', () => ({
-  RJSFModalWrapper: ({ handleSubmit, isSubmitting }: any) => (
-    <button
-      data-testid="submit-workspace"
-      disabled={isSubmitting}
-      onClick={() =>
-        handleSubmit({ organizationId: 'org-1', name: 'team-space', description: 'shared' })
-      }
-    >
-      Save
-    </button>
+vi.mock('../meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomTextWidget', () => ({
+  default: ({ value, onChange }: any) => (
+    <input
+      aria-label="Workspace name"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
   ),
+}));
+
+vi.mock('../shared/Modal/Modal', () => ({
+  RJSFModalWrapper: ({ handleSubmit, isSubmitting, customValidate, initialData, widgets }: any) => {
+    const [name, setName] = React.useState(initialData?.name ?? workspaceForm.name);
+    const [nameErrors, setNameErrors] = React.useState<string[]>([]);
+    const NameWidget = widgets.WorkspaceNameWidget;
+
+    return (
+      <>
+        <NameWidget
+          id="workspace-name"
+          label="Name"
+          schema={{ type: 'string' }}
+          value={name}
+          onChange={setName}
+          rawErrors={nameErrors}
+        />
+        <button
+          data-testid="submit-workspace"
+          disabled={isSubmitting}
+          onClick={() => {
+            const validationMessages: string[] = [];
+            customValidate?.(
+              { name },
+              {
+                name: {
+                  addError: (message: string) => validationMessages.push(message),
+                },
+              },
+            );
+            if (name.length === 0) {
+              validationMessages.push('Name is required.');
+            }
+            setNameErrors(validationMessages);
+            if (validationMessages.length > 0) return;
+            handleSubmit({ organizationId: 'org-1', name, description: 'shared' });
+          }}
+        >
+          Save
+        </button>
+      </>
+    );
+  },
 }));
 
 vi.mock('../general/PromptComponent', () => ({ default: React.forwardRef(() => null) }));
@@ -121,7 +163,23 @@ vi.mock('./WorkspaceGridView', () => ({
     </div>
   ),
 }));
-vi.mock('./WorkspaceDataTable', () => ({ default: () => null }));
+vi.mock('./WorkspaceDataTable', () => ({
+  default: ({ handleWorkspaceModalOpen }: any) => (
+    <button
+      data-testid="edit-workspace"
+      onClick={() =>
+        handleWorkspaceModalOpen({ stopPropagation: vi.fn() }, 'edit', {
+          id: 'ws-1',
+          name: 'original',
+          description: 'shared',
+          organizationId: 'org-1',
+        })
+      }
+    >
+      Edit workspace
+    </button>
+  ),
+}));
 vi.mock('./styles', () => ({ CreateButtonWrapper: ({ children }: any) => <div>{children}</div> }));
 vi.mock('@/assets/styles/general/tool.styles', () => ({
   ToolWrapper: ({ children }: any) => <div>{children}</div>,
@@ -205,6 +263,8 @@ describe('Workspaces create flow notifications', () => {
     createWorkspace.mockReset();
     updateWorkspace.mockReset();
     deleteWorkspace.mockReset();
+    workspaceForm.name = 'team-space';
+    WORKSPACES_QUERY_RESULT.data = { workspaces: [], totalCount: 0 };
   });
 
   it('surfaces the failure when the provider rejects the create', async () => {
@@ -262,6 +322,90 @@ describe('Workspaces create flow notifications', () => {
     expect(types).toContain('success');
     expect(types).not.toContain('error');
     expect(notify.mock.calls[0][0].message).toBe('Workspace "team-space" created');
+    expect(createWorkspace).toHaveBeenCalledWith({
+      workspacePayload: {
+        name: 'team-space',
+        description: 'shared',
+        organization_id: 'org-1',
+      },
+    });
+  });
+
+  it('submits a valid create name unchanged', async () => {
+    workspaceForm.name = '  team-space  ';
+    createWorkspace.mockReturnValue({ unwrap: () => Promise.resolve({ id: 'ws-1' }) });
+
+    await openCreateModalAndSubmit();
+
+    await waitFor(() => expect(createWorkspace).toHaveBeenCalled());
+    expect(createWorkspace).toHaveBeenCalledWith({
+      workspacePayload: {
+        name: '  team-space  ',
+        description: 'shared',
+        organization_id: 'org-1',
+      },
+    });
+  });
+
+  it.each([
+    ['', 'Name is required.'],
+    ['   ', 'Workspace name must contain at least one non-whitespace character.'],
+    ['\t\t', 'Workspace name must contain at least one non-whitespace character.'],
+    [' \t\n ', 'Workspace name must contain at least one non-whitespace character.'],
+  ])('shows the create-name error and prevents submission for %j', async (name, errorText) => {
+    const user = userEvent.setup();
+    render(<Workspaces onSelectWorkspace={undefined} />);
+    await user.click(screen.getByText('Create'));
+    fireEvent.change(screen.getByLabelText('Workspace name'), { target: { value: name } });
+    await user.click(await screen.findByTestId('submit-workspace'));
+
+    expect(createWorkspace).not.toHaveBeenCalled();
+    expect(screen.getByText(errorText)).toBeInTheDocument();
+  });
+
+  it.each(['   ', '\t\t', ' \t\n '])(
+    'shows the edit-name error and prevents submission for whitespace-only name %j',
+    async (name) => {
+      const user = userEvent.setup();
+      WORKSPACES_QUERY_RESULT.data = {
+        workspaces: [{ id: 'ws-1', name: 'original' }],
+        totalCount: 1,
+      } as any;
+      render(<Workspaces onSelectWorkspace={undefined} />);
+      await user.click(screen.getByTestId('edit-workspace'));
+      fireEvent.change(screen.getByLabelText('Workspace name'), { target: { value: name } });
+      await user.click(await screen.findByTestId('submit-workspace'));
+
+      expect(updateWorkspace).not.toHaveBeenCalled();
+      expect(
+        screen.getByText('Workspace name must contain at least one non-whitespace character.'),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it('submits a valid edit name unchanged', async () => {
+    updateWorkspace.mockReturnValue({ unwrap: () => Promise.resolve({ id: 'ws-1' }) });
+    const user = userEvent.setup();
+    WORKSPACES_QUERY_RESULT.data = {
+      workspaces: [{ id: 'ws-1', name: 'original' }],
+      totalCount: 1,
+    } as any;
+    render(<Workspaces onSelectWorkspace={undefined} />);
+    await user.click(screen.getByTestId('edit-workspace'));
+    fireEvent.change(screen.getByLabelText('Workspace name'), {
+      target: { value: '  updated  ' },
+    });
+    await user.click(await screen.findByTestId('submit-workspace'));
+
+    await waitFor(() => expect(updateWorkspace).toHaveBeenCalled());
+    expect(updateWorkspace).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      workspacePayload: {
+        name: '  updated  ',
+        description: 'shared',
+        organization_id: 'org-1',
+      },
+    });
   });
 
   // The create modal (its Save button) must survive a failed create so the
