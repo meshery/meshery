@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/stretchr/testify/assert"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
@@ -580,5 +581,125 @@ func TestIsNotFoundError(t *testing.T) {
 				t.Errorf("isNotFoundError(%v, %d) = %v, want %v", tc.err, tc.status, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestEnvironmentHandlers_NilProvider verifies that all environment handlers return
+// HTTP 500 ErrNilProvider when provider is nil instead of panicking.
+func TestEnvironmentHandlers_NilProvider(t *testing.T) {
+	const validUUID = "11111111-1111-1111-1111-111111111111"
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+
+	t.Run("GetEnvironments", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/environments?orgId="+validUUID, nil))
+		rec := httptest.NewRecorder()
+		h.GetEnvironments(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+
+	t.Run("GetEnvironmentByIDHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/environments/"+validUUID+"?orgId="+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.GetEnvironmentByIDHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+
+	t.Run("SaveEnvironment", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(`{"name":"test","organizationId":"`+validUUID+`"}`))
+		rec := httptest.NewRecorder()
+		h.SaveEnvironment(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+
+	t.Run("DeleteEnvironmentHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/api/environments/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.DeleteEnvironmentHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+
+	t.Run("UpdateEnvironmentHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPut, "/api/environments/"+validUUID, strings.NewReader(`{"name":"test"}`))
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.UpdateEnvironmentHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+
+	t.Run("AddConnectionToEnvironmentHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/environments/"+validUUID+"/connections/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"environmentID": validUUID, "connectionID": validUUID})
+		rec := httptest.NewRecorder()
+		h.AddConnectionToEnvironmentHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+
+	t.Run("RemoveConnectionFromEnvironmentHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/api/environments/"+validUUID+"/connections/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"environmentID": validUUID, "connectionID": validUUID})
+		rec := httptest.NewRecorder()
+		h.RemoveConnectionFromEnvironmentHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+
+	t.Run("GetConnectionsOfEnvironmentHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/environments/"+validUUID+"/connections", nil)
+		req = mux.SetURLVars(req, map[string]string{"environmentID": validUUID})
+		rec := httptest.NewRecorder()
+		h.GetConnectionsOfEnvironmentHandler(rec, req, nil, nil, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+		}
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	})
+}
+
+// TestEnvironmentHandlers_NilLogger verifies that handlers with nil logger do not panic.
+func TestEnvironmentHandlers_NilLogger(t *testing.T) {
+	h := &Handler{
+		config: &models.HandlerConfig{
+			Providers:          map[string]models.Provider{},
+			ProviderCookieName: "meshery-provider",
+		},
+		log: nil,
+	}
+
+	// Missing orgId logs an error; verify no panic when log is nil
+	req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/environments", nil))
+	rec := httptest.NewRecorder()
+	h.GetEnvironments(rec, req, nil, nil, &models.DefaultLocalProvider{})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+
+	// Malformed body in SaveEnvironment logs an error; verify no panic when log is nil
+	saveReq := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader("invalid-json"))
+	saveRec := httptest.NewRecorder()
+	h.SaveEnvironment(saveRec, saveReq, nil, nil, &models.DefaultLocalProvider{})
+	if saveRec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", saveRec.Code, http.StatusInternalServerError)
 	}
 }
