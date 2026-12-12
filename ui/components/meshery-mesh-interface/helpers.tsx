@@ -132,6 +132,34 @@ function jsonSchemaBuilder(schema, uiSchema) {
     return;
   }
 
+  // A field carrying a schema `default` cannot be cleared: on empty input RJSF
+  // unsets the key and then re-applies the default, so the old value comes back
+  // before the user can type a replacement. Emitting '' instead of undefined
+  // keeps the cleared value. Only fields that actually have a non-empty default
+  // need this; the rest already clear correctly, and changing them would turn an
+  // omitted key into `field: ""` in the design. Select widgets resolve their own
+  // empty value (see CustomSelectWidget), so leave enums alone.
+  //
+  // Numbers need this too, but `ui:emptyValue` alone is not enough: RJSF's stock
+  // NumberField maps '' to undefined via `asNumber`, which unsets the key so the
+  // schema default is re-applied. CustomNumberField keeps '' in form state so the
+  // cleared value reaches the saved settings (see RJSFCustomComponents).
+  if (
+    (schema.type === 'string' || schema.type === 'number' || schema.type === 'integer') &&
+    schema.default !== undefined &&
+    schema.default !== '' &&
+    !schema.enum
+  ) {
+    uiSchema['ui:emptyValue'] = '';
+  }
+
+  // Schema-level hint for the empty input, translated to the RJSF ui option.
+  // Follows the `x-rjsf-grid-area` convention: an annotation on the schema that
+  // the form layer reads, rather than a value the user would have to delete.
+  if (schema['x-rjsf-placeholder']) {
+    uiSchema['ui:placeholder'] = schema['x-rjsf-placeholder'];
+  }
+
   if (uiSchema['ui:widget']) {
     // if widget is already assigned, don't go over
     return;
