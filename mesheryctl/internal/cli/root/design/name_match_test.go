@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
 )
@@ -37,6 +38,13 @@ func TestDesignByNameRejectsSubstringMatch(t *testing.T) {
 		{
 			Name:          "given only nginx-prod is stored when design apply nginx then report not found",
 			Args:          []string{"apply", "nginx"},
+			URLs:          urls,
+			ExpectError:   true,
+			ExpectedError: ErrDesignNotFound("nginx"),
+		},
+		{
+			Name:          "given whitespace around an unmatched apply name then report the trimmed name",
+			Args:          []string{"apply", " nginx "},
 			URLs:          urls,
 			ExpectError:   true,
 			ExpectedError: ErrDesignNotFound("nginx"),
@@ -173,6 +181,28 @@ func TestFetchAllPatternPages(t *testing.T) {
 		}
 		if len(got) != 0 {
 			t.Errorf("collected %v, want none", got)
+		}
+	})
+
+	t.Run("deduplicates repeated IDs and stops when a page adds nothing new", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV4())
+		pages := []*models.PatternsAPIResponse{
+			{Page: 0, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx"}}},
+			{Page: 1, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx"}}},
+		}
+		var requested []uint
+		got, err := fetchAllPatternPages(func(page uint) (*models.PatternsAPIResponse, error) {
+			requested = append(requested, page)
+			return pages[page], nil
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Errorf("collected %d designs, want 1", len(got))
+		}
+		if !slices.Equal(requested, []uint{0, 1}) {
+			t.Errorf("requested pages %v, want [0 1]", requested)
 		}
 	})
 }

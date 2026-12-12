@@ -84,13 +84,12 @@ mesheryctl design apply [design-name]
 		// pattern name has been passed
 		if len(args) > 0 {
 			// Merge args to get pattern-name
-			designName := strings.TrimSpace(strings.Join(args, " "))
-			patternName := strings.Join(args, "%20")
+			patternName := strings.TrimSpace(strings.Join(args, " "))
 
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
 
-			searchURL := patternURL + "?populate=pattern_file&search=" + patternName
+			searchURL := patternURL + "?populate=pattern_file&search=" + strings.ReplaceAll(patternName, " ", "%20")
 			fetchPage := func(page uint) (*models.PatternsAPIResponse, error) {
 				pageURL := searchURL
 				if page > 0 {
@@ -124,9 +123,9 @@ mesheryctl design apply [design-name]
 			}
 
 			index := 0
-			matches := exactNameMatches(allPatterns, designName)
+			matches := exactNameMatches(allPatterns, patternName)
 			if len(matches) == 0 {
-				return ErrDesignNotFound(designName)
+				return ErrDesignNotFound(patternName)
 			} else if len(matches) == 1 {
 				designFile = matches[0].PatternFile
 			} else {
