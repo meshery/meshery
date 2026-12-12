@@ -18,6 +18,12 @@ export const ToolWrapper = styled(Box)(({ theme }) => ({
     padding: '0.5rem',
     marginBottom: '1rem',
   },
+  [theme.breakpoints.down('sm')]: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: '0.75rem',
+    padding: '0.75rem',
+  },
 }));
 
 export const WorkloadsContainer = styled('div')(() => ({

@@ -5,11 +5,16 @@ export const ViewSwitchButton = styled(Box)(() => ({
   justifySelf: 'flex-end',
 }));
 
-export const CreateButton = styled(Box)(() => ({
+export const CreateButton = styled(Box)(({ theme }) => ({
   display: 'flex',
   justifyContent: 'flex-start',
   alignItems: 'center',
-  whiteSpace: 'nowrap',
+  flexWrap: 'wrap',
+  gap: '0.5rem',
+  [theme.breakpoints.down('sm')]: {
+    width: '100%',
+    justifyContent: 'center',
+  },
 }));
 
 export const AddIconStyled = styled(AddIcon)(() => ({
@@ -31,6 +36,11 @@ export const SearchWrapper = styled(Box)(({ theme }) => ({
     marginLeft: 0,
     justifyContent: 'space-between',
     flexWrap: 'wrap',
+    gap: '0.5rem',
+  },
+  [theme.breakpoints.down('sm')]: {
+    width: '100%',
+    justifyContent: 'center',
     gap: '0.5rem',
   },
 }));
