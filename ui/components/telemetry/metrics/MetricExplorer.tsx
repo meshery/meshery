@@ -22,6 +22,7 @@ import {
 } from '@/rtk-query/telemetryPrometheus';
 import TimeSeriesChart from '../common/TimeSeriesChart';
 import TelemetryError from '../common/TelemetryError';
+import { expandTimeMacros } from '../common/promql';
 import { parsePromMatrix } from '../common/time';
 import type { ChartSeries, TimeWindow } from '../common/types';
 import { PANEL_TYPES, type MetricMetadata, type MetricPanel } from './types';
@@ -112,7 +113,7 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
     try {
       const resp = await triggerPreview({
         connectionID,
-        query: expr,
+        query: expandTimeMacros(expr, timeWindow),
         start: String(timeWindow.start),
         end: String(timeWindow.end),
         step: String(timeWindow.step),

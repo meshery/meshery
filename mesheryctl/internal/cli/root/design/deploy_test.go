@@ -2,11 +2,13 @@ package design
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshkit/models/patterns"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -128,10 +130,106 @@ func TestDeployCmd(t *testing.T) {
 			IsOutputGolden: false,
 			ExpectedError:  ErrDesignNotFound("nonexistent-design"),
 		},
+		{
+			Name:             "given malformed pattern file when design deploy by name then throw parse error",
+			Args:             []string{"deploy", "malformed-design"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern/types",
+					Response:     "view.designTypes.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=malformed-design",
+					Response:     "deploy.invalidPattern.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError:    true,
+			IsOutputGolden: false,
+			// Keep this malformed input in sync with deploy.invalidPattern.response.golden.
+			ExpectedError: func() error {
+				_, err := patterns.GetPatternFormat("{\n  invalid: [yaml")
+				return ErrParseDesignFile(err)
+			}(),
+		},
+		{
+			Name:             "given malformed imported pattern file when design deploy then throw parse error",
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "-s", "Kubernetes Manifest"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern/types",
+					Response:     "view.designTypes.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "POST",
+					URL:          testContext.BaseURL + "/api/pattern/import",
+					Response:     "deploy.invalidImport.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError:    true,
+			IsOutputGolden: false,
+			// Keep this malformed input in sync with deploy.invalidImport.response.golden.
+			ExpectedError: func() error {
+				_, err := patterns.GetPatternFormat("{\n  invalid: [yaml")
+				return ErrParseDesignFile(err)
+			}(),
+		},
 	}
 
 	// Run tests
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, currDir, "design", resetVariables)
+
+	// Multiple-patterns lookup branch: user selects index 1 whose patternFile is malformed.
+	t.Run("given multiple patterns with malformed selected pattern when design deploy by name then throw parse error", func(t *testing.T) {
+		stdinR, stdinW, err := os.Pipe()
+		assert.NoError(t, err)
+		origStdin := os.Stdin
+		os.Stdin = stdinR
+		t.Cleanup(func() { os.Stdin = origStdin })
+
+		_, err = stdinW.WriteString("1\n")
+		assert.NoError(t, err)
+		assert.NoError(t, stdinW.Close())
+
+		multiTests := []utils.MesheryMultiURLCommamdTest{
+			{
+				Name:             "multiple patterns with malformed selected pattern",
+				Args:             []string{"deploy", "malformed-multi-design"},
+				ExpectedResponse: "",
+				URLs: []utils.MockURL{
+					{
+						Method:       "GET",
+						URL:          testContext.BaseURL + "/api/pattern/types",
+						Response:     "view.designTypes.response.golden",
+						ResponseCode: 200,
+					},
+					{
+						Method:       "GET",
+						URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=malformed-multi-design",
+						Response:     "deploy.invalidMultiPattern.response.golden",
+						ResponseCode: 200,
+					},
+				},
+				ExpectError:    true,
+				IsOutputGolden: false,
+				// Keep this malformed input in sync with deploy.invalidMultiPattern.response.golden.
+				ExpectedError: func() error {
+					_, err := patterns.GetPatternFormat("{\n  invalid: [yaml")
+					return ErrParseDesignFile(err)
+				}(),
+			},
+		}
+
+		utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, multiTests, currDir, "design", resetVariables)
+	})
 }
 
 func Test_designDeploy_FlagValidation(t *testing.T) {
