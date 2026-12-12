@@ -331,6 +331,11 @@ An empty string. The property is deprecated (see the schema's deprecation notice
 4. Every endpoint must satisfy both its kind and model selector. A component in
    another model cannot satisfy a model-pinned endpoint even when its kind and
    configuration values match.
+5. For a three-component binding relationship, when both selectors specify a
+   nonempty `model.name` other than `*`, the intermediate binding component's
+   model must match at least one of those values. If either selector omits its
+   model, leaves it empty, or uses `*`, the binding component has no model
+   restriction.
 
 #### Actions
 
