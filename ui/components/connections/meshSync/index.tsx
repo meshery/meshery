@@ -34,6 +34,9 @@ import { ContentContainer, ConnectionStyledSelect, InnerTableContainer } from '.
 import { useSelector } from 'react-redux';
 import MeshSyncEmptyState from './MeshSyncEmptyState';
 
+// The order the table opens with, and returns to when a sort is cleared.
+const DEFAULT_SORT_ORDER = 'creation_timestamp desc';
+
 export default function MeshSyncTable(props) {
   const { selectedResourceId, updateUrlWithResourceId, tabs } = props;
   const callbackRef = useRef();
@@ -41,7 +44,7 @@ export default function MeshSyncTable(props) {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
-  const [sortOrder, setSortOrder] = useState('creation_timestamp desc');
+  const [sortOrder, setSortOrder] = useState(DEFAULT_SORT_ORDER);
   const [rowsExpanded, setRowsExpanded] = useState([]);
   const [modelFilter, setModeFilter] = useState();
   const [kindFilter, setKindFilter] = useState();
@@ -470,10 +473,18 @@ export default function MeshSyncTable(props) {
           setPage(0);
           break;
         case 'sort':
-          if (sortInfo.length == 2) {
+          if (sortInfo.length >= 2) {
             const columnName = activeColumn?.sortName || camelcaseToSnakecase(activeColumn?.name);
-            const direction = sortInfo[1] === 'ascending' ? 'asc' : 'desc';
-            order = `${columnName} ${direction}`;
+            // The direction is the last segment, so a label containing " : " still parses.
+            const direction = sortInfo[sortInfo.length - 1];
+            if (direction === 'ascending') {
+              order = `${columnName} asc`;
+            } else if (direction === 'descending') {
+              order = `${columnName} desc`;
+            } else {
+              // The third click on a sortThirdClickReset column announces "none".
+              order = DEFAULT_SORT_ORDER;
+            }
             if (order !== sortOrder) {
               setSortOrder(order);
             }
