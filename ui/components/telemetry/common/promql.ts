@@ -2,18 +2,8 @@ import type { TimeWindow } from './types';
 
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * resolveExpr substitutes Grafana global time macros and (optionally) dashboard
- * template variables into a PromQL expression so it can be executed directly.
- * Any remaining (unknown) `$var` token falls back to `.*` for a best-effort
- * render. With an empty varValues map it performs macro expansion only — which
- * is the common case for hand-written Prometheus panel queries.
- */
-export function resolveExpr(
-  expr: string,
-  varValues: Record<string, string>,
-  window: TimeWindow,
-): string {
+/** Expand the supported time macros without interpreting native PromQL label replacements. */
+export function expandTimeMacros(expr: string, window: TimeWindow): string {
   if (!expr) return expr;
   const step = Math.max(1, window.step);
   const rangeSec = Math.max(1, window.end - window.start);
@@ -38,6 +28,17 @@ export function resolveExpr(
       .split(`\${${macro.slice(1)}}`)
       .join(value);
   }
+
+  return out;
+}
+
+/** Resolve time macros and template variables in a Grafana dashboard query. */
+export function resolveExpr(
+  expr: string,
+  varValues: Record<string, string>,
+  window: TimeWindow,
+): string {
+  let out = expandTimeMacros(expr, window);
 
   // A variable that resolves to a regex — the match-all `.*` (unset / "All") or a
   // multi-value alternation `a|b` — is only meaningful inside a regex matcher.

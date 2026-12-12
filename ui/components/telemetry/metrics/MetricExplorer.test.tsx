@@ -3,13 +3,16 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SistentThemeProvider } from '@sistent/sistent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MetricExplorer from './MetricExplorer';
+import MetricsGrid from './MetricsGrid';
 
-const { previewHook, metricsHook } = vi.hoisted(() => ({
+const { previewHook, metricsHook, batchHook } = vi.hoisted(() => ({
   previewHook: vi.fn(),
   metricsHook: vi.fn(),
+  batchHook: vi.fn(() => ({})),
 }));
 vi.mock('@/rtk-query/telemetryPrometheus', () => ({
   useLazyQueryPrometheusRangeQuery: previewHook,
+  useQueryPrometheusRangeBatchQuery: batchHook,
   useListPrometheusMetricsQuery: metricsHook,
   usePrometheusMetricMetadataQuery: () => ({}),
 }));
@@ -73,4 +76,40 @@ describe('MetricExplorer response errors', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(sizeError);
     expect(screen.queryByText('Type to search metric names')).not.toBeInTheDocument();
   });
+});
+
+it('keeps PromQL captures and expands time macros in preview and saved panel requests', async () => {
+  const expr =
+    'label_replace(rate(http_requests_total[$__rate_interval]), "service", "$name", "job", "(?P<name>[^:]+):.*")';
+  const expected =
+    'label_replace(rate(http_requests_total[60s]), "service", "$name", "job", "(?P<name>[^:]+):.*")';
+  const trigger = vi.fn(() => ({ unwrap: async () => ({ data: { result: [] } }) }));
+  previewHook.mockReturnValue([trigger, { isFetching: false }]);
+  renderExplorer();
+  fireEvent.change(screen.getByPlaceholderText('PromQL expression'), { target: { value: expr } });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Preview' })));
+
+  render(
+    <SistentThemeProvider initialMode="light">
+      <MetricsGrid
+        connectionID="prometheus-connection"
+        panels={[
+          {
+            id: 'api',
+            title: 'Requests',
+            expr,
+            type: 'stat',
+            gridPos: { x: 0, y: 0, w: 12, h: 8 },
+          },
+        ]}
+        timeWindow={{ start: 1, end: 2, step: 15 }}
+        onRemove={vi.fn()}
+      />
+    </SistentThemeProvider>,
+  );
+  expect(batchHook).toHaveBeenCalledWith(
+    expect.objectContaining({ queries: [{ id: 'api', query: expected }] }),
+    { skip: false },
+  );
+  expect(trigger).toHaveBeenCalledWith(expect.objectContaining({ query: expected }));
 });
