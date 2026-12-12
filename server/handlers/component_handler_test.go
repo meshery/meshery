@@ -58,20 +58,31 @@ func TestGetAllMeshmodelComponentsDistinguishesEmptyRegistryFromReadFailure(t *t
 	log, err := logger.New("registry-components-test", logger.Options{})
 	require.NoError(t, err)
 	h := &Handler{registryManager: rm, log: log}
-	req := httptest.NewRequest(http.MethodGet, "/api/registry/components", nil)
+	server := httptest.NewServer(http.HandlerFunc(h.GetAllMeshmodelComponents))
+	t.Cleanup(server.Close)
+	getComponents := func() (int, []byte) {
+		t.Helper()
+		resp, err := server.Client().Get(server.URL + "/api/registry/components")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, body
+	}
 
-	empty := httptest.NewRecorder()
-	h.GetAllMeshmodelComponents(empty, req)
-	require.Equal(t, http.StatusOK, empty.Code)
+	emptyStatus, emptyBody := getComponents()
+	require.Equal(t, http.StatusOK, emptyStatus)
 	var emptyResponse models.MeshmodelComponentsDuplicateAPIResponse
-	require.NoError(t, json.Unmarshal(empty.Body.Bytes(), &emptyResponse))
+	require.NoError(t, json.Unmarshal(emptyBody, &emptyResponse))
 	assert.Zero(t, emptyResponse.TotalCount)
+	assert.Empty(t, emptyResponse.Components)
+	t.Logf("GET /api/registry/components with empty SQLite registry: HTTP %d %s", emptyStatus, emptyBody)
 
 	require.NoError(t, db.DBClose())
-	failed := httptest.NewRecorder()
-	h.GetAllMeshmodelComponents(failed, req)
-	assert.Equal(t, http.StatusInternalServerError, failed.Code)
-	assert.Contains(t, failed.Body.String(), ErrGetMeshModelsCode)
+	failedStatus, failedBody := getComponents()
+	assert.Equal(t, http.StatusInternalServerError, failedStatus)
+	assert.Contains(t, string(failedBody), ErrGetMeshModelsCode)
+	t.Logf("GET /api/registry/components after SQLite registry close: HTTP %d %s", failedStatus, failedBody)
 }
 
 func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName string) {
