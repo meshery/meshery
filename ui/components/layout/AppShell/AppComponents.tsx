@@ -116,12 +116,12 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
       .filter(
         (ctx: { connectionStatus?: string }) =>
           ctx.connectionStatus === CONNECTION_STATES.CONNECTED,
-        )
-    .map((ctx: { id: string }) => ctx.id);
+      )
+      .map((ctx: { id: string }) => ctx.id);
     const defaultContexts: string[] =
       connectedIds.length > 0 && connectedIds.length === availableIds.length
-      ? [...connectedIds, 'all']
-      : connectedIds;
+        ? [...connectedIds, 'all']
+        : connectedIds;
 
     // Honor the selection persisted for this browser session instead of
     // force-selecting every context on each refetch of the connections query
@@ -134,7 +134,7 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
      if (valid.length === availableIds.length && availableIds.length > 0) {
        // Every context is selected (restore the implicit 'all').
        activeContexts = [...availableIds, 'all'];
-       } else if (valid.length === 0 && persisted.length > 0) {
+      } else if (valid.length === 0 && persisted.length > 0) {
        // Every persisted id is stale (contexts were replaced) — fall back to connected defaults.
        activeContexts = defaultContexts;
       } else {
