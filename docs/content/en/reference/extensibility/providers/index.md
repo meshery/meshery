@@ -18,7 +18,7 @@ The built-in local provider was previously named **"None"** and is now named **"
 
 ### What functionality do Providers offer?
 
-The functionalities offerred by a _Remote Provider_ may vary broadly between providers. Meshery offers extension points that Remote Providers are able to use to inject various functionalities, functionalities that are specific to that provider.
+The functionalities offered by a _Remote Provider_ may vary broadly between providers. Meshery offers extension points that Remote Providers are able to use to inject various functionalities that are specific to that provider.
 Some examples include:
 
 - **Authentication and Authorization**
@@ -47,7 +47,7 @@ Some examples include:
 
 There are two types of providers defined in Meshery, `local` and `remote`.
 
-- The **Local** provider is built-into Meshery.
+- The **Local** provider is built into Meshery.
 - **Remote providers** can be implemented by anyone or an organization that wishes to integrate with Meshery. Any number of Remote providers may be available in your Meshery deployment.
 
 ### Identity and Multi-Tenancy
@@ -106,7 +106,7 @@ A specific provider can be enforced in a Meshery instance by passing the name of
 Name: **"Meshery"** (default), URL: `https://cloud.meshery.io`
 
 - Enforces user authentication.
-- Long-term term persistence.
+- Long-term persistence.
 - Save environment setup.
 - Retrieve performance test results.
 - Events are stored locally and can be published to remote provider. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
@@ -121,7 +121,7 @@ Name: **"Digital Ocean"**, URL: `https://meshery.digitalocean.com`
 Name: **"Acme"**
 
 - Enforces user authentication.
-- Long-term term persistence.
+- Long-term persistence.
 - Save environment setup.
 - Retrieve performance test results.
 - Events are stored locally and can be published to remote provider. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
@@ -129,7 +129,7 @@ Name: **"Acme"**
 
 ### Local Provider
 
-The use of the Local Provider, **"Local"**, puts Meshery into a single-user mode and does not require authentication. Use the Local provider when your use of Meshery is intended to be shortlived.
+The use of the Local Provider, **"Local"**, puts Meshery into a single-user mode and does not require authentication. Use the Local provider when your use of Meshery is intended to be short-lived.
 
 Name: **"Local"** (legacy alias: **"None"**)
 
@@ -396,7 +396,7 @@ Meshery Server will proxy all requests to remote provider endpoints. Endpoints a
 {{< code code=`{
   "providerType": "remote",
   "packageVersion": "v0.1.0",
-  "packageURL": "https://<hostname>>/meshery-extensions-packages/provider.tar.gz",
+  "packageURL": "https://<hostname>/meshery-extensions-packages/provider.tar.gz",
   "providerName": "Meshery",
   "providerDescription": [
     "Persistent sessions",
@@ -414,7 +414,7 @@ Meshery Server will proxy all requests to remote provider endpoints. Endpoints a
         },
         "component": "/provider/navigator/meshmap/index.js",
         "icon": "/provider/navigator/img/meshmap-icon.svg",
-        "link:": true,
+        "link": true,
         "show": true,
         "children": [
           {
@@ -586,7 +586,7 @@ Let's understand this through an example deployment scenario below.
 
 ### Example Deployment Scenario: Meshery Cloud, Istio, and Azure Kubernetes Service
 
-User has deployed the Meshery behind a Istio Ingress Gateway and the Istio is also behind an Application Gateway (e.g. AKS Application Gateway). Generally, when you use a GitHub Remote Provider for authentication, it redirect the request to the Istio Ingress Gateway FQDN. In this setup, redirection won't be successful because the Ingress Gateway is behind an additional Application Gateway. In this case, you have to define where the request should be redirected once it is authenticated from GitHub.
+A user has deployed Meshery behind an Istio Ingress Gateway, and Istio is also behind an Application Gateway (e.g. AKS Application Gateway). Generally, when you use a GitHub Remote Provider for authentication, it redirects the request to the Istio Ingress Gateway FQDN. In this setup, redirection won't be successful because the Ingress Gateway is behind an additional Application Gateway. In this case, you have to define where the request should be redirected once it is authenticated from GitHub.
 
 **_SOLUTION_**
 
@@ -598,7 +598,7 @@ First, construct the URL in the format
 ```https://[CUSTOM_URL]/api/user/token```
 
 - Where `[CUSTOM_URL]` is the URL where **Meshery server** will be or is installed. For example, `https://k8s-staging.test.io/`.
-- And `api/user/token` is the **Auth Endpoint** and is append at the end of your custom URL.
+- And `api/user/token` is the **Auth Endpoint** and is appended at the end of your custom URL.
 
 So, the final URL would look similar to
 ```https://k8s-staging.test.io/api/user/token```
