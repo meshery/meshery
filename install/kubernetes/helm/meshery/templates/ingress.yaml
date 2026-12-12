@@ -44,8 +44,9 @@ spec:
         paths:
           {{- range .paths }}
           - path: {{ .path }}
-            {{- if and .pathType (eq $apiVersion "networking.k8s.io/v1") }}
-            pathType: {{ .pathType }}
+            {{- if eq $apiVersion "networking.k8s.io/v1" }}
+            {{- /* networking.k8s.io/v1 requires pathType on every path. */}}
+            pathType: {{ .pathType | default "Prefix" }}
             {{- end }}
             backend:
             {{- if eq $apiVersion "networking.k8s.io/v1" }}
