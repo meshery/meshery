@@ -3,7 +3,7 @@ import { Box, DeleteIcon, IconButton, Tooltip, styled } from '@sistent/sistent';
 import { useQueryPrometheusRangeBatchQuery } from '@/rtk-query/telemetryPrometheus';
 import Panel from '../common/Panel';
 import { parsePromMatrix } from '../common/time';
-import { resolveExpr } from '../common/promql';
+import { expandTimeMacros } from '../common/promql';
 import type { ChartSeries, TimeWindow } from '../common/types';
 import type { MetricPanel } from './types';
 
@@ -59,7 +59,7 @@ const MetricsGrid: React.FC<MetricsGridProps> = ({
   // Resolve PromQL macros ($__rate_interval etc.) once per window. No template
   // variables — Prometheus panels are hand-written queries.
   const queries = useMemo(
-    () => panels.map((p) => ({ id: p.id, query: resolveExpr(p.expr, {}, timeWindow) })),
+    () => panels.map((p) => ({ id: p.id, query: expandTimeMacros(p.expr, timeWindow) })),
     [panels, timeWindow],
   );
 
