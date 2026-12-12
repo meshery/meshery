@@ -110,7 +110,7 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString(pattern, name)
+	matched, err := regexp.MatchString("^("+pattern+")$", name)
 	return err == nil && matched
 }
 
@@ -181,7 +181,6 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	}
 	return results
 }
-
 
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
@@ -309,5 +308,3 @@ func toGenericMap(v interface{}) (map[string]interface{}, error) {
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-
-

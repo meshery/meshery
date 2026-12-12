@@ -7,6 +7,7 @@ import (
 
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/component"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
@@ -319,6 +320,214 @@ func TestIsValidBindingCachesAliasParentLookups(t *testing.T) {
 	}
 	if counts["parent-0"] != 1 {
 		t.Errorf("alias parent was converted %d times, want exactly 1", counts["parent-0"])
+	}
+}
+
+// TestIdentifyBindingRelationships_SelectorModelIsolation checks that a
+// binding is only identified when every component belongs to the model the
+// selectors name. The selectors say kubernetes, so a foreign model Role,
+// RoleBinding or ServiceAccount must not be bound as if it were kubernetes,
+// while the all kubernetes control still identifies one relationship.
+func TestIdentifyBindingRelationships_SelectorModelIsolation(t *testing.T) {
+	setup := func(roleModel, bindingModel, saModel string) (*pattern.PatternFile, *relationship.RelationshipDefinition) {
+		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+
+		models := map[string]string{
+			"Role":           roleModel,
+			"RoleBinding":    bindingModel,
+			"ServiceAccount": saModel,
+		}
+		for _, comp := range design.Components {
+			comp.ModelReference = modelv1beta1.ModelReference{Name: models[comp.Component.Kind]}
+		}
+
+		selectorSet := (*relDef.Selectors)[0]
+		selectorSet.Allow.From[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+		selectorSet.Allow.To[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+		(*relDef.Selectors)[0] = selectorSet
+
+		return design, relDef
+	}
+
+	tests := []struct {
+		name         string
+		roleModel    string
+		bindingModel string
+		saModel      string
+		want         int
+	}{
+		{"all kubernetes control", "kubernetes", "kubernetes", "kubernetes", 1},
+		{"foreign ServiceAccount", "kubernetes", "kubernetes", "istio", 0},
+		{"foreign Role", "aws-iam-controller", "kubernetes", "kubernetes", 0},
+		{"foreign RoleBinding", "kubernetes", "istio", "kubernetes", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := setup(tt.roleModel, tt.bindingModel, tt.saModel)
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != tt.want {
+				t.Errorf("identified %d relationships, want %d", len(got), tt.want)
+			}
+		})
+	}
+}
+
+// TestIdentifyBindingRelationshipsAbsentOrEmptySelectorModel checks that an
+// absent, empty or wildcard selector model does not reject an otherwise
+// valid binding, while both selectors naming kubernetes still reject a
+// foreign model binding in the isolation test above.
+func TestIdentifyBindingRelationshipsAbsentOrEmptySelectorModel(t *testing.T) {
+	tests := []struct {
+		name  string
+		clear func(*relationship.SelectorSetItem)
+	}{
+		{
+			name: "absent from selector model",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				selectorSet.Allow.From[0].Model = nil
+			},
+		},
+		{
+			name: "empty from selector model",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				selectorSet.Allow.From[0].Model = &modelv1beta1.ModelReference{Name: ""}
+			},
+		},
+		{
+			name: "wildcard to selector model",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				selectorSet.Allow.To[0].Model = &modelv1beta1.ModelReference{Name: "*"}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			models := map[string]string{
+				"Role":           "kubernetes",
+				"RoleBinding":    "istio",
+				"ServiceAccount": "kubernetes",
+			}
+			for _, comp := range design.Components {
+				comp.ModelReference = modelv1beta1.ModelReference{Name: models[comp.Component.Kind]}
+			}
+			selectorSet := (*relDef.Selectors)[0]
+			selectorSet.Allow.From[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			selectorSet.Allow.To[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			tt.clear(&selectorSet)
+			(*relDef.Selectors)[0] = selectorSet
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != 1 {
+				t.Fatalf("identified %d relationships, want 1", len(got))
+			}
+		})
+	}
+}
+
+func TestIdentifyBindingRelationshipsCollectsKindAcrossAllowSides(t *testing.T) {
+	tests := []struct {
+		name  string
+		clear func(*relationship.SelectorSetItem)
+	}{
+		{
+			name: "binding kind only in to selector",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.From[0].Match.To)[0].Kind = ""
+			},
+		},
+		{
+			name: "binding kind only in from selector",
+			clear: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.To[0].Match.From)[0].Kind = ""
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			selectorSet := (*relDef.Selectors)[0]
+			tt.clear(&selectorSet)
+			(*relDef.Selectors)[0] = selectorSet
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != 1 {
+				t.Fatalf("identified %d relationships, want 1", len(got))
+			}
+		})
+	}
+}
+
+func TestIdentifyBindingRelationshipsSelectorKindPatterns(t *testing.T) {
+	tests := []struct {
+		name string
+		set  func(*relationship.SelectorSetItem)
+	}{
+		{
+			name: "from selector wildcard",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.From[0].Kind = strPtr("*")
+			},
+		},
+		{
+			name: "from selector regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.From[0].Kind = strPtr("Role$")
+			},
+		},
+		{
+			name: "to selector wildcard",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.To[0].Kind = strPtr("*")
+			},
+		},
+		{
+			name: "to selector regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				ss.Allow.To[0].Kind = strPtr("ServiceAccount$")
+			},
+		},
+		{
+			name: "from binding match regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				(*ss.Allow.From[0].Match.To)[0].Kind = "RoleBind.*"
+			},
+		},
+		{
+			name: "mixed exact and pattern binding kinds",
+			set: func(ss *relationship.SelectorSetItem) {
+				exact := ss.Allow.From[0]
+				matchFrom := append([]relationship.MatchSelectorItem(nil), (*exact.Match.From)...)
+				matchTo := append([]relationship.MatchSelectorItem(nil), (*exact.Match.To)...)
+				matchTo[0].Kind = "RoleBind.*"
+				pattern := exact
+				pattern.Match = &relationship.MatchSelector{From: &matchFrom, To: &matchTo}
+				ss.Allow.From = append(ss.Allow.From, pattern)
+			},
+		},
+		{
+			name: "to binding match regex",
+			set: func(ss *relationship.SelectorSetItem) {
+				(*ss.Allow.To[0].Match.From)[0].Kind = "RoleBind.*"
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			selectorSet := (*relDef.Selectors)[0]
+			tt.set(&selectorSet)
+			(*relDef.Selectors)[0] = selectorSet
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != 1 {
+				t.Fatalf("identified %d relationships, want 1", len(got))
+			}
+		})
 	}
 }
 
