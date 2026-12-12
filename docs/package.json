@@ -23,6 +23,8 @@
     "clean": "rm -Rf public/* resources",
     "make:public": "git init -b main public",
     "check:links": "npm run _check:links",
+    "check:docurls": "node scripts/check-docurls.mjs",
+    "check:docurls:offline": "node scripts/check-docurls.mjs --offline",
     "precheck:links": "npm run build",
     "postbuild:preview": "npm run _check:links",
     "postbuild:production": "npm run _check:links",
