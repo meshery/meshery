@@ -607,7 +607,11 @@ func objectSubset(toValue, fromValue interface{}) bool {
 
 // componentMatchesKind checks if a component matches the given kind selector.
 func componentMatchesKind(comp *component.ComponentDefinition, kind string) bool {
-	return matchName(comp.Component.Kind, kind)
+	// selectorItemKind represents a missing or null kind as an empty string.
+	if kind == "" {
+		return false
+	}
+	return kind == "*" || comp.Component.Kind == kind
 }
 
 // buildIdentifiedRelationship builds an identified relationship declaration

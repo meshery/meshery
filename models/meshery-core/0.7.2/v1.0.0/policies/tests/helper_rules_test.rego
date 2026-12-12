@@ -138,3 +138,14 @@ test_array_index_to_patch_large if {
 	result := relationship_evaluation_policy.array_index_to_patch(100)
 	result == "99"
 }
+
+test_candidate_extraction_skips_missing_selector_kinds if {
+	api := {"id": "api", "component": {"kind": "API"}}
+	mapping := {"id": "mapping", "component": {"kind": "APIMapping"}}
+	decls := [api, mapping, {"id": "empty", "component": {"kind": ""}}, {"id": "null", "component": {"kind": null}}]
+	selectors := [{"kind": "API"}, {}, {"kind": ""}, {"kind": null}]
+	relationship_evaluation_policy.extract_components(decls, selectors) == {"api": api}
+	every missing in [{}, {"kind": ""}, {"kind": null}] {
+		relationship_evaluation_policy.extract_components_by_type(decls, missing) == set()
+	}
+}

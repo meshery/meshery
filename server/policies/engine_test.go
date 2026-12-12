@@ -62,6 +62,49 @@ func TestIsRelationshipFeasible(t *testing.T) {
 	}
 }
 
+func TestRelationshipSelectorKindMatching(t *testing.T) {
+	comp := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "APIMapping"},
+		ModelReference: modelv1beta1.ModelReference{Name: "aws-apigatewayv2-controller"},
+	}
+	for _, tc := range []struct {
+		name string
+		kind *string
+		want bool
+	}{
+		{"exact", strPtr("APIMapping"), true},
+		{"wildcard", strPtr("*"), true},
+		{"prefix", strPtr("API"), false},
+		{"regex", strPtr("API.*"), false},
+		{"case mismatch", strPtr("apimapping"), false},
+		{"missing", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sel := relationship.SelectorItem{
+				Kind:  tc.kind,
+				Model: &modelv1beta1.ModelReference{Name: "apigatewayv2-controller$"},
+			}
+			if got := isRelationshipFeasible(sel, comp); got != tc.want {
+				t.Errorf("feasibility match = %t, want %t", got, tc.want)
+			}
+			if got := anySelectorMatches(comp, sel); got != tc.want {
+				t.Errorf("deny selector match = %t, want %t", got, tc.want)
+			}
+			selected := filterComponentsByKindTyped([]*component.ComponentDefinition{comp}, selectorItemKind(sel))
+			if got := len(selected) != 0; got != tc.want {
+				t.Errorf("binding component match = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMissingSelectorKindDoesNotMatchMissingComponentKind(t *testing.T) {
+	comp := &component.ComponentDefinition{}
+	if isRelationshipFeasible(relationship.SelectorItem{}, comp) {
+		t.Fatal("missing selector and component kinds matched")
+	}
+}
+
 func TestIsRelationshipDenied(t *testing.T) {
 	fromDecl := &component.ComponentDefinition{
 		Component:      component.Component{Kind: "Namespace"},
