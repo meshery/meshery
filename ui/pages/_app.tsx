@@ -25,6 +25,7 @@ import MesheryProgressBar from '../components/general/MesheryProgressBar';
 import getPageContext from '../components/PageContext';
 import { subscribeToControllersStatus } from 'lib/controllersStatusSubscription';
 import { useLazyGetSystemSyncQuery, useLazyGetKubernetesContextsQuery } from '../rtk-query/system';
+import { CONNECTION_STATES } from '@/utils/Enum';
 import { useSyncCatalogContentPreference } from '@/utils/hooks/useSyncCatalogContentPreference';
 import { api } from '../rtk-query';
 import 'react-grid-layout/css/styles.css';
@@ -318,9 +319,14 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     (id) => {
       if (state.k8sContexts?.contexts) {
         if (id === 'all') {
-          let activeContexts = [];
-          state.k8sContexts.contexts.forEach((ctx) => activeContexts.push(ctx.id));
-          activeContexts.push('all');
+         const connectedContexts = state.k8sContexts.contexts
+            .filter((ctx) => ctx.connectionStatus === CONNECTION_STATES.CONNECTED)
+          .map((ctx) => ctx.id);
+          const activeContexts =
+            connectedContexts.length > 0 &&
+            connectedContexts.length === state.k8sContexts.contexts.length
+            ? [...connectedContexts, 'all']
+            : connectedContexts;
           setState((prevState) => ({ ...prevState, activeK8sContexts: activeContexts }));
           activeContextChangeCallback(activeContexts);
           return;
