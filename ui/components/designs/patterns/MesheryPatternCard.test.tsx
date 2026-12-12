@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -110,7 +110,11 @@ vi.mock('../../general/CodeMirror', () => ({
 }));
 
 vi.mock('../../general/YamlDialog', () => ({
-  default: () => null,
+  default: ({ name, onClose }: any) => (
+    <div role="dialog" aria-label={name}>
+      <button onClick={onClose}>Exit Fullscreen</button>
+    </div>
+  ),
 }));
 
 vi.mock('./Cards.styles', () => ({
@@ -118,7 +122,6 @@ vi.mock('./Cards.styles', () => ({
   CardBackGrid: ({ children, ...props }: any) => <div {...props}>{children}</div>,
   CatalogCardButtons: ({ children, ...props }: any) => <div {...props}>{children}</div>,
   UpdateDeleteButtons: ({ children, ...props }: any) => <div {...props}>{children}</div>,
-  YamlDialogTitleGrid: ({ children, ...props }: any) => <div {...props}>{children}</div>,
   CardHeaderRight: ({ children, ...props }: any) => <div {...props}>{children}</div>,
   GridBtnText: ({ children, ...props }: any) => <span>{children}</span>,
   GridCloneBtnText: ({ children, ...props }: any) => <span>{children}</span>,
@@ -218,5 +221,19 @@ describe('MesheryPatternCard', () => {
     render(<MesheryPatternCard {...defaultProps} isReadOnly={true} />);
 
     expect(screen.queryByTestId('pattern-btn-action-delete')).not.toBeInTheDocument();
+  });
+
+  it('opens and closes the fullscreen code view using the named controls', async () => {
+    const user = userEvent.setup();
+    render(<MesheryPatternCard {...defaultProps} />);
+
+    await user.click(screen.getByRole('button', { name: 'Enter Fullscreen' }));
+    const dialog = screen.getByRole('dialog', { name: defaultProps.name });
+    const card = within(screen.getByTestId('pattern-card-back'));
+    expect(card.getByRole('button', { name: 'Exit Fullscreen' })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Exit Fullscreen' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enter Fullscreen' })).toBeInTheDocument();
   });
 });
