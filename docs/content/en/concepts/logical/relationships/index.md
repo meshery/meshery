@@ -192,16 +192,15 @@ Logical or declarative links between components where one component refers to an
 
 ### 6. Hierarchical - Parent - Wallet
 
-**Example**
+A wallet relationship copies part of a child component's configuration into its parent.
 
-- Example 1) (binary and configuration) --> IstioWASMPlugin
-- Example 2) WASMFilter (binary and configuration) --> IstioEnvoyFilter
+<details>
+<summary>Example: Meshery WASMFilter → Istio EnvoyFilter</summary>
 
-<details close><summary>Visual Representation of Hierarchical-Parent-Wallet Relationship</summary>
-           <figure><br><figcaption>1. Hierarchical-Parent-Wallet: WASMFilter and IstioEnvoyFilter<a target="_blank" href="https://playground.meshery.io/extension/meshmap?mode=design&design=7d3107fb-c0fe-43cb-9729-cf1674e5d1af"> (open in playground)</a></figcaption>
-           </figure>
-<div id="embedded-design-d0987b9a-b20e-4bc1-b47c-69ca3078d380" style="height:30rem;width:100%;"></div>
-<script src="./images/embedded-design-hierarchical-parent-wallet-relationship.js" type="module" ></script>
+The child is a Meshery `WASMFilter`, and the parent is an Istio `EnvoyFilter`. The relationship reads the child's `configuration.config` and writes it to `configuration.spec.configPatches[].patch.value` in the parent.
+
+See the [relationship selector example]({{< ref "project/contributing/models/relationships.md#actions-mutatorref-and-mutatedref" >}}) for the source and destination paths.
+
 </details>
 
 ### 7. Hierarchical - Parent - Inventory
