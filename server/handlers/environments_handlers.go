@@ -144,6 +144,13 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 	}
 
 	environment := wire.EnvironmentPayload
+	// organizationId is required by the schema. Without it the environment is
+	// saved under the nil organization and never appears in any organization's
+	// list, so reject the request instead of creating an orphan.
+	if environment.OrgID == uuid.Nil {
+		writeJSONError(w, "organizationId is required", http.StatusBadRequest)
+		return
+	}
 	resp, err := provider.SaveEnvironment(req, &environment, "", false)
 	if err != nil {
 		handlerErr := ErrSaveEnvironment(err)

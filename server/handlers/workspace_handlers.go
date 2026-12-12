@@ -169,6 +169,13 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 	}
 
 	workspace := wire.WorkspacePayload
+	// organizationId is required by the schema. Without it the workspace is
+	// saved under the nil organization and never appears in any organization's
+	// list, so reject the request instead of creating an orphan.
+	if workspace.OrganizationID == uuid.Nil {
+		writeJSONError(w, "organizationId is required", http.StatusBadRequest)
+		return
+	}
 	bf, err := provider.SaveWorkspace(req, &workspace, "", false)
 	if err != nil {
 		handlerErr := ErrSaveWorkspace(err)
