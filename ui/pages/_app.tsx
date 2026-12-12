@@ -318,7 +318,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     (id) => {
       if (state.k8sContexts?.contexts) {
         if (id === 'all') {
-         let activeContexts = [];
+          let activeContexts = [];
           state.k8sContexts.contexts.forEach((ctx) => activeContexts.push(ctx.id));
           activeContexts.push('all');
           setState((prevState) => ({ ...prevState, activeK8sContexts: activeContexts }));
