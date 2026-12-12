@@ -87,8 +87,8 @@ jobs:
           
           # Run OPA tests and capture output, handle tee failures separately
           OPA_EXIT_CODE=0
-          if ! opa test "$POLICIES_DIR" -v > opa-test-results.txt 2>&1; then
-            OPA_EXIT_CODE=$?
+          opa test "$POLICIES_DIR" -v > opa-test-results.txt 2>&1 || OPA_EXIT_CODE=$?
+          if [ "$OPA_EXIT_CODE" -ne 0 ]; then
             echo "OPA tests reported failures (exit code: $OPA_EXIT_CODE), continuing to collect results."
           fi
           
@@ -150,7 +150,7 @@ jobs:
           - ❌ $FAILED failed
           - 📝 Lint exit code: $LINT_EXIT
           
-          **Overall Result**: $([ "$FAILED" -eq 0 ] && [ "$LINT_EXIT" -eq 0 ] && echo "👍 All tests passed." || echo "👎 Some tests failed.")
+          **Overall Result**: $([ "$FAILED" -eq 0 ] && [ "$LINT_EXIT" -eq 0 ] && [ "${OPA_EXIT:-0}" -eq 0 ] && echo "👍 All tests passed." || echo "👎 Some tests failed.")
           
           <details>
               <summary>[Show/Hide] OPA Test Details</summary>
@@ -269,6 +269,14 @@ jobs:
           
           if [ "$FAILED" -gt 0 ]; then
             echo "::error::$FAILED Rego tests failed"
+            exit 1
+          fi
+
+          # A non-zero opa exit with no counted failures means a tool-level failure
+          # (opa missing, parse error, no tests discovered), which must not pass.
+          OPA_EXIT="${{ steps.opa-test.outputs.opa-exit-code }}"
+          if [ "${OPA_EXIT:-0}" -ne 0 ]; then
+            echo "::error::opa test exited with code $OPA_EXIT but no failed tests were counted"
             exit 1
           fi
           
