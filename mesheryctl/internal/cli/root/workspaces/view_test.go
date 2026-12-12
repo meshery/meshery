@@ -126,10 +126,6 @@ func TestViewWorkspace(t *testing.T) {
 		{
 			Name:             "given whitespace-only orgId when running workspace view then report orgId as missing",
 			Args:             []string{"view", testWorkspaceID, "--orgId", "   "},
-			HttpMethod:       "GET",
-			HttpStatusCode:   200,
-			URL:              fmt.Sprintf("/%s/%s?orgId=%s", workspacesApiPath, testWorkspaceID, testOrgId),
-			Fixture:          "view.workspace.api.response.golden",
 			ExpectedResponse: "",
 			ExpectError:      true,
 			IsOutputGolden:   false,
