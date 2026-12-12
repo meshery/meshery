@@ -29,6 +29,20 @@ vi.mock('@/utils/can', () => ({
 }));
 
 vi.mock('@/utils/Enum', () => ({
+  CONNECTION_STATES: {
+    CONNECTED: 'connected',
+    DISCONNECTED: 'disconnected',
+    REGISTERED: 'registered',
+    DISCOVERED: 'discovered',
+    IGNORED: 'ignored',
+    MAINTENANCE: 'maintenance',
+    DELETED: 'deleted',
+    NOTFOUND: 'not found',
+  },
+  MESHSYNC_DEPLOYMENT_TYPE: {
+    OPERATOR: 'operator',
+    EMBEDDED: 'embedded',
+  },
   CoreConnectionKinds: {
     meshery: 'meshery',
     kubernetes: 'kubernetes',
@@ -78,10 +92,12 @@ const twoConnections = {
     connections: [
       {
         id: 'conn-1',
+        status: 'connected',
         metadata: { id: 'ctx-1', name: 'prod-us', kubernetes_server_id: 's1' },
       },
       {
         id: 'conn-2',
+        status: 'connected',
         metadata: { id: 'ctx-2', name: 'prod-eu' },
       },
     ],
@@ -207,6 +223,31 @@ describe('KubernetesSubscription', () => {
     expect(JSON.parse(window.sessionStorage.getItem('selectedK8sContexts') || 'null')).toEqual([
       'all',
     ]);
+  });
+
+  it('excludes non-connected contexts from default selection when connections are mixed', () => {
+    connectionsResult = {
+      data: {
+        connections: [
+          {
+            id: 'conn-1',
+            status: 'connected',
+            metadata: { id: 'ctx-1', name: 'prod-us' },
+          },
+          {
+            id: 'conn-2',
+            status: 'disconnected',
+            metadata: { id: 'ctx-2', name: 'prod-eu' },
+          },
+        ],
+      },
+    };
+
+    render(<KubernetesSubscription setAppState={setAppStateMock} />);
+
+    expect(setAppStateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ activeK8sContexts: ['ctx-1'] }),
+    );
   });
 
   it('does not touch the selection or storage while connections are still loading', () => {
