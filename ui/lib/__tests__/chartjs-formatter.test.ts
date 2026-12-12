@@ -400,6 +400,32 @@ describe('fortioResultToJsChartData', () => {
     expect(ys).toContain(30);
     expect(ys).toContain(20);
   });
+
+  it('returns empty dataP and dataH without throwing when DurationHistogram has zero samples', () => {
+    const emptyResult = {
+      StartTime: '2026-12-12T00:00:00Z',
+      DurationHistogram: { Count: 0, Data: [] },
+    };
+    let out: any;
+    expect(() => {
+      out = fortioResultToJsChartData(null, emptyResult);
+    }).not.toThrow();
+    expect(out.dataP).toEqual([]);
+    expect(out.dataH).toEqual([]);
+  });
+
+  it('makeOverlayChart preserves non-empty datasets when one result has empty Data: []', () => {
+    const a = fortioResultToJsChartData(null, {
+      StartTime: '2026-12-12T00:00:00Z',
+      DurationHistogram: { Count: 0, Data: [] },
+    });
+    const b = fortioResultToJsChartData(null, makeResult());
+    const chart = makeOverlayChart(a, b);
+    expect(chart.data.datasets[0].data).toEqual([]);
+    expect(chart.data.datasets[2].data).toEqual([]);
+    expect(chart.data.datasets[1].data.length).toBeGreaterThan(0);
+    expect(chart.data.datasets[3].data.length).toBeGreaterThan(0);
+  });
 });
 
 describe('makeChart', () => {
