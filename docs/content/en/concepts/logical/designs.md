@@ -39,7 +39,7 @@ As the deployable unit in Meshery, a Design consists of [Components]({{< ref "co
   - Designs can be archived and restored (depending upon Remote Provider)
 - Designs can be compared.
 - Designs can be validated. Validation involves checking the syntax of the Design and ensuring that all the components and patterns referenced in the Design are available.
-- Designs can be dry-run deployed. Use dry-runs (or practice run) to ensure that your design works correctly and will not result in undesired changes.
+- Designs can be dry-run deployed. Use dry-runs (or practice runs) to ensure that your design works correctly and will not result in undesired changes.
 - Designs can be audited. Auditing a Design involves checking the Design for security vulnerabilities, compliance with best practices, and adherence to the organization's policies.
 - Designs can be searched.
 - Designs can be filtered and viewed as a live-running deployment in your Environments.
@@ -51,7 +51,7 @@ As the deployable unit in Meshery, a Design consists of [Components]({{< ref "co
 
 ### Controlling Access to Designs
 
-When creating a new design by default it's visibility level will be set to **public**. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
+When creating a new design, by default its visibility level will be set to **public**. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
 
 ## Meshery Designs and Models Explained
 
