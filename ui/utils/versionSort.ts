@@ -74,6 +74,14 @@ export default function getMostRecentVersion(versionList: unknown): string | und
 // Pure decimal-digit segment (excludes scientific notation like "1e2", hex like "0x10", and "").
 const DECIMAL_DIGITS = /^\d+$/;
 
+// Compares decimal digit runs exactly, without Number precision loss or Infinity - Infinity NaN.
+function compareDigitRuns(a: string, b: string): number {
+  const digitsA = a.replace(/^0+(?=\d)/, '');
+  const digitsB = b.replace(/^0+(?=\d)/, '');
+  if (digitsA.length !== digitsB.length) return digitsA.length - digitsB.length;
+  return digitsA < digitsB ? -1 : digitsA > digitsB ? 1 : 0;
+}
+
 function stripBuildMetadata(version: string): string {
   const plusIndex = version.indexOf('+');
   return plusIndex > 0 ? version.slice(0, plusIndex) : version;
@@ -135,7 +143,7 @@ export function versionSortComparatorFn(versionA: unknown, versionB: unknown): n
     const isNumB = DECIMAL_DIGITS.test(effectiveB);
 
     if (isNumA && isNumB) {
-      const diff = Number(effectiveA) - Number(effectiveB);
+      const diff = compareDigitRuns(effectiveA, effectiveB);
       if (diff !== 0) {
         return diff;
       }
@@ -171,7 +179,7 @@ function compareSegmentNaturally(
     const isNumB = DECIMAL_DIGITS.test(tokB);
 
     if (isNumA && isNumB) {
-      const numDiff = Number(tokA) - Number(tokB);
+      const numDiff = compareDigitRuns(tokA, tokB);
       if (numDiff !== 0) {
         return numDiff;
       }
