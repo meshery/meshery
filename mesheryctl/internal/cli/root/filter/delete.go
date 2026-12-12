@@ -27,7 +27,7 @@ import (
 var deleteCmd = &cobra.Command{
 	Use:   "delete [filter-name | ID]",
 	Short: "Delete a filter file",
-	Long: `Delete a filter file using the name or ID of a filter.
+	Long: `Delete a filter file using the name or ID of a filter. Surrounding whitespace is trimmed, and empty or whitespace-only arguments are rejected.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/delete`,
 	Example: `
 // Delete the specified WASM filter file using name or ID
