@@ -25,13 +25,11 @@ func NewMapPreferencePersister() (*MapPreferencePersister, error) {
 
 // ReadFromPersister reads the session data for the given userID
 func (s *MapPreferencePersister) ReadFromPersister(userID string) (*Preference, error) {
-	logLevel := viper.GetInt("LOG_LEVEL")
-	if viper.GetBool("DEBUG") {
-		logLevel = int(logrus.DebugLevel)
-	}
+	// The server warns about an invalid LOG_LEVEL once at boot, so the error is not repeated here.
+	logLevel, _ := ResolveLogLevel(viper.GetViper())
 	log, err := logger.New("meshery", logger.Options{
 		Format:   logger.SyslogLogFormat,
-		LogLevel: logLevel,
+		LogLevel: int(logLevel),
 	})
 	if err != nil {
 		logrus.Error(err)
