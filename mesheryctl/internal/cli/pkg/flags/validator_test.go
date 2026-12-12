@@ -1,12 +1,14 @@
 package mesheryctlflags
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -655,4 +657,43 @@ func TestValidateAbsolutePath(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestInitValidatorsPreservesCommandContext(t *testing.T) {
+	t.Run("preserves existing cancellable context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd := &cobra.Command{Use: "test"}
+		cmd.SetContext(ctx)
+
+		InitValidators(cmd)
+
+		if _, ok := cmd.Context().Value(FlagValidatorKey).(*FlagValidator); !ok {
+			t.Fatal("expected FlagValidatorKey to be attached to command context")
+		}
+		cancel()
+		select {
+		case <-cmd.Context().Done():
+		default:
+			t.Fatal("expected cancelling parent context to cancel command context")
+		}
+	})
+
+	t.Run("returns without panicking when command is nil", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			InitValidators(nil)
+		})
+	})
+
+	t.Run("falls back to background context when command context is nil", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+
+		InitValidators(cmd)
+
+		if cmd.Context() == nil {
+			t.Fatal("expected non-nil command context")
+		}
+		if _, ok := cmd.Context().Value(FlagValidatorKey).(*FlagValidator); !ok {
+			t.Fatal("expected FlagValidatorKey to be attached to command context")
+		}
+	})
 }

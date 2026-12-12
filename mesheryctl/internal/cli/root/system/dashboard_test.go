@@ -1,16 +1,23 @@
 package system
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -179,4 +186,165 @@ func TestDashboardCmdArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func setupK8sDashboardTestEnv(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	utils.IsolateMesheryHome(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	viper.Reset()
+
+	srv := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+	})
+
+	dir := t.TempDir()
+	kubeconfig := filepath.Join(dir, "kubeconfig")
+	if err := os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: %s
+  name: test
+contexts:
+- context:
+    cluster: test
+    user: test
+  name: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, srv.URL)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", kubeconfig)
+
+	meshconfig := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(meshconfig, []byte(`contexts:
+  local:
+    endpoint: http://127.0.0.1:1
+    platform: kubernetes
+    token: default
+    channel: stable
+    version: latest
+current-context: local
+tokens:
+  - name: default
+    location: auth.json
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viper.SetConfigFile(meshconfig)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	origDefault := utils.DefaultConfigPath
+	utils.DefaultConfigPath = meshconfig
+	origTemp := tempContext
+	tempContext = ""
+	origFlags := dashboardCmdFlags
+	dashboardCmdFlags = cmdDashboardFlags{SkipBrowser: true}
+	t.Cleanup(func() {
+		utils.DefaultConfigPath = origDefault
+		tempContext = origTemp
+		dashboardCmdFlags = origFlags
+		viper.Reset()
+	})
+
+	return meshconfig
+}
+
+// TestDashboardEndpointLookupContext verifies that cancelling cmd.Context()
+// aborts the Kubernetes endpoint lookup in dashboardCmd.RunE, and that calling
+// dashboardCmd.RunE(nil, nil) (as system start does) does not panic.
+func TestDashboardEndpointLookupContext(t *testing.T) {
+	t.Run("cancelling command context cancels Kubernetes service lookup", func(t *testing.T) {
+		lookupStarted := make(chan struct{})
+		var lookupOnce sync.Once
+		lookupCanceled := make(chan error, 1)
+
+		setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/namespaces/meshery/services/meshery" {
+				lookupOnce.Do(func() { close(lookupStarted) })
+				<-r.Context().Done()
+				select {
+				case lookupCanceled <- r.Context().Err():
+				default:
+				}
+				return
+			}
+			http.NotFound(w, r)
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		origCtx := dashboardCmd.Context()
+		dashboardCmd.SetContext(ctx)
+		t.Cleanup(func() { dashboardCmd.SetContext(origCtx) })
+
+		go func() {
+			select {
+			case <-lookupStarted:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+
+		err := dashboardCmd.RunE(dashboardCmd, nil)
+		if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+			t.Fatalf("expected error containing %q, got: %v", context.Canceled.Error(), err)
+		}
+
+		select {
+		case srvErr := <-lookupCanceled:
+			if !errors.Is(srvErr, context.Canceled) {
+				t.Fatalf("expected server request context.Canceled, got: %v", srvErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Kubernetes API server did not observe request context cancellation")
+		}
+	})
+
+	t.Run("nil command falls back safely without panicking", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+		uiPort := ln.Addr().(*net.TCPAddr).Port
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.Close()
+			}
+		}()
+
+		meshconfig := setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/namespaces/meshery/services/meshery" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"meshery","namespace":"meshery"},"spec":{"clusterIP":"127.0.0.1","ports":[{"name":"http","port":%d,"nodePort":%d}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}}`, uiPort, uiPort)
+				return
+			}
+			http.NotFound(w, r)
+		})
+
+		if err := dashboardCmd.RunE(nil, nil); err != nil {
+			t.Fatalf("expected RunE(nil, nil) to succeed without panicking, got: %v", err)
+		}
+
+		updated, err := os.ReadFile(meshconfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEndpoint := fmt.Sprintf("http://127.0.0.1:%d", uiPort)
+		if !strings.Contains(string(updated), wantEndpoint) {
+			t.Fatalf("expected updated meshconfig to contain %q, got:\n%s", wantEndpoint, string(updated))
+		}
+	})
 }
