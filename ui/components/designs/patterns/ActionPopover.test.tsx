@@ -2,33 +2,40 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@sistent/sistent', () => ({
-  ClickAwayListener: ({ children, onClickAway }: any) => (
-    <div>
-      {children}
-      <button type="button" data-testid="click-away" onClick={() => onClickAway?.({})}>
-        away
-      </button>
-    </div>
-  ),
-  IconButton: ({ children, onClick, ...rest }: any) => (
-    <button type="button" onClick={onClick} {...rest}>
-      {children}
-    </button>
-  ),
-  MenuItem: ({ children, onClick, disabled }: any) => (
-    <li>
-      <button type="button" onClick={onClick} disabled={disabled}>
+vi.mock('@sistent/sistent', async () => {
+  const { default: Box } = await import('@mui/material/Box');
+  return {
+    ClickAwayListener: ({ children, onClickAway }: any) => (
+      <div>
+        {children}
+        <button type="button" data-testid="click-away" onClick={() => onClickAway?.({})}>
+          away
+        </button>
+      </div>
+    ),
+    IconButton: ({ children, onClick, ...rest }: any) => (
+      <button type="button" onClick={onClick} {...rest}>
         {children}
       </button>
-    </li>
-  ),
-  MenuList: ({ children }: any) => <ul>{children}</ul>,
-  MoreVertIcon: () => <svg data-testid="more-vert" />,
-  Paper: ({ children }: any) => <div data-testid="paper">{children}</div>,
-  Popper: ({ children, open }: any) => (open ? <div data-testid="popper">{children}</div> : null),
-  Tooltip: ({ children }: any) => <>{children}</>,
-}));
+    ),
+    MenuItem: ({ children, onClick, disabled, sx }: any) => (
+      <li>
+        <Box component="button" type="button" onClick={onClick} disabled={disabled} sx={sx}>
+          {children}
+        </Box>
+      </li>
+    ),
+    MenuList: ({ children }: any) => <ul>{children}</ul>,
+    MoreVertIcon: () => <svg data-testid="more-vert" />,
+    Paper: ({ children, sx }: any) => (
+      <Box data-testid="paper" sx={sx}>
+        {children}
+      </Box>
+    ),
+    Popper: ({ children, open }: any) => (open ? <div data-testid="popper">{children}</div> : null),
+    Tooltip: ({ children }: any) => <>{children}</>,
+  };
+});
 
 import ActionPopover from './ActionPopover';
 
@@ -75,5 +82,15 @@ describe('ActionPopover', () => {
 
     fireEvent.click(screen.getByTestId('click-away'));
     expect(screen.queryByTestId('popper')).not.toBeInTheDocument();
+  });
+
+  it('reserves shield clearance on the rendered action popover', () => {
+    render(<ActionPopover actions={[{ label: 'Deploy', icon: <svg />, onClick: vi.fn() }]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open actions menu' }));
+    expect(screen.getByTestId('paper')).toHaveStyle({ minWidth: '160px' });
+    expect(screen.getByRole('button', { name: 'Deploy' })).toHaveStyle({
+      minWidth: '160px',
+      paddingRight: '36px',
+    });
   });
 });
