@@ -293,20 +293,33 @@ func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBu
 	if errorParsingToMeshkitError == nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
-		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
-		}).Build()
-
+		if h.log != nil {
+			h.log.Error(&meshkitErr)
+		}
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+				"error": meshkitErr,
+			}).Build()
+		}
 	} else {
-		h.log.Error(ErrSavePattern(err))
-		writeMeshkitError(rw, ErrSavePattern(err), http.StatusBadRequest)
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrSavePattern(err),
-		}).WithDescription(ErrSavePattern(err).Error()).Build()
+		if err == nil {
+			err = fmt.Errorf("failed to save design")
+		}
+		saveErr := ErrSavePattern(err)
+		if h.log != nil {
+			h.log.Error(saveErr)
+		}
+		writeMeshkitError(rw, saveErr, http.StatusBadRequest)
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": saveErr,
+			}).WithDescription(saveErr.Error()).Build()
+		}
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
@@ -325,20 +338,30 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	if errorParsingToMeshkitError == nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
-		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
-		}).Build()
-
+		if h.log != nil {
+			h.log.Error(&meshkitErr)
+		}
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+				"error": meshkitErr,
+			}).Build()
+		}
 	} else {
-		h.log.Error(ErrGetPattern(err))
-		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrGetPattern(err),
-		}).WithDescription(ErrGetPattern(err).Error()).Build()
+		getErr := ErrGetPattern(err)
+		if h.log != nil {
+			h.log.Error(getErr)
+		}
+		writeMeshkitError(rw, getErr, providerStatusOrInternal(err))
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": getErr,
+			}).WithDescription(getErr.Error()).Build()
+		}
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handlePatternPOST(
@@ -868,6 +891,15 @@ func (h *Handler) DeleteMesheryPatternHandler(
 	}
 }
 
+// designOCIRepositoryName maps a design name to the repository name of the
+// design's OCI image. Spaces are removed and the name is lowercased, as the
+// export always did, so a name that already gave a valid repository name keeps
+// it. Any other name is sanitized the same way model export sanitizes model
+// names.
+func designOCIRepositoryName(designName string) string {
+	return ociRepositoryNameOr(strings.ToLower(strings.ReplaceAll(designName, " ", "")), "design")
+}
+
 // GetMesheryPatternHandler returns the pattern file with the given id
 
 func (h *Handler) DownloadMesheryPatternHandler(
@@ -1201,9 +1233,9 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		event := newDownloadEvent().WithSeverity(events.Informational).WithDescription(fmt.Sprintf("OCI Image built. Digest: %v, Size: %v", digest, size)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		pretifiedName := strings.ToLower(strings.ReplaceAll(pattern.Name, " ", "")) // ensures that tag validation passes
-		tmpOCITarFilePath := filepath.Join(tmpDir, pretifiedName+".tar")
-		err = oci.SaveOCIArtifact(ociImg, tmpOCITarFilePath, pretifiedName)
+		repositoryName := designOCIRepositoryName(pattern.Name)
+		tmpOCITarFilePath := filepath.Join(tmpDir, "design.tar")
+		err = oci.SaveOCIArtifact(ociImg, tmpOCITarFilePath, repositoryName)
 		if err != nil {
 			h.log.Error(ErrSaveOCIArtifact(err))
 			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{

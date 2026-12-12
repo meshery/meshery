@@ -435,7 +435,7 @@ const CloudExtension = () => (
           variant="contained"
           color="primary"
           data-testid="cloud-learn-more-btn"
-          onClick={openExternal('https://meshery.io/extensions/layer5-cloud')}
+          onClick={openExternal('https://docs.meshery.io/reference/extensibility/providers/')}
         >
           Learn More
         </Button>

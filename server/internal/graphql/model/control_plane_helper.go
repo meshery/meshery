@@ -76,26 +76,27 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 			if !cidMap[obj.ClusterID] {
 				continue
 			}
-			if meshsyncmodel.IsObject(obj) { //As a fallback extract objectmeta manually, if possible
+			if meshsyncmodel.IsObject(obj) && obj.Spec != nil {
 				objspec := corev1.PodSpec{}
 				err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec)
 				if err != nil {
 					return nil, err
 				}
-				var imageOrgs = make(map[string]bool)
+				imageOrgs := make(map[string]bool)
 				for _, c := range objspec.Containers {
-					if len(strings.Split(c.Image, "/")) > 1 {
-						imageOrgs[strings.Split(c.Image, "/")[1]] = true // Extracting image org from <domainname>/<imageorg>/<imagename>
+					if parts := strings.Split(c.Image, "/"); len(parts) > 1 {
+						imageOrgs[parts[1]] = true
 					}
 				}
 				version := "unknown"
-				//If image orgs are not passed on in from controlPlaneImageOrgs variable, then skip this filtering (for backward compatibility)
 				if len(controlPlaneImageOrgs[MeshType(selector)]) != 0 && !haveCommonElements(controlPlaneImageOrgs[MeshType(selector)], imageOrgs) {
 					continue
 				}
 
-				if len(strings.Split(objspec.Containers[0].Image, ":")) > 1 {
-					version = strings.Split(objspec.Containers[0].Image, ":")[1]
+				if len(objspec.Containers) > 0 {
+					if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
+						version = imgParts[1]
+					}
 				}
 
 				members = append(members, &ControlPlaneMember{
@@ -115,13 +116,39 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 	return controlplanelist, nil
 }
 
-// BatchGetControlPlaneState fetches control plane data for multiple clusters in a single batched query
-// grouping results by clusterID.
+// ControlPlaneClusterResult holds per-cluster control planes and any cluster-scoped Pod decode error.
+type ControlPlaneClusterResult struct {
+	Data []*ControlPlane
+	Err  error
+}
+
+// BatchGetControlPlaneState fetches control plane data for multiple clusters and mesh selectors
+// in a single batched SQL query with cluster_id and namespace pushdown, grouping results by clusterID.
 func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*ControlPlane, error) {
+	detailed, err := BatchGetControlPlaneStateDetailed(ctx, selectors, provider, clusterIDs)
+	if err != nil {
+		return nil, err
+	}
+	resultMap := make(map[string][]*ControlPlane, len(detailed))
+	for cid, clusterRes := range detailed {
+		if clusterRes.Err != nil {
+			return nil, clusterRes.Err
+		}
+		resultMap[cid] = clusterRes.Data
+	}
+	return resultMap, nil
+}
+
+// BatchGetControlPlaneStateDetailed fetches control plane data for multiple clusters and mesh selectors
+// in a single batched SQL query, scoping Pod spec decode errors to the cluster that produced them.
+func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string]*ControlPlaneClusterResult, error) {
 	if len(clusterIDs) > 0 {
 		seen := make(map[string]struct{}, len(clusterIDs))
 		uniq := make([]string, 0, len(clusterIDs))
 		for _, c := range clusterIDs {
+			if c == "" {
+				continue
+			}
 			if _, ok := seen[c]; !ok {
 				seen[c] = struct{}{}
 				uniq = append(uniq, c)
@@ -129,74 +156,114 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 		}
 		clusterIDs = uniq
 	}
-
-	resultMap := make(map[string][]*ControlPlane)
-	for _, cid := range clusterIDs {
-		resultMap[cid] = make([]*ControlPlane, 0)
+	if len(selectors) > 0 {
+		seenSel := make(map[MeshType]struct{}, len(selectors))
+		uniqSel := make([]MeshType, 0, len(selectors))
+		for _, s := range selectors {
+			if _, ok := seenSel[s]; !ok {
+				seenSel[s] = struct{}{}
+				uniqSel = append(uniqSel, s)
+			}
+		}
+		selectors = uniqSel
 	}
 
-	if provider == nil || provider.GetGenericPersister() == nil {
+	resultMap := make(map[string]*ControlPlaneClusterResult, len(clusterIDs))
+	for _, cid := range clusterIDs {
+		resultMap[cid] = &ControlPlaneClusterResult{
+			Data: make([]*ControlPlane, 0, len(selectors)),
+		}
+	}
+
+	if provider == nil || provider.GetGenericPersister() == nil || len(clusterIDs) == 0 || len(selectors) == 0 {
 		return resultMap, nil
 	}
 
+	nsSeen := make(map[string]struct{})
+	allNamespaces := make([]string, 0)
+	nsToMeshTypes := make(map[string][]MeshType)
 	for _, selector := range selectors {
-		object := []meshsyncmodel.KubernetesResource{}
-		query := provider.GetGenericPersister().Model(&meshsyncmodel.KubernetesResource{}).
-			Preload("KubernetesResourceMeta", "namespace IN ?", controlPlaneNamespace[MeshType(selector)]).
-			Preload("KubernetesResourceMeta.Labels", "kind = ?", meshsyncmodel.KindLabel).
-			Preload("KubernetesResourceMeta.Annotations", "kind = ?", meshsyncmodel.KindAnnotation).
-			Preload("Spec").
-			Preload("Status")
-
-		if len(clusterIDs) > 0 {
-			query = query.Where("cluster_id IN (?)", clusterIDs)
+		for _, ns := range controlPlaneNamespace[selector] {
+			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
+			if _, ok := nsSeen[ns]; !ok {
+				nsSeen[ns] = struct{}{}
+				allNamespaces = append(allNamespaces, ns)
+			}
 		}
+	}
 
-		result := query.Find(&object, "kind = ?", "Pod")
+	membersByCluster := make(map[string]map[MeshType][]*ControlPlaneMember, len(clusterIDs))
+	for _, cid := range clusterIDs {
+		membersByCluster[cid] = make(map[MeshType][]*ControlPlaneMember, len(selectors))
+	}
+
+	if len(allNamespaces) > 0 {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		var object []meshsyncmodel.KubernetesResource
+		result := provider.GetGenericPersister().WithContext(ctx).Model(&meshsyncmodel.KubernetesResource{}).
+			Preload("KubernetesResourceMeta", "namespace IN ?", allNamespaces).
+			Preload("Spec").
+			Where("cluster_id IN (?)", clusterIDs).
+			Where("EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)", allNamespaces).
+			Find(&object, "kind = ?", "Pod")
 		if result.Error != nil {
 			return nil, ErrQuery(result.Error)
 		}
 
-		membersByCluster := make(map[string][]*ControlPlaneMember)
-		for _, cid := range clusterIDs {
-			membersByCluster[cid] = make([]*ControlPlaneMember, 0)
-		}
-
 		for _, obj := range object {
-			if meshsyncmodel.IsObject(obj) {
-				objspec := corev1.PodSpec{}
-				err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec)
-				if err != nil {
-					return nil, err
+			if !meshsyncmodel.IsObject(obj) || obj.Spec == nil {
+				continue
+			}
+			clusterBuckets, ok := membersByCluster[obj.ClusterID]
+			if !ok {
+				continue
+			}
+			objspec := corev1.PodSpec{}
+			if err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec); err != nil {
+				if clusterRes := resultMap[obj.ClusterID]; clusterRes != nil && clusterRes.Err == nil {
+					clusterRes.Err = err
 				}
-				var imageOrgs = make(map[string]bool)
-				for _, c := range objspec.Containers {
-					if len(strings.Split(c.Image, "/")) > 1 {
-						imageOrgs[strings.Split(c.Image, "/")[1]] = true
-					}
+				continue
+			}
+			imageOrgs := make(map[string]bool)
+			for _, c := range objspec.Containers {
+				if parts := strings.Split(c.Image, "/"); len(parts) > 1 {
+					imageOrgs[parts[1]] = true
 				}
-				version := "unknown"
-				if len(controlPlaneImageOrgs[MeshType(selector)]) != 0 && !haveCommonElements(controlPlaneImageOrgs[MeshType(selector)], imageOrgs) {
+			}
+			version := "unknown"
+			if len(objspec.Containers) > 0 {
+				if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
+					version = imgParts[1]
+				}
+			}
+			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]
+			trimmedVersion := strings.Split(version, "@")[0]
+			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
+				if len(controlPlaneImageOrgs[meshType]) != 0 && !haveCommonElements(controlPlaneImageOrgs[meshType], imageOrgs) {
 					continue
 				}
-
-				if len(objspec.Containers) > 0 && len(strings.Split(objspec.Containers[0].Image, ":")) > 1 {
-					version = strings.Split(objspec.Containers[0].Image, ":")[1]
-				}
-
-				membersByCluster[obj.ClusterID] = append(membersByCluster[obj.ClusterID], &ControlPlaneMember{
+				clusterBuckets[meshType] = append(clusterBuckets[meshType], &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
-					Component: strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0],
-					Version:   strings.Split(version, "@")[0],
+					Component: component,
+					Version:   trimmedVersion,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
 		}
+	}
 
-		for _, cid := range clusterIDs {
-			resultMap[cid] = append(resultMap[cid], &ControlPlane{
+	for _, cid := range clusterIDs {
+		for _, selector := range selectors {
+			members := membersByCluster[cid][selector]
+			if members == nil {
+				members = make([]*ControlPlaneMember, 0)
+			}
+			resultMap[cid].Data = append(resultMap[cid].Data, &ControlPlane{
 				Name:    strings.ToLower(selector.String()),
-				Members: membersByCluster[cid],
+				Members: members,
 			})
 		}
 	}

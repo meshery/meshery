@@ -24,6 +24,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type orgListFlags struct {
+	Count    bool `json:"count" validate:"boolean"`
+	Page     int  `json:"page" validate:"gte=1"`
+	PageSize int  `json:"pagesize" validate:"gte=1"`
+}
+
+var orgListFlagsProvided orgListFlags
+
 var listUsageMsg = "Usage: mesheryctl organization list\nRun 'mesheryctl organization list --help' to see detailed help message"
 
 type organizationListFlags struct {
@@ -49,6 +57,9 @@ mesheryctl organization list --page [page-number]
 // Display number of available organizations
 mesheryctl organization list --count
 	`,
+	PreRunE: func(cmd *cobra.Command, args []string) error {
+		return mesheryctlflags.ValidateCmdFlags(cmd, &orgListFlagsProvided)
+	},
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg))
@@ -61,11 +72,7 @@ mesheryctl organization list --count
 	RunE: func(cmd *cobra.Command, args []string) error {
 		data := display.DisplayDataAsync{
 			UrlPath:          organizationsApiPath,
-			Page:             orgListFlags.Page,
-			PageSize:         orgListFlags.Pagesize,
-			DataType:         "organizations",
-			Header:           []string{"ID", "NAME", "CREATED-AT"},
-			DisplayCountOnly: orgListFlags.Count,
+
 			IsPage:           cmd.Flags().Changed("page"),
 		}
 
@@ -79,7 +86,7 @@ func processOrgData(orgs *models.OrganizationsPage) ([][]string, int64) {
 		rows = append(rows, []string{
 			org.ID.String(),
 			org.Name,
-			org.CreatedAt.Format("01-02-2006"),
+			utils.FormatTime(&org.CreatedAt, "2006-01-02 15:04:05", "N/A"),
 		})
 
 	}
@@ -87,7 +94,3 @@ func processOrgData(orgs *models.OrganizationsPage) ([][]string, int64) {
 }
 
 func init() {
-	listOrgCmd.Flags().IntVarP(&orgListFlags.Page, "page", "p", 1, "(optional) Page number of paginated results")
-	listOrgCmd.Flags().IntVarP(&orgListFlags.Pagesize, "pagesize", "s", 10, "(optional) Number of organizations per page")
-	listOrgCmd.Flags().BoolVarP(&orgListFlags.Count, "count", "", false, "total number of registered orgs")
-}

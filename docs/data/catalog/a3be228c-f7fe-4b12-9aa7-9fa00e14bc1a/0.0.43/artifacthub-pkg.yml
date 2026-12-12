@@ -1,0 +1,20 @@
+version: 0.0.43
+name: aws-architecture-starter-template
+displayName: AWS Architecture Starter Template
+createdAt: "2026-12-01T01:08:29Z"
+description: A starter AWS architecture for people who are new to Meshery and AWS. It shows a VPC with a subnet, an internet gateway, an EC2 instance and a security group, connected the way a basic web server is set up. Clone it, rename the components and adjust them for your own project.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/a3be228c-f7fe-4b12-9aa7-9fa00e14bc1a/0.0.43/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "This is a starter layout only. Replace the generated component names, set a CIDR block on the VPC, and add an AMI and instance type on the Instance before using it for a real deployment. The Instance is linked to its Security Group but is not placed inside the Subnet in this version. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 27e39478-0c14-4e08-b952-6fcb5154da26
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

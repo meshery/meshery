@@ -130,3 +130,115 @@ func TestHelpers_LightweightStubExecution(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Empty(t, ns)
 }
+
+func TestSelectivelyFetchNamespaces_SkipsMissingAndEmptyObjectMeta(t *testing.T) {
+	db := setupTestDB(t)
+	persister := &mockPersister{dbHandler: db}
+
+	// Valid namespace in cluster-1
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "ns-1",
+		Kind:      "Namespace",
+		ClusterID: "cluster-1",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:   "ns-1",
+		Name: "default",
+	}).Error)
+
+	// Second valid namespace in cluster-1
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "ns-2",
+		Kind:      "Namespace",
+		ClusterID: "cluster-1",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:   "ns-2",
+		Name: "kube-system",
+	}).Error)
+
+	// Same namespace name in cluster-2 to verify deduplication
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "ns-3",
+		Kind:      "Namespace",
+		ClusterID: "cluster-2",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:   "ns-3",
+		Name: "default",
+	}).Error)
+
+	// Orphaned Namespace resource with no matching kubernetes_resource_object_meta row
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "ns-orphan",
+		Kind:      "Namespace",
+		ClusterID: "cluster-1",
+	}).Error)
+
+	// Namespace resource with empty name in object metadata
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "ns-empty",
+		Kind:      "Namespace",
+		ClusterID: "cluster-1",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:   "ns-empty",
+		Name: "",
+	}).Error)
+
+	// Non-namespace resource in cluster-1 should be excluded
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "pod-1",
+		Kind:      "Pod",
+		ClusterID: "cluster-1",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:   "pod-1",
+		Name: "nginx-pod",
+	}).Error)
+
+	// Namespace in an unrelated cluster should be excluded
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "ns-other",
+		Kind:      "Namespace",
+		ClusterID: "cluster-3",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:   "ns-other",
+		Name: "other-cluster-ns",
+	}).Error)
+
+	namespaces, err := model.SelectivelyFetchNamespaces([]string{"cluster-1", "cluster-2"}, persister)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"default", "kube-system"}, namespaces)
+}
+
+func TestSelectivelyFetchNamespaces_EmptyClusterIDs(t *testing.T) {
+	db := setupTestDB(t)
+	persister := &mockPersister{dbHandler: db}
+
+	for _, cids := range [][]string{nil, {}} {
+		namespaces, err := model.SelectivelyFetchNamespaces(cids, persister)
+		require.NoError(t, err)
+		assert.NotNil(t, namespaces)
+		assert.Empty(t, namespaces)
+	}
+}
+
+func TestSelectivelyFetchNamespaces_NilPersisterHandler(t *testing.T) {
+	persister := &mockPersister{dbHandler: nil}
+
+	namespaces, err := model.SelectivelyFetchNamespaces([]string{"cluster-1"}, persister)
+	require.NoError(t, err)
+	assert.NotNil(t, namespaces)
+	assert.Empty(t, namespaces)
+}
+
+func TestSelectivelyFetchNamespaces_NilInnerDB(t *testing.T) {
+	persister := &mockPersister{dbHandler: &database.Handler{DB: nil}}
+
+	namespaces, err := model.SelectivelyFetchNamespaces([]string{"cluster-1"}, persister)
+	require.NoError(t, err)
+	assert.NotNil(t, namespaces)
+	assert.Empty(t, namespaces)
+}

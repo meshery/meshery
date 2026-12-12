@@ -7,6 +7,9 @@ import { useGetWorkspacesQuery } from './workspace';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import { normalizeLoggedInUser, normalizeProviderCapabilities } from './transforms';
 import { normalizeUserProfileSummary } from './userProfile';
+import { isPreferenceSavedLocallyError } from './preferenceSyncError';
+
+export { isPreferenceSavedLocallyError };
 
 const Tags = {
   USER_PREF: 'userPref',
@@ -59,7 +62,8 @@ export const userApi = api
           body: queryArg,
           credentials: 'include',
         }),
-        invalidatesTags: [Tags.USER_PREF],
+        invalidatesTags: (_result, error) =>
+          !error || isPreferenceSavedLocallyError(error) ? [Tags.USER_PREF] : [],
       }),
       getUserPrefWithContext: builder.query({
         query: (selectedK8sContexts) => ({
@@ -78,7 +82,8 @@ export const userApi = api
           },
           body: queryArg.body,
         }),
-        invalidatesTags: [Tags.USER_PREF],
+        invalidatesTags: (_result, error) =>
+          !error || isPreferenceSavedLocallyError(error) ? [Tags.USER_PREF] : [],
         // Perform optimistic update
         onQueryStarted: async (queryArg, { dispatch, queryFulfilled }) => {
           // Optimistically update the cache with the new preferences
@@ -90,9 +95,12 @@ export const userApi = api
           try {
             // Wait for the mutation to complete
             await queryFulfilled;
-          } catch {
-            // If the mutation fails, revert the optimistic update
-            patchResult.undo();
+          } catch (rejection) {
+            // A locally saved preference is still authoritative when only
+            // remote synchronization enqueueing failed.
+            if (!isPreferenceSavedLocallyError(rejection)) {
+              patchResult.undo();
+            }
           }
         },
       }),
@@ -293,6 +301,7 @@ export const {
   useHandleUserInviteMutation,
   useLazyGetTokenQuery,
   useGetUserPrefQuery,
+  useLazyGetUserPrefQuery,
   useUpdateUserPrefMutation,
   useGetUserPrefWithContextQuery,
   useUpdateUserPrefWithContextMutation,
@@ -499,12 +508,16 @@ export const useUpdateSelectedWorkspaceMutation = () => {
   const [updateUserPref, response] = useUpdateUserPrefMutation();
 
   const updateSelectedWorkspace = async (orgId, workspaceId) => {
-    await updateUserPref({
+    if (!userPrefs) {
+      throw new Error('User preferences are not available');
+    }
+
+    return await updateUserPref({
       selectedWorkspaceForOrganizations: {
         ...(userPrefs.selectedWorkspaceForOrganizations || {}),
         [orgId]: workspaceId,
       },
-    });
+    }).unwrap();
   };
 
   return [updateSelectedWorkspace, response];

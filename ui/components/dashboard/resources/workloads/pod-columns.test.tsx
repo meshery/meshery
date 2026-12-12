@@ -1,3 +1,6 @@
+import MUIDataTable from '@sistent/mui-datatables';
+import { render, screen } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../utils/k8s-utils', () => ({ timeAgo: (v: string) => `AGO:${v}` }));
@@ -30,16 +33,158 @@ vi.mock('../../../../utils/utils', () => ({
 import { buildPodColumns } from './pod-columns';
 
 describe('buildPodColumns', () => {
+  const cfg = buildPodColumns({
+    switchView: () => {},
+    meshSyncResources: [],
+    k8sConfig: {},
+    connectionMetadataState: {},
+    workloadType: 'Pod',
+    ping: () => {},
+  });
+
   it('returns the Pod name and non-empty columns', () => {
-    const cfg = buildPodColumns({
-      switchView: () => {},
-      meshSyncResources: [],
-      k8sConfig: {},
-      connectionMetadataState: {},
-      workloadType: 'Pod',
-      ping: () => {},
-    });
     expect(cfg.name).toBe('Pod');
     expect(cfg.columns.length).toBeGreaterThan(0);
+  });
+
+  const restarts = (status?: object | null, spec?: object | null) => {
+    const attributes: Record<string, string | undefined> = {
+      'status.attribute': JSON.stringify(status),
+      'spec.attribute': JSON.stringify(spec),
+    };
+    const rowData = cfg.columns.map(({ name }) => attributes[name]);
+    const columnIndex = cfg.columns.findIndex(({ label }) => label === 'Restarts');
+    const cell = cfg.columns[columnIndex]!.options.customBodyRender!(rowData[columnIndex], {
+      rowData,
+      rowIndex: 0,
+    });
+    return renderToStaticMarkup(<>{cell}</>);
+  };
+
+  it('shows init container restarts while the pod is blocked in initialization', () => {
+    expect(
+      restarts({
+        phase: 'Pending',
+        conditions: [{ type: 'Initialized', status: 'False' }],
+        initContainerStatuses: [
+          { name: 'prepare', restartCount: 1, state: { terminated: { exitCode: 0 } } },
+          { name: 'migrate', restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff' } } },
+        ],
+        containerStatuses: [
+          { name: 'app', restartCount: 0, state: { waiting: { reason: 'PodInitializing' } } },
+        ],
+      }),
+    ).toBe('4');
+  });
+
+  it('keeps completed init retries out of the application restart count after initialization', () => {
+    expect(
+      restarts({
+        phase: 'Running',
+        conditions: [{ type: 'Initialized', status: 'True' }],
+        initContainerStatuses: [
+          { name: 'migrate', restartCount: 3, state: { terminated: { exitCode: 0 } } },
+        ],
+        containerStatuses: [{ name: 'app', restartCount: 2 }],
+      }),
+    ).toBe('2');
+  });
+
+  it('shows zero before the kubelet reports container statuses', () => {
+    expect(restarts({ phase: 'Pending' })).toBe('0');
+  });
+
+  it.each([
+    { started: true, state: { running: {} } },
+    { started: false, state: { waiting: { reason: 'CrashLoopBackOff' } } },
+  ])('counts sidecar and app retries after initialization with started=$started', (sidecar) => {
+    expect(
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'True' }],
+          initContainerStatuses: [
+            { name: 'setup', restartCount: 4, state: { terminated: { exitCode: 0 } } },
+            { name: 'logs', restartCount: 2, ...sidecar },
+          ],
+          containerStatuses: [{ name: 'app', restartCount: 1 }],
+        },
+        { initContainers: [{ name: 'setup' }, { name: 'logs', restartPolicy: 'Always' }] },
+      ),
+    ).toBe('3');
+  });
+
+  it('counts through the blocking init container when the Initialized condition is unavailable', () => {
+    expect(
+      restarts(
+        {
+          initContainerStatuses: [
+            { name: 'logs', restartCount: 2, started: true },
+            { name: 'setup', restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff' } } },
+          ],
+          containerStatuses: [{ restartCount: 0 }],
+        },
+        { initContainers: [{ name: 'logs', restartPolicy: 'Always' }, { name: 'setup' }] },
+      ),
+    ).toBe('5');
+  });
+
+  it('preserves multiple application counts and handles null status lists', () => {
+    expect(
+      restarts({
+        initContainerStatuses: null,
+        containerStatuses: [{ restartCount: 1 }, { restartCount: 2 }],
+      }),
+    ).toBe('3');
+    expect(restarts({ initContainerStatuses: null, containerStatuses: null })).toBe('0');
+    expect(restarts(null)).toBe('0');
+    expect(restarts()).toBe('0');
+  });
+
+  it('uses the current Pod spec and status when table columns are reused', () => {
+    const pod = (name: string, appRetries: number, sidecar: boolean) => ({
+      cluster_id: name,
+      metadata: { name },
+      spec: {
+        attribute: JSON.stringify({
+          initContainers: [{ name: 'logs', restartPolicy: sidecar ? 'Always' : undefined }],
+        }),
+      },
+      status: {
+        attribute: JSON.stringify({
+          initContainerStatuses: [
+            { name: 'logs', restartCount: 2, state: { terminated: { exitCode: 0 } } },
+          ],
+          containerStatuses: [{ restartCount: appRetries }],
+        }),
+      },
+    });
+    const table = (data: ReturnType<typeof pod>[], page = 0, direction: 'asc' | 'desc' = 'asc') => (
+      <MUIDataTable
+        columns={cfg.columns}
+        data={data}
+        options={{
+          enableNestedDataAccess: '.',
+          responsive: 'standard',
+          sortOrder: { name: 'cluster_id', direction },
+          serverSide: true,
+          onTableChange: () => {},
+          selectableRows: 'none',
+          count: 2,
+          rowsPerPage: 1,
+          rowsPerPageOptions: [1],
+          page,
+        }}
+      />
+    );
+    const logs = pod('a', 1, true);
+    const setup = pod('b', 4, false);
+    const view = render(table([logs]));
+    expect(screen.getByRole('cell', { name: '3' })).toBeInTheDocument();
+    view.rerender(table([setup], 1));
+    expect(screen.getByRole('cell', { name: '4' })).toBeInTheDocument();
+    view.rerender(table([pod('b', 5, false)], 1));
+    expect(screen.getByRole('cell', { name: '5' })).toBeInTheDocument();
+    view.rerender(table([logs], 1, 'desc'));
+    expect(screen.getByRole('cell', { name: '3' })).toBeInTheDocument();
   });
 });

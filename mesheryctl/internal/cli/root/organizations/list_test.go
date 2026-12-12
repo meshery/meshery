@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"testing"
 
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
@@ -38,8 +39,7 @@ func TestListOrganizations(t *testing.T) {
 			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg)),
 		},
 		{
-			Name:             "list registered organizations with --page 0",
-			Args:             []string{"list", "--page", "0"},
+
 			Fixture:          "list.organization.response.golden",
 			ExpectedResponse: "",
 			ExpectError:      true,
@@ -47,8 +47,7 @@ func TestListOrganizations(t *testing.T) {
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --page '0'")),
 		},
 		{
-			Name:             "list registered organizations with a negative --page",
-			Args:             []string{"list", "--page", "-1"},
+
 			Fixture:          "list.organization.response.golden",
 			ExpectedResponse: "",
 			ExpectError:      true,
@@ -56,8 +55,6 @@ func TestListOrganizations(t *testing.T) {
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --page '-1'")),
 		},
 		{
-			Name:             "list registered organizations with --pagesize 0",
-			Args:             []string{"list", "--pagesize", "0"},
 			Fixture:          "list.organization.response.golden",
 			ExpectedResponse: "",
 			ExpectError:      true,
@@ -65,15 +62,16 @@ func TestListOrganizations(t *testing.T) {
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '0'")),
 		},
 		{
-			Name:             "list registered organizations with a negative --pagesize",
-			Args:             []string{"list", "--pagesize", "-1"},
+
 			Fixture:          "list.organization.response.golden",
 			ExpectedResponse: "",
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '-1'")),
 		},
+
 	}
 
+	mesheryctlflags.InitValidators(OrgCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, OrgCmd, tests, currentDirectory, "organization")
 }

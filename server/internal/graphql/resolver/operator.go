@@ -259,7 +259,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			})
 		}
 		if !del {
-			endpoint, err := model.SubscribeToBroker(provider, kubeclient, r.BrokerConn, connectionTrackerSingleton)
+			endpoint, err := model.SubscribeToBrokerForContext(provider, kubeclient, r.BrokerConn, connectionTrackerSingleton, k8scontext.ID)
 			if r.Log != nil {
 				r.Log.Debug("Endpoint: ", endpoint)
 			}
@@ -279,7 +279,6 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 				}
 				return
 			}
-			connectionTrackerSingleton.Set(k8scontext.ID, endpoint)
 			if r.Log != nil {
 				r.Log.Info("Connected to broker at:", endpoint)
 				connectionTrackerSingleton.Log(r.Log)

@@ -113,14 +113,14 @@ system:
 
     logs:
       name: logs
-      description: Inicia el seguimiento de los registros de depuración del servidor Meshery
+      description: Imprime los registros existentes de Meshery; use --follow para transmitir nuevas entradas
       usage: |
 
         # View the logs for a specific component
-        mesheryctl system logs [component-name]
+        mesheryctl system logs [component...]
 
         # Example
-        mesheryctl system logs meshery-istio
+        mesheryctl system logs meshery
 
     reset:
       name: reset
@@ -419,7 +419,7 @@ pattern:
         all:
           name: --all, -a
           description: mostrar todo el contenido del archivo de patrón
-          usage: mesheryctl design view [pattern-name|pattern-id] --all
+          usage: mesheryctl design view --all
         json:
           name: -o json
           description: mostrar el contenido de un patrón en formato json

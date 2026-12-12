@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -776,16 +777,56 @@ func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, err
 	return key.String(), nil
 }
 
+func providerShippingURL(baseURL, endpoint string) (*url.URL, error) {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, fmt.Errorf("provider base URL has unsupported scheme %q", parsed.Scheme)
+	}
+	if parsed.Hostname() == "" {
+		return nil, fmt.Errorf("provider base URL has no host")
+	}
+	if strings.HasSuffix(parsed.Host, ":") {
+		return nil, fmt.Errorf("provider base URL has an empty port")
+	}
+	if port := parsed.Port(); port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			return nil, fmt.Errorf("provider base URL has invalid port %q", port)
+		}
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(baseURL, "#") {
+		return nil, fmt.Errorf("provider base URL must not contain a query or fragment")
+	}
+
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/" + strings.TrimLeft(endpoint, "/")
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed, nil
+}
+
 func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string, error) {
 	bf := bytes.NewBuffer(data)
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/api/performance/results")
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "api/performance/results")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return "", ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPost, remoteProviderURL.String()))
+		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 	c := &http.Client{}
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return "", nil
+		return "", ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -809,9 +850,6 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 		}
 		return "", nil
 	}
-	if err != nil {
-		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-	}
 	return "", nil
 }
 
@@ -831,14 +869,22 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/result/metrics")
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "result/metrics")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPut, remoteProviderURL.String()))
+		return ErrDoRequest(err, http.MethodPut, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 	c := &http.Client{}
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return nil
+		return ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -2303,6 +2349,17 @@ func (l *DefaultLocalProvider) BulkUpdateEventStatus(token string, eventIDs []*c
 	}
 	return nil
 
+}
+
+func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, userID core.Uuid) error {
+	if l.EventsPersister == nil || l.EventsPersister.DB == nil {
+		return ErrDBConnection
+	}
+	return l.EventsPersister.DB.WithContext(ctx).
+		Model(&events.Event{Status: events.Read}).
+		Where("owner = ? AND status = ?", userID, events.Unread).
+		Update("status", events.Read).
+		Error
 }
 
 func (l *DefaultLocalProvider) DeleteEvent(token string, eventID core.Uuid) error {

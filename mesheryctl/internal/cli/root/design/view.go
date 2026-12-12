@@ -17,6 +17,7 @@ package design
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
@@ -39,28 +40,33 @@ var linkDocPatternView = map[string]string{
 	"caption": "Usage of mesheryctl design view",
 }
 
+var designViewUsageMsg = `Usage: mesheryctl design view [design-name | ID] [flags]
+Run 'mesheryctl design view --help' to see detailed help message`
+
 var viewCmd = &cobra.Command{
 	Use:   "view [design-name | ID]",
 	Short: "Display design content",
 	Long: `Display the content of a specific design based on name or id.
+	For a single design, component and relationship counts go to stderr when available.
+	Redirect stdout to save the original JSON or YAML output.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/view`,
-	Args: cobra.MaximumNArgs(1),
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args[1:], designViewUsageMsg))
+		}
+		if len(args) > 0 && designViewFlagsProvided.All {
+			return utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified"))
+		}
+		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !designViewFlagsProvided.All {
+			return ErrDesignNameOrIDNotSpecified()
+		}
+		return nil
+	},
 	Example: `
 // view a design
 mesheryctl design view [design-name | ID]
 	`,
 	Annotations: linkDocPatternView,
-	PreRunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) > 0 && designViewFlagsProvided.All {
-			return utils.ErrInvalidArgument(errors.New("--all flag cannot be used when [design-name|design-id] is specified"))
-		}
-
-		if len(args) == 0 && !designViewFlagsProvided.All {
-			return ErrDesignNameOrIDNotSpecified()
-		}
-
-		return nil
-	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -87,7 +93,7 @@ mesheryctl design view [design-name | ID]
 		var designData interface{}
 
 		if isID { // Only one design will be returned when searching by ID
-			designData = apiResponse
+			designData = *apiResponse
 		}
 
 		if designViewFlagsProvided.All { // all designs will be returned when --all flag is provided
@@ -116,7 +122,17 @@ mesheryctl design view [design-name | ID]
 		}
 		outputFormatter = outputFormatter.WithOutput(cmd.OutOrStdout())
 
-		return outputFormatter.Display()
+		if err := outputFormatter.Display(); err != nil {
+			return err
+		}
+		if !designViewFlagsProvided.All {
+			design, _ := designData.(map[string]interface{})
+			file, _ := design["patternFile"].(string)
+			if summary := designSummary(file); summary != "" {
+				cmd.PrintErrln(summary)
+			}
+		}
+		return nil
 	},
 }
 

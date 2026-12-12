@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"errors"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -92,39 +93,33 @@ func TestDeleteCmd(t *testing.T) {
 }
 
 func TestDeleteCmdArgs(t *testing.T) {
+	const usage = "Usage: mesheryctl filter delete [filter-name | ID]\nRun 'mesheryctl filter delete --help' to see detailed help message"
 	tests := []struct {
-		name        string
-		args        []string
-		expectError bool
-		errorMsg    string
+		name          string
+		args          []string
+		expectedError error
 	}{
 		{
-			name:        "Zero arguments fails",
-			args:        []string{},
-			expectError: true,
-			errorMsg:    "accepts 1 arg(s), received 0",
+			name:          "Zero arguments fails",
+			args:          []string{},
+			expectedError: utils.ErrInvalidArgument(errors.New("filter name or ID not provided\n\n" + usage)),
 		},
 		{
-			name:        "One argument succeeds",
-			args:        []string{"filter-name"},
-			expectError: false,
+			name: "One argument succeeds",
+			args: []string{"filter-name"},
 		},
 		{
-			name:        "Multiple arguments fails",
-			args:        []string{"filterA", "filterB"},
-			expectError: true,
-			errorMsg:    "accepts 1 arg(s), received 2",
+			name:          "Multiple arguments fails",
+			args:          []string{"filterA", "filterB"},
+			expectedError: utils.ErrInvalidArgument(errors.New("expected exactly one positional argument, got 2\n\n" + usage)),
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := deleteCmd.Args(deleteCmd, tt.args)
-			if tt.expectError {
-				assert.Error(t, err)
-				if tt.errorMsg != "" {
-					assert.Contains(t, err.Error(), tt.errorMsg)
-				}
+			if tt.expectedError != nil {
+				utils.AssertMeshkitErrorsEqual(t, err, tt.expectedError)
 			} else {
 				assert.NoError(t, err)
 			}

@@ -56,6 +56,7 @@ import 'tippy.js/animations/perspective.css';
 import 'tippy.js/animations/perspective-subtle.css';
 import 'tippy.js/animations/perspective-extreme.css';
 import '@xterm/xterm/css/xterm.css';
+import ConsoleProvider from '@/components/console/ConsoleProvider';
 import {
   getControllerPollConnectionIDsFromContextIds,
   getK8sConfigIdsFromK8sConfig,
@@ -80,7 +81,7 @@ import { useThemePreference } from '@/theme/hooks';
 import { CssBaseline, NoSsr, SistentThemeProvider } from '@/theme';
 import { ErrorBoundary } from '@sistent/sistent';
 import { LoadSessionGuard } from '@/rtk-query/ability';
-import { useGetLoggedInUserQuery } from '@/rtk-query/user';
+import { useGetLoggedInUserQuery, useGetSelectedOrganization } from '@/rtk-query/user';
 import CustomErrorFallback from '@/components/shared/ErrorBoundary/ErrorBoundary';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import {
@@ -149,33 +150,33 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   });
 
   // ── PermissionProvider: CASL adapter ──────────────────────
-  // Sistent permission checks are delegated to the existing CASL `ability` instance here.
-  // If CASL is replaced later, only this adapter should need to change.
+  // Sistent permission checks delegate to the existing CASL ability here.
+  // Replacing this adapter does not require changes in Sistent.
   const userHasPermission = useCallback(
     (key) => ability.can(key.id, _.lowerCase(key.function)),
     // `ability` is a module-level singleton; the reference never changes.
     // Re-creating this callback is intentionally avoided.
-
     [],
   );
 
   const { data: loggedInUser } = useGetLoggedInUserQuery({});
+  const { selectedOrganization } = useGetSelectedOrganization();
 
   const permissionUserContext = useMemo(() => {
     const firstName = loggedInUser?.firstName || loggedInUser?.first_name || '';
     const lastName = loggedInUser?.lastName || loggedInUser?.last_name || '';
     const userName = `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
 
-    // Show the provider/registration org (e.g. "Meshery Cloud", "Exoscale")
-    // identity regardless of which org they've switched to.
-    const orgName = providerCapabilities?.providerName || '';
+    // Prefer the provider/registration org (e.g. "Meshery Cloud", "Exoscale").
+    // Fall back to the selected organization when no provider identity exists.
+    const orgName = providerCapabilities?.providerName || selectedOrganization?.name || '';
 
     return {
       userName,
       orgName,
       roleNames: loggedInUser?.roleNames || [],
     };
-  }, [loggedInUser, providerCapabilities?.providerName]);
+  }, [loggedInUser, providerCapabilities?.providerName, selectedOrganization]);
 
   // Holds the live controller-status SSE subscription ({ dispose }) so
   // initSubscriptions can tear down the previous stream and the bootstrap
@@ -563,47 +564,49 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
                                 maxSnack={10}
                               >
                                 <NotificationCenterProvider>
-                                  <MesheryProgressBar />
-                                  <KubernetesSubscription setAppState={setAppState} />
-                                  {!state.isFullScreenMode && (
-                                    <Header
-                                      onDrawerToggle={handleDrawerToggle}
-                                      onDrawerCollapse={isDrawerCollapsed}
-                                      contexts={state.k8sContexts}
-                                      activeContexts={state.activeK8sContexts}
-                                      setActiveContexts={setActiveContexts}
-                                      searchContexts={searchContexts}
-                                      updateExtensionType={updateCurrentExtensionType}
-                                      abilityUpdated={state.abilityUpdated}
-                                    />
-                                  )}
-                                  <StyledContentWrapper>
-                                    <StyledMainContent
-                                      id="meshery-main"
-                                      style={{
-                                        padding: extensionType === 'navigator' && '0px',
-                                      }}
-                                    >
-                                      <LocalizationProvider dateAdapter={AdapterMoment}>
-                                        <ErrorBoundary customFallback={CustomErrorFallback}>
-                                          <Component
-                                            pageContext={pageContext}
-                                            contexts={state.k8sContexts}
-                                            activeContexts={state.activeK8sContexts}
-                                            setActiveContexts={setActiveContexts}
-                                            searchContexts={searchContexts}
-                                            {...pageProps}
-                                          />
-                                        </ErrorBoundary>
-                                      </LocalizationProvider>
-                                    </StyledMainContent>
-                                    <Footer
-                                      handleMesheryCommunityClick={handleMesheryCommunityClick}
-                                      providerCapabilities={providerCapabilities}
-                                    />
-                                  </StyledContentWrapper>
-                                  {/* App-level Create Connection wizard (context switcher, telemetry, deep links). */}
-                                  <ConnectionWizardHost />
+                                  <ConsoleProvider>
+                                    <MesheryProgressBar />
+                                    <KubernetesSubscription setAppState={setAppState} />
+                                    {!state.isFullScreenMode && (
+                                      <Header
+                                        onDrawerToggle={handleDrawerToggle}
+                                        onDrawerCollapse={isDrawerCollapsed}
+                                        contexts={state.k8sContexts}
+                                        activeContexts={state.activeK8sContexts}
+                                        setActiveContexts={setActiveContexts}
+                                        searchContexts={searchContexts}
+                                        updateExtensionType={updateCurrentExtensionType}
+                                        abilityUpdated={state.abilityUpdated}
+                                      />
+                                    )}
+                                    <StyledContentWrapper>
+                                      <StyledMainContent
+                                        id="meshery-main"
+                                        style={{
+                                          padding: extensionType === 'navigator' && '0px',
+                                        }}
+                                      >
+                                        <LocalizationProvider dateAdapter={AdapterMoment}>
+                                          <ErrorBoundary customFallback={CustomErrorFallback}>
+                                            <Component
+                                              pageContext={pageContext}
+                                              contexts={state.k8sContexts}
+                                              activeContexts={state.activeK8sContexts}
+                                              setActiveContexts={setActiveContexts}
+                                              searchContexts={searchContexts}
+                                              {...pageProps}
+                                            />
+                                          </ErrorBoundary>
+                                        </LocalizationProvider>
+                                      </StyledMainContent>
+                                      <Footer
+                                        handleMesheryCommunityClick={handleMesheryCommunityClick}
+                                        providerCapabilities={providerCapabilities}
+                                      />
+                                    </StyledContentWrapper>
+                                    {/* App-level Create Connection wizard (context switcher, telemetry, deep links). */}
+                                    <ConnectionWizardHost />
+                                  </ConsoleProvider>
                                 </NotificationCenterProvider>
                               </SnackbarProvider>
                             </StyledAppContent>

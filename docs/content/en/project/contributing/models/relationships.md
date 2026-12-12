@@ -138,7 +138,7 @@ Once selected, note the relationship's `kind`, `type`, and `subType`. If an exis
 
 ### 3. Create a Relationship Definition as a JSON file
 
-Create a relationship definition as a JSON file, placing this new definition file into its respective model folder (see [Contributing to Models]({{<ref "project/contributing/models" >}})). A model may include any number of relationship definitions. Filename convention: `{kind}-{type}-{subType}-<suffix>.json`.
+Create a relationship definition as a JSON file, placing this new definition file into its respective model folder (see [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})). A model may include any number of relationship definitions. Filename convention: `{kind}-{type}-{subType}-<suffix>.json`.
 
 Include:
 
@@ -149,6 +149,25 @@ Include:
 - `selectors`: The scope of the relationship. One selector-set item is an OR. Inside an item, every `from` entry relates to every `to` entry - a cross-product (AND).
 - `evaluationQuery`: Deprecated. Set it to `""` as every in-tree definition does; the evaluation engine enters through the fixed `data.relationship_evaluation_policy` package and dispatches on `kind`/`type`/`subType`.
 - `metadata.description`: A characterization of the relationship, its purpose, and constraints.
+
+You can create the JSON file in Meshery UI.
+
+1. Open the Registry's **Relationships** tab and select **Create Relationship**.
+   Enter the file name and choose the relationship's model. The registry ID
+   distinguishes entries with the same name. Each entry also shows the model
+   and definition versions when available.
+2. In **Relationship Properties**, you can edit the relationship's definition
+   `version`. The wizard sets `schemaVersion` to
+   `relationships.meshery.io/v1beta2`.
+3. In **Selectors**, set a kind for each `from` and `to` row under **Allow**
+   and **Deny**. Enter `*` to match any kind, or remove an unused row.
+   For a Service-to-Pod relationship, set the **Allow** `from` kind to
+   `Service` and the `to` kind to `Pod`. Choose the Kubernetes model record
+   for each endpoint.
+4. Select **Next** to validate the definition. If a kind is blank, the wizard
+   identifies the row to correct. Resolve any reported errors and select
+   **Next** again. In **JSON Preview**, check both endpoints and select
+   **Download JSON** to save the exact definition shown.
 
 {{% alert title="Use Existing Relationships as Examples" color="info" %}}
 Browse the <a href='https://github.com/meshery/meshery/tree/master/models'>existing relationships in the Meshery repository</a> and the pedagogical examples in <code>.agents/skills/gen-relationship/examples/</code>. For a prior pull request as a template, see <a href='https://github.com/meshery/meshery/pull/9880/files'>PR #9880</a>.

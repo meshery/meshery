@@ -1,0 +1,20 @@
+version: 0.0.2
+name: firstdesign
+displayName: FirstDesign
+createdAt: "2026-12-07T08:26:37Z"
+description: A starter Kubernetes design that deploys two replicas of nginx and exposes them within the cluster through a ClusterIP Service.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/e710b241-6a91-4213-81ad-cbeca22f611c/0.0.2/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "`nginx:latest` is unpinned, so the image can change between deployments and give you different versions each time; pin a specific tag for anything beyond a demo and the Service selector and the Deployment's pod labels must match exactly (`app: nginx`), because a mismatch fails silently and leaves the Service with no pods behind it. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 0e06085e-a0dd-450c-ab21-874afc04ab0d
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

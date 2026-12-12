@@ -15,11 +15,29 @@
 package system
 
 import (
+	"bufio"
+	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 func TestStopCmdArgs(t *testing.T) {
@@ -58,5 +76,241 @@ func TestStopCmdArgs(t *testing.T) {
 				assert.NoError(t, err)
 			}
 		})
+	}
+}
+
+func newStopTestKubeAPI(t *testing.T) (*rest.Config, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Success"}`))
+	}))
+	t.Cleanup(server.Close)
+	return &rest.Config{Host: server.URL}, &hits
+}
+
+func TestStopKubernetesDeletesHonorContext(t *testing.T) {
+	cfg, hits := newStopTestKubeAPI(t)
+
+	kubeClient, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	crdClient, err := apiextension.NewForConfig(cfg)
+	require.NoError(t, err)
+	dynamicClient, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	meshkitClient := &meshkitkube.Client{KubeClient: kubeClient, DynamicKubeClient: dynamicClient}
+
+	t.Run("live context reaches the API server", func(t *testing.T) {
+		hits.Store(0)
+		require.NoError(t, deleteNs(context.Background(), utils.MesheryNamespace, kubeClient))
+		assert.Equal(t, int32(1), hits.Load())
+	})
+
+	t.Run("canceled context stops every delete before it is sent", func(t *testing.T) {
+		hits.Store(0)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		assert.ErrorIs(t, deleteNs(ctx, utils.MesheryNamespace, kubeClient), context.Canceled)
+		assert.ErrorIs(t, deleteCRD(ctx, "brokers.meshery.io", crdClient), context.Canceled)
+		assert.ErrorIs(t, deleteCR(ctx, "brokers", "meshery-broker", meshkitClient), context.Canceled)
+
+		prevForceDelete := forceDelete
+		forceDelete = false
+		t.Cleanup(func() { forceDelete = prevForceDelete })
+		assert.Error(t, invokeDeleteCRs(ctx, meshkitClient))
+
+		assert.Equal(t, int32(0), hits.Load(), "no request may reach the API server after cancellation")
+	})
+
+	t.Run("forced stop honors cancellation", func(t *testing.T) {
+		utils.SetupMeshkitLoggerTesting(t, false)
+		hits.Store(0)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		previous := forceDelete
+		forceDelete = true
+		t.Cleanup(func() { forceDelete = previous })
+
+		assert.ErrorIs(t, invokeDeleteCRs(ctx, meshkitClient), context.Canceled)
+		assert.Zero(t, hits.Load())
+	})
+}
+
+func TestStopCmdCancelsInFlightKubernetesDelete(t *testing.T) {
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	var requests, deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method == http.MethodDelete {
+			deletes.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/meshery/deployments":
+			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery"}}]}`)
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/namespaces/meshery/brokers/meshery-broker"):
+			_, _ = io.Copy(io.Discard, r.Body)
+			close(started)
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-release:
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, server.URL)), 0600))
+	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	oldCurrentContext, oldContexts := viper.Get("current-context"), viper.Get("contexts")
+	oldSilent, oldForce, oldTemp, oldLogger := utils.SilentFlag, forceDelete, tempContext, utils.Log
+	t.Cleanup(func() {
+		viper.Set("current-context", oldCurrentContext)
+		viper.Set("contexts", oldContexts)
+		utils.SilentFlag, forceDelete, tempContext, utils.Log = oldSilent, oldForce, oldTemp, oldLogger
+	})
+	viper.Set("current-context", "test")
+	viper.Set("contexts", map[string]any{"test": map[string]string{"platform": platformKubernetes}})
+	utils.SilentFlag, forceDelete, tempContext = true, false, ""
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	t.Run("canceled before checking Kubernetes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		cmd := &cobra.Command{}
+		cmd.SetContext(ctx)
+
+		assert.ErrorIs(t, stopCmd.RunE(cmd, nil), context.Canceled)
+		assert.Zero(t, requests.Load())
+	})
+
+	t.Run("canceled while waiting for confirmation", func(t *testing.T) {
+		stdinR, stdinW, err := os.Pipe()
+		require.NoError(t, err)
+		stdoutR, stdoutW, err := os.Pipe()
+		require.NoError(t, err)
+		prompted := make(chan struct{})
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			reader := bufio.NewReader(stdoutR)
+			for {
+				line, err := reader.ReadString('?')
+				if strings.Contains(line, "Are you sure you want to continue [y/n]?") {
+					close(prompted)
+					_, _ = io.Copy(io.Discard, reader)
+					return
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+
+		oldStdin, oldStdout := os.Stdin, os.Stdout
+		os.Stdin, os.Stdout, utils.SilentFlag = stdinR, stdoutW, false
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd := &cobra.Command{}
+		cmd.SetContext(ctx)
+		finished := make(chan error, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			finished <- stopCmd.RunE(cmd, nil)
+		}()
+		defer func() {
+			cancel()
+			_ = stdinW.Close()
+			<-done
+			os.Stdin, os.Stdout, utils.SilentFlag = oldStdin, oldStdout, true
+			_ = stdoutW.Close()
+			<-drained
+			_ = stdinR.Close()
+			_ = stdoutR.Close()
+		}()
+
+		select {
+		case <-prompted:
+		case err := <-finished:
+			t.Fatalf("system stop returned before asking for confirmation: %v", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("system stop did not ask for confirmation")
+		}
+
+		cancel()
+		select {
+		case err := <-finished:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(3 * time.Second):
+			t.Fatal("system stop kept waiting for confirmation after its caller canceled")
+		}
+		assert.Zero(t, deletes.Load(), "no DELETE may reach the API server after cancellation")
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	finished := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		finished <- stopCmd.RunE(cmd, nil)
+	}()
+	defer func() {
+		cancel()
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("system stop did not exit during cleanup")
+		}
+	}()
+
+	select {
+	case <-started:
+	case err := <-finished:
+		t.Fatalf("system stop returned before starting the DELETE: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("system stop did not start the DELETE")
+	}
+
+	cancel()
+	select {
+	case err := <-finished:
+		require.ErrorContains(t, err, context.Canceled.Error())
+	case <-time.After(3 * time.Second):
+		t.Fatal("system stop did not return after its caller canceled")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the Kubernetes API did not observe the canceled request")
 	}
 }

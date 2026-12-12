@@ -1,14 +1,27 @@
 package environments
 
 import (
+	"bytes"
+	"flag"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	mesheryctllogger "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/logger"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta1/environment"
 	"github.com/pkg/errors"
+	"github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/require"
 )
 
 func TestListEnvironment(t *testing.T) {
@@ -30,6 +43,24 @@ func TestListEnvironment(t *testing.T) {
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrInvalidArgument(errors.New("[ orgId ] isn't specified\n\nUsage: mesheryctl environment list --orgId [orgId]\nRun 'mesheryctl environment list --help' to see detailed help message")),
+		},
+		{
+			Name:             "List environments whitespace-only organization ID",
+			Args:             []string{"list", "--orgId", "\t \n"},
+			URL:              "/api/environments",
+			Fixture:          "list.environment.without.orgId.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(errors.New("[ orgId ] isn't specified\n\nUsage: mesheryctl environment list --orgId [orgId]\nRun 'mesheryctl environment list --help' to see detailed help message")),
+		},
+		{
+			Name:             "List environments whitespace-padded organization ID",
+			Args:             []string{"list", "--orgId", " " + testConstants["orgId"] + "\t"},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.response.golden",
+			ExpectedResponse: "list.environment.success.golden",
+			ExpectError:      false,
 		},
 		{
 			Name:             "List environments non available",
@@ -57,7 +88,6 @@ func TestListEnvironment(t *testing.T) {
 			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg)),
 		},
 		{
-			Name:             "list registered environments with --page 0",
 			Args:             []string{"list", "--orgId", testConstants["orgId"], "--page", "0"},
 			Fixture:          "list.environment.response.golden",
 			ExpectedResponse: "",
@@ -66,7 +96,6 @@ func TestListEnvironment(t *testing.T) {
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --page '0'")),
 		},
 		{
-			Name:             "list registered environments with a negative --page",
 			Args:             []string{"list", "--orgId", testConstants["orgId"], "--page", "-1"},
 			Fixture:          "list.environment.response.golden",
 			ExpectedResponse: "",
@@ -75,7 +104,6 @@ func TestListEnvironment(t *testing.T) {
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --page '-1'")),
 		},
 		{
-			Name:             "list registered environments with --pagesize 0",
 			Args:             []string{"list", "--orgId", testConstants["orgId"], "--pagesize", "0"},
 			Fixture:          "list.environment.response.golden",
 			ExpectedResponse: "",
@@ -84,7 +112,6 @@ func TestListEnvironment(t *testing.T) {
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '0'")),
 		},
 		{
-			Name:             "list registered environments with a negative --pagesize",
 			Args:             []string{"list", "--orgId", testConstants["orgId"], "--pagesize", "-1"},
 			Fixture:          "list.environment.response.golden",
 			ExpectedResponse: "",
@@ -92,9 +119,93 @@ func TestListEnvironment(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '-1'")),
 		},
+
+	mesheryctlflags.InitValidators(EnvironmentCmd)
+	utils.InvokeMesheryctlTestListCommand(t, update, EnvironmentCmd, tests, currDir, "environments")
+}
+
+func TestListEnvironmentStructuredResponse(t *testing.T) {
+	// Execute in a child process so Cobra's shared command, flags, and writers
+	// stay untouched in the parent and stdout and stderr are real process streams.
+	if args := flag.Args(); len(args) >= 4 && args[0] == "environment-list" {
+		configPath, format, body := args[1], args[2], args[3]
+		utils.SetupCustomContextEnv(t, configPath)
+		utils.StartMockery(t)
+		utils.TokenFlag = utils.GetToken(t)
+		utils.Log = mesheryctllogger.GetMeshkitLogger(logrus.InfoLevel)
+		var logged bytes.Buffer
+		utils.Log.UpdateErrorLogOutput(io.MultiWriter(os.Stderr, &logged))
+		orgID := testConstants["orgId"]
+		url := fmt.Sprintf("%s/%s?orgId=%s&page=0&pagesize=10", utils.MesheryEndpoint, environmentApiPath, orgID)
+		httpmock.RegisterResponder(http.MethodGet, url, httpmock.NewStringResponder(http.StatusOK, body))
+		mesheryctlflags.InitValidators(EnvironmentCmd)
+		EnvironmentCmd.SilenceUsage = true
+		EnvironmentCmd.SetArgs([]string{"list", "--orgId", orgID, "-o", format})
+		err := EnvironmentCmd.Execute()
+		if body == "null" {
+			var apiErr *meshkiterrors.Error
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, utils.ErrInvalidAPIResponseCode, apiErr.Code)
+			require.Equal(t, err.Error()+"\n", logged.String())
+		}
+		if len(args) > 4 {
+			EnvironmentCmd.SetArgs(args[4:])
+			err = EnvironmentCmd.Execute()
+		}
+		if err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 
-	utils.InvokeMesheryctlTestListCommand(t, update, EnvironmentCmd, tests, currDir, "environments")
+	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
+	emptyPage := utils.NewGoldenFile(t, "list.environment.empty.response.golden", filepath.Join(utils.CallerDir(t), "fixtures")).Load()
+	for _, format := range []string{"json", "yaml"} {
+		for _, tc := range []struct {
+			name     string
+			body     string
+			wantErr  bool
+			nextArgs []string
+		}{
+			{name: "null", body: "null", wantErr: true},
+			{name: "empty page", body: emptyPage},
+			{name: "unknown flag after null", body: "null", wantErr: true, nextArgs: []string{"list", "--unknown-flag"}},
+		} {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				cmd := exec.Command(os.Args[0], "-test.run=^TestListEnvironmentStructuredResponse$", "--", "environment-list", configPath, format, tc.body)
+				cmd.Args = append(cmd.Args, tc.nextArgs...)
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				output, err := cmd.Output()
+				if tc.wantErr {
+					var exitErr *exec.ExitError
+					require.ErrorAs(t, err, &exitErr)
+					require.Equal(t, 1, exitErr.ExitCode())
+					lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
+					if len(tc.nextArgs) > 0 {
+						require.Len(t, lines, 3)
+						require.Equal(t, "Error: unknown flag: --unknown-flag", lines[2])
+					} else {
+						require.Len(t, lines, 2)
+					}
+					require.Equal(t, "Error: "+lines[0], lines[1])
+					require.Contains(t, lines[0], utils.ErrInvalidAPIResponseCode)
+					require.Contains(t, lines[0], "expected an environments page object, got null")
+					require.Contains(t, lines[0], "Probable Cause: Error occurred while generating a response body")
+					require.Contains(t, lines[0], "Suggested Remediation: Check your network connection and the status of Meshery Server via `mesheryctl system status`.")
+					require.Empty(t, output)
+					return
+				}
+				require.NoError(t, err, stderr.String())
+				require.Empty(t, stderr.String())
+				if format == "json" {
+					require.JSONEq(t, emptyPage, string(output))
+				} else {
+					require.YAMLEq(t, emptyPage, string(output))
+				}
+			})
+		}
+	}
 }
 
 func TestProcessEnvironmentData_NilResponse(t *testing.T) {

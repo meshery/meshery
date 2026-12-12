@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -370,7 +371,7 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 
 		resources = []model.KubernetesResource{} // clear resources to save memory
 		// evalResponse, error := h.Rego.RegoPolicyHandler(rawDesign, RelationshipPolicyPackageName)
-		evalResponse, error := h.EvaluateDesign(pattern.EvaluationRequest{
+		evalResponse, error := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{
 			Design: rawDesign,
 		}, 1)
 
@@ -603,12 +604,18 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 		}
 	}
 
-	err2 := persister.
+	// Cluster-scoped resources have no namespace, so skip the blank one. The
+	// namespace filter is deliberately not applied: the list is what a caller
+	// picks that filter from.
+	namespacesQuery := persister.
 		Model(&model.KubernetesResource{}).
 		Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resources.id = kubernetes_resource_object_meta.id").
 		Select("distinct namespace").
 		Where("kubernetes_resources.cluster_id IN (?)", clusterIds).
-		Scan(&namespaces).Error
+		Where("kubernetes_resource_object_meta.namespace <> ''")
+	namespacesQuery = filterByPatternIds(namespacesQuery, patternIds)
+
+	err2 := namespacesQuery.Scan(&namespaces).Error
 
 	if err2 != nil {
 		if h != nil && h.log != nil {

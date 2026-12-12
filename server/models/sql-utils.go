@@ -2,14 +2,12 @@ package models
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"unicode"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
-	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 )
 
@@ -83,7 +81,9 @@ var (
 	mx        sync.Mutex
 )
 
-func setNewDBInstance() {
+// setNewDBInstance opens the database and, only if that works, makes it the package's
+// handler. A failure leaves any handler that is already in place untouched.
+func setNewDBInstance() error {
 	mx.Lock()
 	defer mx.Unlock()
 
@@ -94,24 +94,30 @@ func setNewDBInstance() {
 		LogLevel: logLevel,
 	})
 	if err != nil {
-		logrus.Error(err)
-		os.Exit(1)
+		return ErrInitLogger(err)
 	}
 
-	dbHandler, err = database.New(database.Options{
+	handler, err := database.New(database.Options{
 		Filename: fmt.Sprintf("file:%s/mesherydb.sql?cache=private&mode=rwc&_busy_timeout=10000&_journal_mode=WAL", viper.GetString("USER_DATA_FOLDER")),
 		Engine:   database.SQLITE,
 		Logger:   log,
 	})
 	if err != nil {
-		err = ErrInitializeDBHandler(err)
-		log.Error(err)
+		return ErrInitializeDBHandler(err)
 	}
+
+	dbHandler = handler
+	return nil
 }
 
-func GetNewDBInstance() *database.Handler {
-	setNewDBInstance()
-	return &dbHandler
+// GetNewDBInstance opens the database and returns its handler. It returns an error,
+// and no handler, when the database cannot be opened, because database.New hands back
+// an empty handler with a nil *gorm.DB in that case.
+func GetNewDBInstance() (*database.Handler, error) {
+	if err := setNewDBInstance(); err != nil {
+		return nil, err
+	}
+	return &dbHandler, nil
 }
 
 func GetDBInstance() *database.Handler {

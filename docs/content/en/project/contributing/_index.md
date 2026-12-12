@@ -11,7 +11,7 @@ Please do! Thanks for your help! 🎈 Meshery is community-built and welcomes co
 
 ## General Contribution Flow
 
-Meshery and it's various architectural components are written in different languages, including Golang, Javascript (React.js and Next.js) To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in the every repository. These `make` targets are what you will use to build, run, test, and document.
+Meshery and its various architectural components are written in different languages, including Golang, JavaScript (React.js and Next.js). To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in every repository. These `make` targets are what you will use to build, run, test, and document.
 
 To contribute to Meshery, please follow this basic fork-and-pull request [gitflow]({{< ref "project/contributing/contributing-gitflow.md" >}}).
 
@@ -112,6 +112,31 @@ That rewrites the branch, so settle it first with anyone else working on it, and
 automation that is tracking the branch by commit hash - a force push moves the tip out from
 under both.
 </li>
+
+<li>
+<code>git rebase --signoff</code> stamps whoever runs it, which leaves the DCO check red on a branch
+that carries more than one author's commits and costs a second force push. DCO wants a sign-off
+naming each commit's <em>author</em>, so derive it per commit. A sign-off is the author's own
+certification of the DCO. Use this only when every author of a commit in the rebase range has
+agreed to sign off, because the command amends every commit in that range:
+
+<pre><code>$ git rebase &lt;base-branch&gt; --exec 'git commit --amend --no-edit --allow-empty --trailer \
+    "Signed-off-by=$(git log -1 --pretty="%an &lt;%ae&gt;")"'</code></pre>
+
+This needs Git 2.32 or newer, the release that added <code>git commit --trailer</code>; check with
+<code>git --version</code> first. On an older Git the rebase stops at the first commit with an
+unknown-option error. Run <code>git rebase --abort</code> to return to the branch as it was, upgrade
+Git, and start the rebase again.
+
+The rebase replays the range as linear commits and does not recreate merge commits, so a change
+that exists only in a merge commit (a manual conflict resolution, say) is lost when you force-push.
+Before you run it, list the merges in the range and check each for manual changes:
+
+<pre><code>$ git rev-list --merges &lt;base-branch&gt;..HEAD</code></pre>
+
+Keep any such changes before you force-push, or use a repair method that preserves the merge
+commits.
+</li>
 </ul>
 </details>
 
@@ -198,6 +223,20 @@ The automated pipeline executes 9 structured stages:
 <li><strong>Attestation Matching:</strong> The CI check <code>PR must be raised via no-mistakes</code> verifies that the pull request description contains a valid attestation matching the current <code>head_sha</code> and that <code>review</code>, <code>test</code>, and <code>document</code> steps are marked <code>completed</code>. After pushing new commits, re-run the gate so the attestation covers the new head; an attestation for an older commit fails the check. Before a follow-up commit, run <code>no-mistakes axi status</code> and follow its <code>branch_sync.next_action</code>: when it says <code>sync</code>, run <code>no-mistakes axi sync</code> first, since the gate may have advanced the published branch past your local copy.</li>
 <li><strong>Separate DCO Check:</strong> All commits must include a sign-off trailer (<code>git commit -s</code>) to satisfy GitHub's independent <code>DCO</code> status check.</li>
 <li><strong>Exempt Paths:</strong> Pull requests are automatically exempt from the pipeline requirement only when every changed path is documentation or the docs website (<code>docs/**</code>, root <code>CNAME</code>, and markdown files outside <code>server/</code>, <code>ui/</code>, <code>provider-ui/</code>, <code>mesheryctl/</code>, <code>install/</code>, and <code>models/</code>) or CI (<code>.github/workflows/**</code>, <code>.github/actions/**</code>, <code>.github/scripts/**</code>, and CI config files directly under <code>.github/</code>).</li>
+</ul>
+
+<h4>7. Troubleshooting Common Pitfalls</h4>
+<ul>
+<li><strong>Sparse / Partial &amp; Shallow Clones:</strong> Shallow clones fail when pushing to the local gate repository with <code>shallow update not allowed</code>. Unshallow history first (<code>git fetch --unshallow</code>), and note that blobless partial clones (<code>--filter=blob:none</code>) trigger large promisor fetches when pushing to an empty local gate bare repository.</li>
+<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run.</li>
+<li><strong>GitHub Codespaces <code>HTTP 403</code> in <code>step pr</code>:</strong> Fork Codespaces inject an ambient <code>GITHUB_TOKEN</code> that overrides <code>gh auth login</code>, causing <code>step pr</code> to fail with <code>gh: Resource not accessible by integration (HTTP 403)</code>. Unset <code>GITHUB_TOKEN</code> and export your authenticated CLI token before running the gate:
+<pre><code>unset GITHUB_TOKEN
+export GH_TOKEN="$(gh auth token)"</code></pre>
+If the daemon was already running, restart it so it picks up the new environment (<code>no-mistakes daemon restart</code>); wait until no runs are pending or running first, or use <code>--when-idle</code> to schedule the restart, and do not force it while runs are active.
+</li>
+<li><strong>Pipeline Commits &amp; DCO Sign-off:</strong> Commits generated automatically by pipeline steps (such as <code>no-mistakes(document)</code>) do not include a <code>Signed-off-by</code> trailer and can trigger a <code>DCO</code> check failure. Sync the branch (<code>no-mistakes axi sync</code>) and add a signed-off DCO remediation commit before re-running the gate, following the sign-off instructions above: use the unsigned commit's own name and email, and its full SHA:
+<pre><code>git commit --allow-empty -s -m "DCO Remediation Commit for Your Name &lt;you@example.com&gt;" -m "I, Your Name &lt;you@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;"</code></pre>
+</li>
 </ul>
 
 <p>

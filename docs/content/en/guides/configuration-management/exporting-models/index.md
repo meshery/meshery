@@ -23,7 +23,7 @@ By default, `mesheryctl` writes an OCI image with YAML definitions to the curren
 | `-o, --output-type <oci\|tar>` | Package as an OCI image (`oci`, the default) or a compressed archive (`tar`). |
 | `-t, --output-format <yaml\|json>` | Write the definitions as YAML (the default) or JSON. |
 | `-l, --output-location <dir>` | Write the file to this directory instead of the current one. |
-| `--version <vX.Y.Z>` | Export this version of the model instead of the latest. |
+| `--version <X.Y.Z\|vX.Y.Z>` | Export this exact registered version of the model. |
 | `-c, --discard-components` | Leave out the components. |
 | `-r, --discard-relationships` | Leave out the relationships. |
 
@@ -33,8 +33,8 @@ For example:
 # OCI image with JSON definitions
 mesheryctl model export istio-base -t json
 
-# Compressed archive of version v1.20.0 in ./exports
-mesheryctl model export istio-base -o tar --version v1.20.0 -l ./exports
+# Compressed archive of the registered istio-base version 1.16.0 in ./exports
+mesheryctl model export istio-base -o tar --version 1.16.0 -l ./exports
 
 # Only the model definition
 mesheryctl model export istio-base --discard-components --discard-relationships

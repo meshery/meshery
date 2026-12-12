@@ -136,6 +136,7 @@ const (
 	ErrUnsupportedEventStatusCode          = "meshery-server-1121"
 	ErrBulkUpdateEventCode                 = "meshery-server-1122"
 	ErrBulkDeleteEventCode                 = "meshery-server-1123"
+	ErrMarkAllReadCode                     = "meshery-server-1520"
 	ErrFetchMeshSyncResourcesCode          = "meshery-server-1124"
 	ErrDesignSourceContentCode             = "meshery-server-1125"
 	ErrGetConnectionsCode                  = "meshery-server-1126"
@@ -248,6 +249,7 @@ const (
 	ErrInvalidClientEventCode    = "meshery-server-1489"
 	ErrNilProviderCode           = "meshery-server-1492"
 	ErrRequestTooLargeCode       = "meshery-server-1494"
+	ErrInvalidBoolQueryParamCode = "meshery-server-1506"
 )
 
 var (
@@ -769,6 +771,10 @@ func ErrUpdateEvent(err error, id string) error {
 
 func ErrBulkUpdateEvent(err error) error {
 	return errors.New(ErrBulkUpdateEventCode, errors.Alert, []string{"Could not update status for one or more events."}, []string{err.Error()}, []string{"Event has been deleted or does not exist.", "The requested event status is invalid.", "Meshery Database is corrupt."}, []string{"Verify that the event still exists.", "Verify that the requested event status is supported.", "Visit Settings and reset the Meshery database."})
+}
+
+func ErrMarkAllRead(err error) error {
+	return errors.New(ErrMarkAllReadCode, errors.Alert, []string{"Could not mark all notifications as read."}, []string{err.Error()}, []string{"The database is unavailable.", "The remote provider is unreachable or rejected the request.", "The current provider does not support event persistence."}, []string{"Retry the request.", "Verify the configured provider is reachable and supports event persistence."})
 }
 
 func ErrDeleteEvent(err error, id string) error {
@@ -1326,5 +1332,18 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+// ErrInvalidBoolQueryParam is returned when a boolean query parameter is present
+// but its value is not a valid boolean.
+func ErrInvalidBoolQueryParam(param, value string) error {
+	return errors.New(
+		ErrInvalidBoolQueryParamCode,
+		errors.Alert,
+		[]string{"Invalid boolean query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
+		[]string{"The value is not a recognized boolean literal"},
+		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
 	)
 }

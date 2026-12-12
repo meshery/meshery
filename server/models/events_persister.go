@@ -13,9 +13,10 @@ import (
 	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// EventsPersister assists with persisting events in local SQLite DB
+// EventsPersister assists with persisting events in the database
 type EventsPersister struct {
 	DB *database.Handler
 	// Log receives the warning raised when an event's metadata is reduced
@@ -276,24 +277,40 @@ func PersistAndPublishSystemEvent(persister SystemEventPersister, broadcaster *B
 	return nil
 }
 
-// correlatedEventsMu serializes correlated creates within this process. The
-// local provider's persister and the system event sink are separate
-// EventsPersister values over one SQLite database, and SQLite fails one of two
-// transactions that both read and then write ("database is locked") instead of
-// waiting. The partial unique index still guards the invariant against any
-// other writer.
+// correlatedEventsMu serializes correlated creates within this process when
+// backed by SQLite. The local provider's persister and the system event sink
+// are separate EventsPersister values over one SQLite database, and SQLite
+// fails one of two transactions that both read and then write ("database is
+// locked") instead of waiting. PostgreSQL handles concurrent row/index
+// conflicts in the database, and the partial unique index still guards the
+// invariant against any writer.
 var correlatedEventsMu sync.Mutex
 
 // persistCorrelatedEvent applies the createEvent correlation steps to an event
 // for which correlatesEvent holds, in one transaction, and returns the event as
 // stored.
 func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedEvent, error) {
-	correlatedEventsMu.Lock()
-	defer correlatedEventsMu.Unlock()
+	isSQLite := e.DB != nil && e.DB.Dialector != nil && e.DB.Name() == "sqlite"
+	if isSQLite {
+		correlatedEventsMu.Lock()
+		defer correlatedEventsMu.Unlock()
+	}
 
-	now := time.Now().UTC()
 	var persisted PersistedEvent
 	err := e.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Name() == "postgres" {
+			if err := tx.Exec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(
+				"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
+				event.Owner.String(),
+				*event.CorrelationKey,
+			).Error; err != nil {
+				return err
+			}
+		}
+
 		// An event already recorded, sent again, is a retry of that event,
 		// not another occurrence or the resolution of the condition. The ID is
 		// looked up among every stored event, not only the condition's open
@@ -311,13 +328,22 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 		}
 
 		var open events.Event
-		found := tx.
-			Where("owner = ? AND correlation_key = ? AND resolved_at IS NULL", *event.Owner, *event.CorrelationKey).
-			Limit(1).
-			Find(&open)
+		found := openCorrelatedEventQuery(tx, *event.Owner, *event.CorrelationKey).Find(&open)
 		if found.Error != nil {
 			return found.Error
 		}
+		// A concurrent retry with the same event ID may have committed while
+		// this transaction waited for the open-row lock. Check again before
+		// counting it as a new occurrence.
+		if replayed, ok, err := replayStoredEvent(tx, event); err != nil {
+			return err
+		} else if ok {
+			persisted = replayed
+			return nil
+		}
+		// Establish the write timestamp after the row lock is held so
+		// concurrent updates cannot write back an older updated_at.
+		now := time.Now().UTC()
 
 		if found.RowsAffected == 0 {
 			if event.ResolvedAt == nil {
@@ -386,6 +412,15 @@ func (e *EventsPersister) persistCorrelatedEvent(event events.Event) (PersistedE
 		return PersistedEvent{}, err
 	}
 	return persisted, nil
+}
+
+func openCorrelatedEventQuery(tx *gorm.DB, owner core.Uuid, correlationKey string) *gorm.DB {
+	query := tx.Where("owner = ? AND correlation_key = ? AND resolved_at IS NULL", owner, correlationKey)
+	if tx.Name() == "postgres" {
+		// Lock the open row so concurrent updates cannot read stale state.
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	return query.Limit(1)
 }
 
 // updateOpenEvent applies updates to a condition's open event and reads it

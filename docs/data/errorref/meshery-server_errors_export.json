@@ -4408,6 +4408,195 @@
         "short_description": "The kubeconfig could not be parsed",
         "probable_cause": "A different file was selected, or the kubeconfig was truncated or edited by hand.",
         "suggested_remediation": "Upload the kubeconfig file itself (for example ~/.kube/config), and check it with kubectl config view --kubeconfig <file>."
+      },
+      "1502": {
+        "name": "ErrInvalidPerformanceProfileCode",
+        "code": "1502",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid performance profile",
+        "probable_cause": "The performance profile object is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil performance profile is provided"
+      },
+      "1503": {
+        "name": "ErrDiscoverActionCode",
+        "code": "1503",
+        "severity": "Critical",
+        "long_description": "",
+        "short_description": "Error discover action",
+        "probable_cause": "Failed to perform discover action for the kubernetes machine",
+        "suggested_remediation": "Check if provider is passed to machine from golang context correctly\nCheck if connection data is available for this kubernetes machine"
+      },
+      "1504": {
+        "name": "ErrInvalidWorkspaceCode",
+        "code": "1504",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid workspace",
+        "probable_cause": "The workspace object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil workspace or payload is provided"
+      },
+      "1505": {
+        "name": "ErrInvalidEnvironmentCode",
+        "code": "1505",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid environment",
+        "probable_cause": "The environment object or payload is nil or invalid",
+        "suggested_remediation": "Ensure a valid, non-nil environment or payload is provided"
+      },
+      "1506": {
+        "name": "ErrInvalidBoolQueryParamCode",
+        "code": "1506",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid boolean query parameter",
+        "probable_cause": "The value is not a recognized boolean literal",
+        "suggested_remediation": "Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"
+      },
+      "1507": {
+        "name": "ErrNoDriverCode",
+        "code": "1507",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Consoles are not supported for this connection kind",
+        "probable_cause": "The connection's kind does not implement terminal or log console.\nA driver for this kind exists but was not registered at startup.",
+        "suggested_remediation": "Open the console against a connection whose kind supports consoles, e.g. a Kubernetes connection.\nIf this kind should support consoles, register its driver with the consoles registry."
+      },
+      "1508": {
+        "name": "ErrUnsupportedConsoleCode",
+        "code": "1508",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Console kind is not supported for this target",
+        "probable_cause": "The resource type does not support this console kind.\nThe resource is not in a state that admits this console kind, e.g. a pod that is not running.",
+        "suggested_remediation": "Request a console kind the target supports; query the capabilities endpoint for the target to discover which kinds are available."
+      },
+      "1509": {
+        "name": "ErrTargetNotFoundCode",
+        "code": "1509",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Console target not found",
+        "probable_cause": "The resource was deleted or renamed after the client last listed it.\nThe namespace or name in the request is misspelled.\nThe connection's credentials do not grant visibility of the resource.",
+        "suggested_remediation": "Refresh the resource list and retry against a resource that still exists.\nVerify the namespace and name, and that the connection's credentials can read the resource."
+      },
+      "1510": {
+        "name": "ErrInvalidTargetCode",
+        "code": "1510",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid console target",
+        "probable_cause": "A required query parameter such as `resource` or `name` was omitted.\nA URL template did not get its parameter substituted.",
+        "suggested_remediation": "Supply `resource` and `name` (and `namespace` for namespaced resources) as query parameters on the console request."
+      },
+      "1511": {
+        "name": "ErrOpenConsoleCode",
+        "code": "1511",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "The remote API server rejected the streaming upgrade.\nThe connection's credentials lack the RBAC permission the console requires, e.g. `pods/exec` or `pods/log`.\nThe target became unreachable while the console was being established.",
+        "suggested_remediation": "Confirm the cluster is reachable and that the connection's credentials are authorized for the subresource this console uses.\nCheck the Meshery server logs for the underlying transport error."
+      },
+      "1512": {
+        "name": "ErrConsoleLimitCode",
+        "code": "1512",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Too many concurrent consoles",
+        "probable_cause": "Consoles were opened faster than they were closed.\nBrowser tabs holding consoles were left open.",
+        "suggested_remediation": "Close an existing terminal or log console and retry."
+      },
+      "1513": {
+        "name": "ErrUpgradeCode",
+        "code": "1513",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to upgrade connection to a WebSocket",
+        "probable_cause": "The client is not speaking the WebSocket protocol.\nThe request's Origin header does not match the server's host and is not in the allowed-origins list.\nAn intermediate proxy stripped the upgrade headers.",
+        "suggested_remediation": "Open the console from the Meshery UI, which is served from an allowed origin.\nIf Meshery is behind a proxy, configure it to forward `Upgrade` and `Connection` headers."
+      },
+      "1514": {
+        "name": "ErrDriverInitCode",
+        "code": "1514",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to initialize the console driver",
+        "probable_cause": "The connection has no credential associated with it.\nThe stored credential is malformed or has been revoked.\nThe remote provider could not be reached to fetch the credential.",
+        "suggested_remediation": "Re-register the connection so a fresh credential is stored.\nVerify the connection is in a connected state before opening a console against it."
+      },
+      "1515": {
+        "name": "ErrSlowConsumerCode",
+        "code": "1515",
+        "severity": "None",
+        "long_description": "Output from the console backed up beyond the server's outbound buffer because the client did not read it, so the console was terminated.",
+        "short_description": "Console closed because the client stopped reading",
+        "probable_cause": "The browser tab holding the console was suspended or throttled.\nThe network path to the client stalled.\nThe console produced output faster than the client could consume it.",
+        "suggested_remediation": "Reopen the console.\nIf the target emits a very high volume of output, narrow the log stream with a tail limit or a time bound."
+      },
+      "1516": {
+        "name": "ErrConsoleForbiddenCode",
+        "code": "1516",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Not authorized to open this console",
+        "probable_cause": "The connection's credentials lack the RBAC permission this console requires: `pods/exec` (create) for a terminal, `pods/log` (get) for logs, and `get` on the addressed resource.\nThe connection's token has expired or been revoked.",
+        "suggested_remediation": "Grant the connection's identity the missing permission, e.g. with a Role and RoleBinding in the target namespace.\nRe-register the connection with credentials that are currently valid."
+      },
+      "1517": {
+        "name": "ErrInvalidLogOptionCode",
+        "code": "1517",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid log console parameter",
+        "probable_cause": "The client sent a negative, fractional or non-numeric value.",
+        "suggested_remediation": ""
+      },
+      "1518": {
+        "name": "ErrResolveTargetCode",
+        "code": "1518",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to resolve console target",
+        "probable_cause": "The cluster's API server is unreachable or timed out.\nThe resource's owner is in a state the driver could not interpret.",
+        "suggested_remediation": "Confirm the connection is connected and its cluster is reachable, then retry.\nCheck the Meshery server logs for the underlying API error."
+      },
+      "1519": {
+        "name": "ErrCommandNotFoundCode",
+        "code": "1519",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "No shell or command available in this container",
+        "probable_cause": "The container runs a minimal image (distroless or scratch) that ships without a shell.\nThe requested `command` is not installed in the image or is not on its PATH.",
+        "suggested_remediation": "Open the container's logs console instead; it does not need a shell.\nRequest a command that exists in the image with the `command` query parameter.\nAttach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
+      },
+      "1520": {
+        "name": "ErrMarkAllReadCode",
+        "code": "1520",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Could not mark all notifications as read.",
+        "probable_cause": "The database is unavailable.\nThe remote provider is unreachable or rejected the request.\nThe current provider does not support event persistence.",
+        "suggested_remediation": "Retry the request.\nVerify the configured provider is reachable and supports event persistence."
+      },
+      "1521": {
+        "name": "ErrUnregisteredEnforcedProviderCode",
+        "code": "1521",
+        "severity": "Fatal",
+        "long_description": "Meshery Server refuses to start rather than fall back to the provider chooser, which would include the unauthenticated Local Provider",
+        "short_description": "Configured PROVIDER names no registered provider",
+        "probable_cause": "The value names no listed remote provider, or names a provider whose capabilities did not load at startup",
+        "suggested_remediation": "Remote providers are registered only from PROVIDER_BASE_URLS: list the provider's URL there and set PROVIDER to that URL, which resolves without contacting the provider, or unset PROVIDER to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, from the provider's capabilities probe or from PROVIDER_CAPABILITIES_FILEPATH when that is set."
+      },
+      "1522": {
+        "name": "ErrAmbiguousEnforcedProviderCode",
+        "code": "1522",
+        "severity": "Fatal",
+        "long_description": "Meshery Server refuses to start rather than pin one of the remote providers that publish the configured name",
+        "short_description": "Configured PROVIDER names more than one registered provider",
+        "probable_cause": "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName",
+        "suggested_remediation": "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
       }
     }
   }

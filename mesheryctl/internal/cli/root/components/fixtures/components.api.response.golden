@@ -70,7 +70,8 @@
         "instanceDetails": null,
         "isAnnotation": false,
         "isNamespaced": false,
-        "published": false
+        "published": false,
+        "customMetadata": "preserved"
       },
       "configuration": null,
       "component": {
