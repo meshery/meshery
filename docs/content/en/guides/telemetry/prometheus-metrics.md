@@ -55,6 +55,11 @@ precedence even when its name matches a time macro. For example,
 jobs `api:80` and `web:80` distinct `service` labels, so `sum by (service)`
 keeps them separate.
 
+With the same regex, a job of `api:80`, and a 15-second query step, the
+replacement `$name$__interval` produces `api15s`. Both `${name$__interval}`
+and `${name${__interval}}` produce the literal label value `${name15s}`.
+Writing the leading dollar as `$$` gives the same label value.
+
 ## Save panels
 
 When a query is showing what you want:
