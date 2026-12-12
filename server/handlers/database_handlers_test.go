@@ -229,3 +229,91 @@ func TestGetSystemDatabase_Ordering(t *testing.T) {
 		})
 	}
 }
+
+func TestGetSystemDatabase_NilGuards(t *testing.T) {
+	t.Run("nil handler receiver returns 500 without panicking", func(t *testing.T) {
+		var h *Handler
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler.DB returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: &database.Handler{}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil request returns 400 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, nil, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+		}
+	})
+
+	t.Run("request with nil URL returns 400 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, &http.Request{}, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+		}
+	})
+
+	t.Run("nil logger with failing ResponseWriter does not panic", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := &failingDBResponseWriter{header: make(http.Header)}
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.writes < 1 {
+			t.Fatalf("Expected handler to attempt writing the response body at least once, got %d writes", w.writes)
+		}
+	})
+}
+
+type failingDBResponseWriter struct {
+	header http.Header
+	writes int
+}
+
+func (f *failingDBResponseWriter) Header() http.Header {
+	return f.header
+}
+
+func (f *failingDBResponseWriter) WriteHeader(int) {}
+
+func (f *failingDBResponseWriter) Write(_ []byte) (int, error) {
+	f.writes++
+	return 0, http.ErrHandlerTimeout
+}
