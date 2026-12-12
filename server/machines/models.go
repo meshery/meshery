@@ -250,7 +250,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	}
 
 	// eventType is reassigned inside the transition loop (to the recovery event,
-	// then ultimately to NoOp), so capture the caller's original event up front.
+	// then ultimately to NoOp or Exit), so capture the caller's original event up front.
 	// It is needed after the loop to (a) skip the status update on an Exit event
 	// and (b) restrict failure de-duplication to the background Discovery path.
 	originalEventType := eventType
@@ -301,7 +301,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
 
-	for eventType != NoOp {
+	for eventType != NoOp && eventType != Exit {
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
 			sm.Log.Error(err)
