@@ -12840,7 +12840,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -12851,7 +12850,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -12872,7 +12870,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -12881,7 +12878,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -12919,7 +12915,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -15504,7 +15499,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -15681,7 +15675,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -15692,7 +15685,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -15713,7 +15705,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -15722,7 +15713,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -15760,7 +15750,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -18345,7 +18334,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -36422,7 +36410,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -36433,7 +36420,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -36454,7 +36440,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -36463,7 +36448,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -36501,7 +36485,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -39086,7 +39069,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -39270,7 +39252,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -39281,7 +39262,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -39302,7 +39282,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -39311,7 +39290,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -39349,7 +39327,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -41934,7 +41911,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -42104,7 +42080,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -42115,7 +42090,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -42136,7 +42110,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -42145,7 +42118,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -42183,7 +42155,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -44768,7 +44739,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -44945,7 +44915,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -44956,7 +44925,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -44977,7 +44945,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -44986,7 +44953,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -45024,7 +44990,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -47609,7 +47574,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -47775,7 +47739,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -47786,7 +47749,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -47807,7 +47769,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -47816,7 +47777,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -47854,7 +47814,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -50439,7 +50398,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -51624,7 +51582,6 @@ paths:
                                     design).
                                   x-order: 1
                                   x-oapi-codegen-extra-tags:
-                                    yaml: id
                                     json: id
                                   type: string
                                   format: uuid
@@ -51635,7 +51592,6 @@ paths:
                                   x-order: 2
                                   description: Specifies the version of the schema to which the component definition conforms.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: schemaVersion
                                     json: schemaVersion
                                   default: components.meshery.io/v1beta3
                                   type: string
@@ -51656,7 +51612,6 @@ paths:
                                   minLength: 1
                                   maxLength: 50
                                   x-oapi-codegen-extra-tags:
-                                    yaml: version
                                     json: version
                                   type: string
                                   pattern: >-
@@ -51665,7 +51620,6 @@ paths:
                                   x-order: 4
                                   description: Name of the component in human-readable format.
                                   x-oapi-codegen-extra-tags:
-                                    yaml: displayName
                                     json: displayName
                                   type: string
                                   pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -51703,7 +51657,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     gorm: foreignKey:ModelID;references:ID
                                     json: model
-                                    yaml: model
                                   $id: https://schemas.meshery.io/model.yaml
                                   $schema: http://json-schema.org/draft-07/schema#
                                   additionalProperties: false
@@ -54288,7 +54241,6 @@ paths:
                                   x-oapi-codegen-extra-tags:
                                     db: deleted_at
                                     json: deletedAt,omitempty
-                                    yaml: deletedAt,omitempty
                                   x-order: 16
                                   x-go-type: NullTime
                                   type: string
@@ -62968,7 +62920,6 @@ paths:
                             description: Uniquely identifies the entity (i.e. component) as defined in a declaration (i.e. design).
                             x-order: 1
                             x-oapi-codegen-extra-tags:
-                              yaml: id
                               json: id
                             type: string
                             format: uuid
@@ -62979,7 +62930,6 @@ paths:
                             x-order: 2
                             description: Specifies the version of the schema to which the component definition conforms.
                             x-oapi-codegen-extra-tags:
-                              yaml: schemaVersion
                               json: schemaVersion
                             default: components.meshery.io/v1beta3
                             type: string
@@ -63000,7 +62950,6 @@ paths:
                             minLength: 1
                             maxLength: 50
                             x-oapi-codegen-extra-tags:
-                              yaml: version
                               json: version
                             type: string
                             pattern: >-
@@ -63009,7 +62958,6 @@ paths:
                             x-order: 4
                             description: Name of the component in human-readable format.
                             x-oapi-codegen-extra-tags:
-                              yaml: displayName
                               json: displayName
                             type: string
                             pattern: ^[a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_]$
@@ -63045,7 +62993,6 @@ paths:
                             x-oapi-codegen-extra-tags:
                               gorm: foreignKey:ModelID;references:ID
                               json: model
-                              yaml: model
                             $id: https://schemas.meshery.io/model.yaml
                             $schema: http://json-schema.org/draft-07/schema#
                             additionalProperties: false
@@ -65596,7 +65543,6 @@ paths:
                             x-oapi-codegen-extra-tags:
                               db: deleted_at
                               json: deletedAt,omitempty
-                              yaml: deletedAt,omitempty
                             x-order: 16
                             x-go-type: NullTime
                             type: string
