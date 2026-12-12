@@ -38,7 +38,10 @@ func formatScalar(val interface{}) string {
 }
 
 // Filler - filler stage processes the pattern to subsitute Pattern
-func Filler(skipPrintLogs bool) ChainStageFunction {
+//
+// The flattened design is never written out: it carries every configuration
+// value of the design, Secret data included.
+func Filler() ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			next(data, err)
@@ -47,9 +50,6 @@ func Filler(skipPrintLogs bool) ChainStageFunction {
 		// Flatten the service map to perform queries
 		flattenedComponent := map[string]interface{}{}
 		utils.FlattenMap("", utils.ToMapStringInterface(data.Pattern), flattenedComponent)
-		if !skipPrintLogs {
-			fmt.Printf("%+#v\n", flattenedComponent)
-		}
 		err = fill(data.Pattern, flattenedComponent)
 		if next != nil {
 			next(data, err)
