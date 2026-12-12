@@ -840,13 +840,19 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 	}
 
 	if sid == "" {
-		if !ok || len(k8sctxs) == 0 {
+		// Only report "No Kubernetes context specified" when the caller did not
+		// identify a context/connection and no active contexts exist. Deleting a
+		// context whose KubernetesServerID was never populated (e.g. disconnected,
+		// discovered, or unreachable) legitimately has no server ID to flush.
+		if strings.TrimSpace(ctxID) == "" && strings.TrimSpace(k8sContext.ConnectionID) == "" && (!ok || len(k8sctxs) == 0) {
 			event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription("No Kubernetes context specified, please choose a context from context switcher")
 			if userUUID != uuid.Nil {
 				event = event.FromOwner(userUUID)
 			}
 			builtEvent := event.Build()
 			persistAndPublish(builtEvent)
+		} else if log != nil {
+			log.Debugf("skipping MeshSync flush for context %q (%s): no Kubernetes server ID associated", ctxName, ctxID)
 		}
 		return
 	}

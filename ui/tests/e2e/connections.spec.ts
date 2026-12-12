@@ -382,7 +382,7 @@ test.describe.serial('Connection Management Tests', () => {
         `connection update PUT returned ${response.status()} ${response.statusText()} - body: ${await response.text()}`,
       ).toBe(200);
 
-      await waitForSnackBar(page, 'Connection status updated');
+      await waitForSnackBar(page, `1 Connection deleted: ${clusterMetaData.name}`);
     },
   );
 });

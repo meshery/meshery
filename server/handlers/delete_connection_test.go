@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -232,6 +233,14 @@ func TestDeleteConnectionExisting(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+
+	var deleted connections.Connection
+	if err := json.Unmarshal(rec.Body.Bytes(), &deleted); err != nil {
+		t.Fatalf("decode deleted connection body: %v. body: %s", err, rec.Body.String())
+	}
+	if deleted.ID != saved.ID || deleted.Name != saved.Name || deleted.Kind != saved.Kind {
+		t.Errorf("unexpected deleted connection payload: got %+v, want ID=%s Name=%s Kind=%s", deleted, saved.ID, saved.Name, saved.Kind)
 	}
 
 	if _, err := provider.ConnectionPersister.GetConnection(saved.ID, ""); err == nil {

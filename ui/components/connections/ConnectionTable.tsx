@@ -33,9 +33,11 @@ import {
   ACTION_TYPES,
   CONNECTION_DOCS_URL,
   ENVIRONMENT_DOCS_URL,
+  formatConnectionListSummary,
   getErrorMessage,
   toServerSortOrder,
   toUiSortOrder,
+  type ConnectionNotificationTarget,
 } from './ConnectionTable.constants';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import { useConnectionActions } from './ConnectionTable.hooks';
@@ -351,7 +353,7 @@ const ConnectionTable = ({
       });
 
       if (confirmed) {
-        await updateConnectionStatus(connectionId, CONNECTION_STATES.DELETED);
+        await updateConnectionStatus(connectionId, CONNECTION_STATES.DELETED, connection);
       }
     },
     [filteredConnections, updateConnectionStatus],
@@ -400,18 +402,35 @@ const ConnectionTable = ({
           ),
         );
 
-        const successCount = results.filter((r) => r.status === 'fulfilled').length;
-        const failureCount = results.filter((r) => r.status === 'rejected').length;
+        const succeeded: Array<{
+          connection?: ConnectionNotificationTarget | null;
+          fallback: ConnectionNotificationTarget;
+        }> = [];
+        const failed: Array<{ fallback: ConnectionNotificationTarget; reason: unknown }> = [];
 
-        if (successCount > 0) {
+        results.forEach((result, index) => {
+          const fallback = selectedConnections[index];
+          if (result.status === 'fulfilled') {
+            succeeded.push({
+              connection: result.value as ConnectionNotificationTarget | null | undefined,
+              fallback,
+            });
+          } else {
+            failed.push({ fallback, reason: result.reason });
+          }
+        });
+
+        if (succeeded.length > 0) {
+          const summary = formatConnectionListSummary(succeeded);
           notify({
-            message: `${successCount} Connection${successCount > 1 ? 's' : ''} deleted`,
+            message: `${succeeded.length} Connection${succeeded.length > 1 ? 's' : ''} deleted${summary ? `: ${summary}` : ''}`,
             event_type: EVENT_TYPES.SUCCESS,
           });
         }
-        if (failureCount > 0) {
+        if (failed.length > 0) {
+          const summary = formatConnectionListSummary(failed);
           notify({
-            message: `Failed to delete ${failureCount} Connection${failureCount > 1 ? 's' : ''}`,
+            message: `Failed to delete ${failed.length} Connection${failed.length > 1 ? 's' : ''}${summary ? `: ${summary}` : ''}`,
             event_type: EVENT_TYPES.ERROR,
           });
         }
@@ -532,7 +551,7 @@ const ConnectionTable = ({
       });
 
       if (confirmed) {
-        await updateConnectionStatus(connectionId, status);
+        await updateConnectionStatus(connectionId, status, connection);
       }
     },
     [filteredConnections, updateConnectionStatus],

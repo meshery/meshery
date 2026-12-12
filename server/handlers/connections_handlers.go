@@ -692,16 +692,25 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		return
 	}
 
+	responseConn, connName, connKind := resolveConnectionResponseAndIdentity(updatedConnection, existing, connectionID)
+
 	// TODO enhance event with information about meshsync deployment mode change
-	description := fmt.Sprintf("Connection %s updated.", updatedConnection.Name)
-	eventBuilder = eventBuilder.WithDescription(description)
+	description := fmt.Sprintf("Connection %s updated.", connName)
+	if connection.Status == connections.DELETED {
+		description = fmt.Sprintf("Connection %s deleted.", connName)
+		eventBuilder = eventBuilder.WithAction("delete")
+	}
+	eventMetadata := map[string]interface{}{
+		"connectionID":   connectionID.String(),
+		"connectionName": connName,
+	}
+	if connKind != "" {
+		eventMetadata["connectionKind"] = connKind
+	}
+	eventBuilder = eventBuilder.WithDescription(description).WithMetadata(eventMetadata)
 
 	if connection.Status != "" {
-		kind := updatedConnection.Kind
-		if kind == "" && existing != nil {
-			kind = existing.Kind
-		}
-		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, kind)
+		event, notifyErr := h.NotifySmOfConnectionStatusChange(statusCtx, userID, provider, token, connection, connKind)
 		if notifyErr != nil {
 			// The new status is already saved, so the response stays 200, but the
 			// failure must not vanish: log it as well as persisting the event.
@@ -713,7 +722,11 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	event := eventBuilder.WithSeverity(events.Informational).Build()
 	h.persistAndPublish(provider, token, userID, event)
 	h.log.Info(description)
-	w.WriteHeader(http.StatusOK)
+	if responseConn != nil {
+		writeJSONMessage(w, responseConn, http.StatusOK)
+		return
+	}
+	writeJSONEmptyObject(w, http.StatusOK)
 }
 
 func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string) (events.Event, error) {
@@ -745,6 +758,16 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		k8scontext, err := provider.GetK8sContext(token, connectionID.String())
 
 		if err != nil {
+			// When a Kubernetes connection is being marked deleted and no K8s context
+			// exists for it (for example, already removed or created without context),
+			// skip teardown cleanly rather than persisting a spurious error event.
+			if connection.Status == connections.DELETED {
+				h.log.Warnf("failed to resolve Kubernetes context for connection %s during delete transition, skipping teardown: %v", connectionID, err)
+				return *eventBuilder.
+					WithSeverity(events.Informational).
+					WithDescription(fmt.Sprintf("Skipped Kubernetes teardown for deleted connection %s (no context found)", connectionID)).
+					Build(), nil
+			}
 			eventBuilder = eventBuilder.WithSeverity(events.Error).WithDescription(fmt.Sprintf("Failed to update connection status for %s", connectionID)).WithMetadata(map[string]interface{}{
 				"error": err,
 			})
@@ -1054,11 +1077,16 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 
 	// A provider is free to answer a successful delete without echoing the
 	// deleted row back; dereferencing it unconditionally panicked the request.
-	deletedName := connectionID.String()
-	if deletedConnection != nil && deletedConnection.Name != "" {
-		deletedName = deletedConnection.Name
-	}
+	responseConn, deletedName, deletedKind := resolveConnectionResponseAndIdentity(deletedConnection, existing, connectionID)
 	description := fmt.Sprintf("Connection %s deleted.", deletedName)
+	eventMetadata := map[string]interface{}{
+		"connectionID":   connectionID.String(),
+		"connectionName": deletedName,
+	}
+	if deletedKind != "" {
+		eventMetadata["connectionKind"] = deletedKind
+	}
+	eventBuilder = eventBuilder.WithMetadata(eventMetadata)
 	if resolvesUnreachable {
 		eventBuilder = eventBuilder.WithCategory("connection").WithSeverity(events.Success).
 			Resolves(kubernetes.UnreachableConditionKey(connectionID), time.Now().UTC())
@@ -1070,5 +1098,35 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	h.persistAndPublish(provider, token, userID, event)
 
 	h.log.Info("connection deleted.")
-	w.WriteHeader(http.StatusOK)
+	if responseConn != nil {
+		writeJSONMessage(w, responseConn, http.StatusOK)
+		return
+	}
+	writeJSONEmptyObject(w, http.StatusOK)
+}
+
+// resolveConnectionResponseAndIdentity selects the response payload connection
+// and resolves non-empty name and kind values with fallback to existing/ID.
+func resolveConnectionResponseAndIdentity(primary, existing *connections.Connection, connectionID core.Uuid) (*connections.Connection, string, string) {
+	responseConn := primary
+	if responseConn == nil {
+		responseConn = existing
+	}
+	name := connectionID.String()
+	var kind string
+	if responseConn != nil {
+		if responseConn.Name != "" {
+			name = responseConn.Name
+		}
+		kind = responseConn.Kind
+	}
+	if existing != nil {
+		if name == connectionID.String() && existing.Name != "" {
+			name = existing.Name
+		}
+		if kind == "" {
+			kind = existing.Kind
+		}
+	}
+	return responseConn, name, kind
 }
