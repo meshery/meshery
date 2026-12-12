@@ -239,12 +239,6 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	writeJSONMessage(w, updated, http.StatusOK)
 }
 
-// flushMeshsyncAction clears the cached MeshSync resources for a kubernetes
-// connection's cluster and triggers a fresh resync from the live cluster. This
-// is the connection-scoped equivalent of the old GraphQL resyncCluster
-// (clearDB + ReSync, no hard reset): the server resolves the cluster from the
-// connection's live machine context, so the flush is always keyed to the right
-// cluster without the client passing a k8scontext id.
 // fetchKubernetesConnectionForAction loads connectionID from provider and
 // validates that it exists and targets a Kubernetes connection, writing a
 // structured HTTP error response when the lookup fails or the kind mismatches.
@@ -282,6 +276,12 @@ func (h *Handler) fetchKubernetesConnectionForAction(
 	return existing, true
 }
 
+// flushMeshsyncAction clears the cached MeshSync resources for a kubernetes
+// connection's cluster and triggers a fresh resync from the live cluster. This
+// is the connection-scoped equivalent of the old GraphQL resyncCluster
+// (clearDB + ReSync, no hard reset): the server resolves the cluster from the
+// connection's live machine context, so the flush is always keyed to the right
+// cluster without the client passing a k8scontext id.
 func (h *Handler) flushMeshsyncAction(
 	w http.ResponseWriter,
 	req *http.Request,
