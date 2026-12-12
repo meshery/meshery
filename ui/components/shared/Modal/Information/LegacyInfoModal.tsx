@@ -206,6 +206,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     });
 
     updatePattern({ updateBody: body })
+      .unwrap()
       .then(() => {
         setSaveFormLoading(false);
         notify({
@@ -217,7 +218,13 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       })
       .catch((error) => {
         setSaveFormLoading(false);
-        const errorMessage = error.response?.data?.message || error.message;
+        const errorMessage =
+          error?.data?.message ||
+          (typeof error?.data === 'string' ? error.data : null) ||
+          error?.response?.data?.message ||
+          error?.error ||
+          error?.message ||
+          'Unknown error';
 
         notify({
           message: `Error while saving ${selectedResource.name} data: ${errorMessage}`,
