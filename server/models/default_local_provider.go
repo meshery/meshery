@@ -657,7 +657,7 @@ func (l *DefaultLocalProvider) LoadAllK8sContext(token string) ([]*K8sContext, e
 }
 
 // FetchResults - fetches results from provider backend
-func (l *DefaultLocalProvider) FetchResults(_, page, pageSize, _, _, profileID string) ([]byte, error) {
+func (l *DefaultLocalProvider) FetchResults(_, page, pageSize, search, order, profileID string) ([]byte, error) {
 	if page == "" {
 		page = "0"
 	}
@@ -672,11 +672,11 @@ func (l *DefaultLocalProvider) FetchResults(_, page, pageSize, _, _, profileID s
 	if err != nil {
 		return nil, ErrPageSize(err)
 	}
-	return l.ResultPersister.GetResults(pg, pgs, profileID, l.Log)
+	return l.ResultPersister.GetResults(pg, pgs, search, order, profileID, l.Log)
 }
 
 // FetchAllResults - fetches results from provider backend
-func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, _, _ string) ([]byte, error) {
+func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, search, order, _, _ string) ([]byte, error) {
 	if page == "" {
 		page = "0"
 	}
@@ -692,7 +692,7 @@ func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, _, _ str
 		return nil, ErrPageSize(err)
 	}
 
-	return l.ResultPersister.GetAllResults(pg, pgs, l.Log)
+	return l.ResultPersister.GetAllResults(pg, pgs, search, order, l.Log)
 }
 
 // GetResult - fetches result from provider backend for the given result id
@@ -986,7 +986,7 @@ func (l *DefaultLocalProvider) SMPTestConfigGet(_ *http.Request, testUUID string
 }
 
 // SMPTestConfigFetch gets all the PerformanceTestConfigs from the local datastore
-func (l *DefaultLocalProvider) SMPTestConfigFetch(_ *http.Request, page, pageSize, _, _ string) ([]byte, error) {
+func (l *DefaultLocalProvider) SMPTestConfigFetch(_ *http.Request, page, pageSize, search, order string) ([]byte, error) {
 	pg, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
 		return nil, ErrPageNumber(err)
@@ -995,7 +995,7 @@ func (l *DefaultLocalProvider) SMPTestConfigFetch(_ *http.Request, page, pageSiz
 	if err != nil {
 		return nil, ErrPageSize(err)
 	}
-	return l.TestProfilesPersister.GetTestConfigs(pg, pgs)
+	return l.TestProfilesPersister.GetTestConfigs(pg, pgs, search, order)
 }
 
 // SMPTestConfigDelete deletes the given PerformanceTestConfig from the local datastore
