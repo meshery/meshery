@@ -91,6 +91,7 @@ func init() {
 		providerCmd,
 		checkCmd,
 		loginCmd,
+		signupCmd,
 		logoutCmd,
 		tokenCmd,
 		dashboardCmd,

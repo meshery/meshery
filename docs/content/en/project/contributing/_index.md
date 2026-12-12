@@ -11,7 +11,7 @@ Please do! Thanks for your help! 🎈 Meshery is community-built and welcomes co
 
 ## General Contribution Flow
 
-Meshery and it's various architectural components are written in different languages, including Golang, Javascript (React.js and Next.js) To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in the every repository. These `make` targets are what you will use to build, run, test, and document.
+Meshery and its various architectural components are written in different languages, including Golang, JavaScript (React.js and Next.js). To make building, testing, and the experience of contributing consistent across all Meshery components, a `Makefile` is included in every repository. These `make` targets are what you will use to build, run, test, and document.
 
 To contribute to Meshery, please follow this basic fork-and-pull request [gitflow]({{< ref "project/contributing/contributing-gitflow.md" >}}).
 
@@ -43,7 +43,7 @@ address (sorry, no pseudonyms or anonymous contributions). An example of signing
 </li>
 
 <li>
-To ensure all your commits are signed, you may choose to add this alias to your global <code>.gitconfig</code>:
+To sign off without typing <code>-s</code> each time, you may add these aliases to your global <code>.gitconfig</code> and use <code>git cm</code> and <code>git amend</code>. Git ignores an alias that has the same name as a built-in command, so a plain <code>git commit</code> cannot be made to sign off this way:
 
 ~/.gitconfig
 
@@ -51,7 +51,6 @@ To ensure all your commits are signed, you may choose to add this alias to your 
 [alias]
   amend = commit -s --amend
   cm = commit -s -m
-  commit = commit -s
 </code></pre>
 
 Or you may configure your IDE, for example, VSCode to automatically sign-off commits for you:<a href="https://user-images.githubusercontent.com/7570704/64490167-98906400-d25a-11e9-8b8a-5f465b854d49.png" ><img src="https://user-images.githubusercontent.com/7570704/64490167-98906400-d25a-11e9-8b8a-5f465b854d49.png" width="50%"/></a>
@@ -83,7 +82,28 @@ To sign off a commit you have already written but have <em>not</em> pushed:
 <pre><code>$ git commit --amend -s --no-edit</code></pre>
 
 Once the branch is pushed, amending reaches only its tip, and a DCO failure usually names more
-than one commit. Sign off every commit the pull request carries and replace the pushed branch:
+than one commit. Meshery accepts individual DCO remediation commits, so the preferred repair
+rewrites nothing: the author of each unsigned commit adds one more commit, signed off with
+<code>git commit -s</code>, whose message has a line per unsigned commit. If there is nothing
+to stage, create the empty commit with <code>git commit --allow-empty -s</code> instead - a
+plain <code>git commit -s</code> refuses an empty commit - then push it:
+
+<pre><code>I, Jane Smith &lt;jane.smith@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;</code></pre>
+
+A rebase gives every replayed commit a new SHA, so a remediation commit that names the old
+SHA no longer covers the unsigned commit. Create the remediation commit only after the branch
+reaches its final base, name the full SHA as it appears on the branch, and recreate the
+remediation commit after any later rebase.
+
+Only a commit's own author can sign for it; a remediation commit from someone else is not
+accepted. Use the unsigned commit's own name and email, both as the remediation commit's
+author and in the sign-off line: if your Git identity has changed since the unsigned commit,
+the DCO check will not match a remediation signed with the new identity.
+</li>
+
+<li>
+Alternatively, when the branch is yours alone, sign off every commit the pull request carries
+and replace the pushed branch:
 
 <pre><code>$ git rebase &lt;base-branch&gt; --signoff
 $ git push --force-with-lease</code></pre>
@@ -92,8 +112,137 @@ That rewrites the branch, so settle it first with anyone else working on it, and
 automation that is tracking the branch by commit hash - a force push moves the tip out from
 under both.
 </li>
+
+<li>
+<code>git rebase --signoff</code> stamps whoever runs it, which leaves the DCO check red on a branch
+that carries more than one author's commits and costs a second force push. DCO wants a sign-off
+naming each commit's <em>author</em>, so derive it per commit. A sign-off is the author's own
+certification of the DCO. Use this only when every author of a commit in the rebase range has
+agreed to sign off, because the command amends every commit in that range:
+
+<pre><code>$ git rebase &lt;base-branch&gt; --exec 'git commit --amend --no-edit --allow-empty --trailer \
+    "Signed-off-by=$(git log -1 --pretty="%an &lt;%ae&gt;")"'</code></pre>
+
+This needs Git 2.32 or newer, the release that added <code>git commit --trailer</code>; check with
+<code>git --version</code> first. On an older Git the rebase stops at the first commit with an
+unknown-option error. Run <code>git rebase --abort</code> to return to the branch as it was, upgrade
+Git, and start the rebase again.
+
+The rebase replays the range as linear commits and does not recreate merge commits, so a change
+that exists only in a merge commit (a manual conflict resolution, say) is lost when you force-push.
+Before you run it, list the merges in the range and check each for manual changes:
+
+<pre><code>$ git rev-list --merges &lt;base-branch&gt;..HEAD</code></pre>
+
+Keep any such changes before you force-push, or use a repair method that preserves the merge
+commits.
+</li>
 </ul>
 </details>
+
+<details id="no-mistakes-quality-gate">
+<summary>Running the pre-landing Quality Gate (No-Mistakes)</summary>
+<div>
+<p>
+Meshery enforces the <a href="https://github.com/kunchenguid/no-mistakes">no-mistakes</a> quality gate on all code contributions (UI, server, CLI, schemas, and configurations). The gate validates code review, tests, documentation parity, and linting in isolated, disposable worktrees before changes reach GitHub, satisfying the <code>PR must be raised via no-mistakes</code> CI status check.
+</p>
+
+<h4>1. Install No-Mistakes</h4>
+Install the CLI tool on your local development system:
+<ul>
+<li><strong>macOS / Linux:</strong>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh | sh</code></pre>
+</li>
+<li><strong>Windows (PowerShell):</strong>
+<pre><code>irm https://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.ps1 | iex</code></pre>
+</li>
+<li><strong>Via Go:</strong>
+<pre><code>go install github.com/kunchenguid/no-mistakes/cmd/no-mistakes@latest</code></pre>
+</li>
+</ul>
+<p>For other installation options, refer to the <a href="https://kunchenguid.github.io/no-mistakes/start-here/installation/">official installation guide</a>.</p>
+
+<h4>2. Check Prerequisites</h4>
+Verify your local environment with the built-in diagnostic tool:
+<pre><code>no-mistakes doctor</code></pre>
+<p>
+This checks for:
+</p>
+<ul>
+<li><strong>Git:</strong> Required for repository and branch operations.</li>
+<li><strong>Supported Agent Runner:</strong> Claude Code, Codex, Copilot, Antigravity (<code>agy</code>), etc.</li>
+<li><strong>GitHub CLI (<code>gh</code>):</strong> Required for opening pull requests and monitoring CI. Run <code>gh auth login</code>, then confirm with <code>gh auth status</code>. Doctor checks only that <code>gh</code> is installed.</li>
+</ul>
+
+<h4>3. Initialize the Meshery Repository</h4>
+Navigate to your local Meshery repository and initialize the local quality gate with your GitHub fork. Point <code>origin</code> at the parent repository first: if you cloned your fork (the gitflow guide's layout), <code>no-mistakes init</code> refuses rather than opening pull requests against your own fork. Run <code>git remote set-url origin git@github.com:meshery/meshery.git</code>, then pass your fork with <code>--fork-url</code>:
+<pre><code>cd meshery
+git remote set-url origin git@github.com:meshery/meshery.git
+no-mistakes init --fork-url git@github.com:YOUR_USERNAME/meshery.git</code></pre>
+<p>
+This registers the local <code>no-mistakes</code> remote, prepares isolated worktrees, and starts the background daemon.
+</p>
+
+<h4>4. Commit and Run the Quality Gate</h4>
+<ol>
+<li>Create your feature branch:
+<pre><code>git checkout -b feature/your-feature</code></pre>
+</li>
+<li>Make your changes and commit them with DCO sign-off:
+<pre><code>git commit -s -m "type(scope): descriptive commit message"</code></pre>
+</li>
+<li>Run the pipeline on your branch:
+<pre><code>no-mistakes axi run --intent "&lt;brief description of your changes&gt;"</code></pre>
+</li>
+</ol>
+<p>
+You can also push the branch through the gate directly with <code>git push no-mistakes feature/your-feature</code>.
+</p>
+
+<h4>5. Monitor Pipeline Progress</h4>
+<p>
+Run <code>no-mistakes</code> to watch the pipeline and respond to approval requests; <code>no-mistakes status</code> shows a summary.
+</p>
+<p>
+The automated pipeline executes 9 structured stages:
+</p>
+<ol>
+<li><strong>Intent:</strong> Analyzes the purpose and scope of your changes.</li>
+<li><strong>Rebase:</strong> Rebases onto the latest upstream branch.</li>
+<li><strong>Review:</strong> Evaluates code styling and safety rules.</li>
+<li><strong>Test:</strong> Scopes and runs baseline tests.</li>
+<li><strong>Document:</strong> Checks documentation parity and identifies gaps.</li>
+<li><strong>Lint:</strong> Runs repository linters.</li>
+<li><strong>Push:</strong> Pushes validated commits to your remote fork.</li>
+<li><strong>PR:</strong> Creates or updates the pull request.</li>
+<li><strong>CI:</strong> Monitors remote GitHub Actions workflows.</li>
+</ol>
+
+<h4>6. Pull Request Attestation &amp; Requirements</h4>
+<ul>
+<li><strong>Attestation Matching:</strong> The CI check <code>PR must be raised via no-mistakes</code> verifies that the pull request description contains a valid attestation matching the current <code>head_sha</code> and that <code>review</code>, <code>test</code>, and <code>document</code> steps are marked <code>completed</code>. After pushing new commits, re-run the gate so the attestation covers the new head; an attestation for an older commit fails the check. Before a follow-up commit, run <code>no-mistakes axi status</code> and follow its <code>branch_sync.next_action</code>: when it says <code>sync</code>, run <code>no-mistakes axi sync</code> first, since the gate may have advanced the published branch past your local copy.</li>
+<li><strong>Separate DCO Check:</strong> All commits must include a sign-off trailer (<code>git commit -s</code>) to satisfy GitHub's independent <code>DCO</code> status check.</li>
+<li><strong>Exempt Paths:</strong> Pull requests are automatically exempt from the pipeline requirement only when every changed path is documentation or the docs website (<code>docs/**</code>, root <code>CNAME</code>, and markdown files outside <code>server/</code>, <code>ui/</code>, <code>provider-ui/</code>, <code>mesheryctl/</code>, <code>install/</code>, and <code>models/</code>) or CI (<code>.github/workflows/**</code>, <code>.github/actions/**</code>, <code>.github/scripts/**</code>, and CI config files directly under <code>.github/</code>).</li>
+</ul>
+
+<h4>7. Troubleshooting Common Pitfalls</h4>
+<ul>
+<li><strong>Sparse / Partial &amp; Shallow Clones:</strong> Shallow clones fail when pushing to the local gate repository with <code>shallow update not allowed</code>. Unshallow history first (<code>git fetch --unshallow</code>), and note that blobless partial clones (<code>--filter=blob:none</code>) trigger large promisor fetches when pushing to an empty local gate bare repository.</li>
+<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run.</li>
+<li><strong>GitHub Codespaces <code>HTTP 403</code> in <code>step pr</code>:</strong> Fork Codespaces inject an ambient <code>GITHUB_TOKEN</code> that overrides <code>gh auth login</code>, causing <code>step pr</code> to fail with <code>gh: Resource not accessible by integration (HTTP 403)</code>. Unset <code>GITHUB_TOKEN</code> and export your authenticated CLI token before running the gate:
+<pre><code>unset GITHUB_TOKEN
+export GH_TOKEN="$(gh auth token)"</code></pre>
+If the daemon was already running, restart it so it picks up the new environment (<code>no-mistakes daemon restart</code>); wait until no runs are pending or running first, or use <code>--when-idle</code> to schedule the restart, and do not force it while runs are active.
+</li>
+<li><strong>Pipeline Commits &amp; DCO Sign-off:</strong> Commits generated automatically by pipeline steps (such as <code>no-mistakes(document)</code>) do not include a <code>Signed-off-by</code> trailer and can trigger a <code>DCO</code> check failure. Sync the branch (<code>no-mistakes axi sync</code>) and add a signed-off DCO remediation commit before re-running the gate, following the sign-off instructions above: use the unsigned commit's own name and email, and its full SHA:
+<pre><code>git commit --allow-empty -s -m "DCO Remediation Commit for Your Name &lt;you@example.com&gt;" -m "I, Your Name &lt;you@example.com&gt;, hereby add my Signed-off-by to this commit: &lt;full sha&gt;"</code></pre>
+</li>
+</ul>
+
+<p>
+For agent skill instructions and CI merge gate specifications, see the <a href="{{< ref "project/contributing/build-and-release.md#no-mistakes-merge-gate" >}}">No-mistakes merge gate technical specification</a> and <code>.agents/skills/no-mistakes/SKILL.md</code>.
+</p>
+</div></details>
 
 ## Cloning the Repository
 

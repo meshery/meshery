@@ -1,0 +1,20 @@
+version: 0.0.4
+name: kubernetes-orchestration-management
+displayName: kubernetes-orchestration-management
+createdAt: "2026-11-06T06:00:03Z"
+description: Creates deployments and creates namespaces
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/463898cd-548f-4139-a89a-1662023ea54b/0.0.4/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "I'm trying out meshery and trying to contribute to opensource platform. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: d252bc35-5fd2-4ed8-ada2-0b6f65cc6163
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

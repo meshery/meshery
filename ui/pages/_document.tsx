@@ -77,25 +77,8 @@ class MesheryDocument extends Document<MyDocumentProps> {
           />
 
           {/* Google Tag Manager */}
-          {/* eslint-disable-next-line @next/next/next-script-for-ga */}
-          <script
-            dangerouslySetInnerHTML={{
-              __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start': new Date().getTime(),event:'gtm'});var f=d.getElementsByTagName(s)[0], j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src= 'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-            // Fetch user preferences
-            fetch("/api/user/prefs", { credentials: 'include' })
-              .then((res) => res.json())
-              .then((res) => {
-                if (res && res?.anonymousUsageStats === false) {
-                  // User opted out of tracking, disable GTM
-                  w[l] = []; // Clear the dataLayer array
-                  w['ga-disable-'+i] = true; // Disable Google Analytics tracking
-                }
-              }).catch((err) => {
-                console.error("error while fetching user prefs for googletagmanag",err);
-              });
-          })(window,document,'script','dataLayer','GTM-TFLZDSQ');`,
-            }}
-          />
+          {/* External file: keeps the CSP free of 'unsafe-inline' for scripts */}
+          <script async src="/static/js/gtm-init.js"></script>
           {/* End Google Tag Manager */}
 
           {/**
@@ -258,21 +241,9 @@ class MesheryDocument extends Document<MyDocumentProps> {
           <Main />
           <NextScript />
 
-          <script
-            dangerouslySetInnerHTML={{
-              __html: `
-                (function () {
-                  try {
-                    if (window.Loader?.initializePreReactLoader) {
-                      window.Loader.initializePreReactLoader();
-                    }
-                  } catch (e) {
-                    console.log("Failed to initialize pre-react loader", e)
-                  }
-                })();
-              `,
-            }}
-          />
+          {/* External file (no inline script, so the CSP needs no 'unsafe-inline'); sync to run before hydration */}
+          {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+          <script src="/static/js/pre-react-loader-init.js"></script>
         </body>
       </Html>
     );

@@ -58,7 +58,10 @@ func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context
 	man, err := GetK8sMeshModelComponents(config)
 	genErr := err
 	eventMetadata := make(map[string]interface{}, 0)
-	ctx := models.K8sContextsFromKubeconfig(*provider, userID, ec, config, &mesheryInstanceID, eventMetadata, log)
+	// config belongs to a context Meshery already registered: uploads lost
+	// their exec and auth-provider contexts at discovery, and
+	// GetK8sMeshModelComponents above has already built a client from it.
+	ctx := models.K8sContextsFromKubeconfigWithOptions(*provider, userID, ec, config, &mesheryInstanceID, eventMetadata, log, models.KubeconfigDiscoveryOptions{Source: models.KubeconfigFromServer})
 	if genErr != nil {
 		if len(man) == 0 {
 			return ErrCreatingKubernetesComponents(genErr, ctxID)
@@ -156,30 +159,38 @@ type apiResult struct {
 	content []byte
 }
 
-func mergeAllAPIResults(content []byte, cli *kubernetes.Client) []apiResult {
+// mergeAllAPIResults fetches the OpenAPI v3 document of every API group listed
+// in the /openapi/v3 index. A group that cannot be fetched does not discard the
+// others: the documents that were fetched are returned together with an error
+// naming every group that failed.
+func mergeAllAPIResults(content []byte, cli *kubernetes.Client) ([]apiResult, error) {
 	var res OpenAPIV3Response
-	_ = json.Unmarshal(content, &res)
+	if err := json.Unmarshal(content, &res); err != nil {
+		return nil, fmt.Errorf("failed to decode Kubernetes OpenAPI v3 index: %w", err)
+	}
 	m := make([]apiResult, 0)
+	var errs []error
 	for k, path := range res.Paths {
 		if !strings.HasPrefix(k, "api") {
 			continue
+		}
+		apiPath := path.URL
+		if apiPath == "" {
+			apiPath = k
 		}
 		req := cli.KubeClient.RESTClient().Get().RequestURI(path.URL)
 		res := req.Do(context.Background())
 		content, err := res.Raw()
 		if err != nil {
-			return nil
-		}
-		apiPath := path.URL
-		if apiPath == "" {
-			apiPath = k
+			errs = append(errs, fmt.Errorf("failed to fetch OpenAPI document for API group %s: %w", apiPath, err))
+			continue
 		}
 		m = append(m, apiResult{
 			path:    apiPath,
 			content: content,
 		})
 	}
-	return m
+	return m, errors.Join(errs...)
 }
 
 // extractCRDsFromManifests extracts CRD schemas from manifest responses, preserving
@@ -206,6 +217,8 @@ func extractCRDsFromManifests(contents []apiResult, arrAPIResources []string) ([
 }
 
 // GetK8sMeshModelComponents fetches Kubernetes CRDs and OpenAPI definitions using the given kubeconfig and converts them into MeshModel component definitions.
+// When only some API groups fail OpenAPI fetch or discovery, the components of the healthy groups
+// are returned together with the joined error; it fails with no components only when nothing is usable.
 func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefinition, error) {
 	cli, err := kubernetes.New(kubeconfig)
 	if err != nil {
@@ -235,10 +248,19 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
-	contents := mergeAllAPIResults(content, cli)
-	apiResources, err := getAPIRes(cli)
-	if err != nil {
-		return nil, patterncore.ErrGetK8sComponents(err)
+	contents, fetchErr := mergeAllAPIResults(content, cli)
+	if len(contents) == 0 {
+		if fetchErr == nil {
+			fetchErr = errors.New("the Kubernetes OpenAPI v3 index lists no API group documents")
+		}
+		return nil, patterncore.ErrGetK8sComponents(fetchErr)
+	}
+	apiResources, discoveryErr := getAPIRes(cli)
+	if len(apiResources) == 0 {
+		if discoveryErr == nil {
+			discoveryErr = errors.New("the Kubernetes API discovery returned no resources")
+		}
+		return nil, patterncore.ErrGetK8sComponents(errors.Join(fetchErr, discoveryErr))
 	}
 
 	var arrAPIResources []string
@@ -285,10 +307,20 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 		}
 		components = append(components, c)
 	}
-	if extractErr != nil {
-		return components, extractErr
+	if fetchErr != nil {
+		fetchErr = patterncore.ErrGetK8sComponents(fetchErr)
 	}
-	return components, nil
+	if discoveryErr != nil {
+		discoveryErr = patterncore.ErrGetK8sComponents(discoveryErr)
+	}
+	err = errors.Join(fetchErr, discoveryErr, extractErr)
+	if len(components) == 0 && err == nil {
+		return nil, patterncore.ErrGetK8sComponents(errors.New("no Kubernetes components could be generated from the fetched OpenAPI documents"))
+	}
+	// Components from the API groups that were fetched and discovered are
+	// returned alongside the error, so the caller can register them and report
+	// the failures.
+	return components, err
 }
 
 const customResourceKey = "isCustomResource"
@@ -397,17 +429,19 @@ func getCRDsFromManifest(manifest string, arrAPIResources []string) ([]crdRespon
 }
 
 // getAPIRes gets all the available api resources from kube-api server. It is equivalent to the output of `kubectl api-resources`
-// Returns a map of api resources with key as api-resource kind and value as api-resource object
+// Returns a map of api resources with key as api-resource kind and value as api-resource object.
+// When some API groups fail discovery, ServerPreferredResources still returns the lists of the
+// groups that succeeded; those are kept and returned together with the discovery error.
 func getAPIRes(cli *kubernetes.Client) (map[string]v1.APIResource, error) {
 	var apiRes = make(map[string]v1.APIResource)
 	lists, err := cli.KubeClient.ServerPreferredResources()
-	if err != nil {
-		return nil, err
-	}
 	for _, list := range lists {
+		if list == nil {
+			continue
+		}
 		for _, name := range list.APIResources {
 			apiRes[name.Kind] = name
 		}
 	}
-	return apiRes, nil
+	return apiRes, err
 }

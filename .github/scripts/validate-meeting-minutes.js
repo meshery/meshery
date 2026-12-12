@@ -33,24 +33,59 @@ async function listAllChangedFiles(github, owner, repo, pullNumber) {
   });
 }
 
+function isAllowedMeetingPath(filePath) {
+  if (typeof filePath !== 'string' || !filePath.startsWith(ALLOWED_PATH_PREFIX)) {
+    return false;
+  }
+  if (filePath.includes('\\') || filePath.includes('\0')) {
+    return false;
+  }
+  const segments = filePath.split('/');
+  return !segments.some((seg) => seg === '' || seg === '.' || seg === '..');
+}
+
 // validateFiles decides whether a PR is eligible for auto-merge. It must change
-// at least one file, every file must be under ALLOWED_PATH_PREFIX, and the file
-// list must not have hit the enumeration ceiling (fail closed).
+// at least one file, every file must be cleanly inside ALLOWED_PATH_PREFIX
+// (no traversal/backslash/malformed entries), and the file list must not have
+// hit the enumeration ceiling (fail closed).
 function validateFiles(files) {
+  if (!Array.isArray(files)) {
+    return {
+      filesCount: 0,
+      validFiles: [],
+      invalidFiles: ['<non-array-file-list>'],
+      enumerationCapped: false,
+      isValid: false,
+    };
+  }
+
   const validFiles = [];
   const invalidFiles = [];
 
   for (const file of files) {
+    if (!file || typeof file !== 'object' || typeof file.filename !== 'string' || !file.filename) {
+      invalidFiles.push(
+        file && typeof file.filename === 'string' && file.filename
+          ? file.filename
+          : '<invalid-file-entry>'
+      );
+      continue;
+    }
+
     // A renamed file reports its new path in `filename` and its old path in
     // `previous_filename`. BOTH must be under docs/meetings/: a rename that
     // moves a file out of (or into) docs/meetings/ still changes a file
     // outside the allowed area, so it must block the auto-merge.
     const paths = [file.filename];
-    if (file.previous_filename) {
+    if ('previous_filename' in file && file.previous_filename != null) {
+      if (typeof file.previous_filename !== 'string' || !file.previous_filename) {
+        invalidFiles.push('<invalid-previous-filename>');
+        continue;
+      }
       paths.push(file.previous_filename);
     }
 
-    const outside = paths.filter((p) => !p.startsWith(ALLOWED_PATH_PREFIX));
+    const outside = paths.filter((p) => !isAllowedMeetingPath(p));
     if (outside.length === 0) {
       validFiles.push(file.filename);
     } else {

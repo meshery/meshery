@@ -12,4 +12,7 @@ func resetVariables() {
 	skipSave = false
 	designFile = ""
 	file = ""
+	designViewFlagsProvided = designViewFlags{
+		OutputFormat: "yaml",
+	}
 }

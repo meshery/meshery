@@ -1,0 +1,20 @@
+version: 0.0.52
+name: tiergate-api-gateway-architecture
+displayName: TierGate API Gateway Architecture
+createdAt: "2026-11-28T20:38:27Z"
+description: A cloud-native API gateway reference architecture for multi-tenant API management using Envoy, Redis, Kubernetes, Prometheus, and Grafana. The design demonstrates distributed rate limiting, request routing, service discovery, and observability.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/c266e87c-48c4-48f7-9b01-b26de6c5c6ed/0.0.52/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "This design is intended for educational and architectural reference purposes. Production readiness, security configuration, and deployment have not been verified. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: c982c32f-2599-43d1-ae82-a8aa3654e1dd
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

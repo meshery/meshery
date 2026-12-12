@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,6 +47,9 @@ func writeJSONError(w http.ResponseWriter, message string, status int) {
 }
 
 func writeMeshkitError(w http.ResponseWriter, err error, status int) {
+	if status == http.StatusTooManyRequests {
+		forwardProviderRetryAfter(w, err)
+	}
 	httputil.WriteMeshkitError(w, err, status)
 }
 
@@ -57,18 +61,21 @@ func writeJSONEmptyObject(w http.ResponseWriter, status int) {
 	httputil.WriteJSONEmptyObject(w, status)
 }
 
+// isNilProvider reports whether provider is nil, guarding both untyped nil and
+// typed nil pointers.
+func isNilProvider(provider models.Provider) bool {
+	if provider == nil {
+		return true
+	}
+	val := reflect.ValueOf(provider)
+	return val.Kind() == reflect.Pointer && val.IsNil()
+}
+
 // requireProvider verifies that provider is non-nil (guarding both untyped nil
 // and typed nil pointers). When provider is nil, it logs via h.log (if non-nil),
 // writes ErrNilProvider() with HTTP 500, and returns false.
 func (h *Handler) requireProvider(w http.ResponseWriter, provider models.Provider) bool {
-	if provider == nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
-		return false
-	}
-	if val := reflect.ValueOf(provider); val.Kind() == reflect.Pointer && val.IsNil() {
+	if isNilProvider(provider) {
 		if h != nil && h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -104,6 +111,20 @@ func providerStatus(err error) int {
 // whole point of reading it back.
 func providerStatusOrInternal(err error) int {
 	return httputil.StatusForProviderError(err, http.StatusInternalServerError)
+}
+
+const defaultProviderRetryAfterSeconds = "1"
+
+// forwardProviderRetryAfter copies the validated delta-seconds form of the
+// provider's Retry-After header onto the downstream response. The API contract
+// requires every 429 response to include a positive delay, so a missing or
+// invalid provider value falls back to one second.
+func forwardProviderRetryAfter(w http.ResponseWriter, err error) {
+	retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+	if !ok {
+		retryAfter = defaultProviderRetryAfterSeconds
+	}
+	w.Header().Set("Retry-After", retryAfter)
 }
 
 const (
@@ -145,13 +166,57 @@ func getPaginationParams(req *http.Request) (page, offset, limit int, search, or
 	return
 }
 
-// Extracts specified boolean query parameters from the request and returns a map of params and their value.
+// extractBoolQueryParams reads the named boolean query parameters from the request
+// and returns a map of each parameter to its value.
+//
+// An absent or empty parameter is reported as false, so clients may omit a flag
+// or send flag= instead of flag=false. Every non-empty value for a present
+// parameter must be a valid boolean (see strconv.ParseBool); invalid values are
+// rejected with ErrInvalidBoolQueryParam naming the offending parameter.
 func extractBoolQueryParams(r *http.Request, params ...string) (map[string]bool, error) {
-	result := make(map[string]bool)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		// ParseQuery still returns every pair it could decode. Fail only when the
+		// malformed pair belongs to one of the requested parameters, and never
+		// echo the raw query back to the caller.
+		for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+			rawName, rawValue, _ := strings.Cut(pair, "=")
+			name, nameErr := url.QueryUnescape(rawName)
+			if nameErr != nil {
+				continue
+			}
+			_, valueErr := url.QueryUnescape(rawValue)
+			if valueErr == nil && !strings.Contains(pair, ";") {
+				continue
+			}
+			for _, param := range params {
+				if name == param {
+					return nil, ErrInvalidBoolQueryParam(param, "malformed encoding")
+				}
+			}
+		}
+	}
+	result := make(map[string]bool, len(params))
 	for _, param := range params {
-		val, err := strconv.ParseBool(r.URL.Query().Get(param))
-		if err != nil {
-			val = false
+		values := query[param]
+		if len(values) == 0 {
+			result[param] = false
+			continue
+		}
+		var val bool
+		for i, value := range values {
+			parsed := false
+			if value != "" {
+				var err error
+				parsed, err = strconv.ParseBool(value)
+				if err != nil {
+					return nil, ErrInvalidBoolQueryParam(param, value)
+				}
+			}
+			if i > 0 && parsed != val {
+				return nil, ErrInvalidBoolQueryParam(param, "conflicting repeated values")
+			}
+			val = parsed
 		}
 		result[param] = val
 	}

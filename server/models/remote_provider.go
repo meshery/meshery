@@ -32,6 +32,7 @@ import (
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/encoding"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
@@ -89,23 +90,28 @@ type RemoteProvider struct {
 	SessionName   string
 	RefCookieName string
 
-	TokenStore    map[string]string
-	TokenStoreMut sync.Mutex
-	Keys          []map[string]string
+	TokenStore               map[string]string
+	TokenStoreMut            sync.Mutex
+	refreshCalls             map[[32]byte]*tokenRefreshCall
+	refreshTombstoneDuration time.Duration // Optional retention override for tests.
+	refreshHTTPClient        *http.Client
+	requestHTTPClient        *http.Client // Optional HTTP client override for tests.
+	Keys                     []map[string]string
+	keysMu                   sync.RWMutex
 
 	// mostRecentToken caches the last valid user token observed during the
 	// session so it can be reused at server shutdown to authenticate the
 	// deregistration call (DeleteMesheryConnection) and the subsequent token
 	// revocation. The anonymous global token is rejected by the remote
 	// provider for these privileged operations.
-	mostRecentToken    string
-	mostRecentTokenMut sync.RWMutex
+	mostRecentToken       string
+	mostRecentTokenMut    sync.RWMutex
+	saveConnectionTimeout time.Duration
 
-	// propertiesMu guards full-struct writes to the embedded
-	// ProviderProperties (Initialize / SetProviderProperties /
-	// VerifyAvailability) so the boot-time concurrent verification path and
-	// later refreshes (triggered by SSE subscribers) cannot tear with
-	// readers in GetProviderProperties.
+	// propertiesMu guards reads and full-struct writes to the embedded
+	// ProviderProperties. It protects snapshots and scalar getters, as well as
+	// capability checks and endpoint lookups, from concurrent initialization
+	// and refreshes (including refreshes triggered by SSE subscribers).
 	propertiesMu sync.RWMutex
 
 	LoginCookieDuration time.Duration
@@ -113,8 +119,16 @@ type RemoteProvider struct {
 	// provider and token cookie expiry bound
 	CookieDuration time.Duration
 
-	syncStopChan chan struct{}
-	syncChan     chan *userSession
+	syncStopChan        chan struct{}
+	syncChan            chan *userSession
+	pendingSyncSessions []*userSession
+	syncMu              sync.Mutex
+	syncActive          bool
+	syncCtx             context.Context
+	syncCancel          context.CancelFunc
+	syncDone            chan struct{}
+	syncStopping        bool
+	syncRestartPending  bool
 
 	// correlatesConditions records whether the remote provider was last seen
 	// applying condition correlation: the answer to the most recent create
@@ -176,7 +190,7 @@ func (l *RemoteProvider) Initialize() {
 	}
 
 	l.propertiesMu.Lock()
-	l.ProviderProperties = props
+	l.ProviderProperties = cloneProviderProperties(props)
 	l.propertiesMu.Unlock()
 }
 
@@ -195,15 +209,92 @@ func (l *RemoteProvider) VerifyAvailability(ctx context.Context) (ProviderProper
 	if err != nil {
 		return ProviderProperties{}, err
 	}
-	l.SetProviderProperties(props)
-	return props, nil
+	l.setProviderPropertiesAndReconcile(props)
+	return cloneProviderProperties(props), nil
 }
 
 func (l *RemoteProvider) SetProviderProperties(providerProperties ProviderProperties) {
+	clonedProperties := cloneProviderProperties(providerProperties)
+
 	l.propertiesMu.Lock()
 	defer l.propertiesMu.Unlock()
-	l.ProviderProperties = providerProperties
-	l.ProviderURL = providerProperties.ProviderURL
+	l.ProviderProperties = clonedProperties
+}
+
+func cloneSlice[T any](source []T) []T {
+	if source == nil {
+		return nil
+	}
+	clone := make([]T, len(source))
+	copy(clone, source)
+	return clone
+}
+
+// cloneProviderProperties creates an independent copy of provider properties.
+// RemoteProvider protects its stored value with propertiesMu, while these
+// copies prevent callers from mutating shared slices, maps, or pointers
+// outside that lock.
+func cloneProviderProperties(properties ProviderProperties) ProviderProperties {
+	clone := properties
+
+	clone.ProviderDescription = cloneSlice(properties.ProviderDescription)
+	clone.Capabilities = cloneSlice(properties.Capabilities)
+
+	if properties.Redirects != nil {
+		clone.Redirects = make(map[string]string, len(properties.Redirects))
+		for key, value := range properties.Redirects {
+			clone.Redirects[key] = value
+		}
+	}
+
+	clone.Extensions.Navigator = cloneNavigatorExtensions(properties.Extensions.Navigator)
+	clone.Extensions.UserPrefs = cloneSlice(properties.Extensions.UserPrefs)
+	clone.Extensions.GraphQL = cloneSlice(properties.Extensions.GraphQL)
+	clone.Extensions.Account = cloneAccountExtensions(properties.Extensions.Account)
+	clone.Extensions.Collaborator = cloneSlice(properties.Extensions.Collaborator)
+
+	return clone
+}
+
+func cloneBool(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
+func cloneNavigatorExtensions(extensions NavigatorExtensions) NavigatorExtensions {
+	if extensions == nil {
+		return nil
+	}
+
+	clone := make(NavigatorExtensions, len(extensions))
+	for i, extension := range extensions {
+		clone[i] = extension
+		clone[i].Link = cloneBool(extension.Link)
+		clone[i].Show = cloneBool(extension.Show)
+		clone[i].IsBeta = cloneBool(extension.IsBeta)
+		clone[i].Href.External = cloneBool(extension.Href.External)
+		clone[i].Children = cloneNavigatorExtensions(extension.Children)
+	}
+	return clone
+}
+
+func cloneAccountExtensions(extensions AccountExtensions) AccountExtensions {
+	if extensions == nil {
+		return nil
+	}
+
+	clone := make(AccountExtensions, len(extensions))
+	for i, extension := range extensions {
+		clone[i] = extension
+		clone[i].Link = cloneBool(extension.Link)
+		clone[i].Show = cloneBool(extension.Show)
+		clone[i].Href.External = cloneBool(extension.Href.External)
+		clone[i].Children = cloneAccountExtensions(extension.Children)
+	}
+	return clone
 }
 
 func (l *RemoteProvider) loadCapabilitiesFromLocalFile(filePath string) (ProviderProperties, error) {
@@ -390,25 +481,47 @@ func (l *ProviderProperties) DownloadProviderExtensionPackage(log logger.Handler
 // PackageLocation returns the location of where the package for the current
 // provider is located
 func (l *ProviderProperties) PackageLocation() string {
-	return path.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
+	return filepath.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
+}
+
+// DownloadProviderExtensionPackage downloads an extension package from one
+// consistent provider-properties snapshot.
+func (l *RemoteProvider) DownloadProviderExtensionPackage(log logger.Handler) {
+	properties := l.GetProviderProperties()
+	properties.DownloadProviderExtensionPackage(log)
+}
+
+// PackageLocation returns the location of the package for the current provider.
+func (l *RemoteProvider) PackageLocation() string {
+	l.propertiesMu.RLock()
+	defer l.propertiesMu.RUnlock()
+	return l.ProviderProperties.PackageLocation()
 }
 
 // Name - Returns Provider's friendly name
 func (l *RemoteProvider) Name() string {
+	l.propertiesMu.RLock()
+	defer l.propertiesMu.RUnlock()
 	return l.ProviderName
 }
 
 func (l *RemoteProvider) GetProviderURL() string {
+	l.propertiesMu.RLock()
+	defer l.propertiesMu.RUnlock()
 	return l.ProviderURL
 }
 
-// Description - returns a short description of the provider for display in the Provider UI
+// Description - returns a short description of the provider for display in the Provider UI.
 func (l *RemoteProvider) Description() []string {
-	return l.ProviderDescription
+	l.propertiesMu.RLock()
+	defer l.propertiesMu.RUnlock()
+	return cloneSlice(l.ProviderDescription)
 }
 
 // GetProviderType - Returns ProviderType
 func (l *RemoteProvider) GetProviderType() ProviderType {
+	l.propertiesMu.RLock()
+	defer l.propertiesMu.RUnlock()
 	return l.ProviderType
 }
 
@@ -421,27 +534,168 @@ func (l *RemoteProvider) GetProviderType() ProviderType {
 func (l *RemoteProvider) GetProviderProperties() ProviderProperties {
 	l.propertiesMu.RLock()
 	defer l.propertiesMu.RUnlock()
-	return l.ProviderProperties
+	return cloneProviderProperties(l.ProviderProperties)
 }
 
-// SyncPreferences - used to sync preferences with the remote provider
+// supportsFeature checks the current capability set while holding the
+// provider-properties read lock.
+func (l *RemoteProvider) supportsFeature(feature Feature) bool {
+	l.propertiesMu.RLock()
+	defer l.propertiesMu.RUnlock()
+	return l.Capabilities.IsSupported(feature)
+}
+
+// endpointForFeature returns the endpoint from the current capability set
+// while holding the provider-properties read lock.
+func (l *RemoteProvider) endpointForFeature(feature Feature) (string, bool) {
+	l.propertiesMu.RLock()
+	defer l.propertiesMu.RUnlock()
+	return l.Capabilities.GetEndpointForFeature(feature)
+}
+
+// SyncPreferences starts the remote preference synchronization worker when
+// the provider advertises the SyncPrefs capability.
 func (l *RemoteProvider) SyncPreferences() {
-	if !l.Capabilities.IsSupported(SyncPrefs) {
+	l.syncMu.Lock()
+	if !l.supportsFeature(SyncPrefs) {
+		l.syncMu.Unlock()
 		return
 	}
 
-	l.syncStopChan = make(chan struct{})
-	l.syncChan = make(chan *userSession, 100)
+	if l.syncActive {
+		// A capability update can request a restart while the previous
+		// worker is still shutting down. Preserve that request.
+		if l.syncStopping {
+			l.syncRestartPending = true
+		}
+		l.syncMu.Unlock()
+		return
+	}
+
+	l.startSyncPreferencesLocked()
+	l.syncMu.Unlock()
+}
+
+// startSyncPreferencesLocked starts a worker. The caller must hold syncMu.
+func (l *RemoteProvider) startSyncPreferencesLocked() {
+	ctx, cancel := context.WithCancel(context.Background())
+	stopChan := make(chan struct{})
+	syncChan := make(chan *userSession, 100)
+	done := make(chan struct{})
+
+	l.syncCtx = ctx
+	l.syncCancel = cancel
+	l.syncStopChan = stopChan
+	l.syncChan = syncChan
+	l.syncDone = done
+	l.syncActive = true
+	l.syncStopping = false
+
 	go func() {
+		var inFlight *userSession
+
+		defer func() {
+			if ctx.Err() != nil {
+				// Preserve the interrupted request first, then the channel's
+				// buffered entries, then anything already waiting in the FIFO.
+				l.syncMu.Lock()
+				pending := make([]*userSession, 0,
+					len(l.pendingSyncSessions)+len(syncChan)+1)
+
+				if inFlight != nil {
+					pending = append(pending, inFlight)
+				}
+
+				for {
+					select {
+					case queued := <-syncChan:
+						if queued != nil {
+							pending = append(pending, queued)
+						}
+					default:
+						pending = append(pending, l.pendingSyncSessions...)
+						l.pendingSyncSessions = pending
+						l.syncMu.Unlock()
+						close(done)
+						return
+					}
+				}
+			}
+
+			close(done)
+		}()
+
 		for {
+			// Refill the worker channel without blocking while holding syncMu.
+			l.syncMu.Lock()
+			for len(l.pendingSyncSessions) > 0 && len(syncChan) < cap(syncChan) {
+				syncChan <- l.pendingSyncSessions[0]
+				l.pendingSyncSessions = l.pendingSyncSessions[1:]
+			}
+			l.syncMu.Unlock()
+
 			select {
-			case uSess := <-l.syncChan:
-				l.executePrefSync(uSess.token, uSess.session)
-			case <-l.syncStopChan:
+			case <-ctx.Done():
 				return
+			case uSess := <-syncChan:
+				if uSess == nil {
+					continue
+				}
+
+				inFlight = uSess
+				if ctx.Err() != nil {
+					return
+				}
+
+				acknowledged := l.executePrefSync(ctx, uSess.token, uSess.session)
+				if acknowledged {
+					// The remote provider accepted this preference. Clear it
+					// before checking cancellation so shutdown cannot replay it.
+					inFlight = nil
+				}
+				if ctx.Err() != nil {
+					return
+				}
+
+				// Preserve existing behavior for ordinary remote failures.
+				// Only cancellation before acknowledgement replays the item.
+				inFlight = nil
 			}
 		}
 	}()
+}
+
+// setProviderPropertiesAndReconcile publishes a capability snapshot and
+// reconciles the preference worker as one serialized lifecycle operation.
+// The caller never waits for worker shutdown while holding syncMu.
+func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderProperties) {
+	keepsSyncPrefs := props.Capabilities.IsSupported(SyncPrefs)
+
+	l.syncMu.Lock()
+	// Cancel before publishing a snapshot that removes SyncPrefs. A worker
+	// that has dequeued an item but has not yet checked the capability will
+	// then observe cancellation and replay its in-flight item during shutdown.
+	var done chan struct{}
+	if !keepsSyncPrefs {
+		done = l.stopSyncPreferencesLocked()
+	}
+
+	l.SetProviderProperties(props)
+
+	if keepsSyncPrefs {
+		if l.syncActive {
+			if l.syncStopping {
+				l.syncRestartPending = true
+			}
+		} else {
+			l.startSyncPreferencesLocked()
+		}
+		l.syncMu.Unlock()
+		return
+	}
+
+	l.syncMu.Unlock()
+	l.waitForSyncPreferencesStop(done)
 }
 
 // GetProviderCapabilities returns all of the provider properties
@@ -475,40 +729,95 @@ func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *htt
 	}
 }
 
-// StopSyncPreferences - used to stop sync preferences
-//
-// Safe to call even when SyncPreferences was never activated: with the
-// concurrent-availability refactor, capabilities may load after the boot
-// loop has already returned, so the post-probe SyncPreferences activation
-// runs asynchronously. The nil-channel guard prevents a shutdown defer
-// from blocking forever sending to an uninitialized syncStopChan in
-// the race where SyncPrefs became supported but SyncPreferences never
-// ran (e.g. shutdown raced with VerifyAll).
-func (l *RemoteProvider) StopSyncPreferences() {
-	if !l.Capabilities.IsSupported(SyncPrefs) {
-		return
+// stopSyncPreferencesLocked initiates worker shutdown. The caller must hold
+// syncMu. A stop request supersedes any previously pending restart.
+func (l *RemoteProvider) stopSyncPreferencesLocked() chan struct{} {
+	if !l.syncActive {
+		return nil
 	}
-	if l.syncStopChan == nil {
-		return
+
+	l.syncRestartPending = false
+	if !l.syncStopping {
+		l.syncStopping = true
+
+		if l.syncStopChan != nil {
+			close(l.syncStopChan)
+			l.syncStopChan = nil
+		}
+		if l.syncCancel != nil {
+			l.syncCancel()
+		}
 	}
-	l.syncStopChan <- struct{}{}
+
+	return l.syncDone
 }
 
-func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
-	ep, exists := l.Capabilities.GetEndpointForFeature(SyncPrefs)
+// waitForSyncPreferencesStop waits for worker exit and finalizes its state.
+// It must be called without holding syncMu.
+func (l *RemoteProvider) waitForSyncPreferencesStop(done chan struct{}) {
+	if done != nil {
+		<-done
+	}
+
+	l.syncMu.Lock()
+	if l.syncDone == done && l.syncStopping {
+		shouldRestart := l.syncRestartPending &&
+			l.supportsFeature(SyncPrefs)
+
+		l.syncActive = false
+		l.syncCtx = nil
+		l.syncCancel = nil
+		l.syncDone = nil
+		l.syncChan = nil
+		l.syncStopChan = nil
+		l.syncStopping = false
+		l.syncRestartPending = false
+
+		if shouldRestart {
+			l.startSyncPreferencesLocked()
+		}
+	}
+	l.syncMu.Unlock()
+}
+
+// StopSyncPreferences cancels the worker and waits for its in-flight request
+// to finish before allowing another worker to start.
+func (l *RemoteProvider) StopSyncPreferences() {
+	l.syncMu.Lock()
+	done := l.stopSyncPreferencesLocked()
+	l.syncMu.Unlock()
+
+	l.waitForSyncPreferencesStop(done)
+}
+
+func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string, sess *Preference) bool {
+	ep, exists := l.endpointForFeature(SyncPrefs)
 	if !exists {
-		l.Log.Warn(ErrInvalidCapability("SyncPrefs", l.ProviderName))
-		return
+		l.Log.Warn(ErrInvalidCapability("SyncPrefs", l.Name()))
+		return false
 	}
 
 	bd, err := json.Marshal(sess)
 	if err != nil {
 		l.Log.Error(ErrMarshal(err, "preference data"))
-		return
+		return false
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	req, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bytes.NewReader(bd))
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		l.Log.Error(ErrUnreachableRemoteProvider(err))
+		return false
+	}
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPut,
+		remoteProviderURL.String(),
+		bytes.NewReader(bd),
+	)
+	if err != nil {
+		l.Log.Error(err)
+		return false
+	}
 
 	// tokenString, err := l.GetToken(req)
 	// if err != nil {
@@ -516,28 +825,35 @@ func (l *RemoteProvider) executePrefSync(tokenString string, sess *Preference) {
 	// 	return nil, err
 	// }
 	resp, err := l.DoRequest(req, tokenString)
+	if resp != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			l.Log.Error(ErrUnreachableRemoteProvider(err))
-			return
+			return false
 		}
 		l.Log.Error(ErrPost(err, "user preference data", 0))
-		return
+		return false
 	}
 	if resp.StatusCode != http.StatusCreated {
 		err = ErrPost(fmt.Errorf("status code: %d. ", resp.StatusCode), "user preference data", resp.StatusCode)
 		l.Log.Error(err)
+		return false
 	}
+	return true
 }
 
 func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http.Request, res http.ResponseWriter) {
 	providerProperties := l.GetProviderProperties()
-	providerURL, _ := url.Parse(l.GetProviderURL())
+	providerURL, _ := url.Parse(providerProperties.ProviderURL)
 	errorUI := "/error"
 	ep, exists := providerProperties.Capabilities.GetEndpointForFeature(PersistAnonymousUser)
 
 	if !exists {
-		err := ErrInvalidCapability("PersistAnonymousUser", l.Name())
+		err := ErrInvalidCapability("PersistAnonymousUser", providerProperties.ProviderName)
 		l.Log.Error(err)
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
@@ -739,12 +1055,11 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 
 // GetUserDetails - returns the user details
 func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
-	if !l.Capabilities.IsSupported(UsersProfile) {
+	ep, exists := l.endpointForFeature(UsersProfile)
+	if !exists {
 		l.Log.Warn(ErrOperationNotAvailable)
-		return &User{}, ErrInvalidCapability("UserProfile", l.ProviderName)
+		return &User{}, ErrInvalidCapability("UserProfile", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(UsersProfile)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -803,13 +1118,12 @@ func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, 
 		// the response shape instead of every caller racing to 404.
 		return nil, ErrUserIsSystemInstance
 	}
-	if !l.Capabilities.IsSupported(UsersProfile) {
-		err := ErrInvalidCapability("UsersProfile", l.ProviderName)
+	ep, hasCapability := l.endpointForFeature(UsersProfile)
+	if !hasCapability {
+		err := ErrInvalidCapability("UsersProfile", l.Name())
 		l.Log.Warn(err)
 		return []byte{}, err
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(UsersProfile)
 
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, userID))
 	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
@@ -846,13 +1160,13 @@ func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, 
 }
 
 func (l *RemoteProvider) GetUsers(token, page, pageSize, search, order, filter string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(UsersIdentity) {
+	ep, hasCapability := l.endpointForFeature(UsersIdentity)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("UsersIdentity", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("UsersIdentity", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(UsersIdentity)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -902,13 +1216,19 @@ func (l *RemoteProvider) GetUsers(token, page, pageSize, search, order, filter s
 
 // GetUsersKeys returns keys from a user via /api/identity/users/keys
 func (l *RemoteProvider) GetUsersKeys(token, page, pageSize, search, order, filter string, orgID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(UsersKeys) {
+	providerProperties := l.GetProviderProperties()
+	if !providerProperties.Capabilities.IsSupported(UsersKeys) {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("UsersKeys", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("UsersKeys", providerProperties.ProviderName)
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistOrganizations)
+	ep, hasCapability := providerProperties.Capabilities.GetEndpointForFeature(PersistOrganizations)
+	if !hasCapability {
+		err := ErrInvalidCapability("PersistOrganizations", providerProperties.ProviderName)
+		l.Log.Warn(err)
+		return []byte{}, err
+	}
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + orgID + "/users/keys")
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -970,7 +1290,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 		}
 		l.Log.Info("Token verification and introspection failed, attempting refresh")
 		// Both failed — attempt token refresh as last resort
-		newts, refreshErr := l.refreshToken(ts)
+		newts, refreshErr := l.refreshToken(req.Context(), ts)
 		if refreshErr != nil {
 			l.Log.Error(ErrTokenRefresh(refreshErr))
 			return ErrTokenRefresh(refreshErr)
@@ -993,7 +1313,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 		if introspectErr := l.introspectToken(ts); introspectErr != nil {
 			l.Log.Info("Token introspection failed, attempting refresh")
 			// Introspection failed — attempt token refresh before giving up
-			newts, refreshErr := l.refreshToken(ts)
+			newts, refreshErr := l.refreshToken(req.Context(), ts)
 			if refreshErr != nil {
 				l.Log.Error(ErrTokenRefresh(refreshErr))
 				return ErrTokenRefresh(refreshErr)
@@ -1213,11 +1533,11 @@ func (l *RemoteProvider) GetK8sContexts(token, page, pageSize, search, order str
 	}
 	mi := MesheryInstanceID.String()
 	l.Log.Info("attempting to fetch kubernetes contexts from cloud for Meshery instance: ", mi)
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s?kind=kubernetes", l.RemoteProviderURL, ep))
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -1266,6 +1586,12 @@ func (l *RemoteProvider) GetK8sContexts(token, page, pageSize, search, order str
 			for _, c := range cp.Connections {
 				ctx, err := K8sContextFromConnection(Provider(l), token, c)
 				if err != nil {
+					// One unsafe credential must not take the whole listing
+					// down; it simply cannot be used to build a client.
+					if c != nil && meshkiterrors.GetCode(err) == ErrUnsafeKubeCredentialCode {
+						l.Log.Warn(fmt.Errorf("skipping Kubernetes connection %q: %w", c.Name, err))
+						continue
+					}
 					if c == nil {
 						return nil, fmt.Errorf("failed to convert remote Kubernetes connection: %w", err)
 					}
@@ -1327,9 +1653,9 @@ func (l *RemoteProvider) LoadAllK8sContext(token string) ([]*K8sContext, error) 
 func (l *RemoteProvider) GetK8sContext(token, connectionID string) (K8sContext, error) {
 	l.Log.Info("attempting to fetch kubernetes context from cloud for connection id: ", connectionID)
 
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	if !l.supportsFeature(PersistConnection) {
 		l.Log.Error(ErrOperationNotAvailable)
-		return K8sContext{}, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return K8sContext{}, ErrInvalidCapability("PersistConnection", l.Name())
 	}
 
 	connID := uuid.FromStringOrNil(connectionID)
@@ -1355,13 +1681,12 @@ func (l *RemoteProvider) GetK8sContext(token, connectionID string) (K8sContext, 
 
 // FetchResults - fetches results for profile id from provider backend
 func (l *RemoteProvider) FetchResults(tokenVal string, page, pageSize, search, order, profileID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistPerformanceProfiles) {
+	ep, hasCapability := l.endpointForFeature(PersistPerformanceProfiles)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("PersistPerformanceProfiles", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistPerformanceProfiles", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistPerformanceProfiles)
 
 	l.Log.Info("attempting to fetch results from cloud")
 
@@ -1414,12 +1739,11 @@ func (l *RemoteProvider) FetchResults(tokenVal string, page, pageSize, search, o
 
 // FetchAllResults - fetches results from provider backend
 func (l *RemoteProvider) FetchAllResults(tokenString string, page, pageSize, search, order, from, to string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistResults) {
+	ep, hasCapability := l.endpointForFeature(PersistResults)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("Persist Results", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Persist Results", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistResults)
 
 	l.Log.Info("Fetching results from remote provider.")
 
@@ -1474,12 +1798,11 @@ func (l *RemoteProvider) FetchAllResults(tokenString string, page, pageSize, sea
 
 // FetchSmiResults - fetches results from provider backend
 func (l *RemoteProvider) FetchSmiResults(req *http.Request, page, pageSize, search, order string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistSMIResults) {
+	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("PersistSMIResults", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSMIResults)
 
 	l.Log.Info("attempting to fetch SMI conformance results from remote provider")
 
@@ -1530,12 +1853,11 @@ func (l *RemoteProvider) FetchSmiResults(req *http.Request, page, pageSize, sear
 
 // FetchSmiResult - fetches single result from provider backend with given id
 func (l *RemoteProvider) FetchSmiResult(req *http.Request, page, pageSize, search, order string, resultID core.Uuid) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistSMIResults) {
+	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("PersistSMIResults", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSMIResults)
 
 	l.Log.Info("attempting to fetch smi result from cloud for id: ", resultID)
 
@@ -1586,12 +1908,11 @@ func (l *RemoteProvider) FetchSmiResult(req *http.Request, page, pageSize, searc
 
 // GetResult - fetches result from provider backend for the given result id
 func (l *RemoteProvider) GetResult(tokenVal string, resultID core.Uuid) (*MesheryResult, error) {
-	if !l.Capabilities.IsSupported(PersistResult) {
+	ep, hasCapability := l.endpointForFeature(PersistResult)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistResult", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistResult", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistResult)
 
 	l.Log.Info("attempting to fetch result from cloud for id: ", resultID)
 
@@ -1638,12 +1959,11 @@ func (l *RemoteProvider) GetResult(tokenVal string, resultID core.Uuid) (*Mesher
 
 // PublishResults - publishes results to the provider backend synchronously
 func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult, profileID string) (string, error) {
-	if !l.Capabilities.IsSupported(PersistPerformanceProfiles) {
+	ep, hasCapability := l.endpointForFeature(PersistPerformanceProfiles)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return "", ErrInvalidCapability("PersistPerformanceProfiles", l.ProviderName)
+		return "", ErrInvalidCapability("PersistPerformanceProfiles", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistPerformanceProfiles)
 
 	data, err := json.Marshal(result)
 	if err != nil {
@@ -1699,12 +2019,11 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 
 // PublishSmiResults - publishes results to the provider backend synchronously
 func (l *RemoteProvider) PublishSmiResults(result *SmiResult) (string, error) {
-	if !l.Capabilities.IsSupported(PersistSMIResults) {
+	ep, hasCapability := l.endpointForFeature(PersistSMIResults)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return "", ErrInvalidCapability("PersistSMIResults", l.ProviderName)
+		return "", ErrInvalidCapability("PersistSMIResults", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSMIResults)
 
 	data, err := json.Marshal(result)
 	if err != nil {
@@ -1803,10 +2122,10 @@ func (l *RemoteProvider) PersistSystemEvent(event events.Event) (PersistedEvent,
 // persistEventRemote sends an event to the remote provider for persistence and
 // returns the event as the remote provider stored it.
 func (l *RemoteProvider) persistEventRemote(event events.Event, tokenString string) (PersistedEvent, error) {
-	if !l.Capabilities.IsSupported(PersistEvents) {
-		return PersistedEvent{}, ErrInvalidCapability("PersistEvents", l.ProviderName)
+	ep, hasCapability := l.endpointForFeature(PersistEvents)
+	if !hasCapability {
+		return PersistedEvent{}, ErrInvalidCapability("PersistEvents", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEvents)
 
 	data, err := json.Marshal(event)
 	if err != nil {
@@ -1889,12 +2208,10 @@ func recordedNothingNew(disposition EventDisposition) bool {
 }
 
 func (l *RemoteProvider) GetEvents(token string, eventsFilter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*EventsResponse, error) {
-	if !l.Capabilities.IsSupported(PersistEvents) {
-		l.Log.Error(ErrInvalidCapability("PersistEvents", l.ProviderName))
-		return nil, ErrInvalidCapability("PersistEvents", l.ProviderName)
+	if !l.supportsFeature(PersistEvents) {
+		l.Log.Error(ErrInvalidCapability("PersistEvents", l.Name()))
+		return nil, ErrInvalidCapability("PersistEvents", l.Name())
 	}
-
-	// ep, _ := l.Capabilities.GetEndpointForFeature(PersistEvents)
 
 	l.Log.Info("attempting to fetch events from remote provider")
 
@@ -1949,11 +2266,20 @@ func (l *RemoteProvider) GetEvents(token string, eventsFilter *events.EventsFilt
 		return nil, ErrUnmarshal(err, "Events Response")
 	}
 
+	// A remote provider may send null (or omit) data and countBySeverityLevel
+	// when there are no events. A nil slice encodes as JSON null, which breaks
+	// the UI; normalize to empty slices, as the local provider does.
 	eventsResponse.Events = response.Data
+	if eventsResponse.Events == nil {
+		eventsResponse.Events = []*events.Event{}
+	}
 	eventsResponse.Page = response.Page
 	eventsResponse.TotalCount = response.TotalCount
 	eventsResponse.PageSize = response.PageSize
 	eventsResponse.CountBySeverityLevel = response.CountBySeverityLevel
+	if eventsResponse.CountBySeverityLevel == nil {
+		eventsResponse.CountBySeverityLevel = []*CountBySeverityLevel{}
+	}
 	eventsResponse.ReadCount = response.ReadCount
 
 	return eventsResponse, nil
@@ -1964,12 +2290,11 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 	eventTypes := EventTypesResponse{}
 
-	if !l.Capabilities.IsSupported(PersistEvents) {
-		l.Log.Error(ErrInvalidCapability("PersistEvents", l.ProviderName))
-		return eventTypes, ErrInvalidCapability("PersistEvents", l.ProviderName)
+	_, hasCapability := l.endpointForFeature(PersistEvents)
+	if !hasCapability {
+		l.Log.Error(ErrInvalidCapability("PersistEvents", l.Name()))
+		return eventTypes, ErrInvalidCapability("PersistEvents", l.Name())
 	}
-
-	// ep, _ := l.Capabilities.GetEndpointForFeature(PersistEvents)
 
 	l.Log.Info("attempting to fetch events types from remote provider")
 
@@ -2028,9 +2353,9 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, status string) error {
 
-	if !l.Capabilities.IsSupported(PersistEvents) {
-		l.Log.Error(ErrInvalidCapability("PersistEvents", l.ProviderName))
-		return ErrInvalidCapability("PersistEvents", l.ProviderName)
+	if !l.supportsFeature(PersistEvents) {
+		l.Log.Error(ErrInvalidCapability("PersistEvents", l.Name()))
+		return ErrInvalidCapability("PersistEvents", l.Name())
 	}
 
 	l.Log.Info("attempting to update event status in remote provider for event ID: ", eventID)
@@ -2062,9 +2387,9 @@ func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, stat
 
 func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uuid, status string) error {
 
-	if !l.Capabilities.IsSupported(PersistEvents) {
-		l.Log.Error(ErrInvalidCapability("PersistEvents", l.ProviderName))
-		return ErrInvalidCapability("PersistEvents", l.ProviderName)
+	if !l.supportsFeature(PersistEvents) {
+		l.Log.Error(ErrInvalidCapability("PersistEvents", l.Name()))
+		return ErrInvalidCapability("PersistEvents", l.Name())
 	}
 
 	l.Log.Info("attempting to bulk update event status in remote provider for event IDs: ", eventIDs)
@@ -2095,10 +2420,52 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 	return nil
 }
 
+func (l *RemoteProvider) MarkAllEventsRead(ctx context.Context, token string, _ core.Uuid) error {
+	providerProperties := l.GetProviderProperties()
+	if !providerProperties.Capabilities.IsSupported(PersistEvents) {
+		err := ErrInvalidCapability("PersistEvents", providerProperties.ProviderName)
+		l.Log.Error(err)
+		return err
+	}
+
+	remoteProviderURL, err := url.JoinPath(l.RemoteProviderURL, "api/events/mark-all-read")
+	if err != nil {
+		return ErrPost(err, "mark all events read", 0)
+	}
+
+	cReq, err := http.NewRequestWithContext(ctx, http.MethodPost, remoteProviderURL, nil)
+	if err != nil {
+		return ErrPost(err, "mark all events read", 0)
+	}
+
+	resp, err := l.DoRequest(cReq, token)
+	if err != nil {
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		providerErr := ErrPost(
+			errors.New("error marking all events as read with the remote provider"),
+			"mark all events read",
+			resp.StatusCode,
+		)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+		}
+		return providerErr
+	}
+
+	return nil
+}
+
 func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
-	if !l.Capabilities.IsSupported(PersistEvents) {
-		l.Log.Error(ErrInvalidCapability("PersistEvents", l.ProviderName))
-		return ErrInvalidCapability("PersistEvents", l.ProviderName)
+	if !l.supportsFeature(PersistEvents) {
+		l.Log.Error(ErrInvalidCapability("PersistEvents", l.Name()))
+		return ErrInvalidCapability("PersistEvents", l.Name())
 	}
 
 	l.Log.Info("attempting to delete event in remote provider for event ID: ", eventID)
@@ -2120,9 +2487,9 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 }
 
 func (l *RemoteProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) error {
-	if !l.Capabilities.IsSupported(PersistEvents) {
-		l.Log.Error(ErrInvalidCapability("PersistEvents", l.ProviderName))
-		return ErrInvalidCapability("PersistEvents", l.ProviderName)
+	if !l.supportsFeature(PersistEvents) {
+		l.Log.Error(ErrInvalidCapability("PersistEvents", l.Name()))
+		return ErrInvalidCapability("PersistEvents", l.Name())
 	}
 
 	l.Log.Info("attempting to bulk delete events in remote provider for event IDs: ", eventIDs)
@@ -2154,12 +2521,11 @@ func (l *RemoteProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) er
 
 // PublishMetrics - publishes metrics to the provider backend asynchronously
 func (l *RemoteProvider) PublishMetrics(tokenString string, result *MesheryResult) error {
-	if !l.Capabilities.IsSupported(PersistMetrics) {
-		l.Log.Error(ErrInvalidCapability("PersistMetrics", l.ProviderName))
-		return ErrInvalidCapability("PersistMetrics", l.ProviderName)
+	ep, hasCapability := l.endpointForFeature(PersistMetrics)
+	if !hasCapability {
+		l.Log.Error(ErrInvalidCapability("PersistMetrics", l.Name()))
+		return ErrInvalidCapability("PersistMetrics", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMetrics)
 
 	data, err := json.Marshal(result)
 	if err != nil {
@@ -2199,12 +2565,11 @@ func (l *RemoteProvider) PublishMetrics(tokenString string, result *MesheryResul
 }
 
 func (l *RemoteProvider) SaveMesheryPatternResource(token string, resource *PatternResource) (*PatternResource, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatternResources) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatternResources)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryDesignResources", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryDesignResources", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatternResources)
 
 	data, err := json.Marshal(resource)
 	if err != nil {
@@ -2248,12 +2613,11 @@ func (l *RemoteProvider) SaveMesheryPatternResource(token string, resource *Patt
 }
 
 func (l *RemoteProvider) GetMesheryPatternResource(token, resourceID string) (*PatternResource, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatternResources) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatternResources)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryPatternResources", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryPatternResources", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatternResources)
 
 	l.Log.Info("attempting to fetch design resource from cloud for id: ", resourceID)
 
@@ -2302,12 +2666,12 @@ func (l *RemoteProvider) GetMesheryPatternResources(
 	typ,
 	oamType string,
 ) (*PatternResourcePage, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatternResources) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatternResources)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatternResources, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatternResources, l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatternResources)
 	l.Log.Debug("Fetching designs resource from remote provider.")
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
@@ -2376,11 +2740,10 @@ func (l *RemoteProvider) GetMesheryPatternResources(
 }
 
 func (l *RemoteProvider) DeleteMesheryPatternResource(token, resourceID string) error {
-	if !l.Capabilities.IsSupported(PersistMesheryPatternResources) {
-		return ErrInvalidCapability("PersistMesheryPatternResources", l.ProviderName)
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatternResources)
+	if !hasCapability {
+		return ErrInvalidCapability("PersistMesheryPatternResources", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatternResources)
 
 	l.Log.Info("Fetching design from remote provider for ID: ", resourceID)
 
@@ -2409,7 +2772,7 @@ func (l *RemoteProvider) DeleteMesheryPatternResource(token, resourceID string) 
 }
 
 func (l *RemoteProvider) SaveMesheryPatternSourceContent(tokenString string, patternID string, sourceContent []byte) error {
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
+	ep, _ := l.endpointForFeature(PersistMesheryPatterns)
 
 	l.Log.Debug("Pattern Content size ", len(sourceContent))
 	bf := bytes.NewBuffer(sourceContent)
@@ -2441,11 +2804,10 @@ func (l *RemoteProvider) SaveMesheryPatternSourceContent(tokenString string, pat
 
 // SaveMesheryPattern saves given pattern with the provider
 func (l *RemoteProvider) SaveMesheryPattern(tokenString string, pattern *MesheryPattern) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatterns) {
-		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.ProviderName)
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
+	if !hasCapability {
+		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
 
 	// Wrapper key is `patternData` (camelCase) to match the canonical
 	// schema contract published in meshery/schemas and consumed by
@@ -2504,28 +2866,27 @@ func (l *RemoteProvider) SaveMesheryPattern(tokenString string, pattern *Meshery
 
 	switch resp.StatusCode {
 	case http.StatusRequestEntityTooLarge:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Design file is too large to upload. Reduce the file size and try again", pattern.Name, l.ProviderName), "", resp.StatusCode)
+		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Design file is too large to upload. Reduce the file size and try again", pattern.Name, l.Name()), "", resp.StatusCode)
 		return bdr, err
 	case http.StatusUnauthorized:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Unauthorized access. Check your permissions", pattern.Name, l.ProviderName), "", resp.StatusCode)
+		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Unauthorized access. Check your permissions", pattern.Name, l.Name()), "", resp.StatusCode)
 		return bdr, err
 	case http.StatusBadRequest:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Bad request. The design might be corrupt", pattern.Name, l.ProviderName), "", resp.StatusCode)
+		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Bad request. The design might be corrupt", pattern.Name, l.Name()), "", resp.StatusCode)
 		return bdr, err
 	default:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s. Check if the design is valid or undo recent changes", pattern.Name, l.ProviderName), "", resp.StatusCode)
+		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s. Check if the design is valid or undo recent changes", pattern.Name, l.Name()), "", resp.StatusCode)
 		return bdr, err
 	}
 }
 
 // GetMesheryPatterns gives the patterns stored with the provider
 func (l *RemoteProvider) GetMesheryPatterns(tokenString string, page, pageSize, search, order, updatedAfter string, visibility []string, includeMetrics string, populate []string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatterns) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.ProviderName)
+		return []byte{}, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
 
 	l.Log.Info("attempting to fetch designs from cloud")
 
@@ -2593,12 +2954,11 @@ func (l *RemoteProvider) GetMesheryPatterns(tokenString string, page, pageSize, 
 
 // GetCatalogMesheryPatterns gives the catalog patterns stored with the provider
 func (l *RemoteProvider) GetCatalogMesheryPatterns(tokenString string, page, pageSize, search, order, includeMetrics string, populate, class, technology, patternType, orgID, workspaceID, userid []string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(MesheryPatternsCatalog) {
+	ep, hasCapability := l.endpointForFeature(MesheryPatternsCatalog)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("MesheryPatternsCatalog", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("MesheryPatternsCatalog", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(MesheryPatternsCatalog)
 
 	l.Log.Info("attempting to fetch catalog designs from cloud")
 
@@ -2689,12 +3049,12 @@ func (l *RemoteProvider) GetCatalogMesheryPatterns(tokenString string, page, pag
 
 // GetMesheryPattern gets pattern for the given patternID
 func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, includeMetrics string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatterns) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryPatterns", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryPatterns", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
 	l.Log.Info("attempting to fetch design from cloud for id: ", patternID)
 
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, patternID))
@@ -2746,12 +3106,11 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 
 // DeleteMesheryPattern deletes a meshery pattern with the given id
 func (l *RemoteProvider) DeleteMesheryPattern(req *http.Request, patternID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatterns) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
 
 	l.Log.Info("attempting to fetch design from cloud for id: ", patternID)
 
@@ -2794,12 +3153,11 @@ func (l *RemoteProvider) DeleteMesheryPattern(req *http.Request, patternID strin
 
 // CloneMesheryPattern clones a meshery pattern with the given id
 func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string, clonePatternRequest *MesheryClonePatternRequestBody) ([]byte, error) {
-	if !l.Capabilities.IsSupported(CloneMesheryPatterns) {
+	ep, hasCapability := l.endpointForFeature(CloneMesheryPatterns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", CloneMesheryPatterns, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", CloneMesheryPatterns, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(CloneMesheryPatterns)
 
 	l.Log.Info("attempting to clone design from cloud for id: ", patternID)
 
@@ -2852,12 +3210,11 @@ func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string
 
 // PublishCatalogPattern publishes a meshery pattern with the given id to catalog
 func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPatternRequest *MesheryCatalogPatternRequestBody) ([]byte, error) {
-	if !l.Capabilities.IsSupported(MesheryPatternsCatalog) {
+	ep, hasCapability := l.endpointForFeature(MesheryPatternsCatalog)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryPatternsCatalog, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryPatternsCatalog, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(MesheryPatternsCatalog)
 
 	l.Log.Info("attempting to publish design with id: ", publishPatternRequest.ID)
 
@@ -2907,12 +3264,11 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 
 // UnPublishCatalogPattern unpublishes a meshery pattern with the given id to catalog
 func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatternRequest *MesheryCatalogPatternRequestBody) ([]byte, error) {
-	if !l.Capabilities.IsSupported(MesheryPatternsCatalog) {
+	ep, hasCapability := l.endpointForFeature(MesheryPatternsCatalog)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryPatternsCatalog, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryPatternsCatalog, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(MesheryPatternsCatalog)
 
 	l.Log.Info("attempting to unpubish design with id: ", publishPatternRequest.ID)
 
@@ -2962,9 +3318,10 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 
 // DeleteMesheryPatterns deletes meshery patterns with the given ids and names
 func (l *RemoteProvider) DeleteMesheryPatterns(req *http.Request, patterns MesheryPatternDeleteRequestBody) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatterns) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.Name())
 	}
 
 	var reqBodyBuffer bytes.Buffer
@@ -2972,8 +3329,6 @@ func (l *RemoteProvider) DeleteMesheryPatterns(req *http.Request, patterns Meshe
 		err = ErrEncoding(err, "pattern delete request")
 		l.Log.Error(err)
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
 
 	// Create remote provider-url
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
@@ -3017,12 +3372,11 @@ func (l *RemoteProvider) DeleteMesheryPatterns(req *http.Request, patterns Meshe
 }
 
 func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path string, save bool) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatterns) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryPatterns", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryPatterns", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
 
 	data, err := json.Marshal(map[string]interface{}{
 		"url":  resourceURL,
@@ -3078,12 +3432,11 @@ func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path 
 
 // SaveMesheryFilter saves given filter with the provider
 func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFilter) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryFilters) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryFilters", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryFilters)
 
 	data, err := json.Marshal(map[string]interface{}{
 		"filterData": filter,
@@ -3132,12 +3485,11 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 
 // GetMesheryFilters gives the filters stored with the provider
 func (l *RemoteProvider) GetMesheryFilters(tokenString string, page, pageSize, search, order string, visibility []string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryFilters) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("PersistMesheryFilters", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryFilters)
 
 	l.Log.Info("attempting to fetch filters from cloud")
 
@@ -3192,12 +3544,11 @@ func (l *RemoteProvider) GetMesheryFilters(tokenString string, page, pageSize, s
 
 // GetCatalogMesheryFilters gives the catalog filters stored with the provider
 func (l *RemoteProvider) GetCatalogMesheryFilters(tokenString string, page, pageSize, search, order string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(MesheryFiltersCatalog) {
+	ep, hasCapability := l.endpointForFeature(MesheryFiltersCatalog)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("MesheryFiltersCatalog", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("MesheryFiltersCatalog", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(MesheryFiltersCatalog)
 
 	l.Log.Info("attempting to fetch catalog filters from cloud")
 
@@ -3245,12 +3596,11 @@ func (l *RemoteProvider) GetCatalogMesheryFilters(tokenString string, page, page
 
 // GetMesheryFilterFile gets filter for the given filterID without the metadata
 func (l *RemoteProvider) GetMesheryFilterFile(req *http.Request, filterID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryFilters) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryFilters", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryFilters)
 
 	l.Log.Info("attempting to fetch filter from cloud for id: ", filterID)
 
@@ -3288,12 +3638,11 @@ func (l *RemoteProvider) GetMesheryFilterFile(req *http.Request, filterID string
 
 // GetMesheryFilter gets filter for the given filterID
 func (l *RemoteProvider) GetMesheryFilter(req *http.Request, filterID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryFilters) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryFilters", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryFilters)
 
 	l.Log.Info("attempting to fetch filter from cloud for id: ", filterID)
 
@@ -3329,12 +3678,11 @@ func (l *RemoteProvider) GetMesheryFilter(req *http.Request, filterID string) ([
 
 // DeleteMesheryFilter deletes a meshery filter with the given id
 func (l *RemoteProvider) DeleteMesheryFilter(req *http.Request, filterID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryFilters) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryFilters", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryFilters)
 
 	l.Log.Info("attempting to fetch filter from cloud for id: ", filterID)
 
@@ -3374,12 +3722,11 @@ func (l *RemoteProvider) DeleteMesheryFilter(req *http.Request, filterID string)
 
 // CloneMesheryFilter clones a meshery filter with the given id
 func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, cloneFilterRequest *MesheryCloneFilterRequestBody) ([]byte, error) {
-	if !l.Capabilities.IsSupported(CloneMesheryFilters) {
+	ep, hasCapability := l.endpointForFeature(CloneMesheryFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", CloneMesheryFilters, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", CloneMesheryFilters, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(CloneMesheryFilters)
 
 	l.Log.Info("attempting to clone filter from cloud for id: ", filterID)
 
@@ -3407,7 +3754,7 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrClone(err, "filter")
+		err = httputil.WithProviderStatus(ErrClone(err, "filter"), resp.StatusCode)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3424,19 +3771,18 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 		l.Log.Info("filter cloned from remote provider")
 		return bdr, nil
 	}
-	err = ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter")
+	err = httputil.WithProviderStatus(ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter"), resp.StatusCode)
 	l.Log.Error(err)
 	return nil, err
 }
 
 // PublishCatalogFilter publishes a meshery filter with the given id to catalog
 func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRequest *MesheryCatalogFilterRequestBody) ([]byte, error) {
-	if !l.Capabilities.IsSupported(MesheryFiltersCatalog) {
+	ep, hasCapability := l.endpointForFeature(MesheryFiltersCatalog)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryFiltersCatalog, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryFiltersCatalog, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(MesheryFiltersCatalog)
 
 	l.Log.Info("attempting to publish filter with id: ", publishFilterRequest.ID)
 
@@ -3486,12 +3832,11 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 
 // UnPublishCatalogFilter unpublishes a meshery filter with the given id from catalog
 func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilterRequest *MesheryCatalogFilterRequestBody) ([]byte, error) {
-	if !l.Capabilities.IsSupported(MesheryFiltersCatalog) {
+	ep, hasCapability := l.endpointForFeature(MesheryFiltersCatalog)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryFiltersCatalog, l.ProviderName)
+		return nil, fmt.Errorf("%s is not supported by provider: %s", MesheryFiltersCatalog, l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(MesheryFiltersCatalog)
 
 	l.Log.Info("attempting to unpubish filter with id: ", publishFilterRequest.ID)
 
@@ -3540,12 +3885,11 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 }
 
 func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path string, save bool, resource string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryFilters) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryFilters", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryFilters)
 
 	data, err := json.Marshal(map[string]interface{}{
 		"url":  resourceURL,
@@ -3602,7 +3946,7 @@ func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path s
 
 // GetApplicationSourceContent returns application source-content from provider
 func (l *RemoteProvider) GetApplicationSourceContent(req *http.Request, applicationID string) ([]byte, error) {
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryApplications)
+	ep, _ := l.endpointForFeature(PersistMesheryApplications)
 	downloadURL := fmt.Sprintf("%s%s%s/%s", l.RemoteProviderURL, ep, remoteDownloadURL, applicationID)
 	remoteProviderURL, _ := url.Parse(downloadURL)
 	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
@@ -3644,12 +3988,12 @@ func (l *RemoteProvider) GetApplicationSourceContent(req *http.Request, applicat
 
 // GetDesignSourceContent returns design source-content from provider
 func (l *RemoteProvider) GetDesignSourceContent(token, designID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryPatterns) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryPatterns", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryPatterns", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryPatterns)
 	downloadURL := fmt.Sprintf("%s%s%s/%s", l.RemoteProviderURL, ep, remoteDownloadURL, designID)
 	remoteProviderURL, _ := url.Parse(downloadURL)
 	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
@@ -3687,12 +4031,11 @@ func (l *RemoteProvider) GetDesignSourceContent(token, designID string) ([]byte,
 
 // GetMesheryApplications gives the applications stored with the provider
 func (l *RemoteProvider) GetMesheryApplications(tokenString string, page, pageSize, search, order string, updaterAfter string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryApplications) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryApplications)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("PersistMesheryApplications", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistMesheryApplications", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryApplications)
 
 	l.Log.Info("attempting to fetch applications from cloud")
 
@@ -3746,12 +4089,11 @@ func (l *RemoteProvider) GetMesheryApplications(tokenString string, page, pageSi
 
 // GetMesheryApplication gets application for the given applicationID
 func (l *RemoteProvider) GetMesheryApplication(req *http.Request, applicationID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryApplications) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryApplications)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryApplications", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryApplications", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryApplications)
 
 	l.Log.Info("attempting to fetch application from cloud for id: ", applicationID)
 	urls := fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, applicationID)
@@ -3787,12 +4129,11 @@ func (l *RemoteProvider) GetMesheryApplication(req *http.Request, applicationID 
 
 // DeleteMesheryApplication deletes a meshery application with the given id
 func (l *RemoteProvider) DeleteMesheryApplication(req *http.Request, applicationID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistMesheryApplications) {
+	ep, hasCapability := l.endpointForFeature(PersistMesheryApplications)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistMesheryApplications", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistMesheryApplications", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistMesheryApplications)
 
 	l.Log.Info("attempting to fetch application from cloud for id: ", applicationID)
 
@@ -3827,12 +4168,12 @@ func (l *RemoteProvider) DeleteMesheryApplication(req *http.Request, application
 }
 
 func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
-	if !l.Capabilities.IsSupported(ShareDesigns) {
+	ep, hasCapability := l.endpointForFeature(ShareDesigns)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return http.StatusForbidden, ErrInvalidCapability("ShareDesigns", l.ProviderName)
+		return http.StatusForbidden, ErrInvalidCapability("ShareDesigns", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(ShareDesigns)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
 	bd, _ := io.ReadAll(req.Body)
 	defer func() {
@@ -3861,12 +4202,11 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 
 // SavePerformanceProfile saves a performance profile into the remote provider
 func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *PerformanceProfile) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistPerformanceProfiles) {
+	ep, hasCapability := l.endpointForFeature(PersistPerformanceProfiles)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistPerformanceProfiles", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistPerformanceProfiles", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistPerformanceProfiles)
 
 	data, err := json.Marshal(pp)
 	if err != nil {
@@ -3910,12 +4250,11 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 
 // GetPerformanceProfiles gives the performance profiles stored with the provider
 func (l *RemoteProvider) GetPerformanceProfiles(tokenString string, page, pageSize, search, order string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistPerformanceProfiles) {
+	ep, hasCapability := l.endpointForFeature(PersistPerformanceProfiles)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("PersistPerformanceProfiles", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistPerformanceProfiles", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistPerformanceProfiles)
 
 	l.Log.Info("attempting to fetch performance profiles from cloud")
 
@@ -3961,12 +4300,11 @@ func (l *RemoteProvider) GetPerformanceProfiles(tokenString string, page, pageSi
 
 // GetPerformanceProfile gets performance profile for the given the performanceProfileID
 func (l *RemoteProvider) GetPerformanceProfile(req *http.Request, performanceProfileID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistPerformanceProfiles) {
+	ep, hasCapability := l.endpointForFeature(PersistPerformanceProfiles)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistPerformanceProfiles", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistPerformanceProfiles", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistPerformanceProfiles)
 
 	l.Log.Info("attempting to fetch performance profile from cloud for id: ", performanceProfileID)
 
@@ -4004,12 +4342,11 @@ func (l *RemoteProvider) GetPerformanceProfile(req *http.Request, performancePro
 
 // DeletePerformanceProfile deletes a performance profile with the given performanceProfileID
 func (l *RemoteProvider) DeletePerformanceProfile(req *http.Request, performanceProfileID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistPerformanceProfiles) {
+	ep, hasCapability := l.endpointForFeature(PersistPerformanceProfiles)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistPerformanceProfiles", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistPerformanceProfiles", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistPerformanceProfiles)
 
 	l.Log.Info("attempting to fetch performance profile from cloud for id: ", performanceProfileID)
 
@@ -4045,12 +4382,11 @@ func (l *RemoteProvider) DeletePerformanceProfile(req *http.Request, performance
 
 // SaveSchedule saves a SaveSchedule into the remote provider
 func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistSchedules) {
+	ep, hasCapability := l.endpointForFeature(PersistSchedules)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistSchedules", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistSchedules", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSchedules)
 
 	data, err := json.Marshal(s)
 	if err != nil {
@@ -4095,12 +4431,11 @@ func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, 
 
 // GetSchedules gives the schedules stored with the provider
 func (l *RemoteProvider) GetSchedules(req *http.Request, page, pageSize, order string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistSchedules) {
+	ep, hasCapability := l.endpointForFeature(PersistSchedules)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("PersistSchedules", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistSchedules", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSchedules)
 
 	l.Log.Info("attempting to fetch schedules from cloud")
 
@@ -4150,12 +4485,11 @@ func (l *RemoteProvider) GetSchedules(req *http.Request, page, pageSize, order s
 
 // GetSchedule gets schedule for the given the scheduleID
 func (l *RemoteProvider) GetSchedule(req *http.Request, scheduleID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistSchedules) {
+	ep, hasCapability := l.endpointForFeature(PersistSchedules)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistSchedules", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistSchedules", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSchedules)
 
 	l.Log.Info("attempting to fetch schedule from cloud for id: ", scheduleID)
 
@@ -4191,12 +4525,11 @@ func (l *RemoteProvider) GetSchedule(req *http.Request, scheduleID string) ([]by
 
 // DeleteSchedule deletes a schedule with the given scheduleID
 func (l *RemoteProvider) DeleteSchedule(req *http.Request, scheduleID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistSchedules) {
+	ep, hasCapability := l.endpointForFeature(PersistSchedules)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistSchedules", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistSchedules", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSchedules)
 
 	l.Log.Info("attempting to fetch schedule from cloud for id: ", scheduleID)
 
@@ -4232,21 +4565,92 @@ func (l *RemoteProvider) DeleteSchedule(req *http.Request, scheduleID string) ([
 	return nil, ErrDelete(fmt.Errorf("could not retrieve schedule from remote provider"), string(bdr), resp.StatusCode)
 }
 
-// RecordPreferences - records the user preference
+// PreferenceSavedButRemoteSyncNotQueuedError indicates that preferences
+// were persisted locally, but remote synchronization could not be queued.
+type PreferenceSavedButRemoteSyncNotQueuedError struct {
+	Err error
+}
+
+func (e *PreferenceSavedButRemoteSyncNotQueuedError) Error() string {
+	return fmt.Sprintf("preference saved locally but remote synchronization was not queued: %v", e.Err)
+}
+
+func (e *PreferenceSavedButRemoteSyncNotQueuedError) Unwrap() error {
+	return e.Err
+}
+
+// RecordPreferences persists preferences locally and queues remote
+// synchronization without blocking on a full queue.
 func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, data *Preference) error {
-	if !l.Capabilities.IsSupported(SyncPrefs) {
+	if !l.supportsFeature(SyncPrefs) {
 		l.Log.Error(ErrOperationNotAvailable)
-		return ErrInvalidCapability("SyncPrefs", l.ProviderName)
+		return ErrInvalidCapability("SyncPrefs", l.Name())
 	}
 	if err := l.WriteToPersister(userID, data); err != nil {
 		return err
 	}
-	tokenVal, _ := l.GetToken(req)
-	l.syncChan <- &userSession{
+
+	tokenVal, err := l.GetToken(req)
+	if err != nil {
+		return &PreferenceSavedButRemoteSyncNotQueuedError{Err: err}
+	}
+
+	session := &userSession{
 		token:   tokenVal,
 		session: data,
 	}
-	return nil
+
+	for {
+		l.syncMu.Lock()
+
+		if !l.supportsFeature(SyncPrefs) {
+			l.syncMu.Unlock()
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: ErrInvalidCapability("SyncPrefs", l.Name())}
+		}
+
+		if !l.syncActive {
+			l.startSyncPreferencesLocked()
+		}
+
+		if l.syncStopping {
+			done := l.syncDone
+			l.syncRestartPending = true
+			l.syncMu.Unlock()
+
+			if done == nil {
+				return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization worker is stopping without a completion signal")}
+			}
+
+			<-done
+			l.waitForSyncPreferencesStop(done)
+			continue
+		}
+
+		if l.syncChan == nil || l.syncCtx == nil || l.syncCtx.Err() != nil {
+			l.syncMu.Unlock()
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization worker is not accepting updates")}
+		}
+
+		if len(l.pendingSyncSessions)+len(l.syncChan) >= cap(l.syncChan) {
+			l.syncMu.Unlock()
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization queue is full")}
+		}
+
+		if len(l.pendingSyncSessions) > 0 {
+			l.pendingSyncSessions = append(l.pendingSyncSessions, session)
+			l.syncMu.Unlock()
+			return nil
+		}
+
+		select {
+		case l.syncChan <- session:
+			l.syncMu.Unlock()
+			return nil
+		default:
+			l.syncMu.Unlock()
+			return &PreferenceSavedButRemoteSyncNotQueuedError{Err: fmt.Errorf("remote synchronization queue is full")}
+		}
+	}
 }
 
 // TokenHandler - specific to remote auth
@@ -4279,11 +4683,11 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
-	l.ProviderProperties = providerProperties
+	l.setProviderPropertiesAndReconcile(providerProperties)
 
 	// Download the package for the user only if they have extension capability
-	if len(l.GetProviderProperties().Extensions.Navigator) > 0 {
-		l.DownloadProviderExtensionPackage(l.Log)
+	if len(providerProperties.Extensions.Navigator) > 0 {
+		providerProperties.DownloadProviderExtensionPackage(l.Log)
 	}
 
 	// Proceed to redirect once the capabilities has loaded
@@ -4347,35 +4751,58 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	http.Redirect(w, r, redirectURL, http.StatusFound)
 }
 
-// UpdateToken - in case the token was refreshed, this routine updates the response with the new token
-func (l *RemoteProvider) UpdateToken(w http.ResponseWriter, r *http.Request) string {
-	l.TokenStoreMut.Lock()
-	defer l.TokenStoreMut.Unlock()
-
-	tokenString, _ := l.GetToken(r)
-	newts := l.TokenStore[tokenString]
-	if newts != "" {
-		l.Log.Debug("set updated token: ", newts)
-		l.SetJWTCookie(w, newts)
-		return newts
+// UpdateTokenWithError returns the current token, waiting for an already
+// running refresh so an older credential is never injected into the request.
+func (l *RemoteProvider) UpdateTokenWithError(w http.ResponseWriter, r *http.Request) (string, error) {
+	tokenString, err := l.GetToken(r)
+	if err != nil {
+		return "", err
 	}
 
-	return tokenString
+	newToken, err := l.tokenForExport(r.Context(), tokenString)
+	if err != nil {
+		return "", httputil.PreserveProviderResponseMetadata(ErrTokenRefresh(err), err)
+	}
+	if newToken != tokenString {
+		l.Log.Debug("set updated token: ", newToken)
+		l.SetJWTCookie(w, newToken)
+	}
+	return newToken, nil
+}
+
+// UpdateToken preserves the Provider interface for existing implementations.
+func (l *RemoteProvider) UpdateToken(w http.ResponseWriter, r *http.Request) string {
+	token, err := l.UpdateTokenWithError(w, r)
+	if err != nil {
+		l.Log.Error(err)
+		return ""
+	}
+	return token
 }
 
 // ExtractToken - Returns the auth token and the provider type
 func (l *RemoteProvider) ExtractToken(w http.ResponseWriter, r *http.Request) {
-	l.TokenStoreMut.Lock()
-	defer l.TokenStoreMut.Unlock()
-
 	tokenString, err := l.GetToken(r)
 	if err != nil {
-		l.Log.Error(ErrGetToken(err))
+		l.Log.Error(err)
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
 		return
 	}
-	newts := l.TokenStore[tokenString]
-	if newts != "" {
-		tokenString = newts
+
+	tokenString, err = l.tokenForExport(r.Context(), tokenString)
+	if err != nil {
+		err = httputil.PreserveProviderResponseMetadata(ErrTokenRefresh(err), err)
+		l.Log.Error(err)
+		status := httputil.StatusForProviderError(err, http.StatusBadGateway)
+		if status == http.StatusTooManyRequests {
+			retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+			if !ok {
+				retryAfter = "1"
+			}
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		httputil.WriteMeshkitError(w, err, status)
+		return
 	}
 
 	resp := map[string]interface{}{
@@ -4401,12 +4828,11 @@ func (l *RemoteProvider) ExtractToken(w http.ResponseWriter, r *http.Request) {
 
 // SMPTestConfigStore - persist test profile details to provider
 func (l *RemoteProvider) SMPTestConfigStore(req *http.Request, perfConfig *perfprofile.PerformanceTestConfig) (string, error) {
-	if !l.Capabilities.IsSupported(PersistSMPTestProfile) {
+	ep, hasCapability := l.endpointForFeature(PersistSMPTestProfile)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return "", ErrInvalidCapability("PersistSMPTestProfile", l.ProviderName)
+		return "", ErrInvalidCapability("PersistSMPTestProfile", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSMPTestProfile)
 
 	data, err := json.Marshal(perfConfig)
 	if err != nil {
@@ -4444,12 +4870,11 @@ func (l *RemoteProvider) SMPTestConfigStore(req *http.Request, perfConfig *perfp
 
 // SMPTestConfigGet - retrieve a single test profile details
 func (l *RemoteProvider) SMPTestConfigGet(req *http.Request, testUUID string) (*perfprofile.PerformanceTestConfig, error) {
-	if !l.Capabilities.IsSupported(PersistSMPTestProfile) {
+	ep, hasCapability := l.endpointForFeature(PersistSMPTestProfile)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistSMPTestProfile", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistSMPTestProfile", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSMPTestProfile)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
@@ -4490,12 +4915,11 @@ func (l *RemoteProvider) SMPTestConfigGet(req *http.Request, testUUID string) (*
 
 // SMPTestConfigFetch - retrieve list of test profiles
 func (l *RemoteProvider) SMPTestConfigFetch(req *http.Request, page, pageSize, search, order string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistSMPTestProfile) {
+	ep, hasCapability := l.endpointForFeature(PersistSMPTestProfile)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return []byte{}, ErrInvalidCapability("PersistSMPTestProfile", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("PersistSMPTestProfile", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSMPTestProfile)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
@@ -4532,12 +4956,11 @@ func (l *RemoteProvider) SMPTestConfigFetch(req *http.Request, page, pageSize, s
 
 // SMPTestConfigDelete - tombstone a given test profile
 func (l *RemoteProvider) SMPTestConfigDelete(req *http.Request, testUUID string) error {
-	if !l.Capabilities.IsSupported(PersistSMPTestProfile) {
+	ep, hasCapability := l.endpointForFeature(PersistSMPTestProfile)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return ErrInvalidCapability("PersistSMPTestProfile", l.ProviderName)
+		return ErrInvalidCapability("PersistSMPTestProfile", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistSMPTestProfile)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
@@ -4570,22 +4993,20 @@ func (l *RemoteProvider) SMPTestConfigDelete(req *http.Request, testUUID string)
 func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyResponse, error) {
 	l.Log.Info("attempting to request remote provider")
 	// gets the requested path from user_account extension UI in Meshery UI
-	// validates that the path begins with '/api/extensions' and extracts '/<remote-provider-endpoint>'
-	p := req.URL.Path
+	// validates that the path begins with '/api/extensions' and extracts '/<remote-provider-endpoint>'.
+	// The escaped path is used because req.URL.Path is already decoded: re-parsing it would turn
+	// an encoded '?', '#', '/' or '%' inside a segment into URL syntax.
+	p := req.URL.EscapedPath()
 	const extensionsPrefix = "/api/extensions"
 	if p != extensionsPrefix && !strings.HasPrefix(p, extensionsPrefix+"/") {
 		return nil, ErrInvalidExtensionProxyPath(p)
 	}
-	path := strings.TrimPrefix(p, extensionsPrefix)
-	// gets the available query parameters
-	q := req.URL.Query().Encode()
-	if len(q) > 0 {
-		// if available, then add it to <remote-provider-endpoint>
-		// eg: /<remote-provider-endpoint>?<query-parameters>
-		path = fmt.Sprintf("%s?%s", path, q)
+	// then attach the path and the query, as sent, to the remote provider URL
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + strings.TrimPrefix(p, extensionsPrefix))
+	if err != nil {
+		return nil, err
 	}
-	// then attach the final path to the remote provider URL
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, path))
+	remoteProviderURL.RawQuery = req.URL.RawQuery
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
 	// make http.Request type variable with the constructed URL
@@ -4634,12 +5055,12 @@ func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyRespo
 }
 
 func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, token string, skipTokenCheck bool) (*connections.Connection, error) {
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistConnection", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 	_conn, err := json.Marshal(conn)
 	if err != nil {
 		return nil, err
@@ -4647,7 +5068,12 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 	bf := bytes.NewBuffer(_conn)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, err
+	}
 
 	l.Log.Info(fmt.Sprintf("attempting to save %s connection %s to remote provider with status %s", conn.Name, conn.Kind, conn.Status))
 	resp, err := l.DoRequest(cReq, token)
@@ -4687,11 +5113,11 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 }
 
 func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, pageSize int, search, order string, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
 
 	q := remoteProviderURL.Query()
@@ -4752,17 +5178,27 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 	return &cp, nil
 }
 
-func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
-	if !l.Capabilities.IsSupported(PersistConnection) {
-		l.Log.Error(ErrInvalidCapability("PersistConnection", l.ProviderName))
-		return nil, http.StatusForbidden, ErrInvalidCapability("PersistConnection", l.ProviderName)
+func (l *RemoteProvider) connectionRequestContext() (context.Context, context.CancelFunc) {
+	timeout := l.saveConnectionTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
+	return context.WithTimeout(context.Background(), timeout)
+}
+
+func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
+		l.Log.Error(ErrInvalidCapability("PersistConnection", l.Name()))
+		return nil, http.StatusForbidden, ErrInvalidCapability("PersistConnection", l.Name())
+	}
 
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connectionID))
 	l.Log.Debugf("fetching connection %s from remote provider at %s", connectionID, remoteProviderURL.String())
 
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, remoteProviderURL.String(), nil)
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
@@ -4803,11 +5239,11 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 // Note: The HTTP route for this functionality has been removed, but the method
 // is kept for internal use by state machines and other internal components.
 func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error) {
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, http.StatusForbidden, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return nil, http.StatusForbidden, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 
 	// Use the connection endpoint with PUT to update status
 	// The payload includes just the status field
@@ -4878,11 +5314,11 @@ func (l *RemoteProvider) UpdateConnectionStatusIf(token string, connectionID cor
 
 // UpdateConnection - to update an existing connection
 func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connections.Connection) (*connections.Connection, error) {
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 	_creds, err := json.Marshal(connection)
 	if err != nil {
 		return nil, err
@@ -4924,11 +5360,11 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 
 // UpdateConnectionById - to update an existing connection using the connection id
 func (l *RemoteProvider) UpdateConnectionById(token string, connection *connections.ConnectionPayload, connId string) (*connections.Connection, error) {
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 	// Ensure the payload carries the URL id so the remote provider keys the
 	// update on the intended connection even if the client omitted `id`
 	// (avoids duplicate-row creation). Fail fast on an unparseable connId.
@@ -4943,7 +5379,11 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 	// FSM status transition sending only {kind, metadata, status}) must not
 	// clobber the fields it omits on the remote row. Backfill omitted fields from
 	// the persisted connection before sending the full PUT.
-	if existing, _, gerr := l.GetConnectionByID(token, connection.ID); gerr == nil && existing != nil {
+	existing, _, gerr := l.GetConnectionByID(token, connection.ID)
+	if gerr != nil {
+		return nil, gerr
+	}
+	if existing != nil {
 		connections.MergePayloadOntoExisting(connection, existing)
 	}
 	_conn, err := json.Marshal(connection)
@@ -4953,7 +5393,9 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 	bf := bytes.NewBuffer(_conn)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connId))
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bf)
 	tokenString := token
 
 	resp, err := l.DoRequest(cReq, tokenString)
@@ -4987,12 +5429,11 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 
 // DeleteConnection - to delete a saved connection
 func (l *RemoteProvider) DeleteConnection(req *http.Request, connectionID core.Uuid) (*connections.Connection, error) {
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 
 	l.Log.Info("attempting to delete connection from cloud for id: ", connectionID)
 
@@ -5035,13 +5476,13 @@ func (l *RemoteProvider) DeleteConnection(req *http.Request, connectionID core.U
 }
 
 func (l *RemoteProvider) DeleteMesheryConnection() error {
-	if !l.Capabilities.IsSupported(PersistConnection) {
+	ep, hasCapability := l.endpointForFeature(PersistConnection)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return ErrInvalidCapability("PersistConnection", l.ProviderName)
+		return ErrInvalidCapability("PersistConnection", l.Name())
 	}
 
 	mesheryServerID := viper.GetString("INSTANCE_ID")
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistConnection)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/meshery/%s", l.RemoteProviderURL, ep, mesheryServerID))
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
 
@@ -5117,8 +5558,36 @@ func (l *RemoteProvider) LogoutMesheryServer() error {
 	return nil
 }
 
+// providerPackageStallTimeout aborts a provider UI package download that has
+// received no data for this long. The download runs inside the login handler,
+// so a package host that accepts the connection and then stalls must not be
+// able to hold a user's login open. Measuring silence, not total time, keeps a
+// slow but steady host working however large the package is.
+var providerPackageStallTimeout = 30 * time.Second
+
+// providerPackageDownloadTimeout is the hard upper bound on the whole download,
+// however steadily it progresses. Both timeouts are variables so tests can
+// shorten them.
+var providerPackageDownloadTimeout = 10 * time.Minute
+
+// stalePartialInstallAge is how old a leftover staging directory must be before
+// the next install sweeps it. A process killed mid-extraction leaves its
+// ".<name>.partial-*" directory behind; the age keeps the sweep away from the
+// staging directory of an install that is still running.
+var stalePartialInstallAge = time.Hour
+
+// maxProviderPackageExtractedBytes caps how much a provider UI package may
+// expand to on disk, so a hostile or corrupt archive cannot fill the disk. It
+// is a variable so tests can lower it.
+var maxProviderPackageExtractedBytes int64 = 512 << 20
+
 // TarXZF takes in a source url downloads the tar.gz file
 // uncompresses and then save the file to the destination
+//
+// The download is bounded by providerPackageDownloadTimeout and
+// providerPackageStallTimeout. It runs inside the login handler, so a host that
+// accepts the connection and then stalls must not be able to hold a user's
+// login open.
 func TarXZF(srcURL, destination string, log logger.Handler) error {
 	filename := filepath.Base(srcURL)
 
@@ -5127,32 +5596,167 @@ func TarXZF(srcURL, destination string, log logger.Handler) error {
 		return fmt.Errorf("file is not of type tar.gz or tgz")
 	}
 
-	resp, err := http.Get(srcURL)
-	if err != nil {
-		if resp == nil {
-			return fmt.Errorf("could not reach %v: %w", srcURL, err)
+	ctx, cancel := context.WithTimeout(context.Background(), providerPackageDownloadTimeout)
+	defer cancel()
+
+	// The stall timer starts with the request, so it also covers connecting and
+	// waiting for response headers, and is pushed back each time data arrives.
+	var stalled atomic.Bool
+	stallTimer := time.AfterFunc(providerPackageStallTimeout, func() {
+		stalled.Store(true)
+		cancel()
+	})
+	defer stallTimer.Stop()
+
+	// downloadError says why a download was cut short, which a bare
+	// "context canceled" does not.
+	downloadError := func(err error) error {
+		switch {
+		case stalled.Load():
+			return fmt.Errorf("provider package download stalled: no data received for %s: %w", providerPackageStallTimeout, err)
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return fmt.Errorf("provider package download exceeded %s: %w", providerPackageDownloadTimeout, err)
 		}
 		return err
 	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srcURL, nil)
+	if err != nil {
+		return fmt.Errorf("invalid package url %v: %w", srcURL, err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return downloadError(fmt.Errorf("could not reach %v: %w", srcURL, err))
+	}
 	defer func() {
-		err := resp.Body.Close()
-		if err != nil {
+		if err := resp.Body.Close(); err != nil && log != nil {
 			log.Error(ErrCloseIoReader(err))
 		}
 	}()
+
+	// The headers are in, so connecting is over. From here the timer runs only
+	// while a body read is waiting (see stallGuardReader), not during the setup
+	// TarXZ does before its first read.
+	stallTimer.Stop()
 
 	if resp.StatusCode != http.StatusOK {
 		return ErrFetch(fmt.Errorf("failed GET request"), "TarTZF file :"+srcURL, resp.StatusCode)
 	}
 
-	return TarXZ(resp.Body, destination)
+	if err := TarXZ(&stallGuardReader{r: resp.Body, timer: stallTimer, timeout: providerPackageStallTimeout}, destination); err != nil {
+		return downloadError(err)
+	}
+	return nil
+}
+
+// stallGuardReader runs the stall timer only while a Read is waiting on the
+// package host. The timer is armed when a Read starts and stopped when it
+// returns, so the time the extractor spends handling data it already received
+// (a slow disk, a busy machine) is never counted as the host going silent.
+//
+// If the timer fires just as a Read returns, the bytes that Read produced are
+// still handed back; the cancellation it caused ends the download on the next
+// Read. That is a genuine stall: the host was silent for the whole timeout.
+type stallGuardReader struct {
+	r       io.Reader
+	timer   *time.Timer
+	timeout time.Duration
+}
+
+func (s *stallGuardReader) Read(p []byte) (int, error) {
+	s.timer.Reset(s.timeout)
+	n, err := s.r.Read(p)
+	s.timer.Stop()
+	return n, err
 }
 
 // TarXZ takes in a gzip stream and untars and uncompresses it to
 // the destination directory
 //
-// If the destination doesn't exists, it will create it
+// The archive is always extracted into a staging directory beside the
+// destination and moved into place only once every entry has been written, never
+// into the destination itself. The callers skip the download whenever the
+// destination exists, so extracting in place would turn one truncated download
+// into a permanently broken install. It also means an install that another
+// login completed in the meantime is never touched: if the destination exists by
+// the time this one is done, that install is kept and this one is discarded.
 func TarXZ(gzipStream io.Reader, destination string) error {
+	// A trailing separator would make filepath.Dir return the destination itself
+	// and stage the archive inside it.
+	destination = filepath.Clean(destination)
+
+	parent := filepath.Dir(destination)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+	sweepStalePartialInstalls(parent, filepath.Base(destination))
+	staging, err := os.MkdirTemp(parent, "."+filepath.Base(destination)+".partial-*")
+	if err != nil {
+		return err
+	}
+	// MkdirTemp creates the directory 0700; the destination has always been 0755.
+	if err := os.Chmod(staging, 0755); err != nil {
+		_ = os.RemoveAll(staging)
+		return err
+	}
+
+	if err := extractTarGz(gzipStream, staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return err
+	}
+
+	// os.Rename refuses to replace an existing directory, even an empty one, so
+	// look at what is already there. A destination with content is an install
+	// that another login completed first: keep it untouched and drop this one.
+	// An empty one, such as a directory made in advance, is replaced.
+	if entries, err := os.ReadDir(destination); err == nil {
+		if len(entries) > 0 {
+			_ = os.RemoveAll(staging)
+			return nil
+		}
+		if err := os.Remove(destination); err != nil {
+			_ = os.RemoveAll(staging)
+			return err
+		}
+	}
+
+	if err := os.Rename(staging, destination); err != nil {
+		_ = os.RemoveAll(staging)
+		// Another install can land between the check above and the rename. If a
+		// populated destination is there now, that install stands.
+		if entries, readErr := os.ReadDir(destination); readErr == nil && len(entries) > 0 {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// sweepStalePartialInstalls removes the staging directories that an install of
+// <base> left behind when the process died before it could clean up. Only
+// directories older than stalePartialInstallAge are removed, so the staging
+// directory of an install that is still running is left alone. It is best
+// effort: a leftover is harmless, so errors are ignored.
+func sweepStalePartialInstalls(parent, base string) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	prefix := "." + base + ".partial-"
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || time.Since(info.ModTime()) < stalePartialInstallAge {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(parent, entry.Name()))
+	}
+}
+
+// extractTarGz untars a gzip stream into destination, creating it if needed.
+func extractTarGz(gzipStream io.Reader, destination string) error {
 	if err := os.MkdirAll(destination, 0755); err != nil {
 		return err
 	}
@@ -5169,6 +5773,7 @@ func TarXZ(gzipStream io.Reader, destination string) error {
 	}()
 
 	tarReader := tar.NewReader(uncompressedStream)
+	var extracted int64
 
 	for {
 		header, err := tarReader.Next()
@@ -5181,31 +5786,77 @@ func TarXZ(gzipStream io.Reader, destination string) error {
 			return err
 		}
 
+		// A PAX global header describes the archive as a whole (GitHub's
+		// /archive tarballs and `git archive` begin with one, carrying the
+		// commit id) and holds no file.
+		//
+		// Go's reader does not apply global records to later entries, but the
+		// format says a global "path" or "size" applies to every entry after it.
+		// Skipping such a record would extract the wrong layout, so only the
+		// inert "comment" record is accepted.
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			// Go drops every record of a global header when one of them cannot be
+			// parsed (a non-numeric size, say) and reports no error, so the loop
+			// below would see nothing to reject. A header that real tools write
+			// always carries its comment, so an empty one is refused.
+			if len(header.PAXRecords) == 0 {
+				return fmt.Errorf("unsupported global pax header: no readable records")
+			}
+			for key := range header.PAXRecords {
+				if key != "comment" {
+					return fmt.Errorf("unsupported global pax header record %q", key)
+				}
+			}
+			continue
+		}
+
+		// Clean the name first so "./", "./a" and "a/./b" are understood as the
+		// paths they mean. An archive made with `tar -C dir .` starts with "./",
+		// which is the destination itself and has nothing to extract.
+		name := path.Clean(header.Name)
+		if name == "." {
+			// Only a directory can stand for the root. A link or file named "."
+			// is rejected like any other entry type this extractor refuses.
+			if header.Typeflag != tar.TypeDir {
+				return fmt.Errorf("%s: illegal file path", header.Name)
+			}
+			continue
+		}
+
 		// Prevent Arbitrary file write during zip extraction ("zip slip")
 		// This checks that the zip doesn't contain filenames like
 		// `../../../tmp/some.sh`
 		// see https://snyk.io/research/zip-slip-vulnerability for more
-		err = validateExtractPath(header.Name, destination)
+		err = validateExtractPath(name, destination)
 		if err != nil {
 			return err
 		}
+		target := filepath.Join(destination, filepath.FromSlash(name))
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(path.Join(destination, header.Name), 0755); err != nil {
+			if err := os.MkdirAll(target, 0755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
+			if header.Size < 0 {
+				return fmt.Errorf("%s: invalid file size", header.Name)
+			}
+			// Compare against what is left of the allowance before adding: a
+			// declared size near MaxInt64 would wrap the running total negative
+			// and slip past a check made after the addition.
+			if header.Size > maxProviderPackageExtractedBytes-extracted {
+				return fmt.Errorf("provider package exceeds the maximum extracted size of %d bytes", maxProviderPackageExtractedBytes)
+			}
+			extracted += header.Size
+
 			// When we encounter files that are in nested dirs this takes care of
 			// creating parent dirs.
-			// #nosec
-			if _, err := os.Stat(path.Join(destination, path.Dir(header.Name))); err != nil {
-				if err := os.MkdirAll(path.Join(destination, path.Dir(header.Name)), 0750); err != nil {
-					return err
-				}
+			if err := os.MkdirAll(filepath.Dir(target), 0750); err != nil {
+				return err
 			}
 
-			outFile, err := os.Create(path.Join(destination, header.Name))
+			outFile, err := os.Create(target)
 			if err != nil {
 				return err
 			}
@@ -5251,19 +5902,21 @@ func (l *RemoteProvider) GetKubeClient() *mesherykube.Client {
 // SaveUserCredential - to save a credential for an integration
 func (l *RemoteProvider) SaveUserCredential(token string, credential *Credential) (*Credential, error) {
 	var createdCredential Credential
-	if !l.Capabilities.IsSupported(PersistCredentials) {
+	ep, hasCapability := l.endpointForFeature(PersistCredentials)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistCredentials", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistCredentials)
 	_creds, err := json.Marshal(credential)
 	if err != nil {
 		return nil, err
 	}
 	bf := bytes.NewBuffer(_creds)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPost, remoteProviderURL.String(), bf)
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
@@ -5293,11 +5946,11 @@ func (l *RemoteProvider) SaveUserCredential(token string, credential *Credential
 
 // GetUserCredentials - to get saved credentials
 func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, pageSize int, search, order string) (*CredentialsPage, error) {
-	if !l.Capabilities.IsSupported(PersistCredentials) {
+	ep, hasCapability := l.endpointForFeature(PersistCredentials)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistCredentials", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistCredentials)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
@@ -5336,11 +5989,11 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 }
 
 func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid) (*Credential, int, error) {
-	if !l.Capabilities.IsSupported(PersistCredentials) {
+	ep, hasCapability := l.endpointForFeature(PersistCredentials)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, http.StatusForbidden, ErrInvalidCapability("PersistCredentials", l.ProviderName)
+		return nil, http.StatusForbidden, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistCredentials)
 
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
 	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
@@ -5373,11 +6026,11 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 
 // UpdateUserCredential - to update an existing credential
 func (l *RemoteProvider) UpdateUserCredential(req *http.Request, credential *Credential) (*Credential, error) {
-	if !l.Capabilities.IsSupported(PersistCredentials) {
+	ep, hasCapability := l.endpointForFeature(PersistCredentials)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistCredentials", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistCredentials)
 	_creds, err := json.Marshal(credential)
 	if err != nil {
 		return nil, err
@@ -5419,12 +6072,11 @@ func (l *RemoteProvider) UpdateUserCredential(req *http.Request, credential *Cre
 
 // DeleteUserCredential - to delete a saved credential
 func (l *RemoteProvider) DeleteUserCredential(req *http.Request, credentialID core.Uuid) (*Credential, error) {
-	if !l.Capabilities.IsSupported(PersistCredentials) {
+	ep, hasCapability := l.endpointForFeature(PersistCredentials)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistCredentials", l.ProviderName)
+		return nil, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistCredentials)
 
 	l.Log.Info("attempting to delete credential from cloud for id: ", credentialID)
 
@@ -5466,12 +6118,12 @@ func (l *RemoteProvider) DeleteUserCredential(req *http.Request, credentialID co
 }
 
 func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
-	if !l.Capabilities.IsSupported(ShareFilters) {
+	ep, hasCapability := l.endpointForFeature(ShareFilters)
+	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
-		return http.StatusForbidden, ErrInvalidCapability("ShareFilters", l.ProviderName)
+		return http.StatusForbidden, ErrInvalidCapability("ShareFilters", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(ShareFilters)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
 	bd, _ := io.ReadAll(req.Body)
 	defer func() {
@@ -5496,13 +6148,13 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 }
 
 func (l *RemoteProvider) GetEnvironments(token, page, pageSize, search, order, filter, orgID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -5552,13 +6204,13 @@ func (l *RemoteProvider) GetEnvironments(token, page, pageSize, search, order, f
 }
 
 func (l *RemoteProvider) GetEnvironmentByID(req *http.Request, environmentID, orgID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
 	q := remoteProviderURL.Query()
 	if orgID != "" {
@@ -5599,13 +6251,13 @@ func (l *RemoteProvider) GetEnvironmentByID(req *http.Request, environmentID, or
 
 func (l *RemoteProvider) SaveEnvironment(req *http.Request, env *environment.EnvironmentPayload, token string, skipTokenCheck bool) ([]byte, error) {
 
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 	_env, err := json.Marshal(env)
 	if err != nil {
 		return []byte{}, err
@@ -5645,13 +6297,12 @@ func (l *RemoteProvider) SaveEnvironment(req *http.Request, env *environment.Env
 }
 
 func (l *RemoteProvider) DeleteEnvironment(req *http.Request, environmentID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
@@ -5686,13 +6337,13 @@ func (l *RemoteProvider) DeleteEnvironment(req *http.Request, environmentID stri
 }
 
 func (l *RemoteProvider) UpdateEnvironment(req *http.Request, env *environment.EnvironmentPayload, environmentID string) (*environment.Environment, error) {
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return &environment.Environment{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return &environment.Environment{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 	_env, err := json.Marshal(env)
 	if err != nil {
 		return nil, err
@@ -5735,13 +6386,13 @@ func (l *RemoteProvider) UpdateEnvironment(req *http.Request, env *environment.E
 }
 
 func (l *RemoteProvider) AddConnectionToEnvironment(req *http.Request, environmentID string, connectionID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections/" + connectionID)
 	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -5775,13 +6426,13 @@ func (l *RemoteProvider) AddConnectionToEnvironment(req *http.Request, environme
 }
 
 func (l *RemoteProvider) RemoveConnectionFromEnvironment(req *http.Request, environmentID string, connectionID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections/" + connectionID)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -5816,13 +6467,13 @@ func (l *RemoteProvider) RemoveConnectionFromEnvironment(req *http.Request, envi
 }
 
 func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environmentID, page, pageSize, search, order, filter string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistEnvironments) {
+	ep, hasCapability := l.endpointForFeature(PersistEnvironments)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Environment", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistEnvironments)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections")
 
 	q := remoteProviderURL.Query()
@@ -5875,13 +6526,13 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 }
 
 func (l *RemoteProvider) GetOrganizations(token, page, pageSize, search, order, filter string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistOrganizations) {
+	ep, hasCapability := l.endpointForFeature(PersistOrganizations)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Organization", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Organization", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistOrganizations)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -5929,13 +6580,13 @@ func (l *RemoteProvider) GetOrganizations(token, page, pageSize, search, order, 
 }
 
 func (l *RemoteProvider) GetWorkspaces(token, page, pageSize, search, order, filter, orgID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -6008,13 +6659,13 @@ func emptyWorkspacePageResponse(page string) ([]byte, error) {
 }
 
 func (l *RemoteProvider) GetWorkspaceByID(req *http.Request, workspaceID, orgID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
 	q := remoteProviderURL.Query()
 	if orgID != "" {
@@ -6055,13 +6706,13 @@ func (l *RemoteProvider) GetWorkspaceByID(req *http.Request, workspaceID, orgID 
 
 func (l *RemoteProvider) SaveWorkspace(req *http.Request, env *workspace.WorkspacePayload, token string, skipTokenCheck bool) ([]byte, error) {
 
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte(""), ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte(""), ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	_env, err := json.Marshal(env)
 	if err != nil {
 		return []byte(""), err
@@ -6101,13 +6752,12 @@ func (l *RemoteProvider) SaveWorkspace(req *http.Request, env *workspace.Workspa
 }
 
 func (l *RemoteProvider) DeleteWorkspace(req *http.Request, workspaceID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
-
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
@@ -6142,13 +6792,13 @@ func (l *RemoteProvider) DeleteWorkspace(req *http.Request, workspaceID string) 
 }
 
 func (l *RemoteProvider) UpdateWorkspace(req *http.Request, env *workspace.WorkspaceUpdatePayload, workspaceID string) (*workspace.Workspace, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return &workspace.Workspace{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return &workspace.Workspace{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	_env, err := json.Marshal(env)
 	if err != nil {
 		return nil, err
@@ -6191,13 +6841,13 @@ func (l *RemoteProvider) UpdateWorkspace(req *http.Request, env *workspace.Works
 }
 
 func (l *RemoteProvider) AddEnvironmentToWorkspace(req *http.Request, workspaceID string, environmentID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
 	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -6231,13 +6881,13 @@ func (l *RemoteProvider) AddEnvironmentToWorkspace(req *http.Request, workspaceI
 }
 
 func (l *RemoteProvider) RemoveEnvironmentFromWorkspace(req *http.Request, workspaceID string, environmentID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -6271,13 +6921,13 @@ func (l *RemoteProvider) RemoveEnvironmentFromWorkspace(req *http.Request, works
 }
 
 func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments")
 
 	q := remoteProviderURL.Query()
@@ -6326,13 +6976,13 @@ func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspace
 }
 
 func (l *RemoteProvider) AddDesignToWorkspace(req *http.Request, workspaceID string, designId string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/designs/" + designId)
 	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -6359,13 +7009,13 @@ func (l *RemoteProvider) AddDesignToWorkspace(req *http.Request, workspaceID str
 }
 
 func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string, visibility []string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/designs")
 
 	q := remoteProviderURL.Query()
@@ -6416,13 +7066,13 @@ func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, p
 }
 
 func (l *RemoteProvider) RemoveDesignFromWorkspace(req *http.Request, workspaceID string, designID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/designs/" + designID)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -6456,13 +7106,13 @@ func (l *RemoteProvider) RemoveDesignFromWorkspace(req *http.Request, workspaceI
 }
 
 func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/views")
 
 	q := remoteProviderURL.Query()
@@ -6514,13 +7164,13 @@ func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, pag
 }
 
 func (l *RemoteProvider) AddViewToWorkspace(req *http.Request, workspaceID string, viewID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/views/" + viewID)
 	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -6554,13 +7204,13 @@ func (l *RemoteProvider) AddViewToWorkspace(req *http.Request, workspaceID strin
 }
 
 func (l *RemoteProvider) RemoveViewFromWorkspace(req *http.Request, workspaceID string, viewID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/views/" + viewID)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -6594,13 +7244,13 @@ func (l *RemoteProvider) RemoveViewFromWorkspace(req *http.Request, workspaceID 
 }
 
 func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams")
 
 	q := remoteProviderURL.Query()
@@ -6652,13 +7302,13 @@ func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, pag
 }
 
 func (l *RemoteProvider) AddTeamToWorkspace(req *http.Request, workspaceID string, teamID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
 	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)
@@ -6692,13 +7342,13 @@ func (l *RemoteProvider) AddTeamToWorkspace(req *http.Request, workspaceID strin
 }
 
 func (l *RemoteProvider) RemoveTeamFromWorkspace(req *http.Request, workspaceID string, teamID string) ([]byte, error) {
-	if !l.Capabilities.IsSupported(PersistWorkspaces) {
+	ep, hasCapability := l.endpointForFeature(PersistWorkspaces)
+	if !hasCapability {
 		l.Log.Warn(ErrOperationNotAvailable)
 
-		return []byte{}, ErrInvalidCapability("Workspace", l.ProviderName)
+		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	ep, _ := l.Capabilities.GetEndpointForFeature(PersistWorkspaces)
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
 	token, err := l.GetToken(req)

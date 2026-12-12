@@ -2,6 +2,8 @@ package stages
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -41,6 +43,13 @@ const (
 func seedChainComponent(t *testing.T, reg *registry.RegistryManager) {
 	t.Helper()
 
+	seedChainComponentVersion(t, reg, chainModelVer)
+}
+
+// seedChainComponentVersion registers that definition under one version of its model.
+func seedChainComponentVersion(t *testing.T, reg *registry.RegistryManager, modelVersion string) {
+	t.Helper()
+
 	enabled := componentv1beta3.Enabled
 	comp := componentv1beta3.ComponentDefinition{
 		DisplayName:   chainKind,
@@ -55,8 +64,8 @@ func seedChainComponent(t *testing.T, reg *registry.RegistryManager) {
 			Name:          chainModel,
 			DisplayName:   "Kubernetes",
 			SchemaVersion: "models.meshery.io/v1beta1",
-			Version:       chainModelVer,
-			Model:         model.Model{Version: chainModelVer},
+			Version:       modelVersion,
+			Model:         model.Model{Version: modelVersion},
 			Category:      category.CategoryDefinition{Name: "Orchestration"},
 			Status:        model.Enabled,
 		},
@@ -377,5 +386,164 @@ func TestChainRejectsAnUnresolvableDependency(t *testing.T) {
 
 	if got := errors.GetCode(act.terminated); got != planner.ErrUnresolvedDependencyCode {
 		t.Errorf("the chain terminated with error code %s, want the unresolvable-dependency code %s", got, planner.ErrUnresolvedDependencyCode)
+	}
+}
+
+// A component that names its model only by reference is validated against the
+// registry, and reaches deployment carrying the model found there.
+func TestChainResolvesAMissingModelFromItsReference(t *testing.T) {
+	act := newChainActionProvider(t)
+	comp := chainComponent("alpha")
+	delete(comp, "model")
+	comp["modelReference"] = map[string]interface{}{
+		"name":  chainModel,
+		"model": map[string]interface{}{"version": chainModelVer},
+	}
+
+	design, reported := runChain(t, act, comp)
+
+	if act.terminated != nil {
+		t.Fatalf("the chain terminated with %v, want it to reach deployment", act.terminated)
+	}
+	if got := design.Components[0].Model; got == nil || got.Name != chainModel {
+		t.Errorf("got model %+v, want %q from the registry", got, chainModel)
+	}
+	if !succeeded(reported["alpha"]) {
+		t.Error("\"alpha\" was not reported as successful")
+	}
+}
+
+// The model version a reference carries is resolved before the registry lookup,
+// so the lookup selects that version rather than whichever one comes last.
+func TestChainSelectsTheReferencedModelVersion(t *testing.T) {
+	versions := []string{chainModelVer, "v1.26.0"}
+	// Both versions are wanted in turn: a lookup that ignored the version would
+	// return the same definition for each.
+	for _, want := range versions {
+		for name, declared := range map[string]string{
+			"literal":  want,
+			"variable": "$(#ref.components.0.configuration.modelVersion)",
+		} {
+			t.Run(name+" "+want, func(t *testing.T) {
+				act := newStubActionProvider(t)
+				for _, version := range versions {
+					seedChainComponentVersion(t, act.GetRegistry(), version)
+				}
+				comp := chainComponent("alpha")
+				delete(comp, "model")
+				comp["configuration"] = map[string]interface{}{"modelVersion": want}
+				comp["modelReference"] = map[string]interface{}{
+					"name":  chainModel,
+					"model": map[string]interface{}{"version": declared},
+				}
+
+				design, _ := runChain(t, act, comp)
+
+				if act.terminated != nil {
+					t.Fatalf("the chain terminated with %v, want it to reach deployment", act.terminated)
+				}
+				if got := design.Components[0].Model; got == nil || got.Model.Version != want {
+					t.Errorf("got model %+v, want version %s", got, want)
+				}
+			})
+		}
+	}
+}
+
+// A component that carries its model is identified by it, whatever its model
+// reference says.
+func TestChainPrefersTheModelOverItsReference(t *testing.T) {
+	act := newChainActionProvider(t)
+	comp := chainComponent("alpha")
+	comp["modelReference"] = map[string]interface{}{
+		"name":  "unknown",
+		"model": map[string]interface{}{"version": "$(#ref.nowhere)"},
+	}
+
+	design, _ := runChain(t, act, comp)
+
+	if act.terminated != nil {
+		t.Fatalf("the chain terminated with %v, want it to reach deployment", act.terminated)
+	}
+	if got := design.Components[0].Model; got.Name != chainModel || got.Model.Version != chainModelVer {
+		t.Errorf("got model %s %s, want %s %s", got.Name, got.Model.Version, chainModel, chainModelVer)
+	}
+}
+
+// A model reference that identifies nothing stops the chain with an error that
+// says why.
+func TestChainRejectsAnUnusableModelReference(t *testing.T) {
+	tests := []struct {
+		name      string
+		reference map[string]interface{}
+		want      string
+	}{
+		{"missing", nil, "model name is required"},
+		{"unknown model", map[string]interface{}{"name": "unknown"}, "model: unknown"},
+		{"unresolvable version", map[string]interface{}{
+			"name":  chainModel,
+			"model": map[string]interface{}{"version": "$(#ref.nowhere)"},
+		}, "nowhere"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			comp := chainComponent("alpha")
+			delete(comp, "model")
+			if tt.reference != nil {
+				comp["modelReference"] = tt.reference
+			}
+
+			runChain(t, act, comp)
+
+			if act.terminated == nil || !strings.Contains(act.terminated.Error(), tt.want) {
+				t.Errorf("the chain terminated with %v, want an error mentioning %q", act.terminated, tt.want)
+			}
+			if order := act.order(); len(order) != 0 {
+				t.Errorf("dispatched %v, want nothing deployed", order)
+			}
+		})
+	}
+}
+
+// A model supplied by the registry is the component's own copy: it carries
+// everything the definition does, and changing it leaves the definition alone.
+func TestValidatorCopiesTheRegistryModel(t *testing.T) {
+	act := newChainActionProvider(t)
+	raw := chainComponent("alpha")
+	delete(raw, "model")
+	raw["modelReference"] = map[string]interface{}{"name": chainModel}
+	design := decodeDesign(t, raw)
+	comp := design.Components[0]
+	data := &Data{
+		Pattern:                       design,
+		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+	}
+
+	Validator(&stubInfoProvider{}, act, false)(data, nil, nil)
+
+	if act.terminated != nil {
+		t.Fatalf("the Validator stage terminated with %v", act.terminated)
+	}
+	definition := data.DeclartionToDefinitionMapping[comp.ID]
+	if !reflect.DeepEqual(comp.Model, definition.Model) {
+		t.Errorf("got model %+v, want a copy of %+v", comp.Model, definition.Model)
+	}
+
+	comp.Model.Name = "changed"
+	comp.Model.Model.Version = "changed"
+
+	if definition.Model.Name != chainModel || definition.Model.Model.Version != chainModelVer {
+		t.Errorf("the definition became %s %s, want it unchanged", definition.Model.Name, definition.Model.Model.Version)
+	}
+}
+
+// A spec that is not an object is an error of the design, not a panic.
+func TestHydrateComponentWithOriginalTypeRejectsANonObjectSpec(t *testing.T) {
+	for kind := range specialComps {
+		err := hydrateComponentWithOriginalType(kind, "not an object")
+		if err == nil || err.Error() != "invalid spec provided for component: "+kind {
+			t.Errorf("%s: got error %v, want the spec reported as invalid", kind, err)
+		}
 	}
 }

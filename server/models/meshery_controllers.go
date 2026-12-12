@@ -182,6 +182,11 @@ type MesheryControllersHelper struct {
 	// attempts cannot start handlers that overwrite one another.
 	meshsyncMutex sync.Mutex
 
+	// runLibMeshsync launches the embedded MeshSync runner. Defaults to
+	// libmeshsync.Run when nil; tests inject a context-scoped stub to avoid
+	// mutating libmeshsync's package-level config globals across concurrent runs.
+	runLibMeshsync func(context.Context, logger.Handler, ...libmeshsync.OptionsSetter) error
+
 	// lastOperatorError records the most recent failure to set up the operator for
 	// this context — an unreadable kubeconfig, a failed Kubernetes client, or a
 	// failed Deploy — so the connection-diagnostics API can surface *why* the
@@ -797,6 +802,15 @@ func (mch *MesheryControllersHelper) ensureBrokerPortForward(k8scontext K8sConte
 	return pf.LocalAddr()
 }
 
+// SetLibMeshsyncRunner overrides the embedded MeshSync runner for tests.
+func (mch *MesheryControllersHelper) SetLibMeshsyncRunner(
+	runner func(context.Context, logger.Handler, ...libmeshsync.OptionsSetter) error,
+) {
+	mch.meshsyncMutex.Lock()
+	defer mch.meshsyncMutex.Unlock()
+	mch.runLibMeshsync = runner
+}
+
 // meshsyncDataHandlersStartLibMeshsyncRun starts the libmeshsync run for the given context.
 // returns stop function to stop goroutine
 func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
@@ -810,7 +824,8 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 		return nil, fmt.Errorf("MesheryControllersHelper::meshsyncDataHandlersStartLibMeshsyncRun error generating kubeconfig from context: %v", err)
 	}
 
-	cancelCtx, stopFunc := context.WithCancel(ctx)
+	cancelCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 
 	runOptions := []libmeshsync.OptionsSetter{
 		libmeshsync.WithOutputMode("broker"),
@@ -833,9 +848,18 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 		}
 	}
 
+	run := mch.runLibMeshsync
+	if run == nil {
+		run = func(_ context.Context, log logger.Handler, opts ...libmeshsync.OptionsSetter) error {
+			return libmeshsync.Run(log, opts...)
+		}
+	}
+
 	mode := mch.meshsyncDeploymentMode
 	go func() {
-		if err := libmeshsync.Run(
+		defer close(done)
+		if err := run(
+			cancelCtx,
 			mch.log,
 			runOptions...,
 		); err != nil {
@@ -849,6 +873,14 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 			}, userID)
 		}
 	}()
+
+	stopFunc := func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
 
 	return stopFunc, nil
 }
@@ -893,6 +925,34 @@ func (mch *MesheryControllersHelper) ResyncMeshsync(ctx context.Context) error {
 		return mch.ctxMeshsyncDataHandler.Resync()
 	}
 	return fmt.Errorf("MeshSync data handler is not initialized")
+}
+
+// FlushAndResyncMeshsync serializes a cache flush with MeshSync handler
+// teardown and replacement. It only flushes while a connected handler is
+// available to request repopulation.
+func (mch *MesheryControllersHelper) FlushAndResyncMeshsync(flush func() error) (flushErr error, resyncErr error) {
+	mch.meshsyncMutex.Lock()
+	defer mch.meshsyncMutex.Unlock()
+
+	if mch.ctxMeshsyncDataHandler == nil {
+		return nil, fmt.Errorf("MeshSync data handler is not initialized")
+	}
+	if !mch.ctxMeshsyncDataHandler.IsConnected() {
+		return nil, fmt.Errorf("MeshSync broker is not connected")
+	}
+	if flush == nil {
+		return fmt.Errorf("MeshSync cache flush callback is nil"), nil
+	}
+	defer lockDatabaseHandler(&mch.ctxMeshsyncDataHandler.dbHandler)()
+
+	if err := mch.ctxMeshsyncDataHandler.Resync(); err != nil {
+		return nil, err
+	}
+	if err := flush(); err != nil {
+		return err, nil
+	}
+
+	return nil, nil
 }
 
 // AddCtxControllerHandlers attaches a MesheryController for each context if

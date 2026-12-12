@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const can = vi.fn(() => true);
+const codeMirrorMounts = vi.fn();
 
 vi.mock('@/utils/can', () => ({
   default: (...args: unknown[]) => can(...args),
@@ -45,13 +46,18 @@ vi.mock('@sistent/sistent', () => {
 });
 
 vi.mock('../general/CodeMirror', () => ({
-  UnControlled: ({ value, onChange }: any) => (
-    <textarea
-      data-testid="codemirror"
-      value={value || ''}
-      onChange={(e) => onChange?.({}, {}, e.target.value)}
-    />
-  ),
+  UnControlled: ({ value, onChange }: any) => {
+    React.useEffect(() => {
+      codeMirrorMounts();
+    }, []);
+    return (
+      <textarea
+        data-testid="codemirror"
+        value={value || ''}
+        onChange={(e) => onChange?.({}, {}, e.target.value)}
+      />
+    );
+  },
 }));
 
 vi.mock('../../utils/Enum', () => ({
@@ -81,6 +87,7 @@ describe('YAMLEditor', () => {
   beforeEach(() => {
     can.mockReset();
     can.mockReturnValue(true);
+    codeMirrorMounts.mockReset();
   });
 
   const filter = {
@@ -157,20 +164,43 @@ describe('YAMLEditor', () => {
     expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
   });
 
-  it('updates the yaml state when CodeMirror onChange fires', async () => {
+  it('preserves multi-character edits and keeps CodeMirror mounted across typing and fullscreen toggles', async () => {
+    const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(<YAMLEditor filter={filter} onClose={() => {}} onSubmit={onSubmit} />);
 
     const editor = screen.getByTestId('codemirror') as HTMLTextAreaElement;
-    // Drive a single change event - the mocked editor doesn't preserve value
-    // across multiple character events, but a fireEvent.change captures the
-    // final value verbatim.
-    const { fireEvent } = await import('@testing-library/react');
-    fireEvent.change(editor, { target: { value: 'foo: 1' } });
+    await user.type(editor, '\nkind: Test');
 
-    await import('@testing-library/user-event').then(({ default: userEvent2 }) =>
-      userEvent2.setup().click(screen.getByRole('button', { name: 'Update' })),
+    expect(editor).toHaveValue('apiVersion: v1\nkind: Test');
+    expect(codeMirrorMounts).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId('tip-Enter Fullscreen'));
+    expect(screen.getByTestId('tip-Exit Fullscreen')).toBeInTheDocument();
+    expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v1\nkind: Test');
+    expect(codeMirrorMounts).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ data: 'apiVersion: v1\nkind: Test' }),
     );
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: 'foo: 1' }));
+  });
+
+  it('syncs editor YAML when the filter prop changes', () => {
+    const { rerender } = render(
+      <YAMLEditor filter={filter} onClose={() => {}} onSubmit={() => {}} />,
+    );
+    expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v1');
+
+    const nextFilter = {
+      ...filter,
+      id: 'f-2',
+      filterResource: JSON.stringify({
+        component: { kind: 'WASMFilter' },
+        configuration: { config: 'apiVersion: v2' },
+      }),
+    };
+    rerender(<YAMLEditor filter={nextFilter} onClose={() => {}} onSubmit={() => {}} />);
+    expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v2');
   });
 });

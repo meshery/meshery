@@ -8,9 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 // TestHandlerWrappers_ForwardToHttputil is a smoke test for the four thin
@@ -49,6 +52,44 @@ func TestHandlerWrappers_ForwardToHttputil(t *testing.T) {
 		}
 		if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
 			t.Errorf("expected JSON Content-Type, got %q", ct)
+		}
+	})
+
+	t.Run("writeMeshkitError supplies provider retry delay", func(t *testing.T) {
+		tests := []struct {
+			name string
+			err  error
+			want string
+		}{
+			{
+				name: "valid upstream delay is preserved",
+				err:  httputil.WithProviderRetryAfter(errors.New("rate limited"), "31"),
+				want: "31",
+			},
+			{
+				name: "missing upstream delay uses fallback",
+				err:  errors.New("rate limited"),
+				want: defaultProviderRetryAfterSeconds,
+			},
+			{
+				name: "invalid upstream delay uses fallback",
+				err:  httputil.WithProviderRetryAfter(errors.New("rate limited"), "invalid"),
+				want: defaultProviderRetryAfterSeconds,
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				writeMeshkitError(rec, tc.err, http.StatusTooManyRequests)
+
+				if rec.Code != http.StatusTooManyRequests {
+					t.Fatalf("expected 429, got %d", rec.Code)
+				}
+				if got := rec.Header().Get("Retry-After"); got != tc.want {
+					t.Fatalf("Retry-After = %q, want %q", got, tc.want)
+				}
+			})
 		}
 	})
 
@@ -254,6 +295,98 @@ func TestIsPaginationError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := isPaginationError(tc.err); got != tc.want {
 				t.Errorf("isPaginationError(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestExtractBoolQueryParams_ValidAndAbsentValues verifies that valid boolean
+// literals parse as expected, absent parameters default to false, and present
+// empty parameters also default to false. The UI omits a flag instead of sending
+// flag=false.
+func TestExtractBoolQueryParams_ValidAndAbsentValues(t *testing.T) {
+	params := []string{"dryRun", "skipCRD", "verify", "upgrade"}
+	tests := []struct {
+		name  string
+		query string
+		want  map[string]bool
+	}{
+		{"no query string", "", map[string]bool{"dryRun": false, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"present empty value", "dryRun=", map[string]bool{"dryRun": false, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"unrelated malformed pair is ignored", "dryRun=true&page=%ZZ", map[string]bool{"dryRun": true, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"empty alongside valid value", "dryRun=&verify=true", map[string]bool{"dryRun": false, "skipCRD": false, "verify": true, "upgrade": false}},
+		{"true", "dryRun=true", map[string]bool{"dryRun": true, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"numeric true", "dryRun=1", map[string]bool{"dryRun": true, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"short true", "verify=t", map[string]bool{"dryRun": false, "skipCRD": false, "verify": true, "upgrade": false}},
+		{"upper-case true", "upgrade=TRUE", map[string]bool{"dryRun": false, "skipCRD": false, "verify": false, "upgrade": true}},
+		{"capitalized true", "skipCRD=True", map[string]bool{"dryRun": false, "skipCRD": true, "verify": false, "upgrade": false}},
+		{"explicit false", "dryRun=false&verify=0&upgrade=f", map[string]bool{"dryRun": false, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"mixed valid values", "dryRun=true&verify=0&upgrade=T", map[string]bool{"dryRun": true, "skipCRD": false, "verify": false, "upgrade": true}},
+		{"unrelated parameters are ignored", "dryRun=true&page=abc&foo=yes", map[string]bool{"dryRun": true, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"agreeing repeated values", "dryRun=true&dryRun=1", map[string]bool{"dryRun": true, "skipCRD": false, "verify": false, "upgrade": false}},
+		{"empty repeated false values", "dryRun=&dryRun=false", map[string]bool{"dryRun": false, "skipCRD": false, "verify": false, "upgrade": false}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy?"+tc.query, nil)
+
+			got, err := extractBoolQueryParams(req, params...)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %d entries (%v), want %d (%v)", len(got), got, len(tc.want), tc.want)
+			}
+			for k, want := range tc.want {
+				if got[k] != want {
+					t.Errorf("%s = %v, want %v", k, got[k], want)
+				}
+			}
+		})
+	}
+}
+
+// TestExtractBoolQueryParams_InvalidValues verifies that a present but
+// non-boolean value is rejected with an error naming the parameter instead of
+// being silently treated as false. A silent false is unsafe for flags such as
+// dryRun, where false means "apply for real".
+func TestExtractBoolQueryParams_InvalidValues(t *testing.T) {
+	params := []string{"dryRun", "skipCRD", "verify", "upgrade"}
+	tests := []struct {
+		name      string
+		query     string
+		wantParam string
+	}{
+		{"yes", "dryRun=yes", "dryRun"},
+		{"on", "dryRun=on", "dryRun"},
+		{"typo", "dryRun=ture", "dryRun"},
+		{"out-of-range number", "verify=2", "verify"},
+		{"mixed-case literal", "skipCRD=TRUe", "skipCRD"},
+		{"leading space", "upgrade=%20true", "upgrade"},
+		{"invalid value among valid ones", "dryRun=true&verify=maybe&upgrade=1", "verify"},
+		{"invalid repeated value", "dryRun=true&dryRun=invalid", "dryRun"},
+		{"conflicting repeated values", "dryRun=true&dryRun=false", "dryRun"},
+		{"empty conflicts with true", "dryRun=true&dryRun=", "dryRun"},
+		{"malformed escape", "dryRun=%ZZ", "dryRun"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy?"+tc.query, nil)
+
+			got, err := extractBoolQueryParams(req, params...)
+			if err == nil {
+				t.Fatalf("expected an error for %q, got result %v", tc.query, got)
+			}
+			if got != nil {
+				t.Errorf("expected a nil result on error, got %v", got)
+			}
+			if code := meshkiterrors.GetCode(err); code != "meshery-server-1506" {
+				t.Errorf("error code = %q, want %q", code, "meshery-server-1506")
+			}
+			if !strings.Contains(err.Error(), tc.wantParam) {
+				t.Errorf("error %q does not name the parameter %q", err.Error(), tc.wantParam)
 			}
 		})
 	}

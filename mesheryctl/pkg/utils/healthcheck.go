@@ -15,7 +15,6 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/docker/docker/api/types/container"
-	"github.com/spf13/viper"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -44,6 +43,10 @@ func GetK8sVersionInfo() (*version.Info, error) {
 }
 
 func CheckK8sVersion(versionInfo *version.Info) error {
+	if versionInfo == nil {
+		return ErrK8sInvalidVersionFormat(fmt.Errorf("kubernetes version info is nil"))
+	}
+
 	apiVersion, err := getK8sVersion(versionInfo.String())
 	if err != nil {
 		return err
@@ -70,8 +73,8 @@ func getK8sVersion(versionString string) ([3]int, error) {
 		return version, ErrK8sInvalidVersionFormat(fmt.Errorf("unknown version string format [%s]", versionString))
 	}
 
-	for i, segment := range split {
-		v, err := strconv.Atoi(strings.TrimSpace(segment))
+	for i := 0; i < 3; i++ {
+		v, err := strconv.Atoi(strings.TrimSpace(split[i]))
 		if err != nil {
 			return version, ErrK8sInvalidVersionFormat(fmt.Errorf("unknown version string format [%s]", versionString))
 		}
@@ -121,32 +124,36 @@ func isCompatibleVersion(minimalRequirementVersion [3]int, actualVersion [3]int)
 	return false
 }
 
-var semVer = regexp.MustCompile("(v[0-9]+.[0-9]+.[0-9]+)")
+var semVer = regexp.MustCompile(`(v[0-9]+\.[0-9]+\.[0-9]+)`)
 
 func parseKubectlShortVersion(version string) ([3]int, error) {
 	versionString := semVer.FindString(version)
 	return getK8sVersion(versionString)
 }
 
-// IsMesheryRunning checks if the meshery server containers are up and running
-func IsMesheryRunning(currPlatform string) (bool, error) {
-	// Get viper instance used for context to extract the endpoint from config file
-	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
-	if err != nil {
-		return false, err
-	}
+// IsMesheryRunning checks if the meshery server of the given context is up and running
+func IsMesheryRunning(currCtx *config.Context) (bool, error) {
+	return IsMesheryRunningContext(context.Background(), currCtx)
+}
 
-	currCtx, err := mctlCfg.GetCurrentContext()
-	if err != nil {
-		return false, err
-	}
-
-	urlEndpoint := currCtx.GetEndpoint()
-
-	urlTest := urlEndpoint + "/api/system/version"
+// IsMesheryRunningContext is IsMesheryRunning with a caller-supplied context
+// bounding the version request, which also carries its own timeout so an
+// endpoint that accepts a connection but never answers cannot hang the check.
+func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool, error) {
+	currPlatform := currCtx.GetPlatform()
+	urlTest := currCtx.GetEndpoint() + "/api/system/version"
 
 	// Checking if Meshery is running with the URL obtained
-	resp, err := http.Get(urlTest)
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, urlTest, nil)
+	var resp *http.Response
+	var err error
+	if reqErr != nil {
+		err = reqErr
+	} else {
+		client := *http.DefaultClient
+		client.Timeout = providerInfoTimeout
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		Log.Infof("Meshery endpoint from current context is not reachable using the URL: %s\n", urlTest)
 		Log.Debugf("Error while reaching Meshery endpoint: %v\n", err)

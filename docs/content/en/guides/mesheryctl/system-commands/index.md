@@ -81,7 +81,7 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 ### logs
 
-`mesheryctl system logs` prints Meshery Server's logs. Add `-f` (`--follow`) to keep streaming them, or pass a component name, for example `mesheryctl system logs meshery-istio`.
+`mesheryctl system logs` prints existing Meshery logs. Add `-f` (`--follow`) to continue streaming new entries, or pass a component name to see only its logs. If a component name matches multiple Kubernetes pods, use the full pod name. For example, on a default Docker installation, run `mesheryctl system logs meshery`.
 
 ### dashboard
 
@@ -170,6 +170,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 | `mesheryctl system provider set <provider>` | Enforces a provider for the current context. Add `-f` (`--force`) to skip the check that the provider exists. |
 | `mesheryctl system provider switch <provider>` | Enforces a provider and redeploys Meshery. |
 | `mesheryctl system provider reset` | Clears the enforced provider so that Meshery UI asks you to choose one on its next start. |
+
+Both `set` and `switch` require exactly one nonblank provider name and trim surrounding whitespace.
 
 <a href="images/pro list.png"><img class="content-image" alt="mesheryctl system provider list" src="images/pro list.png" /></a>
 

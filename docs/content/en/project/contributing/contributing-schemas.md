@@ -57,7 +57,7 @@ Meshery uses the **OpenAPI v3** specification with a **modular, versioned, and e
 
 Before contributing, ensure you have the following installed:
 
-### 1. Go (v1.24.0+)
+### 1. Go (version specified in `meshery/schemas/go.mod`, currently v1.26.4+)
 
 ```bash
 # Verify installation
@@ -897,7 +897,7 @@ import {
 } from "@meshery/schemas";
 
 // Direct import
-import ModelSchema from "@meshery/schemas/dist/constructs/v1beta1/model/ModelSchema";
+import ModelSchema from "@meshery/schemas/constructs/v1beta1/model/ModelSchema";
 ```
 
 ### Maintaining `typescript/index.ts`
@@ -975,14 +975,15 @@ properties:
 
 ### Referencing Other Constructs
 
-When referencing models or other constructs, add `x-go-type` and `x-go-import-path` to avoid generating redundant Go structs:
+When referencing models or other constructs, add `x-go-type` and `x-go-type-import` to avoid generating redundant Go structs:
 
 ```yaml
 model:
   $ref: ../model/api.yml#/components/schemas/ModelReference
-  x-go-type: model.ModelReference
+  x-go-type: modelv1beta1.ModelReference
   x-go-type-import:
     path: github.com/meshery/schemas/models/v1beta1/model
+    name: modelv1beta1
   description: Reference to the model
 ```
 
@@ -1062,10 +1063,10 @@ constructs/v1beta1/model/templates/
 
 | Directory/File | Description |
 |----------------|-------------|
-| `constructs/<version>/<package>/api.yml` | Index file for each construct |
-| `constructs/<version>/<package>/*.yaml` | Subschema files |
-| `constructs/<version>/<package>/*.json` | Schema files in JSON format |
-| `constructs/<version>/<package>/templates/` | Template files |
+| `schemas/constructs/<version>/<package>/api.yml` | Index file for each construct |
+| `schemas/constructs/<version>/<package>/*.yaml` | Subschema files |
+| `schemas/constructs/<version>/<package>/*.json` | Schema files in JSON format |
+| `schemas/constructs/<version>/<package>/templates/` | Template files |
 | `typescript/index.ts` | Manually maintained public API |
 | `models/<version>/<package>/*_helper.go` | **Manual** Go helper files (SQL drivers, Entity interface) |
 | `models/<version>/<package>/helpers.go` | **Manual** Go utility functions |
@@ -1155,12 +1156,11 @@ Before submitting a PR, verify:
 
   **Example:** You want to add a `mesheryctl model build` command. 
   **Steps:**
-  - Add the new verb in `openapi.yaml` under the appropriate construct (e.g., `model/`)
-  - Update `<construct>.json` if new properties are needed
-  - Run:
+  - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
+  - Update `<construct>.yaml` if new properties are needed
+  - Run (`bundle-openapi` is a `Makefile` prerequisite of `generate-golang`, not `generate-ts`, so running `make generate-golang` first updates the OpenAPI bundle before TypeScript generation):
   ```bash 
-  make generate-types
-  make golang-generate 
+  make generate-golang && make generate-ts
   ```
   - Implement the CLI logic
   - Add tests (Check existing unit tests for format)
@@ -1177,12 +1177,11 @@ Before submitting a PR, verify:
   c. Add a new schema on an existing command
 
   **Steps:**
-  - Add the new verb in `openapi.yaml` under the appropriate construct (e.g., `model/`)
-  - Update `<construct>.json` if new properties are needed
-  - Run:
+  - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
+  - Update `<construct>.yaml` if new properties are needed
+  - Run (`bundle-openapi` is a `Makefile` prerequisite of `generate-golang`, not `generate-ts`, so running `make generate-golang` first updates the OpenAPI bundle before TypeScript generation):
   ```bash 
-  make generate-types
-  make golang-generate 
+  make generate-golang && make generate-ts
   ```
   - Update the CLI logic
   - Add/Adjust tests if needed
@@ -1192,11 +1191,11 @@ Before submitting a PR, verify:
 ### 2. Meshery Server Contributor Flow
 **Example:** Add a new `status` field to `component`.
 **Steps:**
-- Add the new property in `component.json`
+- Add the new property in `component.yaml`
 - Run:
 ```bash
 make validate-schemas
-make golang-generate
+make generate-golang
 ```
 - The generated Go structs (from `oapi-codegen`) are used in the backend.
 - If the backend uses GORM with auto-migration enabled, these structs may be used to update the DB schema.
@@ -1211,7 +1210,7 @@ make golang-generate
 - Wait for the backend to regenerate and expose the property
 - Use RTK + TypeScript types to access and render data
 
-> **Note**: `make generate-types` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
+> **Note**: `make generate-ts` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
 
 *Why it matters:* UI stays in sync with the backend - fewer bugs, fewer mismatches, easier onboarding.
 
@@ -1233,7 +1232,7 @@ Any new or changed HTTP API - a new endpoint, a new or renamed query parameter, 
 1. **Define** the path and schemas in the matching construct's `api.yml` - for example `schemas/constructs/v1beta1/system/api.yml` for `/api/system/*`, or `.../connection/api.yml` for `/api/integrations/connections*`. Follow the conventions above: `operationId` is lower-camel `verbNoun`, wire params and properties are camelCase, Meshery-only endpoints carry `x-internal: ["meshery"]`, objects set `additionalProperties: false`, and strings set `maxLength`.
 2. **Regenerate**: `make bundle-openapi generate-rtk generate-golang` (or `make build` for the full dist). Verify the new `useXQuery` / `mesheryApi.endpoints.X` hooks appear.
 3. **Validate**: `make validate-schemas && make consumer-audit`.
-4. **Consume** the generated hook in the UI, importing from `@meshery/schemas/mesheryApi`. Wrap it in `ui/rtk-query/*` only for thin ergonomics such as bare-id arguments or cache tags - never to re-declare the request. See [Schema-Driven UI Development](/project/contributing/ui/schemas) for the RTK Query rules, including why a local endpoint that shadows a generated one is dead code.
+4. **Consume** the generated hook in the UI, importing from `@meshery/schemas/mesheryApi`. Wrap it in `ui/rtk-query/*` only for thin ergonomics such as bare-id arguments or cache tags - never to re-declare the request. See [Schema-Driven UI Development]({{< ref "project/contributing/ui/schemas.md" >}}) for the RTK Query rules, including why a local endpoint that shadows a generated one is dead code.
 5. **Release coupling**: schemas releases are automated - do not manually create releases. Until a new `@meshery/schemas` is published and the consumer's dependency is bumped, development uses a local link (`ui/package.json` → `"@meshery/schemas": "file:../schemas"`, and the `replace github.com/meshery/schemas => ../schemas` directive in `go.mod`). Both the version bump and reverting that local link are part of the normal release flow - never commit the local link as the permanent dependency.
 
 ### Narrow exceptions

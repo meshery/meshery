@@ -15,19 +15,24 @@ import (
 // - Supports ?verbose=1 query parameter for detailed check results
 func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 	// Parse verbose flag from query parameters
-	verbose := r.URL.Query().Get("verbose") == "1"
+	verbose := r != nil && r.URL != nil && r.URL.Query().Get("verbose") == "1"
 
 	// Collect check results
 	checks := []healthCheck{}
 
 	// Check 1: Verify capabilities are loaded by checking provider properties
 	capabilitiesLoaded := false
-	for _, provider := range h.config.Providers {
-		providerProps := provider.GetProviderProperties()
-		// Check if capabilities have been loaded (non-empty capabilities object)
-		if len(providerProps.Capabilities) > 0 {
-			capabilitiesLoaded = true
-			break
+	if h != nil && h.config != nil {
+		for _, provider := range h.config.Providers {
+			if isNilProvider(provider) {
+				continue
+			}
+			providerProps := provider.GetProviderProperties()
+			// Check if capabilities have been loaded (non-empty capabilities object)
+			if len(providerProps.Capabilities) > 0 {
+				capabilitiesLoaded = true
+				break
+			}
 		}
 	}
 
@@ -41,21 +46,26 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 	extensionExists := false
 
 	// Check all providers for navigator extensions
-	for _, provider := range h.config.Providers {
-		providerProps := provider.GetProviderProperties()
+	if h != nil && h.config != nil {
+		for _, provider := range h.config.Providers {
+			if isNilProvider(provider) {
+				continue
+			}
+			providerProps := provider.GetProviderProperties()
 
-		// Check if navigator extensions are configured
-		if len(providerProps.Extensions.Navigator) > 0 {
-			// Check if the extension package exists on filesystem
-			packageLocation := provider.PackageLocation()
-			if packageLocation != "" {
-				// Check if GraphQL extension path exists
-				if len(providerProps.Extensions.GraphQL) > 0 {
-					packagePath := providerProps.Extensions.GraphQL[0].Path
-					fullPath := path.Join(packageLocation, packagePath)
-					if _, err := os.Stat(fullPath); err == nil {
-						extensionExists = true
-						break
+			// Check if navigator extensions are configured
+			if len(providerProps.Extensions.Navigator) > 0 {
+				// Check if the extension package exists on filesystem
+				packageLocation := providerProps.PackageLocation()
+				if packageLocation != "" {
+					// Check if GraphQL extension path exists
+					if len(providerProps.Extensions.GraphQL) > 0 {
+						packagePath := providerProps.Extensions.GraphQL[0].Path
+						fullPath := path.Join(packageLocation, packagePath)
+						if _, err := os.Stat(fullPath); err == nil {
+							extensionExists = true
+							break
+						}
 					}
 				}
 			}
@@ -96,12 +106,12 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 					_, _ = fmt.Fprintf(w, "[i]%s %s\n", check.name, check.reason)
 				}
 			}
-			if _, err := fmt.Fprint(w, "healthz check passed\n"); err != nil {
+			if _, err := fmt.Fprint(w, "healthz check passed\n"); err != nil && h != nil && h.log != nil {
 				h.log.Error(err)
 			}
 		} else {
 			// Simple "ok" response
-			if _, err := fmt.Fprint(w, "ok"); err != nil {
+			if _, err := fmt.Fprint(w, "ok"); err != nil && h != nil && h.log != nil {
 				h.log.Error(err)
 			}
 		}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getFilterConfig } from './filterConfig';
+import { getFilterCatalogAction, getFilterConfig } from './filterConfig';
 
 const withResource = (resource: unknown) => ({ filterResource: JSON.stringify(resource) });
 
@@ -42,5 +42,27 @@ describe('getFilterConfig', () => {
     ['a non-string config', withResource({ configuration: { config: 42 } })],
   ])('returns an empty string for %s', (_label, filter) => {
     expect(getFilterConfig(filter as any)).toBe('');
+  });
+});
+
+describe('getFilterCatalogAction', () => {
+  it.each(['private', 'public', 'published', undefined])(
+    'returns null for %s visibility when canPublishFilter is false',
+    (visibility) => {
+      expect(getFilterCatalogAction({ canPublishFilter: false, visibility })).toBeNull();
+    },
+  );
+
+  it.each(['private', 'public', undefined])(
+    'returns "publish" for %s visibility when canPublishFilter is true',
+    (visibility) => {
+      expect(getFilterCatalogAction({ canPublishFilter: true, visibility })).toBe('publish');
+    },
+  );
+
+  it('returns "unpublish" for published visibility when canPublishFilter is true', () => {
+    expect(getFilterCatalogAction({ canPublishFilter: true, visibility: 'published' })).toBe(
+      'unpublish',
+    );
   });
 });

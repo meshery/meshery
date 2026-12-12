@@ -1,9 +1,42 @@
 import { compose } from 'lodash/fp';
 import { WILDCARD_V } from './hooks/useMeshModelComponents';
 
+// Kubernetes API version shape: v<major>[(alpha|beta)[<minor>]], e.g. v2, v1beta1, v2alpha3.
+// The pre-release number is optional so a bare label (v2beta) still orders by major.
+const KUBE_VERSION = /^v(\d+)(?:(alpha|beta)(\d*))?$/;
+
+/** Drop the API group of a Kubernetes apiVersion ("autoscaling/v2" -> "v2"). */
+function versionWithoutGroup(apiVersion: string): string {
+  return apiVersion.slice(apiVersion.lastIndexOf('/') + 1);
+}
+
+/**
+ * Orders two pre-release apiVersions of the same level (both alpha or both beta)
+ * in increasing order: numerically by major, then by pre-release number, so
+ * v1beta10 > v1beta2 and v2beta1 > v1beta3. Kubernetes-shaped versions rank above
+ * free-form ones, which fall back to a string comparison.
+ */
+function preReleaseComparatorFn(a: string, b: string): number {
+  const verA = versionWithoutGroup(a);
+  const verB = versionWithoutGroup(b);
+  const matchA = KUBE_VERSION.exec(verA);
+  const matchB = KUBE_VERSION.exec(verB);
+  if (matchA && matchB) {
+    return (
+      Number(matchA[1]) - Number(matchB[1]) || (Number(matchA[3]) || 0) - (Number(matchB[3]) || 0)
+    );
+  }
+  if (matchA) return 1;
+  if (matchB) return -1;
+  return verA.localeCompare(verB);
+}
+
 /**
  * returns the API Version that should be used and is most stable
  * Priority Order v1 > v1beta > v1alpha
+ *
+ * Accepts group-qualified Kubernetes apiVersions ("autoscaling/v2") and returns
+ * the matching entry unchanged.
  *
  * @param {Array.<String>} versionList
  */
@@ -17,18 +50,21 @@ export default function getMostRecentVersion(versionList: unknown): string | und
   versionList.forEach((apiVersion) => {
     if (typeof apiVersion !== 'string' || !apiVersion) return;
 
-    const isAlpha = apiVersion.includes('alpha'); // returns true if matches alpha in string
-    const isBeta = apiVersion.includes('beta'); // returns true if matches beta in string
-    const isStable = !isAlpha && !isBeta && /^v?[0-9]+(\.[0-9]+)*$/i.test(apiVersion);
+    const version = versionWithoutGroup(apiVersion);
+    const isAlpha = version.includes('alpha'); // returns true if matches alpha in string
+    const isBeta = version.includes('beta'); // returns true if matches beta in string
+    const isStable = !isAlpha && !isBeta && /^v?[0-9]+(\.[0-9]+)*$/i.test(version);
 
     isStable && stableList.push(apiVersion);
     isAlpha && alphaList.push(apiVersion);
     isBeta && betaList.push(apiVersion);
   });
 
-  stableList.sort(versionSortComparatorFn).reverse();
-  alphaList.sort().reverse();
-  betaList.sort().reverse();
+  stableList
+    .sort((a, b) => versionSortComparatorFn(versionWithoutGroup(a), versionWithoutGroup(b)) ?? 0)
+    .reverse();
+  alphaList.sort(preReleaseComparatorFn).reverse();
+  betaList.sort(preReleaseComparatorFn).reverse();
 
   // priority order: stable > beta > alpha
   const fallback = versionList.find((v): v is string => typeof v === 'string' && v.length > 0);

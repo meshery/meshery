@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -44,6 +45,7 @@ var importCmd = &cobra.Command{
 	Long: `
 		Import Helm Charts, Kubernetes Manifest, Docker Compose or Meshery designs by passing
 		remote URL or local file system path to the file. Providing source type is optional.
+		When the server returns the saved design, component and relationship counts are printed to stderr.
 
 		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
 
@@ -60,6 +62,10 @@ mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 	`,
 	Args: func(_ *cobra.Command, args []string) error {
 		const errMsg = "Usage: mesheryctl design import -f [file/URL] -s [source-type] -n [name]\n"
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("design import does not accept positional arguments\n\n%s", errMsg))
+		}
+		file = strings.TrimSpace(file)
 		if file == "" {
 			utils.Log.Debug("File path not provided\n" + errMsg)
 			return ErrDesignFileNotProvided()
@@ -104,6 +110,9 @@ mesheryctl design import -f design.yml -s "Kubernetes Manifest" -n design-name
 		}
 
 		utils.Log.Infof("The design file '%s' has been imported. Design ID: %s", pattern.Name, utils.TruncateID(utils.FormatUUID(pattern.ID, "N/A")))
+		if summary := designSummary(pattern.PatternFile); summary != "" {
+			cmd.PrintErrln(summary)
+		}
 
 		return nil
 	},

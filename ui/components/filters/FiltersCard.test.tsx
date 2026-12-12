@@ -163,13 +163,50 @@ describe('FiltersCard', () => {
   });
 
   it('shows Publish button for non-published visibility when canPublishFilter is true', () => {
-    render(<FiltersCard {...baseProps} visibility="public" />);
+    const { rerender } = render(<FiltersCard {...baseProps} visibility="public" />);
     expect(screen.getByTestId('btn-Publish')).toBeInTheDocument();
+    expect(screen.queryByTestId('btn-Unpublish')).not.toBeInTheDocument();
+
+    rerender(<FiltersCard {...baseProps} visibility="private" />);
+    expect(screen.getByTestId('btn-Publish')).toBeInTheDocument();
+    expect(screen.queryByTestId('btn-Unpublish')).not.toBeInTheDocument();
   });
 
-  it('shows Unpublish button for published visibility', () => {
+  it('shows Unpublish button for published visibility when canPublishFilter is true', () => {
     render(<FiltersCard {...baseProps} visibility="published" />);
     expect(screen.getByTestId('btn-Unpublish')).toBeInTheDocument();
+    expect(screen.queryByTestId('btn-Publish')).not.toBeInTheDocument();
+  });
+
+  it('does not render Publish or Unpublish buttons when canPublishFilter is false and preserves Download', async () => {
+    const user = userEvent.setup();
+    const handleDownload = vi.fn();
+    getProviderCapabilitiesQuery.mockReturnValue({ data: { providerType: 'local' } });
+
+    const { rerender } = render(
+      <FiltersCard
+        {...baseProps}
+        canPublishFilter={false}
+        visibility="private"
+        handleDownload={handleDownload}
+      />,
+    );
+    expect(screen.queryByTestId('btn-Publish')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('btn-Unpublish')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('btn-Download'));
+    expect(handleDownload).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <FiltersCard
+        {...baseProps}
+        canPublishFilter={false}
+        visibility="published"
+        handleDownload={handleDownload}
+      />,
+    );
+    expect(screen.queryByTestId('btn-Publish')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('btn-Unpublish')).not.toBeInTheDocument();
+    expect(screen.getByTestId('btn-Download')).toBeInTheDocument();
   });
 
   it('shows the Clone button only for published filters', () => {

@@ -1,7 +1,17 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Grid2, Chip, Button, TextField, Tooltip, Avatar, styled } from '@sistent/sistent';
+import {
+  Grid2,
+  Chip,
+  Button,
+  TextField,
+  Tooltip,
+  Avatar,
+  styled,
+  PROMPT_VARIANTS,
+} from '@sistent/sistent';
 import { NoSsr } from '@sistent/sistent';
 import ReactSelectWrapper from './general/ReactSelectWrapper';
+import _PromptComponent, { PromptRef } from './general/PromptComponent';
 
 import changeAdapterState from '@/graphql/mutations/AdapterStatusMutation';
 import { useNotification } from '../utils/hooks/useNotification';
@@ -16,6 +26,7 @@ import {
   useLazyPingAdapterQuery,
   useManageAdapterMutation,
 } from '@/rtk-query/system';
+import { isPreferenceSavedLocallyError, useLazyGetUserPrefQuery } from '@/rtk-query/user';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateAdaptersInfo } from '@/store/slices/adapter';
@@ -58,6 +69,8 @@ const STATUS = {
 
 const MeshAdapterConfigComponent = () => {
   const labelRef = useRef(null);
+  const modalRef = useRef<PromptRef>(null);
+  const isDeletingRef = useRef(false);
   const { meshAdapters: globalAdapters, meshAdaptersts: meshAdapterStates } = useSelector(
     (state) => state.adapter,
   );
@@ -76,6 +89,7 @@ const MeshAdapterConfigComponent = () => {
   const { data: availableAdaptersData } = useGetAvailableAdaptersQuery();
   const [pingAdapter] = useLazyPingAdapterQuery();
   const [manageAdapter] = useManageAdapterMutation();
+  const [getUserPref] = useLazyGetUserPrefQuery();
   const dispatch = useDispatch();
 
   const setAdapterURLs =
@@ -172,28 +186,100 @@ const MeshAdapterConfigComponent = () => {
     submitConfig();
   };
 
+  const applyConfiguredAdapters = (updatedAdapters, message, eventType) => {
+    updateProgress({ showProgress: false });
+    setMeshAdapters(updatedAdapters);
+    setMeshLocationURL('');
+    notify({ message, event_type: eventType });
+    dispatch(updateAdaptersInfo({ meshAdapters: updatedAdapters }));
+  };
+
   const submitConfig = async () => {
+    const submittedLocation = meshLocationURL.value;
     updateProgress({ showProgress: true });
 
     try {
       const result = await manageAdapter({
-        meshLocationURL: meshLocationURL.value,
+        meshLocationURL: submittedLocation,
       }).unwrap();
 
-      updateProgress({ showProgress: false });
-
       if (result) {
-        setMeshAdapters(result);
-        setMeshLocationURL('');
-        notify({ message: 'Adapter configured.', event_type: EVENT_TYPES.SUCCESS });
-        dispatch(updateAdaptersInfo({ meshAdapters: result }));
+        applyConfiguredAdapters(result, 'Adapter configured.', EVENT_TYPES.SUCCESS);
+      } else {
+        updateProgress({ showProgress: false });
       }
     } catch (error) {
+      if (isPreferenceSavedLocallyError(error)) {
+        let updatedAdapters;
+        try {
+          const refreshed = await getUserPref();
+          if (
+            !refreshed?.isError &&
+            !refreshed?.error &&
+            Array.isArray(refreshed?.data?.meshAdapters)
+          ) {
+            updatedAdapters = refreshed.data.meshAdapters;
+          }
+        } catch {
+          updatedAdapters = undefined;
+        }
+
+        if (!updatedAdapters) {
+          const alreadyPresent = meshAdapters.some(
+            (adapter) => adapter.adapterLocation === submittedLocation,
+          );
+          updatedAdapters = alreadyPresent
+            ? meshAdapters
+            : [
+                ...meshAdapters,
+                {
+                  adapterLocation: submittedLocation,
+                  name: '',
+                  version: '',
+                  uniqueID: submittedLocation,
+                },
+              ];
+        }
+
+        applyConfiguredAdapters(
+          updatedAdapters,
+          'Adapter configured locally, but remote synchronization was not queued.',
+          EVENT_TYPES.WARNING,
+        );
+        return;
+      }
+
       handleError('Adapter was not configured due to an error')(error);
     }
   };
 
   const handleDelete = (adapterLoc) => async () => {
+    if (!modalRef.current) {
+      return;
+    }
+
+    let response: string;
+    try {
+      response = await modalRef.current.show({
+        title: 'Delete Adapter?',
+        subtitle: `Are you sure you want to delete adapter "${adapterLoc}"?`,
+        primaryOption: 'DELETE',
+        variant: PROMPT_VARIANTS.DANGER,
+      });
+    } catch (error) {
+      handleError('Failed to display confirmation prompt')(error);
+      return;
+    }
+
+    if (response !== 'DELETE') {
+      return;
+    }
+
+    if (isDeletingRef.current) {
+      return;
+    }
+
+    isDeletingRef.current = true;
     updateProgress({ showProgress: true });
 
     try {
@@ -211,6 +297,8 @@ const MeshAdapterConfigComponent = () => {
       }
     } catch (error) {
       handleError('Adapter was not removed due to an error')(error);
+    } finally {
+      isDeletingRef.current = false;
     }
   };
 
@@ -500,6 +588,7 @@ const MeshAdapterConfigComponent = () => {
               </AdapterButton>
             </React.Fragment>
           </Grid2>
+          <_PromptComponent ref={modalRef} />
         </WrapperStyledDiv>
       </NoSsr>
     );
