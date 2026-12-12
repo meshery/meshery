@@ -44,7 +44,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
 
     <a href="images/result-chart.png"><img alt="Performance test results" src="images/result-chart.png" /></a>
 
-To run a saved profile again, click the run icon on the profile in **Performance → Profiles**. Every run is stored under its profile.
+To rerun a saved profile, click its run icon in **Performance → Profiles**.
 
 ### Compare results
 
