@@ -152,6 +152,11 @@ const UI = "../../ui/public/static/img/meshmodels" //Relative to cmd/main.go
 var UISVGPaths = make([]string, 1)
 
 func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename string) (svgColorPath, svgWhitePath, svgCompletePath string) {
+	if dirname == "." || !filepath.IsLocal(dirname) || filepath.Base(dirname) != dirname ||
+		!filepath.IsLocal(filename) || filepath.Base(filename) != filename {
+		fmt.Printf("skipping SVG write for unsafe model or file name: %q %q\n", dirname, filename)
+		return
+	}
 
 	filename = strings.ToLower(filename)
 	successCreatingDirectory := false
