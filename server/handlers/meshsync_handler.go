@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -370,7 +371,7 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 
 		resources = []model.KubernetesResource{} // clear resources to save memory
 		// evalResponse, error := h.Rego.RegoPolicyHandler(rawDesign, RelationshipPolicyPackageName)
-		evalResponse, error := h.EvaluateDesign(pattern.EvaluationRequest{
+		evalResponse, error := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{
 			Design: rawDesign,
 		}, 1)
 

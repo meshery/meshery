@@ -74,6 +74,7 @@ func TestRunRelationshipEvaluation_RecoversPanic(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-1",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				panic("synthetic engine explosion")
 			},
@@ -134,6 +135,7 @@ func TestRunRelationshipEvaluation_PanicDoesNotDeadlock(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-2",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				panic("synthetic engine explosion with no receiver")
 			},
@@ -165,6 +167,7 @@ func TestRunRelationshipEvaluation_PassesThroughEvalError(t *testing.T) {
 		newTestLogger(t),
 		tracker,
 		"design-3",
+		time.Second,
 		func() (pattern.EvaluationResponse, error) {
 			return pattern.EvaluationResponse{}, sentinel
 		},
@@ -1453,6 +1456,39 @@ func trackerCounts(tr *evaluationTracker) (keys, followers int) {
 	return keys, followers
 }
 
+type expirableContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func newExpirableContext() (ctx context.Context, expire func()) {
+	c := &expirableContext{Context: context.Background(), done: make(chan struct{})}
+	return c, func() { close(c.done) }
+}
+
+func (c *expirableContext) Done() <-chan struct{} { return c.done }
+
+func (c *expirableContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing received on channel")
+		var zero T
+		return zero
+	}
+}
+
 func TestEvaluateRelationshipPolicy_DifferentBodiesAreNotCoalesced(t *testing.T) {
 	h, gate := newGatedEvalHandler(t)
 	designID := uuid.Must(uuid.NewV4())
@@ -1473,6 +1509,53 @@ func TestEvaluateRelationshipPolicy_DifferentBodiesAreNotCoalesced(t *testing.T)
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 		assert.Equal(t, name, resp.Design.Name)
 	}
+}
+
+func TestEvaluateRelationshipPolicy_EvaluationWaitsForFreeSlot(t *testing.T) {
+	h, gate := newGatedEvalHandler(t)
+	h.evalTracker.slots = make(chan struct{}, 1)
+	designID := uuid.Must(uuid.NewV4())
+	body := func(name string) string {
+		return fmt.Sprintf(`{"design":{"id":"%s","name":"%s","version":"1.0.0"}}`, designID, name)
+	}
+
+	first := serveEvaluation(context.Background(), h, body("first"))
+	awaitEvaluation(t, gate)
+	second := serveEvaluation(context.Background(), h, body("second"))
+
+	select {
+	case <-gate.entered:
+		t.Fatal("second evaluation started while the only slot was taken")
+	case <-time.After(300 * time.Millisecond):
+	}
+	gate.open()
+
+	for _, done := range []<-chan *httptest.ResponseRecorder{first, second} {
+		assert.Equal(t, http.StatusOK, awaitResponse(t, done).Code)
+	}
+}
+
+func TestEvaluateRelationshipPolicy_WaitingForSlotTimesOutWithoutRunning(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "300ms")
+	h, gate := newGatedEvalHandler(t)
+	h.evalTracker.slots = make(chan struct{}, 1)
+	designID := uuid.Must(uuid.NewV4())
+	body := func(name string) string {
+		return fmt.Sprintf(`{"design":{"id":"%s","name":"%s","version":"1.0.0"}}`, designID, name)
+	}
+
+	first := serveEvaluation(context.Background(), h, body("first"))
+	awaitEvaluation(t, gate)
+	second := serveEvaluation(context.Background(), h, body("second"))
+
+	assert.Equal(t, http.StatusGatewayTimeout, awaitResponse(t, second).Code)
+	assert.Equal(t, http.StatusGatewayTimeout, awaitResponse(t, first).Code)
+
+	gate.open()
+	require.Eventually(t, func() bool {
+		return len(h.evalTracker.slots) == 0
+	}, 5*time.Second, time.Millisecond)
+	assert.Empty(t, gate.entered)
 }
 
 func TestEvaluateRelationshipPolicy_LeaderCancelDoesNotFailFollower(t *testing.T) {
@@ -1501,7 +1584,7 @@ func TestEvaluateRelationshipPolicy_LeaderCancelDoesNotFailFollower(t *testing.T
 }
 
 func TestEvaluateRelationshipPolicy_FollowerReceivesSharedTimeoutAfterLeaderCancel(t *testing.T) {
-	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "1s")
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "3s")
 	h, gate := newGatedEvalHandler(t)
 	body := fmt.Sprintf(`{"design":{"id":"%s","name":"slow","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
 
@@ -1509,7 +1592,6 @@ func TestEvaluateRelationshipPolicy_FollowerReceivesSharedTimeoutAfterLeaderCanc
 	defer cancel()
 	leader := serveEvaluation(ctx, h, body)
 	awaitEvaluation(t, gate)
-	time.Sleep(500 * time.Millisecond)
 	follower := serveEvaluation(context.Background(), h, body)
 	require.Eventually(t, func() bool {
 		_, followers := trackerCounts(h.evalTracker)
@@ -1552,7 +1634,7 @@ func TestEvaluateRelationshipPolicy_IdenticalBodiesAreCoalesced(t *testing.T) {
 }
 
 func TestEvaluateRelationshipPolicy_LeaderAndFollowerShareTimeout(t *testing.T) {
-	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "1s")
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "3s")
 	h, gate := newGatedEvalHandler(t)
 	body := fmt.Sprintf(`{"design":{"id":"%s","name":"slow","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
 
@@ -1571,15 +1653,95 @@ func TestEvaluateRelationshipPolicy_LeaderAndFollowerShareTimeout(t *testing.T) 
 	}
 }
 
+func TestEvaluateRelationshipPolicy_FollowerWaitsBeyondItsOwnTimeout(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "1m")
+	h, gate := newGatedEvalHandler(t)
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"shared","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
+
+	leader := serveEvaluation(context.Background(), h, body)
+	awaitEvaluation(t, gate)
+
+	// The shared evaluation keeps its 1m budget; only the follower gets 1s.
+	viper.Set("POLICY_EVAL_TIMEOUT", "1s")
+	follower := serveEvaluation(context.Background(), h, body)
+	require.Eventually(t, func() bool {
+		_, followers := trackerCounts(h.evalTracker)
+		return followers == 1
+	}, 5*time.Second, time.Millisecond)
+
+	select {
+	case rec := <-follower:
+		t.Fatalf("follower returned %d before the shared evaluation finished", rec.Code)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	gate.open()
+
+	for _, done := range []<-chan *httptest.ResponseRecorder{leader, follower} {
+		assert.Equal(t, http.StatusOK, awaitResponse(t, done).Code)
+	}
+}
+
+func TestRunRelationshipEvaluation_ResultAfterDeadlineIsDiscarded(t *testing.T) {
+	tracker := newEvaluationTracker()
+	tracker.acquire("design-5")
+	_, waitCh := tracker.acquire("design-5")
+
+	ctx, expire := newExpirableContext()
+	respCh := make(chan pattern.EvaluationResponse, 1)
+	errCh := make(chan error, 1)
+
+	runRelationshipEvaluation(
+		ctx,
+		newTestLogger(t),
+		tracker,
+		"design-5",
+		2*time.Second,
+		func() (pattern.EvaluationResponse, error) {
+			expire()
+			return pattern.EvaluationResponse{}, nil
+		},
+		respCh,
+		errCh,
+	)
+
+	assert.Empty(t, respCh)
+	assert.ErrorIs(t, receive(t, errCh), errEvalTimeout)
+	followerRes := receive(t, waitCh)
+	assert.ErrorIs(t, followerRes.err, errEvalTimeout)
+	assert.Equal(t, 2*time.Second, followerRes.timeout)
+}
+
+func TestEvaluateDesign_StopsWhenContextEnded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	h := &Handler{log: newTestLogger(t)}
+	_, err := h.EvaluateDesign(ctx, pattern.EvaluationRequest{}, MAX_RE_EVALUATION_DEPTH)
+
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestWriteEvaluationResult_ReportsTimeoutUsedByEvaluation(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "5s")
+	h := &Handler{log: newTestLogger(t)}
+	rec := httptest.NewRecorder()
+
+	h.writeEvaluationResult(rec, evalResult{err: errEvalTimeout, timeout: time.Second})
+
+	assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
+	assert.Contains(t, rec.Body.String(), "1s")
+	assert.NotContains(t, rec.Body.String(), "5s")
+}
+
 func TestRunRelationshipEvaluation_LateResultDoesNotReachNewGroup(t *testing.T) {
 	tracker := newEvaluationTracker()
 	tracker.acquire("design-4")
 
 	release := make(chan struct{})
+	started := make(chan struct{})
 	evaluated := make(chan struct{})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
+	ctx, expire := newExpirableContext()
 
 	done := make(chan struct{})
 	go func() {
@@ -1589,8 +1751,10 @@ func TestRunRelationshipEvaluation_LateResultDoesNotReachNewGroup(t *testing.T) 
 			newTestLogger(t),
 			tracker,
 			"design-4",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				defer close(evaluated)
+				close(started)
 				<-release
 				return pattern.EvaluationResponse{}, nil
 			},
@@ -1599,17 +1763,15 @@ func TestRunRelationshipEvaluation_LateResultDoesNotReachNewGroup(t *testing.T) 
 		)
 	}()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("worker did not return at the deadline")
-	}
+	receive(t, started)
+	expire()
+	receive(t, done)
 
 	leader, _ := tracker.acquire("design-4")
 	assert.Equal(t, true, leader)
 	_, waitCh := tracker.acquire("design-4")
 	close(release)
-	<-evaluated
+	receive(t, evaluated)
 
 	select {
 	case res := <-waitCh:
@@ -1636,6 +1798,7 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-pre-deadline",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				evalCalled = true
 				return pattern.EvaluationResponse{}, nil
@@ -1666,6 +1829,7 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-pre-cancel",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				evalCalled = true
 				return pattern.EvaluationResponse{}, nil
@@ -1692,8 +1856,7 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		defer cancel()
+		ctx, expire := newExpirableContext()
 
 		respCh := make(chan pattern.EvaluationResponse, 1)
 		errCh := make(chan error, 1)
@@ -1703,6 +1866,7 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-mid-deadline",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				close(started)
 				<-release
@@ -1712,9 +1876,10 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 			errCh,
 		)
 
-		<-started
-		assert.ErrorIs(t, <-errCh, errEvalTimeout)
-		assert.ErrorIs(t, (<-waitCh).err, errEvalTimeout)
+		receive(t, started)
+		expire()
+		assert.ErrorIs(t, receive(t, errCh), errEvalTimeout)
+		assert.ErrorIs(t, receive(t, waitCh).err, errEvalTimeout)
 	})
 
 	t.Run("mid-evaluation cancel maps to context.Canceled", func(t *testing.T) {
@@ -1736,6 +1901,7 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-mid-cancel",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				close(started)
 				<-release
@@ -1745,13 +1911,13 @@ func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
 			errCh,
 		)
 
-		<-started
+		receive(t, started)
 		cancel()
 
-		err := <-errCh
+		err := receive(t, errCh)
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.NotErrorIs(t, err, errEvalTimeout)
-		followerRes := <-waitCh
+		followerRes := receive(t, waitCh)
 		assert.ErrorIs(t, followerRes.err, context.Canceled)
 		assert.NotErrorIs(t, followerRes.err, errEvalTimeout)
 	})

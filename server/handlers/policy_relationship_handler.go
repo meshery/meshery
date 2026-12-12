@@ -365,6 +365,7 @@ func (h *Handler) policyEvalTimeout() time.Duration {
 // evalIterations is an upper bound on evaluation passes; the loop may stop earlier if no
 // re-evaluation-triggering actions remain.
 func (h *Handler) EvaluateDesign(
+	ctx context.Context,
 	relationshipPolicyEvalPayload pattern.EvaluationRequest,
 	evalIterations int,
 ) (pattern.EvaluationResponse, error) {
@@ -420,6 +421,9 @@ func (h *Handler) EvaluateDesign(
 	}
 
 	for i := range MAX_RE_EVALUATION_DEPTH {
+		if err := ctx.Err(); err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
 
 		var evaluationResponse pattern.EvaluationResponse
 		var err error
@@ -802,13 +806,14 @@ func runRelationshipEvaluation(
 	log logger.Handler,
 	tracker *evaluationTracker,
 	designKey string,
+	timeout time.Duration,
 	eval func() (pattern.EvaluationResponse, error),
 	respCh chan<- pattern.EvaluationResponse,
 	errCh chan<- error,
 ) {
 	if ctx.Err() != nil {
 		err := evalContextError(ctx)
-		tracker.publish(designKey, evalResult{err: err})
+		tracker.publish(designKey, evalResult{err: err, timeout: timeout})
 		errCh <- err
 		return
 	}
@@ -834,19 +839,23 @@ func runRelationshipEvaluation(
 		resultCh <- evalResult{resp: resp, err: err}
 	}()
 
+	var result evalResult
 	select {
 	case <-ctx.Done():
-		err := evalContextError(ctx)
-		tracker.publish(designKey, evalResult{err: err})
-		errCh <- err
-	case result := <-resultCh:
-		tracker.publish(designKey, result)
-		if result.err != nil {
-			errCh <- result.err
-			return
-		}
-		respCh <- result.resp
+	case result = <-resultCh:
 	}
+	// Both cases can be ready at once, so a result seen after ctx ended is discarded.
+	if ctx.Err() != nil {
+		result = evalResult{err: evalContextError(ctx)}
+	}
+	result.timeout = timeout
+
+	tracker.publish(designKey, result)
+	if result.err != nil {
+		errCh <- result.err
+		return
+	}
+	respCh <- result.resp
 }
 
 func (h *Handler) EvaluateRelationshipPolicy(
@@ -868,8 +877,8 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		return
 	}
 
-	// evalCtx bounds this request's wait; the shared evaluation runs on its
-	// own timeout, independent of any single request.
+	// evalCtx rejects a request that used up the timeout before it could join or
+	// start an evaluation; the shared evaluation runs on its own timeout.
 	evalTimeout := h.policyEvalTimeout()
 	evalCtx, cancel := context.WithTimeout(r.Context(), evalTimeout)
 	defer cancel()
@@ -947,8 +956,8 @@ func (h *Handler) EvaluateRelationshipPolicy(
 		case result := <-waitCh:
 			h.writeEvaluationResult(rw, result)
 			return
-		case <-evalCtx.Done():
-			h.writeEvalCtxError(rw, evalCtx, evalTimeout)
+		case <-r.Context().Done():
+			h.writeEvalCtxError(rw, r.Context(), evalTimeout)
 			return
 		}
 	}
@@ -957,6 +966,10 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	evalRespChan := make(chan pattern.EvaluationResponse, 1)
 	evalErrChan := make(chan error, 1)
 
+	// The timeout bounds waiting and publishing. EvaluateDesign checks workCtx
+	// between passes, so a timed-out evaluation stops after its current pass, which
+	// cannot be interrupted. A slot is held until the evaluation returns, so
+	// timed-out work still counts against maxConcurrentRelationshipEvaluations.
 	workCtx, cancelWork := context.WithTimeout(context.WithoutCancel(r.Context()), evalTimeout)
 	go func() {
 		defer cancelWork()
@@ -965,8 +978,13 @@ func (h *Handler) EvaluateRelationshipPolicy(
 			h.log,
 			h.evalTracker,
 			designKey,
+			evalTimeout,
 			func() (pattern.EvaluationResponse, error) {
-				return h.EvaluateDesign(relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
+				if err := h.evalTracker.acquireSlot(workCtx); err != nil {
+					return pattern.EvaluationResponse{}, err
+				}
+				defer h.evalTracker.releaseSlot()
+				return h.EvaluateDesign(workCtx, relationshipPolicyEvalPayload, MAX_RE_EVALUATION_DEPTH)
 			},
 			evalRespChan,
 			evalErrChan,
@@ -976,7 +994,7 @@ func (h *Handler) EvaluateRelationshipPolicy(
 	select {
 
 	case err := <-evalErrChan:
-		h.writeEvaluationResult(rw, evalResult{err: err})
+		h.writeEvaluationResult(rw, evalResult{err: err, timeout: evalTimeout})
 		return
 
 	case evaluationResponse := <-evalRespChan:
@@ -1008,11 +1026,10 @@ func (h *Handler) EvaluateRelationshipPolicy(
 
 func (h *Handler) writeEvaluationResult(rw http.ResponseWriter, result evalResult) {
 	if errors.Is(result.err, errEvalTimeout) {
-		timeout := h.policyEvalTimeout()
 		if h.log != nil {
-			h.log.Warnf("relationship policy evaluation exceeded %s", timeout)
+			h.log.Warnf("relationship policy evaluation exceeded %s", result.timeout)
 		}
-		writeMeshkitError(rw, ErrPolicyEvalTimeout(timeout), http.StatusGatewayTimeout)
+		writeMeshkitError(rw, ErrPolicyEvalTimeout(result.timeout), http.StatusGatewayTimeout)
 		return
 	}
 	if result.err != nil {

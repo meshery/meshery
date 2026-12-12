@@ -1,14 +1,23 @@
 package handlers
 
 import (
+	"context"
 	"sync"
+	"time"
 
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 )
 
+// maxConcurrentRelationshipEvaluations caps evaluations started by
+// EvaluateRelationshipPolicy that are running at once, including timed-out ones
+// that have not yet returned. Other EvaluateDesign callers are not counted. The
+// value is a conservative starting point, not a measured limit.
+const maxConcurrentRelationshipEvaluations = 8
+
 type evalResult struct {
-	resp pattern.EvaluationResponse
-	err  error
+	resp    pattern.EvaluationResponse
+	err     error
+	timeout time.Duration
 }
 
 // evaluationTracker coalesces concurrent evaluations sharing the same key:
@@ -16,12 +25,29 @@ type evalResult struct {
 type evaluationTracker struct {
 	mu       sync.Mutex
 	inFlight map[string][]chan evalResult
+	slots    chan struct{}
 }
 
 func newEvaluationTracker() *evaluationTracker {
 	return &evaluationTracker{
 		inFlight: make(map[string][]chan evalResult),
+		slots:    make(chan struct{}, maxConcurrentRelationshipEvaluations),
 	}
+}
+
+// acquireSlot waits for room to run an evaluation and gives up when ctx ends.
+// Each successful call must be paired with releaseSlot.
+func (t *evaluationTracker) acquireSlot(ctx context.Context) error {
+	select {
+	case t.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (t *evaluationTracker) releaseSlot() {
+	<-t.slots
 }
 
 // acquire returns (leader=true, nil) for the first caller per designID;
