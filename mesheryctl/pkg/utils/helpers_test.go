@@ -1689,3 +1689,119 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
 }
+
+func TestMapGetBoundsAndScalarTraversal(t *testing.T) {
+	data := map[string]interface{}{
+		"name": "meshery",
+		"items": []interface{}{
+			map[string]interface{}{"port": 9081},
+		},
+		"typed": []map[string]interface{}{
+			{"port": 8080},
+		},
+	}
+
+	t.Run("rejects negative index on []interface{} without panicking", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			val, ok := MapGet(data, "items", "-1", "port")
+			assert.False(t, ok)
+			assert.Nil(t, val)
+		})
+	})
+
+	t.Run("rejects negative index on []map[string]interface{} without panicking", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			val, ok := MapGet(data, "typed", "-1", "port")
+			assert.False(t, ok)
+			assert.Nil(t, val)
+		})
+	})
+
+	t.Run("rejects positive out-of-range index on slice branches", func(t *testing.T) {
+		val, ok := MapGet(data, "items", "5", "port")
+		assert.False(t, ok)
+		assert.Nil(t, val)
+
+		typedVal, typedOK := MapGet(data, "typed", "5", "port")
+		assert.False(t, typedOK)
+		assert.Nil(t, typedVal)
+	})
+
+	t.Run("returns nil and false for missing intermediate key", func(t *testing.T) {
+		val, ok := MapGet(data, "missing", "port")
+		assert.False(t, ok)
+		assert.Nil(t, val)
+	})
+
+	t.Run("returns false when traversing deeper keys past a scalar value", func(t *testing.T) {
+		val, ok := MapGet(data, "name", "nested")
+		assert.False(t, ok)
+		assert.Nil(t, val)
+	})
+
+	t.Run("resolves valid slice element keys", func(t *testing.T) {
+		val, ok := MapGet(data, "items", "0", "port")
+		assert.True(t, ok)
+		assert.Equal(t, 9081, val)
+
+		typedVal, typedOK := MapGet(data, "typed", "0", "port")
+		assert.True(t, typedOK)
+		assert.Equal(t, 8080, typedVal)
+	})
+}
+
+func TestMapSetBounds(t *testing.T) {
+	t.Run("ignores negative and positive out-of-range indices without panicking", func(t *testing.T) {
+		data := map[string]interface{}{
+			"items": []interface{}{
+				map[string]interface{}{"port": 9081},
+			},
+			"typed": []map[string]interface{}{
+				{"port": 8080},
+			},
+		}
+
+		assert.NotPanics(t, func() {
+			MapSet(data, 7777, "items", "-1", "port")
+			MapSet(data, 6666, "typed", "-1", "port")
+			MapSet(data, 5555, "items", "5", "port")
+			MapSet(data, 4444, "typed", "5", "port")
+		})
+
+		val, ok := MapGet(data, "items", "0", "port")
+		assert.True(t, ok)
+		assert.Equal(t, 9081, val)
+
+		typedVal, typedOK := MapGet(data, "typed", "0", "port")
+		assert.True(t, typedOK)
+		assert.Equal(t, 8080, typedVal)
+	})
+
+	t.Run("no-ops when traversing past a scalar value", func(t *testing.T) {
+		data := map[string]interface{}{
+			"name": "meshery",
+		}
+
+		assert.NotPanics(t, func() {
+			MapSet(data, "updated", "name", "nested")
+		})
+
+		val, ok := MapGet(data, "name")
+		assert.True(t, ok)
+		assert.Equal(t, "meshery", val)
+	})
+
+	t.Run("updates valid positive index", func(t *testing.T) {
+		data := map[string]interface{}{
+			"items": []interface{}{
+				map[string]interface{}{"port": 9081},
+			},
+		}
+
+		MapSet(data, 9090, "items", "0", "port")
+
+		val, ok := MapGet(data, "items", "0", "port")
+		assert.True(t, ok)
+		assert.Equal(t, 9090, val)
+	})
+}

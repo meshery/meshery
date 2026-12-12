@@ -1102,7 +1102,7 @@ func MapGet(mp map[string]interface{}, key ...string) (interface{}, bool) {
 
 	val, ok := mp[key[0]]
 	if !ok {
-		return mp, false
+		return nil, false
 	}
 
 	switch v := val.(type) {
@@ -1111,45 +1111,45 @@ func MapGet(mp map[string]interface{}, key ...string) (interface{}, bool) {
 	case []interface{}:
 		// Check if we can find key in the nested structure
 		if len(key) < 2 {
-			return mp, false
+			return nil, false
 		}
 
 		// Check if the key[1] is of type uint, if it is then
 		keyNum, err := strconv.Atoi(key[1])
 		if err != nil {
-			return mp, false
+			return nil, false
 		}
 
-		if keyNum >= len(v) {
-			return mp, false
+		if keyNum < 0 || keyNum >= len(v) {
+			return nil, false
 		}
 
 		valMapM, ok := v[keyNum].(map[string]interface{})
 		if !ok {
-			return mp, false
+			return nil, false
 		}
 
 		return MapGet(valMapM, key[2:]...)
 	case []map[string]interface{}:
 		// Check if we can find key in the nested structure
 		if len(key) < 2 {
-			return mp, false
+			return nil, false
 		}
 
 		// Check if the key[1] is of type uint, if it is then
 		keyNum, err := strconv.Atoi(key[1])
 		if err != nil {
-			return mp, false
+			return nil, false
 		}
 
-		if keyNum >= len(v) {
-			return mp, false
+		if keyNum < 0 || keyNum >= len(v) {
+			return nil, false
 		}
 
 		return MapGet(v[keyNum], key[2:]...)
 	}
 
-	return mp, true
+	return nil, false
 }
 
 // MapSet takes in the map that needs to be manipulated, the value that needs to
@@ -1192,7 +1192,7 @@ func MapSet(mp map[string]interface{}, value interface{}, key ...string) {
 				return mp
 			}
 
-			if keyNum >= len(v) {
+			if keyNum < 0 || keyNum >= len(v) {
 				return mp
 			}
 
@@ -1218,7 +1218,7 @@ func MapSet(mp map[string]interface{}, value interface{}, key ...string) {
 				return mp
 			}
 
-			if keyNum >= len(v) {
+			if keyNum < 0 || keyNum >= len(v) {
 				return mp
 			}
 
