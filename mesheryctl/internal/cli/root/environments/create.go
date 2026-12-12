@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
@@ -53,6 +54,7 @@ mesheryctl environment create --orgId [orgId] --name [name] --description [descr
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		createEnvironmentFlags.OrganizationID = strings.TrimSpace(createEnvironmentFlags.OrganizationID)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &createEnvironmentFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {

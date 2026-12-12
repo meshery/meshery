@@ -36,12 +36,12 @@ vi.mock('@sistent/sistent', () => {
         {children}
       </div>
     ),
-    IconButton: ({ children, onClick }: any) => (
-      <button data-testid="close-button" onClick={onClick}>
+    IconButton: ({ children, onClick, ...props }: any) => (
+      <button data-testid="close-button" onClick={onClick} {...props}>
         {children}
       </button>
     ),
-    CloseIcon: () => <span data-testid="close-icon">X</span>,
+    CloseIcon: () => <svg aria-hidden="true" data-testid="close-icon" />,
     styled,
   };
 });
@@ -95,11 +95,11 @@ describe('GenericModal', () => {
     expect(screen.getByTestId('modal')).toHaveAttribute('data-max-width', 'lg');
   });
 
-  it('renders the close button and calls handleClose when clicked', () => {
+  it('renders the close button with accessible name "Close" and calls handleClose without bubbling', () => {
     const handleClose = vi.fn();
     render(<GenericModal open={true} Content={<span>Body</span>} handleClose={handleClose} />);
 
-    const closeBtn = screen.getByTestId('close-button');
+    const closeBtn = screen.getByRole('button', { name: 'Close' });
     expect(closeBtn).toBeInTheDocument();
 
     closeBtn.click();
