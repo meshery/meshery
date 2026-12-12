@@ -7,15 +7,15 @@ let mockThemeMode: 'light' | 'dark' = 'light';
 
 const lightThemePalette = {
   mode: 'light',
-  icon: { default: '#15272F' },
-  text: { secondary: '#3C494F' },
+  icon: { default: '#101010' },
+  text: { secondary: '#202020' },
   background: { constant: { white: '#F6F8F8' } },
 };
 
 const darkThemePalette = {
   mode: 'dark',
-  icon: { default: '#D2D8DA' },
-  text: { secondary: '#B1B9BC' },
+  icon: { default: '#E0E0E0' },
+  text: { secondary: '#D0D0D0' },
   background: { constant: { white: '#F6F8F8' } },
 };
 
@@ -56,8 +56,10 @@ vi.mock('@sistent/sistent', () => {
         {children}
       </button>
     ),
-    Typography: ({ children, variant: _variant, component: _component, ...props }: any) => (
-      <span {...props}>{children}</span>
+    Typography: ({ children, style, 'data-testid': dataTestId }: any) => (
+      <span style={style} data-testid={dataTestId}>
+        {children}
+      </span>
     ),
     CustomTooltip: ({ children }: any) => <div>{children}</div>,
     Link: ({ children }: any) => <a>{children}</a>,
