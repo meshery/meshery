@@ -80,8 +80,12 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	count := int64(0)
 
 	connectionsFetched := []*connections.Connection{}
-	query.Table("connections").Count(&count)
-	Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched)
+	if err := query.Table("connections").Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+	if err := Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
 
 	// Batch-load environments for all connections on the page in a single
 	// query rather than issuing one query per connection (N+1 problem).

@@ -79,27 +79,36 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	// Count total records
-	count := int64(0)
-	query.Table("workspaces").Count(&count)
-
-	workspacesFetched := []workspace.Workspace{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
 		return nil, ErrPageNumber(err)
 	}
-	// Fetch all workspaces if pageSize is "all"
-	if pageSize == "all" {
-		query.Find(&workspacesFetched)
-	} else {
-		// Convert page and pageSize from string to uint
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
+
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
+	}
 
+	// Count total records
+	count := int64(0)
+	if err := query.Table("workspaces").Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
+	workspacesFetched := []workspace.Workspace{}
+	// Fetch all workspaces if pageSize is "all"
+	if pageSize == "all" {
+		if err := query.Find(&workspacesFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+	} else {
 		// Fetch workspaces with pagination
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&workspacesFetched)
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&workspacesFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	// Convert fetched workspaces to AvailableWorkspace type
@@ -401,9 +410,6 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	count := int64(0)
-	query.Count(&count)
-
 	if page == "" {
 		page = "0"
 	}
@@ -412,21 +418,33 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 		pageSize = "10"
 	}
 
-	environmentsFetched := []environment.Environment{}
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
 		return nil, ErrPageNumber(err)
 	}
 
-	if pageSize == "all" {
-		query.Find(&environmentsFetched)
-	} else {
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
+	}
 
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched)
+	count := int64(0)
+	if err := query.Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
+	environmentsFetched := []environment.Environment{}
+	if pageSize == "all" {
+		if err := query.Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+	} else {
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&environmentsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	environmentsPage := &environment.EnvironmentPage{
@@ -589,9 +607,6 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	count := int64(0)
-	query.Count(&count)
-
 	// Handle pagination
 	if page == "" {
 		page = "0"
@@ -601,21 +616,33 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 		pageSize = "10"
 	}
 
-	designsFetched := []*MesheryPattern{}
 	pageUint, err := strconv.ParseUint(page, 10, 64)
 	if err != nil {
 		return nil, ErrPageNumber(err)
 	}
 
-	if pageSize == "all" {
-		query.Find(&designsFetched)
-	} else {
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 64)
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 64)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
+	}
 
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&designsFetched)
+	count := int64(0)
+	if err := query.Count(&count).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
+	designsFetched := []*MesheryPattern{}
+	if pageSize == "all" {
+		if err := query.Find(&designsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+	} else {
+		if err := Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&designsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	for _, d := range designsFetched {
