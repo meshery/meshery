@@ -4366,6 +4366,24 @@
         "Check your git remote configuration with 'git remote -v'",
         "Navigate to the root directory of your Meshery fork before running this command"
       ]
+    },
+    {
+      "code": "mesheryctl-1279",
+      "moniker": "ErrAmbiguousProfileCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1279",
+      "severity": "alert",
+      "shortDescription": "Multiple performance profiles found",
+      "probableCause": [
+        "Multiple saved performance profiles share the same name"
+      ],
+      "suggestedRemediation": [
+        "Re-run with --profile-id \u003cid\u003e using one of the matching profile IDs",
+        "Run interactively without --yes to select a profile"
+      ]
     }
   ],
   "schemaVersion": 2

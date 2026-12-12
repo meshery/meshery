@@ -2324,6 +2324,15 @@
         "short_description": "Prerequisite check failed for registry generate",
         "probable_cause": "Prerequisites to run registry generate were not met",
         "suggested_remediation": "Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery\nCheck your git remote configuration with 'git remote -v'\nNavigate to the root directory of your Meshery fork before running this command"
+      },
+      "1279": {
+        "name": "ErrAmbiguousProfileCode",
+        "code": "1279",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Multiple performance profiles found",
+        "probable_cause": "Multiple saved performance profiles share the same name",
+        "suggested_remediation": "Re-run with --profile-id <id> using one of the matching profile IDs\nRun interactively without --yes to select a profile"
       }
     }
   }

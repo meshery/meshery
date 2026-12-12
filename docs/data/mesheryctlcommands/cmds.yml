@@ -534,6 +534,12 @@ perf:
           arg: apply
           description: (optional) Do not use certificate present in the profile
           usage: mesheryctl perf apply [profile-name] --url "https://google.com" --disable-cert
+        profile-id:
+          name: --profile-id
+          arg: apply
+          description: (optional) ID (UUID) of an existing performance profile to run
+          usage: mesheryctl perf apply --profile-id [profile-id]
+          example: mesheryctl perf apply --profile-id 906f8876-33b5-4a97-906e-7a409d3b8ae9
     profile:
       name: profile
       description: List all the available performance profiles

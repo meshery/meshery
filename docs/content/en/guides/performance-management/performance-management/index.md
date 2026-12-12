@@ -56,7 +56,9 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required:
+For command syntax, profile ID selection, and non-interactive behavior, see the [`mesheryctl perf apply` reference]({{< ref "reference/mesheryctl/perf/apply.md" >}}).
+
+With a profile name, Meshery runs the matching profile. If no profile matches, it creates one from your flags, and `--url` is required:
 
 ```bash
 mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage \
@@ -88,7 +90,7 @@ mesh: istio
 `mesheryctl` reads this file with the field names of the current Meshery schema: `smpVersion`, `loadGenerator`, `endpointUrls`, and `contentType`. Older examples use snake_case keys such as `load_generator` and `endpoint_urls`. `mesheryctl` silently ignores those keys, so the test runs without the values you set.
 {{% /alert %}}
 
-Pass the file with a profile name. Flags override the values in the file. A setting that is missing from both comes from the saved profile, or from the defaults when Meshery creates the profile. An explicit `0` for `rps` or `connections` counts as set:
+Pass the file with a profile name or `--profile-id` to apply it to an existing profile. Flags override the values in the file. A setting that is missing from both comes from the saved profile, or from the defaults when Meshery creates the profile. An explicit `0` for `rps` or `connections` counts as set:
 
 ```bash
 mesheryctl perf apply istio-perf -f perf-config.yaml

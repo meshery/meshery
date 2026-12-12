@@ -51,6 +51,7 @@ var (
 	loadGenerator      string
 	filePath           string
 	profileID          string
+	profileIDFlag      string
 	req                *http.Request
 	loadTestBody       string
 	additionalOptions  string
@@ -202,6 +203,9 @@ var applyCmd = &cobra.Command{
 // Execute a Performance test with the specified performance profile
 mesheryctl perf apply meshery-profile [flags]
 
+// Execute a Performance test with a specific performance profile ID
+mesheryctl perf apply --profile-id 906f8876-33b5-4a97-906e-7a409d3b8ae9
+
 // Execute a Performance test with creating a new performance profile
 mesheryctl perf apply meshery-profile-new --url "https://google.com"
 
@@ -246,6 +250,21 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			return err
 		}
 
+		targetID := strings.TrimSpace(profileIDFlag)
+		hasProfileID := cmd.Flags().Changed("profile-id") || targetID != ""
+		if hasProfileID && len(args) > 0 {
+			return utils.ErrFlagsInvalid(errors.New("--profile-id cannot be used together with a profile-name argument"))
+		}
+		if !hasProfileID && len(args) == 0 {
+			return ErrNoProfileName()
+		}
+		if len(args) > 1 {
+			return ErrorArgumentOverflow()
+		}
+		if hasProfileID && !utils.IsUUID(targetID) {
+			return utils.ErrInvalidUUID(fmt.Errorf("invalid profile ID %q: must be a valid UUID", targetID))
+		}
+
 		// Validate SMP configuration file early if provided
 		if filePath != "" {
 			if _, err := parseSMPConfigFile(filePath); err != nil {
@@ -253,71 +272,66 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			}
 		}
 
-		// Throw error if a profile name is not provided
-		if len(args) == 0 {
-			return ErrNoProfileName()
-		}
-
-		// Invalid number of arguments
-		if len(args) > 1 {
-			return ErrorArgumentOverflow()
-		}
-
-		profileName = strings.Join(args, " ")
-		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
-
-		// Check if the profile name is valid, if not prompt the user to create a new one
-		utils.Log.Debug("Fetching performance profile")
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
-		if err != nil {
-			return err
-		}
-		profiles = filterExactProfiles(profiles, profileName)
-		index := 0
-		if len(profiles) == 0 {
-			// if the provided performance profile does not exist, prompt the user to create a new one
-
-			// skip asking confirmation if -y flag used
-			if utils.SilentFlag {
-				userResponse = true
-			} else {
-				// ask user for confirmation
-				userResponse, err = utils.AskForConfirmation("Profile with name '" + profileName + "' does not exist. Do you want to create a new one")
-				if err != nil {
-					return err
-				}
-			}
-
-			if userResponse {
-				profileID, profileName, err = createPerformanceProfile(mctlCfg)
-				if err != nil {
-					return err
-				}
-			} else {
-				return ErrNoProfileFound()
+		var selectedProfile *perfprofile.PerformanceProfile
+		if hasProfileID {
+			utils.Log.Debug("Fetching performance profile by ID")
+			selectedProfile, err = fetchPerformanceProfile(mctlCfg.GetBaseMesheryURL(), targetID)
+			if err != nil {
+				return err
 			}
 		} else {
-			if len(profiles) == 1 { // if single performance profile found set profileID
-				profileID = profiles[0].ID.String()
-			} else { // multiple profiles found with matching name ask for profile index
-				data := profilesToStringArrays(profiles)
-				index, err = userPrompt("profile", "Enter index of the profile", data)
+			profileName = strings.Join(args, " ")
+			searchTerm := strings.ReplaceAll(profileName, " ", "%20")
+
+			// Check if the profile name is valid, if not prompt the user to create a new one
+			utils.Log.Debug("Fetching performance profile")
+			profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
+			if err != nil {
+				return err
+			}
+			profiles = filterExactProfiles(profiles, profileName)
+			if len(profiles) == 0 {
+				// if the provided performance profile does not exist, prompt the user to create a new one
+
+				// skip asking confirmation if -y flag used
+				if utils.SilentFlag {
+					userResponse = true
+				} else {
+					// ask user for confirmation
+					userResponse, err = utils.AskForConfirmation("Profile with name '" + profileName + "' does not exist. Do you want to create a new one")
+					if err != nil {
+						return err
+					}
+				}
+
+				if userResponse {
+					profileID, profileName, err = createPerformanceProfile(mctlCfg)
+					if err != nil {
+						return err
+					}
+				} else {
+					return ErrNoProfileFound()
+				}
+			} else {
+				selectedProfile, err = selectExistingProfile(profileName, profiles)
 				if err != nil {
 					return err
 				}
-				profileID = profiles[index].ID.String()
 			}
+		}
 
-			params, err := resolvePerformanceParams(currentFlagParams(), filePath, &profiles[index], false)
+		if selectedProfile != nil {
+			params, err := resolvePerformanceParams(currentFlagParams(), filePath, selectedProfile, false)
 			if err != nil {
 				return err
 			}
 			params.ApplyToGlobals()
+			profileID = selectedProfile.ID.String()
 			isExistingProfile = true
-			profileName = profiles[index].Name
-			requestHeaders = profiles[index].RequestHeaders
-			requestCookies = profiles[index].RequestCookies
-			contentType = profiles[index].ContentType
+			profileName = selectedProfile.Name
+			requestHeaders = selectedProfile.RequestHeaders
+			requestCookies = selectedProfile.RequestCookies
+			contentType = selectedProfile.ContentType
 		}
 
 		utils.Log.Debugf("performance profile is: %s", profileName)
@@ -440,6 +454,38 @@ func init() {
 	applyCmd.Flags().StringVar(&additionalOptions, "options", "", "(optional) Additional options to be passed to the load generator. Can be a json string or a filepath containing json")
 	applyCmd.Flags().StringVar(&certPath, "cert-path", "", "(optional) Path to the certificate to be used for the load test")
 	applyCmd.Flags().BoolVar(&disableCert, "disable-cert", false, "(optional) Do not use certificate present in the profile")
+	applyCmd.Flags().StringVar(&profileIDFlag, "profile-id", "", "(optional) ID (UUID) of an existing performance profile to run")
+}
+
+// selectProfilePrompt is a package-level variable so tests can exercise the
+// interactive selection branch without opening /dev/tty.
+var selectProfilePrompt = userPrompt
+
+func selectExistingProfile(name string, profiles []perfprofile.PerformanceProfile) (*perfprofile.PerformanceProfile, error) {
+	if len(profiles) == 0 {
+		return nil, ErrNoProfileFound()
+	}
+	if len(profiles) == 1 {
+		return &profiles[0], nil
+	}
+
+	if utils.SilentFlag || !utils.IsInteractiveTerminal() {
+		ids := make([]string, len(profiles))
+		for i, p := range profiles {
+			ids[i] = p.ID.String()
+		}
+		return nil, ErrAmbiguousProfile(name, ids)
+	}
+
+	data := profilesToStringArrays(profiles)
+	index, err := selectProfilePrompt("profile", "Enter index of the profile", data)
+	if err != nil {
+		return nil, err
+	}
+	if index < 0 || index >= len(profiles) {
+		return nil, ErrNoProfileFound()
+	}
+	return &profiles[index], nil
 }
 
 // createPerformanceProfile creates a new performance profile on the Meshery server
