@@ -173,10 +173,8 @@ meshery-cilium:
 testCase:
   enabled: false
 
-# # TODO: There need to confirm that we should deploy the Gateway and VirtualService for Meshery or not.
-# There will be an issue when deploying Meshery before Istio and this could make the deploying fail.
-# meshery-gateway
-#
+# Install the Istio CRDs before enabling the Gateway and VirtualService.
+# The route follows the Meshery Service name (including nameOverride) and its exposed service.port.
 mesherygateway:
   enabled: false
   selector:
