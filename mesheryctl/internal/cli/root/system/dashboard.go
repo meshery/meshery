@@ -21,6 +21,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"time"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -210,41 +212,24 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 				return nil
 			}
 
-			var mesheryEndpoint string
 			endpoint, err := utils.GetMesheryEndpoint(context.TODO(), client)
 			if err != nil {
 				utils.Log.Debugf("Error while GetMesheryEndpoint\n- Endpoint: %v\n- Error: %v", endpoint, err)
 				return err //the func return a meshkit error
 			}
 
-			mesheryEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.Internal.Address, endpoint.Internal.Port)
-			utils.Log.Debugf("Set Meshery Endpoint: %s", mesheryEndpoint)
-			currCtx.SetEndpoint(mesheryEndpoint)
-			if !meshkitutils.TcpCheck(&meshkitutils.HostPort{
-				Address: endpoint.Internal.Address,
-				Port:    endpoint.Internal.Port,
-			}, nil) {
-				currCtx.SetEndpoint(fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.External.Address, endpoint.External.Port))
-				if !meshkitutils.TcpCheck(&meshkitutils.HostPort{
-					Address: endpoint.External.Address,
-					Port:    endpoint.External.Port,
-				}, nil) {
-					u, _ := url.Parse(client.RestConfig.Host)
-					if meshkitutils.TcpCheck(&meshkitutils.HostPort{
-						Address: u.Hostname(),
-						Port:    endpoint.External.Port,
-					}, nil) {
-						mesheryEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, u.Hostname(), endpoint.External.Port)
-						currCtx.SetEndpoint(mesheryEndpoint)
-					}
-				}
+			var restHost string
+			if client != nil {
+				restHost = client.RestConfig.Host
+			}
+			mesheryEndpoint := resolveDashboardEndpoint(restHost, currCtx.GetEndpoint(), endpoint, nil)
+			if mesheryEndpoint != "" {
+				utils.Log.Debugf("Set Meshery Endpoint: %s", mesheryEndpoint)
+				currCtx.SetEndpoint(mesheryEndpoint)
 			}
 
-			if err == nil {
-				err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName())
-				if err != nil {
-					return err
-				}
+			if err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
+				return err
 			}
 
 		}
@@ -253,6 +238,113 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 
 		return nil
 	},
+}
+
+func hasValidHostPort(hp *meshkitutils.HostPort) bool {
+	return hp != nil && hp.Address != "" && hp.Port > 0
+}
+
+func formatHostPortURL(hp *meshkitutils.HostPort) string {
+	// RFC 6874: HostPort.Address carries a decoded IPv6 zone delimiter, which
+	// must be percent-encoded when formatted inside a URI host.
+	host := strings.ReplaceAll(formatHostForDial(hp.Address), "%", "%25")
+	return fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, host, hp.Port)
+}
+
+func formatHostForDial(host string) string {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+func restConfigHostname(restHost string) string {
+	if restHost == "" {
+		return ""
+	}
+	u, err := url.Parse(restHost)
+	if err != nil || u == nil || u.Hostname() == "" {
+		return ""
+	}
+	return formatHostForDial(u.Hostname())
+}
+
+func isEndpointReachable(rawURL string, tcpCheck func(*meshkitutils.HostPort) bool) bool {
+	if rawURL == "" {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u == nil || u.Hostname() == "" {
+		return false
+	}
+	var port int64
+	if rawPort := u.Port(); rawPort != "" {
+		port, err = strconv.ParseInt(rawPort, 10, 32)
+		if err != nil || port <= 0 {
+			return false
+		}
+	} else {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = 80
+		case "https":
+			port = 443
+		default:
+			return false
+		}
+	}
+	return tcpCheck(&meshkitutils.HostPort{
+		Address: formatHostForDial(u.Hostname()),
+		Port:    int32(port),
+	})
+}
+
+// resolveDashboardEndpoint picks a reachable Kubernetes service endpoint URL
+// without dereferencing nil Internal, External, or RestConfig URL fields.
+func resolveDashboardEndpoint(
+	restHost string,
+	fallbackEndpoint string,
+	endpoint *meshkitutils.Endpoint,
+	tcpCheck func(*meshkitutils.HostPort) bool,
+) string {
+	if endpoint == nil {
+		return fallbackEndpoint
+	}
+	if tcpCheck == nil {
+		tcpCheck = func(hp *meshkitutils.HostPort) bool {
+			return meshkitutils.TcpCheck(hp, nil)
+		}
+	}
+
+	resolved := fallbackEndpoint
+	if hasValidHostPort(endpoint.Internal) {
+		resolved = formatHostPortURL(endpoint.Internal)
+		if tcpCheck(endpoint.Internal) {
+			return resolved
+		}
+	}
+
+	if hasValidHostPort(endpoint.External) {
+		resolved = formatHostPortURL(endpoint.External)
+		if tcpCheck(endpoint.External) {
+			return resolved
+		}
+		if host := restConfigHostname(restHost); host != "" {
+			candidate := &meshkitutils.HostPort{
+				Address: host,
+				Port:    endpoint.External.Port,
+			}
+			if tcpCheck(candidate) {
+				return formatHostPortURL(candidate)
+			}
+		}
+	}
+
+	if isEndpointReachable(fallbackEndpoint, tcpCheck) {
+		return fallbackEndpoint
+	}
+
+	return resolved
 }
 
 // keepConnectionAlive sends a periodic HTTP GET request to prevent port-forwarding timeouts and ensures the response body is safely closed.
