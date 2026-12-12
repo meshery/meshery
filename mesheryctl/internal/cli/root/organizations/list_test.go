@@ -5,9 +5,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/v1beta2/organization"
 )
 
 func TestListOrganizations(t *testing.T) {
@@ -90,4 +93,36 @@ func TestListOrganizations(t *testing.T) {
 
 	mesheryctlflags.InitValidators(OrgCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, OrgCmd, tests, currentDirectory, "organization")
+}
+
+func TestProcessOrgDataNil(t *testing.T) {
+	rows, total := processOrgData(nil)
+	if rows != nil {
+		t.Errorf("expected nil rows, got %v", rows)
+	}
+	if total != 0 {
+		t.Errorf("expected total 0, got %d", total)
+	}
+}
+
+func TestProcessOrgDataNonNil(t *testing.T) {
+	createdAt := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	rows, total := processOrgData(&models.OrganizationsPage{
+		TotalCount: 5,
+		Organizations: []*organization.Organization{
+			{
+				Name:      "test-org",
+				CreatedAt: createdAt,
+			},
+		},
+	})
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if rows[0][0] != "00000000-0000-0000-0000-000000000000" || rows[0][1] != "test-org" || rows[0][2] != "2025-01-02 03:04:05" {
+		t.Errorf("unexpected row values: %v", rows[0])
+	}
+	if total != 5 {
+		t.Errorf("expected total 5, got %d", total)
+	}
 }
