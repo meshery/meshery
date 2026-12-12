@@ -1,17 +1,15 @@
 ---
 title: Prometheus Metrics
 description: >-
-  Explore Prometheus metrics, compose PromQL queries with live preview, and save
-  your own panels - all from a registered Prometheus connection.
+  Explore Prometheus metrics, preview PromQL queries, and save panels from a
+  registered Prometheus connection.
 categories: [performance]
 weight: 20
 ---
 
-The **Telemetry → Metrics** view is a Prometheus-native explorer. Where Grafana
-gives you ready-made dashboards to browse, Prometheus has none - so this view
-lets you do what Grafana cannot: discover metrics, write
-[PromQL](https://prometheus.io/docs/prometheus/latest/querying/basics/),
-preview the result live, and save the panels you care about into your own grid.
+Use **Telemetry → Metrics** to discover metrics on your Prometheus connection,
+preview a [PromQL](https://prometheus.io/docs/prometheus/latest/querying/basics/)
+expression, and save it as a panel in your grid.
 
 ## Prerequisites
 
@@ -38,15 +36,15 @@ Once the panels load, select **Add metric**. If loading fails, select **Retry**.
    served by your Prometheus.
 2. **Inspect metadata** - select a metric to see its type (counter, gauge,
    histogram, ...), help text, and unit.
-3. **Browse labels** - list a metric's label names and their values to build
-   precise matchers.
-4. **Write PromQL** - enter an expression and select **Preview** to chart it
+3. **Write PromQL** - enter an expression and select **Preview** to chart it
    over the current time range.
 
 Both the preview and saved panels expand time macros such as `$__rate_interval`
 and `$__interval` using the current time range and query step. When copying a
 Grafana query, replace dashboard template variables such as `$job` with the
-values you want to query.
+values you want to query. If a quoted string is unfinished, Meshery sends the
+opening quote and the rest of the query as typed so Prometheus can report the
+syntax error.
 
 In a `label_replace` replacement, `$name` or `${name}` refers to the capture
 group named `name` in that call’s regular expression. A capture takes
