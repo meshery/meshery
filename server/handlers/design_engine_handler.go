@@ -315,12 +315,12 @@ type serviceInfoProvider struct {
 func (sip *serviceInfoProvider) GetMesheryPatternResource(name, namespace, typ, oamType string) (*core.Uuid, error) {
 	const page = "0"
 	const pageSize = "1"
-	res, err := sip.provider.GetMesheryPatternResources(sip.token, pageSize, page, "", "", name, namespace, typ, oamType)
+	res, err := sip.provider.GetMesheryPatternResources(sip.token, page, pageSize, "", "", name, namespace, typ, oamType)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(res.Resources) > 0 {
+	if res != nil && len(res.Resources) > 0 && res.Resources[0] != nil && res.Resources[0].ID != nil {
 		return res.Resources[0].ID, nil
 	}
 
