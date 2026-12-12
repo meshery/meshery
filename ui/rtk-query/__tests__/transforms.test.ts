@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  connectionsToK8sContexts,
   normalizeKubernetesContextsResponse,
   normalizeLoggedInUser,
   normalizePaginatedCollectionResponse,
@@ -102,6 +103,7 @@ describe('normalizeKubernetesContextsResponse', () => {
             is_current_context: true,
             created_by: 'meshery',
             deployment_type: 'in_cluster',
+            kind_logo: 'static/img/custom-k8s.svg',
           },
         ],
       }),
@@ -115,6 +117,45 @@ describe('normalizeKubernetesContextsResponse', () => {
             isCurrentContext: true,
             createdBy: 'meshery',
             deploymentType: 'in_cluster',
+            kindLogo: 'static/img/custom-k8s.svg',
+          }),
+        ],
+      }),
+    );
+  });
+});
+
+describe('connectionsToK8sContexts', () => {
+  it('preserves top-level kindLogo when mapping kubernetes connections to contexts', () => {
+    expect(
+      connectionsToK8sContexts([
+        {
+          id: 'conn-1',
+          status: 'connected',
+          kindLogo: 'static/img/custom-k8s.svg',
+          metadata: { id: 'ctx-1', name: 'kind-cluster' },
+        },
+        {
+          id: 'conn-2',
+          status: 'discovered',
+          metadata: { id: 'ctx-2', name: 'minikube' },
+        },
+      ]),
+    ).toEqual(
+      expect.objectContaining({
+        totalCount: 2,
+        contexts: [
+          expect.objectContaining({
+            id: 'ctx-1',
+            connectionId: 'conn-1',
+            connectionStatus: 'connected',
+            kindLogo: 'static/img/custom-k8s.svg',
+          }),
+          expect.objectContaining({
+            id: 'ctx-2',
+            connectionId: 'conn-2',
+            connectionStatus: 'discovered',
+            kindLogo: undefined,
           }),
         ],
       }),

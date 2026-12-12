@@ -371,6 +371,7 @@ const ConfirmationMsg: FC<ConfirmationMsgProps> = (props) => {
                         iconSrc={getConnectionIconSrc(
                           CoreConnectionKinds.kubernetes,
                           connectionMetadataState,
+                          ctx.kindLogo,
                         )}
                       />
                     </div>

@@ -160,4 +160,54 @@ describe('DeployConfirmationModal', () => {
       '/static/img/integrations/kubernetes.svg',
     );
   });
+
+  it('prefers per-connection kindLogo over connectionMetadataState and static fallback', () => {
+    mockUiState.k8sConfig = [
+      {
+        id: 'ctx-1',
+        name: 'kind-cluster',
+        connectionId: 'conn-1',
+        kindLogo: 'static/img/custom-k8s.svg',
+      },
+    ];
+
+    render(
+      <ConfirmationMsg
+        open={true}
+        handleClose={vi.fn()}
+        submit={{ deploy: vi.fn(), unDeploy: vi.fn() }}
+        tab={ACTIONS.DEPLOY}
+      />,
+    );
+
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-icon-src',
+      '/static/img/custom-k8s.svg',
+    );
+  });
+
+  it('ignores placeholder kindLogo values and falls back to connectionMetadataState or static icon', () => {
+    mockUiState.k8sConfig = [
+      {
+        id: 'ctx-1',
+        name: 'kind-cluster',
+        connectionId: 'conn-1',
+        kindLogo: 'null',
+      },
+    ];
+
+    render(
+      <ConfirmationMsg
+        open={true}
+        handleClose={vi.fn()}
+        submit={{ deploy: vi.fn(), unDeploy: vi.fn() }}
+        tab={ACTIONS.DEPLOY}
+      />,
+    );
+
+    expect(screen.getByTestId('connection-chip')).toHaveAttribute(
+      'data-icon-src',
+      '/ui/public/static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+    );
+  });
 });
