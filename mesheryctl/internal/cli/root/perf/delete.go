@@ -29,7 +29,8 @@ import (
 var deleteCmd = &cobra.Command{
 	Use:   "delete [profile-name]",
 	Short: "Delete a performance profile",
-	Long: `Delete a performance profile by its name.
+	Long: `Delete a performance profile by its name. Surrounding whitespace is trimmed
+for searching, but an exact match against the name as entered is preferred.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/delete`,
 	Example: `
 // Delete a performance profile (asks for confirmation)

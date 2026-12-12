@@ -14,7 +14,8 @@ Delete a performance profile
 
 ## Synopsis
 
-Delete a performance profile by its name.
+Delete a performance profile by its name. Surrounding whitespace is trimmed
+for searching, but an exact match against the name as entered is preferred.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
