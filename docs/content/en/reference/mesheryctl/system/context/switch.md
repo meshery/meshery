@@ -60,7 +60,7 @@ mesheryctl system context switch sample
 
 ## Screenshots
 
-Usage of mesheryctl context switch
+Usage of mesheryctl system context switch
 ![context-switch-usage](../../../../images/contextswitch.png)
 
 ## See Also
