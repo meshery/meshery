@@ -62,7 +62,7 @@ jobs:
           sudo chown -R $USER $HOME/.kube
           sudo chown -R $USER $HOME/.minikube
       - name: Setup Kubernetes
-        uses: manusa/actions-setup-minikube@v2.14.0
+        uses: manusa/actions-setup-minikube@v2.19.0
         with:
           minikube version: 'v1.37.0'
           kubernetes version: ${{ matrix.k8s_version }}
@@ -263,7 +263,7 @@ jobs:
         platform: ['docker', 'kubernetes']
     steps:
       - name: Setup Kubernetes
-        uses: manusa/actions-setup-minikube@v2.14.0
+        uses: manusa/actions-setup-minikube@v2.19.0
         with:
           minikube version: 'v1.37.0'
           kubernetes version: ${{ matrix.k8s_version }}
@@ -350,7 +350,7 @@ jobs:
         platform: ['docker', 'kubernetes']
     steps:
       - name: Setup Kubernetes
-        uses: manusa/actions-setup-minikube@v2.14.0
+        uses: manusa/actions-setup-minikube@v2.19.0
         with:
           minikube version: 'v1.37.0'
           kubernetes version: ${{ matrix.k8s_version }}
