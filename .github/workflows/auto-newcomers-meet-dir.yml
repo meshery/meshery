@@ -1,0 +1,89 @@
+# Create Newcomers Meeting Directory through ci workflow
+#
+# Every Friday, this workflow will run and create meet dir in the docs/meetings/year folder
+# the date is set to thursday, matching the current setup
+#
+#
+# The year comes from the meeting date. A new year folder is created
+# automatically when the meeting falls in a new year.
+# The new file is committed directly to master (no PR).
+
+name: Create Newcomers Meeting Directory
+
+on:
+  schedule:
+    - cron: "15 0 * * 5" # Every Friday at 00:15 UTC, for manual run a date popup will come if left empty it will be auto default to "today",
+                        #so please add date carefully if workflow is triggered manually
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Date of the Friday. The folder is created for the Thursday before it."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+# Never run two copies at the same time
+concurrency:
+  group: create-meeting-directory
+  cancel-in-progress: false
+
+jobs:
+  create-directory:
+    # Do not run in forks
+    if: github.repository == 'meshery/meshery'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+
+      - name: Create the meeting directory
+        id: create
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+
+          # Start from the given date, or today if none was given
+          base=$(date -u -d "${INPUT_DATE:-today}" +%F)
+
+          # The meeting folder is named after yesterday (the Thursday before this Friday)
+          meeting=$(date -u -d "$base - 1 day" +%F)
+
+          # Build the folder path. The year is taken from the Thursday date,
+          # not the run date, so a Friday on Jan 1 still uses the old year.
+          year=$(date -u -d "$meeting" +%Y)
+          name="week-of-$(date -u -d "$meeting" +%m-%d-%Y)"
+          dir="docs/meetings/$year/$name"
+
+          # Stop if the folder is already there
+          if [ -d "$dir" ]; then
+            echo "$dir already exists. Nothing to do."
+            exit 0
+          fi
+
+          # Create the folder (mkdir -p also creates a new year folder)
+          mkdir -p "$dir"
+          echo "Added newcomers directory." > "$dir/index.md"
+          echo "Created $dir"
+
+          # Pass the details to the commit step
+          echo "file=$dir/index.md" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # Runs only if a new folder was created above
+      - name: Commit to master
+        if: steps.create.outputs.file != ''
+        uses: stefanzweifel/git-auto-commit-action@v7
+        with:
+          file_pattern: ${{ steps.create.outputs.file }}
+          commit_user_name: Meeting Minutes Bot
+          commit_user_email: meetings@meshery.io
+          commit_author: Meeting Minutes Bot <meetings@meshery.io>
+          commit_options: "--signoff"
+          commit_message: "Add newcomers meeting directory: ${{ steps.create.outputs.name }}"
+          branch: master
