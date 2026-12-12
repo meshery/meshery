@@ -84,6 +84,7 @@ mesheryctl design apply [design-name]
 		// pattern name has been passed
 		if len(args) > 0 {
 			// Merge args to get pattern-name
+			designName := strings.TrimSpace(strings.Join(args, " "))
 			patternName := strings.Join(args, "%20")
 
 			// search and fetch patterns with pattern-name
@@ -123,9 +124,9 @@ mesheryctl design apply [design-name]
 			}
 
 			index := 0
-			matches := exactNameMatches(allPatterns, strings.Join(args, " "))
+			matches := exactNameMatches(allPatterns, designName)
 			if len(matches) == 0 {
-				return ErrDesignNotFound(patternName)
+				return ErrDesignNotFound(designName)
 			} else if len(matches) == 1 {
 				designFile = matches[0].PatternFile
 			} else {
