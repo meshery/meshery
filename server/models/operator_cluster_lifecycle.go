@@ -108,15 +108,7 @@ func (ot *OperatorTracker) ReleaseOperatorClaimOnRefresh(oldCtx, newCtx K8sConte
 	// departed server-ID keys exist, delete those consumer entries now unless
 	// the key is in newKeys (which would mean the same ID was rediscovered).
 	if gone != nil && (oldCtx.Server != newCtx.Server || newHasID) {
-		for k := range gone {
-			if strings.HasPrefix(k, "kubernetes-server-id:") {
-				if _, stillReaches := newKeys[k]; !stillReaches {
-					if c, ok := ot.clustersByKey[k]; ok {
-						delete(c.consumers, id)
-					}
-				}
-			}
-		}
+		ot.releaseDepartedServerIDClaimsLocked(id, newKeys)
 	}
 	// Clean up empty departed map to avoid memory leak
 	if gone != nil && len(gone) == 0 {
@@ -242,6 +234,25 @@ func (ot *OperatorTracker) claimOperator(k8sctx K8sContext) {
 	}
 }
 
+func (ot *OperatorTracker) releaseDepartedServerIDClaimsLocked(id string, except map[string]struct{}) bool {
+	var released bool
+	for k := range ot.departed[id] {
+		if !strings.HasPrefix(k, "kubernetes-server-id:") {
+			continue
+		}
+		if _, skip := except[k]; skip {
+			continue
+		}
+		if c, ok := ot.clustersByKey[k]; ok {
+			if _, had := c.consumers[id]; had {
+				released = true
+				delete(c.consumers, id)
+			}
+		}
+	}
+	return released
+}
+
 // releaseOperatorClaim removes k8sctx's connection from its cluster's
 // consumers, reporting whether it held a claim and how many consumers remain.
 // Idempotent; it never touches the cluster.
@@ -258,6 +269,9 @@ func (ot *OperatorTracker) releaseOperatorClaim(k8sctx K8sContext) (released boo
 			released = true
 			delete(c.consumers, id)
 		}
+	}
+	if ot.releaseDepartedServerIDClaimsLocked(id, nil) {
+		released = true
 	}
 	return released, len(consumerUnion(cs))
 }
@@ -276,16 +290,8 @@ func (ot *OperatorTracker) forgetDeparted(k8sctx K8sContext) {
 	// before clearing the departed record. If the connection is ID-less when
 	// detaching, operatorClusterKeys(k8sctx) won't include the old ID key,
 	// so check departed keys explicitly.
-	if gone := ot.departed[id]; gone != nil {
-		for k := range gone {
-			if strings.HasPrefix(k, "kubernetes-server-id:") {
-				if c, ok := ot.clustersByKey[k]; ok {
-					delete(c.consumers, id)
-				}
-			}
-		}
-	}
-	delete(ot.departed, operatorConsumerID(k8sctx))
+	ot.releaseDepartedServerIDClaimsLocked(id, nil)
+	delete(ot.departed, id)
 }
 
 // OperatorConsumers returns, sorted, the connections on this server that use

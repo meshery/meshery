@@ -118,4 +118,3 @@ LLMs
 # worktree permanently dirty, which breaks `git rebase` and validation runs.
 .remember/
 
-
