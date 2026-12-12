@@ -790,7 +790,7 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		// after a SendEvent that cannot succeed without a Context.
 		usable := err == nil && helpers.HasMachineContext(inst)
 		if !usable && connection.Status == connections.DELETED {
-			if inst != nil {
+			if smInstanceTracker != nil && inst != nil {
 				smInstanceTracker.CompareAndDelete(connectionID, inst)
 			}
 		}
@@ -815,15 +815,19 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFSMTransitionTimeout)
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
+			if status == connections.DELETED && smInstanceTracker != nil {
+				// Backstop in case SendEvent panics; explicit CompareAndDelete below
+				// still evicts before reportMachineOutcome on normal return paths.
+				defer smInstanceTracker.CompareAndDelete(connectionID, inst)
+			}
 			event, err := inst.SendEvent(detachedCtx, machines.EventType(helpers.StatusToEvent(status)), nil)
+			if status == connections.DELETED && smInstanceTracker != nil {
+				smInstanceTracker.CompareAndDelete(connectionID, inst)
+			}
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
 				return
-			}
-
-			if status == connections.DELETED {
-				smInstanceTracker.CompareAndDelete(inst.ID, inst)
 			}
 
 			h.reportMachineOutcome(provider, token, userID, event, nil)
@@ -891,6 +895,11 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	// the database.
 	isKubernetes := (gerr == nil && existing != nil && strings.EqualFold(existing.Kind, "kubernetes"))
 	var inst *machines.StateMachine
+	var preDeleteTracked *machines.StateMachine
+
+	if !isKubernetes && h.ConnectionToStateMachineInstanceTracker != nil {
+		preDeleteTracked, _ = h.ConnectionToStateMachineInstanceTracker.Get(connectionID)
+	}
 
 	if isKubernetes && h.ConnectionToStateMachineInstanceTracker != nil {
 		if tracked, ok := h.ConnectionToStateMachineInstanceTracker.Get(connectionID); ok && tracked != nil && helpers.HasMachineContext(tracked) {
@@ -1047,8 +1056,8 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	if h.ConnectionToStateMachineInstanceTracker != nil {
 		if inst != nil {
 			h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connectionID, inst)
-		} else if !isKubernetes {
-			h.ConnectionToStateMachineInstanceTracker.Remove(connectionID)
+		} else if preDeleteTracked != nil {
+			h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connectionID, preDeleteTracked)
 		}
 	}
 
