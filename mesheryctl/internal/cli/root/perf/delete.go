@@ -30,8 +30,10 @@ import (
 var deleteCmd = &cobra.Command{
 	Use:   "delete [profile-name]",
 	Short: "Delete a performance profile",
-	Long: `Delete a performance profile by its name. Surrounding whitespace is trimmed
-for searching, but an exact match against the name as entered is preferred.
+	Long: `Delete a performance profile by name or UUID. Surrounding whitespace is trimmed
+for name searches, but an exact match against the name as entered is preferred.
+Unpadded UUIDs are looked up by ID. Padded UUIDs are checked as names first and
+fall back to an ID lookup only when no matching name is found.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/delete`,
 	Example: `
 // Delete a performance profile (asks for confirmation)
