@@ -21,6 +21,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -59,7 +60,7 @@ mesheryctl perf delete test-3 --yes
 		baseURL := mctlCfg.GetBaseMesheryURL()
 
 		var profile perfprofile.PerformanceProfile
-		if utils.IsUUID(profileName) {
+		if utils.IsUUID(profileName) && requestedName == profileName {
 			p, err := fetchPerformanceProfile(baseURL, profileName)
 			if err != nil {
 				utils.Log.Error(err)
@@ -77,37 +78,63 @@ mesheryctl perf delete test-3 --yes
 			// Stored names can keep surrounding spaces, so try the argument verbatim
 			// before falling back to its trimmed form.
 			matches := profiles[:0:0]
+			matchedName := requestedName
 			for _, p := range profiles {
 				if p.Name == requestedName {
 					matches = append(matches, p)
 				}
 			}
 			if len(matches) == 0 && requestedName != profileName {
+				matchedName = profileName
 				for _, p := range profiles {
 					if p.Name == profileName {
 						matches = append(matches, p)
 					}
 				}
 			}
-			// --yes only authorizes the profile named, never a similarly named one.
-			if len(matches) == 0 && !utils.SilentFlag {
-				matches = profiles
-			}
-			if len(matches) == 0 {
-				return ErrNoProfileFound()
-			}
 			if len(matches) > 1 && utils.SilentFlag {
-				return utils.ErrFlagsInvalid(fmt.Errorf("%d profiles are named '%s'; run without --yes to choose one", len(matches), profileName))
+				return utils.ErrFlagsInvalid(fmt.Errorf("%d profiles are named '%s'; run without --yes to choose one", len(matches), matchedName))
 			}
 
-			index := 0
-			if len(matches) > 1 {
-				index, err = userPrompt("profile", "Enter index of the profile", profilesToStringArrays(matches))
+			found := false
+			if len(matches) > 0 {
+				index := 0
+				if len(matches) > 1 {
+					index, err = userPrompt("profile", "Enter index of the profile", profilesToStringArrays(matches))
+					if err != nil {
+						return ErrUserPrompt(err)
+					}
+				}
+				profile = matches[index]
+				found = true
+			} else if requestedName != profileName && utils.IsUUID(profileName) {
+				// A padded UUID argument keeps priority on a stored name with those
+				// spaces, so select by ID only when no such name exists.
+				p, err := fetchPerformanceProfile(baseURL, profileName)
 				if err != nil {
-					return ErrUserPrompt(err)
+					if meshkiterrors.GetCode(err) != ErrNoProfileFoundCode {
+						utils.Log.Error(err)
+						return err
+					}
+				} else {
+					profile = *p
+					found = true
 				}
 			}
-			profile = matches[index]
+			// --yes only authorizes the profile named, never a similarly named one.
+			if !found {
+				if utils.SilentFlag || len(profiles) == 0 {
+					return ErrNoProfileFound()
+				}
+				index := 0
+				if len(profiles) > 1 {
+					index, err = userPrompt("profile", "Enter index of the profile", profilesToStringArrays(profiles))
+					if err != nil {
+						return ErrUserPrompt(err)
+					}
+				}
+				profile = profiles[index]
+			}
 		}
 
 		if !utils.SilentFlag {

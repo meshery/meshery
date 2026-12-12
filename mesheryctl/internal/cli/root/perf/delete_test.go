@@ -236,6 +236,120 @@ func TestDeleteCmdPrefersExactPaddedProfileName(t *testing.T) {
 	}
 }
 
+func TestDeleteCmdPrefersPaddedNameOverMatchingUUID(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	previousToken := utils.TokenFlag
+	previousLog := utils.Log
+	utils.TokenFlag = utils.GetToken(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(PerfCmd, t)
+		resetVariables()
+		utils.TokenFlag = previousToken
+		utils.Log = previousLog
+	})
+
+	uuidName := "a947dff3-1415-4ca6-8922-e35b3232bd78"
+	namedID := "f331c784-aba0-4944-8d7d-ae264221bcbf"
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+	profileResponse := fmt.Sprintf(`{"page":0,"pageSize":25,"totalCount":2,"profiles":[{"id":"%s","name":"  %s  "},{"id":"%s","name":"other-profile"}]}`, namedID, uuidName, uuidName)
+	httpmock.RegisterResponder("GET", profileURL, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("search") != uuidName {
+			return httpmock.NewStringResponse(http.StatusNotFound, ""), nil
+		}
+		return httpmock.NewStringResponse(http.StatusOK, profileResponse), nil
+	})
+	httpmock.RegisterResponder("GET", profileURL+"/"+uuidName, func(_ *http.Request) (*http.Response, error) {
+		t.Error("padded name lookup must not fall back to the UUID when an exact stored name exists")
+		return httpmock.NewStringResponse(http.StatusNotFound, ""), nil
+	})
+	deletedID := ""
+	registerDelete := func(id string) {
+		httpmock.RegisterResponder("DELETE", profileURL+"/"+id, func(_ *http.Request) (*http.Response, error) {
+			deletedID = id
+			return httpmock.NewStringResponse(http.StatusOK, ""), nil
+		})
+	}
+	registerDelete(namedID)
+	registerDelete(uuidName)
+
+	PerfCmd.SetArgs([]string{"delete", "  " + uuidName + "  ", "--yes"})
+	if err := PerfCmd.Execute(); err != nil {
+		t.Fatalf("unexpected error deleting padded UUID-like profile name: %v", err)
+	}
+	if deletedID != namedID {
+		t.Fatalf("expected the profile stored as %q to be deleted, got %q", "  "+uuidName+"  ", deletedID)
+	}
+}
+
+func TestDeleteCmdFallsBackToUUIDWhenPaddedNameAbsent(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	previousToken := utils.TokenFlag
+	previousLog := utils.Log
+	utils.TokenFlag = utils.GetToken(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(PerfCmd, t)
+		resetVariables()
+		utils.TokenFlag = previousToken
+		utils.Log = previousLog
+	})
+
+	profileID := "a947dff3-1415-4ca6-8922-e35b3232bd78"
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+	httpmock.RegisterResponder("GET", profileURL, func(_ *http.Request) (*http.Response, error) {
+		return httpmock.NewStringResponse(http.StatusOK, `{"page":0,"pageSize":25,"totalCount":0,"profiles":[]}`), nil
+	})
+	httpmock.RegisterResponder("GET", profileURL+"/"+profileID, httpmock.NewStringResponder(http.StatusOK, fmt.Sprintf(`{"id":"%s","name":"other-profile"}`, profileID)))
+	deletedID := ""
+	httpmock.RegisterResponder("DELETE", profileURL+"/"+profileID, func(_ *http.Request) (*http.Response, error) {
+		deletedID = profileID
+		return httpmock.NewStringResponse(http.StatusOK, ""), nil
+	})
+
+	PerfCmd.SetArgs([]string{"delete", "  " + profileID + "  ", "--yes"})
+	if err := PerfCmd.Execute(); err != nil {
+		t.Fatalf("unexpected error deleting padded UUID: %v", err)
+	}
+	if deletedID != profileID {
+		t.Fatalf("expected profile %s to be deleted by its ID, got %q", profileID, deletedID)
+	}
+}
+
+func TestDeleteCmdAmbiguityReportsRequestedName(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	previousToken := utils.TokenFlag
+	previousLog := utils.Log
+	utils.TokenFlag = utils.GetToken(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(PerfCmd, t)
+		resetVariables()
+		utils.TokenFlag = previousToken
+		utils.Log = previousLog
+	})
+
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+	profileResponse := `{"page":0,"pageSize":25,"totalCount":2,"profiles":[{"id":"a947dff3-1415-4ca6-8922-e35b3232bd78","name":"  istio-test  "},{"id":"f331c784-aba0-4944-8d7d-ae264221bcbf","name":"  istio-test  "}]}`
+	httpmock.RegisterResponder("GET", profileURL, httpmock.NewStringResponder(http.StatusOK, profileResponse))
+	httpmock.RegisterRegexpResponder("DELETE", regexp.MustCompile(regexp.QuoteMeta(profileURL)+".*"), func(_ *http.Request) (*http.Response, error) {
+		t.Error("ambiguous padded name must not delete a profile")
+		return httpmock.NewStringResponse(http.StatusOK, ""), nil
+	})
+
+	PerfCmd.SetArgs([]string{"delete", "  istio-test  ", "--yes"})
+	err := PerfCmd.Execute()
+	if meshkiterrors.GetCode(err) != utils.ErrFlagsInvalidCode {
+		t.Fatalf("expected ErrFlagsInvalidCode, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "'  istio-test  '") {
+		t.Fatalf("expected the error to name the requested padded profile, got %v", err)
+	}
+}
+
 func TestDeleteCmdRejectsIncompleteProfileLookup(t *testing.T) {
 	testContext := utils.InitTestEnvironment(t)
 	previousToken := utils.TokenFlag
