@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -159,6 +160,16 @@ func Upgrade(w http.ResponseWriter, r *http.Request, log logger.Handler) (*Socke
 // committed to either kind of response.
 func IsWebSocketRequest(r *http.Request) bool { return websocket.IsWebSocketUpgrade(r) }
 
+// isNilLogger reports whether log is nil, guarding both untyped nil and
+// typed nil pointers.
+func isNilLogger(log logger.Handler) bool {
+	if log == nil {
+		return true
+	}
+	val := reflect.ValueOf(log)
+	return val.Kind() == reflect.Pointer && val.IsNil()
+}
+
 // Reject reports a console that failed before it started to a WebSocket client.
 //
 // A browser's WebSocket API exposes nothing of a refused handshake, neither the
@@ -170,7 +181,9 @@ func Reject(w http.ResponseWriter, r *http.Request, log logger.Handler, err erro
 	socket, upgradeErr := Upgrade(w, r, log)
 	if upgradeErr != nil {
 		// The upgrader has already written an HTTP error response.
-		log.Error(upgradeErr)
+		if !isNilLogger(log) {
+			log.Error(upgradeErr)
+		}
 		return
 	}
 	socket.Start(r.Context())
@@ -247,7 +260,9 @@ func (s *Socket) readPump() {
 		messageType, payload, err := s.ws.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				s.log.Debug("console socket closed unexpectedly: " + err.Error())
+				if !isNilLogger(s.log) {
+					s.log.Debug("console socket closed unexpectedly: " + err.Error())
+				}
 			}
 			return
 		}
@@ -271,7 +286,9 @@ func (s *Socket) readPump() {
 func (s *Socket) handleControl(payload []byte) {
 	var msg ControlMessage
 	if err := json.Unmarshal(payload, &msg); err != nil {
-		s.log.Debug("discarding malformed console control frame: " + err.Error())
+		if !isNilLogger(s.log) {
+			s.log.Debug("discarding malformed console control frame: " + err.Error())
+		}
 		return
 	}
 	if msg.Type != ControlResize {
@@ -322,7 +339,9 @@ func (s *Socket) writePump() {
 			}
 			_ = s.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := s.ws.WriteMessage(f.messageType, f.payload); err != nil {
-				s.log.Debug("console socket write failed: " + err.Error())
+				if !isNilLogger(s.log) {
+					s.log.Debug("console socket write failed: " + err.Error())
+				}
 				s.shutdown()
 				return
 			}
@@ -368,7 +387,9 @@ func (s *Socket) enqueue(f frame) error {
 	case <-s.done:
 		return io.ErrClosedPipe
 	case <-timer.C:
-		s.log.Warn(ErrSlowConsumer())
+		if !isNilLogger(s.log) {
+			s.log.Warn(ErrSlowConsumer())
+		}
 		s.shutdown()
 		return io.ErrClosedPipe
 	}
