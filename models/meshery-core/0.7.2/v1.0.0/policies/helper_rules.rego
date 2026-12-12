@@ -132,6 +132,42 @@ extract_components(declarations, selectors) := {declaration.id: declaration |
 	is_relationship_feasible(selector, declaration.component.kind)
 }
 
+extract_binding_components(declarations, selectors) := {declaration.id: declaration |
+	selector := selectors[_]
+	declaration := declarations[_]
+	is_binding_selector_feasible(selector, declaration)
+}
+
+is_binding_selector_feasible(selector, declaration) if {
+	is_relationship_feasible(selector, declaration.component.kind)
+	selector_model_matches_declaration(selector, declaration)
+}
+
+selector_model_matches_declaration(selector, declaration) if {
+	model_name := object.get(object.get(selector, "model", {}), "name", "")
+	model_name == ""
+}
+
+selector_model_matches_declaration(selector, declaration) if {
+	model_name := object.get(object.get(selector, "model", {}), "name", "")
+	model_name == "*"
+}
+
+selector_model_matches_declaration(selector, declaration) if {
+	model_name := object.get(object.get(selector, "model", {}), "name", "")
+	component_model_name := object.get(object.get(declaration, "model", {}), "name", "")
+	data.feasibility_evaluation_utils.match_name(component_model_name, model_name)
+}
+
+# Nested match items identify the binding by kind only, so it may belong to either endpoint model.
+is_binding_model_feasible(binding_declaration, from_selector, to_selector) if {
+	selector_model_matches_declaration(from_selector, binding_declaration)
+}
+
+is_binding_model_feasible(binding_declaration, from_selector, to_selector) if {
+	selector_model_matches_declaration(to_selector, binding_declaration)
+}
+
 # Extracts components of a specific type from declarations.
 extract_components_by_type(declarations, selector) := {result |
 	some declaration in declarations
