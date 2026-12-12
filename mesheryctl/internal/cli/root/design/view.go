@@ -47,6 +47,8 @@ var viewCmd = &cobra.Command{
 	Use:   "view [design-name | ID]",
 	Short: "Display design content",
 	Long: `Display the content of a specific design based on name or id.
+	For a single design, component and relationship counts go to stderr when available.
+	Redirect stdout to save the original JSON or YAML output.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/view`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) > 1 {
@@ -91,7 +93,7 @@ mesheryctl design view [design-name | ID]
 		var designData interface{}
 
 		if isID { // Only one design will be returned when searching by ID
-			designData = apiResponse
+			designData = *apiResponse
 		}
 
 		if designViewFlagsProvided.All { // all designs will be returned when --all flag is provided
@@ -120,7 +122,17 @@ mesheryctl design view [design-name | ID]
 		}
 		outputFormatter = outputFormatter.WithOutput(cmd.OutOrStdout())
 
-		return outputFormatter.Display()
+		if err := outputFormatter.Display(); err != nil {
+			return err
+		}
+		if !designViewFlagsProvided.All {
+			design, _ := designData.(map[string]interface{})
+			file, _ := design["patternFile"].(string)
+			if summary := designSummary(file); summary != "" {
+				cmd.PrintErrln(summary)
+			}
+		}
+		return nil
 	},
 }
 
