@@ -16,15 +16,39 @@ describe('expandTimeMacros', () => {
     },
   );
 
+  it.each(['$__interval', '${__interval}'])(
+    'expands %s in the replacement when the pattern has no such capture',
+    (macro) => {
+      const query = `label_replace(up, "window", "step-${macro}", "job", ".*")`;
+      expect(expandTimeMacros(query, win)).toBe('label_replace(up, "window", "step-15s", "job", ".*")');
+    },
+  );
+
   it('scopes replacements to each call and expands only complete macros', () => {
-    const innerArgs = "'service', '$__range', 'job', '(?P<__range>.+)'";
-    const outerArgs = '"copy", `${__interval}`, "service", "(?P<__interval>.+)"';
+    const innerArgs = "'service', '$__range-$__interval', 'job', '(?P<__range>.+)'";
+    const outerArgs = '"copy", `${__interval}-${__range}`, "service", "(?<__interval>.+)"';
     const selector = 'x{step="$__interval", alias="$__interval_service"}';
     expect(
       expandTimeMacros(`label_replace(label_replace(${selector}, ${innerArgs}), ${outerArgs})`, win),
     ).toBe(
-      `label_replace(label_replace(x{step="15s", alias="$__interval_service"}, ${innerArgs}), ${outerArgs})`,
+      'label_replace(label_replace(x{step="15s", alias="$__interval_service"}, ' +
+        "'service', '$__range-15s', 'job', '(?P<__range>.+)'), " +
+        '"copy", `${__interval}-3600s`, "service", "(?<__interval>.+)")',
     );
+  });
+
+  it.each([
+    String.raw`"\\(\\?P<__interval>.*\\)"`,
+    '"[[:alpha:](?P<__interval>)]+"',
+    '`\\Q(?P<__interval>.*)\\E`',
+  ])('expands a macro when %s only matches literal group syntax', (pattern) => {
+    const query = `label_replace(up, "window", "$__interval", "job", ${pattern})`;
+    expect(expandTimeMacros(query, win)).toBe(`label_replace(up, "window", "15s", "job", ${pattern})`);
+  });
+
+  it('recognizes a group after PromQL string unescaping', () => {
+    const query = String.raw`label_replace(up, "service", "$__interval", "job", "\x28?P<\x5f_interval>.+)")`;
+    expect(expandTimeMacros(query, win)).toBe(query);
   });
 });
 

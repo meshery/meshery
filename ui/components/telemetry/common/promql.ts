@@ -18,31 +18,87 @@ function timeMacros(window: TimeWindow): Record<string, string> {
   };
 }
 
+function captureNames(literal: string): Set<string> {
+  let pattern = literal.slice(1, -1);
+  if (literal[0] !== '`') {
+    const control: Record<string, string> = {
+      a: '\x07',
+      b: '\b',
+      f: '\f',
+      n: '\n',
+      r: '\r',
+      t: '\t',
+      v: '\v',
+    };
+    pattern = pattern.replace(
+      /\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3}|.)/gs,
+      (_, escape: string) => {
+        if (escape.length === 1) return control[escape] ?? escape;
+        const octal = /^[0-7]/.test(escape);
+        const code = parseInt(octal ? escape : escape.slice(1), octal ? 8 : 16);
+        return code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
+      },
+    );
+  }
+
+  const names = new Set<string>();
+  const syntax = /\\Q.*?(?:\\E|$)|\\.|\[:\^?[a-z]+:\]|\[|\]|\(\?P?<(\w+)>/gsu;
+  let inClass = false;
+  let match: RegExpExecArray | null;
+  while ((match = syntax.exec(pattern))) {
+    if (match[0] === '[' && !inClass) {
+      inClass = true;
+      if (pattern[syntax.lastIndex] === '^') syntax.lastIndex++;
+      if (pattern[syntax.lastIndex] === ']') syntax.lastIndex++;
+    } else if (match[0] === ']') {
+      inClass = false;
+    } else if (!inClass && match[1]) {
+      names.add(match[1]);
+    }
+  }
+  return names;
+}
+
 /** Expand the supported time macros without interpreting native PromQL label replacements. */
 export function expandTimeMacros(expr: string, window: TimeWindow): string {
   const macros = timeMacros(window);
-  const labelReplaceArgs: (number | null)[] = [];
-  let previous = '';
-  const tokens =
-    /#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\S/g;
+  const expand = (token: string, captures?: Set<string>) =>
+    token.replace(/\$\{(__\w+)\}|\$(__\w+)/g, (ref, braced, bare) => {
+      const name = braced ?? bare;
+      return captures?.has(name) ? ref : (macros[`$${name}`] ?? ref);
+    });
 
-  return expr.replace(tokens, (token) => {
-    if (token.startsWith('#')) return token;
-    const depth = labelReplaceArgs.length - 1;
+  const tokens =
+    expr.match(
+      /#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\s+|\S/g,
+    ) ?? [];
+  const calls: { depth: number; arg: number; replacement?: number }[] = [];
+  let depth = 0;
+  let previous = '';
+  for (const [i, token] of tokens.entries()) {
+    if (token.startsWith('#') || !token.trim()) continue;
+    const call = calls.at(-1);
+    const isString = /^["'`]/.test(token);
     if (token === '(' || token === '[' || token === '{') {
-      labelReplaceArgs.push(token === '(' && previous === 'label_replace' ? 1 : null);
+      depth++;
+      if (token === '(' && previous === 'label_replace') calls.push({ depth, arg: 1 });
     } else if (token === ')' || token === ']' || token === '}') {
-      labelReplaceArgs.pop();
-    } else if (token === ',' && labelReplaceArgs[depth] != null) {
-      labelReplaceArgs[depth]++;
+      if (call?.depth === depth) calls.pop();
+      depth--;
+    } else if (token === ',' && call?.depth === depth) {
+      call.arg++;
+    } else if (call?.arg === 3 && isString) {
+      call.replacement = i;
+    } else {
+      tokens[i] = expand(token);
+      if (call?.arg === 5 && call.replacement !== undefined && isString) {
+        const replacement = tokens[call.replacement];
+        tokens[call.replacement] = expand(replacement, captureNames(tokens[i]));
+      }
     }
     previous = token;
-    if (!token.includes('$') || labelReplaceArgs.includes(3)) return token;
-    return token.replace(
-      /\$\{(__\w+)\}|\$(__\w+)/g,
-      (ref, braced, bare) => macros[`$${braced ?? bare}`] ?? ref,
-    );
-  });
+  }
+  return tokens.join('');
 }
 
 /** Resolve time macros and template variables in a Grafana dashboard query. */
