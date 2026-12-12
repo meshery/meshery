@@ -65,9 +65,15 @@ jobs:
     steps:
       - name: Set adapter_name for output
         id: adapter_name
+        env:
+          USER_INPUT: ${{ inputs.adapter_name }}
         run: |
-          USER_INPUT=${{ github.event.inputs.adapter_name }}
-          echo "value=${USER_INPUT:-"meshery"}" >> $GITHUB_OUTPUT
+          value="${USER_INPUT:-meshery}"
+          if [[ ! "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Invalid adapter_name: must match ^[A-Za-z0-9][A-Za-z0-9._-]*$" >&2
+            exit 1
+          fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
       - name: Setting up minikube
         id: setk8s
         uses: manusa/actions-setup-minikube@v2.13.0
@@ -82,7 +88,7 @@ jobs:
       # Build the image by setting appropriate environmental variables in order to access the image from minikube
       - name: Build the tagged Docker image
         run: |
-          if [ "${{ inputs.adapter_name }}" != "meshery" ];then
+          if [ "${{ steps.adapter_name.outputs.value }}" != "meshery" ];then
              eval $(minikube -p minikube docker-env) 
              docker build -t test:test .
           else 
@@ -128,7 +134,7 @@ jobs:
       # Start the adapter using yamls
       - name: Start adapter
         run: |
-          if [ "${{ inputs.adapter_name }}" != "meshery" ];then
+          if [ "${{ steps.adapter_name.outputs.value }}" != "meshery" ];then
             touch testimagedep.yaml
             curl ${{ inputs.deployment_url }} > ./testimagedep.yaml
             yq e -i '.spec.template.spec.containers[0].image="test:test"' ./testimagedep.yaml 
@@ -190,8 +196,8 @@ jobs:
           mesheryctl design apply -f ./${{ inputs.patternfile_name }}
       - name: Check adapter logs
         run: |
-          if [ "${{ inputs.adapter_name }}" != "meshery" ];then
-            podname=$(kubectl get pods -n meshery | grep ${{ inputs.adapter_name }} | tr -s ' ' | cut -d " " -f 1)
+          if [ "${{ steps.adapter_name.outputs.value }}" != "meshery" ];then
+            podname=$(kubectl get pods -n meshery | grep "${{ steps.adapter_name.outputs.value }}" | tr -s ' ' | cut -d " " -f 1)
             kubectl logs pod/$podname -n meshery
           fi
       - name: Check Meshery logs
@@ -236,7 +242,7 @@ jobs:
           itran=0
           itdidnotrun=0
           echo "Ran on $runon"
-          echo '{"metadata":{ "k8s_version":"'${{ matrix.k8s_version }}'", "service_mesh_name":"'${{ inputs.adapter_name }}'", "service_mesh_version":"'${{ inputs.sm_version }}'","adapter_version":"'${{ inputs.adapter_version }}'" ,"runon":"'$runon'"}, "resources_status":{}, "overall-status":""}' | jq > ./data.json
+          echo '{"metadata":{ "k8s_version":"'${{ matrix.k8s_version }}'", "service_mesh_name":"'${{ steps.adapter_name.outputs.value }}'", "service_mesh_version":"'${{ inputs.sm_version }}'","adapter_version":"'${{ inputs.adapter_version }}'" ,"runon":"'$runon'"}, "resources_status":{}, "overall-status":""}' | jq > ./data.json
           for i in "${!resources[@]}"
           do
             resourceinfo=$(kubectl get ${types[i]} -n ${ns[i]} | grep ${resources[i]} | tr -s ' ')
@@ -266,6 +272,7 @@ jobs:
           MESHERY_VERSION=$(curl -L -s https://github.com/meshery/meshery/releases/latest | grep -oP 'releases/tag/\K[^"]+' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -1)    
           echo $(jq '.metadata."meshery-server-version" |="'$MESHERY_VERSION'"' data.json ) > data.json
           echo "exitstatus=$exitstatus" >> $GITHUB_ENV
+          echo "exitstatus=$exitstatus" >> "$GITHUB_OUTPUT"
       - name: UploadResults (Versioned)
         uses: actions/upload-artifact@v6
         with:
