@@ -45,7 +45,8 @@ mesheryctl perf delete test-3 --yes
 		if len(args) > 1 {
 			return ErrorArgumentOverflow()
 		}
-		profileName := strings.TrimSpace(args[0])
+		requestedName := args[0]
+		profileName := strings.TrimSpace(requestedName)
 		if profileName == "" {
 			return ErrNoProfileName()
 		}
@@ -72,10 +73,19 @@ mesheryctl perf delete test-3 --yes
 			}
 
 			// The search is a substring match, so prefer profiles named exactly as asked.
+			// Stored names can keep surrounding spaces, so try the argument verbatim
+			// before falling back to its trimmed form.
 			matches := profiles[:0:0]
 			for _, p := range profiles {
-				if p.Name == profileName {
+				if p.Name == requestedName {
 					matches = append(matches, p)
+				}
+			}
+			if len(matches) == 0 && requestedName != profileName {
+				for _, p := range profiles {
+					if p.Name == profileName {
+						matches = append(matches, p)
+					}
 				}
 			}
 			// --yes only authorizes the profile named, never a similarly named one.

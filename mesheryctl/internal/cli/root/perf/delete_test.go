@@ -193,6 +193,49 @@ func TestDeleteCmdTrimsPaddedProfileName(t *testing.T) {
 	}
 }
 
+func TestDeleteCmdPrefersExactPaddedProfileName(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	previousToken := utils.TokenFlag
+	previousLog := utils.Log
+	utils.TokenFlag = utils.GetToken(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(PerfCmd, t)
+		resetVariables()
+		utils.TokenFlag = previousToken
+		utils.Log = previousLog
+	})
+
+	paddedID := "a947dff3-1415-4ca6-8922-e35b3232bd78"
+	unpaddedID := "f331c784-aba0-4944-8d7d-ae264221bcbf"
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+	profileResponse := fmt.Sprintf(`{"page":0,"pageSize":25,"totalCount":2,"profiles":[{"id":"%s","name":"  istio-test  "},{"id":"%s","name":"istio-test"}]}`, paddedID, unpaddedID)
+	httpmock.RegisterResponder("GET", profileURL, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("search") != "istio-test" {
+			return httpmock.NewStringResponse(http.StatusNotFound, ""), nil
+		}
+		return httpmock.NewStringResponse(http.StatusOK, profileResponse), nil
+	})
+	deletedID := ""
+	registerDelete := func(id string) {
+		httpmock.RegisterResponder("DELETE", profileURL+"/"+id, func(_ *http.Request) (*http.Response, error) {
+			deletedID = id
+			return httpmock.NewStringResponse(http.StatusOK, ""), nil
+		})
+	}
+	registerDelete(paddedID)
+	registerDelete(unpaddedID)
+
+	PerfCmd.SetArgs([]string{"delete", "  istio-test  ", "--yes"})
+	if err := PerfCmd.Execute(); err != nil {
+		t.Fatalf("unexpected error deleting padded profile name: %v", err)
+	}
+	if deletedID != paddedID {
+		t.Fatalf("expected the profile stored as %q to be deleted, got %q", "  istio-test  ", deletedID)
+	}
+}
+
 func TestDeleteCmdRejectsIncompleteProfileLookup(t *testing.T) {
 	testContext := utils.InitTestEnvironment(t)
 	previousToken := utils.TokenFlag
