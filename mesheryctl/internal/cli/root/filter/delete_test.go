@@ -51,6 +51,31 @@ func TestDeleteCmd(t *testing.T) {
 			ExpectedResponse: "delete.kuma.output.golden",
 			ExpectError:      false,
 		}, {
+			Name: "Delete Kuma-Test with surrounding whitespace around the ID",
+			Args: []string{"delete", "  c0c6035a-b1b9-412d-aab2-4ed1f1d51f84  "},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/filter/c0c6035a-b1b9-412d-aab2-4ed1f1d51f84",
+					Response:     "delete.kuma.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000&page=1",
+					Response:     "filter.list.empty.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.kuma.output.golden",
+			ExpectError:      false,
+		}, {
 			Name: "Delete RolloutAndIstio",
 			Args: []string{"delete", "RolloutAndIstio"},
 			URLs: []utils.MockURL{
