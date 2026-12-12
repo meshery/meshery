@@ -1,3 +1,4 @@
+import { defaultSerializeQueryArgs } from '@reduxjs/toolkit/query';
 import { urlEncodeArrayParam, urlEncodeParams } from '@/utils/utils';
 import { api, mesheryApiPath } from './index';
 import { initiateQuery } from './utils';
@@ -22,9 +23,9 @@ export const viewsApi = api
       }),
       // The view mutations invalidate only the changed view's id, so an open
       // getView refetches. They deliberately leave fetchViews alone: it merges
-      // every page into one cache entry, so an invalidation would refetch the
-      // current page and append it a second time. List callers refetch from
-      // page 0 themselves.
+      // every page within one filter context, so invalidating it would refetch
+      // only the subscribed page while the merged rows from the other pages
+      // stay stale. List callers refetch from page 0 themselves.
       deleteView: builder.mutation({
         query: ({ id }) => ({
           url: mesheryApiPath(`extensions/api/content/views/${id}`),
@@ -62,19 +63,30 @@ export const viewsApi = api
           );
         },
 
-        // Only have one cache entry
-        serializeQueryArgs: ({ endpointName }) => {
-          return endpointName;
-        },
+        // Key the cache on all filter args except page so that infinite-scroll
+        // page merges stay within one filtered query while distinct callers
+        // (MyViewsContent, RecentContent, SharedContent) remain isolated.
+        serializeQueryArgs: ({ endpointName, queryArgs, endpointDefinition }) =>
+          defaultSerializeQueryArgs({
+            endpointName,
+            queryArgs: _.omit(queryArgs, 'page'),
+            endpointDefinition,
+          }),
         // Always merge incoming data to the cache entry
         merge: (currentCache, newItems, { arg }) => {
           if (arg.page === 0) {
             return newItems;
           }
+          const viewsById = new Map(
+            [...(currentCache?.views || []), ...(newItems?.views || [])].map((view) => [
+              view.id,
+              view,
+            ]),
+          );
           return {
             ...(currentCache || {}),
             ...(newItems || {}),
-            views: [...(currentCache?.views || []), ...(newItems?.views || [])],
+            views: [...viewsById.values()],
           };
         },
         // Refetch when the page arg changes
