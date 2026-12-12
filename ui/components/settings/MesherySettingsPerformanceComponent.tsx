@@ -75,9 +75,14 @@ const MesherySettingsPerformanceComponent = () => {
   const handleChange = (name: string) => (event: React.ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
     if (name === 'qps' || name === 'c') {
-      const parsedValue = parseInt(value, 10);
-      if (!isNaN(parsedValue)) {
-        name === 'qps' ? setQps(parsedValue) : setC(parsedValue);
+      const setter = name === 'qps' ? setQps : setC;
+      if (value === '') {
+        setter(0);
+        return;
+      }
+      const parsedValue = Number(value);
+      if (Number.isInteger(parsedValue) && parsedValue >= 0 && !Object.is(parsedValue, -0)) {
+        setter(parsedValue);
       }
     } else {
       name === 't' ? setT(value) : setGen(value);
@@ -127,11 +132,12 @@ const MesherySettingsPerformanceComponent = () => {
       setStoredDuration(t);
       setDurationEdited(false);
 
-      updateProgress({ showProgress: false });
       notify({ message: 'Preferences saved', event_type: EVENT_TYPES.SUCCESS });
       dispatch(updateLoadTestPref({ loadTestPref: { qps, c, t, gen } }));
     } catch (error) {
       handleError('There was an error saving your preferences')(error);
+    } finally {
+      updateProgress({ showProgress: false });
     }
   };
 

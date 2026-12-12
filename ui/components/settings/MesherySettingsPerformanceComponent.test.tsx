@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -126,6 +126,7 @@ vi.mock('../../lib/load-test-prefs', async (importOriginal) => {
   };
 });
 
+import { updateProgress } from '@/store/slices/mesheryUi';
 import MesherySettingsPerformanceComponent from './MesherySettingsPerformanceComponent';
 
 describe('MesherySettingsPerformanceComponent', () => {
@@ -133,6 +134,7 @@ describe('MesherySettingsPerformanceComponent', () => {
     notify.mockReset();
     dispatch.mockReset();
     updateLoadTestPrefs.mockClear();
+    (updateProgress as ReturnType<typeof vi.fn>).mockClear();
     isSaving = false;
     selectedStore = {
       prefTest: {
@@ -243,4 +245,56 @@ describe('MesherySettingsPerformanceComponent', () => {
       );
     },
   );
+
+  it('clears progress indicator when saving preferences fails', async () => {
+    updateLoadTestPrefs.mockImplementationOnce(() => ({
+      unwrap: () => Promise.reject(new Error('network failure')),
+    }));
+
+    render(<MesherySettingsPerformanceComponent />);
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+      expect(updateProgress).toHaveBeenNthCalledWith(2, { showProgress: false });
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it('rejects negative and fractional values for c and qps', () => {
+    render(<MesherySettingsPerformanceComponent />);
+    const cInput = screen.getByTestId('textfield-c') as HTMLInputElement;
+    const qpsInput = screen.getByTestId('textfield-qps') as HTMLInputElement;
+
+    for (const invalid of ['-5', '-0.5', '-0', '1.5']) {
+      fireEvent.change(cInput, { target: { value: invalid } });
+      expect(cInput).toHaveValue(5);
+    }
+    for (const invalid of ['-10', '-0.5', '-0', '2.5']) {
+      fireEvent.change(qpsInput, { target: { value: invalid } });
+      expect(qpsInput).toHaveValue(10);
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        loadTestPrefs: expect.objectContaining({ c: 5, qps: 10 }),
+      }),
+    );
+  });
+
+  it('resets c and qps to 0 when cleared', () => {
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('textfield-c'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('textfield-qps'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        loadTestPrefs: expect.objectContaining({ c: 0, qps: 0 }),
+      }),
+    );
+  });
 });
