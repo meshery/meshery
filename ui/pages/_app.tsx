@@ -321,12 +321,12 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
         if (id === 'all') {
          const connectedContexts = state.k8sContexts.contexts
             .filter((ctx) => ctx.connectionStatus === CONNECTION_STATES.CONNECTED)
-          .map((ctx) => ctx.id);
+            .map((ctx) => ctx.id);
           const activeContexts =
             connectedContexts.length > 0 &&
             connectedContexts.length === state.k8sContexts.contexts.length
-            ? [...connectedContexts, 'all']
-            : connectedContexts;
+              ? [...connectedContexts, 'all']
+              : connectedContexts;
           setState((prevState) => ({ ...prevState, activeK8sContexts: activeContexts }));
           activeContextChangeCallback(activeContexts);
           return;
