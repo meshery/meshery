@@ -422,8 +422,10 @@ func TestResultCmdReportsIncompleteProfileLookup(t *testing.T) {
 	if requests != 2 {
 		t.Errorf("expected two profile requests, got %d", requests)
 	}
-	if !strings.Contains(buf.String(), ErrProfileTraversalCode) || !strings.Contains(buf.String(), "Rerun the command") {
-		t.Errorf("expected structured error code and retry guidance in output, got %q", buf.String())
+	// cobra prints the returned error with its remediation; root.Execute adds the
+	// code line. The command itself must not log it again.
+	if n := strings.Count(buf.String(), "Rerun the command"); n != 1 {
+		t.Errorf("expected retry guidance printed once, got %d times in %q", n, buf.String())
 	}
 }
 
