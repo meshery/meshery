@@ -15,6 +15,8 @@ Display design content
 ## Synopsis
 
 Display the content of a specific design based on name or id.
+	For a single design, component and relationship counts go to stderr when available.
+	Redirect stdout to save the original JSON or YAML output.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
