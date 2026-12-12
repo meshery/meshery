@@ -74,6 +74,8 @@ const MesheryPerformanceComponent_ = (props) => {
     additional_options || metadata?.additional_options?.[0] || '',
   );
   const [testResult, setTestResult] = useState();
+  const hasReceivedResultRef = useRef(false);
+  const hasReceivedInBandErrorRef = useRef(false);
   const [testResultsOpen, setTestResultsOpen] = useState(false);
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
   const [headersState, setHeaders] = useState(headers || '');
@@ -318,15 +320,21 @@ const MesheryPerformanceComponent_ = (props) => {
 
   function handleSuccess() {
     return (result) => {
-      if (
-        typeof result !== 'undefined' &&
-        typeof (result.runnerResults ?? result.runner_results) !== 'undefined'
-      ) {
-        notify({
-          message: 'fetched the data.',
-          event_type: EVENT_TYPES.SUCCESS,
-          dataTestID: 'notify-fetch-data',
-        });
+      if (typeof result !== 'undefined' && (result?.runnerResults || result?.runner_results)) {
+        const isFirstResult = !hasReceivedResultRef.current;
+        hasReceivedResultRef.current = true;
+
+        if (isFirstResult) {
+          notify({
+            message: 'fetched the data.',
+            event_type: EVENT_TYPES.SUCCESS,
+            dataTestID: 'notify-fetch-data',
+          });
+          setTestUUID(generateUUID());
+          setTestResultsOpen(true);
+          setTimerDialogOpen(false);
+        }
+
         dispatch(
           updateLoadTest({
             loadTest: {
@@ -341,24 +349,40 @@ const MesheryPerformanceComponent_ = (props) => {
             },
           }),
         );
-        setTestUUID(generateUUID());
 
         dispatch(api.util.invalidateTags([PERFORMANCE_RTK_TAG]));
-        setTestResultsOpen(true);
-        setTestResult(result);
+        setTestResult((previousResult) => {
+          if (isFirstResult) {
+            return [result];
+          }
+          return [...(Array.isArray(previousResult) ? previousResult : []), result];
+        });
       }
-      closeEventStream();
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
     };
   }
   async function startEventStream(url) {
     closeEventStream();
+    hasReceivedResultRef.current = false;
+    hasReceivedInBandErrorRef.current = false;
+    // Clear the previous run's results so an all-error rerun cannot show them as its own.
+    setTestResult(undefined);
     eventStream = new EventSource(url);
     eventStream.onmessage = handleEvents();
-    eventStream.onerror = handleError(
-      'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
-    );
+    // A multi-context run sends one success (or error) per context, so
+    // neither closes the stream: results accumulate in handleSuccess and
+    // Run stays blocked until finalizeEventStream on stream end.
+    // EventSource cannot tell the server's normal close from a disconnect,
+    // so after any result or in-band error, onerror finalizes silently
+    // instead of showing the disconnect hint.
+    eventStream.onerror = (event) => {
+      if (hasReceivedResultRef.current || hasReceivedInBandErrorRef.current) {
+        finalizeEventStream();
+      } else {
+        handleError(
+          'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
+        )(event);
+      }
+    };
     notify({
       message: 'Load test has been submitted',
       event_type: EVENT_TYPES.SUCCESS,
@@ -380,7 +404,15 @@ const MesheryPerformanceComponent_ = (props) => {
           }
           break;
         case 'error':
-          handleError('Load test did not run with msg')(data.message);
+          hasReceivedInBandErrorRef.current = true;
+          notify({
+            message:
+              typeof data.message === 'string' && data.message.length > 0
+                ? `Load test did not run with msg: ${data.message}`
+                : 'Load test did not run with msg',
+            event_type: EVENT_TYPES.ERROR,
+            details: data.message?.toString(),
+          });
           break;
         case 'success':
           handleSuccess()(data.result);
@@ -468,11 +500,15 @@ const MesheryPerformanceComponent_ = (props) => {
     }
   };
 
+  function finalizeEventStream() {
+    closeEventStream();
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+  }
+
   function handleError(msg) {
     return (error) => {
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
-      closeEventStream();
+      finalizeEventStream();
       let finalMsg = msg;
       if (typeof error === 'string') {
         finalMsg = `${msg}: ${error}`;

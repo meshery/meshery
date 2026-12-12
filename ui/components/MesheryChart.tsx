@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo, useCallback, memo } from 'react';
 import {
   Grid2,
   Typography,
@@ -332,25 +332,43 @@ function MesheryChart(props) {
     }
   };
 
-  let chartData;
+  const chartData = useMemo(() => {
+    let computedChartData;
 
-  if (typeof props.data !== 'undefined') {
-    const results = props.data;
-    if (results.length === 2) {
-      chartData = makeOverlayChart(
-        fortioResultToJsChartData(props.rawdata, results[0]),
-        fortioResultToJsChartData(props.rawdata, results[1]),
-      );
-    } else if (results.length > 2) {
-      chartData = makeMultiChart(props.rawdata, results);
+    if (typeof props.data !== 'undefined') {
+      const results = props.data;
+      if (results.length === 2) {
+        computedChartData = makeOverlayChart(
+          fortioResultToJsChartData(props.rawdata, results[0]),
+          fortioResultToJsChartData(props.rawdata, results[1]),
+        );
+      } else if (results.length > 2) {
+        computedChartData = makeMultiChart(props.rawdata, results);
+      }
     }
-  }
 
-  if (typeof chartData === 'undefined') {
-    const tmpData =
-      typeof props.data !== 'undefined' ? (props.data.length === 1 ? props.data[0] : {}) : {};
-    chartData = singleChart(props.rawdata, tmpData);
-  }
+    if (typeof computedChartData === 'undefined') {
+      const tmpData =
+        typeof props.data !== 'undefined' ? (props.data.length === 1 ? props.data[0] : {}) : {};
+      computedChartData = singleChart(props.rawdata, tmpData);
+    }
+
+    return computedChartData;
+  }, [props.data, props.rawdata]);
+
+  const handleChartPercentilesRef = useCallback(
+    (ch) => {
+      percentileRef.current = ch;
+      if (ch) {
+        if (props.data.length > 2) {
+          processMultiChartData(chartData);
+        } else {
+          processChartData(chartData);
+        }
+      }
+    },
+    [chartData, props.data, props.hideTitle],
+  );
 
   return (
     <NoSsr>
@@ -403,16 +421,7 @@ function MesheryChart(props) {
         </Grid2>
         <ChartWrapper>
           <ChartContainer ref={chartRef}></ChartContainer>
-          <ChartPercentiles
-            ref={(ch) => {
-              percentileRef.current = ch;
-              if (props.data.length > 2) {
-                processMultiChartData(chartData);
-              } else {
-                processChartData(chartData);
-              }
-            }}
-          >
+          <ChartPercentiles ref={handleChartPercentilesRef}>
             {props.data.length === 1 ? (
               <div>
                 <Typography style={{ whiteSpace: 'nowrap' }} gutterBottom>
@@ -434,4 +443,30 @@ function MesheryChart(props) {
   );
 }
 
-export default MesheryChart;
+// Identity-based memo contract: array props (rawdata/data) count as equal
+// when their elements are identical, so callers passing fresh array literals
+// such as `data={[result]}` do not rebuild the Billboard chart on every
+// parent render. Callers must pass new element objects to change the chart;
+// mutating an element in place is treated as unchanged.
+const areMesheryChartPropsEqual = (prevProps, nextProps) => {
+  const propKeys = new Set([...Object.keys(prevProps), ...Object.keys(nextProps)]);
+  for (const key of propKeys) {
+    const prevValue = prevProps[key];
+    const nextValue = nextProps[key];
+    if (prevValue === nextValue) {
+      continue;
+    }
+    if (
+      Array.isArray(prevValue) &&
+      Array.isArray(nextValue) &&
+      prevValue.length === nextValue.length &&
+      prevValue.every((value, index) => value === nextValue[index])
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
+export default memo(MesheryChart, areMesheryChartPropsEqual);
