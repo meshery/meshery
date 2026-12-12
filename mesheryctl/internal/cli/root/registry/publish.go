@@ -16,6 +16,7 @@ package registry
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -78,11 +79,14 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw path/to/models path/to/icons -o mdx
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-
 		if len(args) != 5 {
 			return errors.New(utils.RegistryError("[ system, google sheet credential, sheet-id, models output path, imgs output path] are required\n\nUsage: \nmesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]\nmesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [output-format]\nRun 'mesheryctl registry publish --help'", "publish"))
 		}
 
+		if err := validatePublishTarget(args[0], outputFormat); err != nil {
+			utils.Log.Error(err)
+			return err
+		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -105,17 +109,27 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		modelCSVHelper := &meshkitRegistryUtils.ModelCSVHelper{}
 		componentCSVHelper := &meshkitRegistryUtils.ComponentCSVHelper{}
 		relationshipCSVHelper := &meshkitRegistryUtils.RelationshipCSVHelper{}
+		var cleanups []func() error
+		defer func() {
+			drainCleanups(cleanups)
+		}()
+
 		url := GoogleSpreadSheetURL + sheetID
 
 		for _, v := range resp.Sheets {
-			switch v.Properties.Title {
+			title, sheetIDVal, ok := sheetTitleAndID(v)
+			if !ok {
+				continue
+			}
+			switch title {
 			case "Models":
-				modelCSVHelper, err = meshkitRegistryUtils.NewModelCSVHelper(url, v.Properties.Title, v.Properties.SheetId, modelCSVFilePath)
+				modelCSVHelper, err = meshkitRegistryUtils.NewModelCSVHelper(url, title, sheetIDVal, modelCSVFilePath)
 				if err != nil {
 					err = ErrPublish(err, system)
 					utils.Log.Error(err)
 					return err
 				}
+				cleanups = append(cleanups, modelCSVHelper.Cleanup)
 				err = modelCSVHelper.ParseModelsSheet(true, modelName)
 				if err != nil {
 					err = ErrPublish(err, system)
@@ -123,12 +137,13 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 					return err
 				}
 			case "Components":
-				componentCSVHelper, err = meshkitRegistryUtils.NewComponentCSVHelper(url, v.Properties.Title, v.Properties.SheetId, componentCSVFilePath)
+				componentCSVHelper, err = meshkitRegistryUtils.NewComponentCSVHelper(url, title, sheetIDVal, componentCSVFilePath)
 				if err != nil {
 					err = ErrPublish(err, system)
 					utils.Log.Error(err)
 					return err
 				}
+				cleanups = append(cleanups, componentCSVHelper.Cleanup)
 				err = componentCSVHelper.ParseComponentsSheet(modelName)
 				if err != nil {
 					err = ErrPublish(err, system)
@@ -136,12 +151,15 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 					return err
 				}
 			case "Relationships":
-				relationshipCSVHelper, err = meshkitRegistryUtils.NewRelationshipCSVHelper(url, v.Properties.Title, v.Properties.SheetId, relationshipCSVFilePath)
+				relationshipCSVHelper, err = meshkitRegistryUtils.NewRelationshipCSVHelper(url, title, sheetIDVal, relationshipCSVFilePath)
 				if err != nil {
 					err = ErrPublish(err, system)
 					utils.Log.Error(err)
 					return err
 				}
+				cleanups = append(cleanups, func() error {
+					return removeFileIfExists(relationshipCSVHelper.CSVPath)
+				})
 				err = relationshipCSVHelper.ParseRelationshipsSheet(modelName)
 				if err != nil {
 					err = ErrPublish(err, system)
@@ -173,18 +191,35 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 			return ErrPublish(err, system)
 		}
 
-		err = modelCSVHelper.Cleanup()
-		if err != nil {
-			return ErrPublish(err, system)
-		}
-
-		err = componentCSVHelper.Cleanup()
-		if err != nil {
+		if err = runPendingCleanups(&cleanups); err != nil {
 			return ErrPublish(err, system)
 		}
 
 		return nil
 	},
+}
+
+func validatePublishTarget(systemName, format string) error {
+	switch systemName {
+	case "remote-provider":
+		return nil
+	case "meshery":
+		return ErrPublish(mesherySystem(), systemName)
+	case "website":
+		if format != "md" && format != "mdx" && format != "js" {
+			return errors.New(utils.RegistryError(fmt.Sprintf("invalid output format: %s", format), "publish"))
+		}
+		return nil
+	default:
+		return ErrPublish(fmt.Errorf("invalid system: %s", systemName), systemName)
+	}
+}
+
+func sheetTitleAndID(s *sheets.Sheet) (string, int64, bool) {
+	if s == nil || s.Properties == nil {
+		return "", 0, false
+	}
+	return s.Properties.Title, s.Properties.SheetId, true
 }
 
 // spreadsheetRequestError builds the error reported when a request to the
@@ -316,4 +351,32 @@ func WriteModelDefToFileSystem(model *meshkitRegistryUtils.ModelCSV, version str
 	}
 
 	return modelDefPath, &modelDef, nil
+}
+
+func removeFileIfExists(path string) error {
+	if path == "" {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func runPendingCleanups(cleanups *[]func() error) error {
+	for i, cleanupFn := range *cleanups {
+		if err := cleanupFn(); err != nil {
+			// Keep only the cleanups that have not run yet for the deferred pass.
+			*cleanups = (*cleanups)[i+1:]
+			return err
+		}
+	}
+	*cleanups = nil
+	return nil
+}
+
+func drainCleanups(cleanups []func() error) {
+	for _, cleanupFn := range cleanups {
+		_ = cleanupFn()
+	}
 }
