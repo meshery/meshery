@@ -141,11 +141,12 @@ Meshery UI (`/ui`) and Provider UI (`/provider-ui`) are built using [Next.js](ht
 ## Tests for adapters
 
 All Meshery adapters use a central workflow that is referenced in each of their test workflows which get triggered every time a pull request is made. These
-tests in adapters are end-to-end tests and use patternfile. The reusable workflow is present in `.github/workflows` in Meshery repository with the workflow name "Test for Meshery adapters using patternfile"
+tests in adapters are end-to-end tests and use patternfile. The reusable workflow is `.github/workflows/test_adaptersv2.yaml` in the Meshery repository (workflow name "Adapter Integration - Core v2"). Adapters call it with `uses: meshery/meshery/.github/workflows/test_adaptersv2.yaml@master`.
 
 ### Pre-requisite for referencing this workflow
 
-1. Using actions/upload-artifact@v2 a patternfile has to be uploaded as an artifact with the name as "patternfile".
+1. A patternfile has to be uploaded as an artifact named "patternfile" with `actions/upload-artifact@v4` or later. The workflow downloads it with a current `actions/download-artifact`, which cannot read artifacts uploaded by v3 or earlier, and GitHub fails any job that still uses v1–v3 of either action.
+   The patternfile must also be in a format that Meshery's design import accepts: a design with `schemaVersion: designs.meshery.io/v1beta3`, or a plain Kubernetes manifest. The older `name:`/`services:` patternfile format is rejected on import ("The `schemaVersion` key is either empty or has an incorrect value"), and the workflow then fails at the `Pattern apply` step.
 2. The name of the uploaded patternfile should be passed in
 
 ---
@@ -162,7 +163,7 @@ tests in adapters are end-to-end tests and use patternfile. The reusable workflo
       needs:
          < Name of the pre-requisite job >
 
-4. There should be an infinite token passed in: (Or else local provider will be used)
+4. A provider token has to be passed in as the `token` secret. It is used only when the `provider` input is `Meshery`; otherwise the Local provider is used.
 
 ---
 
@@ -192,9 +193,9 @@ in the repository root.
 ### Functionality of Central Workflow
 
 1. Checks out the code of the repository(on the ref of latest commit of branch which made the PR) in which it is referenced.
-2. Starts a minikube cluster
+2. Starts a minikube cluster, once for each Kubernetes version in the workflow's test matrix (currently `v1.31.4` and `v1.32.0`). The `k8s_version` input is declared but not read by the workflow, so passing it does not pin the cluster version.
 3. Builds a docker image of the adapter and sets minikube to use docker's registry.
-4. Starts the adapter and Meshery Server (The url to deployment and service yaml of adapter are configurable).
+4. Starts Meshery Server with the Meshery install script, and starts the adapter from its deployment and service YAML (the `deployment_url` and `service_url` inputs). Both URLs are required whenever `adapter_name` is not `meshery`: the step downloads `deployment_url` with `curl` and applies `service_url` with `kubectl apply -f`, so an empty value fails the step.
    NOTE: The adapter name has to passed in:
 
 ---
@@ -203,56 +204,88 @@ in the repository root.
       with:
          adapter_name: < NAME OF THE ADAPTER >
 
-5. The uploaded patternfile is deployed.
+5. The uploaded patternfile is applied with `mesheryctl design apply`, twice (applying a design is idempotent).
 6. Workflow sleeps for some time.
-7. Then the assertion is made that the pods passed in-
+7. Then the assertion is made that the resources passed in, of the kinds passed in, have started-
 
 ---
 
       ...
       with:
-         expected_pods: < pod1,pod2,pod3 >  #comma separated pod names that will be expected to be present after patternfile is deployed
+         expected_resources: < resource1,resource2,resource3 >  # comma-separated names of resources expected after the patternfile is deployed
+         expected_resources_types: < pod,pod,service >  # comma-separated kind of each resource, in the same order
 
-8. And these pods are present in their respective namespaces passed in-
+8. And these resources are present in their respective namespaces passed in-
 
 ---
 
       ...
       with:
-         expected_pods_namespaces: < pod1ns, pod2ns , pod3ns >
+         expected_resources_namespaces: < ns1,ns2,ns3 >
 
 ### Expected inputs of this workflow
+
+These are the inputs declared in `test_adaptersv2.yaml`; check that file for the current list.
 
 ---
 
     inputs:
-      expected_pods:
+      expected_resources:
         required: true
         type: string
-      expected_pods_namespaces:
+      expected_resources_types:
+        required: true
+        type: string
+      expected_resources_namespaces:
         required: true
         type: string
       service_url:
-        required: true
+        required: false
         type: string
       deployment_url:
-        required: true
+        required: false
         type: string
       adapter_name:
-        required: true
+        required: false
         type: string
+        default: meshery
       patternfile_name:
         required: true
+        type: string
+      k8s_cni:
+        required: false
+        type: string
+        default: "bridge"
+      k8s_version:
+        required: false
+        type: string
+      sm_version:
+        required: false
+        type: string
+      output_filename:
+        required: true
+        type: string
+      adapter_version:
+        required: false
         type: string
       provider:
         required: false
         type: string
+      job_type:
+        required: false
+        type: string
+        default: ""
     secrets:
       token:
+        required: true
 
 ### Expected outputs of this workflow
 
-The pods passed in “expected_pods” are running in the subsequent namespaces passed in “expected_pods_namespaces”. If not, the workflow fails
+Each resource passed in `expected_resources` must have started in the matching namespace from `expected_resources_namespaces`: a `pod` must be `Running`, and a resource of any other kind must exist. If not, the workflow fails. The type must be the literal `pod` for the `Running` check; any other value, including `pods`, only gets the existence check.
+
+The results are always written as JSON to `data.json`, but the upload steps read `./<output_filename>`, so pass `output_filename: data.json`. With any other name the upload finds no file (it only warns) and no results artifact is produced.
+
+The file is uploaded twice for each Kubernetes version: as `<output_filename>-<Kubernetes version>` and as `<output_filename>` (both prefixed with `<job_type>-` when `job_type` is set). Both matrix legs upload the unversioned `<output_filename>` artifact under the same name with `overwrite: true`, so it only keeps the results of whichever Kubernetes version finished last. Adapters that publish compatibility results should download the versioned `<output_filename>-<Kubernetes version>` artifacts instead. If a workflow calls this reusable workflow more than once in the same run, give each call a distinct `job_type` so their artifacts do not overwrite each other.
 
 ## Automated Builds
 
