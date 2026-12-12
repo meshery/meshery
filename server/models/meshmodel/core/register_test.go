@@ -3,11 +3,14 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshkit/utils/kubernetes"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -276,6 +279,85 @@ func TestExtractCRDsFromManifests_AllFailure(t *testing.T) {
 	}
 }
 
+func TestExtractCRDsFromManifestsWith_BoundedConcurrencyAndOrder(t *testing.T) {
+	const manifestCount = 12
+	const expectedWorkers = 4
+
+	contents := make([]apiResult, manifestCount)
+	for i := range contents {
+		contents[i] = apiResult{
+			path:    fmt.Sprintf("/manifest/%d", i),
+			content: []byte(fmt.Sprintf("manifest-%d", i)),
+		}
+	}
+
+	started := make(chan struct{}, manifestCount)
+	release := make(chan struct{})
+
+	var active atomic.Int32
+	var maxActive atomic.Int32
+
+	extractor := func(manifest string, _ []string) ([]crdResponse, error) {
+		current := active.Add(1)
+
+		for {
+			previous := maxActive.Load()
+			if current <= previous || maxActive.CompareAndSwap(previous, current) {
+				break
+			}
+		}
+
+		started <- struct{}{}
+		<-release
+		active.Add(-1)
+
+		return []crdResponse{{kind: manifest}}, nil
+	}
+
+	type extractionResult struct {
+		crds []crdResponse
+		err  error
+	}
+
+	done := make(chan extractionResult, 1)
+	go func() {
+		crds, err := extractCRDsFromManifestsWith(contents, nil, extractor)
+		done <- extractionResult{crds: crds, err: err}
+	}()
+
+	for i := 0; i < expectedWorkers; i++ {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			close(release)
+			<-done
+			t.Fatalf("expected %d concurrent workers, but only %d started", expectedWorkers, i)
+		}
+	}
+
+	close(release)
+
+	result := <-done
+	if result.err != nil {
+		t.Fatalf("unexpected extraction error: %v", result.err)
+	}
+
+	if got := maxActive.Load(); got != expectedWorkers {
+		t.Fatalf("expected maximum concurrency %d, got %d", expectedWorkers, got)
+	}
+
+	if len(result.crds) != manifestCount {
+		t.Fatalf("expected %d results, got %d", manifestCount, len(result.crds))
+	}
+
+	for i, crd := range result.crds {
+		expected := fmt.Sprintf("manifest-%d", i)
+		if crd.kind != expected {
+			t.Errorf("result %d: expected %q, got %q", i, expected, crd.kind)
+		}
+	}
+}
+
 const podOpenAPIDoc = `{
 	"components": {
 		"schemas": {
@@ -369,6 +451,88 @@ func statusCodes(err error) []int32 {
 		}
 	}
 	return codes
+}
+
+func TestMergeAllAPIResults_ConcurrentRequests(t *testing.T) {
+	const groupCount = 12
+
+	var active atomic.Int32
+	var maxActive atomic.Int32
+
+	started := make(chan struct{}, groupCount)
+	release := make(chan struct{})
+
+	handlers := make(map[string]http.HandlerFunc, groupCount)
+	groupPaths := make([]string, 0, groupCount)
+
+	for i := 0; i < groupCount; i++ {
+		groupPath := fmt.Sprintf("apis/concurrency-%02d.example.com/v1", i)
+		groupPaths = append(groupPaths, groupPath)
+
+		handlers["/openapi/v3/"+groupPath] = func(w http.ResponseWriter, _ *http.Request) {
+			current := active.Add(1)
+
+			for previous := maxActive.Load(); current > previous; previous = maxActive.Load() {
+				if maxActive.CompareAndSwap(previous, current) {
+					break
+				}
+			}
+
+			started <- struct{}{}
+			<-release
+
+			active.Add(-1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"doc":"concurrent"}`))
+		}
+	}
+
+	srv := newFakeAPIServer(t, handlers)
+	client := newTestKubeClient(t, srv.URL)
+	index := openAPIIndex(t, groupPaths...)
+
+	type fetchResult struct {
+		results []apiResult
+		err     error
+	}
+
+	done := make(chan fetchResult, 1)
+	go func() {
+		results, err := mergeAllAPIResults(index, client)
+		done <- fetchResult{results: results, err: err}
+	}()
+
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-timer.C:
+			close(release)
+			<-done
+			t.Fatal("expected at least two OpenAPI requests to run concurrently")
+		}
+	}
+
+	close(release)
+
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("expected all API documents to be fetched, got error: %v", got.err)
+	}
+
+	if len(got.results) != groupCount {
+		t.Fatalf("expected %d API documents, got %d", groupCount, len(got.results))
+	}
+
+	maximum := maxActive.Load()
+	if maximum < 2 {
+		t.Errorf("expected at least 2 concurrent requests, got %d", maximum)
+	}
+	if maximum > 8 {
+		t.Errorf("expected no more than 8 concurrent requests, got %d", maximum)
+	}
 }
 
 func TestMergeAllAPIResults_PartialSuccess(t *testing.T) {
@@ -796,5 +960,114 @@ func TestGetK8sMeshModelComponents_NoDiscoveredKindInOpenAPI(t *testing.T) {
 	}
 	if len(components) != 0 {
 		t.Errorf("expected no components, got %d", len(components))
+	}
+}
+
+func TestGetCRDsFromManifest_MultipleKindsPreserveResourceOrder(t *testing.T) {
+	manifest := `{
+		"components": {
+			"schemas": {
+				"io.k8s.api.core.v1.Pod": {
+					"type": "object",
+					"x-kubernetes-group-version-kind": [
+						{
+							"group": "",
+							"kind": "Pod",
+							"version": "v1"
+						}
+					],
+					"properties": {
+						"spec": {"type": "object"}
+					}
+				},
+				"io.k8s.api.core.v1.Service": {
+					"type": "object",
+					"x-kubernetes-group-version-kind": [
+						{
+							"group": "",
+							"kind": "Service",
+							"version": "v1"
+						}
+					],
+					"properties": {
+						"spec": {"type": "object"}
+					}
+				}
+			}
+		}
+	}`
+
+	crds, err := getCRDsFromManifest(manifest, []string{"Service", "Pod"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(crds) != 2 {
+		t.Fatalf("expected 2 CRDs, got %d", len(crds))
+	}
+
+	if crds[0].kind != "Service" || crds[1].kind != "Pod" {
+		t.Errorf(
+			"expected resource order [Service, Pod], got [%s, %s]",
+			crds[0].kind,
+			crds[1].kind,
+		)
+	}
+}
+
+func TestGetCRDsFromManifest_MultipleSchemasForSameKind(t *testing.T) {
+	manifest := `{
+		"components": {
+			"schemas": {
+				"io.example.v1.Widget": {
+					"type": "object",
+					"x-kubernetes-group-version-kind": [
+						{
+							"group": "example.com",
+							"kind": "Widget",
+							"version": "v1"
+						}
+					],
+					"properties": {
+						"spec": {"type": "object"}
+					}
+				},
+				"io.example.v2.Widget": {
+					"type": "object",
+					"x-kubernetes-group-version-kind": [
+						{
+							"group": "example.com",
+							"kind": "Widget",
+							"version": "v2"
+						}
+					],
+					"properties": {
+						"spec": {"type": "object"}
+					}
+				}
+			}
+		}
+	}`
+
+	crds, err := getCRDsFromManifest(manifest, []string{"Widget"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(crds) != 2 {
+		t.Fatalf("expected 2 schemas for Widget, got %d", len(crds))
+	}
+
+	versions := map[string]bool{}
+	for _, crd := range crds {
+		versions[crd.apiVersion] = true
+	}
+
+	if !versions["example.com/v1"] {
+		t.Errorf("expected example.com/v1 schema, got versions: %v", versions)
+	}
+
+	if !versions["example.com/v2"] {
+		t.Errorf("expected example.com/v2 schema, got versions: %v", versions)
 	}
 }
