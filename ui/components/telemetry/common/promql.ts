@@ -2,17 +2,12 @@ import type { TimeWindow } from './types';
 
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Expand the supported time macros without interpreting native PromQL label replacements. */
-export function expandTimeMacros(expr: string, window: TimeWindow): string {
-  if (!expr) return expr;
+function timeMacros(window: TimeWindow): Record<string, string> {
   const step = Math.max(1, window.step);
   const rangeSec = Math.max(1, window.end - window.start);
   const rateInterval = Math.max(step * 4, step + 15);
 
-  let out = expr;
-
-  // Global time macros (must run before generic variable substitution).
-  const macros: Record<string, string> = {
+  return {
     $__rate_interval_ms: String(rateInterval * 1000),
     $__rate_interval: `${rateInterval}s`,
     $__interval_ms: String(step * 1000),
@@ -21,15 +16,33 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
     $__range_s: String(rangeSec),
     $__range: `${rangeSec}s`,
   };
-  for (const [macro, value] of Object.entries(macros)) {
-    out = out
-      .split(`${macro}`)
-      .join(value)
-      .split(`\${${macro.slice(1)}}`)
-      .join(value);
-  }
+}
 
-  return out;
+/** Expand the supported time macros without interpreting native PromQL label replacements. */
+export function expandTimeMacros(expr: string, window: TimeWindow): string {
+  const macros = timeMacros(window);
+  const labelReplaceArgs: (number | null)[] = [];
+  let previous = '';
+  const tokens =
+    /#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\S/g;
+
+  return expr.replace(tokens, (token) => {
+    if (token.startsWith('#')) return token;
+    const depth = labelReplaceArgs.length - 1;
+    if (token === '(' || token === '[' || token === '{') {
+      labelReplaceArgs.push(token === '(' && previous === 'label_replace' ? 1 : null);
+    } else if (token === ')' || token === ']' || token === '}') {
+      labelReplaceArgs.pop();
+    } else if (token === ',' && labelReplaceArgs[depth] != null) {
+      labelReplaceArgs[depth]++;
+    }
+    previous = token;
+    if (!token.includes('$') || labelReplaceArgs.includes(3)) return token;
+    return token.replace(
+      /\$\{(__\w+)\}|\$(__\w+)/g,
+      (ref, braced, bare) => macros[`$${braced ?? bare}`] ?? ref,
+    );
+  });
 }
 
 /** Resolve time macros and template variables in a Grafana dashboard query. */
@@ -38,7 +51,10 @@ export function resolveExpr(
   varValues: Record<string, string>,
   window: TimeWindow,
 ): string {
-  let out = expandTimeMacros(expr, window);
+  let out = expr;
+  for (const [macro, value] of Object.entries(timeMacros(window))) {
+    out = out.split(macro).join(value).split(`\${${macro.slice(1)}}`).join(value);
+  }
 
   // A variable that resolves to a regex — the match-all `.*` (unset / "All") or a
   // multi-value alternation `a|b` — is only meaningful inside a regex matcher.

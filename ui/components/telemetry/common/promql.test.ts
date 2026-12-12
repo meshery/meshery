@@ -1,8 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { resolveExpr } from './promql';
+import { expandTimeMacros, resolveExpr } from './promql';
 import type { TimeWindow } from './types';
 
 const win: TimeWindow = { start: 1000, end: 4600, step: 15 }; // range 3600s
+
+describe('expandTimeMacros', () => {
+  it.each(['$__interval_service', '${__interval_service}', '$__interval', '${__interval}'])(
+    'preserves the native service capture %s while expanding the rate window',
+    (replacement) => {
+      const group = replacement.includes('service') ? '__interval_service' : '__interval';
+      const args = `"service", "${replacement}", "job", "(?P<${group}>[^:]+):.*"`;
+      expect(
+        expandTimeMacros(`sum by (service) (label_replace(rate(x[$__rate_interval]), ${args}))`, win),
+      ).toBe(`sum by (service) (label_replace(rate(x[60s]), ${args}))`);
+    },
+  );
+
+  it('scopes replacements to each call and expands only complete macros', () => {
+    const innerArgs = "'service', '$__range', 'job', '(?P<__range>.+)'";
+    const outerArgs = '"copy", `${__interval}`, "service", "(?P<__interval>.+)"';
+    const selector = 'x{step="$__interval", alias="$__interval_service"}';
+    expect(
+      expandTimeMacros(`label_replace(label_replace(${selector}, ${innerArgs}), ${outerArgs})`, win),
+    ).toBe(
+      `label_replace(label_replace(x{step="15s", alias="$__interval_service"}, ${innerArgs}), ${outerArgs})`,
+    );
+  });
+});
 
 describe('resolveExpr', () => {
   it('substitutes time macros', () => {
