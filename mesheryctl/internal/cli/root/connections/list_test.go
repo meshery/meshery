@@ -8,6 +8,8 @@ import (
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/schemas/models/v1beta3/connection"
+	"github.com/stretchr/testify/require"
 )
 
 func TestConnectionListCmd(t *testing.T) {
@@ -188,4 +190,22 @@ func TestConnectionListOutputFormats(t *testing.T) {
 		clearFilters()
 		utils.InvokeMesheryctlTestListCommand(t, update, ConnectionsCmd, []utils.MesheryListCommandTest{tt}, currDir, "connection")
 	}
+}
+
+func TestProcessConnectionDataNilPage(t *testing.T) {
+	rows, total := processConnectionData(nil)
+	require.Empty(t, rows)
+	require.Zero(t, total)
+}
+
+func TestProcessConnectionDataSparsePage(t *testing.T) {
+	page := &connection.ConnectionPage{
+		TotalCount:  12,
+		Connections: []*connection.Connection{nil, {Name: "first"}, nil, {Name: "second"}},
+	}
+	rows, total := processConnectionData(page)
+	require.Equal(t, int64(12), total)
+	require.Len(t, rows, 2)
+	require.Equal(t, "first", rows[0][1])
+	require.Equal(t, "second", rows[1][1])
 }

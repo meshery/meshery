@@ -543,26 +543,35 @@ func TestConnectionViewNotFoundOutput(t *testing.T) {
 
 	testUUID := "00000000-0000-0000-0000-000000000000"
 
-	t.Run("given a nonexistent UUID (404) then display not found message", func(t *testing.T) {
-		defer utils.ResetCommandFlags(ConnectionsCmd, t)
-		utils.TokenFlag = utils.GetToken(t)
-		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
-			httpmock.NewStringResponder(404, "connection not found"))
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"nonexistent UUID", http.StatusNotFound, "connection not found"},
+		{"null UUID lookup response", http.StatusOK, "null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer utils.ResetCommandFlags(ConnectionsCmd, t)
+			utils.TokenFlag = utils.GetToken(t)
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
+				httpmock.NewStringResponder(tc.status, tc.body))
 
-		var buf bytes.Buffer
-		ConnectionsCmd.SetOut(&buf)
-		ConnectionsCmd.SetArgs([]string{"view", testUUID})
+			var buf bytes.Buffer
+			ConnectionsCmd.SetOut(&buf)
+			ConnectionsCmd.SetArgs([]string{"view", testUUID})
 
-		err := ConnectionsCmd.Execute()
-		if err != nil {
-			t.Fatalf("unexpected error executing ConnectionsCmd: %v", err)
-		}
+			err := ConnectionsCmd.Execute()
+			if err != nil {
+				t.Fatalf("unexpected error executing ConnectionsCmd: %v", err)
+			}
 
-		expectedMsg := fmt.Sprintf("No connection(s) found for the given name or ID: %s\n", testUUID)
-		if buf.String() != expectedMsg {
-			t.Fatalf("expected output %q, got %q", expectedMsg, buf.String())
-		}
-	})
+			expectedMsg := fmt.Sprintf("No connection(s) found for the given name or ID: %s\n", testUUID)
+			if buf.String() != expectedMsg {
+				t.Fatalf("expected output %q, got %q", expectedMsg, buf.String())
+			}
+		})
+	}
 
 	t.Run("given a nonexistent name then display not found message", func(t *testing.T) {
 		defer utils.ResetCommandFlags(ConnectionsCmd, t)
