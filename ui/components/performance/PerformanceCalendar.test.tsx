@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import { Calendar } from 'react-big-calendar';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import PerformanceCalendar from './PerformanceCalendar';
 
 const { calendar, query } = vi.hoisted(() => ({
@@ -18,6 +18,7 @@ vi.mock('../MesheryChart', () => ({ default: () => null }));
 vi.mock('@sistent/sistent', () => ({ Paper: 'div', Typography: 'span' }));
 
 afterEach(() => {
+  vi.clearAllMocks();
   vi.unstubAllEnvs();
 });
 
@@ -34,11 +35,21 @@ it.each([
     '2024-03-10T04:13:28.398-04:00',
   ],
   [
+    '2024-03-10T02:15:58.295+05:30',
+    '2024-03-10T03:15:58.295-04:00',
+    '2024-03-10T03:16:28.398-04:00',
+  ],
+  [
     '2024-11-03T01:59:58.295332+05:30',
     '2024-11-03T01:59:58.295-04:00',
     '2024-11-03T01:00:28.398-05:00',
   ],
-])('places saved run %s at its recorded wall time in New York', (testStartTime, start, end) => {
+  [
+    '2024-11-03T01:59:58.295-05:00',
+    '2024-11-03T01:59:58.295-05:00',
+    '2024-11-03T02:00:28.398-05:00',
+  ],
+])('resolves the endpoints of saved run %s in New York', (testStartTime, start, end) => {
   vi.stubEnv('TZ', 'America/New_York');
   query.mockReturnValue({
     data: {
@@ -58,24 +69,75 @@ it.each([
   });
 });
 
-it.each(['day', 'week'])('gives a repeated-hour run its elapsed height in the %s view', (view) => {
-  vi.stubEnv('TZ', 'America/New_York');
-  const results = [
-    { name: 'Repeated hour', testStartTime: '2024-11-03T01:50:58.295-04:00' },
-    { name: 'Ordinary hour', testStartTime: '2024-11-03T03:50:58.295-05:00' },
-  ].map((run) => ({ ...run, runnerResults: { ActualDuration: 31 * 60 * 1e9 } }));
+function savedRun(name: string, testStartTime: string, durationMs: number) {
+  return { name, testStartTime, runnerResults: { ActualDuration: durationMs * 1e6 } };
+}
+
+function renderTimeGrid(view: string, results: ReturnType<typeof savedRun>[]) {
   query.mockReturnValue({ data: { results } });
   render(<PerformanceCalendar style={{}} />);
   const props = calendar.mock.lastCall![0];
   const markup = renderToStaticMarkup(
-    <Calendar {...props} defaultView={view} defaultDate={new Date(2024, 10, 3)} />,
+    <Calendar {...props} defaultView={view} defaultDate={new Date(results[0]!.testStartTime)} />,
   );
   const doc = new DOMParser().parseFromString(markup, 'text/html');
-  const event = doc.querySelector<HTMLElement>('[title$=": Repeated hour"]')!;
-  const control = doc.querySelector<HTMLElement>('[title$=": Ordinary hour"]')!;
-  expect(event.title).toContain('1:50 AM – 1:21 AM');
-  const height = parseFloat(event.style.height);
-  expect(height).toBeGreaterThan(0);
-  expect(height).toBeCloseTo(parseFloat(control.style.height), 5);
-  expect(props.events[0]).toMatchObject({ end: new Date('2024-11-03T01:21:58.295-05:00') });
+  return (name: string) => doc.querySelector<HTMLElement>(`[title$=": ${name}"]`)!;
+}
+
+describe.each(['day', 'week'])('%s view', (view) => {
+  it.each([
+    {
+      zone: 'America/New_York',
+      start: '2024-11-03T01:50:58.295-04:00',
+      end: '2024-11-03T01:21:58.295-05:00',
+      control: '2024-11-03T03:50:58.295-05:00',
+      durationMs: 31 * 60_000,
+      label: '1:50 AM – 1:21 AM',
+    },
+    {
+      zone: 'America/New_York',
+      start: '2024-11-03T01:59:58.295-04:00',
+      end: '2024-11-03T01:00:28.398-05:00',
+      control: '2024-11-03T03:59:58.295-05:00',
+      durationMs: 30_103,
+      label: '1:59 AM – 1:00 AM',
+    },
+    {
+      zone: 'America/Santiago',
+      start: '2024-04-06T23:50:00-03:00',
+      end: '2024-04-06T23:21:00-04:00',
+      control: '2024-04-06T21:50:00-03:00',
+      durationMs: 31 * 60_000,
+      label: '11:50 PM – 11:21 PM',
+    },
+  ])(
+    'keeps the elapsed height and end label for $start',
+    ({ zone, start, end, control, durationMs, label }) => {
+      vi.stubEnv('TZ', zone);
+      const event = renderTimeGrid(view, [
+        savedRun('Repeated hour', start, durationMs),
+        savedRun('Ordinary hour', control, durationMs),
+      ]);
+      expect(calendar.mock.lastCall![0].events[0]).toMatchObject({
+        start: new Date(start),
+        end: new Date(end),
+      });
+      expect(event('Repeated hour').title).toContain(label);
+      const height = parseFloat(event('Repeated hour').style.height);
+      expect(height).toBeGreaterThan(0);
+      expect(height).toBeCloseTo(parseFloat(event('Ordinary hour').style.height), 5);
+    },
+  );
+
+  it('keeps all three overlapping runs visible across a rollback', () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    const event = renderTimeGrid(view, [
+      savedRun('Long', '2024-11-03T00:00:00-04:00', 180 * 60_000),
+      savedRun('Middle', '2024-11-03T01:10:00-04:00', 100 * 60_000),
+      savedRun('Short', '2024-11-03T02:20:00-05:00', 5 * 60_000),
+    ]);
+    const left = (name: string) => parseFloat(event(name).style.left);
+    expect(left('Long')).toBeLessThan(left('Middle'));
+    expect(left('Middle')).toBeLessThan(left('Short'));
+  });
 });

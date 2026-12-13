@@ -12,8 +12,11 @@ Open **Performance → Profiles**, open a profile, and select a result. The char
 
 The **Performance** dashboard calendar uses the clock time in each saved run's
 timestamp. For example, it places a run recorded at `19:12:58.295+05:30` at
-`19:12:58.295` on the calendar. It adds the elapsed duration in whole
-milliseconds to determine when the run ends.
+`19:12:58.295` on the calendar. If the browser's clock repeats an hour, the
+calendar uses the occurrence that matches the recorded offset, or the first
+occurrence if neither matches. If the browser's clock skips the recorded time,
+the calendar moves it forward by the length of the gap. It adds the elapsed
+duration in whole milliseconds to this start time to determine the end.
 
 For Fortio runs, the **Errors** field in the result metadata and chart title
 shows the percentage of all requests that failed. Meshery uses Fortio's measured
