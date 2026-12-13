@@ -59,7 +59,8 @@ jobs:
             echo "::error::to recipient input must not contain newlines"
             exit 1
           fi
-          if ! [[ "$RECIPIENT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+          recipient_regex='^[A-Za-z0-9!#$%&'\''*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'\''*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$'
+          if ! [[ "$RECIPIENT" =~ $recipient_regex ]]; then
             echo "::error::to recipient input must be a single email address, got: ${RECIPIENT}"
             exit 1
           fi
