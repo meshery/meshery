@@ -267,11 +267,11 @@ describe('MesherySettingsPerformanceComponent', () => {
     const cInput = screen.getByTestId('textfield-c') as HTMLInputElement;
     const qpsInput = screen.getByTestId('textfield-qps') as HTMLInputElement;
 
-    for (const invalid of ['-5', '-0.5', '-0', '1.5']) {
+    for (const invalid of ['-5', '-0.5', '-0', '1.5', '1e21']) {
       fireEvent.change(cInput, { target: { value: invalid } });
       expect(cInput).toHaveValue(5);
     }
-    for (const invalid of ['-10', '-0.5', '-0', '2.5']) {
+    for (const invalid of ['-10', '-0.5', '-0', '2.5', '1e21']) {
       fireEvent.change(qpsInput, { target: { value: invalid } });
       expect(qpsInput).toHaveValue(10);
     }

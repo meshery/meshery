@@ -81,7 +81,12 @@ const MesherySettingsPerformanceComponent = () => {
         return;
       }
       const parsedValue = Number(value);
-      if (Number.isInteger(parsedValue) && parsedValue >= 0 && !Object.is(parsedValue, -0)) {
+      if (
+        Number.isInteger(parsedValue) &&
+        parsedValue >= 0 &&
+        parsedValue <= Number.MAX_SAFE_INTEGER &&
+        !Object.is(parsedValue, -0)
+      ) {
         setter(parsedValue);
       }
     } else {
