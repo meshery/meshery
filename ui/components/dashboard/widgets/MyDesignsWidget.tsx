@@ -113,7 +113,7 @@ const MyDesignsWidget = ({ iconsProps }: MyDesignsWidgetProps) => {
       }}
     >
       <DesignCard
-        isPatternsFetching={isPatternsFetching}
+        isPatternsFetching={canViewDesigns && isPatternsFetching}
         cardData={cardData}
         resources={resources}
         icon={

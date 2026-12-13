@@ -247,7 +247,7 @@ describe('MyDesignsWidget', () => {
     canSpy.mockReturnValue(false);
     patternsReturn = {
       data: { patterns: [{ id: 'pattern-1', name: 'Secret Design', updatedAt: '2026-01-01' }] },
-      isFetching: false,
+      isFetching: true,
       isError: true,
     };
 
@@ -259,5 +259,6 @@ describe('MyDesignsWidget', () => {
     expect(widgetErrorFallbackSpy).not.toHaveBeenCalled();
     expect(designCardSpy).toHaveBeenCalledTimes(1);
     expect(designCardSpy.mock.calls[0][0].resources).toEqual([]);
+    expect(designCardSpy.mock.calls[0][0].isPatternsFetching).toBe(false);
   });
 });
