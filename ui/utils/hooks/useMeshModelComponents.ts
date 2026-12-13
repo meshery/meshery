@@ -137,7 +137,7 @@ function convertToArray(item) {
   return [item];
 }
 
-export function useMeshModelComponents() {
+export function useMeshModelComponents({ groupVersions = true } = {}) {
   const [meshmodelComponents, setMeshModelComponents] = useState({});
   const [categories, setCategories] = useState([]);
   const [models, setModels] = useState({});
@@ -160,14 +160,12 @@ export function useMeshModelComponents() {
 
     getModelFromCategoryApi(category)
       .then((response) => {
-        setModels(
-          Object.assign(
-            { ...models },
-            {
-              [category]: sortAndGroupVersionsInModel(response.models),
-            },
-          ),
-        );
+        setModels((previous) => ({
+          ...previous,
+          [category]: groupVersions
+            ? sortAndGroupVersionsInModel(response.models)
+            : response.models,
+        }));
       })
       .catch(handleError);
   }
