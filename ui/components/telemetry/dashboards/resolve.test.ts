@@ -43,6 +43,49 @@ describe('buildVarValues', () => {
     );
   });
 
+  it('resolves chained custom All references in either declaration order', () => {
+    const vars = [
+      { name: 'parent', type: 'query', current: ['api'] },
+      { name: 'service', type: 'query', current: ['$__all'], allValue: '${parent:regex}' },
+      { name: 'workload', type: 'query', current: ['$__all'], allValue: '[[service]]-.*' },
+    ];
+    for (const ordered of [vars, [...vars].reverse()]) {
+      expect(resolveExpr('up{pod=~"$workload"}', buildVarValues(ordered), win)).toBe(
+        'up{pod=~"api-.*"}',
+      );
+    }
+  });
+
+  it.each(['$symbol', '${symbol}', '${symbol:regex}', '[[symbol]]', '[[symbol:regex]]'])(
+    'inserts the configured regex literally for %s in every matcher',
+    (ref) => {
+      const values = buildVarValues([
+        { name: 'symbol', type: 'query', current: ['$__all'], allValue: '[$&]' },
+      ]);
+      for (const [op, expected] of [
+        ['=', '=~'],
+        ['!=', '!~'],
+        ['=~', '=~'],
+        ['!~', '!~'],
+      ]) {
+        expect(resolveExpr(`up{symbol${op}"${ref}"}`, values, win)).toBe(
+          `up{symbol${expected}"[$&]"}`,
+        );
+      }
+    },
+  );
+
+  it('distinguishes custom All from an identical single selection in exact matchers', () => {
+    const variable = { type: 'query', allValue: '.+' };
+    const values = buildVarValues([
+      { ...variable, name: 'all', current: ['$__all'] },
+      { ...variable, name: 'single', current: ['.+'] },
+    ]);
+    expect(resolveExpr('up{a="$all",b!="$all",c="$single",d!="$single"}', values, win)).toBe(
+      'up{a=~".+",b!~".+",c=".+",d!=".+"}',
+    );
+  });
+
   it('escapes regex metacharacters in multi-value selections', () => {
     const vars: TemplateVar[] = [
       { name: 'cluster', type: 'query', current: ['prod.eu', 'dev'], multi: true },

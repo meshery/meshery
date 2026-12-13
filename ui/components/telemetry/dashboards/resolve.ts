@@ -1,3 +1,4 @@
+import type { VariableValues } from '../common/promql';
 import type { Datasource, TemplateVar } from './types';
 
 // Keep the existing import path for dashboard consumers.
@@ -21,19 +22,19 @@ const escapePromqlRegexLiteral = (value: string): string =>
     .replace(/"/g, '\\"');
 
 /**
- * buildVarValues resolves each dashboard template variable to the string that
- * should be substituted into a panel query, using the variable's currently
- * selected value(s). An explicit "All" uses the configured custom value when
- * present; otherwise "All" and unset variables resolve to `.*`. Datasource variables are
+ * buildVarValues collects the saved selections used to resolve panel queries.
+ * An explicit "All" uses the configured custom value when present. Otherwise
+ * "All" and unset variables resolve to `.*`. Datasource variables are
  * excluded — those are resolved separately to a concrete datasource UID.
  */
-export function buildVarValues(templateVars: TemplateVar[] = []): Record<string, string> {
-  const values: Record<string, string> = {};
+export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues {
+  const values: VariableValues = Object.create(null);
   for (const v of templateVars) {
     if (v.type === 'datasource') continue;
     const current = (v.current ?? []).filter((c) => c && c !== ALL_VALUE);
     if (current.length === 0) {
-      values[v.name] = (v.current?.includes(ALL_VALUE) && v.allValue) || '.*';
+      values[v.name] =
+        v.current?.includes(ALL_VALUE) && v.allValue ? { allValue: v.allValue } : '.*';
     } else if (current.length === 1) {
       values[v.name] = current[0];
     } else {

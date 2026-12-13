@@ -168,12 +168,10 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
   return tokens.join('');
 }
 
+export type VariableValues = Record<string, string | { allValue: string }>;
+
 /** Resolve time macros and template variables in a Grafana dashboard query. */
-export function resolveExpr(
-  expr: string,
-  varValues: Record<string, string>,
-  window: TimeWindow,
-): string {
+export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
   let out = expr;
   for (const [macro, value] of Object.entries(timeMacros(window))) {
     out = out
@@ -183,32 +181,40 @@ export function resolveExpr(
       .join(value);
   }
 
-  // A variable that resolves to a regex — the match-all `.*` (unset / "All") or a
-  // multi-value alternation `a|b` — is only meaningful inside a regex matcher.
-  // Dashboards frequently use an exact matcher (e.g. `cluster="$cluster"`), which
-  // would become `cluster=".*"` and match the literal string `.*` (returning no
-  // data). Upgrade `=`/`!=` to `=~`/`!~` for matchers referencing such variables
-  // before substituting, so the query returns data as Grafana would.
-  for (const [name, value] of Object.entries(varValues)) {
-    if (value !== '.*' && !value.includes('|')) continue; // concrete single value: leave `=` as-is
-    const n = escapeRegExp(name);
-    const ref = `(?:\\$\\{${n}(?::[^}]+)?\\}|\\[\\[${n}(?::[^\\]]+)?\\]\\]|\\$${n}\\b)`;
-    const exactMatcher = new RegExp(`([a-zA-Z_]\\w*)\\s*(!?=)(?!~)\\s*("[^"]*${ref}[^"]*")`, 'g');
-    out = out.replace(
-      exactMatcher,
-      (_m, label, op, quoted) => `${label}${op === '=' ? '=~' : '!~'}${quoted}`,
-    );
-  }
+  const names = Object.keys(varValues)
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp);
+  const known = names.join('|') || '(?!)';
+  const references = new RegExp(
+    `\\$\\{(${known})(?::[^}]+)?\\}|\\[\\[(${known})(?::[^\\]]+)?\\]\\]|\\$(${known})\\b` +
+      '|\\$\\{(?!__)[A-Za-z_]\\w*(?::[^}]+)?\\}|\\$(?!__)[A-Za-z_]\\w*',
+    'g',
+  );
 
-  // Known template variables: ${name}, $name, [[name]] / [[name:format]].
-  for (const [name, value] of Object.entries(varValues)) {
-    const n = escapeRegExp(name);
-    const re = new RegExp(`\\$\\{${n}(?::[^}]+)?\\}|\\[\\[${n}(?::[^\\]]+)?\\]\\]|\\$${n}\\b`, 'g');
-    out = out.replace(re, value);
-  }
+  const literals =
+    /#[^\r\n]*|(?:([a-zA-Z_]\w*)\s*(!?=)\s*)?("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)/g;
+  out = out.replace(literals, (literal, label, op, quoted: string) => {
+    if (!op) return literal;
+    for (const [, braced, bracketed, bare] of quoted.matchAll(references)) {
+      const name = braced ?? bracketed ?? bare;
+      if (name === undefined) continue;
+      const value = varValues[name];
+      if (value && (typeof value !== 'string' || value === '.*' || value.includes('|'))) {
+        return `${label}${op === '=' ? '=~' : '!~'}${quoted}`;
+      }
+    }
+    return literal;
+  });
 
-  // Any leftover non-macro variable -> match-all, so the query still runs.
-  out = out.replace(/\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g, '.*');
+  const expand = (source: string, parents: string[]): string =>
+    source.replace(references, (ref, braced, bracketed, bare) => {
+      const name = braced ?? bracketed ?? bare;
+      const value = name === undefined ? undefined : varValues[name];
+      if (value === undefined) return parents.length ? ref : '.*';
+      if (typeof value === 'string') return value;
+      if (parents.includes(name)) return '.*';
+      return expand(value.allValue, [...parents, name]);
+    });
 
-  return out;
+  return expand(out, []);
 }
