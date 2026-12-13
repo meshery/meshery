@@ -223,6 +223,22 @@ func extractBoolQueryParams(r *http.Request, params ...string) (map[string]bool,
 	return result, nil
 }
 
+// requireBoolQueryParams parses the named boolean query parameters using
+// extractBoolQueryParams. When any parameter is malformed or conflicting, it
+// logs via h.log (if non-nil), writes the MeshKit error with HTTP 400, and
+// returns false.
+func (h *Handler) requireBoolQueryParams(rw http.ResponseWriter, r *http.Request, params ...string) (map[string]bool, bool) {
+	parsed, err := extractBoolQueryParams(r, params...)
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return nil, false
+	}
+	return parsed, true
+}
+
 // allowedDirError signals that a requested path resolved outside every directory
 // the file endpoints may serve. A distinct sentinel type lets callers map it to
 // HTTP 400 while treating any other failure (a missing or unreadable file) as
