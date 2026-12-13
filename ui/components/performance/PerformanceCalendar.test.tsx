@@ -81,7 +81,8 @@ function renderTimeGrid(view: string, results: ReturnType<typeof savedRun>[]) {
     <Calendar {...props} defaultView={view} defaultDate={new Date(results[0]!.testStartTime)} />,
   );
   const doc = new DOMParser().parseFromString(markup, 'text/html');
-  return (name: string) => doc.querySelector<HTMLElement>(`[title$=": ${name}"]`)!;
+  return (name: string) =>
+    doc.querySelector<HTMLElement>(`[title$=": ${name}"], [title="${name}"]`)!;
 }
 
 describe.each(['day', 'week'])('%s view', (view) => {
@@ -110,6 +111,14 @@ describe.each(['day', 'week'])('%s view', (view) => {
       durationMs: 31 * 60_000,
       label: '11:50 PM – 11:21 PM',
     },
+    {
+      zone: 'America/Havana',
+      start: '2024-11-03T00:00:00-04:00',
+      end: '2024-11-03T00:00:00-05:00',
+      control: '2024-11-03T02:00:00-05:00',
+      durationMs: 60 * 60_000,
+      label: '12:00 AM – 12:00 AM',
+    },
   ])(
     'keeps the elapsed height and end label for $start',
     ({ zone, start, end, control, durationMs, label }) => {
@@ -128,6 +137,14 @@ describe.each(['day', 'week'])('%s view', (view) => {
       expect(height).toBeCloseTo(parseFloat(event('Ordinary hour').style.height), 5);
     },
   );
+
+  it('keeps a full calendar day in the all-day row across a rollback', () => {
+    vi.stubEnv('TZ', 'America/Havana');
+    const event = renderTimeGrid(view, [
+      savedRun('Full day', '2024-11-03T00:00:00-04:00', 25 * 60 * 60_000),
+    ]);
+    expect(event('Full day').closest('.rbc-allday-cell')).toBeTruthy();
+  });
 
   it('keeps all three overlapping runs visible across a rollback', () => {
     vi.stubEnv('TZ', 'America/New_York');

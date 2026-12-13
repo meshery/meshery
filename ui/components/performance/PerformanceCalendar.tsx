@@ -15,6 +15,11 @@ import { useGetPerformanceResultsQuery } from '@meshery/schemas/mesheryApi';
 import { useDispatch } from 'react-redux';
 
 const localizer = momentLocalizer(moment);
+const { startAndEndAreDateOnly } = localizer;
+localizer.startAndEndAreDateOnly = (start, end) =>
+  startAndEndAreDateOnly(start, end) &&
+  (start.getTime() === end.getTime() || !localizer.isSameDate(start, end));
+
 const stepMinutes = 60;
 
 // The time grid has only one row for each wall-clock hour. Project a run
