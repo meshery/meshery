@@ -38,9 +38,9 @@ const ComponentTree = ({
       expandedItems={expanded}
       selectedItems={selected}
     >
-      {data.map((component, index) => (
+      {data.map((component) => (
         <StyledTreeItem
-          key={index}
+          key={component.id}
           itemId={`${component.id}`}
           data-id={`${component.id}`}
           labelText={component.displayName}
