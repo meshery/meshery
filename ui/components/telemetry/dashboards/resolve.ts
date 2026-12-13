@@ -24,8 +24,12 @@ const escapePromqlRegexLiteral = (value: string): string =>
  * buildVarValues resolves each dashboard template variable to the string that
  * should be substituted into a panel query, using the variable's currently
  * selected value(s). "All" / unset variables resolve to a regex-matching `.*`
- * so they work inside `=~"..."` label matchers. Datasource variables are
- * excluded — those are resolved separately to a concrete datasource UID.
+ * so they work inside `=~"..."` label matchers. Multi-value selections resolve
+ * to a grouped alternation `(a|b)`, as Grafana does: `|` has the lowest
+ * precedence in RE2, so without the group a variable embedded in a larger
+ * pattern (`pod=~"$app-.*"`) would bind the surrounding text to only the first
+ * and last values. Datasource variables are excluded - those are resolved
+ * separately to a concrete datasource UID.
  */
 export function buildVarValues(templateVars: TemplateVar[] = []): Record<string, string> {
   const values: Record<string, string> = {};
@@ -38,8 +42,8 @@ export function buildVarValues(templateVars: TemplateVar[] = []): Record<string,
     } else if (current.length === 1) {
       values[v.name] = current[0];
     } else {
-      // multi-value -> regex alternation for `=~` / `!~` matchers
-      values[v.name] = current.map(escapePromqlRegexLiteral).join('|');
+      // multi-value -> grouped regex alternation for `=~` / `!~` matchers
+      values[v.name] = `(${current.map(escapePromqlRegexLiteral).join('|')})`;
     }
   }
   return values;
