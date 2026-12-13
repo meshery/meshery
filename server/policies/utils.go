@@ -283,6 +283,9 @@ func newestRegisteredVersions(allRels []*relationship.RelationshipDefinition, mo
 // precedence first, versions that are not semver below all that are, and string
 // order to break the remaining ties.
 func versionLess(a, b string) bool {
+	if a == b {
+		return false
+	}
 	va, aErr := semver.StrictNewVersion(strings.TrimPrefix(a, "v"))
 	vb, bErr := semver.StrictNewVersion(strings.TrimPrefix(b, "v"))
 	switch {

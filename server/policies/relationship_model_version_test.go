@@ -16,10 +16,29 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
-const (
-	newerKubernetesVersion = "v1.38.0-rc.1"
-	olderKubernetesVersion = "v1.37.0"
-)
+// newestKubernetesVersions returns the two newest Kubernetes versions that ship
+// relationship definitions, so a model sync does not break the test.
+func newestKubernetesVersions(t *testing.T) (newer, older string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(repoRoot(t), "models", "kubernetes", "*", "v1.0.0", "relationships", "*.json"))
+	if err != nil {
+		t.Fatalf("globbing kubernetes relationship definitions: %v", err)
+	}
+	seen := map[string]bool{}
+	var versions []string
+	for _, file := range files {
+		version := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(file))))
+		if !seen[version] {
+			seen[version] = true
+			versions = append(versions, version)
+		}
+	}
+	if len(versions) < 2 {
+		t.Fatalf("need two kubernetes versions with relationship definitions, found %v", versions)
+	}
+	sort.Slice(versions, func(i, j int) bool { return versionLess(versions[i], versions[j]) })
+	return versions[len(versions)-1], versions[len(versions)-2]
+}
 
 // registeredKubernetesRelationships loads every Kubernetes relationship
 // definition shipped for version and gives each a distinct id, as registration
@@ -46,11 +65,11 @@ func registeredKubernetesRelationships(t *testing.T, version string) []map[strin
 	return rels
 }
 
-func modelVersionScopeDesign() map[string]any {
+func modelVersionScopeDesign(version string) map[string]any {
 	model := map[string]any{
 		"name":    "kubernetes",
 		"version": "v1.0.0",
-		"model":   map[string]any{"version": newerKubernetesVersion},
+		"model":   map[string]any{"version": version},
 	}
 	return map[string]any{
 		"id":            "00000000-0000-0000-0000-000000000001",
@@ -227,8 +246,9 @@ func assertDistinctIDs(t *testing.T, rels []map[string]any) {
 // versions and checks that both engines identify exactly what they identify
 // when only the newest version is registered, whatever the registry order.
 func TestEvaluationUsesNewestRegisteredModelVersion(t *testing.T) {
-	newer := registeredKubernetesRelationships(t, newerKubernetesVersion)
-	older := registeredKubernetesRelationships(t, olderKubernetesVersion)
+	newerVersion, olderVersion := newestKubernetesVersions(t)
+	newer := registeredKubernetesRelationships(t, newerVersion)
+	older := registeredKubernetesRelationships(t, olderVersion)
 
 	engines := map[string]func(*testing.T, map[string]any, []map[string]any) evaluatedDesign{
 		"rego": evaluateWithRego,
@@ -236,7 +256,7 @@ func TestEvaluationUsesNewestRegisteredModelVersion(t *testing.T) {
 	}
 	for name, evaluate := range engines {
 		t.Run(name, func(t *testing.T) {
-			want := relationshipSummaries(t, evaluate(t, modelVersionScopeDesign(), newer))
+			want := relationshipSummaries(t, evaluate(t, modelVersionScopeDesign(newerVersion), newer))
 			if !strings.Contains(strings.Join(want, "\n"), "edge/non-binding/network") {
 				t.Fatalf("newest version alone identified no network edge: %v", want)
 			}
@@ -246,7 +266,7 @@ func TestEvaluationUsesNewestRegisteredModelVersion(t *testing.T) {
 				"oldest registered first": append(append([]map[string]any{}, older...), newer...),
 			}
 			for order, rels := range registries {
-				got := evaluate(t, modelVersionScopeDesign(), rels)
+				got := evaluate(t, modelVersionScopeDesign(newerVersion), rels)
 				assertDistinctIDs(t, got.Relationships)
 				if summaries := relationshipSummaries(t, got); strings.Join(summaries, "\n") != strings.Join(want, "\n") {
 					t.Errorf("%s:\n got %v\nwant %v", order, summaries, want)
