@@ -120,8 +120,10 @@ function MesheryChart(props) {
       );
       if (fallbackResult) {
         rps = String(fallbackResult.ActualQPS);
-        const p999 = fallbackResult.DurationHistogram.Percentiles.find((p) => p?.Percentile === 99.9);
-        percentile = p999?.Value;
+        const p999 = fallbackResult.DurationHistogram.Percentiles.find(
+          (p) => p?.Percentile === 99.9,
+        );
+        percentile = p999 == null ? undefined : Number((p999.Value * 1000).toFixed(2));
       }
     }
 
