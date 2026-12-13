@@ -60,8 +60,12 @@ function getLabels(res) {
   return res.Labels?.split(' -_- ') || [];
 }
 
+function formatLatencyStat(val): string {
+  return typeof val === 'number' && Number.isFinite(val) ? `${myRound(1000.0 * val, 3)} ms` : 'N/A';
+}
+
 function formatErrorRate(res, noErrors: string): string {
-  const total = res.DurationHistogram.Count;
+  const total = res.DurationHistogram?.Count;
   if (!Number.isSafeInteger(total) || total < 0) return 'N/A';
 
   let failures = res.ErrorsDurationHistogram?.Count;
@@ -114,19 +118,19 @@ export function getMetadata(rawdata, res) {
     minimum: {
       display: {
         key: 'Minimum',
-        value: `${myRound(1000.0 * (res.DurationHistogram?.Min ?? 0), 3)} ms`,
+        value: formatLatencyStat(res.DurationHistogram?.Min),
       },
     },
     average: {
       display: {
         key: 'Average',
-        value: `${myRound(1000.0 * (res.DurationHistogram?.Avg ?? 0), 3)} ms`,
+        value: formatLatencyStat(res.DurationHistogram?.Avg),
       },
     },
     maximum: {
       display: {
         key: 'Maximum',
-        value: `${myRound(1000.0 * (res.DurationHistogram?.Max ?? 0), 3)} ms`,
+        value: formatLatencyStat(res.DurationHistogram?.Max),
       },
     },
     qps: {
@@ -258,12 +262,15 @@ export function makeTitle(rawdata, res) {
       title.push(`Start Time: ${formatDate(res.StartTime)}`);
     }
   }
-  const minMs = myRound(1000.0 * (res.DurationHistogram?.Min ?? 0), 3); const avgMs = myRound(1000.0 * (res.DurationHistogram?.Avg ?? 0), 3); const maxMs = myRound(1000.0 * (res.DurationHistogram?.Max ?? 0), 3); title.push(`Minimum: ${minMs} ms`);
-  title.push(`Average: ${avgMs} ms`);
-  title.push(`Maximum: ${maxMs} ms`);
-  var percStr = `Minimum: ${minMs} ms \nAverage: ${avgMs} ms \nMaximum: ${maxMs} ms\n`;
+  const minStr = formatLatencyStat(res.DurationHistogram?.Min);
+  const avgStr = formatLatencyStat(res.DurationHistogram?.Avg);
+  const maxStr = formatLatencyStat(res.DurationHistogram?.Max);
+  title.push(`Minimum: ${minStr}`);
+  title.push(`Average: ${avgStr}`);
+  title.push(`Maximum: ${maxStr}`);
+  var percStr = `Minimum: ${minStr} \nAverage: ${avgStr} \nMaximum: ${maxStr}\n`;
   var percStr_2 = 'Percentiles: ';
-  if (res.DurationHistogram.Percentiles) {
+  if (res.DurationHistogram?.Percentiles) {
     for (var i = 0; i < res.DurationHistogram.Percentiles.length; i++) {
       var p = res.DurationHistogram.Percentiles[i];
       percStr_2 += `p${p.Percentile}: ${myRound(1000 * p.Value, 2)} ms; `;
@@ -334,33 +341,33 @@ export function fortioResultToJsChartData(rawdata, res) {
   var dataH = [];
   if (len > 0) {
     var prev = 1000.0 * histData[0].Start;
-  for (i = 0; i < len; i++) {
-    it = histData[i];
-    var startX = 1000.0 * it.Start;
-    var endX = 1000.0 * it.End;
-    if (startX !== prev) {
+    for (i = 0; i < len; i++) {
+      it = histData[i];
+      var startX = 1000.0 * it.Start;
+      var endX = 1000.0 * it.End;
+      if (startX !== prev) {
+        dataH.push(
+          {
+            x: myRound(prev),
+            y: 0,
+          },
+          {
+            x: myRound(startX),
+            y: 0,
+          },
+        );
+      }
       dataH.push(
         {
-          x: myRound(prev),
-          y: 0,
+          x: myRound(startX),
+          y: it.Count,
         },
         {
-          x: myRound(startX),
-          y: 0,
+          x: myRound(endX),
+          y: it.Count,
         },
       );
-    }
-    dataH.push(
-      {
-        x: myRound(startX),
-        y: it.Count,
-      },
-      {
-        x: myRound(endX),
-        y: it.Count,
-      },
-    );
-    prev = endX;
+      prev = endX;
     }
   }
   return {
