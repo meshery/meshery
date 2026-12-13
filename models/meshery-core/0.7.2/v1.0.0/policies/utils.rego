@@ -25,8 +25,7 @@ static_uuid(seed) := id if {
 # Semantic Versioning 2.0.0 grammar (https://semver.org) with an optional leading "v".
 # The semver builtins alone accept leading zeros, which Go's strict parser rejects,
 # and older OPA releases reject the "v" prefix. Numeric identifiers are capped at
-# 18 digits so they fit in int64: semver.compare never returns for two pre-releases
-# whose last numeric identifiers both overflow.
+# 18 digits so they fit in int64; semver.compare can loop forever on larger ones.
 semver_pattern := concat("", [
 	`^v?(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})`,
 	`(-(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?`,
