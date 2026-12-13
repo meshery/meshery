@@ -31,6 +31,8 @@ Pinned dashboards are stored on the Grafana connection itself, so they persist a
 ## Render and read panels
 
 - Panels are laid out following the dashboard's own grid, and rendered as native time-series charts (and single-stat values) inside Meshery.
+- Meshery skips hidden Prometheus queries and keeps visible queries in their
+  saved order. A panel stays on the dashboard even when all its queries are hidden.
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to every panel; use **Refresh** to reload on demand or set an auto-refresh interval.
 - **Template variables** (for example `$datasource`, `$job`, `$instance`) and Grafana time macros (such as `$__rate_interval`) are resolved automatically before each query is sent, so dashboards that rely on variables render correctly. Multi-value template variables become regex alternations in PromQL regex matchers when two or more non-`$__all` values are selected, with regex metacharacters escaped so each selected value matches literally (single-value selections are passed through unchanged).
 - If a single panel's query fails, the error is shown inline on that panel only - the rest of the dashboard keeps rendering.
