@@ -991,10 +991,11 @@ func TestWorkspacePersisterGetWorkspaces_OwnerOrder(t *testing.T) {
 	}{
 		{"owner-aaaa", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", now},
 		{"owner-1111", "11111111-1111-4111-8111-111111111111", now.Add(-time.Hour)},
+		{"owner-1111-b", "11111111-1111-4111-8111-111111111111", now.Add(-3 * time.Hour)},
 		{"owner-5555", "55555555-5555-4555-8555-555555555555", now.Add(-2 * time.Hour)},
+		{"no-owner", "", now.Add(-4 * time.Hour)},
 	}
 	for _, s := range seed {
-		owner := core.Uuid(uuid.Must(uuid.FromString(s.owner)))
 		ws := workspace.Workspace{
 			ID:             uuid.Must(uuid.NewV4()),
 			CreatedAt:      now,
@@ -1002,7 +1003,10 @@ func TestWorkspacePersisterGetWorkspaces_OwnerOrder(t *testing.T) {
 			Name:           s.name,
 			Metadata:       core.Map{},
 			OrganizationID: orgID,
-			Owner:          &owner,
+		}
+		if s.owner != "" {
+			owner := core.Uuid(uuid.Must(uuid.FromString(s.owner)))
+			ws.Owner = &owner
 		}
 		if err := dbHandler.Create(&ws).Error; err != nil {
 			t.Fatalf("failed to persist workspace %s: %v", s.name, err)
@@ -1013,24 +1017,23 @@ func TestWorkspacePersisterGetWorkspaces_OwnerOrder(t *testing.T) {
 		order string
 		want  []string
 	}{
-		{"owner asc", []string{"owner-1111", "owner-5555", "owner-aaaa"}},
-		{"owner desc", []string{"owner-aaaa", "owner-5555", "owner-1111"}},
+		{"owner asc", []string{"owner-1111", "owner-1111-b", "owner-5555", "owner-aaaa", "no-owner"}},
+		{"owner desc", []string{"owner-aaaa", "owner-5555", "owner-1111", "owner-1111-b", "no-owner"}},
 	} {
 		got, err := persister.GetWorkspaces(orgID.String(), "", tc.order, "0", "10", "")
 		if err != nil {
 			t.Fatalf("GetWorkspaces(%q): %v", tc.order, err)
 		}
-		body := string(got)
-		last := -1
-		for _, name := range tc.want {
-			idx := strings.Index(body, name)
-			if idx < 0 {
-				t.Fatalf("order %q: %s missing in %s", tc.order, name, body)
-			}
-			if idx < last {
-				t.Errorf("order %q: %s out of place in %s", tc.order, name, body)
-			}
-			last = idx
+		var page workspace.WorkspacePage
+		if err := json.Unmarshal(got, &page); err != nil {
+			t.Fatalf("order %q: decode response: %v", tc.order, err)
+		}
+		names := make([]string, 0, len(page.Workspaces))
+		for _, ws := range page.Workspaces {
+			names = append(names, ws.Name)
+		}
+		if !reflect.DeepEqual(names, tc.want) {
+			t.Errorf("order %q: got %v, want %v", tc.order, names, tc.want)
 		}
 	}
 }
