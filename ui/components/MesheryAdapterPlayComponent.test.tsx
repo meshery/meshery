@@ -6,6 +6,7 @@ import MesheryAdapterPlayComponent from './MesheryAdapterPlayComponent';
 interface AddonRequest {
   variables: any;
   next: (res: any) => void;
+  error: (err: unknown) => void;
   unsubscribe: ReturnType<typeof vi.fn>;
 }
 
@@ -38,7 +39,7 @@ vi.mock('@/graphql/queries/AddonsStatusQuery', () => ({
   default: (variables: any) => ({
     subscribe: (observer: any) => {
       const unsubscribe = vi.fn();
-      addonRequests.push({ variables, next: observer.next, unsubscribe });
+      addonRequests.push({ variables, next: observer.next, error: observer.error, unsubscribe });
       return { unsubscribe };
     },
   }),
@@ -140,6 +141,32 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
     act(() => addonRequests[1].next(addonsFor('grafana')));
 
     expect(screen.getByTestId('addon-switches').textContent).toBe('{"grafana-addon":true}');
+  });
+
+  it('clears the previous switches while the new request is in flight', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    act(() => addonRequests[0].next(addonsFor('prometheus')));
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{"prometheus-addon":true}');
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{}');
+  });
+
+  it('leaves the switches cleared when the new request fails', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    act(() => addonRequests[0].next(addonsFor('prometheus')));
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+    act(() => addonRequests[1].error(new Error('boom')));
+
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{}');
+    logSpy.mockRestore();
   });
 
   it('does not fetch again when k8sConfig is replaced with the same clusters', () => {

@@ -161,6 +161,9 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       k8sClusterIDs: clusterIdsKey ? clusterIdsKey.split(',') : [],
     };
 
+    // Clear the switches so the previous selection is never shown as current
+    // while the new request is in flight, or if it fails.
+    setAddonSwitchGroup({});
     const addonSubscription = fetchAvailableAddons(variables).subscribe({
       next: (res) => {
         setAddonsState(res);
