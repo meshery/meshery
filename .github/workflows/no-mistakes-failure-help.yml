@@ -118,7 +118,7 @@ jobs:
               '| What happened | Fix |',
               '|---|---|',
               '| The PR wasn\'t opened or updated through no-mistakes | From your branch, run `no-mistakes axi run --intent "<what this change does>"`. It pushes and updates this PR. |',
-              '| A commit was pushed outside no-mistakes, GitHub\'s **Update branch** button was used, or your local branch has diverged from the PR branch | The attestation now points at an older commit. Sync locally (`git fetch origin master`, then `git merge --signoff origin/master`) and re-run no-mistakes. If no-mistakes reports the branch has diverged, run `no-mistakes axi sync` before re-running. Avoid **Update branch**. |',
+              '| A commit was pushed outside no-mistakes, GitHub\'s **Update branch** button was used, or your local branch has diverged from the PR branch | The attestation now points at an older commit. Sync locally (`git fetch origin master`, then `git merge --signoff origin/master`) and re-run no-mistakes. If it reports that the branch has diverged, run `no-mistakes axi status` and follow the action it gives under `branch_sync.next_action`. Avoid **Update branch**. |',
               '| The **Pipeline** section was removed or altered when editing the description | Re-run no-mistakes to restore it. Edit only the text outside that section. |',
               '| A pipeline step (review, test, document) didn\'t complete | Run `no-mistakes axi status`, address what it reports, and re-run. |',
               '',
