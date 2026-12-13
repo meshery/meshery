@@ -46,6 +46,9 @@ func loop(reader *bufio.Reader, events chan Event) {
 			return
 		}
 
+		line = bytes.TrimSuffix(line, []byte("\n"))
+		line = bytes.TrimSuffix(line, []byte("\r"))
+
 		switch {
 		case hasPrefix(line, ":"):
 			// Comment, do nothing
@@ -60,18 +63,20 @@ func loop(reader *bufio.Reader, events chan Event) {
 
 		// name of event
 		case hasPrefix(line, "event: "):
-			ev.Name = string(line[7 : len(line)-1])
+			ev.Name = string(line[7:])
 		case hasPrefix(line, "event:"):
-			ev.Name = string(line[6 : len(line)-1])
+			ev.Name = string(line[6:])
 
 		// event data
 		case hasPrefix(line, "data: "):
 			buf.Write(line[6:])
+			buf.WriteByte('\n')
 		case hasPrefix(line, "data:"):
 			buf.Write(line[5:])
+			buf.WriteByte('\n')
 
 		// end of event
-		case bytes.Equal(line, []byte("\n")):
+		case len(line) == 0:
 			b := buf.Bytes()
 
 			if hasPrefix(b, "{") {
