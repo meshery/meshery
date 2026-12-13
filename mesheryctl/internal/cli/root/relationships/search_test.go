@@ -165,6 +165,7 @@ func TestSearchPageSizeRequest(t *testing.T) {
 			if err := RelationshipCmd.Execute(); err != nil {
 				t.Fatal(err)
 			}
+			// CLI page 1 maps to page 0 in the server's zero-based pagination API.
 			if gotPageSize != tt.wantPageSize || gotPage != "0" {
 				t.Fatalf("request used page=%q pagesize=%q; want page=0 pagesize=%s", gotPage, gotPageSize, tt.wantPageSize)
 			}
