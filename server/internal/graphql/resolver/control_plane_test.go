@@ -169,7 +169,7 @@ func TestGetControlPlanes_EmptyClusterIDs_NoDBQueries(t *testing.T) {
 		{name: "fallback context without DataLoader", ctx: context.Background()},
 	} {
 		t.Run(ctxCase.name, func(t *testing.T) {
-			for _, cids := range [][]string{nil, {}, {""}} {
+			for _, cids := range [][]string{nil, {}, {""}, {" ", "\t"}} {
 				atomic.StoreInt64(queryCount, 0)
 				res, err := r.getControlPlanes(ctxCase.ctx, provider, &model.ServiceMeshFilter{
 					Type:          &allMeshType,
@@ -183,6 +183,17 @@ func TestGetControlPlanes_EmptyClusterIDs_NoDBQueries(t *testing.T) {
 					assert.Empty(t, res[i].Members)
 				}
 				assert.Zero(t, atomic.LoadInt64(queryCount))
+			}
+
+			resMissing, err := r.getControlPlanes(ctxCase.ctx, provider, &model.ServiceMeshFilter{
+				Type:          &allMeshType,
+				K8sClusterIDs: []string{"missing-cluster"},
+			})
+			require.NoError(t, err)
+			require.Len(t, resMissing, len(model.AllMeshType))
+			for _, cp := range resMissing {
+				assert.NotNil(t, cp.Members)
+				assert.Empty(t, cp.Members)
 			}
 		})
 	}

@@ -32,7 +32,7 @@ func (r *Resolver) getControlPlanes(ctx context.Context, provider models.Generic
 		controlplanelist := make([]*model.ControlPlane, 0)
 		for _, selector := range selectors {
 			selectorName := strings.ToLower(selector.String())
-			var members []*model.ControlPlaneMember
+			members := make([]*model.ControlPlaneMember, 0)
 			for _, cid := range cids {
 				for _, cp := range clusterResults[cid] {
 					if cp.Name == selectorName {

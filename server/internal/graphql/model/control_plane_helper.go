@@ -37,7 +37,7 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 	}
 	for _, selector := range selectors {
 		selectorName := strings.ToLower(selector.String())
-		var members []*ControlPlaneMember
+		members := make([]*ControlPlaneMember, 0)
 		for _, c := range cid {
 			for _, cp := range batchMap[c] {
 				if cp.Name == selectorName {

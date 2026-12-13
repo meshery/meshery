@@ -289,7 +289,7 @@ func TestGetAvailableAddons_EmptyClusterIDs_NoDBQueries(t *testing.T) {
 		{name: "fallback context without DataLoader", ctx: context.Background()},
 	} {
 		t.Run(ctxCase.name, func(t *testing.T) {
-			for _, cids := range [][]string{nil, {}, {""}} {
+			for _, cids := range [][]string{nil, {}, {""}, {" ", "\t"}} {
 				atomic.StoreInt64(queryCount, 0)
 				addons, err := r.getAvailableAddons(ctxCase.ctx, prov, &model.ServiceMeshFilter{
 					K8sClusterIDs: cids,

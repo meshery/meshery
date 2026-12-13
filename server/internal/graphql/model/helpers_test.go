@@ -302,6 +302,7 @@ func TestGetAddonsState_EmptyClusterIDs_NoDBQueries(t *testing.T) {
 		{name: "nil cluster IDs", cids: nil},
 		{name: "empty slice", cids: []string{}},
 		{name: "blank cluster IDs only", cids: []string{""}},
+		{name: "whitespace-only cluster IDs", cids: []string{" ", "\t\n "}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			atomic.StoreInt64(queryCount, 0)
@@ -355,6 +356,7 @@ func TestGetControlPlaneState_EmptyClusterIDs_NoDBQueries(t *testing.T) {
 		{name: "nil cluster IDs", cids: nil},
 		{name: "empty slice", cids: []string{}},
 		{name: "blank cluster IDs only", cids: []string{""}},
+		{name: "whitespace-only cluster IDs", cids: []string{" ", "\t\n "}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			atomic.StoreInt64(queryCount, 0)
@@ -378,4 +380,36 @@ func TestGetControlPlaneState_EmptyClusterIDs_NoDBQueries(t *testing.T) {
 	require.Len(t, cpState[0].Members, 1)
 	assert.Equal(t, "istiod-1", cpState[0].Members[0].Name)
 	assert.Positive(t, atomic.LoadInt64(queryCount))
+}
+
+func TestDedupClusterIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{name: "nil input", in: nil, want: []string{}},
+		{name: "empty input", in: []string{}, want: []string{}},
+		{name: "blank and whitespace-only", in: []string{"", " ", "\t\n "}, want: []string{}},
+		{name: "preserves order and deduplicates", in: []string{"c2", "c1", "c2", "c3", "c1"}, want: []string{"c2", "c1", "c3"}},
+		{name: "trims surrounding whitespace and merges duplicates", in: []string{" c1 ", "", "  ", "c1", "\tc2\n", "c2"}, want: []string{"c1", "c2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := model.DedupClusterIDs(tc.in)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestGetControlPlaneState_UnmatchedClusterInitializesEmptyMembers(t *testing.T) {
+	db := setupTestDB(t)
+	persister := &mockPersister{dbHandler: db}
+
+	cpState, err := model.GetControlPlaneState(context.Background(), model.AllMeshType, persister, []string{"missing-cluster"})
+	require.NoError(t, err)
+	require.Len(t, cpState, len(model.AllMeshType))
+	for _, cp := range cpState {
+		assert.NotNil(t, cp.Members)
+		assert.Empty(t, cp.Members)
+	}
 }
