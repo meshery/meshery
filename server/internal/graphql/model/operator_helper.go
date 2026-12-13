@@ -34,15 +34,18 @@ const (
 )
 
 var tcpCheck = func(hp *utils.HostPort, mock *utils.MockOptions) bool {
-	if mock == nil && hp != nil && strings.Contains(hp.Address, ":") {
-		conn, err := net.DialTimeout("tcp", net.JoinHostPort(hp.Address, strconv.Itoa(int(hp.Port))), 5*time.Second)
-		if err != nil {
-			return false
-		}
-		_ = conn.Close()
-		return true
+	if mock != nil {
+		return utils.TcpCheck(hp, mock)
 	}
-	return utils.TcpCheck(hp, mock)
+	if hp == nil {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(hp.Address, strconv.Itoa(int(hp.Port))), 5*time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 var brokerPollInterval = 1 * time.Second
 

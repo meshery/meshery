@@ -663,3 +663,53 @@ func TestTCPCheck_IPv6ClosedListenerReturnsFalse(t *testing.T) {
 		t.Errorf("expected production tcpCheck to return false for closed IPv6 listener %s", addr)
 	}
 }
+
+func TestTCPCheck_IPv4HostnameNilAndMock(t *testing.T) {
+	probe := model.CurrentTCPCheckForTest()
+
+	if probe(nil, nil) {
+		t.Errorf("expected probe(nil, nil) to return false")
+	}
+
+	if !probe(&utils.HostPort{Address: "127.0.0.1", Port: 4222}, &utils.MockOptions{DesiredEndpoint: "127.0.0.1:4222"}) {
+		t.Errorf("expected mock probe to return true on matching DesiredEndpoint")
+	}
+	if probe(&utils.HostPort{Address: "127.0.0.1", Port: 4222}, &utils.MockOptions{DesiredEndpoint: "127.0.0.1:9999"}) {
+		t.Errorf("expected mock probe to return false on mismatched DesiredEndpoint")
+	}
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen tcp4 failed: %v", err)
+	}
+	port := int32(ln.Addr().(*net.TCPAddr).Port)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+
+	if !probe(&utils.HostPort{Address: "127.0.0.1", Port: port}, nil) {
+		_ = ln.Close()
+		<-done
+		t.Fatalf("expected IPv4 non-mock probe to return true for open listener 127.0.0.1:%d", port)
+	}
+	if !probe(&utils.HostPort{Address: "localhost", Port: port}, nil) {
+		_ = ln.Close()
+		<-done
+		t.Fatalf("expected hostname non-mock probe to return true for localhost:%d", port)
+	}
+
+	_ = ln.Close()
+	<-done
+
+	if probe(&utils.HostPort{Address: "127.0.0.1", Port: port}, nil) {
+		t.Errorf("expected IPv4 non-mock probe to return false for closed listener 127.0.0.1:%d", port)
+	}
+}
