@@ -168,15 +168,19 @@ func ociTarballRepoTags(t *testing.T, tarball []byte) []string {
 
 // TestDownloadMesheryPatternHandler_BoolQueryParams verifies that invalid,
 // conflicting, or malformed oci and pkg query parameters return HTTP 400 with
-// ErrInvalidBoolQueryParamCode before fetching the pattern, while absent or empty
-// values default to false.
+// ErrInvalidBoolQueryParamCode before fetching the pattern, while absent, empty,
+// or valid boolean values succeed.
 func TestDownloadMesheryPatternHandler_BoolQueryParams(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	require.NoError(t, err)
 
 	baseProvider := &models.DefaultLocalProvider{}
 	baseProvider.Initialize()
-	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	user := &models.User{
+		ID:        uuid.Must(uuid.NewV4()),
+		FirstName: "Test",
+		LastName:  "User",
+	}
 	patID := uuid.Must(uuid.NewV4())
 
 	invalidCases := []struct {
@@ -222,42 +226,67 @@ func TestDownloadMesheryPatternHandler_BoolQueryParams(t *testing.T) {
 		})
 	}
 
-	t.Run("empty oci and pkg flags default to false", func(t *testing.T) {
-		db, err := database.New(database.Options{
-			Engine:   database.SQLITE,
-			Filename: filepath.Join(t.TempDir(), "bool-flags.db"),
-		})
-		require.NoError(t, err)
-		require.NoError(t, db.AutoMigrate(events.Event{}, models.MesheryPattern{}))
+	validCases := []struct {
+		name            string
+		query           string
+		wantContentType string
+	}{
+		{name: "omitted boolean flags", query: "", wantContentType: "application/yaml"},
+		{name: "empty boolean flags default to false", query: "oci=&pkg=", wantContentType: "application/yaml"},
+		{name: "valid false boolean literals", query: "oci=false&pkg=false", wantContentType: "application/yaml"},
+		{name: "valid pkg=true", query: "pkg=true", wantContentType: "application/x-tar"},
+		{name: "valid oci=true", query: "oci=true", wantContentType: "application/tar"},
+	}
 
-		systemID := uuid.Must(uuid.NewV4())
-		h := &Handler{
-			config:   &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")},
-			log:      log,
-			SystemID: &systemID,
-		}
-		prov := &roundtripProvider{
-			DefaultLocalProvider: &models.DefaultLocalProvider{
-				EventsPersister:  &models.EventsPersister{DB: &db},
-				GenericPersister: &db,
-			},
-			patterns: map[string]*models.MesheryPattern{
-				patID.String(): {
-					ID:          &patID,
-					Name:        "empty-flags-design",
-					PatternFile: "name: empty-flags-design\nservices: {}\n",
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := database.New(database.Options{
+				Engine:   database.SQLITE,
+				Filename: filepath.Join(t.TempDir(), "bool-flags.db"),
+			})
+			require.NoError(t, err)
+			require.NoError(t, db.AutoMigrate(events.Event{}, models.MesheryPattern{}))
+
+			rm, err := registry.NewRegistryManager(&db)
+			require.NoError(t, err)
+
+			systemID := uuid.Must(uuid.NewV4())
+			h := &Handler{
+				config:          &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")},
+				log:             log,
+				SystemID:        &systemID,
+				registryManager: rm,
+			}
+			designFile := "name: bool-flags-design\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.1\ncomponents: []\n"
+			prov := &roundtripProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{
+					EventsPersister:  &models.EventsPersister{DB: &db},
+					GenericPersister: &db,
 				},
-			},
-		}
+				patterns: map[string]*models.MesheryPattern{
+					patID.String(): {
+						ID:            &patID,
+						Name:          "bool-flags-design",
+						PatternFile:   designFile,
+						SourceContent: []byte(designFile),
+						Type:          sql.NullString{String: "design", Valid: true},
+					},
+				},
+			}
 
-		req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patID.String()+"?oci=&pkg=", nil)
-		req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
-		req.Header.Set("token", "test-token")
-		rec := httptest.NewRecorder()
+			target := "/api/pattern/download/" + patID.String()
+			if tc.query != "" {
+				target += "?" + tc.query
+			}
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+			req.Header.Set("token", "test-token")
+			rec := httptest.NewRecorder()
 
-		h.DownloadMesheryPatternHandler(rec, req, nil, user, prov)
+			h.DownloadMesheryPatternHandler(rec, req, nil, user, prov)
 
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.Equal(t, "application/yaml", rec.Header().Get("Content-Type"))
-	})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, tc.wantContentType, rec.Header().Get("Content-Type"))
+		})
+	}
 }
