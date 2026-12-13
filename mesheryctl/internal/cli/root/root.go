@@ -257,7 +257,7 @@ func setupLogger() {
 	}
 
 	utils.Log = mesheryctllogger.GetMeshkitLogger(logLevel)
-	if connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
+	if connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() || !strings.EqualFold(versionOutputFormat, "table") {
 		utils.Log.UpdateLogOutput(os.Stderr)
 	}
 }
