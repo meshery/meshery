@@ -179,7 +179,8 @@ to opt out.
 | ingress.annotations | object | `{}` |  |
 | ingress.enabled | bool | `false` |  |
 | ingress.hosts[0].host | string | `"chart-example.local"` |  |
-| ingress.hosts[0].paths | list | `[]` |  |
+| ingress.hosts[0].paths | list | `[]` | Path strings (for example, `/metrics`). Each path routes to the operator Service on `service.port`, using the Service name resolved by the chart. |
+| ingress.pathType | string | `"ImplementationSpecific"` | On Kubernetes 1.18 and later, sets the [path matching type](https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types) for all hosts and paths. The chart omits this field on earlier versions. |
 | ingress.tls | list | `[]` |  |
 | leaderElection.enabled | bool | `true` | Leader election (adds the leases Role/RoleBinding and `--enable-leader-election`) |
 | meshery-broker.enabled | bool | `true` |  |
