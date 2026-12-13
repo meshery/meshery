@@ -80,7 +80,10 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 
 	dynamicKeys := []string{"owner", "organization_id"}
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
-	query = query.Order(order)
+	if strings.HasPrefix(order, "owner ") {
+		order += " nulls last"
+	}
+	query = query.Order(order + ", updated_at desc, id asc")
 
 	// Count total records
 	count := int64(0)
