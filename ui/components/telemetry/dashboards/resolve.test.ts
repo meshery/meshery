@@ -77,6 +77,49 @@ describe('buildVarValues', () => {
     );
   });
 
+  it.each(['=', '!='])('preserves literal labels in mixed %s matchers', (op) => {
+    const values = buildVarValues([
+      { name: 'service', current: ['$__all'], allValue: 'api.v1' },
+      { name: 'dimension', current: ['$__all'], allValue: 'service.name' },
+      { name: 'env', current: [] },
+      { name: 'regions', current: ['us.east', 'eu'] },
+    ]);
+    const gap = ' # selected label\n ';
+    const regexOp = op === '=' ? '=~' : '!~';
+    const prefix = 'up{"service.name"' + gap;
+    for (const q of ['"', "'", '`']) {
+      const query = (body: string) =>
+        resolveExpr('up{"$dimension"' + gap + op + gap + q + body + q + '}', values, win);
+      expect(query('fixed')).toBe(prefix + op + gap + q + 'fixed' + q + '}');
+      expect(query('$service')).toBe(prefix + op + gap + q + 'api.v1' + q + '}');
+      const expr = query('$regions.$service-$env');
+      const start = prefix + regexOp + gap;
+      expect(expr.startsWith(start)).toBe(true);
+      const quoted = expr.slice(start.length, -1);
+      const body = quoted.slice(1, -1);
+      const pattern = q === '`' ? body : JSON.parse('"' + body + '"');
+      const re = new RegExp('^(?:' + pattern + ')$');
+      const labels = ['us.east.api.v1-prod', 'eu.api.v1-dev', 'us.east', 'euXapiXv1-dev'];
+      expect(labels.filter((label) => re.test(label))).toEqual([
+        'us.east.api.v1-prod',
+        'eu.api.v1-dev',
+      ]);
+    }
+  });
+
+  it.each(['=', '!='])('scopes embedded flags and decodes UTF-8 escapes under %s', (op) => {
+    const values = buildVarValues([{ name: 'service', current: ['$__all'], allValue: '(?i)api' }]);
+    for (const q of ['"', "'"]) {
+      for (const prefix of [String.raw`caf\xC3\xA9`, String.raw`caf\303\251`]) {
+        const expr = 'up{pod' + op + q + prefix + '-$service-prod' + q + '}';
+        const regexOp = op === '=' ? '=~' : '!~';
+        expect(resolveExpr(expr, values, win)).toBe(
+          'up{pod' + regexOp + q + 'café-((?i)api)-prod' + q + '}',
+        );
+      }
+    }
+  });
+
   it('uses custom All only for saved All selections in a workload matcher', () => {
     const workload = { type: 'query', includeAll: true, allValue: '()' };
     const values = buildVarValues([

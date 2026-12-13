@@ -1,5 +1,5 @@
 import {
-  escapeRegExp,
+  quotedRegexValue,
   variableReferences,
   type RenderCustomAll,
   type VariableValues,
@@ -25,14 +25,6 @@ const escapePromqlRegexLiteral = (value: string): string =>
       return `[${ch}]`;
     })
     .replace(/"/g, '\\"');
-
-function quotedRegexValue(value: string, quote: string): string {
-  const pattern = escapeRegExp(value).replace(
-    /["'`\p{Cc}]/gu,
-    (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`,
-  );
-  return quote === '"' || quote === "'" ? pattern.replaceAll('\\', '\\\\') : pattern;
-}
 
 /**
  * buildVarValues collects the saved selections used to resolve panel queries.
