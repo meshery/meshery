@@ -21,7 +21,8 @@ export function getDefaultSelectedK8sContexts(
   }
   const connectedIds = contexts
     .filter((ctx) => getConnectionStatus(ctx) === CONNECTION_STATES.CONNECTED)
-    .map((ctx) => ctx.id);
+    .map((ctx) => ctx.id)
+    .filter(Boolean);
   return connectedIds.length === contexts.length ? [...connectedIds, 'all'] : connectedIds;
 }
 
