@@ -65,6 +65,7 @@ test.describe('Closing-hour rollback in the performance calendar', () => {
       await page.clock.setFixedTime(new Date('2024-04-06T12:00:00-03:00'));
       await dashboard.navigateToPerformance();
       await page.getByRole('button', { name: view, exact: true }).click();
+      await expect(page.locator('.rbc-day-slot')).toHaveCount(view === 'Week' ? 7 : 1);
 
       const column = page.locator('.rbc-day-slot').filter({ hasText: 'Ordinary run' });
       const control = await column

@@ -25,6 +25,10 @@ duration in whole milliseconds to this start time to determine the end.
 For example, when the clock moves back from 2:00 AM to 1:00 AM, a 31-minute run
 starting at the first 1:50 AM ends at the second 1:21 AM. In day and week views,
 the bar spans 31 minutes and its label reads `1:50 AM – 1:21 AM`.
+If the final hour of the day repeats and the bar would reach or extend past the
+bottom of the day column, the calendar aligns its bottom edge with the final
+row. The bar can therefore start above its labeled time. Selecting it still
+opens the original run.
 For an overnight run, each day's bar includes only the time spent on that day.
 If a run starts at 11:00 PM and ends at the second midnight two hours later,
 each day shows one hour of the run.
