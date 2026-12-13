@@ -30,7 +30,7 @@
         "from": [
           {
             "id": null,
-            "kind": "APIMapping",
+            "kind": "ApiMapping",
             "match": {},
             "match_strategy_matrix": null,
             "model": {
