@@ -343,7 +343,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                     <Button
                       variant="outlined"
                       onChange={handleChange('additional_options')}
-                      aria-label="Upload Button"
+                      aria-label="Browse to upload additional options JSON file"
                       component="span"
                       style={{ margin: '0.5rem', marginTop: '1.15rem' }}
                     >
@@ -382,7 +382,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                   >
                     <Button
                       variant="outlined"
-                      aria-label="Upload Button"
+                      aria-label="Browse to upload SSL CA certificate file"
                       onChange={handleChange('caCertificate')}
                       component="span"
                       style={{ margin: '0.5rem' }}

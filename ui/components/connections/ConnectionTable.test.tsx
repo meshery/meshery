@@ -903,4 +903,52 @@ describe('ConnectionTable', () => {
     );
     expect(tabsBeforeTable & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it('does not let placeholder kindLogo values shadow connectionMetadataState icons', async () => {
+    uiState.connectionMetadataState = {
+      github: {
+        transitions: ['connected'],
+        icon: 'static/img/meshmodels/github/color/github-color.svg',
+      },
+      kubernetes: {
+        transitions: ['connected'],
+        icon: 'static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+      },
+    };
+
+    getConnectionsQuery.mockReturnValue({
+      data: {
+        connections: [
+          makeConnection({ id: 'conn-gh', kind: 'github', kindLogo: 'null' }),
+          makeConnection({ id: 'conn-k8s-blank', kind: 'kubernetes', kindLogo: '  ' }),
+          makeConnection({
+            id: 'conn-k8s-custom',
+            kind: 'kubernetes',
+            kindLogo: 'static/img/custom-k8s.svg',
+          }),
+          makeConnection({ id: 'conn-unknown', kind: 'custom-kind', kindLogo: 'undefined' }),
+        ],
+        totalCount: 4,
+      },
+      isError: false,
+      error: undefined,
+      refetch: refetchConnections,
+      isLoading: false,
+    });
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(dataTableProps?.data).toHaveLength(4);
+    });
+
+    expect(dataTableProps.data[0].kindLogo).toBe(
+      'static/img/meshmodels/github/color/github-color.svg',
+    );
+    expect(dataTableProps.data[1].kindLogo).toBe(
+      'static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+    );
+    expect(dataTableProps.data[2].kindLogo).toBe('static/img/custom-k8s.svg');
+    expect(dataTableProps.data[3].kindLogo).toBeUndefined();
+  });
 });

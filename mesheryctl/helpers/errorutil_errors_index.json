@@ -4366,6 +4366,24 @@
         "Check your git remote configuration with 'git remote -v'",
         "Navigate to the root directory of your Meshery fork before running this command"
       ]
+    },
+    {
+      "code": "mesheryctl-1279",
+      "moniker": "ErrPrerequisitesNotMetCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1279",
+      "severity": "alert",
+      "shortDescription": "Meshery prerequisites not met",
+      "longDescription": "One or more preflight checks failed for the platform of the current context",
+      "probableCause": [
+        "Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version."
+      ],
+      "suggestedRemediation": [
+        "Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."
+      ]
     }
   ],
   "schemaVersion": 2

@@ -17,6 +17,7 @@ package components
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -35,7 +36,7 @@ var componentSearchFlags cmdComponentSearchFlags
 var searchComponentsCmd = &cobra.Command{
 	Use:   "search",
 	Short: "Search registered components",
-	Long: `Search components registered in Meshery Server based on kind
+	Long: `Search components registered in Meshery Server based on kind. The query text is required and cannot contain only whitespace. Leading and trailing whitespace is automatically trimmed.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/component/search`,
 	Example: `
 // Search for components using a query
@@ -54,11 +55,14 @@ mesheryctl component search [query-text] [--page 1]
 		if len(args) != 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errInvalidArg, searchUsageMsg))
 		}
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errBlankQuery, searchUsageMsg))
+		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		searchValue := url.Values{}
-		searchValue.Add("search", args[0])
+		searchValue.Add("search", strings.TrimSpace(args[0]))
 
 		modelData := display.DisplayDataAsync{
 			UrlPath:  fmt.Sprintf("%s?%s", componentApiPath, searchValue.Encode()),
