@@ -53,7 +53,7 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 		return nil, ErrDBConnection
 	}
 	// Sanitize the order input
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name", "owner"})
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
 	}
