@@ -16,11 +16,7 @@ import (
 )
 
 // stubAction is a configurable machines.Action used to exercise SendEvent's
-// transition loop without any real connection side effects. ExecuteOnEntry and
-// ExecuteOnExit always succeed with a nil event (mirroring the real k8s actions,
-// which only emit events on failure); Execute returns whatever the test wires
-// up so we can simulate both success and a failing action that hands back a
-// non-NoOp recovery event.
+// transition loop without any real connection side effects.
 type stubAction struct {
 	execNext  EventType
 	execEvent *events.Event

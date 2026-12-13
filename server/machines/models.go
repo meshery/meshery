@@ -249,18 +249,16 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		return events.NewEvent().WithDescription(fmt.Sprintf("Invalid status change requested to %s for connection type %s.", failedEventType, sm.Name)).ActedUpon(sm.ID).FromOwner(userUUID).FromSystem(systemID).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build()
 	}
 
-	// eventType is reassigned inside the transition loop (to the recovery event,
-	// then ultimately to NoOp or Exit), so capture the caller's original event up front.
-	// It is needed after the loop to (a) skip the status update on an Exit event
-	// and (b) restrict failure de-duplication to the background Discovery path.
+	// Actions can replace eventType. Keep the caller's event for the status
+	// update and for failure de-duplication on background Discovery.
 	originalEventType := eventType
 
 	// failureErr and failureEvent capture the FIRST genuine failure inside the
 	// transition loop, together with the Error event built for it. Two sources:
 	//
 	//  1. A state's entry/execute action returning a non-nil error. A failing
-	//     action may return a non-NoOp "recovery" event (e.g. NotFound) instead
-	//     of NoOp, so the loop does not early-return; it transitions onward and
+	//     action may return a recovery event such as NotFound. In that case
+	//     the loop transitions onward and
 	//     the recovery state's exit/entry/execute actions then reassign "event"
 	//     (frequently to nil). That previously masked the original failure and
 	//     made SendEvent return an Informational "success" with a nil error, so
@@ -436,10 +434,9 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	var persistedStatus connections.ConnectionStatus
 	persistedStatusKnown := false
 
-	// originalEventType (not eventType) is compared against Exit here: by the
-	// time the loop finishes, eventType has been overwritten to NoOp, so the
-	// caller's intent is only visible in the captured original. A halt without
-	// transition skips this block too: nothing advanced, so nothing to persist.
+	// A direct Exit skips the loop and has no status to write. When an action
+	// ends the loop with Exit, keep the transition it just completed, even
+	// if the action also returned an error.
 	if sm.Provider != nil && originalEventType != Exit && !haltedWithoutTransition {
 		// Roll back in-memory state to the pre-transition state so the machine
 		// does not claim a state that failed to persist to the database. Rollback
