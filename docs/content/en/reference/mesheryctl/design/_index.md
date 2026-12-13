@@ -16,6 +16,13 @@ Manage cloud native designs
 
 Manage cloud and cloud native infrastructure using predefined designs.
 
+## Applying or deploying a saved design by name
+
+`design apply [design-name]` and `design deploy [design-name]` look for an
+exact design-name match across search results. Case-sensitive matches take
+precedence; if none exist, the commands accept a case-insensitive match. If
+multiple designs match, you can choose which one to use.
+
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

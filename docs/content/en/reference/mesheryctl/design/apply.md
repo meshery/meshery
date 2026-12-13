@@ -47,6 +47,8 @@ mesheryctl design apply [design-name]
 </div>
 </pre> 
 
+For saved-design name matching, see [the design command reference]({{< ref "reference/mesheryctl/design/_index.md" >}}#applying-or-deploying-a-saved-design-by-name).
+
 ## Options
 
 <pre class='codeblock-pre'>

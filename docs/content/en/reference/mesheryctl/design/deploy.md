@@ -37,6 +37,18 @@ mesheryctl design deploy -f [filepath] -s [source type]
 </div>
 </pre> 
 
+Deploy a saved design by name:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design deploy [design-name]
+
+</div>
+</div>
+</pre>
+
+For saved-design name matching, see [the design command reference]({{< ref "reference/mesheryctl/design/_index.md" >}}#applying-or-deploying-a-saved-design-by-name).
+
 ## Options
 
 <pre class='codeblock-pre'>
