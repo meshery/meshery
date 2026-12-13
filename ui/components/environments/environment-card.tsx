@@ -85,7 +85,6 @@ const EnvironmentCard = ({
   onSelect,
   onAssignConnection,
 }) => {
-  const theme = useTheme();
   const { data: environmentConnections, isError: isEnvironmentConnectionsError } =
     useGetEnvironmentConnectionsQuery(
       {
@@ -252,10 +251,7 @@ const EnvironmentCard = ({
                     }
                     permissionKey={Keys.WorkspaceManagementEditEnvironment}
                   >
-                    <EditIcon
-                      style={{ ...iconMedium, margin: '0 2px' }}
-                      fill="currentColor"
-                    />
+                    <EditIcon style={{ ...iconMedium, margin: '0 2px' }} fill="currentColor" />
                   </IconButton>
                 </CustomTooltip>
                 <CustomTooltip title="Delete">
@@ -270,10 +266,7 @@ const EnvironmentCard = ({
                     }
                     permissionKey={Keys.WorkspaceManagementDeleteEnvironment}
                   >
-                    <DeleteIcon
-                      style={{ ...iconMedium, margin: '0 2px' }}
-                      fill="currentColor"
-                    />
+                    <DeleteIcon style={{ ...iconMedium, margin: '0 2px' }} fill="currentColor" />
                   </IconButton>
                 </CustomTooltip>
               </Grid2>
