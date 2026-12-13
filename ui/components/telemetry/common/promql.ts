@@ -251,8 +251,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   function customParts(source: string, quote: string) {
     return interpolate(source, remaining, (match) => {
       const render = custom.get(match[1] ?? match[3] ?? match[5]!);
-      if (!render) return [{ value: '.*', regex: '.*', pattern: true, custom: false }];
-      return [{ ...render(quote, withWindow), custom: true }];
+      return [render ? render(quote, withWindow) : { value: '.*', regex: '.*', pattern: true }];
     });
   }
 
@@ -264,10 +263,10 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     source.replace(customRefs, (_, braced, _format, bracketed, _bracketFormat, bare) =>
       '${' + (braced ?? bracketed ?? bare) + '}',
     );
-  const substitute = (source: string, quote: string) => {
+  const substituteOrdinary = (source: string) => {
     let text = braceCustomRefs(source);
     for (const { ref, value } of ordinary) text = text.replace(ref, () => braceCustomRefs(value));
-    return customParts(text, quote).map(textOf).join('');
+    return text;
   };
 
   const known = variableReferences(Object.keys(varValues));
@@ -284,12 +283,25 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const source = match[0];
     if (!op) {
       if (source.startsWith('#')) return [source];
-      return [substitute(source, /^["'\x60]/.test(source) ? source[0]! : '')];
+      const quote = /^["'\x60]/.test(source) ? source[0]! : '';
+      return customParts(substituteOrdinary(source), quote).map(textOf);
     }
-    const resolvedName = substitute(name, name[0]!);
+    const ordinaryName = substituteOrdinary(name);
+    const resolvedName = customParts(ordinaryName, name[0]!).map(textOf).join('');
     const quote = quoted[0]!;
     const body = quoted.slice(1, -1);
     const prefix = resolvedName + before;
+    const regexOp = op === '=' ? '=~' : '!~';
+    const ordinaryBody = substituteOrdinary(body);
+    if (ordinaryName.search(customRefs) === -1 && ordinaryBody.search(customRefs) === -1) {
+      const bareLabel = /[a-zA-Z_]\w*$/.test(name) && !before?.trim() && !after?.trim();
+      const operand = bareLabel ? /^"([^"]*)"/.exec(quoted)?.[1] : undefined;
+      const upgrade =
+        operand !== undefined &&
+        ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
+      const value = ordinaryBody.replace(unknown, '.*');
+      return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
+    }
 
     let saved: (string | { value: string })[] = [body];
     for (const { ref, value, pattern } of ordinary) {
@@ -306,16 +318,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       const pattern = nested.map(regexOf).join('');
       const regex =
         quote === '"' ? pattern : quoteRegexPattern(stringValue('"' + pattern + '"'), quote);
-      const custom = nested.some((p) => typeof p !== 'string' && p.custom);
-      return [{ value, regex, pattern: true, custom }];
+      return [{ value, regex, pattern: true }];
     });
-    const hasCustom = parts.some((part) => typeof part !== 'string' && part.custom);
-    const upgrade =
-      hasCustom || resolvedName !== name
-        ? parts.some((part) => typeof part !== 'string' && part.pattern)
-        : quote === '"' &&
-          /^\w/.test(name) &&
-          ordinary.some(({ ref, pattern }) => pattern && body.search(ref) !== -1);
+    const upgrade = parts.some((part) => typeof part !== 'string' && part.pattern);
     if (!upgrade) return [prefix + op + after + quote + parts.map(textOf).join('') + quote];
 
     let fixed = '';
@@ -329,7 +334,6 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         fixed = '';
       }
     }
-    const operator = op === '=' ? '=~' : '!~';
-    return [prefix + operator + after + quote + result + literal() + quote];
+    return [prefix + regexOp + after + quote + result + literal() + quote];
   }).join('');
 }

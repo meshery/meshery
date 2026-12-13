@@ -354,6 +354,26 @@ describe('buildVarValues', () => {
     }
   });
 
+  it.each(['=', '!='])('preserves ordinary-only matcher interpolation under %s', (op) => {
+    const vars = [
+      { name: 'dimension', current: ['job'] },
+      { name: 'jobs', current: ['api', 'worker'] },
+    ];
+    const custom = { name: 'service', current: ['$__all'], allValue: 'prod-.*' };
+    for (const selections of [vars, [...vars, custom]]) {
+      const values = buildVarValues(selections);
+      const regexOp = op === '=' ? '=~' : '!~';
+      expect(resolveExpr(`up{job${op}"^$jobs$"}`, values, win)).toBe(
+        `up{job${regexOp}"^api|worker$"}`,
+      );
+      for (const quote of ["'", '`']) {
+        expect(resolveExpr(`up{$dimension${op}${quote}$jobs${quote}}`, values, win)).toBe(
+          `up{job${op}${quote}api|worker${quote}}`,
+        );
+      }
+    }
+  });
+
   it.each(['$symbol', '${symbol}', '${symbol:regex}', '[[symbol]]', '[[symbol:regex]]'])(
     'inserts the configured regex literally for %s in every matcher',
     (ref) => {
