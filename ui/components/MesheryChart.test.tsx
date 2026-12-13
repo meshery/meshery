@@ -156,6 +156,7 @@ describe('MesheryChart', () => {
         data={[{ StartTime: 1 }, { StartTime: 2 }, { StartTime: 3 }]}
       />,
     );
+    expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({ type: 'line' }));
     expect(() => fireEvent.click(screen.getByLabelText('Share'))).not.toThrow();
     expect(screen.getByTestId('popper')).toBeInTheDocument();
     expectShareMessage(GENERIC_SHARE_MESSAGE);

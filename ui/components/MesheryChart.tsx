@@ -318,6 +318,7 @@ function MesheryChart(props) {
       if (chartRef.current && chartRef.current !== null) {
         const chartConfig = {
           bindto: chartRef.current,
+          type: line(),
           data: {
             columns: [...xAxes, ...yAxes],
             colors,
