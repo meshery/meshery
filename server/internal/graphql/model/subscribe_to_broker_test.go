@@ -617,9 +617,24 @@ func TestSubscribeToBrokerForContext_IPv6ProductionProbe(t *testing.T) {
 	brokerConn := &nats.Nats{}
 	t.Cleanup(brokerConn.CloseConnection)
 
+	origProbe := model.CurrentTCPCheckForTest()
+	probedIPv6 := false
+	probeSucceeded := false
+	t.Cleanup(model.SetTCPCheckForTest(func(hp *utils.HostPort, mock *utils.MockOptions) bool {
+		ok := origProbe(hp, mock)
+		if hp != nil && hp.Address == "::1" {
+			probedIPv6 = true
+			probeSucceeded = ok
+		}
+		return ok
+	}))
+
 	endpoint, err := model.SubscribeToBrokerForContext(nil, kubeClient, brokerConn, model.NewK8sConnctionTracker(), "ctx-ipv6")
 	if err != nil {
 		t.Fatalf("SubscribeToBrokerForContext IPv6 returned error: %v", err)
+	}
+	if !probedIPv6 || !probeSucceeded {
+		t.Fatalf("expected production IPv6 tcpCheck to probe ::1 and succeed (probed=%v, ok=%v)", probedIPv6, probeSucceeded)
 	}
 	if endpoint != ipv6Addr {
 		t.Errorf("endpoint = %q, want %q", endpoint, ipv6Addr)
