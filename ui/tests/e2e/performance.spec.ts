@@ -45,6 +45,7 @@ test.describe('Closing-hour rollback in the performance calendar', () => {
   for (const view of ['Day', 'Week']) {
     test(`bounds the rendered rollback bars in ${view} view`, async ({ page }) => {
       const rollbacks = [
+        { name: 'Final minute', testStartTime: '2024-04-06T23:59:00-03:00', minutes: 1 },
         { name: 'Same-day rollback', testStartTime: '2024-04-06T23:50:00-03:00', minutes: 31 },
         { name: 'Overnight rollback', testStartTime: '2024-04-06T23:59:00-03:00', minutes: 62 },
       ];

@@ -49,7 +49,7 @@ function layoutPerformanceRuns({ slotMetrics, events, accessors, ...options }) {
           visibleEnd.getTimezoneOffset() - range.startDate.getTimezoneOffset(),
         );
         const projectedEnd = range.end + rollbackMinutes;
-        if (rollbackMinutes && projectedEnd > gridMinutes) {
+        if (rollbackMinutes && projectedEnd >= gridMinutes) {
           // Anchor the bar at the last row, keeping its span and the overlap
           // algorithm's ordering coordinates inside the same column.
           const heightMinutes = Math.min(projectedEnd - range.start, gridMinutes);
