@@ -1,0 +1,108 @@
+# Create Newcomers Meeting Directory through ci workflow
+#
+# Every Friday, this workflow will run and create meet dir in the docs/meetings/year folder
+# the date is set to thursday, matching the current setup
+#
+#
+# The year comes from the meeting date. A new year folder is created
+# automatically when the meeting falls in a new year.
+# The new file is committed directly to master (no PR).
+
+name: Create Newcomers Meeting Directory
+
+on:
+  schedule:
+    - cron: "45 0 * * 5" # Every Friday at 00:45 UTC (after meeting-minutes are added), for manual run a date popup will come if left
+                        # empty it will be auto default to "today",
+                        #so please add date carefully if workflow is triggered manually
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Date of the Friday. The folder is created for the Thursday before it."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+# Never run two copies at the same time
+concurrency:
+  group: create-meeting-directory
+  cancel-in-progress: false
+
+jobs:
+  create-directory:
+    # Do not run in forks
+    if: github.repository == 'meshery/meshery'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+
+      - name: Create the meeting directory
+        id: create
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+
+          # Start from the given date, or today if none was given
+          base=$(date -u -d "${INPUT_DATE:-today}" +%F)
+          if [ "$(date -u -d "$base" +%u)" -ne 5 ]; then
+            echo "::error::$base is not a Friday. Pass the Friday date, or leave the input empty for a Friday run."
+            exit 1
+          fi
+          # The meeting folder is named after yesterday (the Thursday before this Friday)
+          meeting=$(date -u -d "$base - 1 day" +%F)
+
+          # Build the folder path. The year is taken from the Thursday date,
+          # not the run date, so a Friday on Jan 1 still uses the old year.
+          year=$(date -u -d "$meeting" +%Y)
+          name="week-of-$(date -u -d "$meeting" +%m-%d-%Y)"
+          dir="docs/meetings/$year/$name"
+
+          # Stop if the folder is already there
+          if [ -d "$dir" ]; then
+            echo "$dir already exists. Nothing to do."
+            exit 0
+          fi
+
+          # Create the folder (mkdir -p also creates a new year folder)
+          mkdir -p "$dir"
+          echo "Mark your attendance by committing your markdown files with names." > "$dir/index.md"
+
+          # Pass the details to the commit step
+          echo "file=$dir/index.md" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # Runs only if a new folder was created above
+      - name: Commit to master
+        if: steps.create.outputs.file != ''
+        env:
+          FILE: ${{ steps.create.outputs.file }}
+          NAME: ${{ steps.create.outputs.name }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "Meeting Minutes Bot"
+          git config user.email "meetings@meshery.io"
+
+          git add "$FILE"
+          git commit --signoff -m "Add newcomers meeting directory: $NAME"
+
+          # If master moved since checkout, rebase on top of it and try again
+          for attempt in 1 2 3; do
+            git pull --rebase origin master
+            if git push origin HEAD:master; then
+              echo "Pushed to master."
+              exit 0
+            fi
+            echo "Push failed (attempt $attempt of 3). Retrying..."
+            sleep 5
+          done
+
+          echo "::error::Could not push after 3 attempts. Please re-run the workflow."
+          exit 1
