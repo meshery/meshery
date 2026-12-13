@@ -138,6 +138,22 @@ describe.each(['day', 'week'])('%s view', (view) => {
     },
   );
 
+  it('includes the repeated hour in a run clipped to its second day', () => {
+    vi.stubEnv('TZ', 'America/Havana');
+    // Open November 3, where midnight occurs twice.
+    const event = renderTimeGrid(view, [
+      savedRun('One hour', '2024-11-03T02:00:00-05:00', 60 * 60_000),
+      savedRun('Overnight', '2024-11-02T23:00:00-04:00', 120 * 60_000),
+    ]);
+    const controlHeight = parseFloat(event('One hour').style.height);
+    expect(controlHeight).toBeGreaterThan(0);
+    expect(parseFloat(event('Overnight').style.height)).toBeCloseTo(controlHeight, 5);
+    expect(calendar.mock.lastCall![0].events[1]).toMatchObject({
+      start: new Date('2024-11-02T23:00:00-04:00'),
+      end: new Date('2024-11-03T00:00:00-05:00'),
+    });
+  });
+
   it('keeps a full calendar day in the all-day row across a rollback', () => {
     vi.stubEnv('TZ', 'America/Havana');
     const event = renderTimeGrid(view, [

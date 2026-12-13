@@ -36,10 +36,10 @@ function layoutPerformanceRuns({ slotMetrics, ...options }) {
         const startsInColumn = localizer.isSameDate(start, columnDay);
         const endsInColumn = localizer.isSameDate(end, columnDay);
         const range = slotMetrics.getRange(start, end, startsInColumn, endsInColumn);
-        const rollbackMinutes =
-          startsInColumn && endsInColumn
-            ? Math.max(0, end.getTimezoneOffset() - start.getTimezoneOffset())
-            : 0;
+        const rollbackMinutes = Math.max(
+          0,
+          range.endDate.getTimezoneOffset() - range.startDate.getTimezoneOffset(),
+        );
         return {
           ...range,
           startDate: moment(range.startDate).utc(true).toDate(),
