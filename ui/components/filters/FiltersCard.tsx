@@ -40,6 +40,7 @@ import { Keys } from '@meshery/schemas/permissions';
 import { VisibilityChipMenu } from '@sistent/sistent';
 import { VIEW_VISIBILITY } from '../shared/Modal/Information/InfoModal';
 import { iconMedium } from 'css/icons.styles';
+import { getFilterCatalogAction } from './filterConfig';
 
 const INITIAL_GRID_SIZE = { xl: 4, md: 6, xs: 12 };
 
@@ -99,6 +100,7 @@ function FiltersCard_({
   const catalogContentKeys = Object.keys(description);
   const catalogContentValues = Object.values(description);
   const theme = useTheme<Theme>();
+  const catalogAction = getFilterCatalogAction({ canPublishFilter, visibility });
 
   return (
     <>
@@ -158,7 +160,7 @@ function FiltersCard_({
           </div>
           <BottomContainer>
             <CatalogCardButtons>
-              {canPublishFilter && visibility !== VISIBILITY.PUBLISHED ? (
+              {catalogAction === 'publish' && (
                 <TooltipButton
                   variant="outlined"
                   title="Publish"
@@ -172,7 +174,8 @@ function FiltersCard_({
                   <PublicIcon style={iconMedium} />
                   <> Publish </>
                 </TooltipButton>
-              ) : (
+              )}
+              {catalogAction === 'unpublish' && (
                 <TooltipButton
                   variant="outlined"
                   title="Unpublish"

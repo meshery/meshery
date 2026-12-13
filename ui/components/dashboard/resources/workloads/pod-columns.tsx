@@ -7,7 +7,9 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { ResizableCell } from '../../../../utils/utils';
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
+import { getPodRestarts } from './pod-restarts';
 import { FormatId } from '@/components/data-formatter';
+import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
 export const buildPodColumns = ({
   switchView,
@@ -16,23 +18,8 @@ export const buildPodColumns = ({
   connectionMetadataState,
   workloadType,
   ping,
-}) => ({
-  name: 'Pod',
-  colViews: [
-    ['id', 'na'],
-    ['metadata.name', 'xs'],
-    ['apiVersion', 'na'],
-    ['status.attribute', 's'],
-    ['status.attribute', 's'],
-    ['status.attribute', 'm'],
-    ['metadata.namespace', 'm'],
-    ['spec.attribute', 'm'],
-    ['cluster_id', 'xs'],
-    ['metadata.creationTimestamp', 'l'],
-    ['status.attribute', 'm'],
-    ['spec.attribute', 'm'],
-  ],
-  columns: [
+}) => {
+  const columns = [
     {
       name: 'id',
       label: 'ID',
@@ -124,13 +111,8 @@ export const buildPodColumns = ({
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
         },
-        customBodyRender: function CustomBody(value) {
-          const parsedStatus = JSON.parse(value);
-          const totalRestarts = parsedStatus?.containerStatuses?.reduce(
-            (sum, container) => sum + (container.restartCount || 0),
-            0,
-          );
-          return <>{totalRestarts || 0}</>;
+        customBodyRender: function CustomBody(value, tableMeta): number {
+          return getPodRestarts(value, tableMeta.rowData[specColumnIndex]);
         },
       },
     },
@@ -216,5 +198,45 @@ export const buildPodColumns = ({
         },
       },
     },
-  ],
-});
+    {
+      name: 'console',
+      label: 'Actions',
+      options: {
+        sort: false,
+        filter: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(_value, tableMeta) {
+          return (
+            <ConsoleActionsCell
+              resource={meshSyncResources[tableMeta.rowIndex]}
+              k8sConfig={k8sConfig}
+            />
+          );
+        },
+      },
+    },
+  ];
+  const specColumnIndex = columns.findIndex((column) => column.name === 'spec.attribute');
+
+  return {
+    name: 'Pod',
+    colViews: [
+      ['id', 'na'],
+      ['metadata.name', 'xs'],
+      ['apiVersion', 'na'],
+      ['status.attribute', 's'],
+      ['status.attribute', 's'],
+      ['status.attribute', 'm'],
+      ['metadata.namespace', 'm'],
+      ['spec.attribute', 'm'],
+      ['cluster_id', 'xs'],
+      ['metadata.creationTimestamp', 'l'],
+      ['status.attribute', 'm'],
+      ['spec.attribute', 'm'],
+      ['console', 'xs'],
+    ],
+    columns,
+  };
+};

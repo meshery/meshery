@@ -236,6 +236,8 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		Methods("GET")
 	gMux.Handle("/api/system/events/status/bulk", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.BulkUpdateEventStatus), models.ProviderAuth))).
 		Methods("PUT")
+	gMux.Handle("/api/events/mark-all-read", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.MarkAllEventsRead), models.ProviderAuth))).
+		Methods("POST")
 	gMux.Handle("/api/system/events/status/{id}", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateEventStatus), models.ProviderAuth))).
 		Methods("PUT")
 	gMux.Handle("/api/system/events/bulk", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.BulkDeleteEvent), models.ProviderAuth))).
@@ -600,6 +602,18 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		Methods("GET")
 	gMux.Handle("/api/integrations/connections/{connectionId}/controllers/config", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateConnectionControllersConfig), models.ProviderAuth))).
 		Methods("PUT")
+
+	// Interactive consoles against the resources of a connection. The terminal
+	// and log routes upgrade to a WebSocket; the browser sends its session
+	// cookie on the handshake, so the usual auth chain applies unchanged. The
+	// console kinds a given resource admits are discovered via /capabilities
+	// before either socket is opened.
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/capabilities", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetConsoleCapabilities), models.ProviderAuth))).
+		Methods("GET")
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/terminal", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.TerminalConsoleHandler), models.ProviderAuth)))).
+		Methods("GET")
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/logs", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.LogConsoleHandler), models.ProviderAuth)))).
+		Methods("GET")
 
 	gMux.HandleFunc("/auth/redirect", func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")

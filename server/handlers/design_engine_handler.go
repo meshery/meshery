@@ -76,7 +76,12 @@ func (h *Handler) PatternFileHandler(
 
 	patternFileByte = []byte(payload.PatternFile)
 
-	queryParams, _ := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade")
+	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade")
+	if err != nil {
+		h.log.Error(err)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
+	}
 	isDryRun := queryParams["dryRun"]
 	skipCRDAndOperator := queryParams["skipCRD"]
 	validate := queryParams["verify"]

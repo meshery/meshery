@@ -69,6 +69,7 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		environmentListFlagsProvided.OrgID = strings.TrimSpace(environmentListFlagsProvided.OrgID)
 		if environmentListFlagsProvided.OrgID == "" {
 			errMsg := "[ orgId ] isn't specified\n\n" + listUsageMsg
 			return utils.ErrInvalidArgument(errors.New(errMsg))
@@ -118,6 +119,11 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		// remain present in structured output, as they are in the response.
 		environmentResponse, err := api.Fetch[map[string]any](fmt.Sprintf("%s?%s", environmentApiPath, query.Encode()))
 		if err != nil {
+			return err
+		}
+		if *environmentResponse == nil {
+			err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
+			utils.Log.Error(err)
 			return err
 		}
 
