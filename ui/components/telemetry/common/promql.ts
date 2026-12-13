@@ -260,8 +260,10 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const regexOf = (part: string | { regex: string }) =>
     typeof part === 'string' ? part : part.regex;
   const braceCustomRefs = (source: string) =>
-    source.replace(customRefs, (_, braced, _format, bracketed, _bracketFormat, bare) =>
-      '${' + (braced ?? bracketed ?? bare) + '}',
+    source.replace(
+      customRefs,
+      (_, braced, _format, bracketed, _bracketFormat, bare) =>
+        '${' + (braced ?? bracketed ?? bare) + '}',
     );
   const substituteOrdinary = (source: string) => {
     let text = braceCustomRefs(source);
