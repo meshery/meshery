@@ -185,7 +185,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
   const bulkDeleteRef = useRef(null);
   const { notify } = useNotification();
 
-  const { data: workspacesData } = useGetWorkspacesQuery(
+  const { data: workspacesData, currentData: currentWorkspaces } = useGetWorkspacesQuery(
     {
       page: page,
       pagesize: pageSize,
@@ -206,11 +206,13 @@ const Workspaces = ({ onSelectWorkspace }) => {
 
   const workspaces = workspacesData?.workspaces ? workspacesData.workspaces : [];
 
+  const totalCount = currentWorkspaces?.totalCount;
   useEffect(() => {
-    if (workspaces.length === 0 && page > 0) {
-      setPage((p) => Math.max(0, p - 1));
-    }
-  }, [workspaces]);
+    if (totalCount == null) return;
+    const lastPage = Math.max(0, Math.ceil(totalCount / pageSize) - 1);
+    if (page > lastPage) setPage(lastPage);
+  }, [page, pageSize, totalCount]);
+
   const handleCreateWorkspace = ({ organizationId, name, description }) => {
     createWorkspace({
       workspacePayload: {
