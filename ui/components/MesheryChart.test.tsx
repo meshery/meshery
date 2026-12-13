@@ -118,7 +118,7 @@ describe('MesheryChart', () => {
   });
 
   it('displays "No latency samples" when a single Fortio result has an empty histogram', () => {
-    render(
+    const { rerender } = render(
       <MesheryChart
         rawdata={{}}
         hideTitle
@@ -130,6 +130,23 @@ describe('MesheryChart', () => {
         ]}
       />,
     );
+    expect(screen.getByText('No latency samples')).toBeInTheDocument();
+
+    rerender(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          {
+            StartTime: 1,
+            DurationHistogram: { Count: 0, Data: null },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('No latency samples')).toBeInTheDocument();
+
+    rerender(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
     expect(screen.getByText('No latency samples')).toBeInTheDocument();
   });
 
