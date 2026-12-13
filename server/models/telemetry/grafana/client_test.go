@@ -182,10 +182,12 @@ func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 func TestGetBoardSkipsHiddenTargets(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
-			{"id":43,"targets":[
-				{"refId":"A","expr":"node_filesystem_avail_bytes"},
-				{"refId":"B","expr":"node_filesystem_free_bytes","hide":true},
-				{"refId":"C","expr":"node_filesystem_size_bytes","hide":false}]},
+			{"type":"row","collapsed":true,"panels":[
+				{"id":43,"type":"timeseries","targets":[
+					{"refId":"A","expr":"node_filesystem_avail_bytes"},
+					{"refId":"B","expr":"node_filesystem_free_bytes","hide":true},
+					{"refId":"C","expr":"node_filesystem_size_bytes","hide":false}]}
+			]},
 			{"id":44,"targets":[{"refId":"A","expr":"up","hide":true}]}
 		]}}`))
 	}))
