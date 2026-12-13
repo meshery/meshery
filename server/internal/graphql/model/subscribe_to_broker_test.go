@@ -640,3 +640,26 @@ func TestSubscribeToBrokerForContext_IPv6ProductionProbe(t *testing.T) {
 		t.Errorf("endpoint = %q, want %q", endpoint, ipv6Addr)
 	}
 }
+
+func TestTCPCheck_IPv6ClosedListenerReturnsFalse(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	addr := ln.Addr().String()
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("net.SplitHostPort(%q) failed: %v", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("strconv.Atoi(%q) failed: %v", portStr, err)
+	}
+	_ = ln.Close()
+
+	if model.CurrentTCPCheckForTest()(&utils.HostPort{Address: host, Port: int32(port)}, nil) {
+		t.Errorf("expected production tcpCheck to return false for closed IPv6 listener %s", addr)
+	}
+}
