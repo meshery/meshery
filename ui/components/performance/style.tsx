@@ -80,6 +80,9 @@ export const CalendarComponent = styled(Calendar)(({ theme }) => ({
   '& .rbc-day-slot .rbc-time-slot': {
     borderTop: `1px solid ${theme.palette.border.default}`,
   },
+  '& .rbc-day-slot .rbc-event': {
+    bottom: 0,
+  },
   '& .rbc-toolbar button.rbc-active': {
     backgroundColor: theme.palette.background.hover,
     color: theme.palette.text.default,
