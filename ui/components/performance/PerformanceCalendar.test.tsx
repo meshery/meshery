@@ -1,4 +1,6 @@
 import { render } from '@testing-library/react';
+import { Calendar } from 'react-big-calendar';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import PerformanceCalendar from './PerformanceCalendar';
 
@@ -54,4 +56,26 @@ it.each([
   expect(calendar.mock.lastCall?.[0]).toMatchObject({
     events: [{ start: new Date(start), end: new Date(end) }],
   });
+});
+
+it.each(['day', 'week'])('gives a repeated-hour run its elapsed height in the %s view', (view) => {
+  vi.stubEnv('TZ', 'America/New_York');
+  const results = [
+    { name: 'Repeated hour', testStartTime: '2024-11-03T01:50:58.295-04:00' },
+    { name: 'Ordinary hour', testStartTime: '2024-11-03T03:50:58.295-05:00' },
+  ].map((run) => ({ ...run, runnerResults: { ActualDuration: 31 * 60 * 1e9 } }));
+  query.mockReturnValue({ data: { results } });
+  render(<PerformanceCalendar style={{}} />);
+  const props = calendar.mock.lastCall![0];
+  const markup = renderToStaticMarkup(
+    <Calendar {...props} defaultView={view} defaultDate={new Date(2024, 10, 3)} />,
+  );
+  const doc = new DOMParser().parseFromString(markup, 'text/html');
+  const event = doc.querySelector<HTMLElement>('[title$=": Repeated hour"]')!;
+  const control = doc.querySelector<HTMLElement>('[title$=": Ordinary hour"]')!;
+  expect(event.title).toContain('1:50 AM – 1:21 AM');
+  const height = parseFloat(event.style.height);
+  expect(height).toBeGreaterThan(0);
+  expect(height).toBeCloseTo(parseFloat(control.style.height), 5);
+  expect(props.events[0]).toMatchObject({ end: new Date('2024-11-03T01:21:58.295-05:00') });
 });

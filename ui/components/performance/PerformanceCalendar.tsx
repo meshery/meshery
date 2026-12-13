@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { momentLocalizer } from 'react-big-calendar';
+import overlap from 'react-big-calendar/lib/utils/layout-algorithms/overlap';
 import moment from 'moment';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
 import GenericModal from '../shared/Modal/GenericModal';
@@ -14,6 +15,26 @@ import { useGetPerformanceResultsQuery } from '@meshery/schemas/mesheryApi';
 import { useDispatch } from 'react-redux';
 
 const localizer = momentLocalizer(moment);
+
+// The time grid has only one row for each wall-clock hour. Project a run
+// across a clock rollback for layout only; labels and selection use its real end.
+function layoutPerformanceRuns({ slotMetrics, ...options }) {
+  return overlap({
+    ...options,
+    slotMetrics: {
+      ...slotMetrics,
+      getRange(start, end) {
+        const range = slotMetrics.getRange(start, end);
+        const rollbackMinutes = end.getTimezoneOffset() - start.getTimezoneOffset();
+        if (rollbackMinutes <= 0 || !localizer.isSameDate(start, end)) return range;
+
+        const displayEnd = new Date(end.getTime() + rollbackMinutes * 60_000);
+        const projected = slotMetrics.getRange(start, displayEnd);
+        return { ...range, height: projected.height, end: projected.end };
+      },
+    },
+  });
+}
 
 /**
  * generateCalendarEventsFromResults takes in performance results data
@@ -176,6 +197,7 @@ function PerformanceCalendar({ style }) {
         events={generateCalendarEventsFromResults(results)}
         views={['month', 'week', 'day']}
         defaultView="day"
+        dayLayoutAlgorithm={layoutPerformanceRuns}
         step={60}
         showMultiDayTimes
         defaultDate={new Date()}
