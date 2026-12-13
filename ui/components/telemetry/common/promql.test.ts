@@ -163,6 +163,46 @@ describe('resolveExpr', () => {
     );
   });
 
+  it.each(['${alias}', '[[alias]]', '${.alias:raw}', '[[.alias:raw]]'])(
+    'keeps the expansion of %s separate from an adjoining label suffix',
+    (ref) => {
+      const vars = { alias: '$base', '.alias': '$base', base: 'pod', base_name: 'namespace' };
+      const label = ref + '_name';
+      const expr = `sum by (${label}) (${label}{${label}=~"api",${label}!~"worker"})`;
+      expect(resolveExpr(expr, vars, win)).toBe(
+        'sum by (pod_name) (pod_name{pod_name=~"api",pod_name!~"worker"})',
+      );
+    },
+  );
+
+  it.each([
+    ['=', '=~'],
+    ['!=', '!~'],
+  ])('preserves the %s upgrade decision for long label names', (op, regexOp) => {
+    const label = 'kube_'.repeat(256);
+    const vars = { dimension: 'pod', job: 'api|worker' };
+    for (const quote of ['"', "'", '`']) {
+      const name = quote + label + quote;
+      expect(resolveExpr(`up{${name}${op}"$job"}`, vars, win)).toBe(`up{${name}${op}"api|worker"}`);
+    }
+    for (const ref of ['${dimension}', '[[dimension]]']) {
+      expect(resolveExpr(`up{${label}${ref}${op}"$job"}`, vars, win)).toBe(
+        `up{${label}pod${op}"api|worker"}`,
+      );
+    }
+    expect(resolveExpr(`up{${label}42${op}"$job"}`, vars, win)).toBe(
+      `up{${label}42${regexOp}"api|worker"}`,
+    );
+  });
+
+  it('preserves regex anchors alongside references with unusual registered names', () => {
+    const staticExpr = 'up{job=~"^api$"}';
+    expect(resolveExpr(staticExpr, {}, win)).toBe(staticExpr);
+    expect(resolveExpr(staticExpr + ' + up{pod!~"^$.alias$"}', { '.alias': 'worker' }, win)).toBe(
+      staticExpr + ' + up{pod!~"^worker$"}',
+    );
+  });
+
   it('substitutes time macros', () => {
     expect(resolveExpr('rate(x[$__rate_interval])', {}, win)).toBe('rate(x[60s])');
     expect(resolveExpr('x[$__interval]', {}, win)).toBe('x[15s]');

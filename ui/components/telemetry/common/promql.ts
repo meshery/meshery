@@ -221,6 +221,10 @@ export function quotedRegexValue(value: string, quote: string): string {
 /** Resolve time macros and template variables in a Grafana dashboard query. */
 export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
   if (!expr.includes('$') && !expr.includes('[[')) return expr;
+  const known = variableReferences(Object.keys(varValues));
+  const unknown = /\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g;
+  const references = new RegExp(known.source + '|' + unknown.source, 'g');
+  if (expr.search(references) === -1 && expr.search(timeMacroReference) === -1) return expr;
   const macros = timeMacros(window);
   let out = expr;
   for (const [macro, value] of Object.entries(macros)) {
@@ -240,7 +244,6 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       custom.set(name, value);
     }
   }
-  const unknown = /\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g;
   const customRefs = variableReferences([...custom.keys()]);
   const remaining = new RegExp(customRefs.source + '|' + unknown.source, 'g');
   const withWindow = (source: string) =>
@@ -272,7 +275,6 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     return text;
   };
 
-  const known = variableReferences(Object.keys(varValues));
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
   const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';
   const gap = '\\s*(?:#[^\\r\\n]*[\\r\\n]\\s*)*';
@@ -283,11 +285,11 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const { name = '', before, op, after, quoted = '' } = match.groups!;
     const source = match[0];
     if (!op) {
-      if (source.startsWith('#') || (!source.includes('$') && !source.includes('[['))) {
-        return [source];
-      }
+      if (source.startsWith('#') || source.search(references) === -1) return [source];
       const quote = /^["'\x60]/.test(source) ? source[0]! : '';
-      return customParts(substituteOrdinary(source), quote).map(textOf);
+      const expand = (text: string) =>
+        customParts(substituteOrdinary(text), quote).map(textOf).join('');
+      return [quote ? expand(source) : source.replace(references, expand)];
     }
     const ordinaryName = substituteOrdinary(name);
     const resolvedName = customParts(ordinaryName, name[0]!).map(textOf).join('');
@@ -297,7 +299,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const regexOp = op === '=' ? '=~' : '!~';
     const ordinaryBody = substituteOrdinary(body);
     if (ordinaryName.search(customRefs) === -1 && ordinaryBody.search(customRefs) === -1) {
-      const bareLabel = /[a-zA-Z_]\w*$/.test(name) && !before?.trim() && !after?.trim();
+      const bareLabel = /[a-zA-Z_]\d*$/.test(name) && !before?.trim() && !after?.trim();
       const operand = bareLabel ? /^"([^"]*)"/.exec(quoted)?.[1] : undefined;
       const upgrade =
         operand !== undefined &&
