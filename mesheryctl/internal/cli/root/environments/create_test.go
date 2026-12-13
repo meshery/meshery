@@ -118,6 +118,27 @@ func TestCreateEnvironment(t *testing.T) {
 			ExpectedResponse: "create.environment.success.golden",
 			ExpectError:      false,
 		},
+		{
+			Name:             "given whitespace-only orgId when environment create then report orgId as missing",
+			Args:             []string{"create", "--name", testConstants["environmentName"], "--description", "integration test", "--orgId", "   "},
+			URL:              "/api/environments",
+			HttpMethod:       "POST",
+			Fixture:          "",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --orgId ''")),
+		},
+		{
+			Name:             "given orgId with surrounding whitespace when environment create then environment is created",
+			Args:             []string{"create", "--name", testConstants["environmentName"], "--description", "integration test", "--orgId", "  " + testConstants["orgId"] + "  "},
+			URL:              "/api/environments",
+			HttpMethod:       "POST",
+			HttpStatusCode:   201,
+			Fixture:          "create.environment.response.golden",
+			ExpectedResponse: "create.environment.success.golden",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(EnvironmentCmd)
