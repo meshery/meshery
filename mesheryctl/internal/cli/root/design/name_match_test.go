@@ -184,11 +184,17 @@ func TestFetchAllPatternPages(t *testing.T) {
 		}
 	})
 
-	t.Run("deduplicates repeated IDs and stops when a page adds nothing new", func(t *testing.T) {
-		id := uuid.Must(uuid.NewV4())
+	t.Run("a duplicate-only page does not stop paging before a later page's new design", func(t *testing.T) {
+		idA := uuid.Must(uuid.NewV4())
+		idB := uuid.Must(uuid.NewV4())
+		idExact := uuid.Must(uuid.NewV4())
+		// Page 1 repeats page 0 (an offset shift under updated_at ordering), so
+		// it adds nothing new. The exact design is only on page 2, so paging
+		// must not stop at the duplicate-only page.
 		pages := []*models.PatternsAPIResponse{
-			{Page: 0, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx"}}},
-			{Page: 1, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx"}}},
+			{Page: 0, PageSize: 2, TotalCount: 3, Patterns: []models.MesheryPattern{{ID: &idA, Name: "nginx-a"}, {ID: &idB, Name: "nginx-b"}}},
+			{Page: 1, PageSize: 2, TotalCount: 3, Patterns: []models.MesheryPattern{{ID: &idA, Name: "nginx-a"}, {ID: &idB, Name: "nginx-b"}}},
+			{Page: 2, PageSize: 2, TotalCount: 3, Patterns: []models.MesheryPattern{{ID: &idExact, Name: "nginx"}}},
 		}
 		var requested []uint
 		got, err := fetchAllPatternPages(func(page uint) (*models.PatternsAPIResponse, error) {
@@ -198,11 +204,36 @@ func TestFetchAllPatternPages(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(got) != 1 {
-			t.Errorf("collected %d designs, want 1", len(got))
+		var names []string
+		for _, p := range got {
+			names = append(names, p.Name)
 		}
-		if !slices.Equal(requested, []uint{0, 1}) {
-			t.Errorf("requested pages %v, want [0 1]", requested)
+		if !slices.Equal(names, []string{"nginx-a", "nginx-b", "nginx"}) {
+			t.Errorf("collected %q, want [nginx-a nginx-b nginx]", names)
+		}
+		if !slices.Equal(requested, []uint{0, 1, 2}) {
+			t.Errorf("requested pages %v, want [0 1 2]", requested)
+		}
+	})
+
+	t.Run("a server repeating the same non-empty page still terminates", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV4())
+		calls := 0
+		// TotalCount is never reached because every page repeats the one design,
+		// so only the bounded page cap can stop the scan.
+		got, err := fetchAllPatternPages(func(_ uint) (*models.PatternsAPIResponse, error) {
+			calls++
+			return &models.PatternsAPIResponse{PageSize: 1, TotalCount: 4, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx"}}}, nil
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Errorf("collected %d designs, want 1 (deduplicated)", len(got))
+		}
+		// pageSize 1 over TotalCount 4 caps the scan at 2*4 = 8 pages.
+		if calls == 0 || calls > 8 {
+			t.Errorf("fetched %d pages, want a bounded count in 1..8", calls)
 		}
 	})
 
@@ -211,6 +242,7 @@ func TestFetchAllPatternPages(t *testing.T) {
 		pages := []*models.PatternsAPIResponse{
 			{Page: 0, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx-prod", PatternFile: "name: stale\n"}}},
 			{Page: 1, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx", PatternFile: "name: NginxExact\n"}}},
+			{Page: 2, PageSize: 10, TotalCount: 2, Patterns: nil},
 		}
 		got, err := fetchAllPatternPages(func(page uint) (*models.PatternsAPIResponse, error) {
 			return pages[page], nil
