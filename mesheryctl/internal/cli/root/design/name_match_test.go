@@ -219,8 +219,9 @@ func TestFetchAllPatternPages(t *testing.T) {
 	t.Run("a server repeating the same non-empty page still terminates", func(t *testing.T) {
 		id := uuid.Must(uuid.NewV4())
 		calls := 0
-		// TotalCount is never reached because every page repeats the one design,
-		// so only the bounded page cap can stop the scan.
+		// Every page repeats the one design, so no page adds anything new and
+		// len(all) never reaches TotalCount. Only the page >= TotalCount bound
+		// stops the scan instead of looping forever.
 		got, err := fetchAllPatternPages(func(_ uint) (*models.PatternsAPIResponse, error) {
 			calls++
 			return &models.PatternsAPIResponse{PageSize: 1, TotalCount: 4, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx"}}}, nil
@@ -231,9 +232,10 @@ func TestFetchAllPatternPages(t *testing.T) {
 		if len(got) != 1 {
 			t.Errorf("collected %d designs, want 1 (deduplicated)", len(got))
 		}
-		// pageSize 1 over TotalCount 4 caps the scan at 2*4 = 8 pages.
-		if calls == 0 || calls > 8 {
-			t.Errorf("fetched %d pages, want a bounded count in 1..8", calls)
+		// The bound is page >= TotalCount, so the scan stops after at most
+		// TotalCount+1 fetches.
+		if calls == 0 || calls > 6 {
+			t.Errorf("fetched %d pages, want a bounded count in 1..6", calls)
 		}
 	})
 
