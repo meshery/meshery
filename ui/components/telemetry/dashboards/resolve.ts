@@ -36,9 +36,9 @@ function quotedRegexValue(value: string, quote: string): string {
 
 /**
  * buildVarValues collects the saved selections used to resolve panel queries.
- * An explicit "All" uses the configured custom value when present. Otherwise
- * "All" and unset variables resolve to `.*`. Datasource variables are
- * excluded — those are resolved separately to a concrete datasource UID.
+ * Custom All values are rendered per query because time macros depend on the
+ * panel's time window and regex escaping depends on the surrounding quotes.
+ * resolveDatasourceUid handles datasource variables separately.
  */
 export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues {
   const variables = new Map(
@@ -91,7 +91,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
 const varName = (ref?: string): string | null => {
   if (!ref) return null;
   const m = ref.match(/^\$\{?(\w+)\}?$/);
-  return m ? m[1] : null;
+  return m ? m[1]! : null;
 };
 
 const pickDefault = (datasources: Datasource[]): string => {
@@ -99,7 +99,7 @@ const pickDefault = (datasources: Datasource[]): string => {
   const def = datasources.find((d) => d.isDefault);
   if (def) return def.uid;
   const prom = datasources.find((d) => d.type === 'prometheus');
-  return (prom ?? datasources[0]).uid;
+  return (prom ?? datasources[0]!).uid;
 };
 
 const matchDatasource = (value: string, datasources: Datasource[]): string => {
@@ -126,7 +126,7 @@ export function resolveDatasourceUid(
     const dsVar = templateVars.find((v) => v.name === name && v.type === 'datasource');
     const current = (dsVar?.current ?? []).filter((c) => c && c !== ALL_VALUE);
     if (current.length > 0) {
-      return matchDatasource(current[0], datasources);
+      return matchDatasource(current[0]!, datasources);
     }
     return pickDefault(datasources);
   }

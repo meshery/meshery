@@ -54,9 +54,9 @@ type Target struct {
 	LegendFormat  string `json:"legendFormat,omitempty"`
 }
 
-// TemplateVar is a board-level template/dashboard variable. Current holds the
-// variable's currently-selected value(s), which the UI uses to resolve `$var`
-// references inside panel queries.
+// TemplateVar projects a saved Grafana variable into the board consumed by BoardView.
+// This package owns the board endpoint's response shape, including the optional
+// allValue field. The endpoint is outside the shared Meshery schemas.
 type TemplateVar struct {
 	Name       string   `json:"name"`
 	Label      string   `json:"label,omitempty"`

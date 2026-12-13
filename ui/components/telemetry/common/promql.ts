@@ -161,7 +161,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
     } else {
       tokens[i] = expand(token);
       if (call?.arg === 5 && call.replacement !== undefined && isString) {
-        const replacement = tokens[call.replacement];
+        const replacement = tokens[call.replacement]!;
         tokens[call.replacement] = expandReplacement(replacement, expand, captureNames(tokens[i]));
       }
     }
@@ -191,7 +191,11 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const macros = timeMacros(window);
   let out = expr;
   for (const [macro, value] of Object.entries(macros)) {
-    out = out.split(macro).join(value).split(`\${${macro.slice(1)}}`).join(value);
+    out = out
+      .split(macro)
+      .join(value)
+      .split(`\${${macro.slice(1)}}`)
+      .join(value);
   }
   const ordinary: [RegExp, string][] = [];
   const custom = new Map<string, RenderCustomAll>();
@@ -213,8 +217,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   }
   const references = custom.size ? variableReferences([...custom.keys()]) : undefined;
   if (references) {
-    out = out.replace(references, (_, braced, _fmt, bracketed, _bracketFmt, bare) =>
-      `\${${braced ?? bracketed ?? bare}}`,
+    out = out.replace(
+      references,
+      (_, braced, _fmt, bracketed, _bracketFmt, bare) => `\${${braced ?? bracketed ?? bare}}`,
     );
   }
   for (const [reference, value] of ordinary) {
@@ -228,7 +233,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const label = `(?:[a-zA-Z_]\\w*|${stringLiteral})`;
   const literals = new RegExp(`#[^\\r\\n]*|(?:(${label})\\s*(!?=)\\s*)?(${stringLiteral})`, 'g');
   out = out.replace(literals, (literal, name, op, quoted: string) =>
-    op && quoted.search(references) !== -1 ? `${name}${op === '=' ? '=~' : '!~'}${quoted}` : literal,
+    op && quoted.search(references) !== -1
+      ? `${name}${op === '=' ? '=~' : '!~'}${quoted}`
+      : literal,
   );
 
   const tokens = new RegExp(`${references.source}|${unknown.source}`, 'g');
@@ -239,8 +246,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       const render = custom.get(braced ?? bracketed ?? bare);
       return render ? render(quote, withWindow) : '.*';
     });
-  return out.replace(
-    new RegExp(`#[^\\r\\n]*|${stringLiteral}|${tokens.source}`, 'g'),
-    (token) => substitute(token, /^["'`]/.test(token) ? token[0]! : ''),
+  return out.replace(new RegExp(`#[^\\r\\n]*|${stringLiteral}|${tokens.source}`, 'g'), (token) =>
+    substitute(token, /^["'`]/.test(token) ? token[0]! : ''),
   );
 }
