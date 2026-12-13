@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import PerformanceCalendar from './PerformanceCalendar';
 
 const { calendar, query } = vi.hoisted(() => ({
@@ -15,26 +15,47 @@ vi.mock('../shared/Modal/GenericModal', () => ({ default: () => null }));
 vi.mock('../MesheryChart', () => ({ default: () => null }));
 vi.mock('@sistent/sistent', () => ({ Paper: 'div', Typography: 'span' }));
 
-it.each(['Z', '+05:30'])('places a saved run at its recorded wall time (%s)', (offset) => {
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+it.each([
+  [
+    '2021-08-27T19:12:58.295332Z',
+    '2021-08-27T19:12:58.295-04:00',
+    '2021-08-27T19:13:28.398-04:00',
+  ],
+  [
+    '2021-08-27T19:12:58.295332+05:30',
+    '2021-08-27T19:12:58.295-04:00',
+    '2021-08-27T19:13:28.398-04:00',
+  ],
+  [
+    '2024-03-10T04:12:58.295332+05:30',
+    '2024-03-10T04:12:58.295-04:00',
+    '2024-03-10T04:13:28.398-04:00',
+  ],
+  [
+    '2024-11-03T01:59:58.295332+05:30',
+    '2024-11-03T01:59:58.295-04:00',
+    '2024-11-03T01:00:28.398-05:00',
+  ],
+])('places saved run %s at its recorded wall time in New York', (testStartTime, start, end) => {
+  vi.stubEnv('TZ', 'America/New_York');
   query.mockReturnValue({
     data: {
       results: [
         {
           name: 'istio_1630091576784',
-          testStartTime: `2021-08-27T19:12:58.295332${offset}`,
+          testStartTime,
           runnerResults: { ActualDuration: 30103028366 },
         },
       ],
     },
   });
-  render(<PerformanceCalendar />);
+  render(<PerformanceCalendar style={{}} />);
 
   expect(calendar.mock.lastCall?.[0]).toMatchObject({
-    events: [
-      {
-        start: new Date(2021, 7, 27, 19, 12, 58, 295),
-        end: new Date(2021, 7, 27, 19, 13, 28, 398),
-      },
-    ],
+    events: [{ start: new Date(start), end: new Date(end) }],
   });
 });

@@ -48,7 +48,7 @@ function generateCalendarEventsFromResults(results) {
       if (!testStartTime || !startMoment.isValid() || !runnerResults?.ActualDuration) return null;
 
       // The calendar displays the recorded wall time in the browser's local zone.
-      const start = startMoment.local(true).toDate();
+      const start = moment(startMoment.toArray()).toDate();
       const end = new Date(start.getTime() + Math.trunc(runnerResults.ActualDuration / 1e6));
 
       return {
