@@ -412,6 +412,29 @@ describe('fortioResultToJsChartData', () => {
     }).not.toThrow();
     expect(out.dataP).toEqual([]);
     expect(out.dataH).toEqual([]);
+    expect(out.metadata.minimum.display.value).toBe('N/A');
+    expect(out.metadata.average.display.value).toBe('N/A');
+    expect(out.metadata.maximum.display.value).toBe('N/A');
+    expect(out.title).toContain('Minimum: N/A');
+    expect(out.title).toContain('Average: N/A');
+    expect(out.title).toContain('Maximum: N/A');
+  });
+
+  it('handles missing DurationHistogram with N/A error rate while preserving 0 ms for genuine Min: 0', () => {
+    const outMissing = fortioResultToJsChartData(null, {
+      StartTime: '2026-12-12T00:00:00Z',
+    });
+    expect(outMissing.dataP).toEqual([]);
+    expect(outMissing.dataH).toEqual([]);
+    expect(outMissing.metadata.errors.display.value).toBe('N/A');
+    expect(outMissing.metadata.minimum.display.value).toBe('N/A');
+
+    const zeroMin = makeResult({
+      DurationHistogram: { Count: 10, Min: 0, Avg: 0, Max: 0, Data: [], Percentiles: [] },
+    });
+    const outZero = fortioResultToJsChartData(null, zeroMin);
+    expect(outZero.metadata.minimum.display.value).toBe('0 ms');
+    expect(outZero.title).toContain('Minimum: 0 ms');
   });
 
   it('makeOverlayChart preserves non-empty datasets when one result has empty Data: []', () => {
