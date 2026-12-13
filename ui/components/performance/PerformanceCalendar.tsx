@@ -18,7 +18,8 @@ const localizer = momentLocalizer(moment);
 const { startAndEndAreDateOnly } = localizer;
 localizer.startAndEndAreDateOnly = (start, end) =>
   startAndEndAreDateOnly(start, end) &&
-  (start.getTime() === end.getTime() || !localizer.isSameDate(start, end));
+  start.getTime() === localizer.startOf(start, 'day').getTime() &&
+  end.getTime() === localizer.startOf(end, 'day').getTime();
 
 const stepMinutes = 60;
 

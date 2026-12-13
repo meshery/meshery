@@ -138,18 +138,21 @@ describe.each(['day', 'week'])('%s view', (view) => {
     },
   );
 
-  it('includes the repeated hour in a run clipped to its second day', () => {
+  it.each([
+    { start: '2024-11-02T23:00:00-04:00', hours: 2 },
+    { start: '2024-11-02T00:00:00-04:00', hours: 25 },
+  ])('includes the repeated hour after clipping the start at $start', ({ start, hours }) => {
     vi.stubEnv('TZ', 'America/Havana');
     // Open November 3, where midnight occurs twice.
     const event = renderTimeGrid(view, [
       savedRun('One hour', '2024-11-03T02:00:00-05:00', 60 * 60_000),
-      savedRun('Overnight', '2024-11-02T23:00:00-04:00', 120 * 60_000),
+      savedRun('Overnight', start, hours * 60 * 60_000),
     ]);
     const controlHeight = parseFloat(event('One hour').style.height);
     expect(controlHeight).toBeGreaterThan(0);
     expect(parseFloat(event('Overnight').style.height)).toBeCloseTo(controlHeight, 5);
     expect(calendar.mock.lastCall![0].events[1]).toMatchObject({
-      start: new Date('2024-11-02T23:00:00-04:00'),
+      start: new Date(start),
       end: new Date('2024-11-03T00:00:00-05:00'),
     });
   });
@@ -173,12 +176,15 @@ describe.each(['day', 'week'])('%s view', (view) => {
     });
   });
 
-  it('keeps a full calendar day in the all-day row across a rollback', () => {
+  it('distinguishes full and partial days starting at the two midnights', () => {
     vi.stubEnv('TZ', 'America/Havana');
     const event = renderTimeGrid(view, [
       savedRun('Full day', '2024-11-03T00:00:00-04:00', 25 * 60 * 60_000),
+      savedRun('Partial day', '2024-11-03T00:00:00-05:00', 24 * 60 * 60_000),
     ]);
     expect(event('Full day').closest('.rbc-allday-cell')).toBeTruthy();
+    expect(event('Partial day').closest('.rbc-day-slot')).toBeTruthy();
+    expect(parseFloat(event('Partial day').style.height)).toBeGreaterThan(0);
   });
 
   it('keeps all three overlapping runs visible across a rollback', () => {
