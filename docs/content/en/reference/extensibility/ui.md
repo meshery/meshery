@@ -81,30 +81,33 @@ To customize the Meshery UI:
 
 ### Loading Screen Message Persistence
 
-Meshery UI displays a randomly selected loading message while the application and extensions load. To ensure a consistent user experience, the same loading message is displayed across all loading screens (main UI and extensions) during a single session.
+Meshery UI displays a randomly selected loading message while the application initializes. Within a single browser `window` context, the selected message is cached in memory so repeated loader displays and resets reuse the same message until the page is reloaded.
 
 #### How It Works
 
-The loading message is selected once and stored in the browser's `window` object (`window.__mesheryLoadingMessage`). All subsequent loading screens retrieve this persisted message, preventing jarring re-renders with different messages.
+Loading messages are defined in `ui/public/loadingMessages.js`, which runs before React mounts and attaches the `window.Loader` controller to the global `window` object:
 
-#### Using the Persisted Loading Message in UI Plugins
+- On initialization (`window.Loader.initializePreReactLoader()`) or the first call to `window.Loader.PersistedRandomLoadingMessage()`, a random entry is picked from `LoadingMessages` and cached in memory (`_randomLoadingMessage`) for the lifetime of the current page context.
+- Subsequent loader resets (`window.Loader.resetMessage()`, triggered after `window.Loader.hide()`) reuse that cached message rather than rolling a new one.
+- Because the message is stored in memory rather than `localStorage` or `sessionStorage`, a full page refresh selects a new random message.
 
-**No changes needed** for plugins that:
-- Use `DynamicFullScreenLoader` (already imports `randomLoadingMessage`)
-- Are loaded through the main Meshery UI framework
+#### Internal Usage & Extension Scope (`window.Loader`)
 
-**For standalone loaders**, import the persisted message:
+`window.Loader` is primarily intended for Meshery UI's built-in startup loading screen (`#PRE_REACT_LOADER`) and is scoped to a single browser `window` context:
+
+- **Same `window` context:** Code running in the same `window` shares the cached `_randomLoadingMessage` and can read or update the loader state through `window.Loader`.
+- **Separate `iframe` or window:** Extensions running inside a separate `iframe` or browser window have their own isolated `window` and `_randomLoadingMessage` cache, so they are not guaranteed to show the same loading message as the main UI.
 
 ```javascript
-import { randomLoadingMessage } from '@/components/LoadingComponents/loadingMessages';
-// or
-import { getPersistedLoadingMessage } from '@/components/LoadingComponents/loadingMessages';
+// Retrieve the persisted loading message for the current page session
+const message = window.Loader?.PersistedRandomLoadingMessage();
 
-// Then use in your loading component:
-<LoadingScreen message={randomLoadingMessage} />
+// Or pick a new uncached random message
+const freshMessage = window.Loader?.RandomLoadingMessage();
+
+// Update the pre-React loader text directly (when #PRE_REACT_LOADER is present)
+window.Loader?.setMessage('Initializing Meshery...');
 ```
-
-The `randomLoadingMessage` export automatically retrieves the persisted value from `window.__mesheryLoadingMessage`, ensuring consistency across all loaders in your plugin.
 
 #### Passing new custom prop to forms:
 
