@@ -183,8 +183,11 @@ describe.each(['day', 'week'])('%s view', (view) => {
       savedRun('Partial day', '2024-11-03T00:00:00-05:00', 24 * 60 * 60_000),
     ]);
     expect(event('Full day').closest('.rbc-allday-cell')).toBeTruthy();
-    expect(event('Partial day').closest('.rbc-day-slot')).toBeTruthy();
-    expect(parseFloat(event('Partial day').style.height)).toBeGreaterThan(0);
+    const partialDay = event('Partial day');
+    const grid = partialDay.ownerDocument;
+    expect(grid.querySelectorAll('.rbc-day-slot .rbc-event')).toHaveLength(1);
+    expect(partialDay.closest('.rbc-day-slot')).toBe(grid.querySelector('.rbc-day-slot'));
+    expect(parseFloat(partialDay.style.height)).toBeGreaterThan(0);
   });
 
   it('keeps all three overlapping runs visible across a rollback', () => {

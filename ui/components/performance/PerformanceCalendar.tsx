@@ -25,12 +25,18 @@ const stepMinutes = 60;
 
 // The time grid has only one row for each wall-clock hour. Project a run
 // across a clock rollback for layout only; labels and selection use its real end.
-function layoutPerformanceRuns({ slotMetrics, ...options }) {
+function layoutPerformanceRuns({ slotMetrics, events, accessors, ...options }) {
   const { groups } = slotMetrics;
   const columnDay = groups[0][0];
   const gridMinutes = groups.length * groups[0].length * stepMinutes;
   return overlap({
     ...options,
+    accessors,
+    events: events.filter(
+      (event) =>
+        accessors.end(event).getTime() !== columnDay.getTime() ||
+        accessors.start(event) >= columnDay,
+    ),
     slotMetrics: {
       ...slotMetrics,
       getRange(start, end) {
