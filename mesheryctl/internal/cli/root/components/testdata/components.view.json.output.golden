@@ -76,6 +76,7 @@
   "status": "enabled",
   "metadata": {
     "configurationUISchema": "",
+    "customMetadata": "preserved",
     "genealogy": "",
     "instanceDetails": null,
     "isAnnotation": false,
