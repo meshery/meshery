@@ -183,7 +183,6 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	return results
 }
 
-
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
 	return reflect.DeepEqual(a, b)
@@ -301,7 +300,8 @@ func versionLess(a, b string) bool {
 	}
 }
 
-// filterRelationshipsInScope filters relationships to those matching models in the design.
+// filterRelationshipsInScope filters relationships to those of the newest registered
+// version of each model in the design, minus categories disabled in the design preferences.
 func filterRelationshipsInScope(
 	allRels []*relationship.RelationshipDefinition,
 	modelNames []string,
@@ -351,5 +351,3 @@ func toGenericMap(v interface{}) (map[string]interface{}, error) {
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-
-
