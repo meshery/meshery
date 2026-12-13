@@ -173,8 +173,8 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
 export type RenderCustomAll = (quote: string, withWindow: (source: string) => string) => string;
 export type VariableValues = Record<string, string | RenderCustomAll>;
 
-export function variableReferences(names: string[], nested = false): RegExp {
-  const known = names
+export function variableReferences(names: readonly string[], nested = false): RegExp {
+  const known = [...names]
     .sort((a, b) => b.length - a.length)
     .map(escapeRegExp)
     .join('|');
@@ -183,6 +183,24 @@ export function variableReferences(names: string[], nested = false): RegExp {
   return new RegExp(
     `\\$\\{(${known})(?::(${bracedFormat}))?\\}|\\[\\[(${known})(?::(${bracketFormat}))?\\]\\]|\\$(${known})\\b`,
     'g',
+  );
+}
+
+// Escape fixed text from an exact PromQL string when embedding it in an RE2 matcher.
+function escapeExactText(text: string, quote: string): string {
+  if (quote === '\x60') return escapeRegExp(text);
+  return text.replace(
+    /\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3}|.)|[.*+?^$(){}|[\]]/gs,
+    (part) => {
+      if (part === '\\\\') return '\\\\\\\\';
+      if (part[0] !== '\\') return '\\\\' + part;
+      // Preserve the character encoded by a PromQL numeric escape as a literal RE2 code point.
+      if (part.length > 2) {
+        const octal = /[0-7]/.test(part[1]!);
+        return '\\\\x{' + parseInt(part.slice(octal ? 1 : 2), octal ? 8 : 16).toString(16) + '}';
+      }
+      return part;
+    },
   );
 }
 
@@ -229,24 +247,56 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const unknown = /\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g;
   if (!references) return out.replace(unknown, '.*');
 
-  const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`/.source;
-  const label = `(?:[a-zA-Z_]\\w*|${stringLiteral})`;
-  const literals = new RegExp(`#[^\\r\\n]*|(?:(${label})\\s*(!?=)\\s*)?(${stringLiteral})`, 'g');
-  out = out.replace(literals, (literal, name, op, quoted: string) =>
-    op && quoted.search(references) !== -1
-      ? `${name}${op === '=' ? '=~' : '!~'}${quoted}`
-      : literal,
-  );
-
-  const tokens = new RegExp(`${references.source}|${unknown.source}`, 'g');
+  const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
+  const label = '(?:[a-zA-Z_]\\w*|' + stringLiteral + ')';
+  const gap = '\\s*(?:#[^\\r\\n]*[\\r\\n]\\s*)*';
+  const matcher = '(' + label + ')(' + gap + ')(!?=)(' + gap + ')(' + stringLiteral + ')';
+  const tokens = new RegExp(references.source + '|' + unknown.source, 'g');
   const withWindow = (source: string) =>
-    source.replace(timeMacroReference, (ref, braced, bare) => macros[`$${braced ?? bare}`] ?? ref);
+    source.replace(
+      timeMacroReference,
+      (ref, braced, bare) => macros['$' + (braced ?? bare)] ?? ref,
+    );
   const substitute = (source: string, quote: string) =>
     source.replace(tokens, (_, braced, _format, bracketed, _bracketFormat, bare) => {
       const render = custom.get(braced ?? bracketed ?? bare);
       return render ? render(quote, withWindow) : '.*';
     });
-  return out.replace(new RegExp(`#[^\\r\\n]*|${stringLiteral}|${tokens.source}`, 'g'), (token) =>
-    substitute(token, /^["'`]/.test(token) ? token[0]! : ''),
+
+  // Match the entire comparison so intervening PromQL comments remain attached to the operator.
+  const fragments = new RegExp(
+    [matcher, '#[^\\r\\n]*', stringLiteral, tokens.source].join('|'),
+    'g',
   );
+  return out.replace(fragments, (fragment, name, before, op, after, quoted: string) => {
+    if (!op) return substitute(fragment, /^["'\x60]/.test(fragment) ? fragment[0]! : '');
+    const quote = quoted[0]!;
+    const body = quoted.slice(1, -1);
+    const matches = [...body.matchAll(tokens)];
+    const parts = matches.map((match) => {
+      const render = custom.get(match[1] ?? match[3] ?? match[5]!);
+      const value = render ? render(quote, withWindow) : '.*';
+      // Treat a dot in a workload name as literal unless the value also uses a regex operator.
+      const pattern = !!render && /[\\^$*+?()[\]{}|]/.test(value);
+      return { match, value, pattern };
+    });
+    if (!parts.length) return fragment;
+    if (!parts.some((part) => part.pattern))
+      return name + before + op + after + substitute(quoted, quote);
+    let result = '';
+    let offset = 0;
+    for (const { match, value, pattern } of parts) {
+      result += escapeExactText(body.slice(offset, match.index), quote);
+      const embedded = match[0].length !== body.length;
+      result += pattern
+        ? embedded && value.includes('|')
+          ? '(' + value + ')'
+          : value
+        : escapeExactText(value, quote);
+      offset = match.index + match[0].length;
+    }
+    const regexOp = op === '=' ? '=~' : '!~';
+    result += escapeExactText(body.slice(offset), quote);
+    return `${name}${before}${regexOp}${after}${quote}${result}${quote}`;
+  });
 }

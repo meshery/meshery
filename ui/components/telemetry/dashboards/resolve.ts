@@ -44,33 +44,32 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
   const variables = new Map(
     templateVars
       .filter((v) => v.type !== 'datasource')
-      .map((v, index) => {
+      .map((v) => {
         const custom = v.current?.[0] === ALL_VALUE ? v.allValue : undefined;
         const current = (v.current ?? []).filter((value) => value && value !== ALL_VALUE);
-        return [v.name, { current, custom, index }] as const;
+        return [v.name, { current, custom }] as const;
       }),
   );
   const references = variableReferences([...variables.keys()], true);
   const renderCustom =
     (root: string, allValue: string): RenderCustomAll =>
     (quote, withWindow) => {
-      const expand = (source: string, parents: string[], after = -1): string =>
+      const expand = (source: string, parents: string[]): string =>
         withWindow(source).replace(
           references,
           (ref, braced, format, bracketed, bracketFormat, bare) => {
             const name = braced ?? bracketed ?? bare;
-            const { current, custom, index } = variables.get(name)!;
+            const { current, custom } = variables.get(name)!;
             if (parents.includes(name)) return ref;
             const path = [...parents, name];
             if (custom) return expand(custom, path);
-            if (index <= after) return ref;
             if (!current.length) return '.*';
             const regex = (format ?? bracketFormat) === 'regex';
             if (current.length === 1) {
-              const value = expand(current[0]!, path, index);
+              const value = expand(current[0]!, path);
               return regex ? quotedRegexValue(value, quote) : value;
             }
-            const values = current.map(withWindow);
+            const values = current.map((value) => expand(value, path));
             if (!regex) return `{${values.join(',')}}`;
             return `(${values.map((value) => quotedRegexValue(value, quote)).join('|')})`;
           },

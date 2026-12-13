@@ -36,6 +36,7 @@ Pinned dashboards are stored on the Grafana connection itself, so they persist a
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to every panel; use **Refresh** to reload on demand or set an auto-refresh interval.
 - Before sending a panel query, Meshery resolves the datasource and expands Grafana time macros such as `$__rate_interval`.
 - For **template variables** such as `$job`, Meshery uses the saved selection. If the first selection is **All** and the variable has a **Custom all value**, Meshery uses that value. Otherwise it ignores **All**, passes a single selected value through unchanged, and joins multiple selections as regex alternatives, escaping each to match literally. With no values left, it uses `.*`.
+- For exact label matchers, a plain Custom all value such as `api.v1` keeps `=` or `!=`. Values with regex operators such as `prod-.*` use `=~` or `!~`; fixed text around the variable still matches literally. Use an explicit regex matcher when a dot by itself should act as a wildcard.
 - A **Custom all value** can reference another saved variable. For example, if `region` has both `us` and `eu` selected, `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}` for a regex matcher to get `(us|eu)`.
 - If a single panel's query fails, the error is shown inline on that panel only - the rest of the dashboard keeps rendering.
 
