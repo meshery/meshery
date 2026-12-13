@@ -37,6 +37,7 @@ jobs:
         run: |
           cd mesheryctl
           make 2>&1 | tee "$RUNNER_TEMP/build.log"
+          exit "${PIPESTATUS[0]}"
 
       - name: Generate Models and Components
         id: generate-models
