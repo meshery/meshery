@@ -16,6 +16,7 @@ import (
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshkit/broker/nats"
+	"github.com/meshery/meshkit/utils"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -429,4 +430,79 @@ func TestSubscribeToBrokerForContext_DoesNotTrackContextOnPublishError(t *testin
 	if got := ct.Get("ctx-publish-fail"); got != "" {
 		t.Errorf("ctx-publish-fail tracked despite publish error: got %q, want empty", got)
 	}
+}
+
+func fakeBrokerAPIWithEndpoints(t *testing.T, internal, external string) *httptest.Server {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/meshery.io/v1alpha1/namespaces/meshery/brokers/meshery-broker" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"apiVersion":"meshery.io/v1alpha1","kind":"Broker","metadata":{"name":"meshery-broker","namespace":"meshery"},"status":{"endpoint":{"internal":%q,"external":%q}}}`, internal, external)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+func TestSubscribeToBrokerForContext_EmptyOrMalformedExternalEndpointDoesNotPanic(t *testing.T) {
+	natsSrv := newFakeNATS(t)
+	_, portStr, err := net.SplitHostPort(natsSrv.addr())
+	if err != nil {
+		t.Fatalf("split nats addr: %v", err)
+	}
+
+	var checked []string
+	t.Cleanup(model.SetBrokerPollIntervalForTest(time.Millisecond))
+	t.Cleanup(model.SetTCPCheckForTest(func(hp *utils.HostPort, _ *utils.MockOptions) bool {
+		checked = append(checked, hp.Address)
+		return hp.Address == "127.0.0.1"
+	}))
+
+	// Internal uses IPv6 loopback [::1] with the fake NATS port; stubbed tcpCheck avoids DNS/network
+	// delays while verifying the exact fallback sequence: Internal -> External -> host.docker.internal -> RestConfig.Host.
+	for _, external := range []string{"", "malformed-no-port", "host:", "host:notaport"} {
+		t.Run(fmt.Sprintf("external=%q", external), func(t *testing.T) {
+			checked = nil
+			api := fakeBrokerAPIWithEndpoints(t, "[::1]:"+portStr, external)
+			kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+			brokerConn := &nats.Nats{}
+			t.Cleanup(brokerConn.CloseConnection)
+
+			endpoint, err := model.SubscribeToBrokerForContext(nil, kubeClient, brokerConn, model.NewK8sConnctionTracker(), "ctx-bad-external")
+			if err != nil {
+				t.Fatalf("SubscribeToBrokerForContext returned error: %v", err)
+			}
+			if endpoint != natsSrv.addr() {
+				t.Errorf("endpoint = %q, want %q", endpoint, natsSrv.addr())
+			}
+			wantChecked := []string{"::1", "host.docker.internal", "127.0.0.1"}
+			if strings.Join(checked, ",") != strings.Join(wantChecked, ",") {
+				t.Errorf("checked hosts = %v, want %v", checked, wantChecked)
+			}
+		})
+	}
+
+	t.Run("valid external fallback", func(t *testing.T) {
+		checked = nil
+		api := fakeBrokerAPIWithEndpoints(t, "[::1]:"+portStr, natsSrv.addr())
+		kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+		brokerConn := &nats.Nats{}
+		t.Cleanup(brokerConn.CloseConnection)
+
+		endpoint, err := model.SubscribeToBrokerForContext(nil, kubeClient, brokerConn, model.NewK8sConnctionTracker(), "ctx-valid-external")
+		if err != nil {
+			t.Fatalf("SubscribeToBrokerForContext returned error: %v", err)
+		}
+		if endpoint != natsSrv.addr() {
+			t.Errorf("endpoint = %q, want %q", endpoint, natsSrv.addr())
+		}
+		wantChecked := []string{"::1", "127.0.0.1"}
+		if strings.Join(checked, ",") != strings.Join(wantChecked, ",") {
+			t.Errorf("checked hosts = %v, want %v", checked, wantChecked)
+		}
+	})
 }

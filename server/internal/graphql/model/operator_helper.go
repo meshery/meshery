@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -31,6 +32,9 @@ const (
 	RequestSubject           = "meshery.meshsync.request"
 	MeshSyncBrokerConnection = "meshsync"
 )
+
+var tcpCheck = utils.TcpCheck
+var brokerPollInterval = 1 * time.Second
 
 type Connections struct {
 	Connections []connection `json:"connections"`
@@ -188,34 +192,40 @@ func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesheryku
 		return "", ErrMesheryClient(err)
 	}
 
-	broker, err := pollBroker(brokerClient, 60, 1*time.Second)
+	broker, err := pollBroker(brokerClient, 60, brokerPollInterval)
 	if err != nil {
 		return "", ErrMesheryClient(fmt.Errorf("failed to get meshery-broker: %w", err))
 	}
 
 	endpoint := broker.Status.Endpoint.Internal
-	if len(strings.Split(broker.Status.Endpoint.Internal, ":")) > 1 {
-		port, _ := strconv.Atoi(strings.Split(broker.Status.Endpoint.Internal, ":")[1])
-		if !utils.TcpCheck(&utils.HostPort{
-			Address: strings.Split(broker.Status.Endpoint.Internal, ":")[0],
+	if internalHost, internalPortStr, err := net.SplitHostPort(broker.Status.Endpoint.Internal); err == nil {
+		if port, convErr := strconv.Atoi(internalPortStr); convErr == nil && port > 0 && !tcpCheck(&utils.HostPort{
+			Address: internalHost,
 			Port:    int32(port),
 		}, nil) {
-			endpoint = broker.Status.Endpoint.External
-			port, _ = strconv.Atoi(strings.Split(broker.Status.Endpoint.External, ":")[1])
-			if !utils.TcpCheck(&utils.HostPort{
-				Address: strings.Split(broker.Status.Endpoint.External, ":")[0],
-				Port:    int32(port),
-			}, nil) {
-				if !utils.TcpCheck(&utils.HostPort{
+			externalReachable := false
+			if externalHost, externalPortStr, extErr := net.SplitHostPort(broker.Status.Endpoint.External); extErr == nil {
+				if extPort, extConvErr := strconv.Atoi(externalPortStr); extConvErr == nil && extPort > 0 {
+					endpoint = broker.Status.Endpoint.External
+					port = extPort
+					externalReachable = tcpCheck(&utils.HostPort{
+						Address: externalHost,
+						Port:    int32(port),
+					}, nil)
+				}
+			}
+			if !externalReachable {
+				if !tcpCheck(&utils.HostPort{
 					Address: "host.docker.internal",
 					Port:    int32(port),
 				}, nil) {
-					u, _ := url.Parse(mesheryKubeClient.RestConfig.Host)
-					if utils.TcpCheck(&utils.HostPort{
-						Address: u.Hostname(),
-						Port:    int32(port),
-					}, nil) {
-						endpoint = fmt.Sprintf("%s:%d", u.Hostname(), int32(port))
+					if u, parseErr := url.Parse(mesheryKubeClient.RestConfig.Host); parseErr == nil && u != nil && u.Hostname() != "" {
+						if tcpCheck(&utils.HostPort{
+							Address: u.Hostname(),
+							Port:    int32(port),
+						}, nil) {
+							endpoint = fmt.Sprintf("%s:%d", u.Hostname(), int32(port))
+						}
 					}
 				} else {
 					endpoint = fmt.Sprintf("host.docker.internal:%d", int32(port))
