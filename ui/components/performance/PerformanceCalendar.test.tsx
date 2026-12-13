@@ -169,7 +169,12 @@ describe.each(['day', 'week'])('%s view', (view) => {
     const rollback = renderTimeGrid(view, [
       savedRun('Rollback overnight', '2024-04-06T23:59:00-03:00', durationMs),
     ]);
-    expect(parseFloat(rollback('Rollback overnight').style.height)).toBeCloseTo(controlHeight, 5);
+    const bar = rollback('Rollback overnight');
+    const top = parseFloat(bar.style.top);
+    const height = parseFloat(bar.style.height);
+    expect(height).toBeCloseTo(controlHeight, 5);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + height).toBeCloseTo(100, 5);
     expect(calendar.mock.lastCall![0].events[0]).toMatchObject({
       start: new Date('2024-04-06T23:59:00-03:00'),
       end: new Date('2024-04-07T00:01:00-04:00'),

@@ -48,11 +48,27 @@ function layoutPerformanceRuns({ slotMetrics, events, accessors, ...options }) {
           0,
           visibleEnd.getTimezoneOffset() - range.startDate.getTimezoneOffset(),
         );
+        const projectedEnd = range.end + rollbackMinutes;
+        if (rollbackMinutes && projectedEnd > gridMinutes) {
+          // Anchor the bar at the last row, keeping its span and the overlap
+          // algorithm's ordering coordinates inside the same column.
+          const heightMinutes = Math.min(projectedEnd - range.start, gridMinutes);
+          const startMinute = gridMinutes - heightMinutes;
+          const midnight = moment(columnDay).utc(true).startOf('day');
+          return {
+            start: startMinute,
+            end: gridMinutes,
+            startDate: midnight.clone().add(startMinute, 'minutes').toDate(),
+            endDate: midnight.add(gridMinutes, 'minutes').toDate(),
+            top: (100 * startMinute) / gridMinutes,
+            height: (100 * heightMinutes) / gridMinutes,
+          };
+        }
         return {
           ...range,
           startDate: moment(range.startDate).utc(true).toDate(),
           endDate: moment(range.endDate).utc(true).add(rollbackMinutes, 'minutes').toDate(),
-          end: range.end + rollbackMinutes,
+          end: projectedEnd,
           height: range.height + (100 * rollbackMinutes) / gridMinutes,
         };
       },
