@@ -119,11 +119,15 @@ function MesheryChart(props) {
           ),
       );
       if (fallbackResult) {
-        rps = String(fallbackResult.ActualQPS);
-        const p999 = fallbackResult.DurationHistogram.Percentiles.find(
-          (p) => p?.Percentile === 99.9,
-        );
-        percentile = p999 == null ? undefined : Number((p999.Value * 1000).toFixed(2));
+        if (rps == null) {
+          rps = String(fallbackResult.ActualQPS);
+        }
+        if (percentile == null) {
+          const p999 = fallbackResult.DurationHistogram.Percentiles.find(
+            (p) => p?.Percentile === 99.9,
+          );
+          percentile = p999 == null ? undefined : Number((p999.Value * 1000).toFixed(2));
+        }
       }
     }
 
@@ -383,8 +387,8 @@ function MesheryChart(props) {
     .filter((idx) => idx !== -1);
   const allResultsEmpty = resultsList.length > 0 && emptyIndices.length === resultsList.length;
   const partialEmptyNotice =
-    !allResultsEmpty && resultsList.length === 2 && emptyIndices.length === 1
-      ? `${emptyIndices[0] === 0 ? 'A' : 'B'}: No latency samples`
+    !allResultsEmpty && resultsList.length >= 2 && emptyIndices.length > 0
+      ? `${emptyIndices.map((i) => String.fromCharCode(65 + i)).join(', ')}: No latency samples`
       : null;
 
   return (
