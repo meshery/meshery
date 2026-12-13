@@ -1,4 +1,9 @@
-import { escapeRegExp, variableReferences, type VariableValues } from '../common/promql';
+import {
+  escapeRegExp,
+  variableReferences,
+  type RenderCustomAll,
+  type VariableValues,
+} from '../common/promql';
 import type { Datasource, TemplateVar } from './types';
 
 // Keep the existing import path for dashboard consumers.
@@ -40,33 +45,42 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
     templateVars
       .filter((v) => v.type !== 'datasource')
       .map((v, index) => {
+        const custom = v.current?.[0] === ALL_VALUE ? v.allValue : undefined;
         const current = (v.current ?? []).filter((value) => value && value !== ALL_VALUE);
-        const custom = !current.length && v.current?.includes(ALL_VALUE) ? v.allValue : undefined;
         return [v.name, { current, custom, index }] as const;
       }),
   );
   const references = variableReferences([...variables.keys()], true);
-  const expand = (source: string, quote: string, parents: string[], after = -1): string =>
-    source.replace(references, (ref, braced, format, bracketed, bracketFormat, bare) => {
-      const name = braced ?? bracketed ?? bare;
-      const { current, custom, index } = variables.get(name)!;
-      if (parents.includes(name)) return ref;
-      const path = [...parents, name];
-      if (custom) return expand(custom, quote, path);
-      if (index <= after) return ref;
-      if (!current.length) return '.*';
-      const regex = (format ?? bracketFormat) === 'regex';
-      if (current.length === 1) {
-        const value = expand(current[0]!, quote, path, index);
-        return regex ? quotedRegexValue(value, quote) : value;
-      }
-      const alternatives = current.map((value) => quotedRegexValue(value, quote)).join('|');
-      return regex ? `(${alternatives})` : alternatives;
-    });
+  const renderCustom =
+    (root: string, allValue: string): RenderCustomAll =>
+    (quote, withWindow) => {
+      const expand = (source: string, parents: string[], after = -1): string =>
+        withWindow(source).replace(
+          references,
+          (ref, braced, format, bracketed, bracketFormat, bare) => {
+            const name = braced ?? bracketed ?? bare;
+            const { current, custom, index } = variables.get(name)!;
+            if (parents.includes(name)) return ref;
+            const path = [...parents, name];
+            if (custom) return expand(custom, path);
+            if (index <= after) return ref;
+            if (!current.length) return '.*';
+            const regex = (format ?? bracketFormat) === 'regex';
+            if (current.length === 1) {
+              const value = expand(current[0]!, path, index);
+              return regex ? quotedRegexValue(value, quote) : value;
+            }
+            const values = current.map(withWindow);
+            if (!regex) return `{${values.join(',')}}`;
+            return `(${values.map((value) => quotedRegexValue(value, quote)).join('|')})`;
+          },
+        );
+      return expand(allValue, [root]);
+    };
 
   return Object.fromEntries(
     Array.from(variables, ([name, { current, custom }]) => {
-      if (custom) return [name, (quote: string) => expand(custom, quote, [name])];
+      if (custom) return [name, renderCustom(name, custom)];
       const value =
         current.length > 1 ? current.map(escapePromqlRegexLiteral).join('|') : current[0];
       return [name, value ?? '.*'];

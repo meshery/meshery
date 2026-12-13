@@ -43,6 +43,31 @@ describe('buildVarValues', () => {
     );
   });
 
+  it('uses a leading All selection for direct and nested custom values', () => {
+    const mixed = { type: 'query', current: ['$__all', 'api'] };
+    const values = buildVarValues([
+      { ...mixed, name: 'workload', allValue: 'prod-.*' },
+      { ...mixed, name: 'nested', allValue: '$workload' },
+      { ...mixed, name: 'ordinary' },
+      { ...mixed, name: 'trailing', current: ['api', '$__all'], allValue: 'prod-.*' },
+    ]);
+    const expr = 'up{a="$workload",b!="$nested",c="$ordinary",d="$trailing"}';
+    expect(resolveExpr(expr, values, win)).toBe('up{a=~"prod-.*",b!~"prod-.*",c="api",d="api"}');
+  });
+
+  it.each(['$region', '${region}', '[[region]]'])(
+    'uses glob formatting for the unformatted custom All reference %s',
+    (ref) => {
+      const values = buildVarValues([
+        { name: 'region', current: ['us.east', 'eu+west'] },
+        { name: 'scope', current: ['$__all'], allValue: ref },
+      ]);
+      expect(resolveExpr('label_replace(up, "scope", "$scope", "job", ".*")', values, win)).toBe(
+        'label_replace(up, "scope", "{us.east,eu+west}", "job", ".*")',
+      );
+    },
+  );
+
   it('resolves chained custom All references in either declaration order', () => {
     const vars = [
       { name: 'parent', type: 'query', current: ['api'] },
@@ -122,6 +147,23 @@ describe('buildVarValues', () => {
           { name: 'service', current: ['$__all'], allValue: ref },
         ]);
         expect(resolveExpr('up{pod="$workload"}', values, win)).toBe(`up{pod=~"${ref}"}`);
+      }
+    },
+  );
+
+  it.each(['${duration:regex}', '[[duration:regex]]'])(
+    'expands time macros before formatting saved selections with %s',
+    (ref) => {
+      for (const current of [['${__range_s}'], ['$__range_s', '${__interval}']]) {
+        const values = buildVarValues([
+          { name: 'duration', current },
+          { name: 'inner', current: ['$__all'], allValue: ref },
+          { name: 'outer', current: ['$__all'], allValue: '$inner' },
+        ]);
+        const pattern = decodePromqlString(resolveExpr('up{label=~"$outer"}', values, win));
+        const re = new RegExp(`^(?:${pattern})$`);
+        const matches = ['3600', '15s', '${__range_s}', '$__range_s'].filter((v) => re.test(v));
+        expect(matches).toEqual(current.length === 1 ? ['3600'] : ['3600', '15s']);
       }
     },
   );

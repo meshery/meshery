@@ -2,6 +2,8 @@ import type { TimeWindow } from './types';
 
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const timeMacroReference = /\$\{(__\w+)\}|\$(__\w+)/g;
+
 function timeMacros(window: TimeWindow): Record<string, string> {
   const step = Math.max(1, window.step);
   const rangeSec = Math.max(1, window.end - window.start);
@@ -120,7 +122,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
   if (!/\$\{?__/.test(expr)) return expr;
   const macros = timeMacros(window);
   const expand = (token: string) =>
-    token.replace(/\$\{(__\w+)\}|\$(__\w+)/g, (ref, braced, bare, offset) => {
+    token.replace(timeMacroReference, (ref, braced, bare, offset) => {
       let start = offset;
       while (token[start - 1] === '\\') start--;
       if (token[0] !== '`' && (offset - start) % 2 === 1) return ref;
@@ -168,7 +170,8 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
   return tokens.join('');
 }
 
-export type VariableValues = Record<string, string | ((quote: string) => string)>;
+export type RenderCustomAll = (quote: string, withWindow: (source: string) => string) => string;
+export type VariableValues = Record<string, string | RenderCustomAll>;
 
 export function variableReferences(names: string[], nested = false): RegExp {
   const known = names
@@ -185,17 +188,13 @@ export function variableReferences(names: string[], nested = false): RegExp {
 
 /** Resolve time macros and template variables in a Grafana dashboard query. */
 export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
-  const macros = Object.entries(timeMacros(window));
-  const withWindow = (source: string) => {
-    for (const [macro, value] of macros) {
-      source = source.split(macro).join(value).split(`\${${macro.slice(1)}}`).join(value);
-    }
-    return source;
-  };
-
-  let out = withWindow(expr);
+  const macros = timeMacros(window);
+  let out = expr;
+  for (const [macro, value] of Object.entries(macros)) {
+    out = out.split(macro).join(value).split(`\${${macro.slice(1)}}`).join(value);
+  }
   const ordinary: [RegExp, string][] = [];
-  const custom = new Map<string, (quote: string) => string>();
+  const custom = new Map<string, RenderCustomAll>();
   for (const [name, value] of Object.entries(varValues)) {
     if (typeof value !== 'string') {
       custom.set(name, value);
@@ -233,10 +232,12 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   );
 
   const tokens = new RegExp(`${references.source}|${unknown.source}`, 'g');
+  const withWindow = (source: string) =>
+    source.replace(timeMacroReference, (ref, braced, bare) => macros[`$${braced ?? bare}`] ?? ref);
   const substitute = (source: string, quote: string) =>
     source.replace(tokens, (_, braced, _format, bracketed, _bracketFormat, bare) => {
       const render = custom.get(braced ?? bracketed ?? bare);
-      return render ? withWindow(render(quote)) : '.*';
+      return render ? render(quote, withWindow) : '.*';
     });
   return out.replace(
     new RegExp(`#[^\\r\\n]*|${stringLiteral}|${tokens.source}`, 'g'),
