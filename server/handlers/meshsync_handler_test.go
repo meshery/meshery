@@ -678,3 +678,82 @@ func TestDeleteMeshSyncResource_RemovesChildRows(t *testing.T) {
 		}
 	}
 }
+
+// TestGetMeshSyncResources_BoolQueryParams verifies that invalid, conflicting,
+// or malformed boolean query flags return HTTP 400 with ErrInvalidBoolQueryParamCode
+// before any database access, while absent, empty, or valid booleans succeed.
+func TestGetMeshSyncResources_BoolQueryParams(t *testing.T) {
+	invalidCases := []struct {
+		name      string
+		query     string
+		nilLogger bool
+	}{
+		{name: "invalid spec", query: "spec=maybe"},
+		{name: "invalid status", query: "status=yes"},
+		{name: "invalid annotations", query: "annotations=2"},
+		{name: "invalid labels", query: "labels=invalid"},
+		{name: "invalid asDesign", query: "asDesign=bad"},
+		{name: "conflicting repeated flag", query: "asDesign=true&asDesign=false"},
+		{name: "malformed percent encoding", query: "spec=%zz"},
+		{name: "nil logger rejects invalid flag without panic", query: "asDesign=bad", nilLogger: true},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *Handler
+			if tc.nilLogger {
+				h = &Handler{}
+			} else {
+				h = newMockHandler(t)
+			}
+			// GenericPersister is nil: before validation existed, the request fell
+			// through to persister == nil and answered 500 instead of 400.
+			provider := &models.DefaultLocalProvider{}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			var resp struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v; body: %s", err, rec.Body.String())
+			}
+			if resp.Code != ErrInvalidBoolQueryParamCode {
+				t.Errorf("error code = %q, want %q", resp.Code, ErrInvalidBoolQueryParamCode)
+			}
+		})
+	}
+
+	validCases := []struct {
+		name  string
+		query string
+	}{
+		{name: "omitted boolean flags", query: ""},
+		{name: "empty boolean flags default to false", query: "spec=&status=&annotations=&labels=&asDesign="},
+		{name: "valid boolean literals", query: "spec=true&status=1&annotations=false&labels=0&asDesign=false"},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider, _ := newMeshSyncTestFixture(t)
+			target := "/api/system/meshsync/resources"
+			if tc.query != "" {
+				target += "?" + tc.query
+			}
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+			}
+		})
+	}
+}
