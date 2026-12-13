@@ -47,8 +47,13 @@ permissions:
 
 jobs:
   test-e2e:
-    name: E2E Tests
+    name: E2E Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     outputs:
       test-report-artifact: e2e-test-report
@@ -167,10 +172,16 @@ jobs:
           # static token last refreshed 2024-03-08 and has expired.
           PROVIDER_TOKEN: ${{ secrets.REMOTE_PROVIDER_TEST_USER_TOKEN }}
         run: |
+          # Invoke Playwright directly (not via `make ui-test-e2e-*`) so this
+          # job can thread Playwright's --shard through to the matrix shard.
+          # Replicates the make recipe's empty-.env sourcing exactly.
+          touch .env
+          set -a; . ./.env; set +a
+          cd ui
           if [ "${{ github.event_name }}" = "push" ]; then
-            make ui-test-e2e-full
+            npm run test:e2e:ci:full -- --shard=${{ matrix.shard }}/4
           else
-            make ui-test-e2e-local
+            npm run test:e2e:ci:local -- --shard=${{ matrix.shard }}/4
           fi
         # Deliberately tolerated here so the artifact upload below still runs on
         # a failing suite; the verdict is enforced by the gate at the end of the
@@ -181,6 +192,7 @@ jobs:
         uses: ./.github/actions/upload-test-artifacts
         with:
           include-pr-metadata: ${{ github.event_name == 'pull_request' }}
+          artifact-suffix: -${{ matrix.shard }}
 
       # The gate. Without it this job reported success no matter what Playwright
       # said: across the 20 "Meshery Build And Test" runs to 2026-08-05 the E2E
