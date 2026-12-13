@@ -207,7 +207,12 @@ func GetFlagValidator() *FlagValidator {
 
 func InitValidators(cmd *cobra.Command) {
 	flagValidator := GetFlagValidator()
-	ctx := context.WithValue(context.Background(), FlagValidatorKey, flagValidator)
+	// Derive from the command context so a caller's cancellation and values still reach the command.
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx := context.WithValue(parent, FlagValidatorKey, flagValidator)
 	cmd.SetContext(ctx)
 }
 

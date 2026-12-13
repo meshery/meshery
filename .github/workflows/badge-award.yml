@@ -44,10 +44,10 @@ jobs:
             issue=$(echo "$issue" | xargs)
             echo "Processing issue #$issue"
             
-            # Get timeline and extract cross-referenced PRs
+            # Get timeline and extract cross-referenced PRs from this repository only
             prs=$(gh api "/repos/$REPO/issues/$issue/timeline" \
               --paginate \
-              --jq '.[] | select(.event=="cross-referenced") | select(.source.issue.pull_request != null) | .source.issue.number' \
+              --jq '.[] | select(.event=="cross-referenced") | select(.source.issue.pull_request != null) | select(.source.issue.repository_url | endswith("/repos/'"$REPO"'")) | .source.issue.number' \
               2>/dev/null | sort -u || echo "")
             
             if [ -z "$prs" ]; then
@@ -67,8 +67,8 @@ jobs:
                 
                 # Extract emails from commit messages
                 gh pr view "$pr" --json commits \
-                  --jq '.commits[].commit.message' | \
-                  grep -i "Signed-off-by:" | \
+                  --jq '.commits[].messageBody' | \
+                  grep -i "^Signed-off-by:" | \
                   sed -n 's/.*<\([^>]*\)>.*/\1/p' | \
                   tr '[:upper:]' '[:lower:]' >> "$emails_file"
               else

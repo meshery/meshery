@@ -19,16 +19,23 @@ import (
 // The handler test uses this to drive each error path independently.
 type userSpyProvider struct {
 	*models.DefaultLocalProvider
-	resp   []byte
-	err    error
-	called bool
-	gotID  string
+	resp                  []byte
+	err                   error
+	called                bool
+	gotID                 string
+	recordPreferencesErr  error
+	recordPreferencesCall bool
 }
 
 func (m *userSpyProvider) GetUserByID(_ *http.Request, id string) ([]byte, error) {
 	m.called = true
 	m.gotID = id
 	return m.resp, m.err
+}
+
+func (m *userSpyProvider) RecordPreferences(_ *http.Request, _ string, _ *models.Preference) error {
+	m.recordPreferencesCall = true
+	return m.recordPreferencesErr
 }
 
 // TestGetUserByIDHandler_CanonicalizesUUID verifies that non-canonical UUID
@@ -461,4 +468,32 @@ func TestUserHandlers_NilLogger_DoesNotPanic(t *testing.T) {
 			t.Errorf("status = %d, want 500", rec.Code)
 		}
 	})
+}
+
+func TestUserPrefsHandlerReturns503WhenRemoteSyncIsNotQueued(t *testing.T) {
+	provider := &userSpyProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		recordPreferencesErr: &models.PreferenceSavedButRemoteSyncNotQueuedError{
+			Err: fmt.Errorf("preference queue is full"),
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+
+	h := &Handler{}
+	h.UserPrefsHandler(rec, req, nil, &models.User{}, provider)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+	}
+	if !provider.recordPreferencesCall {
+		t.Fatal("RecordPreferences was not called")
+	}
+	if !strings.Contains(rec.Body.String(), "preference saved locally") {
+		t.Errorf("response does not explain that preferences were saved locally: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "remote synchronization was not queued") {
+		t.Errorf("response does not explain that remote synchronization was not queued: %s", rec.Body.String())
+	}
 }
