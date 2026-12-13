@@ -170,11 +170,27 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
   return tokens.join('');
 }
 
-export type RenderCustomAll = (quote: string, withWindow: (source: string) => string) => string;
+export type RenderCustomAll = (
+  quote: string,
+  withWindow: (source: string) => string,
+) => { value: string; regex: string; pattern: boolean };
 export type VariableValues = Record<string, string | RenderCustomAll>;
 
-const isOrdinaryPattern = (value: string | RenderCustomAll | undefined) =>
-  typeof value === 'string' && (value === '.*' || value.includes('|'));
+export function interpolate<T>(
+  source: string,
+  references: RegExp,
+  replacement: (match: RegExpExecArray) => (string | T)[],
+): (string | T)[] {
+  const parts: (string | T)[] = [];
+  let offset = 0;
+  for (const match of source.matchAll(references)) {
+    if (match.index > offset) parts.push(source.slice(offset, match.index));
+    parts.push(...replacement(match));
+    offset = match.index + match[0].length;
+  }
+  if (offset < source.length) parts.push(source.slice(offset));
+  return parts;
+}
 
 export function variableReferences(names: readonly string[], nested = false): RegExp {
   const known =
@@ -213,93 +229,110 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       .split(`\${${macro.slice(1)}}`)
       .join(value);
   }
-  const variables = new Map(
-    Object.entries(varValues).map(([name, value], index) => [name, { value, index }] as const),
-  );
+  const ordinary: { ref: RegExp; value: string; pattern: boolean }[] = [];
+  const custom = new Map<string, RenderCustomAll>();
+  for (const [name, value] of Object.entries(varValues)) {
+    if (typeof value === 'string') {
+      const pattern = value === '.*' || value.includes('|');
+      ordinary.push({ ref: variableReferences([name]), value, pattern });
+    } else {
+      custom.set(name, value);
+    }
+  }
   const unknown = /\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g;
-  const known = variableReferences([...variables.keys()]);
-  const tokens = new RegExp(known.source + '|' + unknown.source, 'g');
+  const customRefs = variableReferences([...custom.keys()]);
+  const remaining = new RegExp(customRefs.source + '|' + unknown.source, 'g');
   const withWindow = (source: string) =>
     source.replace(
       timeMacroReference,
       (ref, braced, bare) => macros['$' + (braced ?? bare)] ?? ref,
     );
 
-  function resolveReference(ref: string, name: string, quote: string, start = 0) {
-    const selection = variables.get(name);
-    if (!selection || (typeof selection.value === 'string' && selection.index < start)) {
-      const value = ref.replace(unknown, '.*');
-      return { value, custom: false, pattern: value === '.*' };
-    }
-    if (typeof selection.value === 'function') {
-      const value = selection.value(quote, withWindow);
-      return { value, custom: true, pattern: /[\\^$*+?()[\]{}|]/.test(value) };
-    }
-    let custom = false;
-    let pattern = isOrdinaryPattern(selection.value);
-    const value = selection.value.replace(
-      tokens,
-      (nested, braced, _format, bracketed, _bracketFormat, bare) => {
-        const key = braced ?? bracketed ?? bare;
-        const part = resolveReference(nested, key, quote, selection.index + 1);
-        custom ||= part.custom;
-        pattern ||= part.pattern;
-        return part.value;
-      },
-    );
-    return { value, custom, pattern };
+  function customParts(source: string, quote: string) {
+    return interpolate(source, remaining, (match) => {
+      const render = custom.get(match[1] ?? match[3] ?? match[5]!);
+      if (!render) return [{ value: '.*', regex: '.*', pattern: true, custom: false }];
+      return [{ ...render(quote, withWindow), custom: true }];
+    });
   }
 
-  const substitute = (source: string, quote: string) =>
-    source.replace(tokens, (ref, braced, _format, bracketed, _bracketFormat, bare) =>
-      resolveReference(ref, braced ?? bracketed ?? bare, quote).value,
+  const textOf = (part: string | { value: string }) =>
+    typeof part === 'string' ? part : part.value;
+  const regexOf = (part: string | { regex: string }) =>
+    typeof part === 'string' ? part : part.regex;
+  const braceCustomRefs = (source: string) =>
+    source.replace(customRefs, (_, braced, _format, bracketed, _bracketFormat, bare) =>
+      '${' + (braced ?? bracketed ?? bare) + '}',
     );
+  const substitute = (source: string, quote: string, regex = false) => {
+    let text = braceCustomRefs(source);
+    for (const { ref, value } of ordinary) text = text.replace(ref, () => braceCustomRefs(value));
+    return customParts(text, quote).map(regex ? regexOf : textOf).join('');
+  };
+
+  const known = variableReferences(Object.keys(varValues));
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
-  const label = '(?:[a-zA-Z_]\\w*|' + stringLiteral + ')';
+  const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';
   const gap = '\\s*(?:#[^\\r\\n]*[\\r\\n]\\s*)*';
-  const matcher = '(' + label + ')(' + gap + ')(!?=)(' + gap + ')(' + stringLiteral + ')';
+  const matcher = `(?<name>${label})(?<before>${gap})(?<op>=~|!~|!=|=)(?<after>${gap})(?<quoted>${stringLiteral})`;
   const fragments = new RegExp(
-    [matcher, '#[^\\r\\n]*', stringLiteral, tokens.source].join('|'),
+    [matcher, '#[^\\r\\n]*', stringLiteral, known.source, unknown.source].join('|'),
     'g',
   );
-  return out.replace(fragments, (fragment, name, before, op, after, quoted: string) => {
-    if (fragment.startsWith('#')) return fragment;
-    if (!op) return substitute(fragment, /^["'\x60]/.test(fragment) ? fragment[0]! : '');
-    const resolvedName = substitute(name, name[0]);
+  return interpolate(out, fragments, (match) => {
+    const { name = '', before, op, after, quoted = '' } = match.groups!;
+    const source = match[0];
+    if (!op) {
+      if (source.startsWith('#')) return [source];
+      return [substitute(source, /^["'\x60]/.test(source) ? source[0]! : '')];
+    }
+    const resolvedName = substitute(name, name[0]!);
     const quote = quoted[0]!;
     const body = quoted.slice(1, -1);
-    const parts = Array.from(body.matchAll(tokens), (match) => {
-      const key = match[1] ?? match[3] ?? match[5]!;
-      return { match, key, ...resolveReference(match[0], key, quote) };
-    });
-    const hasCustomValue = parts.some((part) => part.custom);
-    const ordinaryMatcher = quote === '"' && /^\w/.test(name);
-    const upgrade = parts.some(({ pattern, key }) => {
-      if (hasCustomValue || resolvedName !== name) return pattern;
-      return ordinaryMatcher && isOrdinaryPattern(variables.get(key)?.value);
-    });
-    const literal = (text: string) =>
-      upgrade ? quotedRegexValue(stringValue(quote + text + quote), quote) : text;
-    let result = '';
-    let fixed = '';
-    let offset = 0;
-    for (const { match, value, custom, pattern } of parts) {
-      fixed += body.slice(offset, match.index);
-      if (upgrade && pattern) {
-        result += literal(fixed);
-        fixed = '';
-        const regex =
-          !custom && quote !== '"'
-            ? quoteRegexPattern(stringValue('"' + value + '"'), quote)
-            : value;
-        result += match[0].length === body.length ? regex : '(' + regex + ')';
-      } else {
-        fixed += value;
-      }
-      offset = match.index + match[0].length;
+    const prefix = resolvedName + before;
+    if (op.endsWith('~')) {
+      return [prefix + op + after + quote + substitute(body, quote, true) + quote];
     }
-    result += literal(fixed + body.slice(offset));
-    const operator = upgrade ? (op === '=' ? '=~' : '!~') : op;
-    return resolvedName + before + operator + after + quote + result + quote;
-  });
+
+    let saved: (string | { value: string })[] = [body];
+    for (const { ref, value, pattern } of ordinary) {
+      saved = saved.flatMap((part) =>
+        typeof part === 'string'
+          ? interpolate(part, ref, () => [pattern ? { value } : value])
+          : [{ value: part.value.replace(ref, () => value) }],
+      );
+    }
+    const parts = saved.flatMap((part) => {
+      if (typeof part === 'string') return customParts(part, quote);
+      const nested = customParts(part.value, '"');
+      const value = nested.map(textOf).join('');
+      const pattern = nested.map(regexOf).join('');
+      const regex =
+        quote === '"' ? pattern : quoteRegexPattern(stringValue('"' + pattern + '"'), quote);
+      const custom = nested.some((p) => typeof p !== 'string' && p.custom);
+      return [{ value, regex, pattern: true, custom }];
+    });
+    const hasCustom = parts.some((part) => typeof part !== 'string' && part.custom);
+    const upgrade =
+      hasCustom || resolvedName !== name
+        ? parts.some((part) => typeof part !== 'string' && part.pattern)
+        : quote === '"' &&
+          /^\w/.test(name) &&
+          ordinary.some(({ ref, pattern }) => pattern && body.search(ref) !== -1);
+    if (!upgrade) return [prefix + op + after + quote + parts.map(textOf).join('') + quote];
+
+    let fixed = '';
+    let result = '';
+    const literal = () => quotedRegexValue(stringValue(quote + fixed + quote), quote);
+    for (const part of parts) {
+      if (typeof part === 'string' || !part.pattern) {
+        fixed += textOf(part);
+      } else {
+        result += literal() + (parts.length === 1 ? part.regex : '(' + part.regex + ')');
+        fixed = '';
+      }
+    }
+    const operator = op === '=' ? '=~' : '!~';
+    return [prefix + operator + after + quote + result + literal() + quote];
+  }).join('');
 }

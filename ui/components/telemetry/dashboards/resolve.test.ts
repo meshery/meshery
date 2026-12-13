@@ -77,6 +77,46 @@ describe('buildVarValues', () => {
     );
   });
 
+  it.each(['=', '!='])('keeps fixed text in aliases under a templated label with %s', (op) => {
+    const values = buildVarValues([
+      { name: 'dimension', current: ['pod'] },
+      { name: 'alias', current: ['api.v1-$service'] },
+      { name: 'service', current: ['$__all'], allValue: 'prod-.*' },
+    ]);
+    for (const label of ['$dimension', '${dimension}', '[[dimension]]']) {
+      const query = resolveExpr('up{' + label + op + ' # selected\n "$alias"}', values, win);
+      const prefix = 'up{pod' + (op === '=' ? '=~' : '!~') + ' # selected\n ';
+      expect(query.startsWith(prefix)).toBe(true);
+      const re = new RegExp('^(?:' + JSON.parse(query.slice(prefix.length, -1)) + ')$');
+      expect(['api.v1-prod-0', 'apiXv1-prod-0'].filter((value) => re.test(value))).toEqual([
+        'api.v1-prod-0',
+      ]);
+    }
+  });
+
+  it.each(['$ports', '${ports}', '[[ports]]'])('preserves the generated glob from %s', (ref) => {
+    const values = buildVarValues([
+      { name: 'ports', current: ['80', '443'] },
+      { name: 'scope', current: ['$__all'], allValue: ref },
+      { name: 'alias', current: ['$scope'] },
+      { name: 'suffix', current: ['$__all'], allValue: '-.*' },
+      { name: 'combined', current: ['$__all'], allValue: '$scope-.*' },
+    ]);
+    for (const op of ['=', '!=']) {
+      const query = (body: string) => resolveExpr('up{port' + op + '"' + body + '"}', values, win);
+      expect(query('$alias')).toBe('up{port' + op + '"{80,443}"}');
+      const prefix = 'up{port' + (op === '=' ? '=~' : '!~');
+      for (const body of ['$alias$suffix', '$combined']) {
+        const expr = query(body);
+        expect(expr.startsWith(prefix)).toBe(true);
+        const re = new RegExp('^(?:' + JSON.parse(expr.slice(prefix.length, -1)) + ')$', 'u');
+        expect(['{80,443}-tcp', '80-tcp', '443-tcp'].filter((value) => re.test(value))).toEqual([
+          '{80,443}-tcp',
+        ]);
+      }
+    }
+  });
+
   it.each(['=', '!='])('preserves literal labels in mixed %s matchers', (op) => {
     const values = buildVarValues([
       { name: 'service', current: ['$__all'], allValue: 'api.v1' },

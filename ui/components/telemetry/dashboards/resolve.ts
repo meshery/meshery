@@ -1,4 +1,5 @@
 import {
+  interpolate,
   quotedRegexValue,
   variableReferences,
   type RenderCustomAll,
@@ -11,6 +12,8 @@ export { resolveExpr } from '../common/promql';
 
 // Grafana's "all" sentinel for template variables.
 const ALL_VALUE = '$__all';
+
+type CustomAllPart = string | { glob: string };
 
 // Escapes regex metacharacters so multi-value selections match literally inside
 // PromQL regex matchers (`=~` / `!~`). Character classes (`[.]`, `[$]`, ...)
@@ -46,27 +49,45 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
   const renderCustom =
     (root: string, allValue: string): RenderCustomAll =>
     (quote, withWindow) => {
-      const expand = (source: string, parents: string[]): string =>
-        withWindow(source).replace(
+      const textOf = (parts: CustomAllPart[]) =>
+        parts.map((part) => (typeof part === 'string' ? part : part.glob)).join('');
+      const expand = (source: string, parents: string[]): CustomAllPart[] =>
+        interpolate(
+          withWindow(source),
           references,
-          (ref, braced, format, bracketed, bracketFormat, bare) => {
-            const name = braced ?? bracketed ?? bare;
+          ([ref, braced, format, bracketed, bracketFormat, bare]) => {
+            const name = (braced ?? bracketed ?? bare)!;
             const { current, custom } = variables.get(name)!;
-            if (parents.includes(name)) return ref;
+            if (parents.includes(name)) return [ref];
             const path = [...parents, name];
             if (custom) return expand(custom, path);
-            if (!current.length) return '.*';
+            if (!current.length) return ['.*'];
             const regex = (format ?? bracketFormat) === 'regex';
-            if (current.length === 1) {
-              const value = expand(current[0]!, path);
-              return regex ? quotedRegexValue(value, quote) : value;
-            }
             const values = current.map((value) => expand(value, path));
-            if (!regex) return `{${values.join(',')}}`;
-            return `(${values.map((value) => quotedRegexValue(value, quote)).join('|')})`;
+            if (values.length === 1) {
+              return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
+            }
+            if (!regex) return [{ glob: `{${values.map(textOf).join(',')}}` }];
+            const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
+            return ['(' + patterns.join('|') + ')'];
           },
         );
-      return expand(allValue, [root]);
+      const parts = expand(allValue, [root]);
+      const value = parts
+        .map((part) => {
+          if (typeof part === 'string') return part;
+          if (quote !== '"' && quote !== "'") return part.glob;
+          const escaped = JSON.stringify(part.glob).slice(1, -1);
+          return quote === '"' ? escaped : escaped.replaceAll('\\"', '"').replaceAll("'", "\\'");
+        })
+        .join('');
+      const regex = parts
+        .map((part) => (typeof part === 'string' ? part : quotedRegexValue(part.glob, quote)))
+        .join('');
+      const pattern = parts.some(
+        (part) => typeof part === 'string' && /[\\^$*+?()[\]{}|]/.test(part),
+      );
+      return { value, regex, pattern };
     };
 
   return Object.fromEntries(
