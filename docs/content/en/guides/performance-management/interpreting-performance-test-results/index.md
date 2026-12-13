@@ -10,6 +10,11 @@ When a performance test finishes, Meshery analyzes the results and stores them u
 
 Open **Performance → Profiles**, open a profile, and select a result. The chart shows the latency distribution as a histogram, with the percentiles (such as p50, p90, and p99) and the achieved queries per second.
 
+The **Performance** dashboard calendar uses the clock time in each saved run's
+timestamp. For example, it places a run recorded at `19:12:58.295+05:30` at
+`19:12:58.295` on the calendar. It adds the elapsed duration in whole
+milliseconds to determine when the run ends.
+
 For Fortio runs, the **Errors** field in the result metadata and chart title
 shows the percentage of all requests that failed. Meshery uses Fortio's measured
 failure count when it is valid. If that count is missing or invalid, Meshery
