@@ -300,4 +300,30 @@ describe('KubernetesSubscription', () => {
       expect.objectContaining({ activeK8sContexts: ['ctx-1', 'ctx-2', 'all'] }),
     );
   });
+
+  it('falls back to [] when all contexts are disconnected and sessionStorage has stale ids', () => {
+    connectionsResult = {
+      data: {
+        connections: [
+          {
+            id: 'conn-1',
+            status: 'disconnected',
+            metadata: { id: 'ctx-1', name: 'prod-us', kubernetes_server_id: 's1' },
+          },
+          {
+            id: 'conn-2',
+            status: 'disconnected',
+            metadata: { id: 'ctx-2', name: 'prod-eu' },
+          },
+        ],
+      },
+    };
+    window.sessionStorage.setItem('selectedK8sContexts', JSON.stringify(['ctx-stale']));
+
+    render(<KubernetesSubscription setAppState={setAppStateMock} />);
+
+    expect(setAppStateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ activeK8sContexts: [] }),
+    );
+  });
 });
