@@ -10,12 +10,16 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
+	"github.com/meshery/meshkit/models/events"
 )
 
 type mockPatternDeleteProvider struct {
 	*models.DefaultLocalProvider
-	deleteFn func(r *http.Request, patterns models.MesheryPatternDeleteRequestBody) ([]byte, error)
+	deleteFn    func(r *http.Request, patterns models.MesheryPatternDeleteRequestBody) ([]byte, error)
+	deleteOneFn func(r *http.Request, patternID string) ([]byte, error)
 }
 
 func (m *mockPatternDeleteProvider) DeleteMesheryPatterns(r *http.Request, patterns models.MesheryPatternDeleteRequestBody) ([]byte, error) {
@@ -23,6 +27,19 @@ func (m *mockPatternDeleteProvider) DeleteMesheryPatterns(r *http.Request, patte
 		return m.deleteFn(r, patterns)
 	}
 	return m.DefaultLocalProvider.DeleteMesheryPatterns(r, patterns)
+}
+
+func (m *mockPatternDeleteProvider) DeleteMesheryPattern(r *http.Request, patternID string) ([]byte, error) {
+	if m.deleteOneFn != nil {
+		return m.deleteOneFn(r, patternID)
+	}
+	return m.DefaultLocalProvider.DeleteMesheryPattern(r, patternID)
+}
+
+// PersistEvent is a no-op so a test can drive the delete handler without a
+// database behind the event persister.
+func (m *mockPatternDeleteProvider) PersistEvent(_ events.Event, _ string) (models.PersistedEvent, error) {
+	return models.PersistedEvent{}, nil
 }
 
 func newTestDeletePatternProvider(t *testing.T) *mockPatternDeleteProvider {
@@ -366,6 +383,81 @@ func TestDeleteMultiMesheryPatternsHandler_ProviderError(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), ErrDeletePatternCode) {
 		t.Errorf("expected response to contain %s, got: %s", ErrDeletePatternCode, rec.Body.String())
+	}
+}
+
+// providerStatusCases is the table the two deletion handlers share. A tagged
+// provider status must reach the client unchanged, and an error that never
+// produced one must stay a 500 so the server is not blamed on the provider's
+// behalf by a made-up code.
+func providerStatusCases() []struct {
+	name string
+	err  error
+	want int
+} {
+	return []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"tagged forbidden", httputil.WithProviderStatus(errors.New("provider rejected the request"), http.StatusForbidden), http.StatusForbidden},
+		{"tagged not found", httputil.WithProviderStatus(errors.New("design absent upstream"), http.StatusNotFound), http.StatusNotFound},
+		{"tagged conflict", httputil.WithProviderStatus(errors.New("design is locked"), http.StatusConflict), http.StatusConflict},
+		{"local not found", models.ErrResultNotFound(errors.New("design missing from the local store")), http.StatusNotFound},
+		{"untagged error", errors.New("database is unreachable"), http.StatusInternalServerError},
+	}
+}
+
+func TestDeleteMesheryPatternHandler_PropagatesProviderStatus(t *testing.T) {
+	for _, tt := range providerStatusCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newTestDeletePatternProvider(t)
+			provider.deleteOneFn = func(_ *http.Request, _ string) ([]byte, error) {
+				return nil, tt.err
+			}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+			patternID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodDelete, "/api/pattern/"+patternID, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": patternID})
+			rec := httptest.NewRecorder()
+
+			h.DeleteMesheryPatternHandler(rec, req, nil, user, provider)
+
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tt.want, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), ErrDeletePatternCode) {
+				t.Errorf("expected response to contain %s, got: %s", ErrDeletePatternCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestDeleteMultiMesheryPatternsHandler_PropagatesProviderStatus(t *testing.T) {
+	for _, tt := range providerStatusCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newTestDeletePatternProvider(t)
+			provider.deleteFn = func(_ *http.Request, _ models.MesheryPatternDeleteRequestBody) ([]byte, error) {
+				return nil, tt.err
+			}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+			payload := fmt.Sprintf(`{"patterns": [{"id": "%s"}]}`, uuid.Must(uuid.NewV4()).String())
+			req := httptest.NewRequest(http.MethodDelete, "/api/patterns/delete", strings.NewReader(payload))
+			rec := httptest.NewRecorder()
+
+			h.DeleteMultiMesheryPatternsHandler(rec, req, nil, user, provider)
+
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tt.want, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), ErrDeletePatternCode) {
+				t.Errorf("expected response to contain %s, got: %s", ErrDeletePatternCode, rec.Body.String())
+			}
+		})
 	}
 }
 
