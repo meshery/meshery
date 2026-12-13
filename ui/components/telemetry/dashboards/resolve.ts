@@ -23,8 +23,8 @@ const escapePromqlRegexLiteral = (value: string): string =>
 /**
  * buildVarValues resolves each dashboard template variable to the string that
  * should be substituted into a panel query, using the variable's currently
- * selected value(s). "All" / unset variables resolve to a regex-matching `.*`
- * so they work inside `=~"..."` label matchers. Datasource variables are
+ * selected value(s). An explicit "All" uses the configured custom value when
+ * present; otherwise "All" and unset variables resolve to `.*`. Datasource variables are
  * excluded — those are resolved separately to a concrete datasource UID.
  */
 export function buildVarValues(templateVars: TemplateVar[] = []): Record<string, string> {
@@ -33,8 +33,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): Record<string,
     if (v.type === 'datasource') continue;
     const current = (v.current ?? []).filter((c) => c && c !== ALL_VALUE);
     if (current.length === 0) {
-      // unset or "All" -> match everything
-      values[v.name] = '.*';
+      values[v.name] = (v.current?.includes(ALL_VALUE) && v.allValue) || '.*';
     } else if (current.length === 1) {
       values[v.name] = current[0];
     } else {

@@ -65,6 +65,7 @@ type TemplateVar struct {
 	Current    []string `json:"current,omitempty"`
 	Multi      bool     `json:"multi,omitempty"`
 	IncludeAll bool     `json:"includeAll,omitempty"`
+	AllValue   string   `json:"allValue,omitempty"`
 }
 
 // HealthInfo is Grafana's GET /api/health response: reachability plus the
@@ -129,6 +130,7 @@ type rawTemplateVar struct {
 	Query      json.RawMessage `json:"query"`
 	Multi      bool            `json:"multi"`
 	IncludeAll bool            `json:"includeAll"`
+	AllValue   string          `json:"allValue"`
 	Current    rawCurrent      `json:"current"`
 }
 

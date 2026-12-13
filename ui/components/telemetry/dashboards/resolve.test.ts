@@ -27,6 +27,22 @@ describe('buildVarValues', () => {
     });
   });
 
+  it('uses custom All only for saved All selections in a workload matcher', () => {
+    const workload = { type: 'query', includeAll: true, allValue: '()' };
+    const values = buildVarValues([
+      { ...workload, name: 'Deployment', current: ['$__all'] },
+      { ...workload, name: 'Statefulset', current: ['api'] },
+      { ...workload, name: 'Daemonset', current: ['$__all'] },
+      { ...workload, name: 'unset', current: [] },
+      { ...workload, name: 'blank', current: ['$__all'], allValue: '' },
+    ]);
+    expect(values.unset).toBe('.*');
+    expect(values.blank).toBe('.*');
+    expect(resolveExpr('up{pod=~"^$Deployment$Statefulset$Daemonset.*$"}', values, win)).toBe(
+      'up{pod=~"^()api().*$"}',
+    );
+  });
+
   it('escapes regex metacharacters in multi-value selections', () => {
     const vars: TemplateVar[] = [
       { name: 'cluster', type: 'query', current: ['prod.eu', 'dev'], multi: true },
