@@ -48,6 +48,7 @@ export const MenuComponent = ({ options = [] }) => {
         {options.map((option) => (
           <CustomTooltip key={option.title} title={option.title}>
             <IconButton
+              aria-label={option.title}
               sx={{
                 padding: '0.15rem',
               }}
@@ -72,8 +73,19 @@ export const MenuComponent = ({ options = [] }) => {
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center' }} onClick={handleClick}>
-        <CustomTooltip title="Quick Actions">
+      <CustomTooltip title="Quick Actions">
+        <IconButton
+          aria-label="Quick Actions"
+          aria-expanded={open}
+          aria-haspopup="menu"
+          sx={{
+            padding: 0,
+            display: 'flex',
+            alignItems: 'center',
+          }}
+          style={{ cursor: 'pointer' }}
+          onClick={handleClick}
+        >
           <MoreVert
             style={{
               cursor: 'pointer',
@@ -81,8 +93,8 @@ export const MenuComponent = ({ options = [] }) => {
               ...iconMedium,
             }}
           />
-        </CustomTooltip>
-      </div>
+        </IconButton>
+      </CustomTooltip>
       <Menu
         id="long-menu"
         anchorEl={anchorEl}
@@ -112,6 +124,7 @@ export const MenuComponent = ({ options = [] }) => {
             <StyledMenuDiv>
               <CustomTooltip key={option.title} title={option.title}>
                 <StyledMenuItem
+                  aria-label={option.title}
                   disabled={option.disabled}
                   key={option.title}
                   onClick={(event) => {
