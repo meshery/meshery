@@ -220,6 +220,7 @@ export function quotedRegexValue(value: string, quote: string): string {
 
 /** Resolve time macros and template variables in a Grafana dashboard query. */
 export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
+  if (!expr.includes('$') && !expr.includes('[[')) return expr;
   const macros = timeMacros(window);
   let out = expr;
   for (const [macro, value] of Object.entries(macros)) {
@@ -275,16 +276,16 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
   const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';
   const gap = '\\s*(?:#[^\\r\\n]*[\\r\\n]\\s*)*';
-  const matcher = `(?<name>${label})(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral})`;
-  const fragments = new RegExp(
-    [matcher, '#[^\\r\\n]*', stringLiteral, known.source, unknown.source].join('|'),
-    'g',
-  );
+  // Always consume the whole label, even when no exact matcher follows it.
+  const matcher = `(?<name>${label})(?:(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral}))?`;
+  const fragments = new RegExp([matcher, '#[^\\r\\n]*', unknown.source].join('|'), 'g');
   return interpolate(out, fragments, (match) => {
     const { name = '', before, op, after, quoted = '' } = match.groups!;
     const source = match[0];
     if (!op) {
-      if (source.startsWith('#')) return [source];
+      if (source.startsWith('#') || (!source.includes('$') && !source.includes('[['))) {
+        return [source];
+      }
       const quote = /^["'\x60]/.test(source) ? source[0]! : '';
       return customParts(substituteOrdinary(source), quote).map(textOf);
     }

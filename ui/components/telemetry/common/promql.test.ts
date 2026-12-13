@@ -153,6 +153,16 @@ describe('expandTimeMacros', () => {
 });
 
 describe('resolveExpr', () => {
+  it('preserves a long metric identifier with static, templated and quoted matcher names', () => {
+    const metric = 'container_' + 'network_receive_'.repeat(64) + 'bytes_total';
+    const plain = `sum by (namespace) (rate(${metric}{job="kubelet"}[5m]))`;
+    expect(resolveExpr(plain, {}, win)).toBe(plain);
+    const expr = metric + '{kube_[[dimension]]="$job","k8s.$dimension"=~"$job"}';
+    expect(resolveExpr(expr, { dimension: 'namespace', job: 'kubelet' }, win)).toBe(
+      metric + '{kube_namespace="kubelet","k8s.namespace"=~"kubelet"}',
+    );
+  });
+
   it('substitutes time macros', () => {
     expect(resolveExpr('rate(x[$__rate_interval])', {}, win)).toBe('rate(x[60s])');
     expect(resolveExpr('x[$__interval]', {}, win)).toBe('x[15s]');
