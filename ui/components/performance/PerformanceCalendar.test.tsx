@@ -154,6 +154,25 @@ describe.each(['day', 'week'])('%s view', (view) => {
     });
   });
 
+  it('includes the repeated closing hour in a run clipped to its first day', () => {
+    vi.stubEnv('TZ', 'America/Santiago');
+    const durationMs = 62 * 60_000;
+    const ordinary = renderTimeGrid(view, [
+      savedRun('Ordinary overnight', '2024-04-05T22:59:00-03:00', durationMs),
+    ]);
+    const controlHeight = parseFloat(ordinary('Ordinary overnight').style.height);
+    expect(controlHeight).toBeGreaterThan(0);
+
+    const rollback = renderTimeGrid(view, [
+      savedRun('Rollback overnight', '2024-04-06T23:59:00-03:00', durationMs),
+    ]);
+    expect(parseFloat(rollback('Rollback overnight').style.height)).toBeCloseTo(controlHeight, 5);
+    expect(calendar.mock.lastCall![0].events[0]).toMatchObject({
+      start: new Date('2024-04-06T23:59:00-03:00'),
+      end: new Date('2024-04-07T00:01:00-04:00'),
+    });
+  });
+
   it('keeps a full calendar day in the all-day row across a rollback', () => {
     vi.stubEnv('TZ', 'America/Havana');
     const event = renderTimeGrid(view, [
