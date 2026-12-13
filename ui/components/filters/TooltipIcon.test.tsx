@@ -9,8 +9,8 @@ vi.mock('@sistent/sistent', () => ({
       {children}
     </div>
   ),
-  IconButton: ({ children, onClick, disabled }: any) => (
-    <button onClick={onClick} disabled={disabled}>
+  IconButton: ({ children, onClick, disabled, 'aria-label': ariaLabel }: any) => (
+    <button onClick={onClick} disabled={disabled} aria-label={ariaLabel}>
       {children}
     </button>
   ),
@@ -39,5 +39,13 @@ describe('TooltipIcon', () => {
     );
     await user.click(screen.getByRole('button'));
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+  it('exposes the title as an accessible name on the button', () => {
+    render(
+      <TooltipIcon onClick={() => {}} title="Enter Fullscreen">
+        <span>FS</span>
+      </TooltipIcon>,
+    );
+    expect(screen.getByRole('button', { name: /enter fullscreen/i })).toBeInTheDocument();
   });
 });
