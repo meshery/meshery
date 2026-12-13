@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -103,6 +104,13 @@ func staticUUID(seed interface{}) uuid.UUID {
 
 // matchName checks if a component name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match.
+const maxCachedRegexPatterns = 128
+
+var (
+	regexCacheMu sync.RWMutex
+	regexCache   = make(map[string]*regexp.Regexp)
+)
+
 func matchName(name, pattern string) bool {
 	if pattern == "*" {
 		return true
@@ -110,8 +118,31 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString(pattern, name)
-	return err == nil && matched
+
+	regexCacheMu.RLock()
+	compiled, ok := regexCache[pattern]
+	regexCacheMu.RUnlock()
+
+	if !ok {
+		var err error
+		compiled, err = regexp.Compile(pattern)
+		if err != nil {
+			return false
+		}
+
+		regexCacheMu.Lock()
+		if cached, exists := regexCache[pattern]; exists {
+			compiled = cached
+		} else {
+			if len(regexCache) >= maxCachedRegexPatterns {
+				clear(regexCache)
+			}
+			regexCache[pattern] = compiled
+		}
+		regexCacheMu.Unlock()
+	}
+
+	return compiled.MatchString(name)
 }
 
 // getMapString safely retrieves a string value from a map.
@@ -181,7 +212,6 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	}
 	return results
 }
-
 
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
@@ -309,5 +339,3 @@ func toGenericMap(v interface{}) (map[string]interface{}, error) {
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-
-
