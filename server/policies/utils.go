@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/gofrs/uuid"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
@@ -261,6 +262,45 @@ func getModelsInDesign(design *pattern.PatternFile) []string {
 	return names
 }
 
+// newestRegisteredVersions returns the newest version of each model in modelSet
+// among allRels. The registry can hold several versions of a model, and each
+// version's copy of a relationship would otherwise be identified again.
+func newestRegisteredVersions(allRels []*relationship.RelationshipDefinition, modelSet map[string]bool) map[string]string {
+	newest := make(map[string]string, len(modelSet))
+	for _, rel := range allRels {
+		name := rel.Model.Name
+		if !modelSet[name] {
+			continue
+		}
+		version := rel.Model.Model.Version
+		if current, ok := newest[name]; !ok || versionLess(current, version) {
+			newest[name] = version
+		}
+	}
+	return newest
+}
+
+// versionLess is the order core_utils.version_less defines in Rego: semver
+// precedence first, versions that are not semver below all that are, and string
+// order to break the remaining ties.
+func versionLess(a, b string) bool {
+	va, aErr := semver.StrictNewVersion(strings.TrimPrefix(a, "v"))
+	vb, bErr := semver.StrictNewVersion(strings.TrimPrefix(b, "v"))
+	switch {
+	case aErr == nil && bErr == nil:
+		if c := va.Compare(vb); c != 0 {
+			return c < 0
+		}
+		return a < b
+	case aErr == nil:
+		return false
+	case bErr == nil:
+		return true
+	default:
+		return a < b
+	}
+}
+
 // filterRelationshipsInScope filters relationships to those matching models in the design.
 func filterRelationshipsInScope(
 	allRels []*relationship.RelationshipDefinition,
@@ -281,9 +321,11 @@ func filterRelationshipsInScope(
 		}
 	}
 
+	newest := newestRegisteredVersions(allRels, modelSet)
+
 	var result []*relationship.RelationshipDefinition
 	for _, rel := range allRels {
-		if !modelSet[rel.Model.Name] {
+		if !modelSet[rel.Model.Name] || rel.Model.Model.Version != newest[rel.Model.Name] {
 			continue
 		}
 		if layerPrefs != nil {

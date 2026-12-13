@@ -348,6 +348,8 @@ During evaluation, in addition to the input design, the evaluation engine has ac
 
 Currently, the filtering logic includes only relationships from models that are already part of the design. For example, if the design consists solely of Kubernetes components, relationships from the AWS model will not be loaded for evaluation.
 
+When more than one version of a model is registered (for example, after importing another version of a model), only the relationships of the newest registered version of that model are evaluated, so the same relationship is not identified once per version. Versions are ordered by [semantic version](https://semver.org) precedence, with a leading `v` ignored; versions that are not valid semantic versions rank below those that are and are ordered by string comparison among themselves.
+
 Beyond this automatic filtering, relationship evaluation can also be selectively disabled within the design. This is achieved by setting preferences to false for specific relationship categories, defined by their kind, type, and subtype.
 
 ![Meshery Relationship](./images/relationship-evaluation-flow.svg)

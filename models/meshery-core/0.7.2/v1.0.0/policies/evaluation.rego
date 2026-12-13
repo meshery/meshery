@@ -1,6 +1,7 @@
 package relationship_evaluation_policy
 
 import data.actions
+import data.core_utils
 import data.eval
 
 import rego.v1
@@ -47,6 +48,19 @@ is_rel_disabled(rel) if {
 	not is_rel_enabled(rel)
 }
 
+relationship_model_version(rel) := object.get(rel, ["model", "model", "version"], "")
+
+# The registry can hold several versions of a model, and each version's copy of a
+# relationship would be identified again, so only the newest version is evaluated.
+newest_registered_version[name] := version if {
+	some name in {model.name | some model in models_in_design}
+	versions := {relationship_model_version(rel) | some rel in data.relationships; rel.model.name == name}
+	some version in versions
+	every other in versions {
+		not core_utils.version_less(version, other)
+	}
+}
+
 relationships_to_evaluate_against := {rel |
 	some rel in data.relationships
 	some model in models_in_design
@@ -54,6 +68,7 @@ relationships_to_evaluate_against := {rel |
 
 	# print("rel_key",rel_key)
 	model.name == rel.model.name
+	relationship_model_version(rel) == newest_registered_version[rel.model.name]
 	is_rel_enabled(rel) == true
 	# print("model implicated and rel is enabled",model.name,rel_key)
 	# print("is_rel_enabled",rel_key,is_rel_enabled(rel))

@@ -22,6 +22,47 @@ static_uuid(seed) := id if {
 	id := uuid.rfc4122(sprintf("%s%s", [seed]))
 }
 
+# Semantic Versioning 2.0.0 grammar (https://semver.org) with an optional leading "v".
+# The semver builtins alone accept leading zeros, which Go's strict parser rejects,
+# and older OPA releases reject the "v" prefix.
+semver_pattern := concat("", [
+	`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)`,
+	`(-(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?`,
+	`(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`,
+])
+
+is_semver(version) if {
+	regex.match(semver_pattern, version)
+	semver.is_valid(trim_prefix(version, "v"))
+}
+
+# version_less is a total order over version strings, mirrored by versionLess in
+# server/policies: semver precedence first, versions that are not semver below
+# all that are, and string order to break the remaining ties.
+version_less(a, b) if {
+	is_semver(a)
+	is_semver(b)
+	semver.compare(trim_prefix(a, "v"), trim_prefix(b, "v")) < 0
+}
+
+version_less(a, b) if {
+	is_semver(a)
+	is_semver(b)
+	semver.compare(trim_prefix(a, "v"), trim_prefix(b, "v")) == 0
+	a < b
+}
+
+version_less(a, b) if {
+	not is_semver(a)
+	is_semver(b)
+}
+
+version_less(a, b) if {
+	not is_semver(a)
+	not is_semver(b)
+	a < b
+}
+
 object_get_nested(obj, path, default_value) := current_value if {
 	stringfied_path := [sprintf("%v", [v]) | some v in path]
 	[current_path, current_value] := walk(obj)
