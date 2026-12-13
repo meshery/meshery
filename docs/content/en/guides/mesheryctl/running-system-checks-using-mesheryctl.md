@@ -24,6 +24,12 @@ mesheryctl system check --preflight
 
 It ends with `Meshery prerequisites met` or `Meshery prerequisites not met`. Only the checks for your context's platform count toward that result. For example, a failed Kubernetes check does not fail the preflight when your context's platform is `docker`.
 
+When the prerequisites are not met, the command also exits with a non-zero status and error `mesheryctl-1279`, so a script or CI job can stop before it deploys Meshery:
+
+```bash
+mesheryctl system check --preflight && mesheryctl system start
+```
+
 ## Check a running deployment
 
 Run `mesheryctl system check` with no flags after you deploy Meshery:

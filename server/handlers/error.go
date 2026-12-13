@@ -484,7 +484,11 @@ func ErrRetrieveUserToken(err error) error {
 }
 
 func ErrFailToSave(err error, obj string) error {
-	return errors.New(ErrFailToSaveCode, errors.Alert, []string{"Failed to Save: ", obj}, []string{err.Error()}, []string{"Provider Database could be down or not reachable"}, []string{"Make sure provider is up and reachable"})
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	return errors.New(ErrFailToSaveCode, errors.Alert, []string{"Failed to Save: ", obj}, []string{errStr}, []string{"Provider Database could be down or not reachable"}, []string{"Make sure provider is up and reachable"})
 }
 
 // ErrMeshsyncReconcile reports a failure to (re)deploy MeshSync for a
@@ -755,7 +759,11 @@ func ErrCleanupCertificate(err error, obj string) error {
 }
 
 func ErrGetEvents(err error) error {
-	return errors.New(ErrGetEventsCode, errors.Alert, []string{"Could not retrieve events"}, []string{err.Error()}, []string{"Request contains unknown query variables.", "Database is not reachable or corrupt."}, []string{"Check the request URL and try again."})
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	return errors.New(ErrGetEventsCode, errors.Alert, []string{"Could not retrieve events"}, []string{errStr}, []string{"Request contains unknown query variables.", "Database is not reachable or corrupt."}, []string{"Check the request URL and try again."})
 }
 
 // ErrRetrieveEventTypes wraps failures from provider.GetEventTypes — the

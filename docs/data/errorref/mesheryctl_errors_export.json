@@ -2324,6 +2324,15 @@
         "short_description": "Prerequisite check failed for registry generate",
         "probable_cause": "Prerequisites to run registry generate were not met",
         "suggested_remediation": "Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery\nCheck your git remote configuration with 'git remote -v'\nNavigate to the root directory of your Meshery fork before running this command"
+      },
+      "1279": {
+        "name": "ErrPrerequisitesNotMetCode",
+        "code": "1279",
+        "severity": "Alert",
+        "long_description": "One or more preflight checks failed for the platform of the current context",
+        "short_description": "Meshery prerequisites not met",
+        "probable_cause": "Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version.",
+        "suggested_remediation": "Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."
       }
     }
   }
