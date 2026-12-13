@@ -974,3 +974,63 @@ func TestWorkspacePersisterAssignUnassignLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspacePersisterGetWorkspaces_OwnerOrder(t *testing.T) {
+	dbHandler := newWorkspaceTestDB(t)
+	if err := dbHandler.AutoMigrate(&workspace.Workspace{}); err != nil {
+		t.Fatalf("failed to auto-migrate schemas workspace: %v", err)
+	}
+	persister := &WorkspacePersister{DB: dbHandler}
+	orgID := uuid.Must(uuid.NewV4())
+	now := time.Now().UTC().Round(time.Second)
+
+	seed := []struct {
+		name      string
+		owner     string
+		updatedAt time.Time
+	}{
+		{"owner-aaaa", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", now},
+		{"owner-1111", "11111111-1111-4111-8111-111111111111", now.Add(-time.Hour)},
+		{"owner-5555", "55555555-5555-4555-8555-555555555555", now.Add(-2 * time.Hour)},
+	}
+	for _, s := range seed {
+		owner := core.Uuid(uuid.Must(uuid.FromString(s.owner)))
+		ws := workspace.Workspace{
+			ID:             uuid.Must(uuid.NewV4()),
+			CreatedAt:      now,
+			UpdatedAt:      s.updatedAt,
+			Name:           s.name,
+			Metadata:       core.Map{},
+			OrganizationID: orgID,
+			Owner:          &owner,
+		}
+		if err := dbHandler.Create(&ws).Error; err != nil {
+			t.Fatalf("failed to persist workspace %s: %v", s.name, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		order string
+		want  []string
+	}{
+		{"owner asc", []string{"owner-1111", "owner-5555", "owner-aaaa"}},
+		{"owner desc", []string{"owner-aaaa", "owner-5555", "owner-1111"}},
+	} {
+		got, err := persister.GetWorkspaces(orgID.String(), "", tc.order, "0", "10", "")
+		if err != nil {
+			t.Fatalf("GetWorkspaces(%q): %v", tc.order, err)
+		}
+		body := string(got)
+		last := -1
+		for _, name := range tc.want {
+			idx := strings.Index(body, name)
+			if idx < 0 {
+				t.Fatalf("order %q: %s missing in %s", tc.order, name, body)
+			}
+			if idx < last {
+				t.Errorf("order %q: %s out of place in %s", tc.order, name, body)
+			}
+			last = idx
+		}
+	}
+}
