@@ -3,7 +3,7 @@
 .flex {
   display: grid;
   // justify-content: space-evenly;
-  gap: var(--col-gap);
+  gap: 1.5rem;
   grid-template-columns: 1fr 1fr;
 
   @media (max-width: 768px) {

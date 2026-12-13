@@ -48,8 +48,7 @@
       text-align: left;
     }
     td.details {
-      background-color: #fafafa;
-      cursor:text;
+      cursor: text;
     }
     .edge_test_text{
       margin-right: 20px;
@@ -70,12 +69,27 @@
       background-color: #6c757d !important;
       color: white !important;
     }
-    #test-table tbody tr {
+    #test-table .status-passing,
+    #test-table .status-partial {
+      color: #212529 !important;
+    }
+    body:not(.dark-mode) #test-table tbody tr {
+      background-color: var(--color-primary-light) !important;
+      color: var(--color-secondary-dark);
+      cursor: pointer;
+    }
+    body:not(.dark-mode) #test-table tbody tr.test-details {
+      background-color: var(--color-primary-medium) !important;
+    }
+    body:not(.dark-mode) #test-table .hidden-details table tr {
+      background-color: transparent !important;
+    }
+    body.dark-mode #test-table tbody tr {
       background-color: #3a3f47 !important;
       color: #ccc;
       cursor: pointer;
     }
-    #test-table tbody tr:hover {
+    body.dark-mode #test-table tbody tr:hover {
       background-color: #3a3f47 !important;
       color: #ccc;
     }

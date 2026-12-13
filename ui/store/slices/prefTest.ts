@@ -45,15 +45,15 @@ const prefTestSlice = createSlice({
       if (!isPlainObject(payload)) {
         return;
       }
-      state.loadTestPref =
-        payload.ts instanceof Date ? { ...payload, ts: payload.ts.getTime() } : payload;
+      const ts = payload.ts instanceof Date ? payload.ts.getTime() : payload.ts;
+      state.loadTestPref = { ...payload, ts };
     },
     updateLoadTest: (state, action) => {
       const payload = action.payload?.loadTest;
       if (!isPlainObject(payload)) {
         return;
       }
-      state.loadTest = payload;
+      state.loadTest = { ...payload };
     },
     updateResultsSelection: (state, action) => {
       const page = action.payload?.page;
@@ -62,9 +62,9 @@ const prefTestSlice = createSlice({
       }
       const results = action.payload?.results;
       if (isPlainObject(results) && Object.keys(results).length > 0) {
-        state.results_selection[page] = results;
+        state.results_selection[String(page)] = { ...results };
       } else {
-        delete state.results_selection[page];
+        delete state.results_selection[String(page)];
       }
     },
     clearResultsSelection: (state) => {

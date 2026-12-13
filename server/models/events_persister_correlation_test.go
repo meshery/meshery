@@ -153,6 +153,15 @@ func storedEvents(t *testing.T, p *EventsPersister, owner core.Uuid) []events.Ev
 	return rows
 }
 
+func cleanupPostgresEvents(t *testing.T, p *EventsPersister, owner core.Uuid) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := p.DB.Where("owner = ?", owner).Delete(&events.Event{}).Error; err != nil {
+			t.Errorf("clean up PostgreSQL events: %v", err)
+		}
+	})
+}
+
 // count and timeOf read optional fields without dereferencing nil, so a failing
 // assertion reports instead of panicking and hiding the tests after it.
 func count(n *int) int {
@@ -186,6 +195,7 @@ type postgresPersistResult struct {
 func TestPersistCorrelatedEventPostgresConcurrentCreates(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
 	key := "meshery-server/postgres/concurrent-open"
 	const writers = 8
 	start := make(chan struct{})
@@ -273,6 +283,7 @@ func TestPersistCorrelatedEventPostgresLocksAreScopedToOwnerAndKey(t *testing.T)
 func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T) {
 	p, _ := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
 	event := conditionEvent(owner, "meshery-server/postgres/concurrent-replay", "same event").Build()
 	const retries = 8
 	start := make(chan struct{})
@@ -314,6 +325,7 @@ func TestPersistCorrelatedEventPostgresSameIDIsReplayedConcurrently(t *testing.T
 func TestPersistCorrelatedEventPostgresDoesNotOverwriteResolvedRow(t *testing.T) {
 	p, applicationName := newPostgresCorrelationTestPersister(t)
 	owner := mustUUID(t)
+	cleanupPostgresEvents(t, p, owner)
 	key := "meshery-server/postgres/concurrent-resolution"
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	opened := mustPersist(t, p, conditionEvent(owner, key, "open").
