@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/server/internal/graphql/dataloader"
 	"github.com/meshery/meshery/server/internal/graphql/model"
@@ -18,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 type mockResolverProvider struct {
@@ -28,9 +31,27 @@ func (m *mockResolverProvider) GetGenericPersister() *database.Handler {
 	return m.dbHandler
 }
 
-func setupResolverTestDB(t *testing.T) *database.Handler {
+type resolverQueryCountingLogger struct {
+	count *int64
+}
+
+func (l *resolverQueryCountingLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
+	return l
+}
+func (l *resolverQueryCountingLogger) Info(context.Context, string, ...interface{})  {}
+func (l *resolverQueryCountingLogger) Warn(context.Context, string, ...interface{})  {}
+func (l *resolverQueryCountingLogger) Error(context.Context, string, ...interface{}) {}
+func (l *resolverQueryCountingLogger) Trace(_ context.Context, _ time.Time, _ func() (string, int64), _ error) {
+	atomic.AddInt64(l.count, 1)
+}
+
+func openResolverTestDB(t *testing.T, log gormlogger.Interface) *database.Handler {
 	t.Helper()
-	gdb, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	cfg := &gorm.Config{}
+	if log != nil {
+		cfg.Logger = log
+	}
+	gdb, err := gorm.Open(sqlite.Open(":memory:"), cfg)
 	require.NoError(t, err)
 
 	sqlDB, err := gdb.DB()
@@ -47,6 +68,17 @@ func setupResolverTestDB(t *testing.T) *database.Handler {
 	require.NoError(t, err)
 
 	return &database.Handler{DB: gdb}
+}
+
+func setupResolverTestDB(t *testing.T) *database.Handler {
+	t.Helper()
+	return openResolverTestDB(t, nil)
+}
+
+func setupCountingResolverTestDB(t *testing.T) (*database.Handler, *int64) {
+	t.Helper()
+	var queryCount int64
+	return openResolverTestDB(t, &resolverQueryCountingLogger{count: &queryCount}), &queryCount
 }
 
 func seedResolverService(t *testing.T, db *database.Handler, id, clusterID, name, namespace string) {
@@ -232,4 +264,41 @@ func TestGetAvailableAddons_FallbackWithoutLoader(t *testing.T) {
 	assert.Equal(t, model.MeshTypeAllMesh.String(), addons[0].Owner)
 	assert.Equal(t, "grafana", addons[1].Name)
 	assert.Equal(t, model.MeshTypeIstio.String(), addons[1].Owner)
+}
+
+func TestGetAvailableAddons_EmptyClusterIDs_NoDBQueries(t *testing.T) {
+	dbHandler, queryCount := setupCountingResolverTestDB(t)
+	seedResolverService(t, dbHandler, "svc-empty-test", "c-1", "grafana", "istio-system")
+
+	prov := &mockResolverProvider{dbHandler: dbHandler}
+	r := newTestResolver(t)
+
+	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return prov
+	})
+	var dlCtx context.Context
+	mw(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		dlCtx = req.Context()
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", nil))
+
+	for _, ctxCase := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{name: "DataLoader context", ctx: dlCtx},
+		{name: "fallback context without DataLoader", ctx: context.Background()},
+	} {
+		t.Run(ctxCase.name, func(t *testing.T) {
+			for _, cids := range [][]string{nil, {}, {""}} {
+				atomic.StoreInt64(queryCount, 0)
+				addons, err := r.getAvailableAddons(ctxCase.ctx, prov, &model.ServiceMeshFilter{
+					K8sClusterIDs: cids,
+				})
+				require.NoError(t, err)
+				assert.NotNil(t, addons)
+				assert.Empty(t, addons)
+				assert.Zero(t, atomic.LoadInt64(queryCount))
+			}
+		})
+	}
 }

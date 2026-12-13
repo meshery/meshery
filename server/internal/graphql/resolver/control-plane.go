@@ -18,18 +18,8 @@ func (r *Resolver) getControlPlanes(ctx context.Context, provider models.Generic
 	}
 	var cids []string
 	if len(filter.K8sClusterIDs) != 0 {
-		cids = filter.K8sClusterIDs
+		cids = model.DedupClusterIDs(filter.K8sClusterIDs)
 	}
-
-	seenCids := make(map[string]struct{}, len(cids))
-	uniqCids := make([]string, 0, len(cids))
-	for _, c := range cids {
-		if _, ok := seenCids[c]; !ok {
-			seenCids[c] = struct{}{}
-			uniqCids = append(uniqCids, c)
-		}
-	}
-	cids = uniqCids
 
 	loader := dataloader.For(ctx)
 	if loader != nil && loader.ControlPlaneLoader != nil && len(cids) > 0 {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/meshery/meshery/server/internal/graphql/dataloader"
@@ -116,6 +118,72 @@ func TestGetControlPlanes_AllMeshIncludesCiliumWithoutKubeSystemFalsePositives(t
 			assert.Equal(t, "cilium-agent-alpha", byNameNil["cilium_service_mesh"][0].Name)
 			require.Len(t, byNameNil["istio"], 1)
 			assert.Equal(t, "istiod-1", byNameNil["istio"][0].Name)
+		})
+	}
+}
+
+func TestGetControlPlanes_EmptyClusterIDs_NoDBQueries(t *testing.T) {
+	db, queryCount := setupCountingResolverTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	specBytes, err := encoding.Marshal(corev1.PodSpec{
+		Containers: []corev1.Container{{Name: "discovery", Image: "docker.io/istio/pilot:1.20.0"}},
+	})
+	require.NoError(t, err)
+	statusBytes, err := encoding.Marshal(corev1.PodStatus{Phase: corev1.PodRunning})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "cp-empty-istio-1",
+		Kind:      "Pod",
+		ClusterID: "cluster-1",
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			ID:        "cp-empty-istio-1",
+			Name:      "istiod-1",
+			Namespace: "istio-system",
+			UID:       "uid-cp-empty-istio-1",
+			ClusterID: "cluster-1",
+		},
+		Spec:   &meshsyncmodel.KubernetesResourceSpec{ID: "cp-empty-istio-1", Attribute: string(specBytes)},
+		Status: &meshsyncmodel.KubernetesResourceStatus{ID: "cp-empty-istio-1", Attribute: string(statusBytes)},
+	}).Error)
+
+	provider := &mockResolverProvider{dbHandler: db}
+	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return provider
+	})
+	var dlCtx context.Context
+	mw(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		dlCtx = req.Context()
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", nil))
+
+	r := &Resolver{}
+	allMeshType := model.MeshTypeAllMesh
+
+	for _, ctxCase := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{name: "DataLoader context", ctx: dlCtx},
+		{name: "fallback context without DataLoader", ctx: context.Background()},
+	} {
+		t.Run(ctxCase.name, func(t *testing.T) {
+			for _, cids := range [][]string{nil, {}, {""}} {
+				atomic.StoreInt64(queryCount, 0)
+				res, err := r.getControlPlanes(ctxCase.ctx, provider, &model.ServiceMeshFilter{
+					Type:          &allMeshType,
+					K8sClusterIDs: cids,
+				})
+				require.NoError(t, err)
+				require.Len(t, res, len(model.AllMeshType))
+				for i, selector := range model.AllMeshType {
+					assert.Equal(t, strings.ToLower(selector.String()), res[i].Name)
+					assert.NotNil(t, res[i].Members)
+					assert.Empty(t, res[i].Members)
+				}
+				assert.Zero(t, atomic.LoadInt64(queryCount))
+			}
 		})
 	}
 }
