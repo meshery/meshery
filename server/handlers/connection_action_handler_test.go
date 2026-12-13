@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -499,5 +500,88 @@ func TestPerformConnectionAction_FlushMeshsync_NilHandlerPreservesCache(t *testi
 	}
 	if count != 1 {
 		t.Errorf("cached MeshSync resource count = %d, want 1; nil-handler flush must preserve cache", count)
+	}
+}
+
+type nilConnectionByIDProvider struct {
+	*controllersConfigFakeProvider
+	statusCode int
+	err        error
+}
+
+func (p *nilConnectionByIDProvider) GetConnectionByID(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+	return nil, p.statusCode, p.err
+}
+
+func TestPerformConnectionAction_NilConnectionOrError_DoesNotPanic(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		statusCode int
+		err        error
+		withLogger bool
+		wantStatus int
+	}{
+		{
+			name:       "setMeshsyncMode 404 with nil error",
+			body:       `{"action":"setMeshsyncMode","mode":"operator"}`,
+			statusCode: http.StatusNotFound,
+			withLogger: true,
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "setMeshsyncMode 200 with nil connection and nil error normalizes to 404",
+			body:       `{"action":"setMeshsyncMode","mode":"operator"}`,
+			statusCode: http.StatusOK,
+			withLogger: false,
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "flushMeshsync 404 with nil error",
+			body:       `{"action":"flushMeshsync"}`,
+			statusCode: http.StatusNotFound,
+			withLogger: true,
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "flushMeshsync zero status with provider error normalizes to 500",
+			body:       `{"action":"flushMeshsync"}`,
+			statusCode: 0,
+			err:        stderrors.New("backend unreachable"),
+			withLogger: false,
+			wantStatus: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{config: &models.HandlerConfig{}}
+			if tc.withLogger {
+				h.log = newTestLogger(t)
+			}
+			provider := &nilConnectionByIDProvider{
+				controllersConfigFakeProvider: newControllersConfigFakeProvider(),
+				statusCode:                    tc.statusCode,
+				err:                           tc.err,
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/integrations/connections/"+connID.String()+"/actions",
+				strings.NewReader(tc.body),
+			)
+			req = withToken(mux.SetURLVars(req, map[string]string{"connectionId": connID.String()}))
+			rec := httptest.NewRecorder()
+
+			h.PerformConnectionAction(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), ErrFailToSaveCode) {
+				t.Errorf("expected response body to contain %s, got: %s", ErrFailToSaveCode, rec.Body.String())
+			}
+		})
 	}
 }

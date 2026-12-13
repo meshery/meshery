@@ -176,6 +176,7 @@ mesheryctl system check --operator
 
 		runPreflightCheck := systemCheckFlags.Pre || systemCheckFlags.Preflight
 		if runPreflightCheck {
+			failure = 0
 			err := hc.RunPreflightHealthChecks()
 			if err != nil {
 				return err
@@ -189,6 +190,11 @@ mesheryctl system check --operator
 				suffix = "not met"
 			}
 			utils.Log.Info(fmt.Sprintf(output, prefix, suffix))
+			if failure > 0 {
+				// The checks above already explain what failed.
+				cmd.SilenceUsage = true
+				return ErrPrerequisitesNotMet(failure)
+			}
 			return nil
 		}
 
