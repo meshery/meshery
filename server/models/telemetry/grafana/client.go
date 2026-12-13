@@ -419,7 +419,7 @@ func normalizeBoard(d rawDashboard) *Board {
 		}
 		panelDS := datasourceUID(rp.Datasource)
 		for _, rt := range rp.Targets {
-			if strings.TrimSpace(rt.Expr) == "" {
+			if rt.Hide || strings.TrimSpace(rt.Expr) == "" {
 				continue
 			}
 			dsUID := datasourceUID(rt.Datasource)

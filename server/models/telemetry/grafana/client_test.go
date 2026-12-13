@@ -179,6 +179,37 @@ func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 	}
 }
 
+func TestGetBoardSkipsHiddenTargets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
+			{"id":43,"targets":[
+				{"refId":"A","expr":"node_filesystem_avail_bytes"},
+				{"refId":"B","expr":"node_filesystem_free_bytes","hide":true},
+				{"refId":"C","expr":"node_filesystem_size_bytes","hide":false}]},
+			{"id":44,"targets":[{"refId":"A","expr":"up","hide":true}]}
+		]}}`))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "node-exporter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Panels) != 2 || board.Panels[0].ID != 43 || board.Panels[1].ID != 44 {
+		t.Fatalf("expected both panels in order, got %+v", board.Panels)
+	}
+	want := []Target{
+		{RefID: "A", Expr: "node_filesystem_avail_bytes"},
+		{RefID: "C", Expr: "node_filesystem_size_bytes"},
+	}
+	if got := board.Panels[0].Targets; !reflect.DeepEqual(got, want) {
+		t.Errorf("mixed targets: got %+v, want %+v", got, want)
+	}
+	if got := board.Panels[1].Targets; len(got) != 0 {
+		t.Errorf("all-hidden panel: got %+v, want no targets", got)
+	}
+}
+
 func TestDatasourceUID(t *testing.T) {
 	cases := []struct {
 		name string
