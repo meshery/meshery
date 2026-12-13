@@ -33,18 +33,11 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	// Snapshot k8sContext, handler and credentials under setupLock to prevent
+	// Snapshot k8sContext and handler under setupLock to prevent
 	// races with concurrent RefreshK8sContext writes.
 	machinectx.setupLock.Lock()
 	k8sContext := machinectx.K8sContext
 	handler := machinectx.clientset
-	snapshotCreds := models.K8sContext{
-		Server:               k8sContext.Server,
-		Token:                k8sContext.Token,
-		CertificateAuthority: k8sContext.CertificateAuthority,
-		ClientCertificate:    k8sContext.ClientCertificate,
-		ClientKey:            k8sContext.ClientKey,
-	}
 	machinectx.setupLock.Unlock()
 
 	// The event is about the connection, so it names the connection once the
@@ -121,7 +114,7 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	if machinectx.K8sContext.ConnectionID != k8sContext.ConnectionID ||
 		machinectx.K8sContext.Server != k8sContext.Server ||
 		machinectx.clientset != handler ||
-		!k8sContextCredentialsEqual(machinectx.K8sContext, snapshotCreds) {
+		!k8sContextCredentialsEqual(machinectx.K8sContext, k8sContext) {
 		machinectx.setupLock.Unlock()
 		return machines.NoOp, nil, nil
 	}
