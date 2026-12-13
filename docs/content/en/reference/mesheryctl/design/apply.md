@@ -47,8 +47,6 @@ mesheryctl design apply [design-name]
 </div>
 </pre> 
 
-For saved-design name matching, see [the design command reference]({{< ref "reference/mesheryctl/design/_index.md" >}}#applying-or-deploying-a-saved-design-by-name).
-
 ## Options
 
 <pre class='codeblock-pre'>
@@ -76,6 +74,8 @@ For saved-design name matching, see [the design command reference]({{< ref "refe
 Usage of mesheryctl design apply
 ![pattern-apply-usage](../../../images/patternApply.png)
 
+
+{{< mesheryctl/design-name-match >}}
 ## See Also
 
 Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

@@ -16,13 +16,6 @@ Manage cloud native designs
 
 Manage cloud and cloud native infrastructure using predefined designs.
 
-## Applying or deploying a saved design by name
-
-`design apply [design-name]` and `design deploy [design-name]` look for an
-exact design-name match across search results. Case-sensitive matches take
-precedence; if none exist, the commands accept a case-insensitive match. If
-multiple designs match, you can choose which one to use.
-
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -114,6 +107,8 @@ mesheryctl design export [design-name | ID]
 </div>
 </pre>
 
+
+{{< mesheryctl/design-name-match >}}
 ## See Also
 
 Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

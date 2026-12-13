@@ -27,12 +27,9 @@ func exactNameMatches(patterns []models.MesheryPattern, name string) []models.Me
 	return fold
 }
 
-// fetchAllPatternPages collects every page of a design name search. The server
-// paginates the substring search (10 designs per page by default) and orders by
-// updated_at, so a single request can omit the exact design when many stored
-// names contain the search term. fetchPage is called with increasing page
-// numbers starting at 0 until every design counted by totalCount has been
-// gathered or a page comes back empty.
+// fetchAllPatternPages scans zero-based search pages until it collects
+// totalCount designs or receives an empty page. A page containing only
+// previously seen IDs ends the scan only at or beyond page totalCount.
 func fetchAllPatternPages(fetchPage func(page uint) (*models.PatternsAPIResponse, error)) ([]models.MesheryPattern, error) {
 	var all []models.MesheryPattern
 	positions := map[string]int{}
