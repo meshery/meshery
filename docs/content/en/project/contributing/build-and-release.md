@@ -298,7 +298,10 @@ Every PR which includes changes to the files under `install/kubernetes/` directo
 
 The same job additionally runs `install/scripts/check-operator-chart-appversions.sh`, which fails the PR when the `meshery-operator` chart and its `meshery-broker` and `meshery-meshsync` subcharts advertise different `appVersion` values. `helm lint` does not compare a parent chart's `appVersion` with its subcharts', so a subchart left behind on an older operator release passes lint while advertising an application it was never published alongside. Run the same check locally with `make helm-operator-lint`; the script's header explains what it accepts and why.
 
-The job also checks operator Ingress routing for both supported Ingress API versions. To run that check locally, use `python3 install/scripts/test_operator_ingress.py` with Helm on your path and PyYAML installed.
+The job also checks operator Ingress routing for both supported Ingress API
+versions. To run that check locally, use
+`python3 install/scripts/test_operator_ingress.py` with Helm on your path and
+PyYAML installed.
 
 ### Release Helm Charts to Github and Artifact Hub
 
