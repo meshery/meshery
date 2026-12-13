@@ -105,7 +105,6 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			// take the full refresh path.
 			if !k8sContextCredentialsEqual(m.K8sContext, newCtx) {
 				m.setupLock.Unlock()
-				return false, nil
 			}
 			if m.K8sContext.KubernetesServerID == nil {
 				prev := m.K8sContext

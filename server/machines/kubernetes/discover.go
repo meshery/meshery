@@ -33,13 +33,25 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
+	// Snapshot k8sContext, handler and credentials under setupLock to prevent
+	// races with concurrent RefreshK8sContext writes.
+	machinectx.setupLock.Lock()
 	k8sContext := machinectx.K8sContext
+	handler := machinectx.clientset
+	snapshotCreds := models.K8sContext{
+		Server:               k8sContext.Server,
+		Token:                k8sContext.Token,
+		CertificateAuthority: k8sContext.CertificateAuthority,
+		ClientCertificate:    k8sContext.ClientCertificate,
+		ClientKey:            k8sContext.ClientKey,
+	}
+	machinectx.setupLock.Unlock()
+
 	// The event is about the connection, so it names the connection once the
 	// machine context says which one it is.
 	if connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID); !connectionID.IsNil() {
 		eventBuilder.ActedUpon(connectionID)
 	}
-	handler := machinectx.clientset
 
 	if handler == nil {
 		err := fmt.Errorf("kubernetes client handler is nil")
@@ -104,10 +116,12 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	// any concurrent updates to other fields on the stored context.
 	machinectx.setupLock.Lock()
 	// Guard against stale snapshot: if the stored context changed between the
-	// top-of-Execute snapshot and now, discard this discovery result to avoid
-	// writing the old cluster's ID onto a refreshed context.
+	// snapshot and now, discard this discovery result to avoid writing the old
+	// cluster's ID onto a refreshed context.
 	if machinectx.K8sContext.ConnectionID != k8sContext.ConnectionID ||
-		machinectx.K8sContext.Server != k8sContext.Server {
+		machinectx.K8sContext.Server != k8sContext.Server ||
+		machinectx.clientset != handler ||
+		!k8sContextCredentialsEqual(machinectx.K8sContext, snapshotCreds) {
 		machinectx.setupLock.Unlock()
 		return machines.NoOp, nil, nil
 	}
