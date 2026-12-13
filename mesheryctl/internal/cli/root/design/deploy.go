@@ -122,7 +122,7 @@ mesheryctl design deploy -f [filepath] -s [source type]
 			fetchPage := func(page uint) (*models.PatternsAPIResponse, error) {
 				queryParams := url.Values{}
 				queryParams.Set("populate", "pattern_file")
-				queryParams.Set("search", url.QueryEscape(patternName))
+				queryParams.Set("search", patternName)
 				if page > 0 {
 					queryParams.Set("page", strconv.FormatUint(uint64(page), 10))
 				}
