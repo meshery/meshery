@@ -2,10 +2,12 @@ package relationships
 
 import (
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
@@ -112,8 +114,60 @@ func TestSearch_WithFlags(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --page '-1'")),
 		},
+		{
+			Name:          "Search registered relationships with --pagesize 0",
+			Args:          []string{"search", "--model", "kubernetes", "--pagesize", "0"},
+			Fixture:       "search.relationship.api.response.matching.result.golden",
+			ExpectError:   true,
+			ExpectedError: utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '0'")),
+		},
+		{
+			Name:          "Search registered relationships with a negative --pagesize",
+			Args:          []string{"search", "--model", "kubernetes", "--pagesize", "-1"},
+			Fixture:       "search.relationship.api.response.matching.result.golden",
+			ExpectError:   true,
+			ExpectedError: utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '-1'")),
+		},
 	}
 
 	mesheryctlflags.InitValidators(RelationshipCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, RelationshipCmd, tests, currDir, "relationships")
+}
+
+func TestSearchPageSizeRequest(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		args         []string
+		wantPageSize string
+	}{
+		{name: "default", args: []string{"search", "--model", "kubernetes", "--page", "1"}, wantPageSize: "10"},
+		{name: "custom", args: []string{"search", "--model", "kubernetes", "--page", "1", "--pagesize", "25"}, wantPageSize: "25"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			t.Cleanup(func() {
+				utils.StopMockery(t)
+				utils.ResetCommandFlags(RelationshipCmd, t)
+			})
+			mesheryctlflags.InitValidators(RelationshipCmd)
+			utils.TokenFlag = utils.GetToken(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+			var gotPageSize, gotPage string
+			response := utils.NewGoldenFile(t, "search.relationship.api.response.matching.result.golden", "fixtures").Load()
+			httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/registry/models/kubernetes/relationships", func(req *http.Request) (*http.Response, error) {
+				gotPageSize = req.URL.Query().Get("pagesize")
+				gotPage = req.URL.Query().Get("page")
+				return httpmock.NewStringResponse(http.StatusOK, response), nil
+			})
+
+			RelationshipCmd.SetArgs(tt.args)
+			if err := RelationshipCmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if gotPageSize != tt.wantPageSize || gotPage != "0" {
+				t.Fatalf("request used page=%q pagesize=%q; want page=0 pagesize=%s", gotPage, gotPageSize, tt.wantPageSize)
+			}
+		})
+	}
 }

@@ -47,6 +47,16 @@ mesheryctl relationship search [--kind &lt;kind&gt;] [--page &lt;int&gt;]
 </div>
 </pre> 
 
+Search relationships with a custom page size
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl relationship search [--kind &lt;kind&gt;] [--pagesize &lt;int&gt;]
+
+</div>
+</div>
+</pre>
+
 ## Options
 
 <pre class='codeblock-pre'>
@@ -55,6 +65,7 @@ mesheryctl relationship search [--kind &lt;kind&gt;] [--page &lt;int&gt;]
   -k, --kind string      (optional) Search relationships of a particular kind
   -m, --model string     (optional) Search relationships of a particular model name
   -p, --page int         (optional) Page number of results to fetch (default = 1) (default 1)
+      --pagesize int     (optional) Number of results per page (default = 10) (default 10)
   -s, --subtype string   (optional) Search relationships of a particular subtype
   -t, --type string      (optional) Search relationships of a particular type
 
