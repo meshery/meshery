@@ -103,11 +103,32 @@ function MesheryChart(props) {
 
   const handleSocialExpandClick = (e, chartData) => {
     setAnchorEl(e.currentTarget);
+    const singleRps = chartData?.options?.metadata?.qps?.display?.value?.split(' ')?.[1];
+    const singlePercentile = chartData?.percentiles?.[4]?.Value;
+    let rps = singleRps;
+    let percentile = singlePercentile;
+
+    if (rps == null || percentile == null) {
+      const fallbackResult = (Array.isArray(props.data) ? props.data : []).find(
+        (r) =>
+          typeof r?.ActualQPS === 'number' &&
+          Number.isFinite(r.ActualQPS) &&
+          r?.DurationHistogram?.Percentiles?.some(
+            (p) =>
+              p?.Percentile === 99.9 && typeof p?.Value === 'number' && Number.isFinite(p.Value),
+          ),
+      );
+      if (fallbackResult) {
+        rps = String(fallbackResult.ActualQPS);
+        const p999 = fallbackResult.DurationHistogram.Percentiles.find((p) => p?.Percentile === 99.9);
+        percentile = p999?.Value;
+      }
+    }
+
     setSocialMessage(
-      getSocialMessageForPerformanceTest(
-        chartData?.options?.metadata?.qps?.display?.value?.split(' ')?.[1] ?? '0',
-        chartData?.percentiles?.[4]?.Value ?? 0,
-      ),
+      rps != null && percentile != null
+        ? getSocialMessageForPerformanceTest(String(rps), percentile)
+        : 'Check out my Meshery performance test results with @mesheryio and @smp_spec!',
     );
     e.stopPropagation();
     setSocialExpand((prevState) => !prevState);
@@ -353,10 +374,10 @@ function MesheryChart(props) {
   }
 
   const resultsList = Array.isArray(props.data) ? props.data : [];
-  const hasExplicitEmptyHistogram = (r) =>
-    Array.isArray(r?.DurationHistogram?.Data) && r.DurationHistogram.Data.length === 0;
+  const hasEmptyHistogram = (r) =>
+    !Array.isArray(r?.DurationHistogram?.Data) || r.DurationHistogram.Data.length === 0;
   const emptyIndices = resultsList
-    .map((r, idx) => (hasExplicitEmptyHistogram(r) ? idx : -1))
+    .map((r, idx) => (hasEmptyHistogram(r) ? idx : -1))
     .filter((idx) => idx !== -1);
   const allResultsEmpty = resultsList.length > 0 && emptyIndices.length === resultsList.length;
   const partialEmptyNotice =
