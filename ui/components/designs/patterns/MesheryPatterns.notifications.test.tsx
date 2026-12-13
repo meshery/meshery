@@ -155,6 +155,8 @@ describe('MesheryPatterns publish schema notifications', () => {
 });
 
 describe('MesheryPatterns visibility', () => {
+  const AllDesigns = () => <MesheryPatterns hideVisibility />;
+
   afterEach(() => {
     delete query.des_vis;
   });
@@ -162,6 +164,7 @@ describe('MesheryPatterns visibility', () => {
   it.each([
     { Page: CatalogPage, vis: '', visibility: '["published"]', visible: ['shared'] },
     { Page: CatalogPage, vis: 'private', visibility: '["published"]', visible: ['shared'] },
+    { Page: AllDesigns, vis: 'private', visibility: '', visible: ['mine', 'shared'] },
     { Page: MesheryPatterns, vis: '', visibility: '', visible: ['mine', 'shared'] },
     { Page: MesheryPatterns, vis: 'private', visibility: '["private"]', visible: ['mine'] },
   ])(

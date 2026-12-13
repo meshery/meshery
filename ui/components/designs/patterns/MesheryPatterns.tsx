@@ -106,10 +106,8 @@ function MesheryPatterns({
     [updateTableState],
   );
 
-  const visibilityFilter =
-    hideVisibility && initialFilters.visibility !== 'All'
-      ? initialFilters.visibility
-      : tableState.filters.vis;
+  const fixedVisibility = initialFilters.visibility === 'All' ? '' : initialFilters.visibility;
+  const visibilityFilter = hideVisibility ? fixedVisibility : tableState.filters.vis;
 
   const modalRef = useRef();
   const [selectedRowData, setSelectedRowData] = useState(null);
