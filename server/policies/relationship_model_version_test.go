@@ -280,10 +280,13 @@ func TestVersionLess(t *testing.T) {
 	ascending := []string{
 		"",
 		"*",
+		"1.0.0-100000000000000000000",
+		"1.0.0-99999999999999999999",
 		"agent",
 		"datadog-3.227.1",
 		"v01.2.3",
 		"v1.2",
+		"1.0.0-999999999999999999",
 		"1.0.0-alpha",
 		"1.0.0-alpha.1",
 		"1.0.0-alpha.beta",
@@ -293,6 +296,7 @@ func TestVersionLess(t *testing.T) {
 		"1.0.0-rc.1",
 		"1.0.0",
 		"1.0.0+build.1",
+		"1.0.0+build.2",
 		"v1.0.0",
 		"v1.9.0",
 		"v1.10.0",
@@ -319,7 +323,7 @@ func TestVersionOrderMatchesRego(t *testing.T) {
 	for _, dir := range dirs {
 		versions[filepath.Base(dir)] = true
 	}
-	for _, v := range []string{"", "v1.0.0", "1.0.0", "1.0.0+build.1", "1.0.0-01", "v01.2.3", "1.0.0-rc.1", "1.0.0-alpha.10", "1.0.0-alpha.9", "vv1.0.0", "V1.0.0"} {
+	for _, v := range []string{"", "v1.0.0", "1.0.0", "1.0.0+build.1", "1.0.0-01", "v01.2.3", "1.0.0-rc.1", "1.0.0-alpha.10", "1.0.0-alpha.9", "vv1.0.0", "V1.0.0", "1.0.0+build.2", "1.0.0-999999999999999999", "1.0.0-99999999999999999999", "1.0.0-100000000000000000000", "100000000000000000000.0.0"} {
 		versions[v] = true
 	}
 	sorted := make([]string, 0, len(versions))

@@ -46,3 +46,17 @@ test_every_relationship_of_the_newest_version_is_evaluated if {
 
 	{rel.id | some rel in rels} == {"k8s-new", "k8s-new-2"}
 }
+
+test_relationship_without_model_version_does_not_shadow_newest if {
+	unversioned := {
+		"id": "k8s-unversioned",
+		"kind": "edge",
+		"type": "non-binding",
+		"subType": "network",
+		"model": {"name": "kubernetes"},
+	}
+	rels := relationship_evaluation_policy.relationships_to_evaluate_against with input as design
+		with data.relationships as array.concat(registered, [unversioned])
+
+	{rel.id | some rel in rels} == {"k8s-new"}
+}

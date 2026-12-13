@@ -286,21 +286,38 @@ func versionLess(a, b string) bool {
 	if a == b {
 		return false
 	}
-	va, aErr := semver.StrictNewVersion(strings.TrimPrefix(a, "v"))
-	vb, bErr := semver.StrictNewVersion(strings.TrimPrefix(b, "v"))
+	va, vb := strictVersion(a), strictVersion(b)
 	switch {
-	case aErr == nil && bErr == nil:
+	case va != nil && vb != nil:
 		if c := va.Compare(vb); c != 0 {
 			return c < 0
 		}
 		return a < b
-	case aErr == nil:
+	case va != nil:
 		return false
-	case bErr == nil:
+	case vb != nil:
 		return true
 	default:
 		return a < b
 	}
+}
+
+// semverPattern is core_utils.semver_pattern in Rego. Capping numeric identifiers
+// at 18 digits keeps both engines out of integer overflow, so they rank the same
+// versions as semver.
+var semverPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})` +
+	`(-(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?` +
+	`(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`)
+
+func strictVersion(v string) *semver.Version {
+	if !semverPattern.MatchString(v) {
+		return nil
+	}
+	sv, err := semver.StrictNewVersion(strings.TrimPrefix(v, "v"))
+	if err != nil {
+		return nil
+	}
+	return sv
 }
 
 // filterRelationshipsInScope filters relationships to those of the newest registered
