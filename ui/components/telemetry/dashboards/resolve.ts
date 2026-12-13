@@ -1,4 +1,4 @@
-import type { VariableValues } from '../common/promql';
+import { variableReferences, type VariableValues } from '../common/promql';
 import type { Datasource, TemplateVar } from './types';
 
 // Keep the existing import path for dashboard consumers.
@@ -28,21 +28,37 @@ const escapePromqlRegexLiteral = (value: string): string =>
  * excluded — those are resolved separately to a concrete datasource UID.
  */
 export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues {
-  const values: VariableValues = Object.create(null);
-  for (const v of templateVars) {
-    if (v.type === 'datasource') continue;
+  const variables = new Map(
+    templateVars.filter((v) => v.type !== 'datasource').map((v) => [v.name, v]),
+  );
+  const references = variableReferences([...variables.keys()]);
+  const selection = (
+    v: TemplateVar,
+    parents: string[],
+    format?: string,
+  ): VariableValues[string] => {
     const current = (v.current ?? []).filter((c) => c && c !== ALL_VALUE);
-    if (current.length === 0) {
-      values[v.name] =
-        v.current?.includes(ALL_VALUE) && v.allValue ? { allValue: v.allValue } : '.*';
-    } else if (current.length === 1) {
-      values[v.name] = current[0];
-    } else {
-      // multi-value -> regex alternation for `=~` / `!~` matchers
-      values[v.name] = current.map(escapePromqlRegexLiteral).join('|');
+    if (current.length > 1) {
+      const alternatives = current.map(escapePromqlRegexLiteral).join('|');
+      return format === 'regex' ? `(${alternatives})` : alternatives;
     }
-  }
-  return values;
+    if (current.length === 1) {
+      const value = current[0]!;
+      return format === 'regex' ? escapePromqlRegexLiteral(value) : value;
+    }
+    if (!v.current?.includes(ALL_VALUE) || !v.allValue || parents.includes(v.name)) return '.*';
+    const allValue = v.allValue.replace(
+      references,
+      (_, braced, format, bracketed, bracketFormat, bare) => {
+        const dependency = variables.get(braced ?? bracketed ?? bare)!;
+        const value = selection(dependency, [...parents, v.name], format ?? bracketFormat);
+        return typeof value === 'string' ? value : value.allValue;
+      },
+    );
+    return { allValue };
+  };
+
+  return Object.fromEntries(Array.from(variables, ([name, v]) => [name, selection(v, [])]));
 }
 
 const varName = (ref?: string): string | null => {

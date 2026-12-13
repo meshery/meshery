@@ -170,51 +170,69 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
 
 export type VariableValues = Record<string, string | { allValue: string }>;
 
-/** Resolve time macros and template variables in a Grafana dashboard query. */
-export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
-  let out = expr;
-  for (const [macro, value] of Object.entries(timeMacros(window))) {
-    out = out
-      .split(macro)
-      .join(value)
-      .split(`\${${macro.slice(1)}}`)
-      .join(value);
-  }
-
-  const names = Object.keys(varValues)
+export function variableReferences(names: string[]): RegExp {
+  const known = names
     .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp);
-  const known = names.join('|') || '(?!)';
-  const references = new RegExp(
-    `\\$\\{(${known})(?::[^}]+)?\\}|\\[\\[(${known})(?::[^\\]]+)?\\]\\]|\\$(${known})\\b` +
-      '|\\$\\{(?!__)[A-Za-z_]\\w*(?::[^}]+)?\\}|\\$(?!__)[A-Za-z_]\\w*',
+    .map(escapeRegExp)
+    .join('|');
+  return new RegExp(
+    `\\$\\{(${known})(?::([^}]+))?\\}|\\[\\[(${known})(?::([^\\]]+))?\\]\\]|\\$(${known})\\b`,
     'g',
   );
+}
 
-  const literals =
-    /#[^\r\n]*|(?:([a-zA-Z_]\w*)\s*(!?=)\s*)?("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)/g;
-  out = out.replace(literals, (literal, label, op, quoted: string) => {
-    if (!op) return literal;
-    for (const [, braced, bracketed, bare] of quoted.matchAll(references)) {
-      const name = braced ?? bracketed ?? bare;
-      if (name === undefined) continue;
-      const value = varValues[name];
-      if (value && (typeof value !== 'string' || value === '.*' || value.includes('|'))) {
-        return `${label}${op === '=' ? '=~' : '!~'}${quoted}`;
-      }
+/** Resolve time macros and template variables in a Grafana dashboard query. */
+export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
+  const macros = Object.entries(timeMacros(window));
+  const withWindow = (source: string) => {
+    for (const [macro, value] of macros) {
+      source = source.split(macro).join(value).split(`\${${macro.slice(1)}}`).join(value);
     }
-    return literal;
-  });
+    return source;
+  };
 
-  const expand = (source: string, parents: string[]): string =>
-    source.replace(references, (ref, braced, bracketed, bare) => {
-      const name = braced ?? bracketed ?? bare;
-      const value = name === undefined ? undefined : varValues[name];
-      if (value === undefined) return parents.length ? ref : '.*';
-      if (typeof value === 'string') return value;
-      if (parents.includes(name)) return '.*';
-      return expand(value.allValue, [...parents, name]);
-    });
+  let out = withWindow(expr);
+  const ordinary: [RegExp, string][] = [];
+  const custom = new Map<string, string>();
+  for (const [name, value] of Object.entries(varValues)) {
+    if (typeof value !== 'string') {
+      custom.set(name, withWindow(value.allValue));
+      continue;
+    }
+    const n = escapeRegExp(name);
+    const ref = `(?:\\$\\{${n}(?::[^}]+)?\\}|\\[\\[${n}(?::[^\\]]+)?\\]\\]|\\$${n}\\b)`;
+    ordinary.push([new RegExp(ref, 'g'), value]);
+    if (value === '.*' || value.includes('|')) {
+      const matcher = new RegExp(`([a-zA-Z_]\\w*)\\s*(!?=)\\s*("[^"]*${ref}[^"]*")`, 'g');
+      out = out.replace(
+        matcher,
+        (_, label, op, quoted) => `${label}${op === '=' ? '=~' : '!~'}${quoted}`,
+      );
+    }
+  }
+  const references = custom.size ? variableReferences([...custom.keys()]) : undefined;
+  if (references) {
+    out = out.replace(references, (_, braced, _fmt, bracketed, _bracketFmt, bare) =>
+      `\${${braced ?? bracketed ?? bare}}`,
+    );
+  }
+  for (const [reference, value] of ordinary) {
+    out = out.replace(reference, value);
+  }
 
-  return expand(out, []);
+  const unknown = /\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g;
+  if (!references) return out.replace(unknown, '.*');
+
+  const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`/.source;
+  const label = `(?:[a-zA-Z_]\\w*|${stringLiteral})`;
+  const literals = new RegExp(`#[^\\r\\n]*|(?:(${label})\\s*(!?=)\\s*)?(${stringLiteral})`, 'g');
+  out = out.replace(literals, (literal, name, op, quoted: string) =>
+    op && quoted.search(references) !== -1 ? `${name}${op === '=' ? '=~' : '!~'}${quoted}` : literal,
+  );
+
+  return out.replace(
+    new RegExp(`${references.source}|${unknown.source}`, 'g'),
+    (_, braced, _format, bracketed, _bracketFormat, bare) =>
+      custom.get(braced ?? bracketed ?? bare) ?? '.*',
+  );
 }

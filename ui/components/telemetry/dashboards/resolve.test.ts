@@ -56,6 +56,63 @@ describe('buildVarValues', () => {
     }
   });
 
+  it.each(['${parent:regex}', '[[parent:regex]]'])(
+    'applies the workload suffix to every alternative in %s',
+    (ref) => {
+      const values = buildVarValues([
+        { name: 'parent', current: ['api.v1', 'worker'] },
+        { name: 'workload', current: ['$__all'], allValue: `${ref}-.*` },
+      ]);
+      const pattern = decodePromqlString(resolveExpr('up{label=~"$workload"}', values, win));
+      const re = new RegExp(`^(?:${pattern})$`);
+      const pods = ['api.v1-0', 'worker-0', 'api.v1', 'apiXv1-0', 'worker'];
+      expect(pods.filter((pod) => re.test(pod))).toEqual(['api.v1-0', 'worker-0']);
+    },
+  );
+
+  it.each(['$__range', '${__range}'])(
+    'expands %s in direct and nested custom All values',
+    (macro) => {
+      const values = buildVarValues([
+        { name: 'lookback', current: ['$__all'], allValue: '$duration' },
+        { name: 'duration', current: ['$__all'], allValue: macro },
+        { name: 'saved', current: [macro] },
+        { name: 'indirect', current: ['$__all'], allValue: '$saved' },
+      ]);
+      for (const ref of ['$lookback', '$duration', '$indirect']) {
+        expect(resolveExpr(`increase(requests_total[${ref}])`, values, win)).toBe(
+          'increase(requests_total[3600s])',
+        );
+      }
+    },
+  );
+
+  it.each(['"', "'", '`'])(
+    'upgrades both exact matchers with quoted label names and %s values',
+    (q) => {
+      const values = buildVarValues([{ name: 'service', current: ['$__all'], allValue: '.+' }]);
+      const expr = `up{"service.name"=${q}$service${q},"old.name"!=${q}$service${q}}`;
+      expect(resolveExpr(expr, values, win)).toBe(
+        `up{"service.name"=~${q}.+${q},"old.name"!~${q}.+${q}}`,
+      );
+    },
+  );
+
+  it('keeps ordinary substitution order and quote handling alongside custom All', () => {
+    const vars = [
+      { name: 'alias', current: ['$cluster'] },
+      { name: 'cluster', current: ['prod'] },
+      { name: 'jobs', current: ['api', 'worker'] },
+      { name: 'empty', current: [] },
+    ];
+    const expr = 'up{a="$alias",b=\'$jobs\',c!=`$empty`,d="$jobs",e!="$empty"}';
+    const expected = 'up{a="prod",b=\'api|worker\',c!=`.*`,d=~"api|worker",e!~".*"}';
+    const custom = { name: 'service', current: ['$__all'], allValue: '.+' };
+    for (const selections of [vars, [...vars, custom]]) {
+      expect(resolveExpr(expr, buildVarValues(selections), win)).toBe(expected);
+    }
+  });
+
   it.each(['$symbol', '${symbol}', '${symbol:regex}', '[[symbol]]', '[[symbol:regex]]'])(
     'inserts the configured regex literally for %s in every matcher',
     (ref) => {
