@@ -63,7 +63,7 @@
               <a href="{{ printf "reference/error-codes/%s/%s/" $componentSlug $errorSlug | relURL }}"><code>{{ $err_code.name }}-{{ $err_code.code }}</code></a>
             </td>
             <td>{{ $err_code.short_description }}</td>
-            <td><a href="https://discuss.meshery.io/search?q={{ $err_code.name }}-{{ $err_code.code }}" target="_blank">search forum</a></td>
+            <td><a href="https://discuss.meshery.io/search?q={{ $err_code.name }}-{{ $err_code.code }}" target="_blank" rel="noopener noreferrer">search forum</a></td>
           </tr>
           <tr id="{{ $detailsID }}" class="tbl-hidden-row">
             <td style="word-break:break-all;" colspan="4">
