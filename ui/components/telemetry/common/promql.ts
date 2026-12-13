@@ -168,15 +168,17 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
   return tokens.join('');
 }
 
-export type VariableValues = Record<string, string | { allValue: string }>;
+export type VariableValues = Record<string, string | ((quote: string) => string)>;
 
-export function variableReferences(names: string[]): RegExp {
+export function variableReferences(names: string[], nested = false): RegExp {
   const known = names
     .sort((a, b) => b.length - a.length)
     .map(escapeRegExp)
     .join('|');
+  const bracedFormat = nested ? 'regex' : '[^}]+';
+  const bracketFormat = nested ? 'regex' : '[^\\]]+';
   return new RegExp(
-    `\\$\\{(${known})(?::([^}]+))?\\}|\\[\\[(${known})(?::([^\\]]+))?\\]\\]|\\$(${known})\\b`,
+    `\\$\\{(${known})(?::(${bracedFormat}))?\\}|\\[\\[(${known})(?::(${bracketFormat}))?\\]\\]|\\$(${known})\\b`,
     'g',
   );
 }
@@ -193,10 +195,10 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
 
   let out = withWindow(expr);
   const ordinary: [RegExp, string][] = [];
-  const custom = new Map<string, string>();
+  const custom = new Map<string, (quote: string) => string>();
   for (const [name, value] of Object.entries(varValues)) {
     if (typeof value !== 'string') {
-      custom.set(name, withWindow(value.allValue));
+      custom.set(name, value);
       continue;
     }
     const n = escapeRegExp(name);
@@ -230,9 +232,14 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     op && quoted.search(references) !== -1 ? `${name}${op === '=' ? '=~' : '!~'}${quoted}` : literal,
   );
 
+  const tokens = new RegExp(`${references.source}|${unknown.source}`, 'g');
+  const substitute = (source: string, quote: string) =>
+    source.replace(tokens, (_, braced, _format, bracketed, _bracketFormat, bare) => {
+      const render = custom.get(braced ?? bracketed ?? bare);
+      return render ? withWindow(render(quote)) : '.*';
+    });
   return out.replace(
-    new RegExp(`${references.source}|${unknown.source}`, 'g'),
-    (_, braced, _format, bracketed, _bracketFormat, bare) =>
-      custom.get(braced ?? bracketed ?? bare) ?? '.*',
+    new RegExp(`#[^\\r\\n]*|${stringLiteral}|${tokens.source}`, 'g'),
+    (token) => substitute(token, /^["'`]/.test(token) ? token[0]! : ''),
   );
 }

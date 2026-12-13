@@ -1,4 +1,4 @@
-import { variableReferences, type VariableValues } from '../common/promql';
+import { escapeRegExp, variableReferences, type VariableValues } from '../common/promql';
 import type { Datasource, TemplateVar } from './types';
 
 // Keep the existing import path for dashboard consumers.
@@ -21,6 +21,14 @@ const escapePromqlRegexLiteral = (value: string): string =>
     })
     .replace(/"/g, '\\"');
 
+function quotedRegexValue(value: string, quote: string): string {
+  const pattern = escapeRegExp(value).replace(
+    /["'`\p{Cc}]/gu,
+    (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`,
+  );
+  return quote === '"' || quote === "'" ? pattern.replaceAll('\\', '\\\\') : pattern;
+}
+
 /**
  * buildVarValues collects the saved selections used to resolve panel queries.
  * An explicit "All" uses the configured custom value when present. Otherwise
@@ -29,36 +37,41 @@ const escapePromqlRegexLiteral = (value: string): string =>
  */
 export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues {
   const variables = new Map(
-    templateVars.filter((v) => v.type !== 'datasource').map((v) => [v.name, v]),
+    templateVars
+      .filter((v) => v.type !== 'datasource')
+      .map((v, index) => {
+        const current = (v.current ?? []).filter((value) => value && value !== ALL_VALUE);
+        const custom = !current.length && v.current?.includes(ALL_VALUE) ? v.allValue : undefined;
+        return [v.name, { current, custom, index }] as const;
+      }),
   );
-  const references = variableReferences([...variables.keys()]);
-  const selection = (
-    v: TemplateVar,
-    parents: string[],
-    format?: string,
-  ): VariableValues[string] => {
-    const current = (v.current ?? []).filter((c) => c && c !== ALL_VALUE);
-    if (current.length > 1) {
-      const alternatives = current.map(escapePromqlRegexLiteral).join('|');
-      return format === 'regex' ? `(${alternatives})` : alternatives;
-    }
-    if (current.length === 1) {
-      const value = current[0]!;
-      return format === 'regex' ? escapePromqlRegexLiteral(value) : value;
-    }
-    if (!v.current?.includes(ALL_VALUE) || !v.allValue || parents.includes(v.name)) return '.*';
-    const allValue = v.allValue.replace(
-      references,
-      (_, braced, format, bracketed, bracketFormat, bare) => {
-        const dependency = variables.get(braced ?? bracketed ?? bare)!;
-        const value = selection(dependency, [...parents, v.name], format ?? bracketFormat);
-        return typeof value === 'string' ? value : value.allValue;
-      },
-    );
-    return { allValue };
-  };
+  const references = variableReferences([...variables.keys()], true);
+  const expand = (source: string, quote: string, parents: string[], after = -1): string =>
+    source.replace(references, (ref, braced, format, bracketed, bracketFormat, bare) => {
+      const name = braced ?? bracketed ?? bare;
+      const { current, custom, index } = variables.get(name)!;
+      if (parents.includes(name)) return ref;
+      const path = [...parents, name];
+      if (custom) return expand(custom, quote, path);
+      if (index <= after) return ref;
+      if (!current.length) return '.*';
+      const regex = (format ?? bracketFormat) === 'regex';
+      if (current.length === 1) {
+        const value = expand(current[0]!, quote, path, index);
+        return regex ? quotedRegexValue(value, quote) : value;
+      }
+      const alternatives = current.map((value) => quotedRegexValue(value, quote)).join('|');
+      return regex ? `(${alternatives})` : alternatives;
+    });
 
-  return Object.fromEntries(Array.from(variables, ([name, v]) => [name, selection(v, [])]));
+  return Object.fromEntries(
+    Array.from(variables, ([name, { current, custom }]) => {
+      if (custom) return [name, (quote: string) => expand(custom, quote, [name])];
+      const value =
+        current.length > 1 ? current.map(escapePromqlRegexLiteral).join('|') : current[0];
+      return [name, value ?? '.*'];
+    }),
+  );
 }
 
 const varName = (ref?: string): string | null => {

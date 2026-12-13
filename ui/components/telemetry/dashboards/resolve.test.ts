@@ -70,6 +70,62 @@ describe('buildVarValues', () => {
     },
   );
 
+  it.each(['${parent:regex}', '[[parent:regex]]'])(
+    'matches formatted selections through %s in each PromQL string literal',
+    (ref) => {
+      const instances = ['[::1]:9090', "O'Reilly", 'tick`host'];
+      for (const current of [instances, ...instances.map((instance) => [instance])]) {
+        const values = buildVarValues([
+          { name: 'workload', current: ['$__all'], allValue: ref },
+          { name: 'parent', current },
+        ]);
+        for (const q of ['"', "'", '`']) {
+          const query = resolveExpr(`up{instance!~${q}$workload${q}}`, values, win);
+          const literal = query.match(
+            /^up\{instance!~("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)\}$/,
+          )?.[1];
+          if (!literal) throw new Error(`Invalid instance matcher: ${query}`);
+          const body = literal.slice(1, -1);
+          const pattern = q === '`' ? body : JSON.parse(`"${body.replace(/\\'/g, "'")}"`);
+          const re = new RegExp(`^(?:${pattern})$`);
+          expect([...instances, ':9090', 'OReilly'].filter((v) => re.test(v))).toEqual(current);
+        }
+      }
+    },
+  );
+
+  it('resolves ordinary aliases inside custom All and preserves literal dollars', () => {
+    const vars = [
+      { name: 'alias', current: ['$cluster'] },
+      { name: 'cluster', current: ['prod[$&]'] },
+      { name: 'workload', current: ['$__all'], allValue: '[[alias]]' },
+    ];
+    expect(resolveExpr('up{cluster=~"$workload"}', buildVarValues(vars), win)).toBe(
+      'up{cluster=~"prod[$&]"}',
+    );
+  });
+
+  it.each(['${parent:csv}', '[[parent:csv]]'])('leaves the unsupported format %s intact', (ref) => {
+    const values = buildVarValues([
+      { name: 'workload', current: ['$__all'], allValue: ref },
+      { name: 'parent', current: ['api', 'worker'] },
+    ]);
+    expect(resolveExpr('up{pod=~"$workload"}', values, win)).toBe(`up{pod=~"${ref}"}`);
+  });
+
+  it.each(['$workload', '${workload:regex}', '[[workload]]'])(
+    'preserves the unresolved reference %s in a cyclic custom All value',
+    (ref) => {
+      for (const custom of [ref, '$service']) {
+        const values = buildVarValues([
+          { name: 'workload', current: ['$__all'], allValue: custom },
+          { name: 'service', current: ['$__all'], allValue: ref },
+        ]);
+        expect(resolveExpr('up{pod="$workload"}', values, win)).toBe(`up{pod=~"${ref}"}`);
+      }
+    },
+  );
+
   it.each(['$__range', '${__range}'])(
     'expands %s in direct and nested custom All values',
     (macro) => {
