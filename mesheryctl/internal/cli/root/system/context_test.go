@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -600,6 +601,126 @@ func TestContextSwitchCmd(t *testing.T) {
 		})
 		t.Log("SwitchContextCmd test passed")
 	}
+}
+func TestContextDeleteWriteConfigBehavior(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	currDir := filepath.Dir(filename)
+	fixturePath := filepath.Join(currDir, "fixtures", ".meshery", "TestContext.yaml")
+	mesheryctlflags.InitValidators(SystemCmd)
+
+	t.Run("write failure when deleting active context preserves on-disk config and logs nothing", func(t *testing.T) {
+		resetVariables()
+		tempCfg := filepath.Join(t.TempDir(), "config.yaml")
+		if err := utils.Populate(fixturePath, tempCfg); err != nil {
+			t.Fatalf("failed to populate temp config: %v", err)
+		}
+		beforeBytes, err := os.ReadFile(tempCfg)
+		if err != nil {
+			t.Fatalf("failed to read initial config: %v", err)
+		}
+
+		utils.SetupCustomContextEnv(t, tempCfg)
+		// Point Viper to a non-existent directory so viper.WriteConfig() fails deterministically across OSes.
+		viper.SetConfigFile(filepath.Join(t.TempDir(), "nonexistent-dir", "config.yaml"))
+
+		contextDeleteFlags = cmdContextDeleteFlags{Set: "local2"}
+		utils.SilentFlag = true
+		t.Cleanup(func() {
+			contextDeleteFlags = cmdContextDeleteFlags{}
+			utils.SilentFlag = false
+		})
+
+		buf := utils.SetupMeshkitLoggerTesting(t, false)
+		defer buf.Reset()
+
+		SystemCmd.SetOut(buf)
+		SystemCmd.SetErr(buf)
+		SystemCmd.SetArgs([]string{"context", "delete", "local", "--set", "local2", "-y"})
+		err = SystemCmd.Execute()
+
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "Error in writing config")
+		assert.NotContains(t, buf.String(), "The current context is now")
+		assert.NotContains(t, buf.String(), "deleted context")
+
+		afterBytes, readErr := os.ReadFile(tempCfg)
+		assert.NoError(t, readErr)
+		assert.Equal(t, string(beforeBytes), string(afterBytes))
+	})
+
+	t.Run("write failure when deleting non-active context logs nothing", func(t *testing.T) {
+		resetVariables()
+		utils.SetupCustomContextEnv(t, fixturePath)
+		viper.SetConfigFile(filepath.Join(t.TempDir(), "nonexistent-dir", "config.yaml"))
+
+		contextDeleteFlags = cmdContextDeleteFlags{}
+		utils.SilentFlag = true
+		t.Cleanup(func() {
+			contextDeleteFlags = cmdContextDeleteFlags{}
+			utils.SilentFlag = false
+		})
+
+		buf := utils.SetupMeshkitLoggerTesting(t, false)
+		defer buf.Reset()
+
+		SystemCmd.SetOut(buf)
+		SystemCmd.SetErr(buf)
+		SystemCmd.SetArgs([]string{"context", "delete", "local2", "-y"})
+		err := SystemCmd.Execute()
+
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "Error in writing config")
+		assert.NotContains(t, buf.String(), "deleted context")
+	})
+
+	t.Run("write success when deleting active context persists updated config on disk and logs in order", func(t *testing.T) {
+		resetVariables()
+		tempCfg := filepath.Join(t.TempDir(), "config.yaml")
+		if err := utils.Populate(fixturePath, tempCfg); err != nil {
+			t.Fatalf("failed to populate temp config: %v", err)
+		}
+		utils.SetupCustomContextEnv(t, tempCfg)
+
+		contextDeleteFlags = cmdContextDeleteFlags{Set: "local2"}
+		utils.SilentFlag = true
+		t.Cleanup(func() {
+			contextDeleteFlags = cmdContextDeleteFlags{}
+			utils.SilentFlag = false
+		})
+
+		buf := utils.SetupMeshkitLoggerTesting(t, false)
+		defer buf.Reset()
+
+		SystemCmd.SetOut(buf)
+		SystemCmd.SetErr(buf)
+		SystemCmd.SetArgs([]string{"context", "delete", "local", "--set", "local2", "-y"})
+		err := SystemCmd.Execute()
+
+		assert.NoError(t, err)
+
+		output := buf.String()
+		switchMsg := `The current context is now "local2"`
+		deleteMsg := "deleted context local"
+		assert.Contains(t, output, switchMsg)
+		assert.Contains(t, output, deleteMsg)
+		assert.Less(t, strings.Index(output, switchMsg), strings.Index(output, deleteMsg))
+
+		savedBytes, err := os.ReadFile(tempCfg)
+		assert.NoError(t, err)
+
+		var savedCfg struct {
+			CurrentContext string                 `yaml:"current-context"`
+			Contexts       map[string]interface{} `yaml:"contexts"`
+		}
+		err = yaml.Unmarshal(savedBytes, &savedCfg)
+		assert.NoError(t, err)
+		assert.Equal(t, "local2", savedCfg.CurrentContext)
+		assert.NotContains(t, savedCfg.Contexts, "local")
+		assert.Contains(t, savedCfg.Contexts, "local2")
+	})
 }
 
 func resetVariables() {

@@ -148,6 +148,7 @@ mesheryctl system context delete [context name]
 			return ErrContextNotExists(fmt.Errorf("no context name found : %s", contextName))
 		}
 
+		var switchedContext string
 		if viper.GetString("current-context") == contextName {
 			var res bool
 			if utils.SilentFlag {
@@ -197,15 +198,18 @@ mesheryctl system context delete [context name]
 			}
 
 			viper.Set("current-context", newContext)
-			utils.Log.Infof("The current context is now %q", newContext)
+			switchedContext = newContext
 		}
 		delete(configuration.Contexts, contextName)
 		viper.Set("contexts", configuration.Contexts)
-		utils.Log.Infof("deleted context %s", contextName)
 		err = viper.WriteConfig()
 		if err != nil {
 			return config.ErrWriteMeshConfig(err)
 		}
+		if switchedContext != "" {
+			utils.Log.Infof("The current context is now %q", switchedContext)
+		}
+		utils.Log.Infof("deleted context %s", contextName)
 		return nil
 	},
 }
