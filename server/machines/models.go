@@ -420,7 +420,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// that stays down would emit a persisted + broadcast Error event on every
 	// request (notification spam). Emitting the failure only on an actual status
 	// transition de-duplicates that noise while still surfacing the first
-	// failure. Defaults to true so paths without a provider (or the Exit event)
+	// failure. Defaults to true so paths without a provider
 	// still report failures — except a halt without transition, which never
 	// advanced (there is nothing to persist, and writing the un-advanced
 	// CurrentState would corrupt the persisted status), so it starts unchanged so
