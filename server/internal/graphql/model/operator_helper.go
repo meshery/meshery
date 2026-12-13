@@ -33,8 +33,30 @@ const (
 	MeshSyncBrokerConnection = "meshsync"
 )
 
-var tcpCheck = utils.TcpCheck
+var tcpCheck = func(hp *utils.HostPort, mock *utils.MockOptions) bool {
+	if mock == nil && hp != nil && strings.Contains(hp.Address, ":") {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(hp.Address, strconv.Itoa(int(hp.Port))), 5*time.Second)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	}
+	return utils.TcpCheck(hp, mock)
+}
 var brokerPollInterval = 1 * time.Second
+
+func parseBrokerEndpoint(raw string) (string, int, bool) {
+	host, portStr, err := net.SplitHostPort(raw)
+	if err != nil || host == "" {
+		return "", 0, false
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port <= 0 || port > 65535 {
+		return "", 0, false
+	}
+	return host, port, true
+}
 
 type Connections struct {
 	Connections []connection `json:"connections"`
@@ -198,38 +220,37 @@ func SubscribeToBrokerForContext(_ models.Provider, mesheryKubeClient *mesheryku
 	}
 
 	endpoint := broker.Status.Endpoint.Internal
-	if internalHost, internalPortStr, err := net.SplitHostPort(broker.Status.Endpoint.Internal); err == nil {
-		if port, convErr := strconv.Atoi(internalPortStr); convErr == nil && port > 0 && !tcpCheck(&utils.HostPort{
-			Address: internalHost,
-			Port:    int32(port),
-		}, nil) {
-			externalReachable := false
-			if externalHost, externalPortStr, extErr := net.SplitHostPort(broker.Status.Endpoint.External); extErr == nil {
-				if extPort, extConvErr := strconv.Atoi(externalPortStr); extConvErr == nil && extPort > 0 {
-					endpoint = broker.Status.Endpoint.External
-					port = extPort
-					externalReachable = tcpCheck(&utils.HostPort{
-						Address: externalHost,
+	internalHost, internalPort, internalValid := parseBrokerEndpoint(broker.Status.Endpoint.Internal)
+	internalReachable := internalValid && tcpCheck(&utils.HostPort{
+		Address: internalHost,
+		Port:    int32(internalPort),
+	}, nil)
+	if !internalReachable {
+		port := internalPort
+		externalReachable := false
+		if externalHost, externalPort, externalValid := parseBrokerEndpoint(broker.Status.Endpoint.External); externalValid {
+			endpoint = broker.Status.Endpoint.External
+			port = externalPort
+			externalReachable = tcpCheck(&utils.HostPort{
+				Address: externalHost,
+				Port:    int32(port),
+			}, nil)
+		}
+		if !externalReachable && port > 0 {
+			if !tcpCheck(&utils.HostPort{
+				Address: "host.docker.internal",
+				Port:    int32(port),
+			}, nil) {
+				if u, parseErr := url.Parse(mesheryKubeClient.RestConfig.Host); parseErr == nil && u != nil && u.Hostname() != "" {
+					if tcpCheck(&utils.HostPort{
+						Address: u.Hostname(),
 						Port:    int32(port),
-					}, nil)
-				}
-			}
-			if !externalReachable {
-				if !tcpCheck(&utils.HostPort{
-					Address: "host.docker.internal",
-					Port:    int32(port),
-				}, nil) {
-					if u, parseErr := url.Parse(mesheryKubeClient.RestConfig.Host); parseErr == nil && u != nil && u.Hostname() != "" {
-						if tcpCheck(&utils.HostPort{
-							Address: u.Hostname(),
-							Port:    int32(port),
-						}, nil) {
-							endpoint = fmt.Sprintf("%s:%d", u.Hostname(), int32(port))
-						}
+					}, nil) {
+						endpoint = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
 					}
-				} else {
-					endpoint = fmt.Sprintf("host.docker.internal:%d", int32(port))
 				}
+			} else {
+				endpoint = fmt.Sprintf("host.docker.internal:%d", port)
 			}
 		}
 	}

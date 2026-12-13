@@ -454,17 +454,31 @@ func TestSubscribeToBrokerForContext_EmptyOrMalformedExternalEndpointDoesNotPani
 	if err != nil {
 		t.Fatalf("split nats addr: %v", err)
 	}
+	natsPortInt, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse nats port: %v", err)
+	}
+	natsPort := int32(natsPortInt)
+	otherPortInt := natsPortInt + 1
+	if otherPortInt > 65535 {
+		otherPortInt = natsPortInt - 1
+	}
+	otherPort := int32(otherPortInt)
+	otherPortStr := strconv.Itoa(otherPortInt)
 
-	var checked []string
+	type probedHostPort struct {
+		address string
+		port    int32
+	}
+	var checked []probedHostPort
 	t.Cleanup(model.SetBrokerPollIntervalForTest(time.Millisecond))
 	t.Cleanup(model.SetTCPCheckForTest(func(hp *utils.HostPort, _ *utils.MockOptions) bool {
-		checked = append(checked, hp.Address)
-		return hp.Address == "127.0.0.1"
+		checked = append(checked, probedHostPort{address: hp.Address, port: hp.Port})
+		return hp.Address == "127.0.0.1" && hp.Port == natsPort
 	}))
 
-	// Internal uses IPv6 loopback [::1] with the fake NATS port; stubbed tcpCheck avoids DNS/network
-	// delays while verifying the exact fallback sequence: Internal -> External -> host.docker.internal -> RestConfig.Host.
-	for _, external := range []string{"", "malformed-no-port", "host:", "host:notaport"} {
+	// Malformed External endpoints must not panic and must fall back using Internal's port.
+	for _, external := range []string{"", "malformed-no-port", "host:", "host:notaport", "host:99999"} {
 		t.Run(fmt.Sprintf("external=%q", external), func(t *testing.T) {
 			checked = nil
 			api := fakeBrokerAPIWithEndpoints(t, "[::1]:"+portStr, external)
@@ -479,16 +493,47 @@ func TestSubscribeToBrokerForContext_EmptyOrMalformedExternalEndpointDoesNotPani
 			if endpoint != natsSrv.addr() {
 				t.Errorf("endpoint = %q, want %q", endpoint, natsSrv.addr())
 			}
-			wantChecked := []string{"::1", "host.docker.internal", "127.0.0.1"}
-			if strings.Join(checked, ",") != strings.Join(wantChecked, ",") {
-				t.Errorf("checked hosts = %v, want %v", checked, wantChecked)
+			wantChecked := []probedHostPort{
+				{address: "::1", port: natsPort},
+				{address: "host.docker.internal", port: natsPort},
+				{address: "127.0.0.1", port: natsPort},
+			}
+			if fmt.Sprint(checked) != fmt.Sprint(wantChecked) {
+				t.Errorf("checked = %v, want %v", checked, wantChecked)
 			}
 		})
 	}
 
+	// Valid but unreachable External on a different port must pass External's port to Docker/RestConfig fallback.
+	t.Run("unreachable external uses external port for fallback", func(t *testing.T) {
+		checked = nil
+		api := fakeBrokerAPIWithEndpoints(t, "[::1]:"+otherPortStr, "127.0.0.2:"+portStr)
+		kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+		brokerConn := &nats.Nats{}
+		t.Cleanup(brokerConn.CloseConnection)
+
+		endpoint, err := model.SubscribeToBrokerForContext(nil, kubeClient, brokerConn, model.NewK8sConnctionTracker(), "ctx-unreachable-external")
+		if err != nil {
+			t.Fatalf("SubscribeToBrokerForContext returned error: %v", err)
+		}
+		if endpoint != natsSrv.addr() {
+			t.Errorf("endpoint = %q, want %q", endpoint, natsSrv.addr())
+		}
+		wantChecked := []probedHostPort{
+			{address: "::1", port: otherPort},
+			{address: "127.0.0.2", port: natsPort},
+			{address: "host.docker.internal", port: natsPort},
+			{address: "127.0.0.1", port: natsPort},
+		}
+		if fmt.Sprint(checked) != fmt.Sprint(wantChecked) {
+			t.Errorf("checked = %v, want %v", checked, wantChecked)
+		}
+	})
+
+	// Valid reachable External on a different port must select External directly without Docker fallback.
 	t.Run("valid external fallback", func(t *testing.T) {
 		checked = nil
-		api := fakeBrokerAPIWithEndpoints(t, "[::1]:"+portStr, natsSrv.addr())
+		api := fakeBrokerAPIWithEndpoints(t, "[::1]:"+otherPortStr, natsSrv.addr())
 		kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
 		brokerConn := &nats.Nats{}
 		t.Cleanup(brokerConn.CloseConnection)
@@ -500,9 +545,83 @@ func TestSubscribeToBrokerForContext_EmptyOrMalformedExternalEndpointDoesNotPani
 		if endpoint != natsSrv.addr() {
 			t.Errorf("endpoint = %q, want %q", endpoint, natsSrv.addr())
 		}
-		wantChecked := []string{"::1", "127.0.0.1"}
-		if strings.Join(checked, ",") != strings.Join(wantChecked, ",") {
-			t.Errorf("checked hosts = %v, want %v", checked, wantChecked)
+		wantChecked := []probedHostPort{
+			{address: "::1", port: otherPort},
+			{address: "127.0.0.1", port: natsPort},
+		}
+		if fmt.Sprint(checked) != fmt.Sprint(wantChecked) {
+			t.Errorf("checked = %v, want %v", checked, wantChecked)
 		}
 	})
+
+	// Malformed Internal must still fall back to a valid reachable External endpoint.
+	for _, internal := range []string{"127.0.0.1:notaport", "127.0.0.1:99999"} {
+		t.Run(fmt.Sprintf("internal=%q_valid_external", internal), func(t *testing.T) {
+			checked = nil
+			api := fakeBrokerAPIWithEndpoints(t, internal, natsSrv.addr())
+			kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+			brokerConn := &nats.Nats{}
+			t.Cleanup(brokerConn.CloseConnection)
+
+			endpoint, err := model.SubscribeToBrokerForContext(nil, kubeClient, brokerConn, model.NewK8sConnctionTracker(), "ctx-bad-internal")
+			if err != nil {
+				t.Fatalf("SubscribeToBrokerForContext returned error: %v", err)
+			}
+			if endpoint != natsSrv.addr() {
+				t.Errorf("endpoint = %q, want %q", endpoint, natsSrv.addr())
+			}
+			wantChecked := []probedHostPort{
+				{address: "127.0.0.1", port: natsPort},
+			}
+			if fmt.Sprint(checked) != fmt.Sprint(wantChecked) {
+				t.Errorf("checked = %v, want %v", checked, wantChecked)
+			}
+		})
+	}
+}
+
+func TestSubscribeToBrokerForContext_IPv6ProductionProbe(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			port := ln.Addr().(*net.TCPAddr).Port
+			_, _ = fmt.Fprintf(conn, "INFO {\"server_id\":\"fake6\",\"version\":\"2.10.0\",\"host\":\"::1\",\"port\":%d,\"max_payload\":1048576,\"proto\":1}\r\n", port)
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if strings.HasPrefix(line, "PING") {
+						_, _ = io.WriteString(c, "PONG\r\n")
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	ipv6Addr := ln.Addr().String()
+	api := fakeBrokerAPIWithEndpoints(t, "127.0.0.1:notaport", ipv6Addr)
+	kubeClient := &mesherykube.Client{RestConfig: rest.Config{Host: api.URL}}
+	brokerConn := &nats.Nats{}
+	t.Cleanup(brokerConn.CloseConnection)
+
+	endpoint, err := model.SubscribeToBrokerForContext(nil, kubeClient, brokerConn, model.NewK8sConnctionTracker(), "ctx-ipv6")
+	if err != nil {
+		t.Fatalf("SubscribeToBrokerForContext IPv6 returned error: %v", err)
+	}
+	if endpoint != ipv6Addr {
+		t.Errorf("endpoint = %q, want %q", endpoint, ipv6Addr)
+	}
 }
