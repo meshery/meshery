@@ -90,15 +90,14 @@ mesheryctl design apply [design-name]
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
 
-			queryParams := url.Values{}
-			queryParams.Set("populate", "pattern_file")
-			queryParams.Set("search", patternName)
-			searchURL := patternURL + "?" + queryParams.Encode()
 			fetchPage := func(page uint) (*models.PatternsAPIResponse, error) {
-				pageURL := searchURL
+				pageParams := url.Values{}
+				pageParams.Set("populate", "pattern_file")
+				pageParams.Set("search", patternName)
 				if page > 0 {
-					pageURL = fmt.Sprintf("%s&page=%d", searchURL, page)
+					pageParams.Set("page", strconv.FormatUint(uint64(page), 10))
 				}
+				pageURL := patternURL + "?" + pageParams.Encode()
 				pageReq, err := utils.NewRequest("GET", pageURL, nil)
 				if err != nil {
 					return nil, err

@@ -169,7 +169,7 @@ func TestApplyCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio Service Mesh",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio+Service+Mesh",
 					Response:     "list.design.local.api.response.golden",
 					ResponseCode: 200,
 				},
