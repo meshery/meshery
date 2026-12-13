@@ -205,4 +205,24 @@ func TestFetchAllPatternPages(t *testing.T) {
 			t.Errorf("requested pages %v, want [0 1]", requested)
 		}
 	})
+
+	t.Run("replaces a repeated ID with the later page row", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV4())
+		pages := []*models.PatternsAPIResponse{
+			{Page: 0, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx-prod", PatternFile: "name: stale\n"}}},
+			{Page: 1, PageSize: 10, TotalCount: 2, Patterns: []models.MesheryPattern{{ID: &id, Name: "nginx", PatternFile: "name: NginxExact\n"}}},
+		}
+		got, err := fetchAllPatternPages(func(page uint) (*models.PatternsAPIResponse, error) {
+			return pages[page], nil
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("collected %d designs, want 1", len(got))
+		}
+		if got[0].Name != "nginx" || got[0].PatternFile != "name: NginxExact\n" {
+			t.Errorf("collected stale repeated row: name=%q patternFile=%q", got[0].Name, got[0].PatternFile)
+		}
+	})
 }

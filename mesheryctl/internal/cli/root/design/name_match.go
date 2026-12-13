@@ -35,7 +35,7 @@ func exactNameMatches(patterns []models.MesheryPattern, name string) []models.Me
 // gathered or a page comes back empty.
 func fetchAllPatternPages(fetchPage func(page uint) (*models.PatternsAPIResponse, error)) ([]models.MesheryPattern, error) {
 	var all []models.MesheryPattern
-	seen := map[string]struct{}{}
+	positions := map[string]int{}
 	for page := uint(0); ; page++ {
 		resp, err := fetchPage(page)
 		if err != nil {
@@ -52,10 +52,11 @@ func fetchAllPatternPages(fetchPage func(page uint) (*models.PatternsAPIResponse
 		for _, p := range resp.Patterns {
 			if p.ID != nil {
 				key := fmt.Sprint(*p.ID)
-				if _, dup := seen[key]; dup {
+				if pos, dup := positions[key]; dup {
+					all[pos] = p
 					continue
 				}
-				seen[key] = struct{}{}
+				positions[key] = len(all)
 			}
 			all = append(all, p)
 			added++
