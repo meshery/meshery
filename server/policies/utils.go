@@ -102,6 +102,13 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
+const maxCachedRegexPatterns = 128
+
+var (
+	regexCacheMu sync.RWMutex
+	regexCache   = make(map[string]*regexp.Regexp)
+)
+
 // matchName checks if a component name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match.
 const maxCachedRegexPatterns = 128
