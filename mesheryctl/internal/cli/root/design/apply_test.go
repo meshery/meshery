@@ -148,7 +148,7 @@ func TestApplyCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio%20Service%20Mesh",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=Istio+Service+Mesh",
 					Response:     "list.design.local.api.response.golden",
 					ResponseCode: 200,
 				},
@@ -199,6 +199,23 @@ func TestApplyCmd(t *testing.T) {
 			ExpectError:    true,
 			IsOutputGolden: false,
 			ExpectedError:  ErrDesignNotFound("missing-design"),
+		},
+		{
+			Name:             "given a design name with special characters when design apply then the search query is URL-encoded",
+			Args:             []string{"apply", "a+b&c"},
+			ExpectedResponse: "",
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=a%2Bb%26c",
+					Response:     "pattern.empty.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			Token:          filepath.Join(fixturesDir, "token.golden"),
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError:  ErrDesignNotFound("a+b&c"),
 		},
 		{
 			// A server, proxy or provider can answer 200 with the JSON value null (what

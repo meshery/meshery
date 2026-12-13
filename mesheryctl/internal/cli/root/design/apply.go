@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -89,7 +90,10 @@ mesheryctl design apply [design-name]
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
 
-			searchURL := patternURL + "?populate=pattern_file&search=" + strings.ReplaceAll(patternName, " ", "%20")
+			queryParams := url.Values{}
+			queryParams.Set("populate", "pattern_file")
+			queryParams.Set("search", patternName)
+			searchURL := patternURL + "?" + queryParams.Encode()
 			fetchPage := func(page uint) (*models.PatternsAPIResponse, error) {
 				pageURL := searchURL
 				if page > 0 {
