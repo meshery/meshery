@@ -47,14 +47,14 @@ function generateCalendarEventsFromResults(results) {
       const startMoment = moment.parseZone(testStartTime);
       if (!testStartTime || !startMoment.isValid() || !runnerResults?.ActualDuration) return null;
 
-      const ntzStartTime = new Date(startMoment.format('MM/DD/YYYY HH:mm'));
-      const ntzEndTime = new Date(ntzStartTime);
-      ntzEndTime.setSeconds(ntzEndTime.getSeconds() + runnerResults.ActualDuration / 1e9);
+      // The calendar displays the recorded wall time in the browser's local zone.
+      const start = startMoment.local(true).toDate();
+      const end = new Date(start.getTime() + Math.trunc(runnerResults.ActualDuration / 1e6));
 
       return {
         title: name,
-        start: ntzStartTime,
-        end: ntzEndTime,
+        start,
+        end,
         resource: index,
       };
     })
