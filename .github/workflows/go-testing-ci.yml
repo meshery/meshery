@@ -54,16 +54,15 @@ jobs:
   golangci-server:
     strategy:
       matrix:
-        go: [1.26.4]
         os: [ubuntu-24.04]
     name: golangci-lint-server
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version: ${{ matrix.go }}
-      - uses: actions/checkout@v6
+          go-version-file: go.mod
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -162,16 +161,15 @@ jobs:
   golangci-cli:
     strategy:
       matrix:
-        go: [1.26.4]
         os: [ubuntu-24.04]
     name: golangci-lint-cli
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version: ${{ matrix.go }}
-      - uses: actions/checkout@v6
+          go-version-file: go.mod
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -200,7 +198,8 @@ jobs:
         # These steps run under GitHub's default shell, `bash -e {0}`, which does
         # NOT set pipefail - so a failing `go test` here was invisible and this
         # job could not fail on a mesheryctl test failure. The server step above
-        # is unaffected because it redirects with `>` rather than piping.
+        # pipes to tee as well and is protected the same way, by its own
+        # `exit "${PIPESTATUS[0]}"` line.
         # Same pattern as ui/'s vitest step in eslint-gh.yml.
         run: |
           go test -json --short ./mesheryctl/... -race -coverprofile=mesheryctl-coverage.txt -covermode=atomic | tee mesheryctl-test-output.json
