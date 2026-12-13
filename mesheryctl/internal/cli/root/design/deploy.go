@@ -60,6 +60,9 @@ var deployDesignCmd = &cobra.Command{
 	Example: `
 // Deploy design by providing file path
 mesheryctl design deploy -f [filepath] -s [source type]
+
+// Deploy a saved design by name
+mesheryctl design deploy [design-name]
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
