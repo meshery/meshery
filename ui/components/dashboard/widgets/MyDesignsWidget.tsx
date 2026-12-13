@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Keys } from '@meshery/schemas/permissions';
 import { useGetLoggedInUserQuery, useGetProviderCapabilitiesQuery } from '@/rtk-query/user';
 import { isLocalProvider } from '@/utils/provider';
 import {
@@ -7,6 +8,7 @@ import {
   DesignIcon,
   EditIcon,
   GithubIcon,
+  useHasPermission,
   useTheme,
   DesignCard,
 } from '@sistent/sistent';
@@ -51,6 +53,7 @@ const cardData = [
 
 const MyDesignsWidget = ({ iconsProps }: MyDesignsWidgetProps) => {
   const [sortOrder, setSortOrder] = useState(DEFAULT_SORT_ORDER);
+  const canViewDesigns = useHasPermission(Keys.CatalogManagementViewDesigns);
   const { data: userData } = useGetLoggedInUserQuery();
   const { data: providerCapabilities } = useGetProviderCapabilitiesQuery();
   const isLocal = isLocalProvider(providerCapabilities);
@@ -67,29 +70,31 @@ const MyDesignsWidget = ({ iconsProps }: MyDesignsWidgetProps) => {
       userId: userData?.id,
       metrics: true,
     },
-    { skip: !userData?.id || !providerCapabilities || isLocal },
+    { skip: !canViewDesigns || !userData?.id || !providerCapabilities || isLocal },
   );
   const theme = useTheme();
 
   const resources = useMemo(
     () =>
-      patternsData?.patterns?.map((pattern) => ({
-        name: pattern.name,
-        timestamp: pattern.updatedAt,
-        link: `/extension/meshmap?mode=design&design=${pattern.id}`,
-        icon: (
-          <DesignIcon
-            width="15px"
-            height="15px"
-            primaryFill="currentColor"
-            secondaryFill="currentColor"
-          />
-        ),
-      })) ?? [],
-    [patternsData?.patterns],
+      canViewDesigns
+        ? (patternsData?.patterns?.map((pattern) => ({
+            name: pattern.name,
+            timestamp: pattern.updatedAt,
+            link: `/extension/meshmap?mode=design&design=${pattern.id}`,
+            icon: (
+              <DesignIcon
+                width="15px"
+                height="15px"
+                primaryFill="currentColor"
+                secondaryFill="currentColor"
+              />
+            ),
+          })) ?? [])
+        : [],
+    [canViewDesigns, patternsData?.patterns],
   );
 
-  if (isPatternsError) {
+  if (canViewDesigns && isPatternsError) {
     return (
       <WidgetErrorFallback
         widgetTitle="My Recent Designs"
