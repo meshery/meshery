@@ -60,7 +60,7 @@ function layoutPerformanceRuns({ slotMetrics, events, accessors, ...options }) {
             end: gridMinutes,
             startDate: midnight.clone().add(startMinute, 'minutes').toDate(),
             endDate: midnight.add(gridMinutes, 'minutes').toDate(),
-            top: (100 * startMinute) / gridMinutes,
+            top: 'auto',
             height: (100 * heightMinutes) / gridMinutes,
           };
         }

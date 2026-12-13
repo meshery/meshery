@@ -38,3 +38,54 @@ test.describe('Performance Section Tests', () => {
     await expect(page.getByRole('button', { name: 'Manage Profiles' })).toBeVisible();
   });
 });
+
+test.describe('Closing-hour rollback in the performance calendar', () => {
+  test.use({ timezoneId: 'America/Santiago' });
+
+  for (const view of ['Day', 'Week']) {
+    test(`bounds the rendered rollback bars in ${view} view`, async ({ page }) => {
+      const rollbacks = [
+        { name: 'Same-day rollback', testStartTime: '2024-04-06T23:50:00-03:00', minutes: 31 },
+        { name: 'Overnight rollback', testStartTime: '2024-04-06T23:59:00-03:00', minutes: 62 },
+      ];
+      const results = [
+        ...rollbacks,
+        { name: 'Ordinary run', testStartTime: '2024-04-06T21:50:00-03:00', minutes: 31 },
+      ].map(({ name, testStartTime, minutes }) => ({
+        name,
+        testStartTime,
+        runnerResults: { ActualDuration: minutes * 60e9 },
+      }));
+      await page.route('**/api/performance/results?*', (route) =>
+        route.fulfill({ json: { results, totalCount: results.length } }),
+      );
+      const dashboard = new DashboardPage(page);
+      await dashboard.navigateToDashboard();
+      await page.clock.setFixedTime(new Date('2024-04-06T12:00:00-03:00'));
+      await dashboard.navigateToPerformance();
+      await page.getByRole('button', { name: view, exact: true }).click();
+
+      const column = page.locator('.rbc-day-slot').filter({ hasText: 'Ordinary run' });
+      const control = await column
+        .locator('.rbc-event')
+        .filter({ hasText: 'Ordinary run' })
+        .boundingBox();
+      for (const { name, minutes } of rollbacks) {
+        const bar = column.locator('.rbc-event').filter({ hasText: name });
+        const bounds = await bar.evaluate((element) => {
+          const column = element.closest('.rbc-day-slot')!.getBoundingClientRect();
+          const bar = element.getBoundingClientRect();
+          return {
+            height: bar.height,
+            top: bar.top - column.top,
+            bottom: column.bottom - bar.bottom,
+          };
+        });
+        expect(bounds.height).toBeGreaterThan(0);
+        if (minutes === 31) expect(bounds.height).toBeCloseTo(control!.height, 1);
+        expect(bounds.top).toBeGreaterThanOrEqual(0);
+        expect(Math.abs(bounds.bottom)).toBeLessThan(1);
+      }
+    });
+  }
+});
