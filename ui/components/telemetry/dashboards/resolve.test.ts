@@ -94,6 +94,16 @@ describe('buildVarValues', () => {
     }
   });
 
+  it.each(['=~', '!~'])('preserves an interpolated repetition in an explicit %s matcher', (op) => {
+    const values = buildVarValues([
+      { name: 'bounds', current: ['2', '4'] },
+      { name: 'scope', current: ['$__all'], allValue: '$bounds' },
+    ]);
+    expect(resolveExpr('up{pod' + op + '"api-[0-9]$scope"}', values, win)).toBe(
+      'up{pod' + op + '"api-[0-9]{2,4}"}',
+    );
+  });
+
   it.each(['$ports', '${ports}', '[[ports]]'])('preserves the generated glob from %s', (ref) => {
     const values = buildVarValues([
       { name: 'ports', current: ['80', '443'] },

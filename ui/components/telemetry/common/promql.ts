@@ -264,17 +264,17 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     source.replace(customRefs, (_, braced, _format, bracketed, _bracketFormat, bare) =>
       '${' + (braced ?? bracketed ?? bare) + '}',
     );
-  const substitute = (source: string, quote: string, regex = false) => {
+  const substitute = (source: string, quote: string) => {
     let text = braceCustomRefs(source);
     for (const { ref, value } of ordinary) text = text.replace(ref, () => braceCustomRefs(value));
-    return customParts(text, quote).map(regex ? regexOf : textOf).join('');
+    return customParts(text, quote).map(textOf).join('');
   };
 
   const known = variableReferences(Object.keys(varValues));
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
   const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';
   const gap = '\\s*(?:#[^\\r\\n]*[\\r\\n]\\s*)*';
-  const matcher = `(?<name>${label})(?<before>${gap})(?<op>=~|!~|!=|=)(?<after>${gap})(?<quoted>${stringLiteral})`;
+  const matcher = `(?<name>${label})(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral})`;
   const fragments = new RegExp(
     [matcher, '#[^\\r\\n]*', stringLiteral, known.source, unknown.source].join('|'),
     'g',
@@ -290,9 +290,6 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const quote = quoted[0]!;
     const body = quoted.slice(1, -1);
     const prefix = resolvedName + before;
-    if (op.endsWith('~')) {
-      return [prefix + op + after + quote + substitute(body, quote, true) + quote];
-    }
 
     let saved: (string | { value: string })[] = [body];
     for (const { ref, value, pattern } of ordinary) {
