@@ -126,9 +126,6 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
 
   // Equivalent to componentDidMount
   useEffect(() => {
-    const meshname = mapAdapterNameToMeshName(adapter.name);
-    const variables = { type: meshname, k8sClusterIDs: getK8sClusterIds() };
-
     initSubscription();
     getMeshVersions();
 
@@ -144,18 +141,37 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       }
     }
 
-    fetchAvailableAddons(variables).subscribe({
+    // Cleanup function (componentWillUnmount)
+    return () => {
+      disposeSubscriptions();
+    };
+  }, [adapter.name]);
+
+  // Addon availability is reported per cluster, so it must be fetched again
+  // whenever the adapter or the selected clusters change. The request is keyed
+  // on the resolved cluster IDs, not on the raw k8sConfig object, so unrelated
+  // k8sConfig updates do not trigger a refetch. Cleanup cancels an in-flight
+  // request so a slow response for an earlier selection cannot overwrite the
+  // addon switches of the current one.
+  const clusterIdsKey = getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig).join(',');
+  useEffect(() => {
+    const meshname = mapAdapterNameToMeshName(adapter.name);
+    const variables = {
+      type: meshname,
+      k8sClusterIDs: clusterIdsKey ? clusterIdsKey.split(',') : [],
+    };
+
+    const addonSubscription = fetchAvailableAddons(variables).subscribe({
       next: (res) => {
         setAddonsState(res);
       },
       error: (err) => console.log('error at addon fetch: ' + err),
     });
 
-    // Cleanup function (componentWillUnmount)
     return () => {
-      disposeSubscriptions();
+      addonSubscription?.unsubscribe?.();
     };
-  }, [adapter.name]);
+  }, [adapter.name, clusterIdsKey]);
 
   // Equivalent to componentDidUpdate for selectedK8sContexts
   useEffect(() => {
