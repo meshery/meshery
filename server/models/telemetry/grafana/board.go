@@ -156,6 +156,7 @@ type rawFieldConfig struct {
 }
 
 type rawTarget struct {
+	Hide         bool            `json:"hide"`
 	RefID        string          `json:"refId"`
 	Expr         string          `json:"expr"`
 	LegendFormat string          `json:"legendFormat"`
