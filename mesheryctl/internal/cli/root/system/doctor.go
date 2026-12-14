@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
@@ -77,18 +78,10 @@ mesheryctl system doctor`,
 			return platErr
 		}
 
-		utils.Log.Info("Meshery Doctor\n--------------")
-		utils.Log.Info(fmt.Sprintf("Context  : %s", hc.mctlCfg.CurrentContext))
-		utils.Log.Info(fmt.Sprintf("Platform : %s", currPlatform))
-		utils.Log.Info(fmt.Sprintf("Endpoint : %s", hc.mctlCfg.GetBaseMesheryURL()))
-		if currContext.Provider != "" {
-			utils.Log.Info(fmt.Sprintf("Provider : %s", currContext.Provider))
-		}
-		if currContext.Token != "" {
-			utils.Log.Info("Token    : configured")
-		} else {
-			utils.Log.Info("Token    : not set")
-		}
+		// Render the whole header from the one effective context (currContext),
+		// which already honours --context and --platform, so the endpoint can never
+		// describe a different context than the platform/provider/token beside it.
+		utils.Log.Info(doctorContextSummary(hc.mctlCfg.GetCurrentContextName(), currContext))
 
 		// Run the full suite of checks appropriate for the current platform,
 		// mirroring a flagless `mesheryctl system check`.
@@ -143,6 +136,27 @@ mesheryctl system doctor`,
 // sources. The returned error is non-nil whenever any issue was found —
 // including logged-only failures that carry no returned error — so the printed
 // verdict and the process exit status can never disagree.
+// doctorContextSummary renders the doctor header from a single resolved context
+// so the context name, endpoint, platform, provider and token state all describe
+// the same effective context (honouring --context and --platform) instead of
+// mixing the saved and effective contexts.
+func doctorContextSummary(name string, ctx *config.Context) string {
+	var b strings.Builder
+	b.WriteString("Meshery Doctor\n--------------")
+	b.WriteString(fmt.Sprintf("\nContext  : %s", name))
+	b.WriteString(fmt.Sprintf("\nPlatform : %s", ctx.GetPlatform()))
+	b.WriteString(fmt.Sprintf("\nEndpoint : %s", ctx.GetEndpoint()))
+	if ctx.Provider != "" {
+		b.WriteString(fmt.Sprintf("\nProvider : %s", ctx.Provider))
+	}
+	if ctx.Token != "" {
+		b.WriteString("\nToken    : configured")
+	} else {
+		b.WriteString("\nToken    : not set")
+	}
+	return b.String()
+}
+
 func doctorVerdict(failure int, checkErrors []error) (string, error) {
 	issues := failure + len(checkErrors)
 	if issues == 0 {
