@@ -1,8 +1,9 @@
 {{- /*
   Markdown for one media type of a request body or response, as
   _default/rest-apis.html renders it: the schema description (or its type),
-  its fields or oneOf variants, and an example. Every block starts with a
-  blank line and the output has no trailing newline.
+  its fields, its oneOf variants or, after a description, its type, and an
+  example. Every block starts with a blank line and the output has no
+  trailing newline.
 
   Context: dict of
     contentType   e.g. application/json
@@ -37,6 +38,12 @@ One of **{{ index . "title" | default (partial "rest-apis/schema-type.html" .) }
 
 Schema: `{{ partial "rest-apis/schema-type.html" . }}`
 {{- end }}
+{{- end }}
+{{- else if index $schema "description" | strings.TrimSpace }}
+{{- /* A description took the type's line above; with no fields to list, the type follows it, as in HTML. */}}
+{{- with partial "rest-apis/schema-type.html" $schema }}
+
+Schema: `{{ . }}`
 {{- end }}
 {{- end }}
 {{- with $example }}

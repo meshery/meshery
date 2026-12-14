@@ -27,10 +27,19 @@ The Meshery model for {{ $.Title }} supports the following components.
 {{ .content | strings.TrimSpace }}
 {{- end }}
 
-## Related documentation
+{{- /* The text of partials/integration/models-components.html and meshery-registry.html, which the HTML layout includes on every model page. */}}
 
-- [Models]({{ relref . "concepts/logical/models/index.md" }}), [Components]({{ relref . "concepts/logical/components.md" }}), [Relationships]({{ relref . "concepts/logical/relationships/index.md" }}) and [Designs]({{ relref . "concepts/logical/designs.md" }})
-- [Registry]({{ relref . "concepts/logical/registry.md" }}) and [mesheryctl registry]({{ relref . "reference/mesheryctl/registry/_index.md" }})
+## What are Meshery Models and Components?
+
+Meshery Models and Components represent the fundamental building blocks of your infrastructure. Use them to define the structure and configuration of your infrastructure and deployments by incorporating their use into a Design. Think of Designs as blueprints or templates that encapsulate everything from network configurations to service definitions.
+
+Learn more about [Models]({{ relref . "concepts/logical/models/index.md" }}), [Components]({{ relref . "concepts/logical/components.md" }}), [Relationships]({{ relref . "concepts/logical/relationships/index.md" }}), and [Designs]({{ relref . "concepts/logical/designs.md" }}).
+
+## What is the Meshery Registry
+
+The Meshery Registry is a vital component within Meshery, serving as a centralized repository for managing a diverse range of cloud and cloud native resources. It stores and organizes crucial information such as models, categories, components, and relationships, enabling efficient interaction and utilization of these resources within the Meshery ecosystem. You can conveniently access and manage registry data through Meshery UI, and through Meshery CLI ([mesheryctl registry]({{ relref . "reference/mesheryctl/registry/_index.md" }})).
+
+Learn more about the [Registry]({{ relref . "concepts/logical/registry.md" }}).
 {{- with $related.designs }}
 
 ## Designs containing {{ $.Title }}

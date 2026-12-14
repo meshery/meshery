@@ -1,7 +1,9 @@
 {{- /*
   Markdown twin of error-codes/page.html. Error code pages are built from
   data (reference/_content.gotmpl) and have no text of their own, so the
-  default Markdown layout would render only their title.
+  default Markdown layout would render only their title. Free text passes
+  through markdown/escape-html.html, so placeholders such as <id> that the
+  HTML layout shows escaped are not taken for HTML tags here.
 */ -}}
 {{- $error := .Params.errorCode -}}
 {{- $def := .Params.definition -}}
@@ -12,13 +14,13 @@
 {{- with $error.severity }}
 - **Severity:** {{ . }}
 {{- end }}
-{{- with $error.short_description | strings.TrimSpace }}
+{{- with partial "markdown/escape-html.html" $error.short_description | strings.TrimSpace }}
 
 ## Short description
 
 {{ . }}
 {{- end }}
-{{- with $error.long_description | strings.TrimSpace }}
+{{- with partial "markdown/escape-html.html" $error.long_description | strings.TrimSpace }}
 
 ## Long description
 
@@ -31,9 +33,9 @@
 Each cause lists the remediations that address it.
 {{- range . }}
 
-### {{ .description | strings.TrimSpace }}
+### {{ partial "markdown/escape-html.html" .description | strings.TrimSpace }}
 {{ range .remediations }}
-- {{ replaceRE `\s*\n\s*` " " .description | strings.TrimSpace }}
+- {{ replaceRE `\s*\n\s*` " " (partial "markdown/escape-html.html" .description) | strings.TrimSpace }}
   {{- with .actionPolicy }}{{ if ne . "manual" }} _({{ if eq . "requiresApproval" }}a client may run this after you approve it{{ else if eq . "automatic" }}a client may run this automatically{{ else }}{{ . }}{{ end }})_{{ end }}{{ end }}
 {{- end }}
 {{- end }}
@@ -41,14 +43,14 @@ Each cause lists the remediations that address it.
 
 ## Probable cause
 {{ with $def.probableCause }}{{ range . }}
-- {{ replaceRE `\s*\n\s*` " " . }}
+- {{ replaceRE `\s*\n\s*` " " (partial "markdown/escape-html.html" .) }}
 {{- end }}{{ else }}
 None documented.
 {{- end }}
 
 ## Suggested remediation
 {{ with $def.suggestedRemediation }}{{ range . }}
-- {{ replaceRE `\s*\n\s*` " " . }}
+- {{ replaceRE `\s*\n\s*` " " (partial "markdown/escape-html.html" .) }}
 {{- end }}{{ else }}
 None documented.
 {{- end }}

@@ -24,8 +24,9 @@ This page shows all the integration test run on {{ .Params.subheading }} in the 
 {{- $server := index .Params "meshery-server-version" | default "" -}}
 {{- $adapter := site.GetPage (printf "extensions/adapters/%s" (lower $mesh)) -}}
 {{- $tests := slice -}}
+{{- /* Runs record a passing test as "Running" or, in older records, "passing"; anything else, empty included, failed. */ -}}
 {{- range $pod, $status := index .Params "tests" | default dict -}}
-  {{- $tests = $tests | append (printf "%s: %s" $pod (cond (eq (trim (printf "%v" ($status | default "")) " ") "Running") "passing" "failing")) -}}
+  {{- $tests = $tests | append (printf "%s: %s" $pod (cond (in (slice "Running" "passing") (trim (printf "%v" ($status | default "")) " ")) "passing" "failing")) -}}
 {{- end }}
 | {{ partial "markdown/table-cell.html" (trim (index .Params "overall-status" | default "") " ") }} | {{ partial "markdown/table-cell.html" (index .Params "timestamp") }} | [{{ partial "markdown/table-cell.html" (index .Params "meshery-component") }}]({{ $repo }}) | {{ if eq $version "edge" }}[edge]({{ $repo }}/releases){{ else if $version }}[{{ partial "markdown/table-cell.html" $version }}]({{ $repo }}/releases/tag/{{ $version }}){{ else }}-{{ end }} | {{ with $server }}[{{ partial "markdown/table-cell.html" . }}](https://github.com/meshery/meshery/releases/tag/{{ . }}){{ else }}-{{ end }} | {{ if $adapter }}[{{ partial "markdown/table-cell.html" $mesh }}]({{ $adapter.RelPermalink }}){{ else }}{{ partial "markdown/table-cell.html" $mesh }}{{ end }} | {{ partial "markdown/table-cell.html" (index .Params "service-mesh-version") }} | {{ partial "markdown/table-cell.html" (printf "%s %s" (index .Params "k8s-distro" | default "Unknown") (index .Params "k8s-version" | default "")) }} | {{ partial "markdown/table-cell.html" (delimit $tests "; ") }} |
 {{- end }}
