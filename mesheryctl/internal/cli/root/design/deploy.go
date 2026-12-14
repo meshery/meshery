@@ -31,8 +31,8 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/designcompat"
 	"github.com/meshery/meshkit/errors"
-	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -143,14 +143,14 @@ mesheryctl design deploy [design-name]
 			if len(matches) == 0 {
 				return ErrDesignNotFound(patternName)
 			} else if len(matches) == 1 {
-				patternFile, err = patterns.GetPatternFormat(matches[0].PatternFile)
+				patternFile, err = designcompat.GetPatternFormat(matches[0].PatternFile)
 				if err != nil {
 					return ErrParseDesignFile(err)
 				}
 			} else {
 				// Multiple patterns with same name
 				index = multiplepatternsConfirmation(matches)
-				patternFile, err = patterns.GetPatternFormat(matches[index].PatternFile)
+				patternFile, err = designcompat.GetPatternFormat(matches[index].PatternFile)
 				if err != nil {
 					return ErrParseDesignFile(err)
 				}
@@ -171,7 +171,7 @@ mesheryctl design deploy [design-name]
 				return err
 			}
 
-			patternFile, err = patterns.GetPatternFormat(pattern.PatternFile)
+			patternFile, err = designcompat.GetPatternFormat(pattern.PatternFile)
 			if err != nil {
 				return ErrParseDesignFile(err)
 			}

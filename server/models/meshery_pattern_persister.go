@@ -225,11 +225,7 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 		return nil, err
 	}
 
-	storedFile := mesheryPattern.PatternFile
-	if normalized, nerr := designcompat.NormalizeLegacyDesignKeys([]byte(storedFile)); nerr == nil {
-		storedFile = string(normalized)
-	}
-	pf, err := patterns.GetPatternFormat(storedFile)
+	pf, err := designcompat.GetPatternFormat(mesheryPattern.PatternFile)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +312,7 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
 // or a clone/seed that minted its own ID) bumps the patch of the file's version.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
-	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
+	pf, err := designcompat.GetPatternFormat(pattern.PatternFile)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +484,7 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 	finalPatterns := []MesheryPattern{}
 	for _, pattern := range mesheryPatterns {
 
-		pf, err := patterns.GetPatternFormat(pattern.PatternFile)
+		pf, err := designcompat.GetPatternFormat(pattern.PatternFile)
 		if err != nil {
 			return nil, err
 		}
