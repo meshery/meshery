@@ -97,8 +97,12 @@ function FiltersCard_({
     setFullScreen(!fullScreen);
   };
 
-  const catalogContentKeys = Object.keys(description);
-  const catalogContentValues = Object.values(description);
+  const safeDescription =
+    description && typeof description === 'object' && !Array.isArray(description)
+      ? description
+      : {};
+  const catalogContentKeys = Object.keys(safeDescription);
+  const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme<Theme>();
   const catalogAction = getFilterCatalogAction({ canPublishFilter, visibility });
 

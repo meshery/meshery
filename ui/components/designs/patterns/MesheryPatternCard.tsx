@@ -95,8 +95,12 @@ function MesheryPatternCard_({
   };
 
   const { owner, hasCloudProfile } = useResourceOwner(pattern.userId, pattern.user);
-  const catalogContentKeys = Object.keys(description);
-  const catalogContentValues = Object.values(description);
+  const safeDescription =
+    description && typeof description === 'object' && !Array.isArray(description)
+      ? description
+      : {};
+  const catalogContentKeys = Object.keys(safeDescription);
+  const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme();
 
   const editInConfigurator = () => {

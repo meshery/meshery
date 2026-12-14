@@ -284,4 +284,11 @@ describe('MesheryPatternCard', () => {
       color: darkThemePalette.text.secondary,
     });
   });
+
+  it('renders without crashing when description is null or non-object', () => {
+    expect(() =>
+      render(<MesheryPatternCard {...defaultProps} description={null as any} />),
+    ).not.toThrow();
+    expect(screen.getByTestId('pattern-card-back-title')).toHaveTextContent('Sample Pattern');
+  });
 });
