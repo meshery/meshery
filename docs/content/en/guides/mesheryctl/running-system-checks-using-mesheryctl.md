@@ -75,9 +75,16 @@ Each of these flags runs only its own check:
 
 The Operator check fails unless at least one non-terminating Meshery Operator
 pod in the `meshery` namespace has the Kubernetes `Ready` condition set to
-`True`. It recognizes the Helm-managed Operator when `fullnameOverride` is set,
-including when used with `nameOverride`, and ignores pods created by Helm hook
-Jobs. After the Operator passes, missing or unready MeshSync and Broker pods
+`True`. It ignores pods created by Helm hook Jobs. With Helm naming overrides,
+the check recognizes the current chart's manager container through its
+chart-managed `ENABLE_WEBHOOKS` variable. A legacy chart using both
+`fullnameOverride` and `nameOverride` can use the stock image repository
+(`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`) for
+detection. A legacy installation using a private mirror is detectable when its
+`manager` container runs `/manager` and either the pod name starts with
+`meshery-operator-` or the `app.kubernetes.io/name` label is `meshery-operator`.
+
+After the Operator passes, missing or unready MeshSync and Broker pods
 produce warnings. A ready Broker pod also triggers a check of the Broker custom
 resource's advertised endpoints.
 
