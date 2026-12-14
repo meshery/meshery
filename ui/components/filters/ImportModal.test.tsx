@@ -37,9 +37,9 @@ vi.mock('../../public/static/img/drawer-icons/filter_svg', () => ({
 import ImportModal from './ImportModal';
 
 describe('ImportModal', () => {
-  it('renders the modal with title "Import Design"', () => {
+  it('renders the modal with title "Import Filter"', () => {
     render(<ImportModal handleClose={() => {}} handleImportFilter={() => {}} />);
-    expect(screen.getByTestId('modal')).toHaveAttribute('data-title', 'Import Design');
+    expect(screen.getByTestId('modal')).toHaveAttribute('data-title', 'Import Filter');
     expect(screen.getByTestId('rjsf-modal')).toBeInTheDocument();
   });
 
