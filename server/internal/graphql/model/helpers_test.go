@@ -132,6 +132,35 @@ func TestHelpers_LightweightStubExecution(t *testing.T) {
 	assert.Empty(t, ns)
 }
 
+func TestGetState_DuplicateSelectors(t *testing.T) {
+	db := setupTestDB(t)
+	persister := &mockPersister{dbHandler: db}
+	ctx := context.Background()
+
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "svc-grafana",
+		ClusterID: "cluster-1",
+		Kind:      "Service",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:        "svc-grafana",
+		Name:      "grafana",
+		Namespace: "istio-system",
+	}).Error)
+
+	selectors := []model.MeshType{model.MeshTypeIstio, model.MeshTypeIstio}
+	controlPlanes, err := model.GetControlPlaneState(ctx, selectors, persister, []string{"cluster-1"})
+	require.NoError(t, err)
+	require.Len(t, controlPlanes, 1)
+	assert.Equal(t, "istio", controlPlanes[0].Name)
+
+	addons, err := model.GetAddonsState(ctx, selectors, persister, []string{"cluster-1"})
+	require.NoError(t, err)
+	require.Len(t, addons, 1)
+	assert.Equal(t, "grafana", addons[0].Name)
+	assert.Equal(t, "ISTIO", addons[0].Owner)
+}
+
 func TestSelectivelyFetchNamespaces_SkipsMissingAndEmptyObjectMeta(t *testing.T) {
 	db := setupTestDB(t)
 	persister := &mockPersister{dbHandler: db}
