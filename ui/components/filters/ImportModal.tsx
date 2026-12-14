@@ -11,9 +11,9 @@ const ImportModal = React.memo(({ handleClose, handleImportFilter }: ImportModal
         open={true}
         closeModal={handleClose}
         headerIcon={
-          <Filter fill="#fff" style={{ height: '24px', width: '24px', fonSize: '1.45rem' }} />
+          <Filter fill="#fff" style={{ height: '24px', width: '24px', fontSize: '1.45rem' }} />
         }
-        title="Import Design"
+        title="Import Filter"
         maxWidth="sm"
       >
         <RJSFModalWrapper
