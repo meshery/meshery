@@ -435,7 +435,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = "*"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 0 {
 			t.Fatalf("identified %d relationships with wildcard match kinds, want 0", len(got))
 		}
 	})
@@ -447,7 +447,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".*"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 0 {
 			t.Fatalf("identified %d relationships with dot-star match kinds, want 0", len(got))
 		}
 	})
@@ -459,7 +459,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".+"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 0 {
 			t.Fatalf("identified %d relationships with dot-plus match kinds, want 0", len(got))
 		}
 	})
@@ -471,7 +471,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".*|.+"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 0 {
 			t.Fatalf("identified %d relationships with catch-all alternation match kinds, want 0", len(got))
 		}
 	})
@@ -483,7 +483,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = "[\\s\\S]*"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 0 {
 			t.Fatalf("identified %d relationships with catch-all character class match kinds, want 0", len(got))
 		}
 	})
@@ -495,7 +495,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = "([\\s\\S]*|[\\s\\S]+)*"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 0 {
 			t.Fatalf("identified %d relationships with nested catch-all match kinds, want 0", len(got))
 		}
 	})
@@ -507,7 +507,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = "Role.{4,11}"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 1 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 1 {
 			t.Fatalf("identified %d relationships with bounded-repeat match kinds, want 1", len(got))
 		}
 	})
@@ -519,7 +519,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".{0,2}"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 0 {
 			t.Fatalf("identified %d relationships with short bounded-repeat match kinds, want 0", len(got))
 		}
 	})
@@ -530,7 +530,7 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		(*selectorSet.Allow.From[0].Match.To)[0].Kind = "*"
 		(*relDef.Selectors)[0] = selectorSet
 
-		if got := identifyBindingRelationships(relDef, design); len(got) != 1 {
+		if got := evaluateBindingFixture(t, relDef, design); len(got) != 1 {
 			t.Fatalf("identified %d relationships, want 1 from the concrete to-side match kind", len(got))
 		}
 	})
@@ -623,6 +623,32 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 			}
 		})
 	}
+}
+
+type bindingPolicyTestLogger struct{}
+
+func (bindingPolicyTestLogger) Info(...any)         {}
+func (bindingPolicyTestLogger) Warnf(string, ...any) {}
+
+func evaluateBindingFixture(
+	t *testing.T,
+	relDef *relationship.RelationshipDefinition,
+	design *pattern.PatternFile,
+) []*relationship.RelationshipDefinition {
+	t.Helper()
+	for _, comp := range design.Components {
+		comp.ModelReference.Name = "kubernetes"
+	}
+	relDef.Model.Name = "kubernetes"
+
+	resp, err := NewGoEngine(bindingPolicyTestLogger{}).EvaluateDesign(
+		*design,
+		[]*relationship.RelationshipDefinition{relDef},
+	)
+	if err != nil {
+		t.Fatalf("evaluate binding fixture: %v", err)
+	}
+	return resp.Design.Relationships
 }
 
 func TestIdentifyBindingRelationshipsCollectsKindAcrossAllowSides(t *testing.T) {
