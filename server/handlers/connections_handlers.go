@@ -225,7 +225,9 @@ func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Requ
 // CancelConnectionRegister discards the in-progress registration state machine
 // tracked by the {registrationId} path parameter
 // (DELETE /api/integrations/connections/register/{registrationId}). Idempotent:
-// unknown ids are ignored. Nothing is persisted for the abandoned process.
+// unknown ids are ignored. A process abandoned before its register event has
+// persisted nothing; once register has run, the connection is stored and is
+// removed like any other connection.
 func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	rawID, ok := h.requirePathUUID(w, req, "registrationId")
 	if !ok {

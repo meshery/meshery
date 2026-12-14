@@ -13,6 +13,7 @@ const (
 	ErrAssetMachineCtxCode        = "meshery-server-1217"
 	ErrInvalidTypeCode            = "meshery-server-1218"
 	ErrConnectionNotFoundCode     = "meshery-server-1444"
+	ErrProviderUnavailableCode    = "meshery-server-1525"
 )
 
 func ErrInvalidTransition(from, to StateType) error {
@@ -37,4 +38,10 @@ func ErrInvalidType(err error) error {
 
 func ErrConnectionNotFound(id string) error {
 	return errors.New(ErrConnectionNotFoundCode, errors.Alert, []string{fmt.Sprintf("No connection found with id \"%s\" while updating its status.", id)}, []string{"The provider returned no connection for the given id without reporting an error."}, []string{"The connection may have been deleted, or the persisted record is missing."}, []string{"Reinitialise the connection, or verify the connection id exists in the provider."})
+}
+
+// ErrProviderUnavailable reports an action that must persist the connection
+// but was run by a machine with no provider assigned.
+func ErrProviderUnavailable() error {
+	return errors.New(ErrProviderUnavailableCode, errors.Alert, []string{"No provider is available to persist the connection."}, []string{"The connection state machine was run without a provider."}, []string{"The machine was initialized without a provider."}, []string{"Retry the operation; if it persists, restart Meshery Server."})
 }

@@ -14,20 +14,24 @@ func Discovered() State {
 	// RegisterAction(DiscoverAction)
 }
 
-// Registered carries a no-op action so kinds without a verification step can
-// enter REGISTERED: SendEvent rejects a transition into a state with no action.
-// getMachine replaces it with a kind-specific action (grafana, prometheus).
+// Registered persists the connection and its credential: registering is the
+// act of adding the connection, so every later transition finds it stored.
 func Registered() State {
 	state := &State{
-		Action: &DefaultAction{},
+		Action: &DefaultRegisterAction{},
 	}
 	return *state.
 		RegisterEvent(Connect, CONNECTED).
 		RegisterEvent(Ignore, IGNORED)
 }
 
+// Connected carries a no-op action so every kind can enter CONNECTED: SendEvent
+// rejects a transition into a state with no action. getMachine replaces it
+// with a kind-specific verification action where the kind has one.
 func Connected() State {
-	state := &State{}
+	state := &State{
+		Action: &DefaultAction{},
+	}
 	return *state.
 		RegisterEvent(Disconnect, DISCONNECTED).
 		RegisterEvent(Delete, DELETED)
