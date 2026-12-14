@@ -285,6 +285,31 @@ func TestModelFromCSVDirectory(t *testing.T) {
 	}
 }
 
+// Only a missing relationships CSV is fine. One that is there but cannot be
+// read has to stop both commands before anything is sent.
+func TestModelFromCSVDirectoryWithUnreadableRelationships(t *testing.T) {
+	for _, command := range []string{"import", "generate"} {
+		t.Run(command, func(t *testing.T) {
+			setupModelImportTest(t)
+
+			dir := t.TempDir()
+			for _, file := range []string{"Models.csv", "Components.csv"} {
+				data, err := os.ReadFile(filepath.Join("fixtures", "templates", "template-csvs", file))
+				assert.NoError(t, err)
+				assert.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o600))
+			}
+			// An empty file has no header to read. GetCsv skips directories, so
+			// a directory with this name would count as no relationships CSV.
+			assert.NoError(t, os.WriteFile(filepath.Join(dir, "Relationships.csv"), nil, 0o600))
+
+			ModelCmd.SetArgs([]string{command, "--file", dir})
+
+			assert.Error(t, ModelCmd.Execute())
+			assert.Equal(t, 0, httpmock.GetTotalCallCount())
+		})
+	}
+}
+
 func TestDisplaySuccessfulRelationships_PanicGuards(t *testing.T) {
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
 
