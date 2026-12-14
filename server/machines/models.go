@@ -435,8 +435,10 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	persistedStatusKnown := false
 
 	// A direct Exit skips the loop and has no status to write. When an action
-	// ends the loop with Exit, keep the transition it just completed, even
-	// if the action also returned an error.
+	// ends the loop with Exit, the transition it just completed stays eligible
+	// for the status write below, even if the action also returned an error.
+	// A halt without transition skips this block too: nothing advanced, so
+	// nothing to persist.
 	if sm.Provider != nil && originalEventType != Exit && !haltedWithoutTransition {
 		// Roll back in-memory state to the pre-transition state so the machine
 		// does not claim a state that failed to persist to the database. Rollback
