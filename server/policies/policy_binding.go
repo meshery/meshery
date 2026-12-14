@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strings"
@@ -341,9 +342,93 @@ func isConcreteBindingKind(kind string) bool {
 	return kind != "" &&
 		kind != "*" &&
 		normalizedKind != "*" &&
-		normalizedKind != ".*" &&
-		normalizedKind != ".+" &&
+		!matchesEveryBindingKind(normalizedKind) &&
 		!strings.EqualFold(kind, "self")
+}
+
+func matchesEveryBindingKind(pattern string) bool {
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	parsed = parsed.Simplify()
+	return matchesEveryString(parsed) || matchesEveryNonEmptyString(parsed)
+}
+
+func matchesEveryString(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpCapture:
+		return matchesEveryString(re.Sub[0])
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if matchesEveryString(sub) || matchesEveryNonEmptyString(sub) {
+				return true
+			}
+		}
+	case syntax.OpConcat:
+		if len(re.Sub) == 0 {
+			return true
+		}
+		for _, sub := range re.Sub {
+			if sub.Op != syntax.OpEmptyMatch &&
+				!matchesEveryString(sub) &&
+				sub.Op != syntax.OpBeginLine &&
+				sub.Op != syntax.OpEndLine &&
+				sub.Op != syntax.OpBeginText &&
+				sub.Op != syntax.OpEndText {
+				return false
+			}
+		}
+		return true
+	case syntax.OpStar:
+		return matchesAnyRune(re.Sub[0])
+	case syntax.OpQuest:
+		return matchesEveryString(re.Sub[0]) || matchesEveryNonEmptyString(re.Sub[0])
+	case syntax.OpRepeat:
+		return re.Min == 0 && matchesAnyRune(re.Sub[0])
+	case syntax.OpEmptyMatch:
+		return true
+	}
+	return false
+}
+
+func matchesEveryNonEmptyString(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpCapture:
+		return matchesEveryNonEmptyString(re.Sub[0])
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if matchesEveryString(sub) || matchesEveryNonEmptyString(sub) {
+				return true
+			}
+		}
+	case syntax.OpConcat:
+		for _, sub := range re.Sub {
+			if sub.Op != syntax.OpEmptyMatch &&
+				sub.Op != syntax.OpBeginLine &&
+				sub.Op != syntax.OpEndLine &&
+				sub.Op != syntax.OpBeginText &&
+				sub.Op != syntax.OpEndText &&
+				!matchesEveryNonEmptyString(sub) &&
+				!matchesEveryString(sub) {
+				return false
+			}
+		}
+		return len(re.Sub) > 0
+	case syntax.OpPlus:
+		return matchesAnyRune(re.Sub[0])
+	case syntax.OpStar:
+		return matchesAnyRune(re.Sub[0])
+	case syntax.OpQuest:
+		return matchesEveryNonEmptyString(re.Sub[0])
+	case syntax.OpRepeat:
+		return (re.Min == 0 || re.Max > 0) && matchesAnyRune(re.Sub[0])
+	}
+	return false
+}
+
+func matchesAnyRune(re *syntax.Regexp) bool {
+	return re.Op == syntax.OpAnyChar || re.Op == syntax.OpAnyCharNotNL
 }
 
 // copyMatchSelector creates a deep copy of a MatchSelector, isolating MatchSelectorItem

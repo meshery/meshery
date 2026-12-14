@@ -464,6 +464,18 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		}
 	})
 
+	t.Run("catch-all alternations on both sides identify nothing", func(t *testing.T) {
+		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+		selectorSet := (*relDef.Selectors)[0]
+		(*selectorSet.Allow.From[0].Match.To)[0].Kind = ".*|.+"
+		(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".*|.+"
+		(*relDef.Selectors)[0] = selectorSet
+
+		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+			t.Fatalf("identified %d relationships with catch-all alternation match kinds, want 0", len(got))
+		}
+	})
+
 	t.Run("concrete kind remains effective with wildcard sibling", func(t *testing.T) {
 		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
 		selectorSet := (*relDef.Selectors)[0]
@@ -501,6 +513,18 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 			name: "dot-plus to",
 			set: func(selectorSet *relationship.SelectorSetItem) {
 				(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".+"
+			},
+		},
+		{
+			name: "catch-all alternation from",
+			set: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.From[0].Match.To)[0].Kind = ".*|.+"
+			},
+		},
+		{
+			name: "catch-all alternation to",
+			set: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".*|.+"
 			},
 		},
 	} {
