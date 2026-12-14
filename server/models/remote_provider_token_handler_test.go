@@ -1,0 +1,245 @@
+package models
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// Fake remote provider: /introspect answers introspectStatus, capabilities 200.
+func newTokenHandlerTestServer(t *testing.T, introspectStatus int) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/introspect", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(introspectStatus)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/capabilities") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newTokenHandlerProvider(t *testing.T, srv *httptest.Server) *RemoteProvider {
+	t.Helper()
+	setViperKeyForRemoteAuthTest(t, "BUILD", "vTest")
+	provider := newTestRemoteProvider(t, srv.URL)
+	provider.RefCookieName = "test_ref"
+	provider.LoginCookieDuration = time.Hour
+	provider.CookieDuration = 24 * time.Hour
+	return provider
+}
+
+func newTokenHandlerRequest(query url.Values, stateCookie string) *http.Request {
+	target := "/api/user/token"
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	ctx := context.WithValue(req.Context(), MesheryServerURL, "http://localhost:9081")
+	ctx = context.WithValue(ctx, MesheryServerCallbackURL, "http://localhost:9081/api/user/token")
+	req = req.WithContext(ctx)
+	if stateCookie != "" {
+		req.AddCookie(&http.Cookie{Name: LoginStateCookieName, Value: stateCookie})
+	}
+	return req
+}
+
+func findResponseCookie(rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, ck := range rec.Result().Cookies() {
+		if ck.Name == name {
+			return ck
+		}
+	}
+	return nil
+}
+
+// Rejection paths must write no Set-Cookie at all.
+func assertRejected(t *testing.T, rec *httptest.ResponseRecorder, want int) {
+	t.Helper()
+	if rec.Code != want {
+		t.Fatalf("status = %d, want %d", rec.Code, want)
+	}
+	if got := rec.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("rejected callback set cookies: %v", got)
+	}
+}
+
+func TestTokenHandler_RejectsMissingToken(t *testing.T) {
+	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
+	rec := httptest.NewRecorder()
+	provider.TokenHandler(rec, newTokenHandlerRequest(url.Values{"state": {"test-state"}}, "test-state"), false)
+	assertRejected(t, rec, http.StatusBadRequest)
+}
+
+func TestTokenHandler_RejectsCallbackWithoutLoginState(t *testing.T) {
+	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
+	rec := httptest.NewRecorder()
+	provider.TokenHandler(rec, newTokenHandlerRequest(url.Values{"token": {"forged-token"}}, ""), false)
+	assertRejected(t, rec, http.StatusForbidden)
+}
+
+func TestTokenHandler_RejectsMismatchedState(t *testing.T) {
+	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
+	rec := httptest.NewRecorder()
+	req := newTokenHandlerRequest(url.Values{"token": {"forged-token"}, "state": {"someone-elses-state"}}, "test-state")
+	provider.TokenHandler(rec, req, false)
+	assertRejected(t, rec, http.StatusForbidden)
+}
+
+func TestTokenHandler_RejectsInvalidToken(t *testing.T) {
+	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusUnauthorized))
+	rec := httptest.NewRecorder()
+	req := newTokenHandlerRequest(url.Values{"token": {"forged-token"}, "session_cookie": {"s"}, "state": {"test-state"}}, "test-state")
+	provider.TokenHandler(rec, req, false)
+	assertRejected(t, rec, http.StatusUnauthorized)
+}
+
+func TestTokenHandler_AcceptsValidCallback(t *testing.T) {
+	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
+	rec := httptest.NewRecorder()
+	req := newTokenHandlerRequest(url.Values{
+		"token": {"provider-token"}, "session_cookie": {"provider-session"}, "state": {"test-state"},
+	}, "test-state")
+	provider.TokenHandler(rec, req, false)
+
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("status/location = %d/%q, want 302 /", rec.Code, rec.Header().Get("Location"))
+	}
+	tokenCookie := findResponseCookie(rec, TokenCookieName)
+	if tokenCookie == nil || tokenCookie.Value != "provider-token" {
+		t.Fatalf("token cookie = %v, want provider-token", tokenCookie)
+	}
+	if !tokenCookie.HttpOnly || tokenCookie.SameSite != http.SameSiteLaxMode || tokenCookie.Secure {
+		t.Errorf("token cookie attrs HttpOnly=%v SameSite=%v Secure=%v, want true/Lax/false",
+			tokenCookie.HttpOnly, tokenCookie.SameSite, tokenCookie.Secure)
+	}
+	if ck := findResponseCookie(rec, ProviderSessionCookieName); ck == nil || ck.Value != "provider-session" {
+		t.Errorf("session cookie = %v, want provider-session", ck)
+	}
+	if ck := findResponseCookie(rec, LoginStateCookieName); ck == nil || ck.MaxAge != -1 {
+		t.Errorf("login state cookie was not redeemed: %v", ck)
+	}
+}
+
+func TestTokenHandler_SetsSecureCookieOverTLS(t *testing.T) {
+	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
+	rec := httptest.NewRecorder()
+	req := newTokenHandlerRequest(url.Values{"token": {"provider-token"}, "state": {"test-state"}}, "test-state")
+	req.Header.Set("X-Forwarded-Proto", "https, http") // TLS-terminating ingress chain
+	provider.TokenHandler(rec, req, false)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+	}
+	if ck := findResponseCookie(rec, TokenCookieName); ck == nil || !ck.Secure {
+		t.Errorf("token cookie = %v, want Secure over TLS", ck)
+	}
+}
+
+func TestTokenHandler_AcceptsCallbackWhenProviderDoesNotEchoState(t *testing.T) {
+	// Provider strips callback query: state cookie alone must suffice.
+	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
+	rec := httptest.NewRecorder()
+	provider.TokenHandler(rec, newTokenHandlerRequest(url.Values{"token": {"provider-token"}}, "test-state"), false)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+	}
+	if findResponseCookie(rec, TokenCookieName) == nil {
+		t.Error("no token cookie set for valid callback without echoed state")
+	}
+}
+
+func TestInitiateLogin_IssuesLoginState(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://localhost:9876")
+	provider.RefCookieName = "localhost:9876_ref"
+	provider.LoginCookieDuration = time.Hour
+	setViperKeyForRemoteAuthTest(t, "BUILD", "vTest")
+
+	req := newRemoteLoginRequest(t, "http://localhost:9081/user/login")
+	req.Header.Set("X-Forwarded-Proto", "HTTPS")
+	rec := httptest.NewRecorder()
+	provider.InitiateLogin(rec, req, false)
+
+	resp := rec.Result()
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusFound)
+	}
+	stateCookie := findResponseCookie(rec, LoginStateCookieName)
+	if stateCookie == nil || stateCookie.Value == "" {
+		t.Fatal("InitiateLogin set no login state cookie")
+	}
+	if !stateCookie.HttpOnly || stateCookie.SameSite != http.SameSiteLaxMode || !stateCookie.Secure {
+		t.Errorf("state cookie attrs HttpOnly=%v SameSite=%v Secure=%v, want true/Lax/true",
+			stateCookie.HttpOnly, stateCookie.SameSite, stateCookie.Secure)
+	}
+	source, err := base64.RawURLEncoding.DecodeString(redirectQuery(t, resp.Header.Get("Location")).Get("source"))
+	if err != nil {
+		t.Fatalf("source is not base64: %v", err)
+	}
+	sourceURL, err := url.Parse(string(source))
+	if err != nil {
+		t.Fatalf("source is not a URL: %v", err)
+	}
+	if got := sourceURL.Query().Get(LoginStateQueryParam); got != stateCookie.Value {
+		t.Errorf("source carries state %q, want cookie value %q", got, stateCookie.Value)
+	}
+}
+
+func TestRequestIsTLS(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{"https", true}, {"HTTPS", true}, {"https, http", true},
+		{" https ,http", true}, {"http, https", false}, {"http", false}, {"", false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("X-Forwarded-Proto", tc.header)
+		if got := RequestIsTLS(req); got != tc.want {
+			t.Errorf("RequestIsTLS(X-Forwarded-Proto=%q) = %v, want %v", tc.header, got, tc.want)
+		}
+	}
+	if RequestIsTLS(nil) {
+		t.Error("RequestIsTLS(nil) = true, want false")
+	}
+}
+
+func TestVerifyToken_RejectsTokenWithoutKid(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://localhost:9876")
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"exp": 9999999999})
+	signed, err := token.SignedString([]byte("test-secret"))
+	if err != nil {
+		t.Fatalf("sign test token: %v", err)
+	}
+	if _, err := provider.VerifyToken(signed); err == nil {
+		t.Error("VerifyToken accepted a token without a kid header")
+	}
+}
+
+func TestVerifyToken_RejectsNonNumericExpiry(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://localhost:9876")
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"exp": "tomorrow"})
+	token.Header["kid"] = "test-key"
+	signed, err := token.SignedString([]byte("test-secret"))
+	if err != nil {
+		t.Fatalf("sign test token: %v", err)
+	}
+	if _, err := provider.VerifyToken(signed); err == nil {
+		t.Error("VerifyToken accepted a token with a non-numeric exp claim")
+	}
+}

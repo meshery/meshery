@@ -16,6 +16,7 @@ const User = (props) => {
   const [userLoaded, setUserLoaded] = useState(false);
   const [account, setAccount] = useState([]);
   const capabilitiesLoadedRef = useRef(false);
+  const loginStateRef = useRef(null);
   const { notify } = useNotification();
   const dispatch = useDispatch();
   const { providerCapabilities } = useSelector((state) => state.ui);
@@ -68,8 +69,6 @@ const User = (props) => {
 
   const { color } = props;
 
-  const source = new URL('/api/user/token', window.location.origin);
-  const sourceURL = btoa(source.toString());
   // Relative ref keeps search and hash (including mode=design). An absolute
   // href is a same-origin URL the server used to reject, dropping the user
   // on /extension/meshmap with the query stripped.
@@ -78,6 +77,32 @@ const User = (props) => {
   );
 
   if (userData?.status == 'anonymous') {
+    // Bind this sign-in to the browser: mint a one-shot state nonce, keep
+    // it in a short-lived cookie, and carry it in the callback URL.
+    // TokenHandler only redeems callbacks from a browser holding this state.
+    // getRandomValues needs a secure context; fall back to Math.random.
+    // Mint once per mount so re-renders do not rotate the cookie away
+    // from the state carried by the rendered Sign In link.
+    if (!loginStateRef.current) {
+      const stateBytes = new Uint8Array(24);
+      if (window.crypto?.getRandomValues) {
+        window.crypto.getRandomValues(stateBytes);
+      } else {
+        for (let i = 0; i < stateBytes.length; i++) {
+          stateBytes[i] = Math.floor(Math.random() * 256);
+        }
+      }
+      loginStateRef.current = btoa(String.fromCharCode(...stateBytes))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+    }
+    const loginState = loginStateRef.current;
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `meshery_login_state=${loginState}; path=/; max-age=600; SameSite=Lax${secure}`;
+    const source = new URL('/api/user/token', window.location.origin);
+    source.searchParams.set('state', loginState);
+    const sourceURL = btoa(source.toString());
     // btoa emits standard base64, whose '+' decodes back to a space in a query
     // value. URLSearchParams percent-encodes every value, so the server reads
     // the ref and source it was sent.
