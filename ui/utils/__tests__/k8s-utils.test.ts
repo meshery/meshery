@@ -185,6 +185,10 @@ describe('normalizeUnit', () => {
     expect(normalizeUnit('memory', '500m')).toBe('0.5 Bytes');
   });
 
+  it('clamps memory quantities exceeding YB to the largest unit', () => {
+    expect(normalizeUnit('memory', '1e27')).toBe('1000 YB');
+  });
+
   it('returns 0 Bytes for empty/zero memory', () => {
     expect(normalizeUnit('memory', '0')).toBe('0 Bytes');
   });
