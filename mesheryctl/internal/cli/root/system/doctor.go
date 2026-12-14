@@ -16,6 +16,7 @@ package system
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
@@ -147,6 +148,30 @@ func doctorVerdict(failure int, checkErrors []error) (string, error) {
 	if issues == 0 {
 		return "\n--------------\n✓✓ All checks passed. Your Meshery setup looks healthy.", nil
 	}
-	summary := fmt.Sprintf("\n--------------\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", issues)
+	// Surface the actionable detail of each returned error. Checks that already
+	// logged their diagnostic prefix it with "!!", so those lines are skipped to
+	// avoid repeating them; errors returned without being logged (for example a
+	// missing authentication token) are printed so the verdict never points to
+	// messages that are not there.
+	var details []string
+	seen := map[string]bool{}
+	for _, e := range checkErrors {
+		if e == nil {
+			continue
+		}
+		for _, line := range strings.Split(strings.TrimSpace(e.Error()), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "!!") || seen[line] {
+				continue
+			}
+			seen[line] = true
+			details = append(details, "!! "+line)
+		}
+	}
+	summary := "\n--------------"
+	if len(details) > 0 {
+		summary += "\n" + strings.Join(details, "\n")
+	}
+	summary += fmt.Sprintf("\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", issues)
 	return summary, ErrHealthCheckFailed(fmt.Errorf("%d issue(s) found", issues))
 }

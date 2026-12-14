@@ -70,7 +70,7 @@ func TestDoctorVerdict(t *testing.T) {
 			failure:     0,
 			checkErrors: []error{errors.New("docker unreachable")},
 			wantErr:     true,
-			wantSummary: "1 issue(s) found",
+			wantSummary: "docker unreachable",
 		},
 	}
 
