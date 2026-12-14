@@ -554,8 +554,6 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		}
 	}
 
-	// With PrintLogs enabled, both system check and system doctor report server
-	// response errors and continue to the independent CLI version check.
 	if !skipServerLogs {
 		serverErr := func() error {
 			data, err := io.ReadAll(resp.Body)

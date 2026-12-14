@@ -54,6 +54,8 @@ For a consolidated diagnostic, run:
 mesheryctl system doctor
 ```
 
+If Meshery Server returns malformed version data, `mesheryctl system check` without flags exits with a non-zero status. `mesheryctl system doctor` counts the error in its verdict and continues with the CLI version check.
+
 Use `--platform docker` or `--platform kubernetes` to override the active
 context's platform for this run. See the
 [doctor reference]({{< ref "reference/mesheryctl/system/doctor.md" >}})
@@ -69,7 +71,7 @@ Each of these flags runs only its own check:
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
 
-The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first.
+The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. Both `system check` and `system doctor` allow 10 seconds for this session request. If it times out, the adapter check fails.
 
 ## FAQ
 
