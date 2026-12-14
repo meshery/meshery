@@ -63,6 +63,9 @@ export function persistSelectedK8sContexts(selectedK8sContexts: string[]): void 
   }
 }
 
+/**
+ * Clears the persisted context selection for this browser session.
+ */
 export function clearSelectedK8sContexts(): void {
   if (typeof window === 'undefined') return;
   try {

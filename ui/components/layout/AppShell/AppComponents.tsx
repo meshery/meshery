@@ -139,6 +139,8 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
           activeContexts = allContexts;
           isImplicitDefault = false;
         } else if (valid.length === 0 && persisted.length > 0) {
+          // Every persisted id is stale — fall back to connected-only defaults
+          // without pinning them as an explicit user selection.
           activeContexts = defaultContexts;
           isImplicitDefault = true;
         } else {
@@ -158,15 +160,15 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
 
     // With no contexts at all there is no selection to reconcile - leave
     // redux and storage untouched so a cluster added later starts from the
-    // default all-selected view instead of an accidental explicit-empty one.
+    // default selection instead of an accidental explicit-empty one.
     if (availableIds.length === 0) {
       return;
     }
 
     // Keep the redux selection (what dashboards, deploys, and queries consume)
     // in step with the restored selection; redux boots with ['all'] and would
-    // otherwise disagree with the header checkboxes after a reload. The thunk
-    // also rewrites sessionStorage, resyncing it after stale ids were dropped.
+    // otherwise disagree with the header checkboxes after a reload. Explicit
+    // selections also rewrite sessionStorage so stale ids are dropped.
     const resolvedSelection = activeContexts.includes('all') ? ['all'] : activeContexts;
     if (!isSameSelection(selectedK8sContextsRef.current, resolvedSelection)) {
       dispatch(
@@ -177,7 +179,7 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
       );
     } else if (!isImplicitDefault) {
       // Same selection redux-side, but storage may still hold a stale variant
-      // of it (e.g. dropped ids resolved back to the implicit 'all').
+      // of it (e.g. dropped stale ids or full-id selection collapsed to 'all').
       persistSelectedK8sContexts(resolvedSelection);
     }
 

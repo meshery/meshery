@@ -119,7 +119,8 @@ export const setK8sContexts =
   (dispatch) => {
     dispatch(setK8sContextsAction(payload));
 
-    // Session-persist the selection so it survives navigation and reloads.
+    // Session-persist the selection so it survives navigation and reloads
+    // (unless skipped with `{ persist: false }` for implicit boot defaults).
     // Every selection change in the app flows through this thunk (header
     // checkboxes, deploy modal, context search), making it the single
     // persistence funnel while keeping the reducer pure.
