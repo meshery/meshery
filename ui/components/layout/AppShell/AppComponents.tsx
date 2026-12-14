@@ -117,7 +117,7 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
     const normalizedK8sContext = connectionsToK8sContexts(connectionData?.connections);
     const contexts = normalizedK8sContext?.contexts ?? [];
     const availableIds: string[] = contexts
-      .map((ctx: { id?: string }) => ctx?.id)
+      .map((ctx: { id?: unknown }) => ctx?.id)
       .filter((id): id is string => typeof id === 'string' && id !== '');
     const allContexts: string[] = availableIds.length > 0 ? [...availableIds, 'all'] : [];
     const defaultContexts = getDefaultSelectedK8sContexts(contexts);

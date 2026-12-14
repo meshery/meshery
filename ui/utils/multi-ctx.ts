@@ -14,7 +14,7 @@ const SELECTED_K8S_CONTEXTS_STORAGE_KEY = 'selectedK8sContexts';
  * @returns {Array.<string>} Default selected context IDs (plus `'all'` when all are connected)
  */
 export function getDefaultSelectedK8sContexts(
-  contexts: Array<{ id?: string; connectionStatus?: string; status?: string }> = [],
+  contexts: Array<{ id?: unknown; connectionStatus?: unknown; status?: unknown }> = [],
 ): string[] {
   if (!Array.isArray(contexts) || contexts.length === 0) {
     return [];
