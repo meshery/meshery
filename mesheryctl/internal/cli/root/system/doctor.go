@@ -38,7 +38,7 @@ var doctorCmd = &cobra.Command{
 	Short: "Diagnose the health of your Meshery setup",
 	Long: `Doctor prints the active Meshery context (endpoint, platform, provider and
 whether a token is configured) and then runs the full set of platform-appropriate
-health checks — Docker or Kubernetes, component, version and operator checks — in a
+health checks - Docker or Kubernetes, component, version and operator checks - in a
 single command, finishing with a consolidated verdict. It exits non-zero if any
 check reports an issue. Unsupported platforms are rejected.`,
 	Example: `
