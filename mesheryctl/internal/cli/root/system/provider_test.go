@@ -669,6 +669,11 @@ func TestResetProviderCmd(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			b := utils.SetupMeshkitLoggerTesting(t, false)
 			SystemCmd.SetOut(b)
+			if !tt.expectError {
+				viper.Set("contexts.local.provider", "Meshery")
+				require.NoError(t, viper.WriteConfig())
+				assertSavedContextProvider(t, "local", "Meshery")
+			}
 			SystemCmd.SetArgs(tt.args)
 			err := SystemCmd.Execute()
 
@@ -679,12 +684,7 @@ func TestResetProviderCmd(t *testing.T) {
 				}
 			} else {
 				assert.NoError(t, err)
-				saved := viper.New()
-				saved.SetConfigFile(viper.ConfigFileUsed())
-				if err := saved.ReadInConfig(); err != nil {
-					t.Fatal(err)
-				}
-				assert.Empty(t, saved.GetString("contexts.local.provider"))
+				assertSavedContextProvider(t, "local", "")
 			}
 			BreakupFunc()
 		})
