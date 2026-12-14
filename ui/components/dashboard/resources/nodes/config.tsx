@@ -111,8 +111,8 @@ export const useNodeTableConfig = (
             let capacity = attribute?.capacity;
             if (!capacity?.memory) {
               return <></>;
-         }
-            let memory = getResourceStr(resourceParsers['memory']((capacity.memory), 'memory');
+            }
+            let memory = getResourceStr(resourceParsers['memory'](capacity.memory), 'memory');
             return <>{memory}</>;
           },
         },
