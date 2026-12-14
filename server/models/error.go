@@ -186,6 +186,7 @@ const (
 	ErrInvalidEnvironmentCode             = "meshery-server-1505"
 	ErrUnregisteredEnforcedProviderCode   = "meshery-server-1521"
 	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
+	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1523"
 )
 
 var (
@@ -1101,6 +1102,17 @@ func ErrMigrateEventIndexes(err error) error {
 		ErrMigrateEventIndexesCode,
 		errors.Alert,
 		[]string{"Meshery Server could not create the indexes the Notification Center queries use"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrMigrateMeshSyncIndexes(err error) error {
+	return errors.New(
+		ErrMigrateMeshSyncIndexesCode,
+		errors.Alert,
+		[]string{"Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use"},
 		[]string{err.Error()},
 		[]string{"The database is read-only, locked by another process or not reachable"},
 		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},

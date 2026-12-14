@@ -2,6 +2,7 @@ package model_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
@@ -241,4 +242,52 @@ func TestSelectivelyFetchNamespaces_NilInnerDB(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, namespaces)
 	assert.Empty(t, namespaces)
+}
+
+func TestHelpers_EmptyClusterIDsShortCircuitZeroQueries(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+	persister := &mockPersister{dbHandler: db}
+	ctx := context.Background()
+
+	// Seed rows to prove empty cluster IDs short-circuit rather than scanning and discarding.
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "pod-seed",
+		Kind:      "Pod",
+		ClusterID: "cluster-1",
+	}).Error)
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResourceObjectMeta{
+		ID:        "pod-seed",
+		Name:      "istiod",
+		Namespace: "istio-system",
+		ClusterID: "cluster-1",
+	}).Error)
+
+	var queryCount int64
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count_empty_cid_queries", func(tx *gorm.DB) {
+		atomic.AddInt64(&queryCount, 1)
+	}))
+
+	for _, emptyCIDs := range [][]string{nil, {}, {""}} {
+		atomic.StoreInt64(&queryCount, 0)
+
+		cpState, err := model.GetControlPlaneState(ctx, model.AllMeshType, persister, emptyCIDs)
+		require.NoError(t, err)
+		assert.NotNil(t, cpState)
+		assert.Empty(t, cpState)
+
+		addons, err := model.GetAddonsState(ctx, model.AllMeshType, persister, emptyCIDs)
+		require.NoError(t, err)
+		assert.NotNil(t, addons)
+		assert.Empty(t, addons)
+
+		dpState, err := model.GetDataPlaneState(ctx, model.AllMeshType, persister, emptyCIDs)
+		require.NoError(t, err)
+		assert.NotNil(t, dpState)
+		assert.Empty(t, dpState)
+
+		assert.Equal(t, int64(0), atomic.LoadInt64(&queryCount), "empty cluster IDs %v must execute 0 SQL queries", emptyCIDs)
+	}
 }
