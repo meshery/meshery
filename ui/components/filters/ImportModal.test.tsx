@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
-  Modal: ({ children, open, title, closeModal }: any) =>
+  Modal: ({ children, open, title, headerIcon, closeModal }: any) =>
     open ? (
       <div data-testid="modal" data-title={title}>
+        {headerIcon && <div data-testid="modal-header-icon">{headerIcon}</div>}
         {children}
         <button data-testid="modal-close" onClick={closeModal}>
           close
@@ -31,15 +32,20 @@ vi.mock('../shared/Modal/Modal', () => ({
 }));
 
 vi.mock('../../public/static/img/drawer-icons/filter_svg', () => ({
-  default: () => <svg data-testid="filter-icon" />,
+  default: (props: any) => <svg data-testid="filter-icon" {...props} />,
 }));
 
 import ImportModal from './ImportModal';
 
 describe('ImportModal', () => {
-  it('renders the modal with title "Import Filter"', () => {
+  it('renders the modal with title "Import Filter" and styled header icon', () => {
     render(<ImportModal handleClose={() => {}} handleImportFilter={() => {}} />);
     expect(screen.getByTestId('modal')).toHaveAttribute('data-title', 'Import Filter');
+    expect(screen.getByTestId('filter-icon')).toHaveStyle({
+      height: '24px',
+      width: '24px',
+      fontSize: '1.45rem',
+    });
     expect(screen.getByTestId('rjsf-modal')).toBeInTheDocument();
   });
 
