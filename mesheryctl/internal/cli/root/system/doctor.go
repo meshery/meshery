@@ -54,16 +54,16 @@ mesheryctl system doctor`,
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		hc, err := NewHealthChecker(&HealthCheckOptions{
-			PrintLogs:  true,
-			IsPreRunE:  false,
-			Subcommand: cmd.Use,
+			PrintLogs:         true,
+			IsPreRunE:         false,
+			Subcommand:        cmd.Use,
+			AggregateFailures: true,
 		})
 		if err != nil {
 			if meshkiterrors.GetCode(err) == ErrUnsupportedPlatformCode {
 				return err
 			}
 			hcErr := ErrHealthCheckFailed(err)
-			utils.Log.Error(hcErr)
 			return hcErr
 		}
 
@@ -74,7 +74,6 @@ mesheryctl system doctor`,
 		currPlatform := currContext.GetPlatform()
 		if currPlatform != platformDocker && currPlatform != platformKubernetes {
 			platErr := ErrUnsupportedPlatform(currPlatform, utils.CfgFile)
-			utils.Log.Error(platErr)
 			return platErr
 		}
 

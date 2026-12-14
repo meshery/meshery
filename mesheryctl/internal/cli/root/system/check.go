@@ -83,6 +83,11 @@ type HealthCheckOptions struct {
 	// version checks are skipped. Teardown commands set it so an outdated
 	// cluster or kubectl cannot block the removal of an existing installation.
 	SkipKubernetesVersionChecks bool
+	// if AggregateFailures is true (mesheryctl system doctor) a failed server
+	// version check is logged and counted toward the consolidated verdict and the
+	// independent CLI version check still runs. Ordinary `system check` leaves it
+	// false so a server version error is returned and the command exits non-zero.
+	AggregateFailures bool
 }
 
 type HealthChecker struct {
@@ -584,12 +589,13 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 			return nil
 		}()
 		if serverErr != nil {
-			if hc.Options.PrintLogs {
-				failure++
-				utils.Log.Infof("!! failed to check Meshery Server version: %s", strings.TrimSpace(serverErr.Error()))
-			} else {
+			if shouldSurfaceServerVersionError(hc.Options.PrintLogs, hc.Options.AggregateFailures) {
 				return serverErr
 			}
+			// doctor: fold the failure into the consolidated verdict and keep
+			// running the independent CLI version check below.
+			failure++
+			utils.Log.Infof("!! failed to check Meshery Server version: %s", strings.TrimSpace(serverErr.Error()))
 		}
 	}
 
@@ -622,6 +628,15 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 	}
 
 	return nil
+}
+
+// shouldSurfaceServerVersionError reports whether a non-nil server version
+// error must be returned (so the command exits non-zero) rather than only
+// logged and counted toward a verdict. Ordinary `system check` (PrintLogs, no
+// aggregation) surfaces it; `system doctor` sets AggregateFailures to fold it
+// into the consolidated verdict and keep running the CLI version check.
+func shouldSurfaceServerVersionError(printLogs, aggregateFailures bool) bool {
+	return !printLogs || !aggregateFailures
 }
 
 // runComponentsHealthChecks runs health checks for Adapters, Operator, and all deployments in meshery ecosystem
@@ -797,7 +812,13 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 	url := hc.mctlCfg.GetBaseMesheryURL()
 	client := &http.Client{Timeout: 10 * time.Second}
 	var adapters []*models.Adapter
-	prefs, err := utils.GetSessionData(hc.mctlCfg)
+	// Bound session discovery so a server that accepts the connection but never
+	// answers /api/system/sync fails the diagnostic instead of hanging it. The
+	// deadline is scoped to this request; it does not change GetSessionData for
+	// other mesheryctl commands.
+	sessionCtx, cancelSession := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelSession()
+	prefs, err := utils.GetSessionDataWithContext(sessionCtx, hc.mctlCfg)
 	if err != nil {
 		return err
 	}

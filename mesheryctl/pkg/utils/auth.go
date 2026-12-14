@@ -95,6 +95,14 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 const maxRedirects = 10
 
 // MakeRequest sends an HTTP request, validates the response, and returns the response or an error.
+// doBoundedRequest runs req under ctx through MakeRequest, so a caller that must
+// not hang (a diagnostic such as mesheryctl system doctor/check) gets ctx's
+// deadline on the response and, because the deadline rides on the request, on
+// the body read too.
+func doBoundedRequest(ctx context.Context, req *http.Request) (*http.Response, error) {
+	return MakeRequest(req.WithContext(ctx))
+}
+
 func MakeRequest(req *http.Request) (*http.Response, error) {
 	// net/http follows a 301, 302 or 303 answer to a request other than GET or
 	// HEAD by re-sending it as a GET without its body. When the new path also has
