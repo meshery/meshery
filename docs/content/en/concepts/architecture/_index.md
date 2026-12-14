@@ -35,7 +35,7 @@ Deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) is one such requ
 In Meshery v0.6.0, Adapters will register with Meshery Server over HTTP POST. If Meshery Server is not available, Meshery Adapters will backoff and retry to connect to Meshery Server perpetually.
 
 <a href="{{< static "images/meshery-architecture.webp" >}}" class="lightbox-image">
-<img src="{{< static "images/meshery-architecture.webp" >}}" alt="Meshery architecture diagram" width="50%" /></a>
+<img src="{{< static "images/meshery-architecture.webp" >}}" alt="Meshery Server talks to adapters over gRPC and to Prometheus, Grafana and the Kubernetes API to manage clusters on AWS, Azure and Google Cloud" width="50%" /></a>
 
 _Figure: Meshery deploys inside or outside of a Kubernetes cluster_
 
@@ -44,7 +44,7 @@ _Figure: Meshery deploys inside or outside of a Kubernetes cluster_
 Each Meshery Adapter delivers its own unique specific functionality. As such, at time of deployment, the Meshery Adapter will register its cloud native infrastructure-specific capabilities (its operations) with Meshery Server's capability registry.
 
 <a href="images/meshery-adapter-operation-registration.svg" class="lightbox-image">
-<img src="images/meshery-adapter-operation-registration.svg" alt="Meshery adapter operation registration flow" width="50%" /></a>
+<img src="images/meshery-adapter-operation-registration.svg" alt="Sequence: an adapter registers its capabilities with Meshery Server, MeshSync discovers cluster resources, and the server stores the results" width="50%" /></a>
 
 _Figure: Meshery Adapter Operation Registration_
 
@@ -53,7 +53,7 @@ _Figure: Meshery Adapter Operation Registration_
 Meshery's REST API may be consumed by any number of clients. Clients need to present valid JWT token.
 
 <a href="images/Meshery-client-architecture.webp" class="lightbox-image">
-<img src="images/Meshery-client-architecture.webp" alt="Meshery client architecture diagram" width="50%" /></a>
+<img src="images/Meshery-client-architecture.webp" alt="Meshery UI, mesheryctl and scripts all call the Meshery Server API, which manages Kubernetes clusters through adapters and Meshery Operator" width="50%" /></a>
 
 _Figure: Clients use Meshery's [REST API]({{< ref "reference/rest-apis/_index.md" >}}), [GraphQL API]({{< ref "reference/graphql-apis.md" >}}), or a combination of both._
 
@@ -62,7 +62,7 @@ _Figure: Clients use Meshery's [REST API]({{< ref "reference/rest-apis/_index.md
 As a point of extensibility, Meshery supports two types of [providers]({{< ref "reference/extensibility/providers/index.md" >}}): _Local_ and _Remote_.
 
 <a href="images/Meshery-provider-architecture.webp" class="lightbox-image">
-<img src="images/Meshery-provider-architecture.webp" alt="Meshery provider architecture diagram" width="50%" /></a>
+<img src="images/Meshery-provider-architecture.webp" alt="Meshery Server connects to either a Remote Provider with its own storage or the built-in Local Provider" width="50%" /></a>
 <figure>
   <figcaption>Figure: Meshery Provider architecture</figcaption>
 </figure>
@@ -72,7 +72,7 @@ As a point of extensibility, Meshery supports two types of [providers]({{< ref "
 This diagram outlines logical constructs within Meshery and their relationships.
 
 <a href="images/meshery_extension_points.svg" class="lightbox-image">
-<img src="images/meshery_extension_points.svg" alt="Meshery object model and extension points diagram" width="50%" /></a>
+<img src="images/meshery_extension_points.svg" alt="Meshery's components sit between providers and preferences on one side and the Kubernetes clusters and clouds it manages on the other, with extension points highlighted" width="50%" /></a>
 <figure>
   <figcaption>Figure: Meshery Object Model</figcaption>
 </figure>
@@ -82,7 +82,7 @@ This diagram outlines logical constructs within Meshery and their relationships.
 Meshery Operator is the multi-cluster Kubernetes operator that manages MeshSync and Meshery Broker.
 
 <a href="images/meshery-operator-and-meshsync.svg" class="lightbox-image">
-<img src="images/meshery-operator-and-meshsync.svg" alt="Meshery Operator and MeshSync architecture diagram" width="50%" /></a>
+<img src="images/meshery-operator-and-meshsync.svg" alt="Meshery Operator runs MeshSync and Meshery Broker in each cluster; MeshSync sends cluster state over NATS to Meshery Server" width="50%" /></a>
 <figure>
   <figcaption>Figure: Meshery Operator and MeshSync</figcaption>
 </figure>
@@ -94,7 +94,7 @@ See the [**Operator**]({{< ref "concepts/architecture/operator/index.md" >}}) se
 Meshery Server's database is responsible for collecting and centralizing the state of all elements under management, including infrastructure, application, and Meshery's own components. Meshery's database, while persisted to file, is treated as a cache.
 
 <a href="images/meshery-database.webp" class="lightbox-image">
-<img src="images/meshery-database.webp" alt="Meshery database architecture diagram" width="50%" /></a>
+<img src="images/meshery-database.webp" alt="Meshery Server stores settings in environment variables, adapter capabilities in memory, and cluster and performance data in SQLite" width="50%" /></a>
 <figure>
   <figcaption>Figure: Meshery Database</figcaption>
 </figure>
@@ -106,7 +106,7 @@ _See the [**Database**]({{< ref "concepts/architecture/database/index.md" >}}) s
 Meshery's Docker extension provides a simple and flexible way to design and operate cloud native infrastructure on top of Kubernetes using Docker containers. The architecture of this extension is designed to be modular and extensible, with each component serving a specific purpose within the overall deployment process.
 
 <a href="images/meshery-docker-extension.svg" class="lightbox-image">
-<img src="images/meshery-docker-extension.svg" alt="Meshery Docker Extension architecture diagram" width="50%" /></a>
+<img src="images/meshery-docker-extension.svg" alt="The Docker Desktop extension runs Meshery Server and adapters in Docker and manages Docker Desktop's Kubernetes through Meshery Operator" width="50%" /></a>
 <figure>
   <figcaption>Figure: Meshery Docker Extension</figcaption>
 </figure>
