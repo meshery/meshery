@@ -1610,6 +1610,10 @@ func (l *DefaultLocalProvider) GetKubeClient() *mesherykube.Client {
 	return l.KubeClient
 }
 
+// SeedContent seeds the built-in default organization and imports catalog
+// patterns for the Local provider. SeedDefaultOrganization runs first so
+// catalog errors or early returns cannot leave the provider without an
+// organization.
 func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 	if err := l.SeedDefaultOrganization(); err != nil {
 		log.Error(err)
