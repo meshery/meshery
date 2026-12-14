@@ -13,7 +13,6 @@ func Format() ChainStageFunction {
 			next(data, err)
 			return
 		}
-		fmt.Println("Deprettifying the pattern file")
 		for _, component := range data.Pattern.Components {
 			component.Configuration = core.Format.DePrettify(component.Configuration, false)
 		}

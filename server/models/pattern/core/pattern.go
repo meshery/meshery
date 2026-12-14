@@ -42,7 +42,6 @@ func (p prettifier) DePrettify(m map[string]interface{}, isSchema bool) map[stri
 	res := ConvertMapInterfaceMapString(m, false, isSchema)
 	out, ok := res.(map[string]interface{})
 	if !ok {
-		fmt.Println("failed to cast")
 	}
 	return out
 
