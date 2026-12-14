@@ -694,7 +694,23 @@ func (l *RemoteProvider) revokeToken(tokenString string) error {
 	return nil
 }
 
-func (l *RemoteProvider) introspectToken(tokenString string) error {
+// defaultTokenIntrospectTimeout bounds a single token introspection call.
+// Introspection sits on request paths (GetSession, the login callback), so
+// a provider that accepts the connection and never responds must not hang
+// the handler goroutine indefinitely. It sits between the 3s capabilities
+// fetch and the 30s token refresh budgets used elsewhere in this package.
+const defaultTokenIntrospectTimeout = 10 * time.Second
+
+func (l *RemoteProvider) introspectToken(ctx context.Context, tokenString string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout := l.introspectTimeout
+	if timeout <= 0 {
+		timeout = defaultTokenIntrospectTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	jsonData := make(map[string]string)
 	token, err := l.DecodeTokenData(tokenString)
 
@@ -714,7 +730,19 @@ func (l *RemoteProvider) introspectToken(tokenString string) error {
 		l.Log.Error(ErrUrlParse(err))
 		return err
 	}
-	r, err := http.Post(remoteURL.String(), "application/json", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, remoteURL.String(), bytes.NewReader(body))
+	if err != nil {
+		err = ErrTokenIntrospect(err)
+		l.Log.Error(err)
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	client := l.requestHTTPClient
+	if client == nil {
+		client = &http.Client{}
+	}
+	r, err := client.Do(req)
 	if err != nil {
 		err = ErrTokenIntrospect(err)
 		l.Log.Error(err)

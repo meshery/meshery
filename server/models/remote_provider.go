@@ -95,7 +95,8 @@ type RemoteProvider struct {
 	refreshCalls             map[[32]byte]*tokenRefreshCall
 	refreshTombstoneDuration time.Duration // Optional retention override for tests.
 	refreshHTTPClient        *http.Client
-	requestHTTPClient        *http.Client // Optional HTTP client override for tests.
+	requestHTTPClient        *http.Client  // Optional HTTP client override for tests.
+	introspectTimeout        time.Duration // Optional introspection timeout override for tests.
 	Keys                     []map[string]string
 	keysMu                   sync.RWMutex
 
@@ -1331,7 +1332,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	jwtClaims, verifyErr := l.VerifyToken(ts)
 	if verifyErr != nil {
 		// Local verification failed — try introspection as fallback
-		if introspectErr := l.introspectToken(ts); introspectErr == nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr == nil {
 			return nil
 		}
 		l.Log.Info("Token verification and introspection failed, attempting refresh")
@@ -1356,7 +1357,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	// Step 2: If JWT has an expiry claim, introspect to confirm it's not revoked.
 	// Tokens without exp are infinite JWTs — skip introspection for those.
 	if (*jwtClaims)["exp"] != nil {
-		if introspectErr := l.introspectToken(ts); introspectErr != nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr != nil {
 			l.Log.Info("Token introspection failed, attempting refresh")
 			// Introspection failed — attempt token refresh before giving up
 			newts, refreshErr := l.refreshToken(req.Context(), ts)
@@ -1364,7 +1365,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 				l.Log.Error(ErrTokenRefresh(refreshErr))
 				return ErrTokenRefresh(refreshErr)
 			}
-			if introspectErr2 := l.introspectToken(newts); introspectErr2 != nil {
+			if introspectErr2 := l.introspectToken(req.Context(), newts); introspectErr2 != nil {
 				return introspectErr2
 			}
 		}
@@ -4822,11 +4823,11 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 // same way GetSession verifies a session token: local JWT signature and
 // expiry verification first, remote introspection as the fallback for
 // tokens that cannot be verified locally (opaque tokens, unreachable JWKS).
-func (l *RemoteProvider) ValidateLoginToken(tokenString string) error {
+func (l *RemoteProvider) ValidateLoginToken(ctx context.Context, tokenString string) error {
 	if _, err := l.VerifyToken(tokenString); err == nil {
 		return nil
 	}
-	return l.introspectToken(tokenString)
+	return l.introspectToken(ctx, tokenString)
 }
 
 // TokenHandler - specific to remote auth
@@ -4851,7 +4852,7 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 		httputil.WriteMeshkitError(w, ErrTokenVerify(fmt.Errorf("login callback does not carry the state issued for this browser's login attempt")), http.StatusForbidden)
 		return
 	}
-	if err := l.ValidateLoginToken(tokenString); err != nil {
+	if err := l.ValidateLoginToken(r.Context(), tokenString); err != nil {
 		l.Log.Info(fmt.Sprintf("[AUTH_FLOW] step=TokenHandler action=reject reason=invalid_token err=%v", err))
 		httputil.WriteMeshkitError(w, ErrTokenVerify(err), http.StatusUnauthorized)
 		return
