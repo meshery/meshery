@@ -8129,6 +8129,23 @@
       "suggestedRemediation": [
         "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
       ]
+    },
+    {
+      "code": "meshery-server-1523",
+      "moniker": "ErrMigrateConnectionTypeColumnCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1523",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not copy connection types into the column it now reads them from",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2

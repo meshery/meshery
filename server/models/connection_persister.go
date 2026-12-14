@@ -53,27 +53,31 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	}
 
 	if len(connType) != 0 {
-		query = query.Where("connection_type IN (?)", connType)
+		query = query.Where(connectionTypeColumn()+" IN (?)", connType)
 	}
 
-	// Accept the public type alias while querying the persisted connection_type column.
+	// Accept the public type alias, and the old connection_type name, for the column
+	// ConnectionType maps to.
 	// The existing filter syntax is "key value"; JSON objects are also accepted.
 	var jsonFilter map[string]string
 	if json.Unmarshal([]byte(filter), &jsonFilter) == nil && jsonFilter != nil {
 		for _, key := range []string{"type", "connection_type", "sub_type"} {
 			if value, ok := jsonFilter[key]; ok {
 				column := key
-				if key == "type" {
-					column = "connection_type"
+				if key == "type" || key == legacyConnectionTypeColumn {
+					column = connectionTypeColumn()
 				}
 				query = query.Where(column+" = ?", value)
 			}
 		}
 	} else {
-		if filter == "type" || strings.HasPrefix(filter, "type ") {
-			filter = "connection_type" + strings.TrimPrefix(filter, "type")
+		for _, alias := range []string{"type", legacyConnectionTypeColumn} {
+			if filter == alias || strings.HasPrefix(filter, alias+" ") {
+				filter = connectionTypeColumn() + strings.TrimPrefix(filter, alias)
+				break
+			}
 		}
-		query = utils.ApplyFilters(query, filter, []string{"connection_type", "sub_type"})
+		query = utils.ApplyFilters(query, filter, []string{connectionTypeColumn(), "sub_type"})
 	}
 
 	query = query.Order(order)

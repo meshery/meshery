@@ -340,7 +340,7 @@ func seedUpdatesFor(conn connectionv1beta3.Connection, legacy connectionv1beta1.
 		updates["name"] = def.Name
 	}
 	if conn.ConnectionType != def.ConnectionType || legacy.Type != def.ConnectionType {
-		updates["connection_type"] = def.ConnectionType
+		updates[connectionTypeColumn()] = def.ConnectionType
 		updates["type"] = def.ConnectionType
 	}
 	if conn.SubType != def.SubType {

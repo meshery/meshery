@@ -71,6 +71,9 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	if err := db.AutoMigrate(SystemDatabaseModels()...); err != nil {
 		return err
 	}
+	if err := migrateConnectionTypeColumn(db); err != nil {
+		return err
+	}
 	if err := migrateEventCorrelationIndex(db); err != nil {
 		return err
 	}
