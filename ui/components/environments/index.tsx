@@ -468,7 +468,7 @@ const Environments = () => {
     <>
       <p>Are you sure you want to delete this environment? (This action is irreversible)</p>
       <p>
-        `Environment Name: `
+        Environment Name:{' '}
         <i>
           <b>{environment}</b>
         </i>
