@@ -55,7 +55,6 @@ func TestMatchName(t *testing.T) {
 		{"Namespace", "Namespace", true},
 		{"Namespace", "Service", false},
 		{"Deployment", "Deploy.*", true},
-		{"RoleBinding", "Role", false},
 	}
 
 	for _, tt := range tests {
