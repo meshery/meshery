@@ -1396,6 +1396,7 @@ func TestSetOverrideValuesRenderedByChart(t *testing.T) {
 			"port":       9081,
 			"event":      "mesheryLocal",
 			"note":       `say "hi"`,
+			"quoted":     `"hi"`,
 		},
 	}, "latest", "", "")
 
@@ -1444,6 +1445,7 @@ func TestSetOverrideValuesRenderedByChart(t *testing.T) {
 		"PORT":             "9081",
 		"EVENT":            "mesheryLocal",
 		"NOTE":             `say "hi"`,
+		"QUOTED":           `"hi"`,
 	} {
 		// Kubernetes only takes strings here, so a bare bool or number is wrong as well.
 		if env[name] != want {

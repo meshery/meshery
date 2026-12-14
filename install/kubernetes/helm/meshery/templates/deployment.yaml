@@ -70,7 +70,7 @@ spec:
           {{- range $key, $val := .Values.env }}
           {{- /* mesheryctl passes booleans and numbers with quote marks of their own. */}}
           {{- if kindIs "string" $val }}
-          {{- $val = regexReplaceAll `^"([^"]*)"$` $val "${1}" }}
+          {{- $val = regexReplaceAll `^"((?i:true|false|yes|no|[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?))"$` $val "${1}" }}
           {{- end }}
           - name: {{ $key }}
             value: {{ $val | quote }}
