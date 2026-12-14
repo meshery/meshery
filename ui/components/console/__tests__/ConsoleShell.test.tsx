@@ -31,17 +31,25 @@ describe('ConsoleShell', () => {
     const title = screen.getByText('Consoles');
     fireEvent.pointerDown(title, { clientX: 100, clientY: 100 });
 
-    const addedPointerEvents = addSpy.mock.calls
-      .map(([type]) => type)
-      .filter((type) => type.startsWith('pointer'));
-    expect(addedPointerEvents).toEqual(['pointermove', 'pointerup', 'pointercancel']);
+    const addedPointerCalls = addSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+    expect(addedPointerCalls.map(([type]) => type)).toEqual([
+      'pointermove',
+      'pointerup',
+      'pointercancel',
+    ]);
 
     unmount();
 
-    const removedPointerEvents = removeSpy.mock.calls
-      .map(([type]) => type)
-      .filter((type) => type.startsWith('pointer'));
-    expect(removedPointerEvents).toEqual(['pointermove', 'pointerup', 'pointercancel']);
+    const removedPointerCalls = removeSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+    expect(removedPointerCalls.map(([type]) => type)).toEqual([
+      'pointermove',
+      'pointerup',
+      'pointercancel',
+    ]);
+    removedPointerCalls.forEach(([type, handler], idx) => {
+      expect(type).toBe(addedPointerCalls[idx][0]);
+      expect(handler).toBe(addedPointerCalls[idx][1]);
+    });
   });
 
   it('removes window pointer listeners when minimized or closed mid-drag', () => {
@@ -100,14 +108,22 @@ describe('ConsoleShell', () => {
 
     const title = screen.getByText('Consoles');
     fireEvent.pointerDown(title, { clientX: 10, clientY: 10 });
-    expect(addSpy.mock.calls.filter(([type]) => type === 'pointermove')).toHaveLength(1);
+    const firstAdded = addSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+    expect(firstAdded.filter(([type]) => type === 'pointermove')).toHaveLength(1);
 
     fireEvent.pointerDown(title, { clientX: 20, clientY: 20 });
-    expect(removeSpy.mock.calls.filter(([type]) => type === 'pointermove')).toHaveLength(1);
-    expect(removeSpy.mock.calls.filter(([type]) => type === 'pointerup')).toHaveLength(1);
-    expect(removeSpy.mock.calls.filter(([type]) => type === 'pointercancel')).toHaveLength(1);
+    const secondAdded = addSpy.mock.calls.filter(([type]) => type.startsWith('pointer')).slice(3);
+    const firstRemoved = removeSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+    expect(firstRemoved.map(([type]) => type)).toEqual(['pointermove', 'pointerup', 'pointercancel']);
+    firstRemoved.forEach(([, handler], idx) => {
+      expect(handler).toBe(firstAdded[idx][1]);
+    });
 
     fireEvent(window, new Event('pointerup'));
-    expect(removeSpy.mock.calls.filter(([type]) => type === 'pointermove')).toHaveLength(2);
+    const secondRemoved = removeSpy.mock.calls.filter(([type]) => type.startsWith('pointer')).slice(3);
+    expect(secondRemoved.map(([type]) => type)).toEqual(['pointermove', 'pointerup', 'pointercancel']);
+    secondRemoved.forEach(([, handler], idx) => {
+      expect(handler).toBe(secondAdded[idx][1]);
+    });
   });
 });
