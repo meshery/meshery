@@ -625,13 +625,13 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 			return
 		}
 		validator, ok := r.Context().Value(models.ProviderCtxKey).(interface {
-			ValidateLoginToken(string) error
+			ValidateLoginToken(context.Context, string) error
 		})
 		if !ok || validator == nil {
 			http.Redirect(w, r, "/provider", http.StatusFound)
 			return
 		}
-		if err := validator.ValidateLoginToken(token); err != nil {
+		if err := validator.ValidateLoginToken(r.Context(), token); err != nil {
 			http.Redirect(w, r, "/provider", http.StatusFound)
 			return
 		}

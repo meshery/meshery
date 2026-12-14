@@ -283,3 +283,40 @@ func TestInitiateLogin_AnonymousExitClearsStaleLoginState(t *testing.T) {
 		t.Errorf("anonymous exit did not clear stale login state cookie: %v", ck)
 	}
 }
+
+// A provider that accepts the introspection connection and never responds
+// must not hang login-token validation: the call is bounded by the
+// introspection timeout (and the caller's context).
+func TestValidateLoginToken_IntrospectionTimeout(t *testing.T) {
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/introspect", func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	provider := newTokenHandlerProvider(t, srv)
+	provider.introspectTimeout = 100 * time.Millisecond
+
+	// Opaque token: local JWT verification fails, so validation falls back
+	// to introspection against the hanging provider.
+	token := base64.RawStdEncoding.EncodeToString([]byte(`{"access_token":"opaque-token"}`))
+
+	start := time.Now()
+	err := provider.ValidateLoginToken(context.Background(), token)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("ValidateLoginToken succeeded against a hanging introspection endpoint")
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("ValidateLoginToken took %v against a hanging provider, want it bounded by the introspection timeout", elapsed)
+	}
+}
