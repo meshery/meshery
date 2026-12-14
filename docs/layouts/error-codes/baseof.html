@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <html lang="{{ .Site.Language.Lang }}" class="no-js">
   <head>
-    {{ partial "head.html" (dict "Title" .Title "Description" .Params.abstract "Kind" .Kind "Permalink" .Permalink "Site" .Site) }}
+    {{- $markdownURL := "" -}}
+    {{- with .OutputFormats.Get "md" }}{{ $markdownURL = .RelPermalink }}{{ end -}}
+    {{ partial "head.html" (dict "Title" .Title "Description" .Params.abstract "Kind" .Kind "Permalink" .Permalink "Site" .Site "MarkdownURL" $markdownURL) }}
   </head>
   <body class="td-{{ .Kind }}{{ with .Params.body_class }} {{ . }}{{ end }} docs-slim">
     {{ partialCached "scripts/google-tagmanager-body.html" . }}
