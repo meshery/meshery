@@ -745,12 +745,15 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		hasOperatorName := name == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod
 		isOperator := owner != nil && owner.APIVersion == "apps/v1" && owner.Kind == "ReplicaSet" &&
 			slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+				image, _, _ := strings.Cut(strings.TrimPrefix(container.Image, "docker.io/"), "@")
+				repository, _, _ := strings.Cut(image, ":")
+				if repository == "meshery/meshery-operator" {
+					return true
+				}
 				if container.Name != "manager" || !slices.Equal(container.Command, []string{"/manager"}) {
 					return false
 				}
-				image, _, _ := strings.Cut(container.Image, "@")
-				repository, _, _ := strings.Cut(image, ":")
-				return hasOperatorName || repository == "meshery/meshery-operator" || slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool {
+				return hasOperatorName || slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool {
 					return env.Name == "ENABLE_WEBHOOKS"
 				})
 			})

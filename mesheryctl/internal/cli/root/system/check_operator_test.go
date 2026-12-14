@@ -76,6 +76,14 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	legacyOverriddenOperator := *overriddenOperator.DeepCopy()
 	legacyOverriddenOperator.Spec.Containers[0].Image = "meshery/meshery-operator:stable-latest"
 	legacyOverriddenOperator.Spec.Containers[0].Env = nil
+	qualifiedLegacyOperator := *legacyOverriddenOperator.DeepCopy()
+	qualifiedLegacyOperator.Spec.Containers[0].Image = "docker.io/meshery/meshery-operator:stable-latest"
+	customLegacyOperator := *readyOperator.DeepCopy()
+	customLegacyOperator.Spec.Containers[0] = corev1.Container{
+		Name:    "operator-manager",
+		Command: []string{"/usr/local/bin/start-operator"},
+		Image:   "meshery/meshery-operator:stable-latest",
+	}
 	crashingRenamedOperator := *overriddenOperator.DeepCopy()
 	crashingRenamedOperator.Status = crashingPod(overriddenOperator.Name).Status
 	readyServer := func(fullname, appLabel string) corev1.Pod {
@@ -125,6 +133,16 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		{
 			name:     "ready legacy operator with both Helm naming overrides",
 			pods:     []corev1.Pod{legacyOverriddenOperator},
+			wantLogs: []string{"Meshery Operator is running"},
+		},
+		{
+			name:     "ready legacy operator with a qualified image and both Helm naming overrides",
+			pods:     []corev1.Pod{qualifiedLegacyOperator},
+			wantLogs: []string{"Meshery Operator is running"},
+		},
+		{
+			name:     "ready legacy operator with a custom container name and command",
+			pods:     []corev1.Pod{customLegacyOperator},
 			wantLogs: []string{"Meshery Operator is running"},
 		},
 		{

@@ -404,4 +404,4 @@ kubectl -n meshery get deploy meshery-meshsync \
 
 {{< related-discussions tag="meshery" >}}
 
-[operator-check]: /guides/mesheryctl/running-system-checks-using-mesheryctl/#check-one-part-of-a-deployment
+[operator-check]: {{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md#check-one-part-of-a-deployment" >}}

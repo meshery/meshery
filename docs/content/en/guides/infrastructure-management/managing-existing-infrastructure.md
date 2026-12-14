@@ -174,7 +174,7 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
 {{< discuss >}}
 
-[meshsync-tasks]: /concepts/architecture/meshsync/#common-tasks
-[operator-troubleshooting]: /guides/troubleshooting/meshery-operator-meshsync/
+[meshsync-tasks]: {{< ref "concepts/architecture/meshsync.md#common-tasks" >}}
+[operator-troubleshooting]: {{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}}
 
-[operator-check]: /guides/mesheryctl/running-system-checks-using-mesheryctl/#check-one-part-of-a-deployment
+[operator-check]: {{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md#check-one-part-of-a-deployment" >}}
