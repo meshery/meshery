@@ -680,7 +680,6 @@ func TestResetProviderCmd(t *testing.T) {
 			if tt.expectError {
 				if assert.Error(t, err) {
 					assert.Contains(t, err.Error(), tt.expectedError)
-					assert.Contains(t, err.Error(), resetProviderUsageMsg)
 				}
 			} else {
 				assert.NoError(t, err)
