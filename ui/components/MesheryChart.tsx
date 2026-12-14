@@ -310,7 +310,7 @@ function MesheryChart(props) {
       }
       if (chartData.data && chartData.data.labels) {
         chartData.data.labels.forEach((l) => {
-          categories.push(l.join(' '));
+          categories.push(Array.isArray(l) ? l.join(' ') : String(l ?? ''));
         });
       }
 

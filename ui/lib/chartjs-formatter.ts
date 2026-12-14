@@ -706,8 +706,8 @@ export function makeMultiChart(rawdata, results) {
   };
 
   const multiLabel = (res) => {
-    var l = formatDate(res.StartTime);
-    if (res.Labels !== '') {
+    var l = formatDate(res?.StartTime);
+    if (res?.Labels) {
       if (res.Labels.indexOf(' -_- ') > -1) {
         const ls = res.Labels.split('-_-'); // trying to match this with server side in fortio.go
         if (ls.length > 0) {
@@ -732,8 +732,9 @@ export function makeMultiChart(rawdata, results) {
 
   const findData = (slot, idx, res, p) => {
     // Not very efficient but there are only a handful of percentiles
-    var pA = res.DurationHistogram.Percentiles;
+    var pA = res?.DurationHistogram?.Percentiles;
     if (!pA) {
+      data.data.datasets[slot].data[idx] = null;
       return;
     }
     var pN = Number(p);
@@ -743,19 +744,28 @@ export function makeMultiChart(rawdata, results) {
         return;
       }
     }
+    data.data.datasets[slot].data[idx] = null;
   };
 
   const fortioAddToMultiResult = (i, res) => {
     data.data.labels[i] = multiLabel(res);
-    data.data.datasets[0].data[i] = 1000.0 * res.DurationHistogram.Min;
-    findData(1, i, res, '50');
-    data.data.datasets[2].data[i] = 1000.0 * res.DurationHistogram.Avg;
-    findData(3, i, res, '75');
-    findData(4, i, res, '90');
-    findData(5, i, res, '99');
-    findData(6, i, res, '99.9');
-    data.data.datasets[7].data[i] = 1000.0 * res.DurationHistogram.Max;
-    data.data.datasets[8].data[i] = res.ActualQPS;
+    const hist = res?.DurationHistogram;
+    const hasSamples = Array.isArray(hist?.Data) && hist.Data.length > 0;
+    if (hasSamples) {
+      data.data.datasets[0].data[i] = typeof hist.Min === 'number' ? 1000.0 * hist.Min : null;
+      findData(1, i, res, '50');
+      data.data.datasets[2].data[i] = typeof hist.Avg === 'number' ? 1000.0 * hist.Avg : null;
+      findData(3, i, res, '75');
+      findData(4, i, res, '90');
+      findData(5, i, res, '99');
+      findData(6, i, res, '99.9');
+      data.data.datasets[7].data[i] = typeof hist.Max === 'number' ? 1000.0 * hist.Max : null;
+    } else {
+      for (var slot = 0; slot <= 7; slot++) {
+        data.data.datasets[slot].data[i] = null;
+      }
+    }
+    data.data.datasets[8].data[i] = typeof res?.ActualQPS === 'number' ? res.ActualQPS : null;
   };
 
   const endMultiChart = (len) => {

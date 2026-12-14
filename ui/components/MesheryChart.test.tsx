@@ -41,33 +41,33 @@ vi.mock('@sistent/sistent', () => {
   };
 });
 
-vi.mock('../lib/chartjs-formatter', () => ({
-  fortioResultToJsChartData: (rawdata: any, data: any) => ({ rawdata, data }),
-  makeChart: (data: any) => ({
-    data: { datasets: [{ label: 'd1', data: [{ x: 1, y: 2 }], cubicInterpolationMode: false }] },
-    options: {
-      scales: { xAxes: [], yAxes: [] },
-      title: { text: ['title-line'] },
-      metadata: { qps: { display: { value: 'rps 100' } } },
-    },
-    percentiles: [
-      { Percentile: 50, Value: 0.1 },
-      { Percentile: 75, Value: 0.2 },
-      { Percentile: 90, Value: 0.3 },
-      { Percentile: 99, Value: 0.4 },
-      { Percentile: 99.9, Value: 0.5 },
-    ],
-    raw: data,
-  }),
-  makeOverlayChart: () => ({
-    data: { datasets: [] },
-    options: { scales: {}, title: { text: [] } },
-  }),
-  makeMultiChart: () => ({
-    data: { datasets: [], labels: [] },
-    options: { scales: { yAxes: [] }, title: { text: 'multi' } },
-  }),
-}));
+vi.mock('../lib/chartjs-formatter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/chartjs-formatter')>();
+  return {
+    fortioResultToJsChartData: (rawdata: any, data: any) => ({ rawdata, data }),
+    makeChart: (data: any) => ({
+      data: { datasets: [{ label: 'd1', data: [{ x: 1, y: 2 }], cubicInterpolationMode: false }] },
+      options: {
+        scales: { xAxes: [], yAxes: [] },
+        title: { text: ['title-line'] },
+        metadata: { qps: { display: { value: 'rps 100' } } },
+      },
+      percentiles: [
+        { Percentile: 50, Value: 0.1 },
+        { Percentile: 75, Value: 0.2 },
+        { Percentile: 90, Value: 0.3 },
+        { Percentile: 99, Value: 0.4 },
+        { Percentile: 99.9, Value: 0.5 },
+      ],
+      raw: data,
+    }),
+    makeOverlayChart: () => ({
+      data: { datasets: [] },
+      options: { scales: {}, title: { text: [] } },
+    }),
+    makeMultiChart: actual.makeMultiChart,
+  };
+});
 
 vi.mock('react-share', () => ({
   TwitterShareButton: ({ children }: any) => <div>{children}</div>,
@@ -169,5 +169,53 @@ describe('MesheryChart', () => {
     );
     expect(screen.getByText('A: No latency samples')).toBeInTheDocument();
     expect(generateMock).toHaveBeenCalled();
+  });
+
+  it('handles three runs via real makeMultiChart when the middle run is missing DurationHistogram', () => {
+    const makeValidRun = (label: string, qps: number) => ({
+      Labels: label,
+      StartTime: '2024-01-15T10:30:00Z',
+      ActualQPS: qps,
+      DurationHistogram: {
+        Count: 10,
+        Min: 0.01,
+        Avg: 0.02,
+        Max: 0.03,
+        Percentiles: [
+          { Percentile: 50, Value: 0.015 },
+          { Percentile: 75, Value: 0.02 },
+          { Percentile: 90, Value: 0.025 },
+          { Percentile: 99, Value: 0.029 },
+          { Percentile: 99.9, Value: 0.03 },
+        ],
+        Data: [{ Start: 0.01, End: 0.03, Count: 10 }],
+      },
+    });
+
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          makeValidRun('Run A', 100),
+          {
+            Labels: 'Run B',
+            StartTime: '2024-01-15T10:31:00Z',
+            ActualQPS: 50,
+          },
+          makeValidRun('Run C', 200),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText(/Run B: No latency samples/)).toBeInTheDocument();
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    const chartConfig = generateMock.mock.calls[0][0];
+    expect(chartConfig.axis.x.categories).toHaveLength(3);
+    expect(chartConfig.axis.x.categories[1]).toContain('Run B');
+    const minCol = chartConfig.data.columns.find((c: any[]) => c[0] === 'Min');
+    const qpsCol = chartConfig.data.columns.find((c: any[]) => c[0] === 'QPS');
+    expect(minCol).toEqual(['Min', 10, null, 10]);
+    expect(qpsCol).toEqual(['QPS', 100, 50, 200]);
   });
 });

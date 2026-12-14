@@ -549,4 +549,16 @@ describe('makeMultiChart', () => {
     const qps = chart.data.datasets.find((d: any) => d.label === 'QPS');
     expect(qps.yAxisID).toBe('qps');
   });
+
+  it('keeps category and QPS with null latency points when the middle run is missing DurationHistogram', () => {
+    const run1 = makeResult({ Labels: 'Run A', ActualQPS: 100 });
+    const run2 = { Labels: 'Run B', StartTime: '2024-01-15T10:31:00Z', ActualQPS: 50 };
+    const run3 = makeResult({ Labels: 'Run C', ActualQPS: 200 });
+    const chart = makeMultiChart(null, [run1, run2, run3]);
+    expect(chart.data.labels).toHaveLength(3);
+    expect(chart.data.datasets[0].data).toEqual([1, null, 1]);
+    expect(chart.data.datasets[2].data).toEqual([5, null, 5]);
+    expect(chart.data.datasets[7].data).toEqual([20, null, 20]);
+    expect(chart.data.datasets[8].data).toEqual([100, 50, 200]);
+  });
 });
