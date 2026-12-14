@@ -8,7 +8,7 @@ import { scrollToTop } from '../../utils/utils';
 import { generateUUID } from '../performance/helper';
 
 /**
- * usePatternServiceForm seperates the form logic from its UI representation
+ * usePatternServiceForm separates the form logic from its UI representation
  * @param {{
  *  schemaSet: { workload: any, type: string };
  *  onSubmit: Function;
