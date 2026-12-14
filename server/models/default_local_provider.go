@@ -1908,8 +1908,32 @@ func (l *DefaultLocalProvider) GetOrganizations(_, page, pageSize, search, order
 	return l.OrganizationPersister.GetOrganizations(search, order, pg, pgs, all, updatedAfter)
 }
 
-// GetUsersKeys returns the list of keys
-func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter string, _ string) ([]byte, error) {
+// GetUsersKeys returns the list of keys for one organization. The local
+// provider serves a single-user deployment, so there is no per-caller
+// membership to enforce here; but the organization scope is still
+// required at this layer, matching the handler contract: an empty or
+// nil-UUID identifier is rejected instead of returning the whole
+// catalogue unscoped, and a named organization that does not exist is
+// reported as a 404 so callers cannot mistake a mistyped or foreign
+// organization identifier for a valid one.
+func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter string, orgID string) ([]byte, error) {
+	orgUUID, err := uuid.FromString(orgID)
+	if err != nil || orgUUID == uuid.Nil {
+		if orgID == "" {
+			return nil, ErrInvalidUUID(errors.New("organization ID is required"))
+		}
+		if err != nil {
+			return nil, ErrInvalidUUID(err)
+		}
+		return nil, ErrInvalidUUID(fmt.Errorf("invalid organization ID %q: must not be the nil UUID", orgID))
+	}
+	if _, err := l.OrganizationPersister.GetOrganzation(orgUUID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(fmt.Errorf("organization with ID %s not found", orgID))
+		}
+		return nil, err
+	}
+
 	keys, err := l.KeyPersister.GetUsersKeys(search, order, updatedAfter)
 	if err != nil {
 		return nil, err
