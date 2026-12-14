@@ -53,6 +53,11 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	readyHook.OwnerReferences = []metav1.OwnerReference{
 		{APIVersion: "batch/v1", Kind: "Job", Name: "meshery-operator-crd-update", Controller: &controller},
 	}
+	renamedReplicaSet := operatorOwner
+	renamedReplicaSet.Name = "operator-prod-75d8b57bbb"
+	renamedOperator := readyPod(renamedReplicaSet.Name + "-p8kj7")
+	renamedOperator.Labels = map[string]string{"app.kubernetes.io/name": "meshery-operator"}
+	renamedOperator.OwnerReferences = []metav1.OwnerReference{renamedReplicaSet}
 	terminatingPod := readyOperator
 	now := metav1.Now()
 	terminatingPod.DeletionTimestamp = &now
@@ -77,6 +82,11 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 			name:     "unready dependencies only warn when the operator is ready",
 			pods:     []corev1.Pod{readyOperator, crashingPod(meshSyncName), crashingPod("meshery-nats-0")},
 			wantLogs: []string{"Meshery Operator is running", "!! Meshsync has no ready pods", "!! Meshery Broker has no ready pods"},
+		},
+		{
+			name:     "ready operator with a Helm fullname override",
+			pods:     []corev1.Pod{renamedOperator, readyHook},
+			wantLogs: []string{"Meshery Operator is running"},
 		},
 		{
 			name:      "ready Helm hook alongside crash-looping pods",

@@ -735,17 +735,17 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	for _, pod := range podList.Items {
 		name := utils.GetCleanPodName(pod.GetName())
 		switch {
-		case isBrokerPodName(name):
-			name = brokerPod
-		case name == operatorPod:
+		// The chart label survives fullnameOverride. The pod name also
+		// supports older installations without the label. Require a ReplicaSet
+		// owner so a ready Helm hook Job cannot satisfy Operator readiness.
+		case name == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod:
 			owner := v1.GetControllerOfNoCopy(&pod)
 			if owner == nil || owner.APIVersion != "apps/v1" || owner.Kind != "ReplicaSet" {
 				continue
 			}
-			hash, found := strings.CutPrefix(owner.Name, operatorPod+"-")
-			if !found || hash == "" || strings.Contains(hash, "-") {
-				continue
-			}
+			name = operatorPod
+		case isBrokerPodName(name):
+			name = brokerPod
 		case name == meshSyncPod:
 		default:
 			continue
