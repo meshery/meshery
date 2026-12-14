@@ -94,7 +94,7 @@ See the [**Operator**]({{< ref "concepts/architecture/operator/index.md" >}}) se
 Meshery Server's database is responsible for collecting and centralizing the state of all elements under management, including infrastructure, application, and Meshery's own components. Meshery's database, while persisted to file, is treated as a cache.
 
 <a href="images/meshery-database.webp" class="lightbox-image">
-<img src="images/meshery-database.webp" alt="Meshery data persistence physical view showing Meshery Server SQLite, Go map, and Remote Provider storage" width="50%" /></a>
+<img src="images/meshery-database.webp" alt="Meshery data persistence physical view showing Meshery Server SQLite, go map, and Remote Provider" width="50%" /></a>
 <figure>
   <figcaption>Figure: Meshery Database</figcaption>
 </figure>
@@ -106,7 +106,7 @@ _See the [**Database**]({{< ref "concepts/architecture/database/index.md" >}}) s
 Meshery's Docker extension provides a simple and flexible way to design and operate cloud native infrastructure on top of Kubernetes using Docker containers. The architecture of this extension is designed to be modular and extensible, with each component serving a specific purpose within the overall deployment process.
 
 <a href="images/meshery-docker-extension.svg" class="lightbox-image">
-<img src="images/meshery-docker-extension.svg" alt="Meshery Docker Extension architecture" width="50%" /></a>
+<img src="images/meshery-docker-extension.svg" alt="Extension UI and mesheryctl connecting to Extension VM, Meshery Server, and Meshery Adapters inside Docker Desktop VM, interacting with Meshery Operator and MeshSync in Kubernetes" width="50%" /></a>
 <figure>
   <figcaption>Figure: Meshery Docker Extension</figcaption>
 </figure>
