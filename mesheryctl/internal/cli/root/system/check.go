@@ -548,36 +548,49 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		}
 	}
 
-	// skip this part as we failed to get a response from the api
+	// Evaluate the server version in a nested scope so that, in doctor mode
+	// (PrintLogs), a malformed or unavailable server response is logged and
+	// counted but does not abort the function - the independent mesheryctl
+	// version check below must still run. In check mode the error is returned
+	// unchanged.
 	if !skipServerLogs {
-		data, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return errors.Errorf("\n  Invalid response: %v", err)
-		}
-
-		err = json.Unmarshal(data, &serverVersion)
-		if err != nil {
-			return errors.Errorf("\n  Unable to unmarshal data: %v", err)
-		}
-		// A body of null decodes without error but leaves serverVersion nil.
-		if serverVersion == nil {
-			return errors.New("\n  Invalid response: the server returned no version information")
-		}
-
-		isOutdated, _, err := handlers.CheckLatestVersion(serverVersion.GetBuild())
-		if err != nil {
-			return err
-		}
-		if hc.Options.PrintLogs { // log if we're supposed to
-			if isOutdated != nil && !*isOutdated {
-				utils.Log.Infof("✓ Meshery Server is up-to-date (stable-%s)", serverVersion.GetBuild())
-			} else {
-				failure++
-				utils.Log.Info("!! Meshery Server is not up-to-date")
+		serverErr := func() error {
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return errors.Errorf("\n  Invalid response: %v", err)
 			}
-		} else { // else we grab the error
-			if isOutdated != nil && *isOutdated {
+
+			err = json.Unmarshal(data, &serverVersion)
+			if err != nil {
+				return errors.Errorf("\n  Unable to unmarshal data: %v", err)
+			}
+			// A body of null decodes without error but leaves serverVersion nil.
+			if serverVersion == nil {
+				return errors.New("\n  Invalid response: the server returned no version information")
+			}
+
+			isOutdated, _, err := handlers.CheckLatestVersion(serverVersion.GetBuild())
+			if err != nil {
+				return err
+			}
+			if hc.Options.PrintLogs {
+				if isOutdated != nil && !*isOutdated {
+					utils.Log.Infof("✓ Meshery Server is up-to-date (stable-%s)", serverVersion.GetBuild())
+				} else {
+					failure++
+					utils.Log.Info("!! Meshery Server is not up-to-date")
+				}
+			} else if isOutdated != nil && *isOutdated {
 				return errors.New("!! Meshery Server is not up-to-date")
+			}
+			return nil
+		}()
+		if serverErr != nil {
+			if hc.Options.PrintLogs {
+				failure++
+				utils.Log.Infof("!! failed to check Meshery Server version: %s", strings.TrimSpace(serverErr.Error()))
+			} else {
+				return serverErr
 			}
 		}
 	}
