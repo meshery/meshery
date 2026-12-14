@@ -167,8 +167,12 @@ describe('MesheryChart', () => {
         ]}
       />,
     );
-    expect(screen.getByText('A: No latency samples')).toBeInTheDocument();
+    const notice = screen.getByText('A: No latency samples');
+    expect(notice).toBeInTheDocument();
     expect(generateMock).toHaveBeenCalled();
+    const chartWrapper = generateMock.mock.calls[0][0].bindto.parentElement;
+    expect(chartWrapper?.contains(notice)).toBe(false);
+    expect(notice.nextElementSibling).toBe(chartWrapper);
   });
 
   it('handles three runs via real makeMultiChart when the middle run is missing DurationHistogram', () => {

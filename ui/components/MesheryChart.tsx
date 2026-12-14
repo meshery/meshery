@@ -453,12 +453,12 @@ function MesheryChart(props) {
             </Grid2>
           ))}
         </Grid2>
+        {partialEmptyNotice ? (
+          <Typography variant="body2" color="textSecondary" align="center">
+            {partialEmptyNotice}
+          </Typography>
+        ) : null}
         <ChartWrapper>
-          {partialEmptyNotice ? (
-            <Typography variant="body2" color="textSecondary" align="center">
-              {partialEmptyNotice}
-            </Typography>
-          ) : null}
           {allResultsEmpty ? (
             <Typography variant="body2" color="textSecondary" align="center">
               No latency samples
