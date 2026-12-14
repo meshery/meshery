@@ -2,12 +2,14 @@ package model
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -17,6 +19,7 @@ import (
 	// this import will be kept during the /api/meshmodels deprecation window
 	// https://github.com/meshery/schemas/blob/1ff443e239d14d2a4415e4dca2bdfa4e306b52e2/build/lib/config.js#L116
 	"github.com/meshery/meshery/server/models"
+	schemav1beta1 "github.com/meshery/schemas/models/v1beta1"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -215,6 +218,69 @@ func TestImportModelTrimsWhitespaceInputs(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, "urlImport", capturedUploadType)
 			assert.Equal(t, tc.expectedURL, capturedURL)
+		})
+	}
+}
+
+// The relationships CSV is optional, so both commands have to send a directory
+// that holds only the models and components CSVs.
+func TestModelFromCSVDirectory(t *testing.T) {
+	tests := []struct {
+		name    string
+		command string
+		files   []string
+	}{
+		{
+			name:    "import with a relationships CSV",
+			command: "import",
+			files:   []string{"Models.csv", "Components.csv", "Relationships.csv"},
+		},
+		{
+			name:    "import without a relationships CSV",
+			command: "import",
+			files:   []string{"Models.csv", "Components.csv"},
+		},
+		{
+			name:    "generate with a relationships CSV",
+			command: "generate",
+			files:   []string{"Models.csv", "Components.csv", "Relationships.csv"},
+		},
+		{
+			name:    "generate without a relationships CSV",
+			command: "generate",
+			files:   []string{"Models.csv", "Components.csv"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testContext, _ := setupModelImportTest(t)
+
+			dir := t.TempDir()
+			sent := map[string]string{}
+			for _, file := range tc.files {
+				data, err := os.ReadFile(filepath.Join("fixtures", "templates", "template-csvs", file))
+				assert.NoError(t, err)
+				assert.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o600))
+				sent[file] = base64.StdEncoding.EncodeToString(data)
+			}
+
+			var request schemav1beta1.ImportRequest
+			httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/registry/register",
+				func(req *http.Request) (*http.Response, error) {
+					if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+						return nil, err
+					}
+					return httpmock.NewStringResponse(200, `{"entityCount":{"modelCount":1},"entityTypeSummary":{"successfulModels":[{"DisplayName":"Test","Model":"test","Version":"v1.0.0"}]},"modelName":["test"]}`), nil
+				})
+
+			ModelCmd.SetArgs([]string{tc.command, "--file", dir})
+
+			assert.NoError(t, ModelCmd.Execute())
+			assert.Equal(t, "csv", request.UploadType)
+			assert.Equal(t, "data:text/csv;base64,"+sent["Models.csv"], request.ImportBody.ModelCsv)
+			assert.Equal(t, "data:text/csv;base64,"+sent["Components.csv"], request.ImportBody.ComponentCsv)
+			assert.Equal(t, "data:text/csv;base64,"+sent["Relationships.csv"], request.ImportBody.RelationshipCSV)
 		})
 	}
 }

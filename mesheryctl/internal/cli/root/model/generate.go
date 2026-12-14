@@ -166,6 +166,11 @@ func (c *CsvModelGenerator) Generate() error {
 	}
 
 	for _, f := range filePaths {
+		// GetCsv returns no path for the optional relationships CSV when the
+		// directory has none.
+		if f.path == "" {
+			continue
+		}
 		*f.data, err = os.ReadFile(f.path)
 		if err != nil {
 			return utils.ErrFileRead(err)
