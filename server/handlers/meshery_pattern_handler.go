@@ -217,6 +217,13 @@ func (p *DesignPostPayload) UnmarshalJSON(data []byte) error {
 		DesignFileLegacy     *design.PatternFile `json:"design_file,omitempty"`
 		PatternFileLegacy    *design.PatternFile `json:"pattern_file,omitempty"`
 	}{alias: (*alias)(p)}
+	// A client still holding a design in the pre-v1.3.152 wire shape would
+	// otherwise have its registrant keys dropped by this typed decode and the
+	// loss saved.
+	data, err := designcompat.NormalizeLegacyDesignFields(data, "designFile", "patternFile", "design_file", "pattern_file")
+	if err != nil {
+		return err
+	}
 	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
@@ -1118,7 +1125,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		var designPattern design.PatternFile
 
-		err = decodeStoredDesign([]byte(pattern.PatternFile), &designPattern)
+		err = designcompat.DecodeDesign([]byte(pattern.PatternFile), &designPattern)
 
 		if err != nil {
 
@@ -1966,7 +1973,7 @@ func (h *Handler) GetMesheryPatternHandler(
 
 	// deprettify pattern for backward compatibility with older designs which had the configuration in prettified format
 	var designPattern design.PatternFile
-	err = decodeStoredDesign([]byte(pattern.PatternFile), &designPattern)
+	err = designcompat.DecodeDesign([]byte(pattern.PatternFile), &designPattern)
 
 	if err != nil {
 		err = ErrParsePattern(err)
@@ -2460,14 +2467,4 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 	}
 
 	return nil
-}
-
-// decodeStoredDesign decodes a saved design, first carrying any pre-v1.3.152
-// registrant keys across so reading and saving an old design loses nothing.
-func decodeStoredDesign(raw []byte, out *design.PatternFile) error {
-	normalized, err := designcompat.NormalizeLegacyDesignKeys(raw)
-	if err != nil {
-		return err
-	}
-	return encoding.Unmarshal(normalized, out)
 }
