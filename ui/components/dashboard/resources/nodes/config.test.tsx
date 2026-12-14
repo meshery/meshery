@@ -110,4 +110,10 @@ describe('useNodeTableConfig', () => {
     const { container } = render(conditionsCol.options.customBodyRender('Ready'));
     expect(container.textContent).toBe('STATUS:Ready');
   });
+
+  it('does not throw when spec or status contains malformed JSON', () => {
+    const cpuCol = config.columns.find((c: any) => c.label === 'CPU');
+    const { container } = render(cpuCol.options.customBodyRender('{invalid'));
+    expect(container.textContent).toBe('');
+  });
 });
