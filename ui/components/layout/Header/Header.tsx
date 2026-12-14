@@ -471,15 +471,7 @@ const Header = ({
                 </ErrorBoundary>
                 <UserInfoContainer>
                   <CustomTooltip title={contexts?.totalCount > 1 ? 'Clusters' : 'Cluster'}>
-                    <UserSpan
-                      sx={{
-                        display: {
-                          xs: 'none',
-                          sm: 'inline-flex',
-                        },
-                      }}
-                      style={{ position: 'relative' }}
-                    >
+                    <UserSpan sx={{ display: 'inline-flex' }} style={{ position: 'relative' }}>
                       <K8sContextMenu
                         contexts={contexts}
                         activeContexts={activeContexts}
