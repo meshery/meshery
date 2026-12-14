@@ -15,6 +15,8 @@ Search registered relationship(s)
 ## Synopsis
 
 Search registered relationship(s) used by different models.
+
+The CLI uses one-based page numbers, so `--page 1` maps to API page `0`.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
