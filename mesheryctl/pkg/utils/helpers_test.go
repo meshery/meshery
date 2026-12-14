@@ -20,6 +20,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"gopkg.in/yaml.v2"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -1376,6 +1380,74 @@ func TestSetOverrideValues(t *testing.T) {
 		eq := reflect.DeepEqual(got, tt.want)
 		if !eq {
 			t.Errorf("SetOverrideValues %s got = %v want = %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestSetOverrideValuesRenderedByChart renders the repository's Meshery chart
+// with the values `mesheryctl system start` passes to it, and checks the
+// environment variables the Meshery Server container gets.
+func TestSetOverrideValuesRenderedByChart(t *testing.T) {
+	values := SetOverrideValues(&config.Context{
+		Operator: "disabled",
+		EnvVars: map[string]any{
+			"playground": true,
+			"debug":      "0",
+			"port":       9081,
+			"event":      "mesheryLocal",
+			"note":       `say "hi"`,
+		},
+	}, "latest", "", "")
+
+	meshery, err := loader.Load(filepath.Join("..", "..", "..", "install", "kubernetes", "helm", "meshery"))
+	if err != nil {
+		t.Fatalf("loading the Meshery chart: %v", err)
+	}
+	renderValues, err := chartutil.ToRenderValues(meshery, values, chartutil.ReleaseOptions{Name: "meshery", Namespace: "meshery", IsInstall: true}, nil)
+	if err != nil {
+		t.Fatalf("preparing the chart values: %v", err)
+	}
+	manifests, err := engine.Render(meshery, renderValues)
+	if err != nil {
+		t.Fatalf("rendering the Meshery chart: %v", err)
+	}
+
+	var deployment struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Env []struct {
+							Name  string `yaml:"name"`
+							Value any    `yaml:"value"`
+						} `yaml:"env"`
+					} `yaml:"containers"`
+				} `yaml:"spec"`
+			} `yaml:"template"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(manifests["meshery/templates/deployment.yaml"]), &deployment); err != nil {
+		t.Fatalf("parsing the rendered Deployment: %v", err)
+	}
+	if got := len(deployment.Spec.Template.Spec.Containers); got != 1 {
+		t.Fatalf("expected one container in the rendered Deployment, got %d", got)
+	}
+
+	env := map[string]any{}
+	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	for name, want := range map[string]string{
+		"DISABLE_OPERATOR": "true",
+		"PLAYGROUND":       "true",
+		"DEBUG":            "0",
+		"PORT":             "9081",
+		"EVENT":            "mesheryLocal",
+		"NOTE":             `say "hi"`,
+	} {
+		// Kubernetes only takes strings here, so a bare bool or number is wrong as well.
+		if env[name] != want {
+			t.Errorf("env %s = %#v, want %#v", name, env[name], want)
 		}
 	}
 }
