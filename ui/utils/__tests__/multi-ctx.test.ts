@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  clearSelectedK8sContexts,
   ctxUrl,
   getDefaultSelectedK8sContexts,
   loadSelectedK8sContexts,
@@ -507,6 +508,12 @@ describe('selected k8s contexts session persistence', () => {
     persistSelectedK8sContexts('all' as unknown as string[]);
     expect(loadSelectedK8sContexts()).toBeNull();
   });
+
+  it('clears persisted selection from sessionStorage', () => {
+    persistSelectedK8sContexts(['ctx-1']);
+    clearSelectedK8sContexts();
+    expect(loadSelectedK8sContexts()).toBeNull();
+  });
 });
 
 describe('getDefaultSelectedK8sContexts', () => {
@@ -550,6 +557,21 @@ describe('getDefaultSelectedK8sContexts', () => {
       getDefaultSelectedK8sContexts([
         { id: 'ctx-1', status: 'connected' },
         { id: 'ctx-2', status: 'disconnected' },
+      ]),
+    ).toEqual(['ctx-1']);
+  });
+
+  it('ignores connected contexts with missing or empty ids', () => {
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: '', connectionStatus: 'connected' },
+        { connectionStatus: 'connected' },
+      ]),
+    ).toEqual([]);
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: 'ctx-1', connectionStatus: 'connected' },
+        { connectionStatus: 'connected' },
       ]),
     ).toEqual(['ctx-1']);
   });

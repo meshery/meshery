@@ -8,6 +8,7 @@ import { useGetConnectionsQuery } from '@/rtk-query/connection';
 import { CoreConnectionKinds } from '@/utils/Enum';
 import { setK8sContexts, updateK8SConfig } from '@/store/slices/mesheryUi';
 import {
+  clearSelectedK8sContexts,
   getDefaultSelectedK8sContexts,
   loadSelectedK8sContexts,
   persistSelectedK8sContexts,
@@ -115,7 +116,10 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
 
     const normalizedK8sContext = connectionsToK8sContexts(connectionData?.connections);
     const contexts = normalizedK8sContext?.contexts ?? [];
-    const availableIds: string[] = contexts.map((ctx: { id: string }) => ctx.id);
+    const availableIds: string[] = contexts
+      .map((ctx: { id?: string }) => ctx?.id)
+      .filter((id): id is string => typeof id === 'string' && id !== '');
+    const allContexts: string[] = availableIds.length > 0 ? [...availableIds, 'all'] : [];
     const defaultContexts = getDefaultSelectedK8sContexts(contexts);
 
     // Honor the selection persisted for this browser session instead of
@@ -124,18 +128,24 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
     // navigation-triggered cache refresh).
     const persisted = loadSelectedK8sContexts();
     let activeContexts = defaultContexts;
-    if (persisted !== null && !persisted.includes('all')) {
-      const valid = persisted.filter((id) => availableIds.includes(id));
-      if (
-        (valid.length === availableIds.length && availableIds.length > 0) ||
-        (valid.length === 0 && persisted.length > 0)
-      ) {
-        // Every context is selected or every persisted id is stale — fall back
-        // to connected defaults (restores implicit 'all' when all are connected).
-        activeContexts = defaultContexts;
+    let isImplicitDefault = true;
+    if (persisted !== null) {
+      if (persisted.includes('all')) {
+        activeContexts = allContexts;
+        isImplicitDefault = false;
       } else {
-        // Partial selection — includes the explicit "none selected" case.
-        activeContexts = valid;
+        const valid = Array.from(new Set(persisted)).filter((id) => availableIds.includes(id));
+        if (valid.length === availableIds.length && availableIds.length > 0) {
+          activeContexts = allContexts;
+          isImplicitDefault = false;
+        } else if (valid.length === 0 && persisted.length > 0) {
+          activeContexts = defaultContexts;
+          isImplicitDefault = true;
+        } else {
+          // Partial selection — includes the explicit "none selected" case.
+          activeContexts = valid;
+          isImplicitDefault = false;
+        }
       }
     }
 
@@ -159,11 +169,20 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
     // also rewrites sessionStorage, resyncing it after stale ids were dropped.
     const resolvedSelection = activeContexts.includes('all') ? ['all'] : activeContexts;
     if (!isSameSelection(selectedK8sContextsRef.current, resolvedSelection)) {
-      dispatch(setK8sContexts({ selectedK8sContexts: resolvedSelection }));
-    } else {
+      dispatch(
+        setK8sContexts(
+          { selectedK8sContexts: resolvedSelection },
+          { persist: !isImplicitDefault },
+        ),
+      );
+    } else if (!isImplicitDefault) {
       // Same selection redux-side, but storage may still hold a stale variant
       // of it (e.g. dropped ids resolved back to the implicit 'all').
       persistSelectedK8sContexts(resolvedSelection);
+    }
+
+    if (isImplicitDefault && persisted !== null) {
+      clearSelectedK8sContexts();
     }
   }, [connectionData, canViewClusters, dispatch, setAppState]);
 

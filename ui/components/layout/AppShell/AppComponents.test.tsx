@@ -52,15 +52,20 @@ vi.mock('@/utils/Enum', () => ({
   },
 }));
 
+const setK8sContextsMock = vi.fn(
+  (payload: Record<string, unknown>, _options?: { persist?: boolean }) => ({
+    type: 'core/setK8sContexts',
+    payload,
+  }),
+);
+
 vi.mock('@/store/slices/mesheryUi', () => ({
   updateK8SConfig: (payload: Record<string, unknown>) => ({
     type: 'core/updateK8SConfig',
     payload,
   }),
-  setK8sContexts: (payload: Record<string, unknown>) => ({
-    type: 'core/setK8sContexts',
-    payload,
-  }),
+  setK8sContexts: (payload: Record<string, unknown>, options?: { persist?: boolean }) =>
+    setK8sContextsMock(payload, options),
 }));
 
 vi.mock('@sistent/sistent', () => ({
@@ -107,6 +112,7 @@ const twoConnections = {
 describe('KubernetesSubscription', () => {
   beforeEach(() => {
     dispatchMock.mockReset();
+    setK8sContextsMock.mockClear();
     setAppStateMock.mockReset();
     connectionsResult = { data: undefined };
     reduxSelectedK8sContexts = ['all'];
@@ -325,5 +331,130 @@ describe('KubernetesSubscription', () => {
     expect(setAppStateMock).toHaveBeenCalledWith(
       expect.objectContaining({ activeK8sContexts: [] }),
     );
+    expect(window.sessionStorage.getItem('selectedK8sContexts')).toBeNull();
+    expect(setK8sContextsMock).toHaveBeenCalledWith(
+      { selectedK8sContexts: [] },
+      { persist: false },
+    );
+  });
+
+  it('preserves explicit ["all"] selection when connections are mixed or all disconnected', () => {
+    connectionsResult = {
+      data: {
+        connections: [
+          {
+            id: 'conn-1',
+            status: 'connected',
+            metadata: { id: 'ctx-1', name: 'prod-us' },
+          },
+          {
+            id: 'conn-2',
+            status: 'disconnected',
+            metadata: { id: 'ctx-2', name: 'prod-eu' },
+          },
+        ],
+      },
+    };
+    window.sessionStorage.setItem('selectedK8sContexts', JSON.stringify(['all']));
+
+    render(<KubernetesSubscription setAppState={setAppStateMock} />);
+
+    expect(setAppStateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ activeK8sContexts: ['ctx-1', 'ctx-2', 'all'] }),
+    );
+    expect(JSON.parse(window.sessionStorage.getItem('selectedK8sContexts') || 'null')).toEqual([
+      'all',
+    ]);
+  });
+
+  it('preserves explicit ["all"] selection when all connections are disconnected', () => {
+    connectionsResult = {
+      data: {
+        connections: [
+          {
+            id: 'conn-1',
+            status: 'disconnected',
+            metadata: { id: 'ctx-1', name: 'prod-us' },
+          },
+          {
+            id: 'conn-2',
+            status: 'disconnected',
+            metadata: { id: 'ctx-2', name: 'prod-eu' },
+          },
+        ],
+      },
+    };
+    window.sessionStorage.setItem('selectedK8sContexts', JSON.stringify(['all']));
+
+    render(<KubernetesSubscription setAppState={setAppStateMock} />);
+
+    expect(setAppStateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ activeK8sContexts: ['ctx-1', 'ctx-2', 'all'] }),
+    );
+    expect(JSON.parse(window.sessionStorage.getItem('selectedK8sContexts') || 'null')).toEqual([
+      'all',
+    ]);
+  });
+
+  it('preserves full-ID persisted selections across mixed or disconnected connections', () => {
+    connectionsResult = {
+      data: {
+        connections: [
+          {
+            id: 'conn-1',
+            status: 'connected',
+            metadata: { id: 'ctx-1', name: 'prod-us' },
+          },
+          {
+            id: 'conn-2',
+            status: 'disconnected',
+            metadata: { id: 'ctx-2', name: 'prod-eu' },
+          },
+        ],
+      },
+    };
+    window.sessionStorage.setItem('selectedK8sContexts', JSON.stringify(['ctx-1', 'ctx-2']));
+
+    render(<KubernetesSubscription setAppState={setAppStateMock} />);
+
+    expect(setAppStateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ activeK8sContexts: ['ctx-1', 'ctx-2', 'all'] }),
+    );
+    expect(JSON.parse(window.sessionStorage.getItem('selectedK8sContexts') || 'null')).toEqual([
+      'all',
+    ]);
+  });
+
+  it('does not persist implicit boot defaults to sessionStorage', () => {
+    connectionsResult = twoConnections;
+
+    render(<KubernetesSubscription setAppState={setAppStateMock} />);
+
+    expect(setAppStateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ activeK8sContexts: ['ctx-1', 'ctx-2', 'all'] }),
+    );
+    expect(window.sessionStorage.getItem('selectedK8sContexts')).toBeNull();
+  });
+
+  it('leaves redux and storage untouched when connections lack metadata ids', () => {
+    connectionsResult = {
+      data: {
+        connections: [
+          {
+            id: 'conn-1',
+            status: 'connected',
+            metadata: { name: 'no-id-cluster' },
+          },
+        ],
+      },
+    };
+    window.sessionStorage.setItem('selectedK8sContexts', JSON.stringify(['ctx-1']));
+
+    render(<KubernetesSubscription setAppState={setAppStateMock} />);
+
+    expect(setK8sContextsMock).not.toHaveBeenCalled();
+    expect(JSON.parse(window.sessionStorage.getItem('selectedK8sContexts') || 'null')).toEqual([
+      'ctx-1',
+    ]);
   });
 });
