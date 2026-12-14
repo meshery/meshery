@@ -71,9 +71,8 @@ mesheryctl relationship view [model-name] --output-format json --save
 				ErrNotFoundMsg: fmt.Sprintf("No relationship(s) found for the model with name: %s", model),
 			},
 			formatLabel,
-			func(data *MeshmodelRelationshipsAPIResponse) ([]relationship.RelationshipDefinition, int64) {
-				return data.Relationships, data.Count
-			}, selectedModel)
+			extractRelationshipData,
+			selectedModel)
 		if err != nil {
 			return err
 		}
@@ -125,6 +124,13 @@ func formatSaveFileName(modelName string, id string, outputFormat string) string
 	}
 
 	return fmt.Sprintf("relationship_%s_%s.%s", sanitizedName, shortID, strings.ToLower(outputFormat))
+}
+
+func extractRelationshipData(data *MeshmodelRelationshipsAPIResponse) ([]relationship.RelationshipDefinition, int64) {
+	if data == nil {
+		return nil, 0
+	}
+	return data.Relationships, data.Count
 }
 
 func formatLabel(rows []relationship.RelationshipDefinition) []string {

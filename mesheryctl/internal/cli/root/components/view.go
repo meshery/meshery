@@ -85,9 +85,7 @@ mesheryctl component view [component-name | component-id] -o [json|yaml] --save
 				SearchTerm:     searchTerm,
 			},
 			formatLabel,
-			func(data *models.MeshmodelComponentsAPIResponse) ([]component.ComponentDefinition, int64) {
-				return data.Components, data.TotalCount
-			},
+			extractComponentData,
 			selectedComponent,
 		)
 		if err != nil {
@@ -124,6 +122,13 @@ func init() {
 	// Add the new components commands to the ComponentsCmd
 	viewComponentCmd.Flags().StringVarP(&cmdComponentViewFlags.OutputFormat, "output-format", "o", "yaml", "(optional) format to display in [json|yaml]")
 	viewComponentCmd.Flags().BoolVarP(&cmdComponentViewFlags.Save, "save", "s", false, "(optional) save output as a JSON/YAML file")
+}
+
+func extractComponentData(data *models.MeshmodelComponentsAPIResponse) ([]component.ComponentDefinition, int64) {
+	if data == nil {
+		return nil, 0
+	}
+	return data.Components, data.TotalCount
 }
 
 func formatLabel(components []component.ComponentDefinition) []string {
