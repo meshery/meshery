@@ -79,8 +79,74 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 	}
 }
 
+// canResetSystemDatabase reports whether the caller may reset the system
+// database. Resetting drops every system table except events and re-seeds,
+// so authentication alone is not enough: on a remote provider the caller
+// must hold an administrative role - Provider Admin (the seeded global
+// "admin" role) or Org Admin ("organization admin") - globally or in at
+// least one organization. That is the same role set the Reset Database
+// permission key (server/permissions/keys.csv) is granted to; the UI gate
+// on that key is client-side only and authorizes nothing server-side.
+//
+// The local provider is exempt: it is single-user, so the caller owns the
+// deployment and there is no other member whose data a reset could wipe.
+//
+// Anything else fails closed: a nil provider, a nil user, a user whose
+// organization memberships were not measured (Organizations or
+// OrganizationsWithRoles nil), and every non-admin role - including Team,
+// Workspace and Academy Admin - are denied.
+func canResetSystemDatabase(user *models.User, provider models.Provider) bool {
+	if provider == nil {
+		return false
+	}
+	if _, ok := provider.(*models.DefaultLocalProvider); ok || provider.GetProviderType() == models.LocalProviderType {
+		return true
+	}
+	if user == nil {
+		return false
+	}
+	if hasResetAdminRole(user.RoleNames) {
+		return true
+	}
+	if user.Organizations == nil || user.Organizations.OrganizationsWithRoles == nil {
+		return false
+	}
+	for _, org := range *user.Organizations.OrganizationsWithRoles {
+		if hasResetAdminRole(org.RoleNames) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasResetAdminRole reports whether any of the given role names is an
+// administrative role allowed to reset the system database. Role names are
+// free-form values assigned by the provider, so compare them normalized:
+// case, surrounding and repeated whitespace, and hyphen/underscore
+// separators do not change which role a name denotes.
+func hasResetAdminRole(roleNames []string) bool {
+	for _, roleName := range roleNames {
+		switch normalizeRoleName(roleName) {
+		case "admin", "provider admin", "org admin", "organization admin", "organisation admin":
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeRoleName(roleName string) string {
+	roleName = strings.NewReplacer("-", " ", "_", " ").Replace(roleName)
+	return strings.Join(strings.Fields(strings.ToLower(roleName)), " ")
+}
+
 // ResetSystemDatabase resets the system database to its initial state.
-func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	// Authorize before anything else: no archive write, table drop, or
+	// reset-lock acquisition may happen for a caller who may not reset.
+	if !canResetSystemDatabase(user, provider) {
+		writeMeshkitError(w, ErrResetForbidden(), http.StatusForbidden)
+		return
+	}
 
 	mesherydbPath := path.Join(utils.GetHome(), ".meshery/config")
 	err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
