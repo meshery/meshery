@@ -713,3 +713,45 @@ func TestTCPCheck_IPv4HostnameNilAndMock(t *testing.T) {
 		t.Errorf("expected IPv4 non-mock probe to return false for closed listener 127.0.0.1:%d", port)
 	}
 }
+
+func TestTCPCheck_ClosesAcceptedConnection(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen tcp4 failed: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	accepted := make(chan net.Conn, 1)
+	acceptErr := make(chan error, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			acceptErr <- err
+			return
+		}
+		accepted <- c
+	}()
+
+	port := int32(ln.Addr().(*net.TCPAddr).Port)
+	if !model.CurrentTCPCheckForTest()(&utils.HostPort{Address: "127.0.0.1", Port: port}, nil) {
+		t.Fatalf("expected production tcpCheck to return true for open listener 127.0.0.1:%d", port)
+	}
+
+	var serverConn net.Conn
+	select {
+	case serverConn = <-accepted:
+		t.Cleanup(func() { _ = serverConn.Close() })
+	case err := <-acceptErr:
+		t.Fatalf("Accept failed: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for probe connection")
+	}
+
+	if err := serverConn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline failed: %v", err)
+	}
+	var buf [1]byte
+	if _, err := serverConn.Read(buf[:]); err != io.EOF {
+		t.Fatalf("expected peer closure (io.EOF) after tcpCheck returned, got %v", err)
+	}
+}
