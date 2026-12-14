@@ -20,6 +20,7 @@ import (
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/designcompat"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/resource/selector"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
@@ -1117,7 +1118,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		var designPattern design.PatternFile
 
-		err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
+		err = decodeStoredDesign([]byte(pattern.PatternFile), &designPattern)
 
 		if err != nil {
 
@@ -1965,7 +1966,7 @@ func (h *Handler) GetMesheryPatternHandler(
 
 	// deprettify pattern for backward compatibility with older designs which had the configuration in prettified format
 	var designPattern design.PatternFile
-	err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
+	err = decodeStoredDesign([]byte(pattern.PatternFile), &designPattern)
 
 	if err != nil {
 		err = ErrParsePattern(err)
@@ -2459,4 +2460,14 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 	}
 
 	return nil
+}
+
+// decodeStoredDesign decodes a saved design, first carrying any pre-v1.3.152
+// registrant keys across so reading and saving an old design loses nothing.
+func decodeStoredDesign(raw []byte, out *design.PatternFile) error {
+	normalized, err := designcompat.NormalizeLegacyDesignKeys(raw)
+	if err != nil {
+		return err
+	}
+	return encoding.Unmarshal(normalized, out)
 }

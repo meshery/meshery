@@ -22,6 +22,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/designcompat"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
@@ -2371,6 +2372,9 @@ func genericHTTPPatternFile(fileURL string, _ logger.Handler) ([]MesheryPattern,
 	}
 
 	var patternFile pattern.PatternFile
+	if normalized, nerr := designcompat.NormalizeLegacyDesignKeys(body); nerr == nil {
+		body = normalized
+	}
 	err = yaml.Unmarshal(body, &patternFile)
 	if err != nil {
 		err = errors.Wrapf(err, "error decoding design file")
