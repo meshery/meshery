@@ -213,6 +213,25 @@ func TestSaveMesheryPattern_DefaultsEmptyVisibilityToPrivate(t *testing.T) {
 	}
 }
 
+// TestSaveMesheryPattern_WhitespaceVisibilityTreatedAsOmitted pins the
+// blank-value case: a whitespace-only visibility is not an explicit
+// value, and a stored whitespace-only visibility self-heals to Private
+// instead of being preserved as an unrecognized, organization-readable
+// value.
+func TestSaveMesheryPattern_WhitespaceVisibilityTreatedAsOmitted(t *testing.T) {
+	cs := newVisibilityCaptureServer(t, "/patterns", PersistMesheryPatterns)
+	cs.existingStatus = http.StatusOK
+	cs.existingVisibility = " "
+	id := mustVisibilityUUID(t)
+	pattern := &MesheryPattern{ID: &id, Name: "Design", PatternFile: "name: Design\n", Visibility: " "}
+	if _, err := cs.provider.SaveMesheryPattern("token", pattern); err != nil {
+		t.Fatalf("expected save to succeed, got error: %v", err)
+	}
+	if got := cs.savedVisibility(t, "patternData"); got != Private {
+		t.Errorf("expected whitespace visibility to resolve to %q, got %q", Private, got)
+	}
+}
+
 // TestSaveMesheryPattern_PreservesStoredVisibilityOnUpdate pins the update
 // side: re-saving an existing public design from a client that omits
 // visibility (the designer) must keep it public, not silently un-share it
@@ -322,6 +341,7 @@ func TestNormalizeVisibility(t *testing.T) {
 		"Published": Published,
 		"org-only":  "org-only",
 		"":          "",
+		" ":         " ",
 	} {
 		if got := normalizeVisibility(in); got != want {
 			t.Errorf("normalizeVisibility(%q) = %q, want %q", in, got, want)

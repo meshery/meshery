@@ -2855,7 +2855,7 @@ func normalizeVisibility(visibility string) string {
 //     blocking the save would risk losing the user's work over a
 //     visibility lookup.
 func (l *RemoteProvider) resolveSaveVisibility(tokenString, endpoint string, id *core.Uuid, supplied string) string {
-	if supplied != "" {
+	if strings.TrimSpace(supplied) != "" {
 		return normalizeVisibility(supplied)
 	}
 	if id == nil || *id == uuid.Nil {
@@ -2866,9 +2866,10 @@ func (l *RemoteProvider) resolveSaveVisibility(tokenString, endpoint string, id 
 		l.Log.Warn(fmt.Errorf("could not read existing visibility for %s/%s, defaulting save to private: %v", endpoint, id.String(), err))
 		return Private
 	}
-	if existing == "" {
-		// Stored before visibility was recorded; backfill the safe
-		// default on this save instead of perpetuating "".
+	if strings.TrimSpace(existing) == "" {
+		// Stored before visibility was recorded (or as a blank value);
+		// backfill the safe default on this save instead of
+		// perpetuating an empty/unrecognized visibility.
 		return Private
 	}
 	return normalizeVisibility(existing)
@@ -2881,11 +2882,18 @@ func (l *RemoteProvider) resolveSaveVisibility(tokenString, endpoint string, id 
 func (l *RemoteProvider) fetchExistingVisibility(tokenString, endpoint, id string) (string, error) {
 	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, endpoint, id))
 	if err != nil {
-		return "", err
+		return "", ErrDoRequest(err, http.MethodGet, endpoint+"/"+id)
 	}
-	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	// Bound the lookup so a provider that accepts the connection and
+	// stalls cannot hang the save; on expiry the caller falls back to
+	// Private. 30s matches the other bounded remote-provider requests
+	// in this file (see connectionRequestContext). The deadline stays
+	// active through the body read below.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cReq, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
-		return "", err
+		return "", ErrDoRequest(err, http.MethodGet, endpoint+"/"+id)
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -2917,7 +2925,7 @@ func (l *RemoteProvider) fetchExistingVisibility(tokenString, endpoint, id strin
 		return "", ErrUnmarshal(err, "existing visibility for "+id)
 	}
 	if len(list) == 0 {
-		return "", fmt.Errorf("existing object %s not found", id)
+		return "", ErrResultNotFound(fmt.Errorf("existing object %s not found", id))
 	}
 	return list[0].Visibility, nil
 }
