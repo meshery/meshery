@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"github.com/gofrs/uuid"
 	connectionv1beta1 "github.com/meshery/schemas/models/v1beta1/connection"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
@@ -102,8 +103,11 @@ func ModelV1beta2ToV1beta1(src *modelv1beta2.ModelDefinition) *modelv1beta1.Mode
 		Components:         src.Components,
 		Relationships:      src.Relationships,
 	}
-	orgID := src.Registrant.OrganizationID
-	dst.Registrant.OrganizationID = &orgID
+	// The v1beta1 connection has a nil organization where v1beta3 holds the
+	// zero UUID; keep that distinction so nil checks downstream still work.
+	if org := src.Registrant.OrganizationID; org != uuid.Nil {
+		dst.Registrant.OrganizationID = &org
+	}
 	if src.Metadata != nil {
 		md := modelv1beta1.ModelDefinition_Metadata(*src.Metadata)
 		dst.Metadata = &md

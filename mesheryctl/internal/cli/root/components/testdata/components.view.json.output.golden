@@ -21,15 +21,15 @@
       "kind": "artifacthub",
       "modelReference": null,
       "status": "registered",
-      "owner": null,
-      "createdAt": "0001-01-01T00:00:00Z",
-      "updatedAt": "0001-01-01T00:00:00Z",
+      "owner": "00000000-0000-0000-0000-000000000000",
+      "createdAt": "2025-03-30T19:59:46.350667005Z",
+      "updatedAt": "2025-03-30T19:59:46.350667005Z",
       "deletedAt": null,
       "schemaVersion": "",
       "styles": null,
       "organizationId": "00000000-0000-0000-0000-000000000000"
     },
-    "registrantId": "00000000-0000-0000-0000-000000000000",
+    "registrantId": "fd01c4e7-14ae-4435-8236-adfb9cea0395",
     "category": {
       "id": "fda1c4e7-14ae-4435-8236-adfb9cea0395",
       "name": "category"

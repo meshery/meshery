@@ -54,3 +54,14 @@ func TestModelBridge_NilStaysNil(t *testing.T) {
 		t.Fatal("nil model must convert to nil")
 	}
 }
+
+// A registrant with no organization is nil on v1beta1 and the zero UUID on
+// v1beta3; the round trip must not turn the nil into a pointer to zero.
+func TestModelBridge_RegistrantWithoutOrganizationStaysNil(t *testing.T) {
+	src := &modelv1beta1.ModelDefinition{Name: "kubernetes"}
+
+	got := ModelV1beta2ToV1beta1(ModelV1beta1ToV1beta2(src))
+	if got.Registrant.OrganizationID != nil {
+		t.Fatalf("OrganizationID = %v, want nil", *got.Registrant.OrganizationID)
+	}
+}

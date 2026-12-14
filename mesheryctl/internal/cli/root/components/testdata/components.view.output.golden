@@ -113,7 +113,7 @@ model:
     version: 2023.11.1
   name: component-test-0
   registrant:
-    createdAt: "0001-01-01T00:00:00Z"
+    createdAt: "2025-03-30T19:59:46.350667005Z"
     credentialId: 00000000-0000-0000-0000-000000000000
     deletedAt: null
     id: fda1c4e7-14ae-4435-8236-adfb9cea0395
@@ -121,14 +121,14 @@ model:
     modelReference: null
     name: Artifact Hub
     organizationId: 00000000-0000-0000-0000-000000000000
-    owner: null
+    owner: 00000000-0000-0000-0000-000000000000
     schemaVersion: ""
     status: registered
     styles: null
     subType: ""
     type: registry
-    updatedAt: "0001-01-01T00:00:00Z"
-  registrantId: 00000000-0000-0000-0000-000000000000
+    updatedAt: "2025-03-30T19:59:46.350667005Z"
+  registrantId: fd01c4e7-14ae-4435-8236-adfb9cea0395
   relationships: null
   relationshipsCount: 0
   schemaVersion: models.meshery.io/v1beta1
