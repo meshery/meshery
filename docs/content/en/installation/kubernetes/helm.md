@@ -35,11 +35,11 @@ The Meshery chart disables the `meshery-operator` subchart by default. To make t
 
 {{< code code=`helm install meshery meshery/meshery --namespace meshery --create-namespace \
   --set meshery-operator.enabled=false \
-  --set-string 'env.DISABLE_OPERATOR="true"'` >}}
+  --set-string 'env.DISABLE_OPERATOR=true'` >}}
 
 With the subchart disabled, Helm installs Meshery without the Operator deployment or its Broker and MeshSync custom resource definitions (CRDs). Any CRDs already installed in the cluster remain in place.
 
-If you use the upgrade command below with `values-upgrade.yaml`, pass both settings above again or add `--reuse-values` to keep the installed release's settings. Passing a values file without either option can drop `env.DISABLE_OPERATOR` and let Meshery Server deploy the Operator again.
+If you use the upgrade command below with `values-upgrade.yaml`, add `--reuse-values` to preserve your existing release overrides, or include all of your existing overrides (including both settings above) in `values-upgrade.yaml`. Passing a new values file without `--reuse-values` or your full set of overrides discards prior settings such as `env.DISABLE_OPERATOR`, `ingress`, or custom resource configurations, which can reset them to chart defaults and allow Meshery Server to deploy the Operator again.
 
 #### Configuring Kubernetes Configuration Location
 
