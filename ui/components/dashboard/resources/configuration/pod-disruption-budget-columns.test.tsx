@@ -63,4 +63,18 @@ describe('buildPodDisruptionBudgetColumns', () => {
     renderMaxUnavailable({ maxUnavailable: '25%' });
     expect(screen.getByText('25%')).toBeInTheDocument();
   });
+
+  it('does not throw when spec or status contains malformed JSON', () => {
+    const cfg = buildPodDisruptionBudgetColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'PodDisruptionBudget',
+      ping: () => {},
+    });
+    const maxUnavailableCol = cfg.columns.find((c: any) => c.label === 'Max Unavailable');
+    const { container } = render(<>{maxUnavailableCol?.options.customBodyRender('{invalid')}</>);
+    expect(container.textContent).toBe('');
+  });
 });
