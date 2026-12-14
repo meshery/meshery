@@ -733,16 +733,22 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	// replicas is ready, regardless of the order in which the pods are listed.
 	podReadiness := make(map[string]bool)
 	for _, pod := range podList.Items {
+		owner := v1.GetControllerOfNoCopy(&pod)
+		if owner != nil && owner.Kind == "Job" {
+			continue
+		}
+
 		name := utils.GetCleanPodName(pod.GetName())
+		isOperator := owner != nil && owner.APIVersion == "apps/v1" && owner.Kind == "ReplicaSet" &&
+			(name == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod ||
+				slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+					return container.Name == "manager" && slices.Equal(container.Command, []string{"/manager"}) &&
+						slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool {
+							return env.Name == "ENABLE_WEBHOOKS"
+						})
+				}))
 		switch {
-		// The chart label survives fullnameOverride. The pod name also
-		// supports older installations without the label. Require a ReplicaSet
-		// owner so a ready Helm hook Job cannot satisfy Operator readiness.
-		case name == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod:
-			owner := v1.GetControllerOfNoCopy(&pod)
-			if owner == nil || owner.APIVersion != "apps/v1" || owner.Kind != "ReplicaSet" {
-				continue
-			}
+		case isOperator:
 			name = operatorPod
 		case isBrokerPodName(name):
 			name = brokerPod
@@ -769,13 +775,15 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		return fmt.Errorf("!! %s is not running", component)
 	}
 
-	operatorErr := checkPod(operatorPod, "Meshery Operator")
+	if err := checkPod(operatorPod, "Meshery Operator"); err != nil {
+		return err
+	}
 	if err := checkPod(meshSyncPod, "Meshsync"); err != nil {
 		utils.Log.Info(err.Error())
 	}
 	if err := checkPod(brokerPod, "Meshery Broker"); err != nil {
 		utils.Log.Info(err.Error())
-	} else if operatorErr == nil {
+	} else {
 		// Check if broker CR contains Status.Endpoint object with External and Internal parts
 		const (
 			brokerGroup    = "meshery.io"
@@ -832,7 +840,7 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		}
 	}
 
-	return operatorErr
+	return nil
 }
 
 // runAdapterHealthChecks executes health-checks for Adapters
