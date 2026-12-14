@@ -45,7 +45,7 @@ mesheryctl design deploy [design-name]
 
 </div>
 </div>
-</pre>
+</pre> 
 
 ## Options
 
@@ -75,8 +75,6 @@ mesheryctl design deploy [design-name]
 Usage of mesheryctl design deploy
 ![pattern-onboard-usage](../../../images/app-onboard.png)
 
-
-{{< mesheryctl/design-name-match >}}
 ## See Also
 
 Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.
