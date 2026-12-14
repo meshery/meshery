@@ -443,6 +443,7 @@ func normalizeBoard(d rawDashboard) *Board {
 			Query:      templateQueryString(rv.Query),
 			Multi:      rv.Multi,
 			IncludeAll: rv.IncludeAll,
+			AllValue:   rv.AllValue,
 			Current:    currentValues(rv.Current.Value),
 		})
 	}
