@@ -94,6 +94,7 @@ func TestModelBuild(t *testing.T) {
 		}
 		// Copy all flags from the original build command
 		buildModelCmd.Flags().VisitAll(func(flag *pflag.Flag) {
+			_ = flag.Value.Set(flag.DefValue)
 			freshBuildCmd.Flags().AddFlag(flag)
 		})
 
@@ -1164,7 +1165,7 @@ func TestModelBuildDoubleDotFilenameWithGitDir(t *testing.T) {
 	utils.SetupContextEnv(t)
 	utils.StartMockery(t)
 	defer utils.StopMockery(t)
-	
+
 	tmpDir := t.TempDir()
 	origWd, err := os.Getwd()
 	if err != nil {
@@ -1231,7 +1232,7 @@ func TestModelBuildDoubleDotFilenameWithGitDir(t *testing.T) {
 	}
 
 	cmd := createFreshBuildCmd()
-	cmd.SetArgs([]string{"build", filepath.Join(modelName, version)})
+	cmd.SetArgs([]string{"build", modelName + "/" + version})
 	buff := utils.SetupMeshkitLoggerTesting(t, false)
 	cmd.SetOut(buff)
 	if err := cmd.Execute(); err != nil {
@@ -1248,4 +1249,36 @@ func TestModelBuildDoubleDotFilenameWithGitDir(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(extractDir, "..notes"))
 	assert.NoError(t, err)
 	assert.Equal(t, doubleDotContent, string(got))
+}
+
+func TestCopyModelExcludingGitLocalPathCheck(t *testing.T) {
+	cases := []struct {
+		name    string
+		relPath string
+		want    bool
+	}{
+		{name: "double-dot filename", relPath: "..notes", want: true},
+		{name: "nested double-dot filename", relPath: filepath.Join("sub", "..hidden"), want: true},
+		{name: "parent directory", relPath: "..", want: false},
+		{name: "parent traversal", relPath: filepath.Join("..", "outside"), want: false},
+		{name: "absolute path", relPath: filepath.Join(string(filepath.Separator), "abs", "path"), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, filepath.IsLocal(tc.relPath))
+		})
+	}
+
+	src := t.TempDir()
+	dst := t.TempDir()
+	assert.NoError(t, os.MkdirAll(filepath.Join(src, ".git"), 0o755))
+	assert.NoError(t, os.WriteFile(filepath.Join(src, ".git", "config"), []byte("git"), 0o600))
+	assert.NoError(t, os.WriteFile(filepath.Join(src, "..notes"), []byte("ok"), 0o644))
+
+	assert.NoError(t, copyModelExcludingGit(src, dst))
+	_, err := os.Stat(filepath.Join(dst, ".git"))
+	assert.True(t, os.IsNotExist(err), ".git directory must be excluded")
+	got, err := os.ReadFile(filepath.Join(dst, "..notes"))
+	assert.NoError(t, err)
+	assert.Equal(t, "ok", string(got))
 }
