@@ -304,9 +304,9 @@ type grafanaBatchRequest struct {
 	Queries []grafanaBatchQuery `json:"queries"`
 }
 
-// grafanaBatchResultItem is one entry in a batch response. It always carries the
-// originating id and exactly one of Response (the raw Prometheus query_range
-// JSON, unmodified) or Error (a concise, classified failure message).
+// grafanaBatchResultItem pairs the query ID with raw Prometheus JSON or a
+// classified query error. A successful upstream call with an empty body leaves
+// only the ID on the wire.
 type grafanaBatchResultItem struct {
 	ID       string          `json:"id"`
 	Response json.RawMessage `json:"response,omitempty"`
