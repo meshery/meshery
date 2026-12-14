@@ -429,6 +429,13 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 		l.Log.Warn(ErrUnreachableRemoteProvider(err))
 		return providerProperties, ErrUnreachableRemoteProvider(err)
 	}
+	// Close the body on every path that has a response, including the
+	// non-200 returns below. Otherwise the connection is never released.
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			l.Log.Error(ErrCloseIoReader(cerr))
+		}
+	}()
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if err == nil {
 			err = ErrStatusCode(resp.StatusCode)
@@ -436,11 +443,6 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 		l.Log.Warn(ErrFetch(err, "Capabilities", http.StatusInternalServerError))
 		return providerProperties, ErrFetch(err, "Capabilities", http.StatusInternalServerError)
 	}
-	defer func() {
-		if cerr := resp.Body.Close(); cerr != nil {
-			l.Log.Error(ErrCloseIoReader(cerr))
-		}
-	}()
 
 	decoder := json.NewDecoder(resp.Body)
 	if derr := decoder.Decode(&providerProperties); derr != nil {
