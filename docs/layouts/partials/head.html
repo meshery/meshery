@@ -16,6 +16,9 @@
     type="application/rss+xml"
     href="{{ "index.xml" | relURL }}"
   />
+  {{ with .MarkdownURL }}
+  <link rel="alternate" type="text/markdown" href="{{ . }}" />
+  {{ end }}
 
   <link
     rel="shortcut icon"
