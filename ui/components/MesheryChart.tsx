@@ -398,7 +398,7 @@ function MesheryChart(props) {
       return rawLabel;
     }
     return resultsList[idx]?.Labels || `Result ${idx + 1}`;
-    };
+  };
   const partialEmptyNotice =
     !allResultsEmpty && resultsList.length >= 2 && emptyIndices.length > 0
       ? `${emptyIndices.map(getEmptyResultLabel).join(', ')}: No latency samples`
