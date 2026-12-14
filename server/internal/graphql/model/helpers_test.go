@@ -288,6 +288,11 @@ func TestHelpers_EmptyClusterIDsShortCircuitZeroQueries(t *testing.T) {
 		assert.NotNil(t, dpState)
 		assert.Empty(t, dpState)
 
+		namespaces, err := model.SelectivelyFetchNamespaces(emptyCIDs, persister)
+		require.NoError(t, err)
+		assert.NotNil(t, namespaces)
+		assert.Empty(t, namespaces)
+
 		assert.Equal(t, int64(0), atomic.LoadInt64(&queryCount), "empty cluster IDs %v must execute 0 SQL queries", emptyCIDs)
 	}
 }

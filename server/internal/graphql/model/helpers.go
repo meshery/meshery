@@ -167,6 +167,7 @@ func GetMesheryBrokerEventTypes(event MeshSyncEventType) broker.EventType {
 // SelectivelyFetchNamespaces fetches an array of distinct non-empty namespaces from DB based on ClusterIDs (or KubernetesServerIDs) passed as param
 func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterGetter) (namespaces []string, err error) {
 	namespaces = make([]string, 0)
+	cids = dedupeNonEmptyStrings(cids)
 	if len(cids) == 0 || provider == nil {
 		return namespaces, nil
 	}
