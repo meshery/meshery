@@ -11,6 +11,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/v1beta2/organization"
 	"github.com/spf13/viper"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -496,5 +497,69 @@ func TestDefaultLocalProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
 	}
 	if got, _ := conn.Metadata["kubernetesServerId"].(string); got != "" {
 		t.Fatalf("expected empty kubernetesServerId metadata for nil KubernetesServerID, got %q", got)
+	}
+}
+
+func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
+	tests := []struct {
+		name           string
+		migratePattern bool
+	}{
+		{
+			name:           "missing catalog directory",
+			migratePattern: true,
+		},
+		{
+			name:           "failing pattern cleanup",
+			migratePattern: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("failed to open in-memory database: %v", err)
+			}
+			if err := db.AutoMigrate(&organization.Organization{}); err != nil {
+				t.Fatalf("failed to migrate organization schema: %v", err)
+			}
+			if tc.migratePattern {
+				if err := db.AutoMigrate(&MesheryPattern{}); err != nil {
+					t.Fatalf("failed to migrate pattern schema: %v", err)
+				}
+			}
+
+			log, err := logger.New("test", logger.Options{})
+			if err != nil {
+				t.Fatalf("failed to create logger: %v", err)
+			}
+
+			dbHandler := &database.Handler{DB: db}
+			provider := &DefaultLocalProvider{
+				MesheryPatternPersister: &MesheryPatternPersister{DB: dbHandler},
+				OrganizationPersister:   &OrganizationPersister{DB: dbHandler},
+			}
+
+			provider.SeedContent(log)
+
+			count, err := provider.OrganizationPersister.GetOrganizationsCount()
+			if err != nil {
+				t.Fatalf("failed to count organizations: %v", err)
+			}
+			if count != 1 {
+				t.Fatalf("expected default organization to be seeded, got count=%d", count)
+			}
+
+			var org organization.Organization
+			if err := db.First(&org).Error; err != nil {
+				t.Fatalf("failed to load seeded organization: %v", err)
+			}
+			if org.Name != "My Org" {
+				t.Fatalf("got organization name=%q, want %q", org.Name, "My Org")
+			}
+		})
 	}
 }
