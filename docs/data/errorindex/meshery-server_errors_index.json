@@ -8184,6 +8184,23 @@
       "suggestedRemediation": [
         "Pass the ID of an existing event"
       ]
+    },
+    {
+      "code": "meshery-server-1526",
+      "moniker": "ErrMigrateConnectionTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1526",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not carry saved connection types into the type column",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2
