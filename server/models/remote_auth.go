@@ -3,8 +3,10 @@ package models
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -45,6 +47,18 @@ const (
 
 	// Maximum number of auth redirect attempts before breaking the loop
 	MaxAuthRetries = 3
+
+	// LoginStateCookieName carries the one-shot nonce binding a login
+	// callback to the login attempt this browser started.
+	LoginStateCookieName = "meshery_login_state"
+
+	// LoginStateQueryParam carries the same nonce back from the remote
+	// provider in the callback URL's query string.
+	LoginStateQueryParam = "state"
+
+	// LoginStateCookieDuration bounds a login attempt between InitiateLogin
+	// (or the anonymous Sign In link) and returning through TokenHandler.
+	LoginStateCookieDuration = 10 * time.Minute
 )
 
 // JWK - a type respresting the JSON web Key
@@ -591,7 +605,12 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 	if err != nil {
 		return nil, ErrPraseUnverified(err)
 	}
-	kid := tokenUP.Header["kid"].(string)
+	// The token arrives from the login callback, so its shape is
+	// attacker-controlled: never assert on header or claims unchecked.
+	kid, ok := tokenUP.Header["kid"].(string)
+	if !ok || kid == "" {
+		return nil, ErrTokenClaims
+	}
 
 	var jtk map[string]interface{}
 	t, _ := base64.RawStdEncoding.DecodeString(x[1])
@@ -601,10 +620,12 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 
 	// TODO: Once hydra fixes https://github.com/ory/hydra/issues/1542
 	// we should rather configure hydra auth server to remove nbf field in the token
-	_, ok := jtk["exp"]
-	if ok {
-		exp := int64(jtk["exp"].(float64))
-		if time.Now().Unix() > exp {
+	if expVal, ok := jtk["exp"]; ok {
+		exp, ok := expVal.(float64)
+		if !ok {
+			return nil, ErrTokenClaims
+		}
+		if time.Now().Unix() > int64(exp) {
 			return nil, ErrTokenExpired
 		}
 	}
@@ -718,6 +739,38 @@ func setCookie(w http.ResponseWriter, name, value string, duration time.Duration
 		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
+		// Lax sends cookies on the top-level cross-site GET back from the
+		// provider while withholding them from cross-site subrequests.
+		SameSite: http.SameSiteLaxMode,
+		Expires:  time.Now().Add(duration),
+	})
+}
+
+// RequestIsTLS reports whether the browser reached Meshery over TLS, directly
+// or via a TLS-terminating ingress (X-Forwarded-Proto, first value of a
+// possible comma chain). Secure is only set on this basis: on plain HTTP it
+// would stop the browser sending the cookie back and break login.
+func RequestIsTLS(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+// setSessionCookie sets a session credential with HttpOnly, SameSite=Lax,
+// and Secure whenever the browser arrived over TLS.
+func setSessionCookie(w http.ResponseWriter, r *http.Request, name, value string, duration time.Duration) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   RequestIsTLS(r),
+		SameSite: http.SameSiteLaxMode,
 		Expires:  time.Now().Add(duration),
 	})
 }
@@ -739,16 +792,16 @@ func (l *RemoteProvider) UnSetProviderCookie(w http.ResponseWriter) {
 	unsetCookie(w, ProviderCookieName)
 }
 
-func (l *RemoteProvider) SetJWTCookie(w http.ResponseWriter, token string) {
-	setCookie(w, TokenCookieName, token, l.CookieDuration)
+func (l *RemoteProvider) SetJWTCookie(w http.ResponseWriter, r *http.Request, token string) {
+	setSessionCookie(w, r, TokenCookieName, token, l.CookieDuration)
 }
 
 func (l *RemoteProvider) UnSetJWTCookie(w http.ResponseWriter) {
 	unsetCookie(w, TokenCookieName)
 }
 
-func (l *RemoteProvider) SetProviderSessionCookie(w http.ResponseWriter, sessionCookie string) {
-	setCookie(w, ProviderSessionCookieName, sessionCookie, l.CookieDuration)
+func (l *RemoteProvider) SetProviderSessionCookie(w http.ResponseWriter, r *http.Request, sessionCookie string) {
+	setSessionCookie(w, r, ProviderSessionCookieName, sessionCookie, l.CookieDuration)
 }
 
 func (l *RemoteProvider) UnSetProviderSessionCookie(w http.ResponseWriter) {
@@ -786,4 +839,63 @@ func SetAuthRetryCookie(w http.ResponseWriter, count int) {
 // Called after a successful authentication to reset the counter.
 func ClearAuthRetryCookie(w http.ResponseWriter) {
 	unsetCookie(w, AuthRetryCookieName)
+}
+
+// newLoginState mints a one-shot nonce: 32 random bytes, base64url-encoded
+// without padding so it travels safely in a query parameter and a cookie.
+func newLoginState() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+// setLoginStateCookie stores the nonce in an HttpOnly, SameSite=Lax cookie
+// on Meshery's own origin, Secure when the login started over TLS. Lax lets
+// it travel on the top-level GET the provider redirects back with.
+func setLoginStateCookie(w http.ResponseWriter, r *http.Request, state string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     LoginStateCookieName,
+		Value:    state,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   RequestIsTLS(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(LoginStateCookieDuration.Seconds()),
+	})
+}
+
+// clearLoginStateCookie redeems the nonce so it cannot authorize a second
+// callback.
+func clearLoginStateCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     LoginStateCookieName,
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   -1,
+	})
+}
+
+// validLoginState reports whether this callback belongs to a login attempt
+// this browser started: the nonce cookie must be present, and an echoed
+// ?state= must match it. No state cookie — the shape of a planted login
+// link — is rejected.
+//
+// The echo match is opportunistic, not required: whether the provider
+// preserves the callback URL's query is provider behavior this server cannot
+// verify, and requiring it could break legitimate logins. Residual window:
+// cookie presence alone is accepted, so a planted attacker-token link
+// clicked within the cookie's 10-minute lifetime after this browser started
+// a login could still fixate the session. Requiring the echo, once providers
+// are known to preserve it, would close that window.
+func validLoginState(r *http.Request) bool {
+	ck, err := r.Cookie(LoginStateCookieName)
+	if err != nil || ck.Value == "" {
+		return false
+	}
+	if state := r.URL.Query().Get(LoginStateQueryParam); state != "" {
+		return subtle.ConstantTimeCompare([]byte(state), []byte(ck.Value)) == 1
+	}
+	return true
 }
