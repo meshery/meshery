@@ -284,4 +284,15 @@ describe('MesheryPatternCard', () => {
       color: darkThemePalette.text.secondary,
     });
   });
+
+  it.each([null, undefined, 'plain text', ['item'], 42])(
+    'renders fallback YAML editor without crashing when description is %p',
+    (invalidDescription) => {
+      expect(() =>
+        render(<MesheryPatternCard {...defaultProps} description={invalidDescription as any} />),
+      ).not.toThrow();
+      expect(screen.getByTestId('pattern-card-back-title')).toHaveTextContent('Sample Pattern');
+      expect(screen.getByTestId('codemirror')).toBeInTheDocument();
+    },
+  );
 });
