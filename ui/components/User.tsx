@@ -119,7 +119,7 @@ const User = (props) => {
     };
 
     return (
-      <Link href={url} onClick={persistLoginState}>
+      <Link href={url} onClick={persistLoginState} onAuxClick={persistLoginState}>
         <Button variant="contained" color="primary" data-testid="sign-in-button">
           Sign In
         </Button>
