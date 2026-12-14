@@ -175,7 +175,13 @@ describe('normalizeUnit', () => {
     expect(normalizeUnit('memory', '1E')).toBe('1 EB');
   });
 
+  it('preserves fractional values before converting memory units', () => {
+    expect(normalizeUnit('memory', '1.5Gi')).toBe('1.61 GB');
+    expect(normalizeUnit('memory', '0.5G')).toBe('500 MB');
+  });
+
   it('handles sub-byte memory suffixes', () => {
+    expect(normalizeUnit('memory', '500m')).toBe('0.5 Bytes');
     expect(normalizeUnit('memory', '1000m')).toBe('1 Bytes');
   });
 
