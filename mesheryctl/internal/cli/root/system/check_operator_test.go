@@ -1,0 +1,130 @@
+package system
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+func TestOperatorHealthChecksPodReadiness(t *testing.T) {
+	const (
+		operatorName = "meshery-operator-75d8b57bbb-p8kj7"
+		meshSyncName = "meshery-meshsync-788f7d744f-s9dx4"
+	)
+	readyPod := func(name string) corev1.Pod {
+		return corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: utils.MesheryNamespace},
+			Status: corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			},
+		}
+	}
+	crashingPod := func(name string) corev1.Pod {
+		pod := readyPod(name)
+		pod.Status.Conditions[0].Status = corev1.ConditionFalse
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+		}}
+		return pod
+	}
+	terminatingPod := readyPod(operatorName)
+	now := metav1.Now()
+	terminatingPod.DeletionTimestamp = &now
+
+	for _, tc := range []struct {
+		name      string
+		pods      []corev1.Pod
+		wantError string
+		wantLogs  []string
+	}{
+		{
+			name:     "ready pods with the NATS broker",
+			pods:     []corev1.Pod{readyPod(operatorName), readyPod(meshSyncName), readyPod("meshery-nats-0")},
+			wantLogs: []string{"Meshery Operator is running", "Meshsync is running", "Meshery Broker is running", "Meshery Broker CR contains Status.Endpoint"},
+		},
+		{
+			name:     "ready replica still counts when another replica is crashing",
+			pods:     []corev1.Pod{readyPod(operatorName), crashingPod("meshery-operator-75d8b57bbb-qpw49"), readyPod("meshery-broker-0")},
+			wantLogs: []string{"Meshery Operator is running", "Meshsync is not running", "Meshery Broker is running", "Meshery Broker CR contains Status.Endpoint"},
+		},
+		{
+			name:      "crash-looping pods",
+			pods:      []corev1.Pod{crashingPod(operatorName), crashingPod(meshSyncName), crashingPod("meshery-nats-0")},
+			wantError: "!! Meshery Operator has no ready pods",
+			wantLogs:  []string{"Meshsync has no ready pods", "Meshery Broker has no ready pods"},
+		},
+		{
+			name:      "missing pods",
+			wantError: "!! Meshery Operator is not running",
+			wantLogs:  []string{"Meshsync is not running", "Meshery Broker is not running"},
+		},
+		{
+			name:      "terminating operator pod",
+			pods:      []corev1.Pod{terminatingPod},
+			wantError: "!! Meshery Operator has no ready pods",
+			wantLogs:  []string{"Meshsync is not running", "Meshery Broker is not running"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/namespaces/" + utils.MesheryNamespace + "/pods":
+					if err := json.NewEncoder(w).Encode(corev1.PodList{
+						TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"},
+						Items:    tc.pods,
+					}); err != nil {
+						t.Errorf("encode pod list: %v", err)
+					}
+				case "/apis/meshery.io/v1alpha1/namespaces/" + utils.MesheryNamespace + "/brokers/meshery-broker":
+					_, _ = w.Write([]byte(`{"apiVersion":"meshery.io/v1alpha1","kind":"Broker","status":{"endpoint":{"external":"external:4222","internal":"internal:4222"}}}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			kubeconfig := filepath.Join(t.TempDir(), "config")
+			require.NoError(t, os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+users:
+- name: test
+  user: {}
+current-context: test
+`, server.URL)), 0o600))
+			t.Setenv("KUBECONFIG", kubeconfig)
+			t.Setenv("KUBERNETES_SERVICE_HOST", "")
+
+			err := (&HealthChecker{Options: &HealthCheckOptions{}}).runOperatorHealthChecks()
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantError)
+				assert.NotContains(t, logs.String(), "Meshery Operator is running")
+			}
+			for _, message := range tc.wantLogs {
+				assert.Contains(t, logs.String(), message)
+			}
+		})
+	}
+}
