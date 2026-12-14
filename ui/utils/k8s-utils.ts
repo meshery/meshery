@@ -117,7 +117,7 @@ export function normalizeUnit(resourceType, quantity) {
        * Refer https://github.com/kubernetes-client/csharp/blob/840a90e24ef922adee0729e43859cf6b43567594/src/KubernetesClient.Models/ResourceQuantity.cs#L211
        */
 
-      bytes = parseFloat(quantity);
+      bytes = parseInt(quantity);
       if (quantity.endsWith('Ki')) {
         bytes *= 1024;
       } else if (quantity.endsWith('Mi')) {
@@ -150,7 +150,7 @@ export function normalizeUnit(resourceType, quantity) {
         bytes *= 1000 * 1000 * 1000 * 1000 * 1000 * 1000;
       }
 
-      if (!Number.isFinite(bytes) || bytes <= 0) {
+      if (bytes === 0) {
         normalizedQuantity = '0 Bytes';
       } else {
         const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
