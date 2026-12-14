@@ -141,6 +141,23 @@ Name: **"Local"** (legacy alias: **"None"**)
 - Server events are stored locally in database. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
 - Free to use.
 
+#### Filtering local designs by update time
+
+Use `updated_after` to list designs updated strictly after the cutoff. For
+example, a design with a stored update time of `2025-01-02 03:04+05:30` has
+zero seconds. A cutoff of `2025-01-01T21:34:00Z` excludes it because both
+represent the same instant. An update one nanosecond later qualifies. The
+response field `totalCount` includes all matching designs before pagination.
+
+The Local Provider treats a cutoff without a time zone as UTC. Separate the
+date and time with a space or `T`. Seconds are optional and can include a
+fraction. Place `Z` or the numeric offset immediately after the time, as in
+`03:04:00+05:30`. A date alone means midnight UTC.
+
+The Local Provider ignores leading and trailing whitespace around a valid
+timestamp. An empty cutoff leaves the list unfiltered by time. A whitespace-only
+or otherwise invalid cutoff returns an empty list with `totalCount` set to zero.
+
 #### Login Behavior
 
 When the Local Provider is selected, users are immediately redirected to the Meshery dashboard without any authentication challenges. The login flow for the **"Local"** provider:
