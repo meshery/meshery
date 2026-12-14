@@ -43,8 +43,8 @@ vi.mock('../utils/ExtensionPointSchemaValidator', () => ({
 }));
 
 vi.mock('next/link', () => ({
-  default: ({ href, children }: any) => (
-    <a data-testid="next-link" href={href}>
+  default: ({ href, children, ...props }: any) => (
+    <a data-testid="next-link" href={href} {...props}>
       {children}
     </a>
   ),
@@ -192,8 +192,9 @@ describe('User component', () => {
   // btoa emits standard base64. An unencoded '+' in a query value decodes back
   // to a space, so the server's ref no longer parses as base64 and the user
   // silently lands on '/'. A tilde in the page URL is enough to produce one.
-  it('encodes Sign In query values so a base64 plus survives the round trip', () => {
+  it('encodes Sign In query values so a base64 plus survives the round trip', async () => {
     const pageUrl = '/extension/meshmap?mode=design&n=xx~';
+    document.cookie = 'meshery_login_state=; path=/; max-age=0';
     setWindowLocation(`https://kanvas.new${pageUrl}`);
     mockGetUserQuery = {
       data: { status: 'anonymous', id: 'anon-1' },
@@ -210,7 +211,18 @@ describe('User component', () => {
 
     const params = new URL(href).searchParams;
     expect(atob(params.get('ref') as string)).toBe(pageUrl);
-    expect(atob(params.get('source') as string)).toBe('https://kanvas.new/api/user/token');
+    // The source callback carries the one-shot login state that binds this
+    // sign-in to the browser; the same value must be in the state cookie
+    // TokenHandler checks on the callback.
+    const source = new URL(atob(params.get('source') as string));
+    expect(source.origin + source.pathname).toBe('https://kanvas.new/api/user/token');
+    const state = source.searchParams.get('state');
+    expect(state).toBeTruthy();
+    // The cookie is written on Sign In activation, not during render, so a
+    // merely-rendered page holds no live login state.
+    expect(document.cookie).not.toContain('meshery_login_state=');
+    await userEvent.setup().click(screen.getByTestId('next-link'));
+    expect(document.cookie).toContain(`meshery_login_state=${state}`);
     expect(params.get('anonymousUserID')).toBe('anon-1');
   });
 

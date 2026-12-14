@@ -1043,7 +1043,7 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 		state, err := newLoginState()
 		if err != nil {
 			l.Log.Error(fmt.Errorf("failed to generate login state: %v", err))
-			http.Error(w, "unable to initiate login", http.StatusInternalServerError)
+			httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
 			return
 		}
 		stateCallbackURL := baseCallbackURL
