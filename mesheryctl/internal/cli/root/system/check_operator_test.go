@@ -45,8 +45,10 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	}
 	readyOperator := readyPod(operatorName)
 	readyOperator.OwnerReferences = []metav1.OwnerReference{operatorOwner}
+	readyOperator.Spec.Containers = []corev1.Container{{Name: "manager", Command: []string{"/manager"}}}
 	crashingOperator := crashingPod(operatorName)
 	crashingOperator.OwnerReferences = []metav1.OwnerReference{operatorOwner}
+	crashingOperator.Spec.Containers = readyOperator.Spec.Containers
 	crashingReplica := crashingOperator
 	crashingReplica.Name = operatorReplicaSet + "-qpw49"
 	readyHook := func(fullname string) corev1.Pod {
@@ -62,6 +64,7 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	renamedOperator := readyPod(renamedReplicaSet.Name + "-p8kj7")
 	renamedOperator.Labels = map[string]string{"app.kubernetes.io/name": "meshery-operator"}
 	renamedOperator.OwnerReferences = []metav1.OwnerReference{renamedReplicaSet}
+	renamedOperator.Spec.Containers = readyOperator.Spec.Containers
 	overriddenOperator := *renamedOperator.DeepCopy()
 	overriddenOperator.Labels["app.kubernetes.io/name"] = "operator-manager"
 	overriddenOperator.Spec.Containers = []corev1.Container{{
@@ -70,6 +73,17 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		Command: []string{"/manager"},
 		Env:     []corev1.EnvVar{{Name: "ENABLE_WEBHOOKS", Value: "true"}},
 	}}
+	crashingRenamedOperator := *overriddenOperator.DeepCopy()
+	crashingRenamedOperator.Status = crashingPod(overriddenOperator.Name).Status
+	readyServer := func(fullname, appLabel string) corev1.Pod {
+		owner := operatorOwner
+		owner.Name = fullname + "-75d8b57bbb"
+		pod := readyPod(owner.Name + "-p8kj7")
+		pod.Labels = map[string]string{"app.kubernetes.io/name": appLabel}
+		pod.OwnerReferences = []metav1.OwnerReference{owner}
+		pod.Spec.Containers = []corev1.Container{{Name: "meshery", Image: "meshery/meshery:stable"}}
+		return pod
+	}
 	terminatingPod := readyOperator
 	now := metav1.Now()
 	terminatingPod.DeletionTimestamp = &now
@@ -108,6 +122,16 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		{
 			name:      "ready Helm hook alongside crash-looping pods",
 			pods:      []corev1.Pod{crashingOperator, readyHook("meshery-operator"), crashingPod(meshSyncName), crashingPod("meshery-nats-0")},
+			wantError: "!! Meshery Operator has no ready pods",
+		},
+		{
+			name:      "ready server with an operator pod-name prefix",
+			pods:      []corev1.Pod{crashingRenamedOperator, readyServer("meshery-operator-console", "meshery-operator-console")},
+			wantError: "!! Meshery Operator has no ready pods",
+		},
+		{
+			name:      "ready server with the operator app label",
+			pods:      []corev1.Pod{crashingRenamedOperator, readyServer("meshery-console", "meshery-operator")},
 			wantError: "!! Meshery Operator has no ready pods",
 		},
 		{

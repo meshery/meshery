@@ -739,14 +739,19 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		}
 
 		name := utils.GetCleanPodName(pod.GetName())
+		// Helm naming overrides can give the server an Operator-like name or
+		// label. Identify the Operator manager first. ENABLE_WEBHOOKS is set
+		// by the Operator chart even when both naming overrides are in use.
+		hasOperatorName := name == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod
 		isOperator := owner != nil && owner.APIVersion == "apps/v1" && owner.Kind == "ReplicaSet" &&
-			(name == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod ||
-				slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
-					return container.Name == "manager" && slices.Equal(container.Command, []string{"/manager"}) &&
-						slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool {
-							return env.Name == "ENABLE_WEBHOOKS"
-						})
-				}))
+			slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+				if container.Name != "manager" || !slices.Equal(container.Command, []string{"/manager"}) {
+					return false
+				}
+				return hasOperatorName || slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool {
+					return env.Name == "ENABLE_WEBHOOKS"
+				})
+			})
 		switch {
 		case isOperator:
 			name = operatorPod
