@@ -2818,11 +2818,127 @@ func (l *RemoteProvider) SaveMesheryPatternSourceContent(tokenString string, pat
 }
 
 // SaveMesheryPattern saves given pattern with the provider
+// normalizeVisibility canonicalizes a supplied visibility value. Known
+// values are matched case-insensitively and returned in their canonical
+// lowercase form, so a client sending "Private" gets a private object
+// rather than an unrecognized value the provider might treat as public.
+// Unknown values are returned untouched: visibility is extensible by
+// remote providers, and rejecting a value this build does not know would
+// break providers that offer additional levels.
+func normalizeVisibility(visibility string) string {
+	switch strings.ToLower(strings.TrimSpace(visibility)) {
+	case Private, Public, Published:
+		return strings.ToLower(strings.TrimSpace(visibility))
+	default:
+		return visibility
+	}
+}
+
+// resolveSaveVisibility decides the visibility a remote save sends when
+// the caller may not have supplied one. An explicitly supplied value is
+// always honored. An omitted value must never reach the remote provider
+// as "": Meshery Cloud stores an empty visibility as readable by every
+// organization member, so a design or filter created "private" by a
+// client that does not send the field (the designer sends only id, name
+// and design file) was effectively public. This mirrors the local
+// persisters, which default an empty visibility to Private on insert and
+// preserve the stored value on update:
+//
+//   - a new object (no ID) defaults to Private;
+//   - an existing object keeps its stored visibility, fetched from the
+//     provider, so re-saving a public design from a client that omits
+//     the field does not silently un-share it (and re-saving a private
+//     one does not silently publish it);
+//   - if the stored value cannot be read (the object does not exist yet
+//     under a client-minted ID, or the lookup fails), the save defaults
+//     to Private rather than failing: private is the safe direction, and
+//     blocking the save would risk losing the user's work over a
+//     visibility lookup.
+func (l *RemoteProvider) resolveSaveVisibility(tokenString, endpoint string, id *core.Uuid, supplied string) string {
+	if strings.TrimSpace(supplied) != "" {
+		return normalizeVisibility(supplied)
+	}
+	if id == nil || *id == uuid.Nil {
+		return Private
+	}
+	existing, err := l.fetchExistingVisibility(tokenString, endpoint, id.String())
+	if err != nil {
+		l.Log.Warn(fmt.Errorf("could not read existing visibility for %s/%s, defaulting save to private: %v", endpoint, id.String(), err))
+		return Private
+	}
+	if strings.TrimSpace(existing) == "" {
+		// Stored before visibility was recorded (or as a blank value);
+		// backfill the safe default on this save instead of
+		// perpetuating an empty/unrecognized visibility.
+		return Private
+	}
+	return normalizeVisibility(existing)
+}
+
+// fetchExistingVisibility reads the stored visibility of one design or
+// filter from the remote provider. The single-object GET returns the
+// object itself; an array wrapping it is also accepted so a provider
+// answering with the list shape does not break saves.
+func (l *RemoteProvider) fetchExistingVisibility(tokenString, endpoint, id string) (string, error) {
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, endpoint, id))
+	if err != nil {
+		return "", ErrDoRequest(err, http.MethodGet, endpoint+"/"+id)
+	}
+	// Bound the lookup so a provider that accepts the connection and
+	// stalls cannot hang the save; on expiry the caller falls back to
+	// Private. 30s matches the other bounded remote-provider requests
+	// in this file (see connectionRequestContext). The deadline stays
+	// active through the body read below.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cReq, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return "", ErrDoRequest(err, http.MethodGet, endpoint+"/"+id)
+	}
+	resp, err := l.DoRequest(cReq, tokenString)
+	if err != nil {
+		if resp == nil {
+			return "", ErrUnreachableRemoteProvider(err)
+		}
+		return "", ErrFetch(err, "existing visibility for "+id, resp.StatusCode)
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", ErrDataRead(err, "existing visibility for "+id)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", ErrFetch(fmt.Errorf("could not fetch existing object %s", id), "existing visibility", resp.StatusCode)
+	}
+	var single struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.Unmarshal(bdr, &single); err == nil {
+		return single.Visibility, nil
+	}
+	var list []struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.Unmarshal(bdr, &list); err != nil {
+		return "", ErrUnmarshal(err, "existing visibility for "+id)
+	}
+	if len(list) == 0 {
+		return "", ErrResultNotFound(fmt.Errorf("existing object %s not found", id))
+	}
+	return list[0].Visibility, nil
+}
+
 func (l *RemoteProvider) SaveMesheryPattern(tokenString string, pattern *MesheryPattern) ([]byte, error) {
 	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
 	if !hasCapability {
 		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.Name())
 	}
+	if pattern == nil {
+		return nil, fmt.Errorf("cannot save a nil design")
+	}
+	pattern.Visibility = l.resolveSaveVisibility(tokenString, ep, pattern.ID, pattern.Visibility)
 
 	// Wrapper key is `patternData` (camelCase) to match the canonical
 	// schema contract published in meshery/schemas and consumed by
@@ -3452,6 +3568,10 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 		l.Log.Error(ErrOperationNotAvailable)
 		return nil, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
+	if filter == nil {
+		return nil, fmt.Errorf("cannot save a nil filter")
+	}
+	filter.Visibility = l.resolveSaveVisibility(tokenString, ep, filter.ID, filter.Visibility)
 
 	data, err := json.Marshal(map[string]interface{}{
 		"filterData": filter,
@@ -3467,10 +3587,9 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 	bf := bytes.NewBuffer(data)
 
 	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
 	if err != nil {
-		return nil, err
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
