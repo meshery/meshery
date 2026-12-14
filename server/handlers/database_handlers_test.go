@@ -406,7 +406,129 @@ func TestCanResetSystemDatabase(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, canResetSystemDatabase(tc.user, tc.provider))
+			assert.Equal(t, tc.want, CanResetSystemDatabase(tc.user, tc.provider))
 		})
 	}
+}
+
+// TestCanFlushMeshSyncData covers who may flush a cluster's MeshSync data:
+// Workspace Admin, Org Admin, and Provider Admin - the Flush Meshsync data
+// permission key's role set - plus the single-user local provider. The
+// workspace-admin case is the one that distinguishes flush from reset:
+// a workspace admin may flush but must not reset the system database.
+func TestCanFlushMeshSyncData(t *testing.T) {
+	remote := &resetAuthProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	local := &models.DefaultLocalProvider{}
+	local.Initialize()
+
+	tests := []struct {
+		name     string
+		user     *models.User
+		provider models.Provider
+		want     bool
+	}{
+		{
+			name:     "workspace admin in one organization",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["workspace admin"]}]}}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "workspace admin role name is normalized",
+			user:     resetTestUser(t, `{"roleNames":[" Workspace-Admin "]}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "org admin",
+			user:     resetTestUser(t, `{"organizations":{"organizationsWithRoles":[{"roleNames":["organization admin"]}]}}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "global admin role is provider admin",
+			user:     resetTestUser(t, `{"roleNames":["admin"]}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "team admin is not a workspace, org, or provider admin",
+			user:     resetTestUser(t, `{"roleNames":["team admin"],"organizations":{"organizationsWithRoles":[{"roleNames":["team admin"]}]}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "academy admin is not a workspace, org, or provider admin",
+			user:     resetTestUser(t, `{"roleNames":["academy admin"]}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "plain member",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["user"]}]}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "organization memberships not measured",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "nil user on a remote provider",
+			user:     nil,
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "nil provider",
+			user:     resetTestUser(t, `{"roleNames":["workspace admin"]}`),
+			provider: nil,
+			want:     false,
+		},
+		{
+			name:     "local provider is exempt",
+			user:     resetTestUser(t, `{}`),
+			provider: local,
+			want:     true,
+		},
+		{
+			name:     "local provider is exempt without a user",
+			user:     nil,
+			provider: local,
+			want:     true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, CanFlushMeshSyncData(tc.user, tc.provider))
+		})
+	}
+
+	workspaceAdmin := resetTestUser(t, `{"roleNames":["workspace admin"]}`)
+	assert.True(t, CanFlushMeshSyncData(workspaceAdmin, remote), "workspace admin may flush")
+	assert.False(t, CanResetSystemDatabase(workspaceAdmin, remote), "workspace admin must not reset the system database")
+}
+
+// embeddedNilProvider embeds a nil models.Provider interface, so any method
+// call on it panics - the shape resolver test stubs take. Authorization
+// must fail closed on it rather than crash.
+type embeddedNilProvider struct {
+	models.Provider
+}
+
+func TestAdminActionPredicates_PanickingProviderFailsClosed(t *testing.T) {
+	admin := resetTestUser(t, `{"roleNames":["admin"]}`)
+	provider := &embeddedNilProvider{}
+
+	assert.NotPanics(t, func() {
+		assert.False(t, CanResetSystemDatabase(admin, provider))
+		assert.False(t, CanFlushMeshSyncData(admin, provider))
+	})
+
+	var typedNilLocal *models.DefaultLocalProvider
+	assert.False(t, CanResetSystemDatabase(admin, typedNilLocal), "typed-nil local provider is not exempt")
+	assert.False(t, CanFlushMeshSyncData(admin, typedNilLocal), "typed-nil local provider is not exempt")
 }
