@@ -58,6 +58,22 @@ func newTokenHandlerRequest(query url.Values, stateCookie string) *http.Request 
 	return req
 }
 
+// waitForPostLoginAsync blocks until TokenHandler's fire-and-forget
+// goroutines finish, so their viper/config reads cannot race test cleanup.
+func waitForPostLoginAsync(t *testing.T, provider *RemoteProvider) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		provider.postLoginWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("post-login goroutines did not finish")
+	}
+}
+
 func findResponseCookie(rec *httptest.ResponseRecorder, name string) *http.Cookie {
 	for _, ck := range rec.Result().Cookies() {
 		if ck.Name == name {
@@ -115,6 +131,7 @@ func TestTokenHandler_AcceptsValidCallback(t *testing.T) {
 		"token": {"provider-token"}, "session_cookie": {"provider-session"}, "state": {"test-state"},
 	}, "test-state")
 	provider.TokenHandler(rec, req, false)
+	waitForPostLoginAsync(t, provider)
 
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
 		t.Fatalf("status/location = %d/%q, want 302 /", rec.Code, rec.Header().Get("Location"))
@@ -141,6 +158,7 @@ func TestTokenHandler_SetsSecureCookieOverTLS(t *testing.T) {
 	req := newTokenHandlerRequest(url.Values{"token": {"provider-token"}, "state": {"test-state"}}, "test-state")
 	req.Header.Set("X-Forwarded-Proto", "https, http") // TLS-terminating ingress chain
 	provider.TokenHandler(rec, req, false)
+	waitForPostLoginAsync(t, provider)
 
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
@@ -155,6 +173,7 @@ func TestTokenHandler_AcceptsCallbackWhenProviderDoesNotEchoState(t *testing.T) 
 	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
 	rec := httptest.NewRecorder()
 	provider.TokenHandler(rec, newTokenHandlerRequest(url.Values{"token": {"provider-token"}}, "test-state"), false)
+	waitForPostLoginAsync(t, provider)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
 	}
@@ -241,5 +260,26 @@ func TestVerifyToken_RejectsNonNumericExpiry(t *testing.T) {
 	}
 	if _, err := provider.VerifyToken(signed); err == nil {
 		t.Error("VerifyToken accepted a token with a non-numeric exp claim")
+	}
+}
+
+// A stale HttpOnly login-state cookie from a cancelled regular login cannot
+// be replaced by the anonymous Sign In link's document.cookie write, so the
+// anonymous exit must clear it server-side.
+func TestInitiateLogin_AnonymousExitClearsStaleLoginState(t *testing.T) {
+	provider := newAnonymousSessionProvider(t)
+	provider.RefCookieName = "test_ref"
+	provider.LoginCookieDuration = time.Hour
+	setViperKeyForRemoteAuthTest(t, "BUILD", "vTest")
+
+	req := newRemoteLoginRequest(t, "http://localhost:9081/user/login")
+	req = req.WithContext(context.WithValue(req.Context(), MesheryServerURL, "http://localhost:9081"))
+	req.AddCookie(&http.Cookie{Name: LoginStateCookieName, Value: "stale-state"})
+	rec := httptest.NewRecorder()
+	provider.InitiateLogin(rec, req, false)
+
+	ck := findResponseCookie(rec, LoginStateCookieName)
+	if ck == nil || ck.MaxAge != -1 {
+		t.Errorf("anonymous exit did not clear stale login state cookie: %v", ck)
 	}
 }
