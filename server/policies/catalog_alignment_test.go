@@ -767,7 +767,8 @@ func seededRelationshipDefinitions(t *testing.T) ([]any, []*relationship.Relatio
 	t.Helper()
 	var asMaps []any
 	var typed []*relationship.RelationshipDefinition
-	for _, defDir := range seededModelDefDirs(t, "../..") {
+	root := repoRoot(t)
+	for _, defDir := range seededModelDefDirs(t, root) {
 		paths, err := filepath.Glob(filepath.Join(defDir.dir, "relationships", "*.json"))
 		if err != nil {
 			t.Fatalf("listing relationships in %s: %v", defDir.dir, err)
@@ -788,6 +789,9 @@ func seededRelationshipDefinitions(t *testing.T) ([]any, []*relationship.Relatio
 			asMaps = append(asMaps, asMap)
 			typed = append(typed, &definition)
 		}
+	}
+	if len(typed) == 0 {
+		t.Fatalf("no seeded relationship definitions found under %s", filepath.Join(root, "models"))
 	}
 	return asMaps, typed
 }
@@ -831,7 +835,8 @@ func TestCatalogAlignment(t *testing.T) {
 		goTime := time.Since(goStart)
 		totalGoTime += goTime
 		if goErr != nil {
-			t.Fatalf("Go engine failed on %s: %v", cd.name, goErr)
+			t.Errorf("Go engine failed on %s: %v", cd.name, goErr)
+			continue
 		}
 
 		goFps := fingerprintTypedDesignRels(&goResponse.Design)
