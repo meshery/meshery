@@ -737,7 +737,16 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		switch {
 		case isBrokerPodName(name):
 			name = brokerPod
-		case name == operatorPod, name == meshSyncPod:
+		case name == operatorPod:
+			owner := v1.GetControllerOfNoCopy(&pod)
+			if owner == nil || owner.APIVersion != "apps/v1" || owner.Kind != "ReplicaSet" {
+				continue
+			}
+			hash, found := strings.CutPrefix(owner.Name, operatorPod+"-")
+			if !found || hash == "" || strings.Contains(hash, "-") {
+				continue
+			}
+		case name == meshSyncPod:
 		default:
 			continue
 		}

@@ -18,8 +18,9 @@ import (
 
 func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	const (
-		operatorName = "meshery-operator-75d8b57bbb-p8kj7"
-		meshSyncName = "meshery-meshsync-788f7d744f-s9dx4"
+		operatorReplicaSet = "meshery-operator-75d8b57bbb"
+		operatorName       = operatorReplicaSet + "-p8kj7"
+		meshSyncName       = "meshery-meshsync-788f7d744f-s9dx4"
 	)
 	readyPod := func(name string) corev1.Pod {
 		return corev1.Pod{
@@ -38,7 +39,21 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		}}
 		return pod
 	}
-	terminatingPod := readyPod(operatorName)
+	controller := true
+	operatorOwner := metav1.OwnerReference{
+		APIVersion: "apps/v1", Kind: "ReplicaSet", Name: operatorReplicaSet, Controller: &controller,
+	}
+	readyOperator := readyPod(operatorName)
+	readyOperator.OwnerReferences = []metav1.OwnerReference{operatorOwner}
+	crashingOperator := crashingPod(operatorName)
+	crashingOperator.OwnerReferences = []metav1.OwnerReference{operatorOwner}
+	crashingReplica := crashingOperator
+	crashingReplica.Name = operatorReplicaSet + "-qpw49"
+	readyHook := readyPod("meshery-operator-crd-update-qml9r")
+	readyHook.OwnerReferences = []metav1.OwnerReference{
+		{APIVersion: "batch/v1", Kind: "Job", Name: "meshery-operator-crd-update", Controller: &controller},
+	}
+	terminatingPod := readyOperator
 	now := metav1.Now()
 	terminatingPod.DeletionTimestamp = &now
 
@@ -50,17 +65,22 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	}{
 		{
 			name:     "ready pods with the NATS broker",
-			pods:     []corev1.Pod{readyPod(operatorName), readyPod(meshSyncName), readyPod("meshery-nats-0")},
+			pods:     []corev1.Pod{readyOperator, readyPod(meshSyncName), readyPod("meshery-nats-0")},
 			wantLogs: []string{"Meshery Operator is running", "Meshsync is running", "Meshery Broker is running", "Meshery Broker CR contains Status.Endpoint"},
 		},
 		{
 			name:     "ready replica still counts when another replica is crashing",
-			pods:     []corev1.Pod{readyPod(operatorName), crashingPod("meshery-operator-75d8b57bbb-qpw49"), readyPod("meshery-broker-0")},
+			pods:     []corev1.Pod{readyOperator, crashingReplica, readyPod("meshery-broker-0")},
 			wantLogs: []string{"Meshery Operator is running", "Meshsync is not running", "Meshery Broker is running", "Meshery Broker CR contains Status.Endpoint"},
 		},
 		{
-			name:      "crash-looping pods",
-			pods:      []corev1.Pod{crashingPod(operatorName), crashingPod(meshSyncName), crashingPod("meshery-nats-0")},
+			name:     "unready dependencies only warn when the operator is ready",
+			pods:     []corev1.Pod{readyOperator, crashingPod(meshSyncName), crashingPod("meshery-nats-0")},
+			wantLogs: []string{"Meshery Operator is running", "!! Meshsync has no ready pods", "!! Meshery Broker has no ready pods"},
+		},
+		{
+			name:      "ready Helm hook alongside crash-looping pods",
+			pods:      []corev1.Pod{crashingOperator, readyHook, crashingPod(meshSyncName), crashingPod("meshery-nats-0")},
 			wantError: "!! Meshery Operator has no ready pods",
 			wantLogs:  []string{"Meshsync has no ready pods", "Meshery Broker has no ready pods"},
 		},
