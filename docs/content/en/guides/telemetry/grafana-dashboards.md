@@ -50,7 +50,8 @@ and are available wherever that connection is used.
 - Panels are laid out following the dashboard's own grid, and rendered as native
   time-series charts (and single-stat values) inside Meshery.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
-  saved order. A panel stays on the dashboard even when all its queries are hidden.
+  saved order. Boards with more than 200 visible queries load in batches.
+  A panel stays on the dashboard even when all its queries are hidden.
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to
   every panel; use **Refresh** to reload on demand or set an auto-refresh
   interval.
@@ -73,8 +74,10 @@ and are available wherever that connection is used.
   example, if `region` contains `$primary` and `eu`, and `primary` is `us`, then
   `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}`
   to match either region as `(us|eu)`.
-- If a single panel's query fails, the error is shown inline on that panel
-  only - the rest of the dashboard keeps rendering.
+- If a query fails or its result is missing, the panel shows any available
+  data points alongside “Some panel queries failed.” If the panel has no data
+  points, it shows the full query error when available, or “Failed to load
+  panel data” otherwise.
 
 Each response from Grafana is limited to 16 MiB, including datasource query
 responses. Larger responses return an explicit error instead of partial JSON. If

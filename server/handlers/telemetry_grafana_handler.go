@@ -304,18 +304,17 @@ type grafanaBatchRequest struct {
 	Queries []grafanaBatchQuery `json:"queries"`
 }
 
-// grafanaBatchResultItem is one entry in a batch response. It always carries the
-// originating id and exactly one of Response (the raw Prometheus query_range
-// JSON, unmodified) or Error (a concise, classified failure message).
+// grafanaBatchResultItem pairs the query ID with raw Prometheus JSON or a
+// classified query error. A successful upstream call with an empty body leaves
+// only the ID on the wire.
 type grafanaBatchResultItem struct {
 	ID       string          `json:"id"`
 	Response json.RawMessage `json:"response,omitempty"`
 	Error    string          `json:"error,omitempty"`
 }
 
-// GrafanaTelemetryQueryRangeBatchHandler runs many Prometheus range queries for a
-// board in a single request, fanning them out to Grafana concurrently. The UI
-// sends one request per board instead of one per panel-target.
+// GrafanaTelemetryQueryRangeBatchHandler runs a batch of Prometheus range queries
+// concurrently through Grafana.
 //
 // A per-query failure is reported inline on that result item (never failing the
 // whole batch) and, like the single query_range path, is NOT emitted as a
