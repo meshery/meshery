@@ -285,7 +285,7 @@ describe('MesheryPatternCard', () => {
     });
   });
 
-  it.each([null, 'plain text', ['item']])(
+  it.each([null, undefined, 'plain text', ['item'], 42])(
     'renders fallback YAML editor without crashing when description is %p',
     (invalidDescription) => {
       expect(() =>
