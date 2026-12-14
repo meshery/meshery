@@ -40,9 +40,7 @@ Note: We are keeping this function for backward compatibility with older designs
 */
 func (p prettifier) DePrettify(m map[string]interface{}, isSchema bool) map[string]interface{} {
 	res := ConvertMapInterfaceMapString(m, false, isSchema)
-	out, ok := res.(map[string]interface{})
-	if !ok {
-	}
+	out, _ := res.(map[string]interface{})
 	return out
 
 }
