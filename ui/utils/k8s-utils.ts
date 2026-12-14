@@ -112,7 +112,7 @@ export function normalizeUnit(resourceType, quantity) {
 
     case 'memory':
       /**
-       * Decimal: m | n | "" | k | M | G | T | P | E
+       * Decimal: m | u | n | "" | k | M | G | T | P | E
        * Binary: Ki | Mi | Gi | Ti | Pi | Ei
        * Refer https://github.com/kubernetes-client/csharp/blob/840a90e24ef922adee0729e43859cf6b43567594/src/KubernetesClient.Models/ResourceQuantity.cs#L211
        */
