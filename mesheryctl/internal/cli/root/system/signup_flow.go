@@ -647,19 +647,19 @@ func ceilSeconds(d time.Duration) int {
 	return int((d + time.Second - 1) / time.Second)
 }
 
-// computeResendAvailableAt translates the provider's cooldown deadline using
-// the response Date header at write time. Because separate CLI invocations do
-// not share a monotonic clock across local wall-clock jumps, persisted resend
-// cooldown checks in start/resend are best effort and the server enforces the
-// cooldown authoritatively.
-func computeResendAvailableAt(resendAt, serverNow, localNow time.Time) time.Time {
-	if resendAt.IsZero() {
+// translateServerTime converts a server timestamp using the response Date header
+// into local wall-clock time so persisted deadlines adjust for clock skew.
+// Because separate CLI invocations do not share a monotonic clock across local
+// wall-clock jumps, persisted resend cooldown checks in start/resend are best
+// effort and the server enforces the cooldown authoritatively.
+func translateServerTime(target, serverNow, localNow time.Time) time.Time {
+	if target.IsZero() {
 		return time.Time{}
 	}
 	if serverNow.IsZero() {
-		return resendAt
+		return target
 	}
-	return localNow.Add(resendAt.Sub(serverNow))
+	return localNow.Add(target.Sub(serverNow))
 }
 
 // setState records the verification state a response carried. The server's
@@ -668,7 +668,7 @@ func computeResendAvailableAt(resendAt, serverNow, localNow time.Time) time.Time
 // clock neither blocks a resend the server would accept nor allows an early one.
 func (f *signupFlow) setState(v signupmodel.AccountSignupVerificationState, serverNow time.Time) {
 	f.state = v
-	f.resendAt = computeResendAvailableAt(v.ResendAvailableAt, serverNow, f.now())
+	f.resendAt = translateServerTime(v.ResendAvailableAt, serverNow, f.now())
 }
 
 func (f *signupFlow) say(format string, args ...any) {
@@ -695,33 +695,64 @@ func (f *signupFlow) createAccount(ctx context.Context, in signupInput) (signupm
 		}
 		var apiErr *signupAPIError
 		if errors.As(err, &apiErr) {
-			err = sanitizeSignupRefusal(apiErr, in.Password, f.prompt == nil)
+			dropFreeform := f.prompt == nil && apiErr.Code == signupmodel.AccountSignupErrorCodePasswordRejected
+			err = sanitizeSignupRefusal(apiErr, dropFreeform, in.Password)
 		}
-		return signupmodel.AccountSignup{}, "", time.Time{}, toSignupError(err, false, f.api.createMaybeApplied)
+		mapped := toSignupError(err, false, f.api.createMaybeApplied)
+		if f.api.createMaybeApplied && apiErr == nil {
+			mapped = wrapUncertainCreateError(mapped)
+		}
+		return signupmodel.AccountSignup{}, "", time.Time{}, mapped
 	}
 	return su, verifier, serverNow, nil
 }
 
-func sanitizeSignupRefusal(e *signupAPIError, password string, hidePasswordReasons bool) *signupAPIError {
+func wrapUncertainCreateError(err error) error {
+	if err == nil {
+		return nil
+	}
+	const guidance = "If the sign-up was accepted before this failure, the account exists: finish verification through the link in the verification email, then run `mesheryctl system login`."
+	var mk *meshkitErrors.Error
+	if errors.As(err, &mk) {
+		updated := meshkitErrors.New(
+			mk.Code,
+			mk.Severity,
+			mk.ShortDescription,
+			append(append([]string(nil), mk.LongDescription...), guidance),
+			mk.ProbableCause,
+			append([]string{guidance}, mk.SuggestedRemediation...),
+		)
+		return wrapMeshkitError(updated, err)
+	}
+	return wrapMeshkitError(ErrSignupRequest(opCreateSignup, err), err)
+}
+
+func sanitizeSignupRefusal(e *signupAPIError, dropFreeform bool, secrets ...string) *signupAPIError {
 	clean := *e
-	if hidePasswordReasons && clean.Code == signupmodel.AccountSignupErrorCodePasswordRejected {
-		// Never log or surface provider refusal reasons on non-interactive password rejections.
+	if dropFreeform {
+		// Never surface provider free-form refusal text on non-interactive
+		// password, verify, or resend failures where secrets could be echoed.
 		clean.Message = ""
 		clean.Reasons = nil
 		return &clean
 	}
-	if password == "" {
-		return &clean
-	}
-	clean.Message = redactSignupSecrets(clean.Message, password)
+	clean.Message = redactSignupSecrets(clean.Message, secrets...)
 	if clean.Reasons != nil {
 		redacted := make([]string, len(*clean.Reasons))
 		for i, r := range *clean.Reasons {
-			redacted[i] = redactSignupSecrets(r, password)
+			redacted[i] = redactSignupSecrets(r, secrets...)
 		}
 		clean.Reasons = &redacted
 	}
 	return &clean
+}
+
+func sanitizeSplitStepSignupError(err error, secrets ...string) error {
+	var apiErr *signupAPIError
+	if errors.As(err, &apiErr) {
+		err = sanitizeSignupRefusal(apiErr, true, secrets...)
+	}
+	return toSignupError(err, true, false)
 }
 
 func redactSignupSecrets(s string, secrets ...string) string {
