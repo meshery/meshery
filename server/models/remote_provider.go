@@ -413,6 +413,13 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 			if err == nil && resp != nil {
 				break
 			}
+			// A failed attempt can still return a response (for example when
+			// the redirect policy fails). Release it before the next attempt
+			// overwrites resp. http.Client normally closes it already, so this
+			// is a harmless second close.
+			if resp != nil {
+				SafeClose(resp.Body, l.Log)
+			}
 			l.Log.Debugf("Attempt %d/%d: failed to fetch capabilities from %s: %v", i+1, maxRetries, finalURL, err)
 			if i < maxRetries-1 {
 				select {
@@ -425,12 +432,18 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 	} else {
 		resp, err = l.DoRequest(req, token)
 	}
+	return l.readCapabilitiesResponse(resp, err, providerProperties)
+}
+
+// readCapabilitiesResponse turns the result of a capabilities request into
+// provider properties. It owns resp.Body and closes it on every path that has
+// a response, including non-200 statuses and an error returned together with
+// a response.
+func (l *RemoteProvider) readCapabilitiesResponse(resp *http.Response, err error, providerProperties ProviderProperties) (ProviderProperties, error) {
 	if err != nil && resp == nil {
 		l.Log.Warn(ErrUnreachableRemoteProvider(err))
 		return providerProperties, ErrUnreachableRemoteProvider(err)
 	}
-	// Close the body on every path that has a response, including the
-	// non-200 returns below. Otherwise the connection is never released.
 	defer func() {
 		if cerr := resp.Body.Close(); cerr != nil {
 			l.Log.Error(ErrCloseIoReader(cerr))
