@@ -148,6 +148,10 @@ test.describe.serial('Model Workflow Tests', () => {
   });
 
   test('Import a Model via CSV Import', async ({ page }) => {
+    // models.csv fetches CRDs from GitHub, which can exceed the default 60s timeout in CI.
+    test.slow();
+    test.setTimeout(600_000);
+
     await page.getByTestId('TabBar-Button-ImportModel').click();
     await page.getByRole('heading', { name: 'CSV Import', exact: true }).click();
 
@@ -161,11 +165,12 @@ test.describe.serial('Model Workflow Tests', () => {
 
     await page.getByRole('button', { name: 'Generate' }).click();
 
+    // Model generation fetches from GitHub — wait with extended timeout
     await expect(
       page.getByTestId(
         `ModelImportedSection-ModelHeader-${model_import.MODEL_CSV_IMPORT.Model_Name}`,
       ),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 540_000 });
     await expect(page.getByTestId('ModelImportMessages-Wrapper')).toBeVisible();
     await page.getByRole('button', { name: 'Finish' }).click();
   });
