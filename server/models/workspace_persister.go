@@ -80,11 +80,12 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 
 	dynamicKeys := []string{"owner", "organization_id"}
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
-	if order == "owner desc" {
+	switch order {
+	case "owner desc":
 		query = query.Order("owner desc nulls last")
-	} else if order == "owner asc" {
+	case "owner asc":
 		query = query.Order("owner asc nulls last")
-	} else {
+	default:
 		query = query.Order(order)
 	}
 	query = query.Order("updated_at desc, id asc")
