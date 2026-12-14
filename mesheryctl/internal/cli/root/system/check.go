@@ -37,6 +37,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	meshkitutils "github.com/meshery/meshkit/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	v1core "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -653,6 +654,40 @@ func isBrokerPodName(cleanedName string) bool {
 	return slices.Contains(brokerPodNames, cleanedName)
 }
 
+// isPodHealthy reports whether a pod is Running with a true Ready condition.
+// Presence of a pod is not enough: a Pending or Failed pod is not healthy.
+func isPodHealthy(pod v1core.Pod) bool {
+	if pod.Status.Phase != v1core.PodRunning {
+		return false
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == v1core.PodReady {
+			return cond.Status == v1core.ConditionTrue
+		}
+	}
+	return false
+}
+
+// componentPodStatus reports whether the Meshery operator, broker and meshsync
+// each have a healthy pod. A component is only counted when its pod is Running
+// and Ready, so a Pending or Failed pod never yields a healthy verdict.
+func componentPodStatus(pods []v1core.Pod) (operator, broker, meshsync bool) {
+	for i := range pods {
+		if !isPodHealthy(pods[i]) {
+			continue
+		}
+		switch name := utils.GetCleanPodName(pods[i].GetName()); {
+		case name == "meshery-operator":
+			operator = true
+		case isBrokerPodName(name):
+			broker = true
+		case name == "meshery-meshsync":
+			meshsync = true
+		}
+	}
+	return operator, broker, meshsync
+}
+
 // runOperatorHealthChecks executes health-checks for Operators
 func (hc *HealthChecker) runOperatorHealthChecks() error {
 	if hc.Options.PrintLogs {
@@ -669,27 +704,10 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		return err
 	}
 
-	operatorCheck := false
-	brokerCheck := false
-	meshsyncCheck := false
-
-	// Traverse the list of pods and check if the operator, broker and meshsync are running
-	// This loop is made because if the clusterIP is not public, then it can't be accessed from outside the cluster
-	for _, pod := range podList.Items {
-		name := utils.GetCleanPodName(pod.GetName())
-
-		if name == "meshery-operator" {
-			operatorCheck = true
-		}
-
-		if isBrokerPodName(name) {
-			brokerCheck = true
-		}
-
-		if name == "meshery-meshsync" {
-			meshsyncCheck = true
-		}
-	}
+	// Presence of a pod by name is not proof of health: a Pending or Failed pod
+	// must not be reported as running. componentPodStatus only counts a
+	// component whose pod is Running with a Ready condition.
+	operatorCheck, brokerCheck, meshsyncCheck := componentPodStatus(podList.Items)
 
 	if !operatorCheck {
 		utils.Log.Info("!! Meshery Operator is not running")
