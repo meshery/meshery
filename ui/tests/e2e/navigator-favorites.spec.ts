@@ -65,6 +65,7 @@ test.describe('Navigator Favorites', () => {
     const dashboardPage = new DashboardPage(page);
     await dashboardPage.navigateToDashboard();
     await expect(page.getByTestId('favorites-section')).toBeVisible();
+    await dismissNextDevOverlay(page);
     await clearPinnedFavorites(page);
   });
 
@@ -114,6 +115,16 @@ test.describe('Navigator Favorites', () => {
     ).toBeVisible();
     await expect(favoritesSection.getByTestId('favorite-dashboard')).toBeVisible();
 
+    // Pin toggle buttons must stay compact (~24px icon button) rather than stretching across the flex row.
+    const unpinFavoriteButton = favoritesSection.getByTestId('unpin-button-dashboard');
+    await expect(unpinFavoriteButton).toBeVisible();
+    const mainPinBox = await pinButton.boundingBox();
+    const favUnpinBox = await unpinFavoriteButton.boundingBox();
+    expect(mainPinBox).not.toBeNull();
+    expect(favUnpinBox).not.toBeNull();
+    expect(mainPinBox!.width).toBeLessThanOrEqual(40);
+    expect(favUnpinBox!.width).toBeLessThanOrEqual(40);
+
     // Space unpins the item and restores the empty state.
     await expect(pinButton).toBeFocused();
     await page.keyboard.press('Space');
@@ -152,6 +163,7 @@ test.describe('Navigator Favorites', () => {
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(favoritesSection).toBeVisible();
+    await dismissNextDevOverlay(page);
     await expect(favoritesSection.getByTestId('favorite-dashboard')).toBeVisible();
     await expect(page.getByTestId('pin-button-dashboard')).toHaveAttribute('aria-pressed', 'true');
 
@@ -249,9 +261,11 @@ test.describe('Navigator Favorites', () => {
     await expect(unauthorizedLink).toBeVisible();
     await expect(unauthorizedLink).toHaveAttribute('tabindex', '-1');
 
-    // PermissionShield lock icon and unpin button must not overlap.
+    // PermissionShield lock icon (second Box child inside PermissionShield wrapper,
+    // adjacent to the aria-disabled link container) and unpin button must not overlap.
+    // Note: MUI createSvgIcon omits data-testid="SecurityIcon" when NODE_ENV === 'production'.
     const unpinButton = favoritesSection.getByTestId('unpin-button-service_mesh');
-    const shieldIcon = unauthorizedRow.locator('svg[data-testid="SecurityIcon"]').first();
+    const shieldIcon = unauthorizedRow.locator(':scope > div > div + div > svg').first();
     await expect(shieldIcon).toBeVisible();
     const shieldBox = await shieldIcon.boundingBox();
     const unpinBox = await unpinButton.boundingBox();

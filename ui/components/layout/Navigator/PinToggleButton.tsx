@@ -23,7 +23,7 @@ export const NavRowWrapper = styled('div', {
   ...(show === false && {
     cursor: 'not-allowed',
   }),
-  '& > :first-of-type': {
+  '& > :first-child': {
     flex: '1 1 0%',
     minWidth: 0,
     width: 'auto',
