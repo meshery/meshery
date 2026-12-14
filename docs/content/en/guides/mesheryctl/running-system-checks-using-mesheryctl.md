@@ -73,6 +73,14 @@ Each of these flags runs only its own check:
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
 
+The Operator check fails unless at least one non-terminating Meshery Operator
+pod in the `meshery` namespace has the Kubernetes `Ready` condition set to
+`True`. It recognizes the Helm-managed Operator when `fullnameOverride` is set,
+including when used with `nameOverride`, and ignores pods created by Helm hook
+Jobs. After the Operator passes, missing or unready MeshSync and Broker pods
+produce warnings. A ready Broker pod also triggers a check of the Broker custom
+resource's advertised endpoints.
+
 The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. If the session request times out, the adapter check fails.
 
 ## FAQ
