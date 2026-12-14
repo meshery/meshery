@@ -328,7 +328,7 @@ func copyModelExcludingGit(src, dst string) error {
 		}
 
 		// Prevent path traversal
-		if strings.HasPrefix(relPath, "..") || filepath.IsAbs(relPath) {
+		if !filepath.IsLocal(relPath) {
 			return fmt.Errorf("invalid relative path: %s", relPath)
 		}
 
