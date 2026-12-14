@@ -69,10 +69,13 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	overriddenOperator.Labels["app.kubernetes.io/name"] = "operator-manager"
 	overriddenOperator.Spec.Containers = []corev1.Container{{
 		Name:    "manager",
-		Image:   "meshery/meshery-operator:v1.0.0",
+		Image:   "registry.example.com/operator:v1.0.0",
 		Command: []string{"/manager"},
 		Env:     []corev1.EnvVar{{Name: "ENABLE_WEBHOOKS", Value: "true"}},
 	}}
+	legacyOverriddenOperator := *overriddenOperator.DeepCopy()
+	legacyOverriddenOperator.Spec.Containers[0].Image = "meshery/meshery-operator:stable-latest"
+	legacyOverriddenOperator.Spec.Containers[0].Env = nil
 	crashingRenamedOperator := *overriddenOperator.DeepCopy()
 	crashingRenamedOperator.Status = crashingPod(overriddenOperator.Name).Status
 	readyServer := func(fullname, appLabel string) corev1.Pod {
@@ -117,6 +120,11 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		{
 			name:     "ready operator with both Helm naming overrides",
 			pods:     []corev1.Pod{overriddenOperator},
+			wantLogs: []string{"Meshery Operator is running"},
+		},
+		{
+			name:     "ready legacy operator with both Helm naming overrides",
+			pods:     []corev1.Pod{legacyOverriddenOperator},
 			wantLogs: []string{"Meshery Operator is running"},
 		},
 		{
