@@ -7,6 +7,20 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+function safeJsonParse(value?: unknown) {
+  if (typeof value !== 'string') {
+    return value && typeof value === 'object' ? value : null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+}
 
 export const buildIngressColumns = ({
   switchView,
@@ -86,7 +100,7 @@ export const buildIngressColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let loadBalancer = attribute?.loadBalancer;
           let ingress = loadBalancer?.ingress;
           const IPs = ingress?.map((ingress) => ingress.ip);
@@ -103,7 +117,7 @@ export const buildIngressColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
 
           let rules = attribute?.rules;
           return (
