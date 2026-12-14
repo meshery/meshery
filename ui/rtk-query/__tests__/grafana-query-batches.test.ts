@@ -6,6 +6,7 @@ vi.hoisted(() => vi.stubEnv('RTK_MESHERY_ENDPOINT_PREFIX', 'http://localhost'));
 afterAll(() => vi.unstubAllEnvs());
 afterEach(() => vi.unstubAllGlobals());
 
+const connectionId = '21dd6b64-38c6-410a-a061-e8da403cd3b9';
 const window = { start: '100', end: '400', step: '15' };
 const query = (i: number) => ({ id: `${i}:A`, ds: 'prometheus', query: `metric_${i}` });
 const success = ({ id }: ReturnType<typeof query>) => ({ id, response: { status: 'success' } });
@@ -15,7 +16,7 @@ function runBoard(count: number, failAt?: number) {
   vi.stubGlobal('fetch', async (request: Request) => {
     expect(request.method).toBe('POST');
     expect(new URL(request.url).pathname).toBe(
-      '/api/telemetry/grafana/production/query_range_batch',
+      `/api/telemetry/grafana/${connectionId}/query_range_batch`,
     );
     const { queries, ...range } = await request.json();
     expect(range).toEqual(window);
@@ -33,7 +34,7 @@ function runBoard(count: number, failAt?: number) {
   const result = store
     .dispatch(
       api.endpoints.queryGrafanaRangeBatch.initiate(
-        { connectionID: 'production', ...window, queries },
+        { connectionID: connectionId, ...window, queries },
         { subscribe: false },
       ),
     )

@@ -34,18 +34,29 @@ vi.mock('@sistent/sistent', () => {
 });
 
 it.each([1, 2])('renders the surviving stat when batch %i returns an empty 200', async (failAt) => {
+  const connectionId = '21dd6b64-38c6-410a-a061-e8da403cd3b9';
+  const basePath = `/api/telemetry/grafana/${connectionId}`;
+  const datasource = { uid: 'prom-node', name: 'Node metrics', type: 'prometheus' };
   const board = { uid: 'node', title: 'Node' };
-  const target = (refId: string) => ({ refId, expr: 'up' });
+  const target = (refId: string) => ({ refId, expr: 'up', datasourceUid: datasource.uid });
   const panels = [
     { id: 1, type: 'stat', targets: Array.from({ length: 199 }, (_, i) => target(String(i))) },
     { id: 42, type: 'stat', targets: [target('A'), target('B')] },
   ];
   let batches = 0;
   vi.stubGlobal('fetch', async (request: Request) => {
-    if (request.url.endsWith('/datasources')) return Response.json([]);
-    if (request.url.endsWith('/boards/node')) return Response.json({ ...board, panels });
-    if (++batches === failAt) return new Response(null, { status: 200 });
+    const { pathname } = new URL(request.url);
+    if (pathname === `${basePath}/datasources`) {
+      return Response.json([
+        { uid: 'prom-default', name: 'Default metrics', type: 'prometheus', isDefault: true },
+        datasource,
+      ]);
+    }
+    if (pathname === `${basePath}/boards/node`) return Response.json({ ...board, panels });
+    expect(pathname).toBe(`${basePath}/query_range_batch`);
     const { queries } = await request.json();
+    for (const { ds } of queries) expect(ds).toBe(datasource.uid);
+    if (++batches === failAt) return new Response(null, { status: 200 });
     return Response.json({
       results: queries.map(({ id }: { id: string }) => ({
         id,
@@ -62,7 +73,7 @@ it.each([1, 2])('renders the surviving stat when batch %i returns an empty 200',
   render(
     <Provider store={store}>
       <BoardView
-        connectionID="production"
+        connectionID={connectionId}
         board={board}
         timeWindow={{ start: 100, end: 400, step: 15 }}
         onRemove={vi.fn()}
