@@ -11,13 +11,13 @@ import (
 
 // knownUnmodelledSelectorKinds pins selectors, keyed `<model>/<kind>`, whose
 // kind the named model does not model under that spelling: either a kind it
-// does not model at all, or a spelling of one it does model. Whether to drop
-// these selectors or add/correct the components is a maintainer decision
-// tracked in meshery/meshery#23093 and meshery/meshery#25107. They are pinned
-// rather than ignored: each pinned kind must still match no component kind of
-// its model, so modelling one or correcting its spelling forces its removal
-// here. Keys use the registered model name, so they stay valid whether a
-// selector spells that name exactly or matches it through matchName.
+// does not model at all (whether to drop those selectors or add the missing
+// components is tracked in meshery/meshery#23093), or a legacy spelling of one
+// it does model (pending the Integrations-sheet fix in meshery/meshery#25107).
+// They are pinned rather than ignored: each pinned kind must still match no
+// component kind of its model, so modelling a pinned spelling forces its
+// removal here. Keys use the registered model name, so they stay valid whether
+// a selector spells that name exactly or matches it through matchName.
 var knownUnmodelledSelectorKinds = map[string]bool{
 	// Kinds the model sync writes under a spelling the model does not register
 	// ("Taskdefination" for TaskDefinition, "Api" for API, "NamespaceTopic" for
