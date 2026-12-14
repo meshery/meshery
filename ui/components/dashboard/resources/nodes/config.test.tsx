@@ -111,9 +111,9 @@ describe('useNodeTableConfig', () => {
     expect(container.textContent).toBe('STATUS:Ready');
   });
 
- it('does not throw and renders empty cells when status contains malformed or empty JSON', () => {
-   const cpuCol = config.columns.find((c: any) => c.label === 'CPU');
-   const { container: cpuCtr } = render(cpuCol.options.customBodyRender('{invalid'));
+  it('does not throw and renders empty cells when status contains malformed or empty JSON', () => {
+    const cpuCol = config.columns.find((c: any) => c.label === 'CPU');
+    const { container: cpuCtr } = render(cpuCol.options.customBodyRender('{invalid'));
     expect(cpuCtr.textContent).toBe('');
 
     const memCol = config.columns.find((c: any) => c.label === 'Memory');
@@ -122,4 +122,5 @@ describe('useNodeTableConfig', () => {
 
     const { container: emptyMemCtr } = render(memCol.options.customBodyRender(''));
     expect(emptyMemCtr.textContent).toBe('');
+  });
 });
