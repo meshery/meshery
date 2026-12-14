@@ -56,7 +56,7 @@ Open the Connection's **Actions** menu:
 
 ## Group Connections into Environments
 
-Use the **Environments** column to assign a Connection to one or more [Environments]({{< ref "concepts/logical/environments.md" >}}). Environments are how you target a deployment at a set of clusters and how you share Connections with your team through [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}).
+Use the **Environments** column to assign a Connection to one or more [Environments]({{< ref "concepts/logical/environments.md" >}}). Select an existing Environment, or type a new name to create and assign one. The creation hint stays visible even when the field has focus or the Connection already has assigned Environments, provided you have permission to assign Connections to Environments. Environments are how you target a deployment at a set of clusters and how you share Connections with your team through [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}).
 
 ## Remove a Connection
 
