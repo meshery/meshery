@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/meshery/meshery/server/models/designcompat"
 	"io"
 	"mime"
 	"net/http"
@@ -57,7 +56,7 @@ var designImportHTTPClient = serverutils.NewSafeHTTPClient(60 * time.Second)
 // before returning. On error, the returned importVariant carries any
 // context we could extract (the caller's supplied Name plus, for the
 // URL variant, the URL echoed in FileName) so that the downstream
-// ImportErrorEvent does not emit `Failed to import design ” from ”`
+// ImportErrorEvent does not emit `Failed to import design '' from ''`
 // for unhappy-path requests.
 func resolveImportVariant(body pattern.MesheryPatternImportRequestBody) (importVariant, error) {
 	filePayload, fileErr := body.AsMesheryPatternImportFilePayload()
@@ -220,7 +219,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	}
 
 	now = time.Now()
-	identifiedFile, err := files.IdentifyFile(designcompat.NormalizeLegacyImport(sanitizedFile))
+	identifiedFile, err := files.IdentifyFile(sanitizedFile)
 	trackTime(logger, now, "IdentifyFile")
 
 	if err != nil {
