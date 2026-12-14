@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/react';
 
 vi.mock('../../../../utils/k8s-utils', () => ({ timeAgo: (v: string) => `AGO:${v}` }));
 vi.mock('../../../../utils/multi-ctx', () => ({
@@ -38,5 +39,19 @@ describe('buildLeasesColumns', () => {
     });
     expect(cfg.name).toBe('Leases');
     expect(cfg.columns.length).toBeGreaterThan(0);
+  });
+
+  it('does not throw when spec contains malformed JSON', () => {
+    const cfg = buildLeasesColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'Leases',
+      ping: () => {},
+    });
+    const holderCol = cfg.columns.find((c: any) => c.label === 'Holder Identity');
+    const { container } = render(<>{holderCol?.options.customBodyRender('{invalid')}</>);
+    expect(container.textContent).toBe('');
   });
 });

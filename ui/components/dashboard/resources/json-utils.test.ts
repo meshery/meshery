@@ -19,4 +19,4 @@ describe('safeJsonParse', () => {
     expect(safeJsonParse(undefined)).toBeNull();
     expect(safeJsonParse(123)).toBeNull();
   });
-})
+});
