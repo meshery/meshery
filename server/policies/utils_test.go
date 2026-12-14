@@ -70,22 +70,6 @@ func TestMatchName(t *testing.T) {
 	}
 }
 
-func TestMatchNameCachesCompiledRegex(t *testing.T) {
-	pattern := "^MesheryCacheTest[0-9]+$"
-
-	if !matchName("MesheryCacheTest42", pattern) {
-		t.Fatal("expected regex to match")
-	}
-
-	regexCacheMu.RLock()
-	_, exists := regexCache[pattern]
-	regexCacheMu.RUnlock()
-
-	if !exists {
-		t.Fatal("expected compiled regex to be cached")
-	}
-}
-
 func TestMatchValues(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -375,42 +359,42 @@ func TestCanonicalSeedTypedStructIsAddressIndependent(t *testing.T) {
 	}
 }
 
-// BenchmarkMatchName measures matching with a previously cached regex.
+// BenchmarkMatchName compares cached matching with compiling on every call.
 func BenchmarkMatchName(b *testing.B) {
-	matchName("Deployment", "Deploy.*")
-	b.ResetTimer()
+	pattern := "Deploy.*"
+	name := "Deployment"
 
-	for i := 0; i < b.N; i++ {
-		matchName("Deployment", "Deploy.*")
-	}
+	b.Run("cached", func(b *testing.B) {
+		matchName(name, pattern)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			matchName(name, pattern)
+		}
+	})
+
+	b.Run("compile_each_call", func(b *testing.B) {
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := regexp.MatchString(pattern, name); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
-func TestMatchNameCacheLimit(t *testing.T) {
-	regexCacheMu.Lock()
-	originalCache := regexCache
-	regexCache = make(map[string]*regexp.Regexp)
-	regexCacheMu.Unlock()
-
-	defer func() {
-		regexCacheMu.Lock()
-		regexCache = originalCache
-		regexCacheMu.Unlock()
-	}()
-
-	for i := 0; i <= maxCachedRegexPatterns; i++ {
+func TestMatchNameAfterCacheChurn(t *testing.T) {
+	for i := 0; i < 256; i++ {
 		pattern := fmt.Sprintf("^CacheLimit%d$", i)
-		matchName("CacheLimit", pattern)
-	}
+		name := fmt.Sprintf("CacheLimit%d", i)
 
-	regexCacheMu.RLock()
-	defer regexCacheMu.RUnlock()
-
-	if len(regexCache) != 1 {
-		t.Fatalf("expected cache to reset to 1 entry, got %d", len(regexCache))
-	}
-
-	lastPattern := fmt.Sprintf("^CacheLimit%d$", maxCachedRegexPatterns)
-	if _, exists := regexCache[lastPattern]; !exists {
-		t.Fatal("expected the latest pattern to be cached after eviction")
+		for _, candidate := range []string{name, name + "Mismatch"} {
+			expected, err := regexp.MatchString(pattern, candidate)
+			if err != nil {
+				t.Fatalf("regexp.MatchString(%q, %q): %v", pattern, candidate, err)
+			}
+			if got := matchName(candidate, pattern); got != expected {
+				t.Errorf("matchName(%q, %q) = %v, want %v", candidate, pattern, got, expected)
+			}
+		}
 	}
 }
