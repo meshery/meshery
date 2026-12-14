@@ -55,7 +55,7 @@ mesheryctl system doctor
 ```
 
 Use `--platform docker` or `--platform kubernetes` to override the active
-context for this run. See the
+context's platform for this run. See the
 [doctor reference]({{< ref "reference/mesheryctl/system/doctor.md" >}})
 for the checks and verdict.
 

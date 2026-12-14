@@ -44,8 +44,8 @@ mesheryctl system doctor
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+  -h, --help              help for doctor
   -p, --platform string   Platform to run diagnostics against (docker or kubernetes)
-  -h, --help   help for doctor
 
 </div>
 </pre>
