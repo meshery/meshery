@@ -33,6 +33,9 @@ func TestGetConnections_MalformedQuery_ReturnsBadRequest(t *testing.T) {
 			if got := decodeErrorBody(t, rec.Body.Bytes()).Code; got != ErrParseFormCode {
 				t.Fatalf("error code = %s, want %s", got, ErrParseFormCode)
 			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+				t.Fatalf("Content-Type = %q, want a JSON error body", got)
+			}
 		})
 	}
 }
@@ -51,6 +54,9 @@ func TestGetMesheryPatternsHandler_MalformedQuery_ReturnsBadRequest(t *testing.T
 			}
 			if got := decodeErrorBody(t, rec.Body.Bytes()).Code; got != ErrParseFormCode {
 				t.Fatalf("error code = %s, want %s", got, ErrParseFormCode)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+				t.Fatalf("Content-Type = %q, want a JSON error body", got)
 			}
 		})
 	}

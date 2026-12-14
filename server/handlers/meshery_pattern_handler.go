@@ -743,7 +743,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 	if visibility != "" {
 		err := json.Unmarshal([]byte(visibility), &filter.Visibility)
 		if err != nil {
-			h.log.Error(ErrFetchPattern(err))
+			if h.log != nil {
+				h.log.Error(ErrFetchPattern(err))
+			}
 			// The visibility JSON comes from the query string — a client-side
 			// input, so a parse failure is a 400, not a 500.
 			writeMeshkitError(rw, ErrFetchPattern(err), http.StatusBadRequest)
@@ -758,7 +760,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 			writeMeshkitError(rw, err, http.StatusBadRequest)
 			return
 		}
-		h.log.Error(ErrFetchPattern(err))
+		if h.log != nil {
+			h.log.Error(ErrFetchPattern(err))
+		}
 		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
 		return
 	}
@@ -771,7 +775,9 @@ func (h *Handler) GetMesheryPatternsHandler(
 	// }
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 	}
 }
 
