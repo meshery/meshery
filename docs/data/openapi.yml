@@ -68816,6 +68816,209 @@ paths:
                                       description: >-
                                         Identity that set the pause. Server-managed; recorded when `paused` turns true
                                         and cleared when it is lifted.
+                                riskDefaults:
+                                  x-go-type: RiskDefaults
+                                  description: >-
+                                    The organization's Risk Profile preset per platform. Changing it through updateOrg
+                                    or patchOrgPreferences requires organization admin; a write from anyone else that
+                                    changes it is refused with 403. Omitting riskDefaults from a preferences write keeps
+                                    the current value unchanged; it does not clear any platform's preset.
+                                  type: object
+                                  additionalProperties: false
+                                  required:
+                                    - platforms
+                                  properties:
+                                    platforms:
+                                      x-go-type: RiskDefaultsPlatforms
+                                      type: object
+                                      additionalProperties: false
+                                      description: >-
+                                        One preset per platform; a platform with no entry has no shared choice. Each key
+                                        is a Platform value (v1beta3/platform).
+                                      properties:
+                                        linkedin:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        x:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        bluesky:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        reddit:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        hn:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        slack:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        github:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                    updatedAt:
+                                      type: string
+                                      format: date-time
+                                      description: Time the map last changed. Server-managed.
+                                    updatedBy:
+                                      type: string
+                                      maxLength: 255
+                                      description: Identity that last changed the map. Server-managed.
                         createdAt:
                           description: Timestamp when the organization was created.
                           x-oapi-codegen-extra-tags:
@@ -69206,6 +69409,201 @@ paths:
                           type: string
                           maxLength: 1000
                           description: Reason given for the pause. Cleared when the pause is lifted.
+                    riskDefaults:
+                      x-go-type: RiskDefaultsPayload
+                      description: >-
+                        The organization's Risk Profile preset per platform. Changing it through updateOrg or
+                        patchOrgPreferences requires organization admin; a write from anyone else that changes it is
+                        refused with 403. Omitting riskDefaults from a preferences write keeps the current value
+                        unchanged; it does not clear any platform's preset.
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - platforms
+                      properties:
+                        platforms:
+                          x-go-type: RiskDefaultsPlatforms
+                          type: object
+                          additionalProperties: false
+                          description: >-
+                            One preset per platform; a platform with no entry has no shared choice. Each key is a
+                            Platform value (v1beta3/platform).
+                          properties:
+                            linkedin:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            x:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            bluesky:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            reddit:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            hn:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            slack:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            github:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
       responses:
         '201':
           description: Single-organization page response
@@ -69539,6 +69937,209 @@ paths:
                                       description: >-
                                         Identity that set the pause. Server-managed; recorded when `paused` turns true
                                         and cleared when it is lifted.
+                                riskDefaults:
+                                  x-go-type: RiskDefaults
+                                  description: >-
+                                    The organization's Risk Profile preset per platform. Changing it through updateOrg
+                                    or patchOrgPreferences requires organization admin; a write from anyone else that
+                                    changes it is refused with 403. Omitting riskDefaults from a preferences write keeps
+                                    the current value unchanged; it does not clear any platform's preset.
+                                  type: object
+                                  additionalProperties: false
+                                  required:
+                                    - platforms
+                                  properties:
+                                    platforms:
+                                      x-go-type: RiskDefaultsPlatforms
+                                      type: object
+                                      additionalProperties: false
+                                      description: >-
+                                        One preset per platform; a platform with no entry has no shared choice. Each key
+                                        is a Platform value (v1beta3/platform).
+                                      properties:
+                                        linkedin:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        x:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        bluesky:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        reddit:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        hn:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        slack:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        github:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                    updatedAt:
+                                      type: string
+                                      format: date-time
+                                      description: Time the map last changed. Server-managed.
+                                    updatedBy:
+                                      type: string
+                                      maxLength: 255
+                                      description: Identity that last changed the map. Server-managed.
                         createdAt:
                           description: Timestamp when the organization was created.
                           x-oapi-codegen-extra-tags:
@@ -69596,8 +70197,8 @@ paths:
         - Organization_Organizations
       summary: Get organization by domain
       description: >-
-        Unauthenticated lookup. Servers MUST omit `preferences.schedulePause` from this response; the organization-wide
-        pause is read through getOrgPreferences.
+        Unauthenticated lookup. Servers MUST omit `preferences.schedulePause` and `preferences.riskDefaults` from this
+        response; both are read through getOrgPreferences.
       operationId: getOrgByDomain
       parameters:
         - name: domain
@@ -70097,6 +70698,209 @@ paths:
                                       description: >-
                                         Identity that set the pause. Server-managed; recorded when `paused` turns true
                                         and cleared when it is lifted.
+                                riskDefaults:
+                                  x-go-type: RiskDefaults
+                                  description: >-
+                                    The organization's Risk Profile preset per platform. Changing it through updateOrg
+                                    or patchOrgPreferences requires organization admin; a write from anyone else that
+                                    changes it is refused with 403. Omitting riskDefaults from a preferences write keeps
+                                    the current value unchanged; it does not clear any platform's preset.
+                                  type: object
+                                  additionalProperties: false
+                                  required:
+                                    - platforms
+                                  properties:
+                                    platforms:
+                                      x-go-type: RiskDefaultsPlatforms
+                                      type: object
+                                      additionalProperties: false
+                                      description: >-
+                                        One preset per platform; a platform with no entry has no shared choice. Each key
+                                        is a Platform value (v1beta3/platform).
+                                      properties:
+                                        linkedin:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        x:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        bluesky:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        reddit:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        hn:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        slack:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        github:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                    updatedAt:
+                                      type: string
+                                      format: date-time
+                                      description: Time the map last changed. Server-managed.
+                                    updatedBy:
+                                      type: string
+                                      maxLength: 255
+                                      description: Identity that last changed the map. Server-managed.
                         createdAt:
                           description: Timestamp when the organization was created.
                           x-oapi-codegen-extra-tags:
@@ -70220,8 +71024,8 @@ paths:
         - Organization_jwt: []
       summary: Update an organization
       description: >-
-        Updates the organization. Changing `preferences.schedulePause` is restricted to organization admins (otherwise
-        403); omitting `schedulePause` keeps the current pause unchanged.
+        Updates the organization. Changing `preferences.schedulePause` or `preferences.riskDefaults` is restricted to
+        organization admins (otherwise 403); omitting either keeps its current value unchanged.
       operationId: updateOrg
       parameters:
         - name: orgId
@@ -70513,6 +71317,201 @@ paths:
                           type: string
                           maxLength: 1000
                           description: Reason given for the pause. Cleared when the pause is lifted.
+                    riskDefaults:
+                      x-go-type: RiskDefaultsPayload
+                      description: >-
+                        The organization's Risk Profile preset per platform. Changing it through updateOrg or
+                        patchOrgPreferences requires organization admin; a write from anyone else that changes it is
+                        refused with 403. Omitting riskDefaults from a preferences write keeps the current value
+                        unchanged; it does not clear any platform's preset.
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - platforms
+                      properties:
+                        platforms:
+                          x-go-type: RiskDefaultsPlatforms
+                          type: object
+                          additionalProperties: false
+                          description: >-
+                            One preset per platform; a platform with no entry has no shared choice. Each key is a
+                            Platform value (v1beta3/platform).
+                          properties:
+                            linkedin:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            x:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            bluesky:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            reddit:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            hn:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            slack:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            github:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
       responses:
         '200':
           description: Single-organization page response for the updated organization
@@ -70846,6 +71845,209 @@ paths:
                                       description: >-
                                         Identity that set the pause. Server-managed; recorded when `paused` turns true
                                         and cleared when it is lifted.
+                                riskDefaults:
+                                  x-go-type: RiskDefaults
+                                  description: >-
+                                    The organization's Risk Profile preset per platform. Changing it through updateOrg
+                                    or patchOrgPreferences requires organization admin; a write from anyone else that
+                                    changes it is refused with 403. Omitting riskDefaults from a preferences write keeps
+                                    the current value unchanged; it does not clear any platform's preset.
+                                  type: object
+                                  additionalProperties: false
+                                  required:
+                                    - platforms
+                                  properties:
+                                    platforms:
+                                      x-go-type: RiskDefaultsPlatforms
+                                      type: object
+                                      additionalProperties: false
+                                      description: >-
+                                        One preset per platform; a platform with no entry has no shared choice. Each key
+                                        is a Platform value (v1beta3/platform).
+                                      properties:
+                                        linkedin:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        x:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        bluesky:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        reddit:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        hn:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        slack:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        github:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                    updatedAt:
+                                      type: string
+                                      format: date-time
+                                      description: Time the map last changed. Server-managed.
+                                    updatedBy:
+                                      type: string
+                                      maxLength: 255
+                                      description: Identity that last changed the map. Server-managed.
                         createdAt:
                           description: Timestamp when the organization was created.
                           x-oapi-codegen-extra-tags:
@@ -71373,6 +72575,201 @@ paths:
                           type: string
                           maxLength: 1000
                           description: Reason given for the pause. Cleared when the pause is lifted.
+                    riskDefaults:
+                      x-go-type: RiskDefaultsPayload
+                      description: >-
+                        The organization's Risk Profile preset per platform. Changing it through updateOrg or
+                        patchOrgPreferences requires organization admin; a write from anyone else that changes it is
+                        refused with 403. Omitting riskDefaults from a preferences write keeps the current value
+                        unchanged; it does not clear any platform's preset.
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - platforms
+                      properties:
+                        platforms:
+                          x-go-type: RiskDefaultsPlatforms
+                          type: object
+                          additionalProperties: false
+                          description: >-
+                            One preset per platform; a platform with no entry has no shared choice. Each key is a
+                            Platform value (v1beta3/platform).
+                          properties:
+                            linkedin:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            x:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            bluesky:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            reddit:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            hn:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            slack:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
+                            github:
+                              x-go-type: '*posturev1beta3.Posture'
+                              x-go-type-import:
+                                path: github.com/meshery/schemas/models/v1beta3/posture
+                                name: posturev1beta3
+                              $schema: http://json-schema.org/draft-07/schema#
+                              title: Posture Schema
+                              description: |
+                                The Posture preset value. Wherever the value is carried, the workload
+                                runs that preset end to end - pace, share of each built-in cap, quiet
+                                hours and the pause after a sign-in challenge - instead of the preset
+                                the surrounding resolution (profile x platform, configuration,
+                                environment, account preference, defaults) would otherwise produce;
+                                omitting the value inherits that resolution unchanged. The value is a
+                                preset name, never `custom`: custom is a reported state of a profile
+                                whose dials sit outside its preset, not a choice anything can make.
+                                Referenced by the optional `posture` property on the schedule
+                                construct's `Schedule` and `SchedulePayload` components
+                                (`v1beta3/schedule`). A new carrier references this component rather
+                                than restating the enum.
+                              type: string
+                              enum:
+                                - cautious
+                                - standard
+                                - brisk
       responses:
         '201':
           description: Single-organization page response for the created child organization
@@ -71706,6 +73103,209 @@ paths:
                                       description: >-
                                         Identity that set the pause. Server-managed; recorded when `paused` turns true
                                         and cleared when it is lifted.
+                                riskDefaults:
+                                  x-go-type: RiskDefaults
+                                  description: >-
+                                    The organization's Risk Profile preset per platform. Changing it through updateOrg
+                                    or patchOrgPreferences requires organization admin; a write from anyone else that
+                                    changes it is refused with 403. Omitting riskDefaults from a preferences write keeps
+                                    the current value unchanged; it does not clear any platform's preset.
+                                  type: object
+                                  additionalProperties: false
+                                  required:
+                                    - platforms
+                                  properties:
+                                    platforms:
+                                      x-go-type: RiskDefaultsPlatforms
+                                      type: object
+                                      additionalProperties: false
+                                      description: >-
+                                        One preset per platform; a platform with no entry has no shared choice. Each key
+                                        is a Platform value (v1beta3/platform).
+                                      properties:
+                                        linkedin:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        x:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        bluesky:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        reddit:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        hn:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        slack:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                        github:
+                                          x-go-type: '*posturev1beta3.Posture'
+                                          x-go-type-import:
+                                            path: github.com/meshery/schemas/models/v1beta3/posture
+                                            name: posturev1beta3
+                                          $schema: http://json-schema.org/draft-07/schema#
+                                          title: Posture Schema
+                                          description: |
+                                            The Posture preset value. Wherever the value is carried, the workload
+                                            runs that preset end to end - pace, share of each built-in cap, quiet
+                                            hours and the pause after a sign-in challenge - instead of the preset
+                                            the surrounding resolution (profile x platform, configuration,
+                                            environment, account preference, defaults) would otherwise produce;
+                                            omitting the value inherits that resolution unchanged. The value is a
+                                            preset name, never `custom`: custom is a reported state of a profile
+                                            whose dials sit outside its preset, not a choice anything can make.
+                                            Referenced by the optional `posture` property on the schedule
+                                            construct's `Schedule` and `SchedulePayload` components
+                                            (`v1beta3/schedule`). A new carrier references this component rather
+                                            than restating the enum.
+                                          type: string
+                                          enum:
+                                            - cautious
+                                            - standard
+                                            - brisk
+                                    updatedAt:
+                                      type: string
+                                      format: date-time
+                                      description: Time the map last changed. Server-managed.
+                                    updatedBy:
+                                      type: string
+                                      maxLength: 255
+                                      description: Identity that last changed the map. Server-managed.
                         createdAt:
                           description: Timestamp when the organization was created.
                           x-oapi-codegen-extra-tags:
@@ -72063,6 +73663,209 @@ paths:
                             description: >-
                               Identity that set the pause. Server-managed; recorded when `paused` turns true and cleared
                               when it is lifted.
+                      riskDefaults:
+                        x-go-type: RiskDefaults
+                        description: >-
+                          The organization's Risk Profile preset per platform. Changing it through updateOrg or
+                          patchOrgPreferences requires organization admin; a write from anyone else that changes it is
+                          refused with 403. Omitting riskDefaults from a preferences write keeps the current value
+                          unchanged; it does not clear any platform's preset.
+                        type: object
+                        additionalProperties: false
+                        required:
+                          - platforms
+                        properties:
+                          platforms:
+                            x-go-type: RiskDefaultsPlatforms
+                            type: object
+                            additionalProperties: false
+                            description: >-
+                              One preset per platform; a platform with no entry has no shared choice. Each key is a
+                              Platform value (v1beta3/platform).
+                            properties:
+                              linkedin:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              x:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              bluesky:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              reddit:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              hn:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              slack:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              github:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                          updatedAt:
+                            type: string
+                            format: date-time
+                            description: Time the map last changed. Server-managed.
+                          updatedBy:
+                            type: string
+                            maxLength: 255
+                            description: Identity that last changed the map. Server-managed.
         '401':
           description: Expired JWT token used or insufficient privilege
           content:
@@ -72101,11 +73904,11 @@ paths:
         is present replaces that member of the stored preferences as a whole, and a member that is omitted stays
         unchanged. An empty body changes nothing and returns the current preferences. Members may not be null.
         Authorization is the same as updating the organization (updateOrg) for every member, and changing
-        `schedulePause` is additionally restricted to organization admins (otherwise 403, and nothing is written).
-        Lifting the pause clears its reason and server-recorded fields exactly as updateOrg does. The optional
-        `If-Match` header makes the write conditional on the entity tag the preferences carried when they were read (see
-        the `ETag` header of getOrgPreferences and of this response): when it no longer matches, the request is refused
-        with 412 and nothing is written. Without `If-Match` the write is unconditional.
+        `schedulePause` or `riskDefaults` is additionally restricted to organization admins (otherwise 403, and nothing
+        is written). Lifting the pause clears its reason and server-recorded fields exactly as updateOrg does. The
+        optional `If-Match` header makes the write conditional on the entity tag the preferences carried when they were
+        read (see the `ETag` header of getOrgPreferences and of this response): when it no longer matches, the request
+        is refused with 412 and nothing is written. Without `If-Match` the write is unconditional.
       operationId: patchOrgPreferences
       parameters:
         - name: orgId
@@ -72381,6 +74184,200 @@ paths:
                       type: string
                       maxLength: 1000
                       description: Reason given for the pause. Cleared when the pause is lifted.
+                riskDefaults:
+                  x-go-type: RiskDefaultsPayload
+                  description: >-
+                    The organization's Risk Profile preset per platform, replaced as a whole when present. Changing it
+                    requires organization admin; a write from anyone else that changes it is refused with 403. Omitted
+                    keeps the current value unchanged.
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - platforms
+                  properties:
+                    platforms:
+                      x-go-type: RiskDefaultsPlatforms
+                      type: object
+                      additionalProperties: false
+                      description: >-
+                        One preset per platform; a platform with no entry has no shared choice. Each key is a Platform
+                        value (v1beta3/platform).
+                      properties:
+                        linkedin:
+                          x-go-type: '*posturev1beta3.Posture'
+                          x-go-type-import:
+                            path: github.com/meshery/schemas/models/v1beta3/posture
+                            name: posturev1beta3
+                          $schema: http://json-schema.org/draft-07/schema#
+                          title: Posture Schema
+                          description: |
+                            The Posture preset value. Wherever the value is carried, the workload
+                            runs that preset end to end - pace, share of each built-in cap, quiet
+                            hours and the pause after a sign-in challenge - instead of the preset
+                            the surrounding resolution (profile x platform, configuration,
+                            environment, account preference, defaults) would otherwise produce;
+                            omitting the value inherits that resolution unchanged. The value is a
+                            preset name, never `custom`: custom is a reported state of a profile
+                            whose dials sit outside its preset, not a choice anything can make.
+                            Referenced by the optional `posture` property on the schedule
+                            construct's `Schedule` and `SchedulePayload` components
+                            (`v1beta3/schedule`). A new carrier references this component rather
+                            than restating the enum.
+                          type: string
+                          enum:
+                            - cautious
+                            - standard
+                            - brisk
+                        x:
+                          x-go-type: '*posturev1beta3.Posture'
+                          x-go-type-import:
+                            path: github.com/meshery/schemas/models/v1beta3/posture
+                            name: posturev1beta3
+                          $schema: http://json-schema.org/draft-07/schema#
+                          title: Posture Schema
+                          description: |
+                            The Posture preset value. Wherever the value is carried, the workload
+                            runs that preset end to end - pace, share of each built-in cap, quiet
+                            hours and the pause after a sign-in challenge - instead of the preset
+                            the surrounding resolution (profile x platform, configuration,
+                            environment, account preference, defaults) would otherwise produce;
+                            omitting the value inherits that resolution unchanged. The value is a
+                            preset name, never `custom`: custom is a reported state of a profile
+                            whose dials sit outside its preset, not a choice anything can make.
+                            Referenced by the optional `posture` property on the schedule
+                            construct's `Schedule` and `SchedulePayload` components
+                            (`v1beta3/schedule`). A new carrier references this component rather
+                            than restating the enum.
+                          type: string
+                          enum:
+                            - cautious
+                            - standard
+                            - brisk
+                        bluesky:
+                          x-go-type: '*posturev1beta3.Posture'
+                          x-go-type-import:
+                            path: github.com/meshery/schemas/models/v1beta3/posture
+                            name: posturev1beta3
+                          $schema: http://json-schema.org/draft-07/schema#
+                          title: Posture Schema
+                          description: |
+                            The Posture preset value. Wherever the value is carried, the workload
+                            runs that preset end to end - pace, share of each built-in cap, quiet
+                            hours and the pause after a sign-in challenge - instead of the preset
+                            the surrounding resolution (profile x platform, configuration,
+                            environment, account preference, defaults) would otherwise produce;
+                            omitting the value inherits that resolution unchanged. The value is a
+                            preset name, never `custom`: custom is a reported state of a profile
+                            whose dials sit outside its preset, not a choice anything can make.
+                            Referenced by the optional `posture` property on the schedule
+                            construct's `Schedule` and `SchedulePayload` components
+                            (`v1beta3/schedule`). A new carrier references this component rather
+                            than restating the enum.
+                          type: string
+                          enum:
+                            - cautious
+                            - standard
+                            - brisk
+                        reddit:
+                          x-go-type: '*posturev1beta3.Posture'
+                          x-go-type-import:
+                            path: github.com/meshery/schemas/models/v1beta3/posture
+                            name: posturev1beta3
+                          $schema: http://json-schema.org/draft-07/schema#
+                          title: Posture Schema
+                          description: |
+                            The Posture preset value. Wherever the value is carried, the workload
+                            runs that preset end to end - pace, share of each built-in cap, quiet
+                            hours and the pause after a sign-in challenge - instead of the preset
+                            the surrounding resolution (profile x platform, configuration,
+                            environment, account preference, defaults) would otherwise produce;
+                            omitting the value inherits that resolution unchanged. The value is a
+                            preset name, never `custom`: custom is a reported state of a profile
+                            whose dials sit outside its preset, not a choice anything can make.
+                            Referenced by the optional `posture` property on the schedule
+                            construct's `Schedule` and `SchedulePayload` components
+                            (`v1beta3/schedule`). A new carrier references this component rather
+                            than restating the enum.
+                          type: string
+                          enum:
+                            - cautious
+                            - standard
+                            - brisk
+                        hn:
+                          x-go-type: '*posturev1beta3.Posture'
+                          x-go-type-import:
+                            path: github.com/meshery/schemas/models/v1beta3/posture
+                            name: posturev1beta3
+                          $schema: http://json-schema.org/draft-07/schema#
+                          title: Posture Schema
+                          description: |
+                            The Posture preset value. Wherever the value is carried, the workload
+                            runs that preset end to end - pace, share of each built-in cap, quiet
+                            hours and the pause after a sign-in challenge - instead of the preset
+                            the surrounding resolution (profile x platform, configuration,
+                            environment, account preference, defaults) would otherwise produce;
+                            omitting the value inherits that resolution unchanged. The value is a
+                            preset name, never `custom`: custom is a reported state of a profile
+                            whose dials sit outside its preset, not a choice anything can make.
+                            Referenced by the optional `posture` property on the schedule
+                            construct's `Schedule` and `SchedulePayload` components
+                            (`v1beta3/schedule`). A new carrier references this component rather
+                            than restating the enum.
+                          type: string
+                          enum:
+                            - cautious
+                            - standard
+                            - brisk
+                        slack:
+                          x-go-type: '*posturev1beta3.Posture'
+                          x-go-type-import:
+                            path: github.com/meshery/schemas/models/v1beta3/posture
+                            name: posturev1beta3
+                          $schema: http://json-schema.org/draft-07/schema#
+                          title: Posture Schema
+                          description: |
+                            The Posture preset value. Wherever the value is carried, the workload
+                            runs that preset end to end - pace, share of each built-in cap, quiet
+                            hours and the pause after a sign-in challenge - instead of the preset
+                            the surrounding resolution (profile x platform, configuration,
+                            environment, account preference, defaults) would otherwise produce;
+                            omitting the value inherits that resolution unchanged. The value is a
+                            preset name, never `custom`: custom is a reported state of a profile
+                            whose dials sit outside its preset, not a choice anything can make.
+                            Referenced by the optional `posture` property on the schedule
+                            construct's `Schedule` and `SchedulePayload` components
+                            (`v1beta3/schedule`). A new carrier references this component rather
+                            than restating the enum.
+                          type: string
+                          enum:
+                            - cautious
+                            - standard
+                            - brisk
+                        github:
+                          x-go-type: '*posturev1beta3.Posture'
+                          x-go-type-import:
+                            path: github.com/meshery/schemas/models/v1beta3/posture
+                            name: posturev1beta3
+                          $schema: http://json-schema.org/draft-07/schema#
+                          title: Posture Schema
+                          description: |
+                            The Posture preset value. Wherever the value is carried, the workload
+                            runs that preset end to end - pace, share of each built-in cap, quiet
+                            hours and the pause after a sign-in challenge - instead of the preset
+                            the surrounding resolution (profile x platform, configuration,
+                            environment, account preference, defaults) would otherwise produce;
+                            omitting the value inherits that resolution unchanged. The value is a
+                            preset name, never `custom`: custom is a reported state of a profile
+                            whose dials sit outside its preset, not a choice anything can make.
+                            Referenced by the optional `posture` property on the schedule
+                            construct's `Schedule` and `SchedulePayload` components
+                            (`v1beta3/schedule`). A new carrier references this component rather
+                            than restating the enum.
+                          type: string
+                          enum:
+                            - cautious
+                            - standard
+                            - brisk
       responses:
         '200':
           description: Organization metadata with the merged preferences
@@ -72656,6 +74653,209 @@ paths:
                             description: >-
                               Identity that set the pause. Server-managed; recorded when `paused` turns true and cleared
                               when it is lifted.
+                      riskDefaults:
+                        x-go-type: RiskDefaults
+                        description: >-
+                          The organization's Risk Profile preset per platform. Changing it through updateOrg or
+                          patchOrgPreferences requires organization admin; a write from anyone else that changes it is
+                          refused with 403. Omitting riskDefaults from a preferences write keeps the current value
+                          unchanged; it does not clear any platform's preset.
+                        type: object
+                        additionalProperties: false
+                        required:
+                          - platforms
+                        properties:
+                          platforms:
+                            x-go-type: RiskDefaultsPlatforms
+                            type: object
+                            additionalProperties: false
+                            description: >-
+                              One preset per platform; a platform with no entry has no shared choice. Each key is a
+                              Platform value (v1beta3/platform).
+                            properties:
+                              linkedin:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              x:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              bluesky:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              reddit:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              hn:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              slack:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                              github:
+                                x-go-type: '*posturev1beta3.Posture'
+                                x-go-type-import:
+                                  path: github.com/meshery/schemas/models/v1beta3/posture
+                                  name: posturev1beta3
+                                $schema: http://json-schema.org/draft-07/schema#
+                                title: Posture Schema
+                                description: |
+                                  The Posture preset value. Wherever the value is carried, the workload
+                                  runs that preset end to end - pace, share of each built-in cap, quiet
+                                  hours and the pause after a sign-in challenge - instead of the preset
+                                  the surrounding resolution (profile x platform, configuration,
+                                  environment, account preference, defaults) would otherwise produce;
+                                  omitting the value inherits that resolution unchanged. The value is a
+                                  preset name, never `custom`: custom is a reported state of a profile
+                                  whose dials sit outside its preset, not a choice anything can make.
+                                  Referenced by the optional `posture` property on the schedule
+                                  construct's `Schedule` and `SchedulePayload` components
+                                  (`v1beta3/schedule`). A new carrier references this component rather
+                                  than restating the enum.
+                                type: string
+                                enum:
+                                  - cautious
+                                  - standard
+                                  - brisk
+                          updatedAt:
+                            type: string
+                            format: date-time
+                            description: Time the map last changed. Server-managed.
+                          updatedBy:
+                            type: string
+                            maxLength: 255
+                            description: Identity that last changed the map. Server-managed.
         '400':
           description: Invalid request body or request param
           content:
@@ -73300,7 +75500,6 @@ paths:
                         - provider
                         - email
                         - firstName
-                        - lastName
                         - status
                         - createdAt
                         - updatedAt
@@ -73357,10 +75556,12 @@ paths:
                         lastName:
                           type: string
                           maxLength: 300
-                          description: User's last name
+                          description: >-
+                            User's last name. Absent for a member whose identity provider supplies none (for example an
+                            SSO member).
                           x-oapi-codegen-extra-tags:
                             db: last_name
-                            json: lastName
+                            json: lastName,omitempty
                         avatarUrl:
                           type: string
                           format: uri
@@ -73968,7 +76169,6 @@ paths:
                   - provider
                   - email
                   - firstName
-                  - lastName
                   - status
                   - createdAt
                   - updatedAt
@@ -74025,10 +76225,12 @@ paths:
                   lastName:
                     type: string
                     maxLength: 300
-                    description: User's last name
+                    description: >-
+                      User's last name. Absent for a member whose identity provider supplies none (for example an SSO
+                      member).
                     x-oapi-codegen-extra-tags:
                       db: last_name
-                      json: lastName
+                      json: lastName,omitempty
                   avatarUrl:
                     type: string
                     format: uri
@@ -74662,7 +76864,6 @@ paths:
                   - provider
                   - email
                   - firstName
-                  - lastName
                   - status
                   - createdAt
                   - updatedAt
@@ -74719,10 +76920,12 @@ paths:
                   lastName:
                     type: string
                     maxLength: 300
-                    description: User's last name
+                    description: >-
+                      User's last name. Absent for a member whose identity provider supplies none (for example an SSO
+                      member).
                     x-oapi-codegen-extra-tags:
                       db: last_name
-                      json: lastName
+                      json: lastName,omitempty
                   avatarUrl:
                     type: string
                     format: uri
@@ -85625,7 +87828,6 @@ paths:
                         - provider
                         - email
                         - firstName
-                        - lastName
                         - status
                         - createdAt
                         - updatedAt
@@ -85682,10 +87884,12 @@ paths:
                         lastName:
                           type: string
                           maxLength: 300
-                          description: User's last name
+                          description: >-
+                            User's last name. Absent for a member whose identity provider supplies none (for example an
+                            SSO member).
                           x-oapi-codegen-extra-tags:
                             db: last_name
-                            json: lastName
+                            json: lastName,omitempty
                         avatarUrl:
                           type: string
                           format: uri
