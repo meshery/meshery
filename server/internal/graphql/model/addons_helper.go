@@ -11,6 +11,7 @@ import (
 // GetAddonsState fetches addons across the specified clusters and mesh types.
 func GetAddonsState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*AddonList, error) {
 	cid = dedupeNonEmptyStrings(cid)
+	selectors = dedupeMeshTypes(selectors)
 	if len(cid) == 0 {
 		return make([]*AddonList, 0), nil
 	}

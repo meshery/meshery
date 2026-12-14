@@ -15,6 +15,7 @@ import (
 // GetControlPlaneState fetches the control plane state across the specified clusters and mesh types.
 func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*ControlPlane, error) {
 	cid = dedupeNonEmptyStrings(cid)
+	selectors = dedupeMeshTypes(selectors)
 	if len(cid) == 0 {
 		return make([]*ControlPlane, 0), nil
 	}

@@ -4615,6 +4615,15 @@
         "short_description": "Flushing MeshSync data is restricted to administrators",
         "probable_cause": "The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization",
         "suggested_remediation": "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
+      },
+      "1525": {
+        "name": "ErrMigrateMeshSyncIndexesCode",
+        "code": "1525",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       }
     }
   }

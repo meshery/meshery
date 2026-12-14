@@ -212,24 +212,24 @@ func TestAutoMigrateSystemTablesIndexesMeshSyncQueries(t *testing.T) {
 	}
 
 	planQueries := []struct {
-		name         string
-		sql          string
-		expectSubstr []string
+		name          string
+		sql           string
+		expectedIndex string
 	}{
 		{
-			name:         "kubernetes_resources cluster_id and kind lookup",
-			sql:          "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resources WHERE cluster_id IN ('c1', 'c2') AND kind = 'Pod'",
-			expectSubstr: []string{"idx_kubernetes_resources_cluster_id_kind"},
+			name:          "kubernetes_resources cluster_id and kind lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resources WHERE cluster_id IN ('c1', 'c2') AND kind = 'Pod'",
+			expectedIndex: "idx_kubernetes_resources_cluster_id_kind",
 		},
 		{
-			name:         "kubernetes_resource_object_meta namespace and name lookup",
-			sql:          "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resource_object_meta WHERE namespace = 'istio-system' AND name = 'istiod'",
-			expectSubstr: []string{"idx_kubernetes_resource_object_meta_namespace_name"},
+			name:          "kubernetes_resource_object_meta namespace and name lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resource_object_meta WHERE namespace = 'istio-system' AND name = 'istiod'",
+			expectedIndex: "idx_kubernetes_resource_object_meta_namespace_name",
 		},
 		{
-			name:         "kubernetes_key_values id and kind lookup",
-			sql:          "EXPLAIN QUERY PLAN SELECT id, kind FROM kubernetes_key_values WHERE id = 'res-1' AND kind = 'label'",
-			expectSubstr: []string{"idx_kubernetes_key_values_id_kind", "USING INDEX", "USING COVERING INDEX"},
+			name:          "kubernetes_key_values id and kind lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id, kind FROM kubernetes_key_values WHERE id = 'res-1' AND kind = 'label'",
+			expectedIndex: "idx_kubernetes_key_values_id_kind",
 		},
 	}
 
@@ -241,15 +241,13 @@ func TestAutoMigrateSystemTablesIndexesMeshSyncQueries(t *testing.T) {
 			}
 			matched := false
 			for _, step := range plan {
-				for _, want := range pq.expectSubstr {
-					if strings.Contains(step.Detail, want) {
-						matched = true
-						break
-					}
+				if strings.Contains(step.Detail, pq.expectedIndex) {
+					matched = true
+					break
 				}
 			}
 			if !matched {
-				t.Fatalf("%s did not use expected index (%v); plan: %+v", pq.name, pq.expectSubstr, plan)
+				t.Fatalf("%s did not use expected index %q; plan: %+v", pq.name, pq.expectedIndex, plan)
 			}
 		})
 	}
