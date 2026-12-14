@@ -1,0 +1,18 @@
+<table style="margin:auto;padding-right:25%; padding-left:20%;">
+<thead>
+  <tr>
+    <th style="text-align:left">Component Type</th>
+    <th style="text-align:left">Component Name</th>
+  </tr>
+</thead>
+<tbody>
+  {{ range $fileName, $fileData := site.Data.errorref }}
+    {{ $component := $fileData.errors_export }}
+    {{ $meta := partial "error-codes/component-meta.html" $component }}
+    <tr>
+      <td style="text-align:left">{{ $component.component_type }}</td>
+      <td class="title"><a href="#{{ $meta.anchor }}">{{ $component.component_name }}</a></td>
+    </tr>
+  {{ end }}
+</tbody>
+</table>
