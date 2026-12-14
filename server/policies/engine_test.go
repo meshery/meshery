@@ -1,6 +1,8 @@
 package policies
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -733,5 +735,95 @@ func TestMatchLabelsPolicyIdentificationIsDeterministic(t *testing.T) {
 				t.Fatalf("UUID drift run=%d index=%d: %v vs %v", i, j, first[j].ID, again[j].ID)
 			}
 		}
+	}
+}
+
+type cancellingPolicy struct {
+	cancel context.CancelFunc
+	calls  *int
+}
+
+func (p *cancellingPolicy) Identifier() string { return "cancelling-test-policy" }
+
+func (p *cancellingPolicy) IsImplicatedBy(*relationship.RelationshipDefinition) bool {
+	*p.calls++
+	if p.cancel != nil {
+		p.cancel()
+	}
+	return false
+}
+
+func (p *cancellingPolicy) IsInvalid(*relationship.RelationshipDefinition, *pattern.PatternFile) bool {
+	return false
+}
+
+func (p *cancellingPolicy) AlreadyExists(*relationship.RelationshipDefinition, *pattern.PatternFile) bool {
+	return false
+}
+
+func (p *cancellingPolicy) IdentifyRelationship(*relationship.RelationshipDefinition, *pattern.PatternFile) []*relationship.RelationshipDefinition {
+	return nil
+}
+
+func (p *cancellingPolicy) SideEffects(*relationship.RelationshipDefinition, *pattern.PatternFile) []PolicyAction {
+	return nil
+}
+
+func TestGoEngineEvaluateDesignContextCancelledBeforeStart(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	calls := 0
+	engine := &GoEngine{
+		log: log,
+		policies: []RelationshipPolicy{
+			&cancellingPolicy{calls: &calls},
+		},
+	}
+
+	_, evalErr := engine.EvaluateDesign(ctx, pattern.PatternFile{}, nil)
+	if !errors.Is(evalErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", evalErr)
+	}
+	if calls != 0 {
+		t.Fatalf("expected 0 policy calls when context is already cancelled, got %d", calls)
+	}
+}
+
+func TestGoEngineEvaluateDesignContextCancelledMidPass(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	firstCalls := 0
+	secondCalls := 0
+
+	engine := &GoEngine{
+		log: log,
+		policies: []RelationshipPolicy{
+			&cancellingPolicy{cancel: cancel, calls: &firstCalls},
+			&cancellingPolicy{calls: &secondCalls},
+		},
+	}
+
+	design := pattern.PatternFile{
+		Relationships: []*relationship.RelationshipDefinition{{}},
+	}
+	_, evalErr := engine.EvaluateDesign(ctx, design, nil)
+	if !errors.Is(evalErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", evalErr)
+	}
+	if firstCalls != 1 {
+		t.Fatalf("expected first policy to run once before cancellation, got %d", firstCalls)
+	}
+	if secondCalls != 0 {
+		t.Fatalf("expected second policy not to run after cancellation, got %d", secondCalls)
 	}
 }

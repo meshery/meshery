@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -195,7 +196,7 @@ func TestWalletPatchingFullPipeline(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -731,7 +732,7 @@ func TestBindingIdentificationFullPipeline(t *testing.T) {
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
 	regRels := []*relationship.RelationshipDefinition{relDef}
-	resp, err := engine.EvaluateDesign(*design, regRels)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, regRels)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -909,7 +910,7 @@ func TestInventoryPatchingFullPipeline(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -1198,7 +1199,7 @@ func TestWalletCleanupOnDeleteFullPipeline(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -1677,7 +1678,7 @@ func TestCleanupConcurrentRelationshipsSameField(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -1803,7 +1804,7 @@ func TestCleanupOnDeleteDottedKeysFullPipeline(t *testing.T) {
 			)
 
 			log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
-			resp, err := NewGoEngine(log).EvaluateDesign(*design, nil)
+			resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), *design, nil)
 			if err != nil {
 				t.Fatalf("EvaluateDesign failed: %v", err)
 			}

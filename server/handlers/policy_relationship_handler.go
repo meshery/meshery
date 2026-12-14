@@ -493,7 +493,7 @@ func (h *Handler) EvaluateDesign(
 
 		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
 
-		evaluationResponse, err := h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
+		evaluationResponse, err := h.GoEngine.EvaluateDesign(ctx, lastEvaluationResponse.Design, convertedRels)
 		if err != nil {
 			if h.log != nil {
 				h.log.Debug(err)
