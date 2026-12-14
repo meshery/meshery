@@ -298,6 +298,9 @@ func TestHelpers_EmptyClusterIDsShortCircuitZeroQueries(t *testing.T) {
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count_empty_cid_queries", func(tx *gorm.DB) {
 		atomic.AddInt64(&queryCount, 1)
 	}))
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:count_empty_cid_rows", func(tx *gorm.DB) {
+		atomic.AddInt64(&queryCount, 1)
+	}))
 
 	for _, emptyCIDs := range [][]string{nil, {}, {""}} {
 		atomic.StoreInt64(&queryCount, 0)
