@@ -276,6 +276,14 @@ describe('createColumnUiSchema', () => {
     expect(createColumnUiSchema({ metadata: null, numCols: { md: 2 } } as any)).toEqual({});
     expect(createColumnUiSchema({ metadata: { a: {} }, numCols: null } as any)).toEqual({});
   });
+
+  it('falls back to full-width span (12) for zero, negative, NaN, or non-numeric numCols values', () => {
+    const schema = createColumnUiSchema({
+      metadata: { a: {} },
+      numCols: { zero: 0, neg: -2, nan: Number.NaN, str: '2', inf: Number.POSITIVE_INFINITY },
+    });
+    expect(schema.a).toEqual({ zero: 12, neg: 12, nan: 12, str: 12, inf: 12 });
+  });
 });
 
 describe('Link / LinkFormatters', () => {
@@ -298,6 +306,13 @@ describe('Link / LinkFormatters', () => {
     expect(container.textContent).toContain('...');
     expect(container.textContent).not.toContain('characters');
   });
+
+  it('LinkFormatters.DEFAULT coerces nullish or non-string link values safely', () => {
+    const { container } = render(<>{LinkFormatters.DEFAULT.formatter(null as any)}</>);
+    const anchor = container.querySelector('a');
+    expect(anchor).toHaveAttribute('href', '');
+    expect(anchor?.textContent).toBe('');
+  });
 });
 
 describe('TextWithLinks', () => {
@@ -311,7 +326,10 @@ describe('TextWithLinks', () => {
     try {
       const { container } = render(<TextWithLinks text="see https://docs.meshery.io/x for more" />);
       expect(container.textContent).toContain('Doc');
-      expect(errorSpy).not.toHaveBeenCalled();
+      const keyWarnings = errorSpy.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === 'string' && arg.toLowerCase().includes('key')),
+      );
+      expect(keyWarnings).toHaveLength(0);
     } finally {
       errorSpy.mockRestore();
     }

@@ -186,13 +186,13 @@ export const createColumnUiSchema = (input: any = {}) => {
     return {};
   }
   return Object.keys(metadata).reduce((schema, key) => {
-    schema[key] = Object.keys(numCols).reduce(
-      (colSpan, colKey) => ({
+    schema[key] = Object.keys(numCols).reduce((colSpan, colKey) => {
+      const cols = numCols[colKey];
+      return {
         ...colSpan,
-        [colKey]: Math.floor(12 / numCols[colKey]),
-      }),
-      {},
-    );
+        [colKey]: typeof cols === 'number' && Number.isFinite(cols) && cols > 0 ? Math.floor(12 / cols) : 12,
+      };
+    }, {});
     return schema;
   }, {});
 };
@@ -234,7 +234,10 @@ export const LinkFormatters = {
   },
   DEFAULT: {
     base_url: '',
-    formatter: (link) => <Link title={_.truncate(link, { length: 30 })} href={link} />,
+    formatter: (link) => {
+      const safeLink = typeof link === 'string' ? link : '';
+      return <Link title={_.truncate(safeLink, { length: 30 })} href={safeLink} />;
+    },
   },
 };
 
