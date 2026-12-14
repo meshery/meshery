@@ -80,7 +80,7 @@ This adapter can apply bundled Istio policy manifests (deny-all, strict mTLS, mu
 Meshery allows you to apply configuration to your infrastructure deployment. You can paste (or type in) any Kubernetes manifest that you would like to have applied to your infrastructure, in fact, you can apply any configuration that you would like to your Kubernetes cluster. This configuration may be VirtualServices, DestinationRules or any other custom Istio resource.
 
 <a href="images/istio-adapter-custom-configuration.png">
-  <img style="width:500px;" src="images/istio-adapter-custom-configuration.png" />
+  <img style="width:500px;" src="images/istio-adapter-custom-configuration.png" alt="Meshery UI Istio Adapter Custom YAML dialog with default namespace and VirtualService manifest editor" />
 </a>
 
 Add-on resources can be applied **or** deleted using this custom configuration operation.
