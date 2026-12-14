@@ -20,6 +20,7 @@ import (
 	"github.com/gofrs/uuid"
 	"gopkg.in/yaml.v2"
 
+	"github.com/meshery/meshery/server/models/designcompat"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/models/patterns"
@@ -224,7 +225,11 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 		return nil, err
 	}
 
-	pf, err := patterns.GetPatternFormat(mesheryPattern.PatternFile)
+	storedFile := mesheryPattern.PatternFile
+	if normalized, nerr := designcompat.NormalizeLegacyDesignKeys([]byte(storedFile)); nerr == nil {
+		storedFile = string(normalized)
+	}
+	pf, err := patterns.GetPatternFormat(storedFile)
 	if err != nil {
 		return nil, err
 	}
