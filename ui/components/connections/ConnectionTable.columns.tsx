@@ -291,6 +291,19 @@ export const useConnectionColumns = ({
                   }}
                 >
                   <Box sx={{ width: '100%' }}>
+                    {canAssignConnectionsToEnv && (
+                      <Box
+                        component="span"
+                        sx={{
+                          display: 'block',
+                          mb: 0.5,
+                          typography: 'caption',
+                          color: 'text.secondary',
+                        }}
+                      >
+                        Type a name to create and assign an environment
+                      </Box>
+                    )}
                     <MultiSelectWrapper
                       updating={updatingConnection.current}
                       disabled={!canAssignConnectionsToEnv}

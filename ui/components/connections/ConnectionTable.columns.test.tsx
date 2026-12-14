@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, renderHook } from '@testing-library/react';
+import { render, renderHook, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Key-aware so a test can deny one capability at a time. A blanket boolean
@@ -164,6 +164,26 @@ describe('useConnectionColumns Environments multi-select UX', () => {
     expect(props.noOptionsMessage({ inputValue: 'zzz' })).toBe(
       'No matching environments. Type to create a new one.',
     );
+  });
+
+  it('keeps create-and-assign guidance visible with and without assigned environments', () => {
+    const columns = renderColumns();
+    const column = columns.find((col) => col.name === 'environments');
+    const cell = (value: unknown) => column.options.customBodyRender(value, { rowData: [] });
+    const { rerender } = render(<>{cell([])}</>);
+
+    expect(screen.getByText('Type a name to create and assign an environment')).toBeVisible();
+    rerender(<>{cell([{ id: 'env-1', name: 'dev' }])}</>);
+    expect(screen.getByText('Type a name to create and assign an environment')).toBeVisible();
+  });
+
+  it('does not invite creation when assigning environments is denied', () => {
+    deniedPermissionIds.add(Keys.WorkspaceManagementAssignConnectionsToEnvironment.id);
+    const columns = renderColumns();
+    const column = columns.find((col) => col.name === 'environments');
+    render(<>{column.options.customBodyRender([], { rowData: [] })}</>);
+
+    expect(screen.queryByText('Type a name to create and assign an environment')).toBeNull();
   });
 });
 
