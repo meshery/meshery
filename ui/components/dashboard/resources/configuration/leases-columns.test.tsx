@@ -51,7 +51,8 @@ describe('buildLeasesColumns', () => {
       ping: () => {},
     });
     const holderCol = cfg.columns.find((c: any) => c.label === 'Holder Identity');
-    const { container } = render(<>{holderCol?.options.customBodyRender('{invalid')}</>);
+    expect(holderCol).toBeDefined();
+    const { container } = render(<>{holderCol!.options.customBodyRender('{invalid')}</>);
     expect(container.textContent).toBe('');
   });
 });

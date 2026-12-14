@@ -52,7 +52,8 @@ describe('buildHorizontalPodAutoscalerColumns', () => {
     });
     for (const label of ['Min Replicas', 'Max Replicas', 'Current Replicas']) {
       const col = cfg.columns.find((c: any) => c.label === label);
-      const { container } = render(<>{col?.options.customBodyRender('{invalid')}</>);
+      expect(col).toBeDefined();
+      const { container } = render(<>{col!.options.customBodyRender('{invalid')}</>);
       expect(container.textContent).toBe('');
     }
   });
