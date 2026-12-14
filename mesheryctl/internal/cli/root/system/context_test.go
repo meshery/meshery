@@ -16,20 +16,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// readOnlyFS delegates reads to the wrapped filesystem but rejects any attempt
-// to open a file for writing, letting tests simulate an unwritable config
-// independently of the process's file-permission capabilities.
-type readOnlyFS struct {
-	afero.Fs
-}
-
-func (fs readOnlyFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
-		return nil, fmt.Errorf("read-only filesystem")
-	}
-	return fs.Fs.OpenFile(name, flag, perm)
-}
-
 func TestContextViewCmd(t *testing.T) {
 	resetVariables()
 	// get current directory
@@ -637,7 +623,7 @@ func TestContextSwitchCmdDoesNotReportSuccessWhenSaveFails(t *testing.T) {
 	utils.SetupCustomContextEnv(t, configPath)
 	// Writes are rejected by the filesystem wrapper itself, so the failure does
 	// not depend on the process lacking permission to override a read-only file.
-	viper.SetFs(readOnlyFS{afero.NewOsFs()})
+	viper.SetFs(afero.NewReadOnlyFs(afero.NewOsFs()))
 	t.Cleanup(viper.Reset)
 
 	buf := utils.SetupMeshkitLoggerTesting(t, false)
