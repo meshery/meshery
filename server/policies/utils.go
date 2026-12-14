@@ -111,13 +111,6 @@ var (
 
 // matchName checks if a component name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match.
-const maxCachedRegexPatterns = 128
-
-var (
-	regexCacheMu sync.RWMutex
-	regexCache   = make(map[string]*regexp.Regexp)
-)
-
 func matchName(name, pattern string) bool {
 	if pattern == "*" {
 		return true
