@@ -386,9 +386,22 @@ function MesheryChart(props) {
     .map((r, idx) => (hasEmptyHistogram(r) ? idx : -1))
     .filter((idx) => idx !== -1);
   const allResultsEmpty = resultsList.length > 0 && emptyIndices.length === resultsList.length;
+  const getEmptyResultLabel = (idx) => {
+    if (resultsList.length === 2) {
+      return String.fromCharCode(65 + idx);
+    }
+    const rawLabel = chartData?.data?.labels?.[idx];
+    if (Array.isArray(rawLabel)) {
+      return rawLabel.join(' ');
+    }
+    if (typeof rawLabel === 'string' && rawLabel.trim()) {
+      return rawLabel;
+    }
+    return resultsList[idx]?.Labels || `Result ${idx + 1}`;
+    };
   const partialEmptyNotice =
     !allResultsEmpty && resultsList.length >= 2 && emptyIndices.length > 0
-      ? `${emptyIndices.map((i) => String.fromCharCode(65 + i)).join(', ')}: No latency samples`
+      ? `${emptyIndices.map(getEmptyResultLabel).join(', ')}: No latency samples`
       : null;
 
   return (
