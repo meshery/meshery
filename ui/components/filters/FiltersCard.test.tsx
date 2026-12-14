@@ -279,4 +279,11 @@ describe('FiltersCard', () => {
     expect(screen.getByTestId('avatar')).toBeInTheDocument();
     expect(screen.getByTestId('avatar').closest('a')).toBeNull();
   });
+
+  it('renders without crashing when description is null or non-object', () => {
+    expect(() =>
+      render(<FiltersCard {...baseProps} description={null as any} />),
+    ).not.toThrow();
+    expect(screen.getAllByText(baseProps.name)).toHaveLength(2);
+  });
 });
