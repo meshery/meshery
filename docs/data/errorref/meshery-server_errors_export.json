@@ -4606,6 +4606,15 @@
         "short_description": "Database reset is restricted to administrators",
         "probable_cause": "The signed-in account does not hold a Provider Admin or Org Admin role in any organization",
         "suggested_remediation": "Ask a Provider Admin or Org Admin to reset the database, or sign in with an account that holds one of those roles"
+      },
+      "1524": {
+        "name": "ErrFlushMeshSyncForbiddenCode",
+        "code": "1524",
+        "severity": "Alert",
+        "long_description": "Flushing deletes the MeshSync resources recorded for a cluster, so only a Workspace Admin, an Org Admin, or a Provider Admin may request it",
+        "short_description": "Flushing MeshSync data is restricted to administrators",
+        "probable_cause": "The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization",
+        "suggested_remediation": "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
       }
     }
   }
