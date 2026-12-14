@@ -22,7 +22,10 @@ The `Makefile` downloads tools such as kustomize, controller-gen, and setup-envt
 into `bin/` on demand.
 
 To deploy, install `kubectl` and select a running Kubernetes cluster. To create a local
-cluster, run `make kind` to download kind, then run `./bin/kind create cluster`.
+cluster, run `make kind` from the operator checkout to download kind, then run
+`./bin/kind create cluster`. The default deployment uses
+[cert-manager](https://cert-manager.io/docs/installation/) for its webhook certificate.
+Install it in the target cluster before deploying the operator.
 
 ## Building and testing
 
@@ -50,16 +53,26 @@ Lint the codebase (and auto-fix where possible with `make lint-fix`):
 
 Replace `ghcr.io/your-namespace` with a registry namespace you can push to.
 Run the deployment and bundle examples in the same shell so they use this image.
+Use a fresh tag for each build so the Deployment rolls out new pods and the nodes
+pull the new image instead of reusing a cached one.
 
 {{< code code=`REGISTRY=ghcr.io/your-namespace
-IMG="$REGISTRY/meshery-operator:dev"
+TAG="dev-$(date -u +%Y%m%d%H%M%S)"
+IMG="$REGISTRY/meshery-operator:$TAG"
 make docker-build docker-push IMG="$IMG"` >}}
 
 ## Deploying to a cluster
 
-Install the CRDs and deploy the operator into your current kube context:
+Make sure the cluster can pull the image. New personal GHCR packages are private
+by default. Use a public package or configure an image pull secret. For the local
+kind cluster above, you can load the image directly with
+`./bin/kind load docker-image "$IMG"`.
 
-{{< code code=`make install
+Create the `meshery` namespace if needed, install the CRDs, and deploy the operator
+into your current kube context:
+
+{{< code code=`kubectl create namespace meshery --dry-run=client -o yaml | kubectl apply -f - &&
+make install &&
 make deploy IMG="$IMG"` >}}
 
 To remove it:
@@ -73,8 +86,8 @@ Install the [Operator SDK CLI](https://sdk.operatorframework.io/docs/installatio
 and make sure `operator-sdk` is on your `PATH`. The `IMG` variable selects the
 operator image referenced by the bundle. `BUNDLE_IMG` names the bundle image itself.
 
-{{< code code=`make bundle IMG="$IMG"
-make bundle-build bundle-push BUNDLE_IMG="$REGISTRY/meshery-operator-bundle:dev"` >}}
+{{< code code=`make bundle IMG="$IMG" &&
+make bundle-build bundle-push BUNDLE_IMG="$REGISTRY/meshery-operator-bundle:$TAG"` >}}
 
 ## Error handling
 
