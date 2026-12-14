@@ -179,11 +179,46 @@ describe('useConnectionColumns Environments multi-select UX', () => {
 
   it('does not invite creation when assigning environments is denied', () => {
     deniedPermissionIds.add(Keys.WorkspaceManagementAssignConnectionsToEnvironment.id);
-    const columns = renderColumns();
+    const handleEnvironmentSelect = vi.fn();
+    const columns = renderColumns({ handleEnvironmentSelect });
     const column = columns.find((col) => col.name === 'environments');
     render(<>{column.options.customBodyRender([], { rowData: [] })}</>);
 
     expect(screen.queryByText('Type a name to create and assign an environment')).toBeNull();
+    const props = capturedMultiSelectProps.at(-1);
+    expect(props.disabled).toBe(true);
+    props.onChange([{ label: 'dev', value: 'env-1' }], []);
+    expect(handleEnvironmentSelect).not.toHaveBeenCalled();
+  });
+
+  it('allows existing selection but blocks creation without create permission', () => {
+    deniedPermissionIds.add(Keys.WorkspaceManagementCreateEnvironment.id);
+    const handleEnvironmentSelect = vi.fn();
+    const columns = renderColumns({ handleEnvironmentSelect });
+    const column = columns.find((col) => col.name === 'environments');
+    render(<>{column.options.customBodyRender([], { rowData: [] })}</>);
+    const props = capturedMultiSelectProps.at(-1);
+
+    expect(screen.queryByText('Type a name to create and assign an environment')).toBeNull();
+    expect(props.disabled).toBe(false);
+    expect(props.placeholder).toBe('Select...');
+    expect(props.noOptionsMessage({ inputValue: 'new' })).toBeNull();
+    expect(props.isValidNewOption('new')).toBe(false);
+
+    const existing = { label: 'dev', value: 'env-1' };
+    props.onChange([existing, { label: 'new', value: 'new', __isNew__: true }], []);
+    expect(handleEnvironmentSelect).toHaveBeenCalledWith(undefined, undefined, [], [existing], []);
+  });
+
+  it('passes new environments through with both permissions', () => {
+    const handleEnvironmentSelect = vi.fn();
+    const columns = renderColumns({ handleEnvironmentSelect });
+    const column = columns.find((col) => col.name === 'environments');
+    render(<>{column.options.customBodyRender([], { rowData: [] })}</>);
+    const created = { label: 'new', value: 'new', __isNew__: true };
+
+    capturedMultiSelectProps.at(-1).onChange([created], []);
+    expect(handleEnvironmentSelect).toHaveBeenCalledWith(undefined, undefined, [], [created], []);
   });
 });
 

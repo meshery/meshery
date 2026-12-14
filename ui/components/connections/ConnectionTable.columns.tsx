@@ -126,6 +126,8 @@ export const useConnectionColumns = ({
   const canAssignConnectionsToEnv = useHasPermission(
     Keys.WorkspaceManagementAssignConnectionsToEnvironment,
   );
+  const canCreateEnvironment = useHasPermission(Keys.WorkspaceManagementCreateEnvironment);
+  const canCreateAndAssignEnvironment = canAssignConnectionsToEnv && canCreateEnvironment;
   const canChangeConnectionState = useHasPermission(Keys.LifecycleManagementChangeConnectionState);
 
   return useMemo(() => {
@@ -291,7 +293,7 @@ export const useConnectionColumns = ({
                   }}
                 >
                   <Box sx={{ width: '100%' }}>
-                    {canAssignConnectionsToEnv && (
+                    {canCreateAndAssignEnvironment && (
                       <Box
                         component="span"
                         sx={{
@@ -307,20 +309,24 @@ export const useConnectionColumns = ({
                     <MultiSelectWrapper
                       updating={updatingConnection.current}
                       disabled={!canAssignConnectionsToEnv}
-                      onChange={(selected, unselected) =>
-                        handleEnvironmentSelect(
+                      onChange={(selected, unselected) => {
+                        if (!canAssignConnectionsToEnv) return;
+                        return handleEnvironmentSelect(
                           getColumnValue(tableMeta.rowData, 'id', nextColumns),
                           getColumnValue(tableMeta.rowData, 'name', nextColumns),
                           cleanedEnvs,
-                          selected,
+                          selected.filter(
+                            (environment) => canCreateAndAssignEnvironment || !environment.__isNew__,
+                          ),
                           unselected,
-                        )
-                      }
+                        );
+                      }}
                       options={environmentOptions}
                       value={cleanedEnvs}
-                      placeholder="Select or create..."
+                      placeholder={canCreateAndAssignEnvironment ? 'Select or create...' : 'Select...'}
+                      isValidNewOption={canCreateAndAssignEnvironment ? undefined : () => false}
                       noOptionsMessage={({ inputValue }) =>
-                        inputValue?.trim()
+                        canCreateAndAssignEnvironment && inputValue?.trim()
                           ? 'No matching environments. Type to create a new one.'
                           : null
                       }
@@ -568,6 +574,7 @@ export const useConnectionColumns = ({
     return nextColumns;
   }, [
     canAssignConnectionsToEnv,
+    canCreateAndAssignEnvironment,
     canChangeConnectionState,
     envUrl,
     environmentOptions,
