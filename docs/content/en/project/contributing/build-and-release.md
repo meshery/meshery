@@ -57,6 +57,23 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 
 The Docker Hub user, `mesheryci`, belongs to the "ciusers" team in Docker Hub and acts as the service account under which these automated builds are being pushed. Every time a new Docker Hub repository is created we have to grant “Admin” (in order to update the README in the Docker Hub repository) permissions to the ciusers team.
 
+## Workflows Triggered by `pull_request_target`
+
+GitHub blocks the `pull_request_target` event in public repositories unless a repository, organization or enterprise Actions policy allows it. GitHub began enforcing this default in December 2026. A blocked run ends in `startup_failure` with no jobs, and its only annotation reads "GitHub restricts `pull_request_target` on public repositories by default."
+
+In `meshery/meshery`, the repository Actions policy **Allow pull_request_target for triage workflows** (Settings, Actions, Policies) allows the `pull_request_target`, `issues` and `workflow_dispatch` events for these workflows only:
+
+| Workflow | Why it needs `pull_request_target` |
+| -------- | ---------------------------------- |
+| `labeler.yml` | Adds area labels to pull requests from forks |
+| `welcome-first-time-contributors.yml` | Comments on a contributor's first pull request |
+| `label-commenter.yml` | Comments when a label is added to a pull request |
+| `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
+
+When you add a workflow that uses `pull_request_target`, or add another event to one listed above, add its path or event to that policy in the same change, or the workflow will not start. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. Use `pull_request` instead wherever the workflow does not need a write token on fork pull requests.
+
+A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
+
 ## Checks and Tests
 
 Meshery’s CI workflow incorporates several checks (partial list below) during merges and/or commits to any branches and pull requests to master branch to prevent broken code from being merged into master.
@@ -454,6 +471,8 @@ The sending of release notes is now automated as a step in the stable release ch
 #### Automated Pull Request Labeler
 
 A GitHub Issue labeler bot is configured to automatically assign labels to issues based on which files have changed in which directories. For example, a pull request with changes to files in the “/docs/\*\*” folder will receive the “area/docs” label. Presence of the “area/docs” label is used to trigger documentation builds and Netlify builds of the Meshery Docs. Similar labels are assigned and used to trigger workflows or used as conditional flags in workflows to determine which workflows or which steps in a workflows to run.
+
+The labeler runs on `pull_request_target`, which GitHub allows here only through a repository Actions policy. See [Workflows Triggered by `pull_request_target`](#workflows-triggered-by-pull_request_target).
 
 ## Release Channels
 

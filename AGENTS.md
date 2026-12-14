@@ -160,6 +160,7 @@ Before committing: `make golangci` (Go), `make ui-lint` (UI).
 
 - Report vulnerabilities privately to [security@meshery.io](mailto:security@meshery.io), never in a public issue or PR. Reports are acknowledged within 10 business days.
 - Never commit secrets; use env vars (`PROVIDER_BASE_URLS`, `KEYS_PATH`) and GitHub Secrets.
+- A workflow on `pull_request_target` starts only if its path is in the repository Actions policy that allows the event; it must never check out or run pull request code. See [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#workflows-triggered-by-pull_request_target).
 - Use parameterized queries; validate/sanitize all user input; Apache 2.0 — check dependency licenses.
 
 ## Agent Guardrails
