@@ -3,9 +3,11 @@ package utils
 import (
 	"github.com/gofrs/uuid"
 	connectionv1beta1 "github.com/meshery/schemas/models/v1beta1/connection"
+	environmentv1beta1 "github.com/meshery/schemas/models/v1beta1/environment"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
+	environmentv1beta3 "github.com/meshery/schemas/models/v1beta3/environment"
 )
 
 // ModelV1beta1ToV1beta2 copies a v1beta1 model definition into the v1beta2
@@ -54,6 +56,18 @@ func ModelV1beta1ToV1beta2(src *modelv1beta1.ModelDefinition) *modelv1beta2.Mode
 	}
 	if src.Registrant.OrganizationID != nil {
 		dst.Registrant.OrganizationID = *src.Registrant.OrganizationID
+	}
+	for _, env := range src.Registrant.Environments {
+		if env == nil {
+			dst.Registrant.Environments = append(dst.Registrant.Environments, nil)
+			continue
+		}
+		e := environmentv1beta3.Environment{
+			ID: env.ID, SchemaVersion: env.SchemaVersion, Name: env.Name, Description: env.Description,
+			OrganizationID: env.OrganizationID, Owner: env.Owner, CreatedAt: env.CreatedAt,
+			Metadata: env.Metadata, UpdatedAt: env.UpdatedAt, DeletedAt: env.DeletedAt,
+		}
+		dst.Registrant.Environments = append(dst.Registrant.Environments, &e)
 	}
 	if src.Metadata != nil {
 		md := modelv1beta2.ModelDefinition_Metadata(*src.Metadata)
@@ -107,6 +121,18 @@ func ModelV1beta2ToV1beta1(src *modelv1beta2.ModelDefinition) *modelv1beta1.Mode
 	// zero UUID; keep that distinction so nil checks downstream still work.
 	if org := src.Registrant.OrganizationID; org != uuid.Nil {
 		dst.Registrant.OrganizationID = &org
+	}
+	for _, env := range src.Registrant.Environments {
+		if env == nil {
+			dst.Registrant.Environments = append(dst.Registrant.Environments, nil)
+			continue
+		}
+		e := environmentv1beta1.Environment{
+			ID: env.ID, SchemaVersion: env.SchemaVersion, Name: env.Name, Description: env.Description,
+			OrganizationID: env.OrganizationID, Owner: env.Owner, CreatedAt: env.CreatedAt,
+			Metadata: env.Metadata, UpdatedAt: env.UpdatedAt, DeletedAt: env.DeletedAt,
+		}
+		dst.Registrant.Environments = append(dst.Registrant.Environments, &e)
 	}
 	if src.Metadata != nil {
 		md := modelv1beta1.ModelDefinition_Metadata(*src.Metadata)

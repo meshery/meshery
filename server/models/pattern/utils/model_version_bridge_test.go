@@ -5,6 +5,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	connectionv1beta1 "github.com/meshery/schemas/models/v1beta1/connection"
+	environmentv1beta1 "github.com/meshery/schemas/models/v1beta1/environment"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 )
 
@@ -63,5 +64,29 @@ func TestModelBridge_RegistrantWithoutOrganizationStaysNil(t *testing.T) {
 	got := ModelV1beta2ToV1beta1(ModelV1beta1ToV1beta2(src))
 	if got.Registrant.OrganizationID != nil {
 		t.Fatalf("OrganizationID = %v, want nil", *got.Registrant.OrganizationID)
+	}
+}
+
+// A registrant's associated environments must survive the model bridge in
+// both directions rather than being dropped with the v1beta1 connection.
+func TestModelBridge_RegistrantEnvironmentsRoundTrip(t *testing.T) {
+	envID := uuid.Must(uuid.NewV4())
+	src := &modelv1beta1.ModelDefinition{
+		Name: "kubernetes",
+		Registrant: connectionv1beta1.Connection{
+			Environments: []*environmentv1beta1.Environment{{ID: envID, Name: "production", Description: "prod"}},
+		},
+	}
+
+	got := ModelV1beta1ToV1beta2(src)
+	if len(got.Registrant.Environments) != 1 || got.Registrant.Environments[0].ID != envID ||
+		got.Registrant.Environments[0].Name != "production" {
+		t.Fatalf("environments not carried to v1beta3: %+v", got.Registrant.Environments)
+	}
+
+	back := ModelV1beta2ToV1beta1(got)
+	if len(back.Registrant.Environments) != 1 || back.Registrant.Environments[0].ID != envID ||
+		back.Registrant.Environments[0].Description != "prod" {
+		t.Fatalf("environments lost on the way back: %+v", back.Registrant.Environments)
 	}
 }
