@@ -93,7 +93,9 @@ Models introduce various core constructs that form the foundation of the model. 
 Meshery provides a relationship evaluation algorithm to ensure desired behavior enforcement. [Policies]({{< ref "concepts/logical/policies/index.md" >}}) can be applied to components and relationships, defining rules and actions based on predefined conditions.
 
 {{% alert title="Model Schema" color="info" %}}
-Model constructs are defined using a schema language called Cue. Cue is a powerful and expressive language that is well-suited for defining cloud-native constructs.
+Model constructs are defined using **OpenAPI v3 / JSON Schema** in the [meshery/schemas](https://github.com/meshery/schemas) repository. See the [Contributing to Meshery Schemas]({{< ref "project/contributing/contributing-schemas.md" >}}) guide for details on how schemas are structured and maintained.
+
+While CUE is used internally in Meshery for purposes such as component configuration validation and CRD schema extraction, it is not used to define Model construct schemas.
 {{% /alert %}}
 
 ### Designs
