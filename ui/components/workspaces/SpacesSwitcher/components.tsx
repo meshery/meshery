@@ -41,6 +41,7 @@ import { useAssignDesignToWorkspaceMutation } from '@/rtk-query/workspace';
 import { RESOURCE_TYPE } from '@/utils/Enum';
 import { iconMedium } from 'css/icons.styles';
 import MoveFileIcon from '@/assets/icons/MoveFileIcon';
+import { isSoftDeleted } from '@/utils/objects';
 import { StyledMuiDoubleCheckbox, StyledResponsiveButton } from './styles';
 
 export const UserSearchAutoComplete = ({ handleAuthorChange }) => {
@@ -101,7 +102,7 @@ export const UserSearchAutoComplete = ({ handleAuthorChange }) => {
               </Box>
             </Grid2>
             <Grid2 size={{ sx: 12 }}>
-              {option.deletedAt?.Valid ? (
+              {isSoftDeleted(option.deletedAt) ? (
                 <Typography variant="body2" color="text.secondary">
                   {option.email} (deleted)
                 </Typography>

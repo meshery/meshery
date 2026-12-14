@@ -13,6 +13,7 @@ import {
   CustomTooltip,
 } from '@sistent/sistent';
 import { iconMedium } from '../../css/icons.styles';
+import { isSoftDeleted } from '@/utils/objects';
 
 import {
   Name,
@@ -99,16 +100,7 @@ const EnvironmentCard = ({
     ? environmentConnections.totalCount
     : '—';
 
-  // this allows to handle cases when deletedAt is:
-  // - null or undefined (not deleted)
-  // - timestamp string (e.g. ISO date)
-  // - object in format {Time: timestamp, Valid: boolean} (e.g. gorm.DeletedAt / sql.NullTime)
-  const deleted =
-    environmentDetails.deletedAt == null
-      ? false
-      : typeof environmentDetails.deletedAt === 'object' && 'Valid' in environmentDetails.deletedAt
-        ? Boolean(environmentDetails.deletedAt.Valid)
-        : Boolean(environmentDetails.deletedAt);
+  const deleted = isSoftDeleted(environmentDetails.deletedAt);
 
   return (
     <>
