@@ -173,6 +173,8 @@ platform-appropriate health checks.
 | `mesheryctl system provider switch <provider>` | Enforces a provider and redeploys Meshery. |
 | `mesheryctl system provider reset` | Clears the enforced provider so that Meshery UI asks you to choose one on its next start. |
 
+Both `set` and `switch` require exactly one nonblank provider name and trim surrounding whitespace.
+
 <a href="images/pro list.png"><img class="content-image" alt="mesheryctl system provider list" src="images/pro list.png" /></a>
 
 <a href="images/pro view.png"><img class="content-image" alt="mesheryctl system provider view" src="images/pro view.png" /></a>
