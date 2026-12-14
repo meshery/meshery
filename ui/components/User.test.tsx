@@ -244,7 +244,10 @@ describe('User component', () => {
     const state = source.searchParams.get('state');
     expect(state).toBeTruthy();
     expect(document.cookie).not.toContain('meshery_login_state=');
-    fireEvent.auxClick(screen.getByTestId('next-link'), { button: 1 });
+    fireEvent(
+      screen.getByTestId('next-link'),
+      new MouseEvent('auxclick', { bubbles: true, button: 1 }),
+    );
     expect(document.cookie).toContain(`meshery_login_state=${state}`);
   });
 
