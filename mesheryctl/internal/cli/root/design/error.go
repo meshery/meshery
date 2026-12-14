@@ -31,7 +31,6 @@ const (
 	ErrDesignFileNotProvidedCode      = "mesheryctl-1140"
 	ErrDesignsNotFoundCode            = "mesheryctl-1037"
 	ErrInvalidDesignFileCode          = "mesheryctl-1038"
-	ErrPatternSourceTypeCode          = "mesheryctl-1121"
 	ErrParseDesignFileCode            = "mesheryctl-1163"
 	ErrDeleteDesignCode               = "mesheryctl-1164"
 	ErrInvalidCommandCode             = "mesheryctl-1191"
@@ -91,15 +90,6 @@ func ErrDeployDesign() error {
 		[]string{"File path or design name not provided. ", "Meshery server failed to interact with the Kubernetes cluster. ",
 			"There was an error connecting to the selected target platform (i.e. Kubernetes cluster(s))..This connection might not be assigned to the selected environment."},
 		[]string{"Provide a valid file path/design name. ", "Ensure the Meshery server can interact with the Kubernetes cluster. ", "Check if the selected target platform is assigned to the current environment.\n"})
-}
-
-func ErrDesignSourceType() error {
-	return errors.New(ErrPatternSourceTypeCode, errors.Alert,
-		[]string{"Source type for the design to import not specified"},
-		[]string{"Empty  source type detected"},
-		[]string{"Design source type not provided"},
-		[]string{"Provide one of the supported source type for the design to import.", `Usage: mesheryctl design import -f [file/url]
-Example: mesheryctl design import -f ./pattern.yml`})
 }
 
 func ErrViewDesignFlag() error {

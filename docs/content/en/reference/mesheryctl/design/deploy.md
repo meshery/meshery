@@ -37,6 +37,16 @@ mesheryctl design deploy -f [filepath]
 </div>
 </pre> 
 
+Deploy a saved design by name
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design deploy [design-name]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
