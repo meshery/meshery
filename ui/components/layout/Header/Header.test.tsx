@@ -219,8 +219,12 @@ vi.mock('../../MesherySettingsEnvButtons', () => ({
 vi.mock('./Header.styles', () => {
   const make =
     (testId?: string) =>
-    ({ children, ...props }: any) => (
-      <div {...(testId ? { 'data-testid': testId } : {})} {...props}>
+    ({ children, sx, ...props }: any) => (
+      <div
+        {...(testId ? { 'data-testid': testId } : {})}
+        {...(sx ? { 'data-sx': JSON.stringify(sx) } : {})}
+        {...props}
+      >
         {children}
       </div>
     );
@@ -447,5 +451,20 @@ describe('Header (default export)', () => {
       />,
     );
     expect(screen.getByTestId('cbadge')).toHaveTextContent('3');
+  });
+
+  it('keeps the cluster switcher visible on mobile (xs) viewports', () => {
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{ totalCount: 1, contexts: [] }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+    const k8sWrapper = screen.getByTestId('cbadge').closest('[data-testid="user-span"]');
+    expect(k8sWrapper).not.toBeNull();
+    expect(JSON.parse(k8sWrapper?.getAttribute('data-sx') || '{}').display).toBe('inline-flex');
   });
 });
