@@ -281,7 +281,7 @@ func main() {
 		MeshsyncDefaultDeploymentMode:   meshsyncDefaultDeploymentMode,
 	}
 
-	// Local remote provider is initalized here.
+	// Local remote provider is initialized here.
 	lProv.Initialize()
 
 	hc := &models.HandlerConfig{
