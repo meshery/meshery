@@ -640,6 +640,16 @@ func buildIdentifiedRelationship(
 	return decl
 }
 
+func feasibleComponents(sel relationship.SelectorItem, comps []*component.ComponentDefinition) []*component.ComponentDefinition {
+	var out []*component.ComponentDefinition
+	for _, comp := range comps {
+		if isRelationshipFeasible(sel, comp) {
+			out = append(out, comp)
+		}
+	}
+	return out
+}
+
 // matchComponentPairs finds all matching component pairs for a given from/to selector pair.
 func matchComponentPairs(
 	fromSel, toSel relationship.SelectorItem,
@@ -649,15 +659,12 @@ func matchComponentPairs(
 ) []*relationship.RelationshipDefinition {
 	var results []*relationship.RelationshipDefinition
 
-	for _, compFrom := range comps {
-		if !isRelationshipFeasible(fromSel, compFrom) {
-			continue
-		}
-		for _, compTo := range comps {
+	fromComps := feasibleComponents(fromSel, comps)
+	toComps := feasibleComponents(toSel, comps)
+
+	for _, compFrom := range fromComps {
+		for _, compTo := range toComps {
 			if compFrom.ID == compTo.ID {
-				continue
-			}
-			if !isRelationshipFeasible(toSel, compTo) {
 				continue
 			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
