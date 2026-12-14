@@ -1,0 +1,78 @@
+import React from 'react';
+import { configureStore } from '@reduxjs/toolkit';
+import { render, screen, within } from '@testing-library/react';
+import { Provider } from 'react-redux';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
+import api from '@/rtk-query/telemetryGrafana';
+import BoardView from './BoardView';
+
+vi.hoisted(() => vi.stubEnv('RTK_MESHERY_ENDPOINT_PREFIX', 'http://localhost'));
+afterAll(() => vi.unstubAllEnvs());
+afterEach(() => vi.unstubAllGlobals());
+
+vi.mock('@sistent/sistent', () => {
+  const Container = ({ children, role }: React.ComponentProps<'div'>) => (
+    <div role={role}>{children}</div>
+  );
+  return {
+    Box: Container,
+    Card: ({ children }: React.PropsWithChildren) => <article>{children}</article>,
+    CardContent: Container,
+    CardHeader: () => null,
+    Chip: () => null,
+    CircularProgress: () => null,
+    Collapse: Container,
+    DeleteIcon: () => null,
+    ExpandMoreIcon: () => null,
+    IconButton: Container,
+    Tooltip: Container,
+    Typography: Container,
+    WarningIcon: () => null,
+    styled: (component: React.ElementType) => () => component,
+    useTheme: () => ({ palette: { warning: {} } }),
+  };
+});
+
+it.each([1, 2])('renders the surviving stat when batch %i returns an empty 200', async (failAt) => {
+  const board = { uid: 'node', title: 'Node' };
+  const target = (refId: string) => ({ refId, expr: 'up' });
+  const panels = [
+    { id: 1, type: 'stat', targets: Array.from({ length: 199 }, (_, i) => target(String(i))) },
+    { id: 42, type: 'stat', targets: [target('A'), target('B')] },
+  ];
+  let batches = 0;
+  vi.stubGlobal('fetch', async (request: Request) => {
+    if (request.url.endsWith('/datasources')) return Response.json([]);
+    if (request.url.endsWith('/boards/node')) return Response.json({ ...board, panels });
+    if (++batches === failAt) return new Response(null, { status: 200 });
+    const { queries } = await request.json();
+    return Response.json({
+      results: queries.map(({ id }: { id: string }) => ({
+        id,
+        response: {
+          data: { result: [{ metric: { __name__: id }, values: [[100, '7']] }] },
+        },
+      })),
+    });
+  });
+  const store = configureStore({
+    reducer: { [api.reducerPath]: api.reducer },
+    middleware: (defaults) => defaults().concat(api.middleware),
+  });
+  render(
+    <Provider store={store}>
+      <BoardView
+        connectionID="production"
+        board={board}
+        timeWindow={{ start: 100, end: 400, step: 15 }}
+        onRemove={vi.fn()}
+      />
+    </Provider>,
+  );
+
+  const series = await screen.findByText(failAt === 1 ? '42:B' : '42:A');
+  const panel = within(series.closest('article')!);
+  expect(panel.getByText('7.00')).toBeVisible();
+  expect(panel.getByRole('alert')).toHaveTextContent('Some panel queries failed.');
+  expect(batches).toBe(2);
+});

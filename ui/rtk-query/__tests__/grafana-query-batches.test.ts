@@ -58,7 +58,9 @@ describe('Grafana board query batches', () => {
     const { results } = await result;
     expect(results).toEqual(
       queries.map((q, i) =>
-        (i < 200 ? 1 : 2) === failAt ? { id: q.id, error: expect.any(String) } : success(q),
+        (i < 200 ? 1 : 2) === failAt
+          ? expect.objectContaining({ id: q.id, error: expect.any(String) })
+          : success(q),
       ),
     );
   });

@@ -45,6 +45,7 @@ interface PanelState {
   series: ChartSeries[];
   loading: boolean;
   error: string | null;
+  batchFailed?: boolean;
 }
 
 const Section = styled(Box)(({ theme }) => ({
@@ -148,11 +149,10 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
   });
 
   // Index batch results by query id for distribution to panels.
-  const resultsById = useMemo(() => {
-    const map = new Map<string, { response?: any; error?: string }>();
-    for (const r of (batchData as any)?.results ?? []) map.set(r.id, r);
-    return map;
-  }, [batchData]);
+  const resultsById = useMemo(
+    () => new Map(batchData?.results.map((r) => [r.id, r] as const)),
+    [batchData],
+  );
 
   // Compute each panel's series / loading / error from the shared batch result.
   const panelStates = useMemo(() => {
@@ -166,16 +166,18 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
       }
       const series: ChartSeries[] = [];
       let error: string | null = batchError ? 'Failed to load panel data' : null;
+      let batchFailed = false;
       for (const t of targets) {
         const r = resultsById.get(t.id);
         if (!r) continue;
         if (r.error) {
+          if (r.batchFailed) batchFailed = true;
           error = error ?? r.error;
           continue;
         }
         series.push(...parsePromMatrix(r.response, t.legendFormat));
       }
-      states.set(panel.id, { series, loading: batchFetching, error });
+      states.set(panel.id, { series, loading: batchFetching, error, batchFailed });
     }
     return states;
   }, [fullBoard, resolved, resultsById, batchFetching, batchError]);
@@ -238,11 +240,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         ) : (
           <PanelGrid>
             {fullBoard.panels.map((panel) => {
-              const state = panelStates.get(panel.id) ?? {
-                series: [],
-                loading: batchFetching,
-                error: null,
-              };
+              const state = panelStates.get(panel.id)!;
               return (
                 <Box
                   key={panel.id}
@@ -257,6 +255,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
                     series={state.series}
                     loading={state.loading}
                     error={state.error}
+                    showDataOnError={!!state.batchFailed && !batchError}
                   />
                 </Box>
               );
