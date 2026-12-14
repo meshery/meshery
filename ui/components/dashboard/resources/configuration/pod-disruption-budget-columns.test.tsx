@@ -74,7 +74,12 @@ describe('buildPodDisruptionBudgetColumns', () => {
       workloadType: 'PodDisruptionBudget',
       ping: () => {},
     });
-    for (const label of ['Min Available', 'Max Unavailable', 'Current Healthy', 'Desired Healthy']) {
+    for (const label of [
+      'Min Available',
+      'Max Unavailable',
+      'Current Healthy',
+      'Desired Healthy',
+    ]) {
       const col = cfg.columns.find((c: any) => c.label === label);
       expect(col).toBeDefined();
       const { container } = render(<>{col!.options.customBodyRender('{invalid')}</>);
