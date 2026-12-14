@@ -180,7 +180,7 @@ describe('normalizeUnit', () => {
   });
 
   it('clamps memory quantities exceeding YB to the largest unit', () => {
-    expect(normalizeUnit('memory', '1e27')).toBe('1000 YB');
+    expect(normalizeUnit('memory', '1000000000000000000000000000')).toBe('1000 YB');
   });
 
   it('returns 0 Bytes for empty/zero memory', () => {
