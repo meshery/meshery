@@ -431,8 +431,10 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 
 	err := req.ParseForm()
 	if err != nil {
-		h.log.Error(ErrGetConnections(err))
-		writeMeshkitError(w, ErrGetConnections(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrParseForm(err))
+		}
+		writeMeshkitError(w, ErrParseForm(err), http.StatusBadRequest)
 		return
 	}
 

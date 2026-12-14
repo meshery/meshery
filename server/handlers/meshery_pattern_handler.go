@@ -728,8 +728,10 @@ func (h *Handler) GetMesheryPatternsHandler(
 	includeMetrics := q.Get("metrics")
 	err := r.ParseForm() // necessary to get r.Form["visibility"], i.e, ?visibility=public&visbility=private
 	if err != nil {
-		h.log.Error(ErrFetchPattern(err))
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		if h.log != nil {
+			h.log.Error(ErrParseForm(err))
+		}
+		writeMeshkitError(rw, ErrParseForm(err), http.StatusBadRequest)
 		return
 	}
 	filter := struct {
