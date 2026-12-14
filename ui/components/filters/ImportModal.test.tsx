@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -41,10 +41,10 @@ describe('ImportModal', () => {
   it('renders the modal with title "Import Filter" and styled header icon', () => {
     render(<ImportModal handleClose={() => {}} handleImportFilter={() => {}} />);
     expect(screen.getByTestId('modal')).toHaveAttribute('data-title', 'Import Filter');
-    expect(screen.getByTestId('filter-icon')).toHaveStyle({
+    const headerIcon = within(screen.getByTestId('modal-header-icon')).getByTestId('filter-icon');
+    expect(headerIcon).toHaveStyle({
       height: '24px',
       width: '24px',
-      fontSize: '1.45rem',
     });
     expect(screen.getByTestId('rjsf-modal')).toBeInTheDocument();
   });
