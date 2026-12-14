@@ -428,7 +428,24 @@ func matchesEveryNonEmptyString(re *syntax.Regexp) bool {
 }
 
 func matchesAnyRune(re *syntax.Regexp) bool {
-	return re.Op == syntax.OpAnyChar || re.Op == syntax.OpAnyCharNotNL
+	if re.Op == syntax.OpAnyChar || re.Op == syntax.OpAnyCharNotNL {
+		return true
+	}
+	if re.Op != syntax.OpCharClass || len(re.Rune)%2 != 0 {
+		return false
+	}
+
+	coveredThrough := rune(-1)
+	for i := 0; i < len(re.Rune); i += 2 {
+		lo, hi := re.Rune[i], re.Rune[i+1]
+		if lo > coveredThrough+1 {
+			return false
+		}
+		if hi > coveredThrough {
+			coveredThrough = hi
+		}
+	}
+	return coveredThrough == rune(0x10FFFF)
 }
 
 // copyMatchSelector creates a deep copy of a MatchSelector, isolating MatchSelectorItem
