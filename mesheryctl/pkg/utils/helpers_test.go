@@ -1384,22 +1384,10 @@ func TestSetOverrideValues(t *testing.T) {
 	}
 }
 
-// TestSetOverrideValuesRenderedByChart renders the repository's Meshery chart
-// with the values `mesheryctl system start` passes to it, and checks the
-// environment variables the Meshery Server container gets.
-func TestSetOverrideValuesRenderedByChart(t *testing.T) {
-	values := SetOverrideValues(&config.Context{
-		Operator: "disabled",
-		EnvVars: map[string]any{
-			"playground": true,
-			"debug":      "0",
-			"port":       9081,
-			"big":        "1E5",
-			"event":      "mesheryLocal",
-			"note":       `say "hi"`,
-			"quoted":     `"hi"`,
-		},
-	}, "latest", "", "")
+// renderServerEnv renders the repository's Meshery chart with the given values
+// and returns the environment variables of the Meshery Server container.
+func renderServerEnv(t *testing.T, values map[string]any) map[string]any {
+	t.Helper()
 
 	meshery, err := loader.Load(filepath.Join("..", "..", "..", "install", "kubernetes", "helm", "meshery"))
 	if err != nil {
@@ -1439,21 +1427,83 @@ func TestSetOverrideValuesRenderedByChart(t *testing.T) {
 	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
 		env[e.Name] = e.Value
 	}
-	for name, want := range map[string]string{
+	return env
+}
+
+// assertServerEnv checks rendered environment variables. The wanted values are
+// strings, or nil for a null: Kubernetes refuses a bare boolean or number.
+func assertServerEnv(t *testing.T, env, want map[string]any) {
+	t.Helper()
+	for name, value := range want {
+		got, ok := env[name]
+		if !ok {
+			t.Errorf("env %s is missing, want %#v", name, value)
+		} else if got != value {
+			t.Errorf("env %s = %#v, want %#v", name, got, value)
+		}
+	}
+}
+
+// TestSetOverrideValuesRenderedByChart renders the chart with the values
+// `mesheryctl system start` passes to it. The quote marks SetOverrideValues puts
+// around booleans and numbers must not reach Meshery Server.
+func TestSetOverrideValuesRenderedByChart(t *testing.T) {
+	env := renderServerEnv(t, SetOverrideValues(&config.Context{
+		Operator: "disabled",
+		EnvVars: map[string]any{
+			"playground": true,
+			"debug":      "0",
+			"port":       9081,
+			"ratio":      "-1.5E3",
+			"event":      "mesheryLocal",
+			"note":       `say "hi"`,
+		},
+	}, "latest", "", ""))
+
+	assertServerEnv(t, env, map[string]any{
 		"DISABLE_OPERATOR": "true",
 		"PLAYGROUND":       "true",
 		"DEBUG":            "0",
 		"PORT":             "9081",
-		"BIG":              "1E5",
+		"RATIO":            "-1.5E3",
 		"EVENT":            "mesheryLocal",
 		"NOTE":             `say "hi"`,
-		"QUOTED":           `"hi"`,
-	} {
-		// Kubernetes only takes strings here, so a bare bool or number is wrong as well.
-		if env[name] != want {
-			t.Errorf("env %s = %#v, want %#v", name, env[name], want)
-		}
-	}
+	})
+}
+
+// TestPlainEnvValuesRenderedByChart renders the chart with env values as a Helm
+// user writes them, without mesheryctl. They must arrive unchanged.
+func TestPlainEnvValuesRenderedByChart(t *testing.T) {
+	env := renderServerEnv(t, map[string]any{"env": map[string]any{
+		"BOOLEAN":        true,
+		"NUMBER":         9081,
+		"BOOLEAN_TEXT":   "false",
+		"NUMBER_TEXT":    "0",
+		"EMPTY":          "",
+		"UNSET":          nil,
+		"JSON":           `{"name":"meshery"}`,
+		"QUOTED_END":     `say "hi"`,
+		"QUOTED_TEXT":    `"bar"`,
+		"QUOTED_VERSION": `"1.2.3"`,
+		"QUOTED_EMPTY":   `""`,
+		"QUOTED_BOOLEAN": `"true"`,
+	}})
+
+	assertServerEnv(t, env, map[string]any{
+		"BOOLEAN":        "true",
+		"NUMBER":         "9081",
+		"BOOLEAN_TEXT":   "false",
+		"NUMBER_TEXT":    "0",
+		"EMPTY":          "",
+		"UNSET":          nil,
+		"JSON":           `{"name":"meshery"}`,
+		"QUOTED_END":     `say "hi"`,
+		"QUOTED_TEXT":    `"bar"`,
+		"QUOTED_VERSION": `"1.2.3"`,
+		"QUOTED_EMPTY":   `""`,
+		// The one exception: the chart can't tell this from a value mesheryctl wrapped.
+		"QUOTED_BOOLEAN": "true",
+	})
 }
 
 // MockClient implements the client interface for testing
