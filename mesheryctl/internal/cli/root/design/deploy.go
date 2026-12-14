@@ -55,7 +55,12 @@ var deployDesignCmd = &cobra.Command{
 	Use:   "deploy",
 	Short: "Deploy design",
 	Long: `Command will trigger deploy of design.
-	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/deploy`,
+
+The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+its value is ignored and the source type is detected automatically. It will be removed in
+a future release.
+
+Find more information at: https://docs.meshery.io/reference/mesheryctl/design/deploy`,
 	Example: `
 // Deploy design by providing file path
 mesheryctl design deploy -f [filepath]

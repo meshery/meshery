@@ -15,7 +15,12 @@ Deploy design
 ## Synopsis
 
 Command will trigger deploy of design.
-	
+
+The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+its value is ignored and the source type is detected automatically. It will be removed in
+a future release.
+
+
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
