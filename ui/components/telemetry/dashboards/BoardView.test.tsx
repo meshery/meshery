@@ -38,6 +38,7 @@ it.each([
   [2, 'empty body'],
   [1, 'per-query errors'],
   [2, 'per-query errors'],
+  [1, 'omitted and ID-only results'],
 ] as const)('renders the surviving stat when batch %i returns %s', async (failAt, failure) => {
   const connectionId = '21dd6b64-38c6-410a-a061-e8da403cd3b9';
   const basePath = `/api/telemetry/grafana/${connectionId}`;
@@ -63,6 +64,11 @@ it.each([
     for (const { ds } of queries) expect(ds).toBe(datasource.uid);
     if (++batches === failAt) {
       if (failure === 'empty body') return new Response(null, { status: 200 });
+      if (failure === 'omitted and ID-only results') {
+        return Response.json({
+          results: [{ id: '1:1', error: 'Datasource unavailable' }, { id: '42:A' }],
+        });
+      }
       return Response.json({
         results: queries.map(({ id }: { id: string }) => ({ id, error: 'Datasource unavailable' })),
       });
@@ -95,7 +101,7 @@ it.each([
   const panel = within(series.closest('article')!);
   expect(panel.getByText('7.00')).toBeVisible();
   expect(panel.getByRole('alert')).toHaveTextContent('Some panel queries failed.');
-  if (failAt === 1 && failure === 'per-query errors') {
+  if (failAt === 1 && failure !== 'empty body') {
     expect(screen.getByText('Datasource unavailable')).toBeVisible();
   }
   expect(batches).toBe(2);

@@ -9,10 +9,18 @@ afterEach(() => vi.unstubAllGlobals());
 const connectionId = '21dd6b64-38c6-410a-a061-e8da403cd3b9';
 const window = { start: '100', end: '400', step: '15' };
 const query = (i: number) => ({ id: `${i}:A`, ds: 'prometheus', query: `metric_${i}` });
-const success = ({ id }: ReturnType<typeof query>) => ({ id, response: { status: 'success' } });
+type Query = ReturnType<typeof query>;
+const success = ({ id }: Query) => ({
+  id,
+  response: { status: 'success', data: { resultType: 'matrix', result: [] } },
+});
 
-function runBoard(count: number, failAt?: number, omitIds: string[] = []) {
-  const requests: ReturnType<typeof query>[][] = [];
+function runBoard(
+  count: number,
+  failAt?: number,
+  resultsFor: (queries: Query[]) => unknown[] = (queries) => queries.map(success),
+) {
+  const requests: Query[][] = [];
   vi.stubGlobal('fetch', async (request: Request) => {
     expect(request.method).toBe('POST');
     expect(new URL(request.url).pathname).toBe(
@@ -24,9 +32,7 @@ function runBoard(count: number, failAt?: number, omitIds: string[] = []) {
     if (queries.length > 200 || requests.length === failAt) {
       return Response.json({ error: 'Batch unavailable' }, { status: 400 });
     }
-    return Response.json({
-      results: queries.filter(({ id }: { id: string }) => !omitIds.includes(id)).map(success),
-    });
+    return Response.json({ results: resultsFor(queries) });
   });
   const store = configureStore({
     reducer: { [api.reducerPath]: api.reducer },
@@ -60,7 +66,9 @@ describe('Grafana board query batches', () => {
     'flags %i omitted IDs in the first batch and keeps other results',
     async (count) => {
       const missing = Array.from({ length: count }, (_, i) => query(i).id);
-      const { queries, result } = runBoard(201, undefined, missing);
+      const { queries, result } = runBoard(201, undefined, (batch) =>
+        batch.filter(({ id }) => !missing.includes(id)).map(success),
+      );
       await expect(result).resolves.toEqual({
         results: queries.map((q) =>
           missing.includes(q.id)
@@ -72,7 +80,12 @@ describe('Grafana board query batches', () => {
   );
 
   it('rejects a response with no requested IDs', async () => {
-    await expect(runBoard(1, undefined, [query(0).id]).result).rejects.toBeDefined();
+    await expect(runBoard(1, undefined, () => []).result).rejects.toBeDefined();
+  });
+
+  it('rejects when a failed batch is followed only by an unanswered ID', async () => {
+    const { result } = runBoard(201, 1, (batch) => batch.map(({ id }) => ({ id })));
+    await expect(result).rejects.toMatchObject({ status: 400 });
   });
 
   it.each([1, 2])('keeps successful targets when batch %i fails', async (failAt) => {

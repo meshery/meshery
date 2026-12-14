@@ -16,6 +16,7 @@ const base = (connectionID: string) => `telemetry/grafana/${connectionID}`;
 
 // Mirrors maxBatchQueries in server/handlers/telemetry_grafana_handler.go.
 const MAX_BATCH_QUERIES = 200;
+export const PANEL_LOAD_ERROR = 'Failed to load panel data';
 type BatchResult = { id: string; response?: unknown; error?: string };
 interface BatchArgs {
   connectionID: string;
@@ -101,7 +102,7 @@ const telemetryGrafanaApi = api.injectEndpoints({
           );
           for (const { id } of batch) {
             const item = byId.get(id);
-            if (item) {
+            if (item?.response != null || (typeof item?.error === 'string' && item.error.trim())) {
               hasResult = true;
               results.push(item);
             } else {
@@ -109,7 +110,7 @@ const telemetryGrafanaApi = api.injectEndpoints({
                 status: 'CUSTOM_ERROR' as const,
                 error: 'Invalid Grafana batch response',
               };
-              results.push({ id, error: 'Failed to load panel data' });
+              results.push({ id, error: PANEL_LOAD_ERROR });
             }
           }
         }

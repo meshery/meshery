@@ -14,6 +14,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import {
+  PANEL_LOAD_ERROR,
   useGetGrafanaBoardQuery,
   useGetGrafanaDatasourcesQuery,
   useQueryGrafanaRangeBatchQuery,
@@ -164,17 +165,21 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         continue;
       }
       const series: ChartSeries[] = [];
-      let error: string | null = batchError ? 'Failed to load panel data' : null;
+      let error: string | null = null;
       for (const t of targets) {
         const r = resultsById.get(t.id);
         if (!r) continue;
         if (r.error) {
-          error = error ?? r.error;
+          if (!error || error === PANEL_LOAD_ERROR) error = r.error;
           continue;
         }
         series.push(...parsePromMatrix(r.response, t.legendFormat));
       }
-      states.set(panel.id, { series, loading: batchFetching, error });
+      states.set(panel.id, {
+        series,
+        loading: batchFetching,
+        error: batchError ? PANEL_LOAD_ERROR : error,
+      });
     }
     return states;
   }, [fullBoard, resolved, resultsById, batchFetching, batchError]);
