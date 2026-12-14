@@ -32,7 +32,7 @@ vi.mock('../shared/Modal/Modal', () => ({
 }));
 
 vi.mock('../../public/static/img/drawer-icons/filter_svg', () => ({
-  default: (props: any) => <svg data-testid="filter-icon" {...props} />,
+  default: ({ style }: any) => <svg data-testid="filter-icon" style={style} />,
 }));
 
 import ImportModal from './ImportModal';
