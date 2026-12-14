@@ -9,20 +9,7 @@ import useKubernetesHook from '@/utils/hooks/useKubernetesHook';
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
-function safeJsonParse(value?: unknown) {
-  if (typeof value !== 'string') {
-    return value && typeof value === 'object' ? value : null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    return JSON.parse(trimmed);
-    } catch {
-    return null;
-  }
-}
+import { safeJsonParse } from '../../../../utils/json-utils';
 
 export const useStorageTableConfig = (
   switchView,
