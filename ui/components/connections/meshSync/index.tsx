@@ -203,7 +203,7 @@ export default function MeshSyncTable(props) {
           return (
             <SortableTableCell
               index={index}
-              columnData={{ ...column, name: 'name' }}
+              columnData={column}
               columnMeta={columnMeta}
               onSort={() => sortColumn(index)}
             />
@@ -294,7 +294,7 @@ export default function MeshSyncTable(props) {
           return (
             <SortableTableCell
               index={index}
-              columnData={{ ...column, name: 'namespace' }}
+              columnData={column}
               columnMeta={columnMeta}
               onSort={() => sortColumn(index)}
             />
@@ -369,7 +369,7 @@ export default function MeshSyncTable(props) {
           return (
             <SortableTableCell
               index={index}
-              columnData={{ ...column, name: 'creation_timestamp' }}
+              columnData={column}
               columnMeta={columnMeta}
               onSort={() => sortColumn(index)}
             />
@@ -485,6 +485,16 @@ export default function MeshSyncTable(props) {
     },
   ];
 
+  const [sortField, sortDirection] = sortOrder ? sortOrder.split(' ') : [];
+  const activeSortColumn = sortField
+    ? columns.find(
+        (col) =>
+          col.sortName === sortField ||
+          col.name === sortField ||
+          camelcaseToSnakecase(col.name) === sortField,
+      )
+    : undefined;
+
   const options = {
     filter: false,
     viewColumns: false,
@@ -498,10 +508,12 @@ export default function MeshSyncTable(props) {
     page,
     print: false,
     download: false,
-    sortOrder: {
-      name: sortOrder.split(' ')[0].replace('metadata.', ''),
-      direction: sortOrder.split(' ')[1],
-    },
+    sortOrder: sortField
+      ? {
+          name: activeSortColumn?.name ?? sortField,
+          direction: sortDirection,
+        }
+      : {},
     textLabels: {
       selectedRows: {
         text: 'connection(s) selected',
