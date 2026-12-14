@@ -74,9 +74,9 @@ and are available wherever that connection is used.
   example, if `region` contains `$primary` and `eu`, and `primary` is `us`, then
   `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}`
   to match either region as `(us|eu)`.
-- Query errors appear on the affected panels. If a batch request fails and
-  another batch returns data for the same panel, the panel displays the
-  available data with the message “Some panel queries failed.”
+- Query errors appear on the affected panels. If some queries fail or their results are missing,
+  a panel with data from other queries displays the available data with the
+  message “Some panel queries failed.”
 
 Each response from Grafana is limited to 16 MiB, including datasource query
 responses. Larger responses return an explicit error instead of partial JSON. If

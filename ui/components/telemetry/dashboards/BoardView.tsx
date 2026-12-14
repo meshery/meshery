@@ -45,7 +45,6 @@ interface PanelState {
   series: ChartSeries[];
   loading: boolean;
   error: string | null;
-  batchFailed?: boolean;
 }
 
 const Section = styled(Box)(({ theme }) => ({
@@ -166,18 +165,16 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
       }
       const series: ChartSeries[] = [];
       let error: string | null = batchError ? 'Failed to load panel data' : null;
-      let batchFailed = false;
       for (const t of targets) {
         const r = resultsById.get(t.id);
         if (!r) continue;
         if (r.error) {
-          if (r.batchFailed) batchFailed = true;
           error = error ?? r.error;
           continue;
         }
         series.push(...parsePromMatrix(r.response, t.legendFormat));
       }
-      states.set(panel.id, { series, loading: batchFetching, error, batchFailed });
+      states.set(panel.id, { series, loading: batchFetching, error });
     }
     return states;
   }, [fullBoard, resolved, resultsById, batchFetching, batchError]);
@@ -255,7 +252,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
                     series={state.series}
                     loading={state.loading}
                     error={state.error}
-                    showDataOnError={!!state.batchFailed && !batchError}
+                    showDataOnError={!batchError}
                   />
                 </Box>
               );

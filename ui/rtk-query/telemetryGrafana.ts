@@ -16,7 +16,7 @@ const base = (connectionID: string) => `telemetry/grafana/${connectionID}`;
 
 // Mirrors maxBatchQueries in server/handlers/telemetry_grafana_handler.go.
 const MAX_BATCH_QUERIES = 200;
-type BatchResult = { id: string; response?: unknown; error?: string; batchFailed?: true };
+type BatchResult = { id: string; response?: unknown; error?: string };
 interface BatchArgs {
   connectionID: string;
   start: string;
@@ -87,27 +87,33 @@ const telemetryGrafanaApi = api.injectEndpoints({
 
         const results: BatchResult[] = [];
         let firstError;
-        let hasSuccessfulBatch = false;
+        let hasResult = false;
         // Each request already fans out on the server. Send batches sequentially.
         for (let offset = 0; offset < queries.length; offset += MAX_BATCH_QUERIES) {
           signal.throwIfAborted();
           const batch = queries.slice(offset, offset + MAX_BATCH_QUERIES);
           const response = await fetchBatch(batch);
           const items = (response.data as { results?: BatchResult[] } | null)?.results;
-          if (response.error || !Array.isArray(items)) {
-            firstError ??= response.error ?? {
-              status: 'CUSTOM_ERROR' as const,
-              error: 'Invalid Grafana batch response',
-            };
-            for (const { id } of batch) {
-              results.push({ id, error: 'Failed to load panel data', batchFailed: true });
+          const byId = new Map(
+            !response.error && Array.isArray(items)
+              ? items.map((item) => [item?.id, item] as const)
+              : [],
+          );
+          for (const { id } of batch) {
+            const item = byId.get(id);
+            if (item) {
+              hasResult = true;
+              results.push(item);
+            } else {
+              firstError ??= response.error ?? {
+                status: 'CUSTOM_ERROR' as const,
+                error: 'Invalid Grafana batch response',
+              };
+              results.push({ id, error: 'Failed to load panel data' });
             }
-          } else {
-            hasSuccessfulBatch = true;
-            results.push(...items);
           }
         }
-        if (firstError && !hasSuccessfulBatch) return { error: firstError };
+        if (firstError && !hasResult) return { error: firstError };
         return { data: { results } };
       },
     }),

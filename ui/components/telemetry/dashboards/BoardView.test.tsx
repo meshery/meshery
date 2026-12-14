@@ -33,7 +33,12 @@ vi.mock('@sistent/sistent', () => {
   };
 });
 
-it.each([1, 2])('renders the surviving stat when batch %i returns an empty 200', async (failAt) => {
+it.each([
+  [1, 'empty body'],
+  [2, 'empty body'],
+  [1, 'per-query errors'],
+  [2, 'per-query errors'],
+] as const)('renders the surviving stat when batch %i returns %s', async (failAt, failure) => {
   const connectionId = '21dd6b64-38c6-410a-a061-e8da403cd3b9';
   const basePath = `/api/telemetry/grafana/${connectionId}`;
   const datasource = { uid: 'prom-node', name: 'Node metrics', type: 'prometheus' };
@@ -56,7 +61,12 @@ it.each([1, 2])('renders the surviving stat when batch %i returns an empty 200',
     expect(pathname).toBe(`${basePath}/query_range_batch`);
     const { queries } = await request.json();
     for (const { ds } of queries) expect(ds).toBe(datasource.uid);
-    if (++batches === failAt) return new Response(null, { status: 200 });
+    if (++batches === failAt) {
+      if (failure === 'empty body') return new Response(null, { status: 200 });
+      return Response.json({
+        results: queries.map(({ id }: { id: string }) => ({ id, error: 'Datasource unavailable' })),
+      });
+    }
     return Response.json({
       results: queries.map(({ id }: { id: string }) => ({
         id,
@@ -85,5 +95,8 @@ it.each([1, 2])('renders the surviving stat when batch %i returns an empty 200',
   const panel = within(series.closest('article')!);
   expect(panel.getByText('7.00')).toBeVisible();
   expect(panel.getByRole('alert')).toHaveTextContent('Some panel queries failed.');
+  if (failAt === 1 && failure === 'per-query errors') {
+    expect(screen.getByText('Datasource unavailable')).toBeVisible();
+  }
   expect(batches).toBe(2);
 });
