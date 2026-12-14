@@ -70,7 +70,13 @@ In `meshery/meshery`, the repository Actions policy **Allow pull_request_target 
 | `label-commenter.yml` | Comments when a label is added to a pull request |
 | `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
 
-When you add a workflow that uses `pull_request_target`, or add another event to one listed above, add its path or event to that policy in the same change, or the workflow will not start. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. Use `pull_request` instead wherever the workflow does not need a write token on fork pull requests.
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`.
+
+The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
+
+1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow does not need a write token on fork pull requests.
+2. The administrator updates the policy before the workflow merges, or right after it.
+3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
 
 A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
 
