@@ -1,6 +1,8 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PINNED_NAV_ITEMS_STORAGE_KEY } from '@/utils/hooks/usePinnedNavItems';
 
 const dispatchMock = vi.fn();
 const useMediaQueryMock = vi.fn(() => false);
@@ -9,10 +11,12 @@ const stateContainer: {
   isDrawerCollapsed: boolean;
   catalogVisibility: boolean;
   meshAdapters: any[];
+  extraComponents: any[];
 } = {
   isDrawerCollapsed: false,
   catalogVisibility: true,
   meshAdapters: [],
+  extraComponents: [],
 };
 
 vi.mock('react-redux', () => ({
@@ -33,7 +37,18 @@ vi.mock('next/router', () => ({
 }));
 
 vi.mock('next/link', () => ({
-  default: ({ href, children }: any) => <a href={href}>{children}</a>,
+  default: ({ href, children, onClick, ...props }: any) => (
+    <a
+      href={href}
+      onClick={(e) => {
+        e.preventDefault();
+        onClick?.(e);
+      }}
+      {...props}
+    >
+      {children}
+    </a>
+  ),
 }));
 
 vi.mock('@sistent/sistent', () => ({
@@ -114,7 +129,10 @@ vi.mock('../../../utils/disabledComponents', () => ({
     isNavigatorComponentEnabled() {
       return true;
     }
-    providerCapabilities = [];
+    providerPayload = {
+      providerCapabilities: [{ feature: 'persist-meshery-patterns' }],
+    };
+    providerCapabilities = [{ feature: 'persist-meshery-patterns' }];
   },
 }));
 
@@ -167,7 +185,16 @@ vi.mock('../../general/style', () => {
     NavigatorListItemIII: make(),
     RootDiv: make(),
     SecondaryDivider: make(),
-    SideBarListItem: make(),
+    SideBarListItem: ({ children, component: Component, href, onClick, ...props }: any) =>
+      Component ? (
+        <Component href={href} onClick={onClick} {...props}>
+          {children}
+        </Component>
+      ) : (
+        <div onClick={onClick} {...props}>
+          {children}
+        </div>
+      ),
     SideBarText: make(),
     StyledListItem: ({ children, component, onClick, ...props }: any) => {
       const Comp = component || 'div';
@@ -290,6 +317,7 @@ vi.mock('./navigatorComponents', () => ({
         },
       ],
     },
+    ...stateContainer.extraComponents,
   ],
 }));
 
@@ -297,11 +325,13 @@ import Navigator from './Navigator';
 
 describe('Navigator', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     dispatchMock.mockReset();
     useMediaQueryMock.mockReset().mockReturnValue(false);
     stateContainer.isDrawerCollapsed = false;
     stateContainer.catalogVisibility = true;
     stateContainer.meshAdapters = [];
+    stateContainer.extraComponents = [];
   });
 
   it('renders the sidebar drawer wrapper and logo', () => {
@@ -377,5 +407,206 @@ describe('Navigator', () => {
     expect(kanvasIcon.style.transform).toBe('');
     expect(kanvasIcon.style.top).toBe('');
     expect(kanvasIcon.style.right).toBe('');
+  });
+
+  describe('Navigator Favorites integration', () => {
+    const lifecycleCategory = (extraChildren: any[] = []) => ({
+      id: 'LIFECYCLE',
+      title: 'Lifecycle',
+      icon: <span data-testid="lifecycle-icon">L</span>,
+      href: '/management/connections',
+      show: true,
+      link: true,
+      submenu: true,
+      children: [
+        {
+          id: 'SERVICE_MESH',
+          title: 'Adapters',
+          icon: <span data-testid="adapters-icon">A</span>,
+          href: '/management/adapter',
+          show: true,
+          link: true,
+        },
+        ...extraChildren,
+      ],
+    });
+
+    it('pins, unpins from Favorites, and updates localStorage and aria metadata', async () => {
+      render(<Navigator />);
+      await screen.findByTestId('config-icon');
+
+      const pinButton = screen.getByTestId('pin-button-DASHBOARD');
+      expect(pinButton).toHaveAttribute('aria-pressed', 'false');
+      expect(pinButton).toHaveAttribute('aria-label', 'Pin Dashboard to Favorites');
+
+      fireEvent.click(pinButton);
+      const favoriteItem = await screen.findByTestId('favorite-DASHBOARD');
+      expect(favoriteItem.closest('a')).toHaveAttribute('href', '/');
+      expect(pinButton).toHaveAttribute('aria-pressed', 'true');
+      expect(pinButton).toHaveAttribute('aria-label', 'Unpin Dashboard from Favorites');
+      expect(JSON.parse(window.localStorage.getItem(PINNED_NAV_ITEMS_STORAGE_KEY)!)).toEqual([
+        'DASHBOARD',
+      ]);
+
+      fireEvent.click(screen.getByTestId('unpin-button-DASHBOARD'));
+      expect(screen.queryByTestId('favorite-DASHBOARD')).not.toBeInTheDocument();
+      expect(screen.getByTestId('favorites-empty-state')).toBeInTheDocument();
+      expect(JSON.parse(window.localStorage.getItem(PINNED_NAV_ITEMS_STORAGE_KEY)!)).toEqual([]);
+    });
+
+    it('persists across remount, preserves order, deduplicates, and preserves unresolved IDs in storage', async () => {
+      window.localStorage.setItem(
+        PINNED_NAV_ITEMS_STORAGE_KEY,
+        JSON.stringify(['CATALOG', 'DASHBOARD', 'DASHBOARD', 'NON_EXISTENT_ID']),
+      );
+
+      const { unmount } = render(<Navigator />);
+      await screen.findByTestId('favorite-CATALOG');
+      expect(screen.getAllByTestId('favorite-DASHBOARD')).toHaveLength(1);
+      expect(screen.queryByTestId('favorite-NON_EXISTENT_ID')).not.toBeInTheDocument();
+      expect(
+        screen.getAllByTestId(/^favorite-/).map((el) => el.getAttribute('data-testid')),
+      ).toEqual(['favorite-CATALOG', 'favorite-DASHBOARD']);
+      expect(JSON.parse(window.localStorage.getItem(PINNED_NAV_ITEMS_STORAGE_KEY)!)).toContain(
+        'NON_EXISTENT_ID',
+      );
+
+      unmount();
+      render(<Navigator />);
+      expect(await screen.findByTestId('favorite-CATALOG')).toBeInTheDocument();
+    });
+
+    it('supports keyboard Enter/Space toggling and hides pin controls when collapsed', async () => {
+      const user = userEvent.setup();
+      render(<Navigator />);
+      await screen.findByTestId('config-icon');
+
+      const pinButton = screen.getByTestId('pin-button-DASHBOARD');
+      pinButton.focus();
+      await user.keyboard('{Enter}');
+      expect(await screen.findByTestId('favorite-DASHBOARD')).toBeInTheDocument();
+      expect(pinButton).toHaveAttribute('aria-pressed', 'true');
+
+      await user.keyboard('{ }');
+      expect(screen.queryByTestId('favorite-DASHBOARD')).not.toBeInTheDocument();
+      expect(pinButton).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('pins nested children, places pin buttons directly inside unique row wrappers, and gates on show/collapsed state', async () => {
+      stateContainer.extraComponents = [
+        {
+          id: 'HIDDEN_LEAF',
+          title: 'Hidden Leaf',
+          href: '/hidden',
+          show: false,
+          link: true,
+        },
+        {
+          id: 'UNDEFINED_SHOW_LEAF',
+          title: 'Undefined Show Leaf',
+          href: '/undef',
+          link: true,
+        },
+      ];
+
+      const { unmount } = render(<Navigator />);
+      await screen.findByTestId('config-icon');
+
+      expect(screen.queryByTestId('pin-button-HIDDEN_LEAF')).not.toBeInTheDocument();
+      expect(screen.getByTestId('pin-button-UNDEFINED_SHOW_LEAF')).toBeInTheDocument();
+      expect(screen.queryByTestId('pin-button-Designs')).not.toBeInTheDocument();
+
+      const topPin = screen.getByTestId('pin-button-DASHBOARD');
+      const topWrapper = screen.getByTestId('nav-row-DASHBOARD');
+      expect(topWrapper).toHaveAttribute('data-nav-row-wrapper');
+      expect(topPin.parentElement).toBe(topWrapper);
+
+      fireEvent.click(screen.getByTestId('CONFIGURATION'));
+      const designsPin = await screen.findByTestId('pin-button-Designs');
+      const designsWrapper = await screen.findByTestId('nav-row-Designs');
+      expect(designsWrapper).toHaveAttribute('data-nav-row-wrapper');
+      expect(designsPin.parentElement).toBe(designsWrapper);
+
+      fireEvent.click(designsPin);
+      expect(await screen.findByTestId('favorite-Designs')).toBeInTheDocument();
+      expect(screen.getAllByTestId('nav-row-Designs')).toHaveLength(1);
+      expect(screen.getAllByTestId('favorites-row-Designs')).toHaveLength(1);
+
+      unmount();
+      stateContainer.isDrawerCollapsed = true;
+      render(<Navigator />);
+      await screen.findByTestId('favorite-Designs');
+      expect(screen.queryByTestId('pin-button-DASHBOARD')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('unpin-button-Designs')).not.toBeInTheDocument();
+    });
+
+    it('pins static Adapters (SERVICE_MESH) to /management/adapter without attaching production meshAdapters', async () => {
+      stateContainer.extraComponents = [lifecycleCategory()];
+      stateContainer.meshAdapters = [{ name: 'Istio', adapterLocation: 'meshery-istio:10000' }];
+
+      render(<Navigator />);
+      await screen.findByTestId('lifecycle-icon');
+      fireEvent.click(screen.getByTestId('LIFECYCLE'));
+
+      const adaptersPin = await screen.findByTestId('pin-button-SERVICE_MESH');
+      expect(screen.queryByTestId('pin-button-meshery-istio:10000')).not.toBeInTheDocument();
+
+      fireEvent.click(adaptersPin);
+      const favoriteItem = await screen.findByTestId('favorite-SERVICE_MESH');
+      expect(favoriteItem.closest('a')).toHaveAttribute('href', '/management/adapter');
+    });
+
+    it.each([
+      ['canonical adapterLocation', 'meshery-istio:10000'],
+      ['special URL characters', 'http://localhost:10000/istio?env=dev&mode=a#1'],
+    ])('encodes %s for synthetic dynamic adapter children', async (_label, location) => {
+      stateContainer.extraComponents = [
+        lifecycleCategory([
+          {
+            id: 'Istio',
+            title: 'Istio',
+            href: '/management/adapter',
+            show: true,
+            link: true,
+          },
+        ]),
+      ];
+      stateContainer.meshAdapters = [{ name: 'Istio', adapterLocation: location }];
+
+      render(<Navigator />);
+      await screen.findByTestId('lifecycle-icon');
+      fireEvent.click(screen.getByTestId('LIFECYCLE'));
+
+      fireEvent.click(await screen.findByTestId(`pin-button-${location}`));
+      const favoriteItem = await screen.findByTestId(`favorite-${location}`);
+      expect(favoriteItem.closest('a')).toHaveAttribute(
+        'href',
+        `/management/adapter?adapter=${encodeURIComponent(location)}`,
+      );
+      expect(JSON.parse(window.localStorage.getItem(PINNED_NAV_ITEMS_STORAGE_KEY)!)).toEqual([
+        location,
+      ]);
+    });
+
+    it('skips dynamic adapter entries with missing or blank adapterLocation', async () => {
+      stateContainer.extraComponents = [
+        lifecycleCategory([
+          { id: 'Istio', title: 'Istio', href: '/management/adapter', show: true, link: true },
+        ]),
+      ];
+      stateContainer.meshAdapters = [
+        { name: 'Istio' },
+        { name: 'Istio', adapterLocation: '' },
+        { name: 'Istio', adapterLocation: '   ' },
+      ];
+
+      render(<Navigator />);
+      await screen.findByTestId('lifecycle-icon');
+      fireEvent.click(screen.getByTestId('LIFECYCLE'));
+
+      expect(screen.queryByTestId('pin-button-undefined')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('pin-button-')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('pin-button-   ')).not.toBeInTheDocument();
+    });
   });
 });

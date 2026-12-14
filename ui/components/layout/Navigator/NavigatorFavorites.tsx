@@ -122,8 +122,9 @@ export const NavigatorFavorites: React.FC<NavigatorFavoritesProps> = ({
           return (
             <NavRowWrapper
               key={`favorite-${item.id}`}
+              show={item.show}
               data-nav-row-wrapper
-              data-testid={`nav-row-${item.id}`}
+              data-testid={`favorites-row-${item.id}`}
             >
               <SideBarListItem
                 dense

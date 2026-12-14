@@ -1,6 +1,5 @@
 import React from 'react';
 import { CustomTooltip, FavoriteIcon, IconButton, styled } from '@sistent/sistent';
-import { RootDiv } from '../../general/style';
 
 export interface PinToggleButtonProps {
   id: string;
@@ -14,8 +13,29 @@ interface StyledPinButtonProps {
   pinned?: boolean;
 }
 
-export const NavRowWrapper = styled(RootDiv)(() => ({
+export const NavRowWrapper = styled('div', {
+  shouldForwardProp: (prop) => prop !== 'show',
+})<{ show?: boolean }>(({ show }) => ({
   position: 'relative',
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  ...(show === false && {
+    cursor: 'not-allowed',
+  }),
+  '& > :first-of-type': {
+    flex: '1 1 0%',
+    minWidth: 0,
+    width: 'auto',
+  },
+  '& > ul, & > .MuiCollapse-root': {
+    flexBasis: '100%',
+    width: '100%',
+  },
+  '& .MuiListItemIcon-root svg': {
+    width: '19.36px',
+    height: '19.36px',
+  },
   '&:hover > [data-pin-toggle], &:focus-within > [data-pin-toggle]': {
     opacity: 1,
   },
@@ -24,11 +44,8 @@ export const NavRowWrapper = styled(RootDiv)(() => ({
 export const StyledPinButton = styled(IconButton, {
   shouldForwardProp: (prop) => prop !== 'pinned',
 })<StyledPinButtonProps>(({ theme, pinned }) => ({
-  position: 'absolute',
-  right: 12,
-  top: '50%',
-  transform: 'translateY(-50%)',
-  zIndex: 2,
+  flexShrink: 0,
+  marginRight: 8,
   background: 'transparent',
   border: 'none',
   borderRadius: 4,

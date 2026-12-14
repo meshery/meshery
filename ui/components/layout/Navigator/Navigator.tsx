@@ -128,18 +128,27 @@ const getLeafNavigatorItems = (items) => {
 };
 
 const buildAdapterChildren = (meshAdapters, category) => {
+  if (!Array.isArray(meshAdapters) || typeof category !== 'string') {
+    return [];
+  }
   const normalizedCategory = category.toLowerCase();
 
   return meshAdapters.reduce((children, adapter) => {
-    if (adapter.name.toLowerCase() !== normalizedCategory) {
+    if (typeof adapter?.name !== 'string' || adapter.name.toLowerCase() !== normalizedCategory) {
+      return children;
+    }
+
+    const adapterLocation =
+      typeof adapter.adapterLocation === 'string' ? adapter.adapterLocation : '';
+    if (!adapterLocation.trim()) {
       return children;
     }
 
     children.push({
-      id: adapter.adapter_location,
+      id: adapterLocation,
       icon: <RemoveIcon />,
-      href: `/management?adapter=${adapter.adapter_location}`,
-      title: `Management - ${adapter.adapter_location}`,
+      href: `/management/adapter?adapter=${encodeURIComponent(adapterLocation)}`,
+      title: `Management - ${adapterLocation}`,
       link: true,
       show: true,
     });
@@ -632,7 +641,12 @@ const NavigatorContent = () => {
               showc !== false;
 
             return (
-              <NavRowWrapper key={idc} data-nav-row-wrapper data-testid={`nav-row-${idc}`}>
+              <NavRowWrapper
+                key={idc}
+                show={showc}
+                data-nav-row-wrapper
+                data-testid={`nav-row-${idc}`}
+              >
                 <ListItemComponent
                   {...(isLifecycleGroup
                     ? {
@@ -775,7 +789,12 @@ const NavigatorContent = () => {
             const hasChildren = Array.isArray(children) && children.length > 0;
             const isPinnable = !hasChildren && Boolean(link) && Boolean(href) && show !== false;
             return (
-              <NavRowWrapper key={childId} data-nav-row-wrapper data-testid={`nav-row-${childId}`}>
+              <NavRowWrapper
+                key={childId}
+                show={show}
+                data-nav-row-wrapper
+                data-testid={`nav-row-${childId}`}
+              >
                 <SideBarListItem
                   dense
                   key={childId}
