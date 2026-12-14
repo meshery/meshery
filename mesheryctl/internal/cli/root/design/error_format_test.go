@@ -60,7 +60,7 @@ func TestErrUndeployDesignDetail(t *testing.T) {
 	})
 
 	t.Run("non-nil error threads custom error message as detail", func(t *testing.T) {
-		customMsg := "Usage: mesheryctl design undeploy -f [filepath]"
+		customMsg := "Usage: mesheryctl design undeploy -f [file | URL]"
 		err := ErrUndeployDesign(errors.New(customMsg))
 		if got := meshkiterrors.GetLDescription(err); got != customMsg {
 			t.Errorf("expected custom detail %q, got %q", customMsg, got)
