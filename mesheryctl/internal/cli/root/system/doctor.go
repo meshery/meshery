@@ -127,15 +127,6 @@ mesheryctl system doctor`,
 	},
 }
 
-// doctorVerdict builds the consolidated summary line and the error that
-// `system doctor` returns, from the number of issues the checks logged
-// (failure) and the errors they returned.
-//
-// Logged-only issues increment failure and return nil. Separate errors that
-// accompany logged output are returned in checkErrors, so the total counts both
-// sources. The returned error is non-nil whenever any issue was found —
-// including logged-only failures that carry no returned error — so the printed
-// verdict and the process exit status can never disagree.
 // doctorContextSummary renders the doctor header from a single resolved context
 // so the context name, endpoint, platform, provider and token state all describe
 // the same effective context (honouring --context and --platform) instead of
@@ -143,11 +134,11 @@ mesheryctl system doctor`,
 func doctorContextSummary(name string, ctx *config.Context) string {
 	var b strings.Builder
 	b.WriteString("Meshery Doctor\n--------------")
-	b.WriteString(fmt.Sprintf("\nContext  : %s", name))
-	b.WriteString(fmt.Sprintf("\nPlatform : %s", ctx.GetPlatform()))
-	b.WriteString(fmt.Sprintf("\nEndpoint : %s", ctx.GetEndpoint()))
+	fmt.Fprintf(&b, "\nContext  : %s", name)
+	fmt.Fprintf(&b, "\nPlatform : %s", ctx.GetPlatform())
+	fmt.Fprintf(&b, "\nEndpoint : %s", ctx.GetEndpoint())
 	if ctx.Provider != "" {
-		b.WriteString(fmt.Sprintf("\nProvider : %s", ctx.Provider))
+		fmt.Fprintf(&b, "\nProvider : %s", ctx.Provider)
 	}
 	if ctx.Token != "" {
 		b.WriteString("\nToken    : configured")
@@ -157,6 +148,8 @@ func doctorContextSummary(name string, ctx *config.Context) string {
 	return b.String()
 }
 
+// doctorVerdict counts logged failures and returned errors separately so that
+// even a check that logs an issue and returns nil affects the exit status.
 func doctorVerdict(failure int, checkErrors []error) (string, error) {
 	issues := failure + len(checkErrors)
 	if issues == 0 {

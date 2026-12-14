@@ -549,11 +549,8 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		}
 	}
 
-	// Evaluate the server version in a nested scope so that, in doctor mode
-	// (PrintLogs), a malformed or unavailable server response is logged and
-	// counted but does not abort the function - the independent mesheryctl
-	// version check below must still run. In check mode the error is returned
-	// unchanged.
+	// With PrintLogs enabled, both system check and system doctor report server
+	// response errors and continue to the independent CLI version check.
 	if !skipServerLogs {
 		serverErr := func() error {
 			data, err := io.ReadAll(resp.Body)

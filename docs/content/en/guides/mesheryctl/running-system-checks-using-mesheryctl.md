@@ -41,7 +41,7 @@ mesheryctl system check
 `mesheryctl` runs the checks that match your context's platform:
 
 - **Docker platform:** the Docker checks.
-- **Kubernetes platform:** the Kubernetes API and version checks, plus the Meshery Operator checks.
+- **Kubernetes platform:** the Kubernetes API and version checks, plus the Meshery Operator checks. Meshery Operator, MeshSync, and Meshery Broker each need at least one pod in the `Running` phase with `Ready=True`.
 - **Both platforms:**
   - **Meshery version:** Meshery Server and `mesheryctl` are on the latest release.
   - **Meshery components:** each Meshery Adapter that is registered with Meshery Server is running and reachable.
