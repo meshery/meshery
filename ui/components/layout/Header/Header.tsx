@@ -153,8 +153,6 @@ function K8sContextMenu({
   const hasK8sPermission = useHasPermission(Keys.IdentityAccessManagementViewAllKubernetesClusters);
   const [showFullContextMenu, setShowFullContextMenu] = useState(false);
   const anchorRef = React.useRef(null);
-  // The dropdown slides up from below; its translate distance scales with the
-  // number of context rows it will render so it ends up flush against the badge.
   // useRef (not createRef) so the same ref instance survives re-renders.
   const deleteCtxtRef = React.useRef<ConnectionStateTransitionModalRef | null>(null);
   const { notify } = useNotification();
