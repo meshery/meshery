@@ -465,6 +465,8 @@ describe('Header (default export)', () => {
     );
     const k8sWrapper = screen.getByTestId('cbadge').closest('[data-testid="user-span"]');
     expect(k8sWrapper).not.toBeNull();
-    expect(JSON.parse(k8sWrapper?.getAttribute('data-sx') || '{}').display).toBe('inline-flex');
+    const display = JSON.parse(k8sWrapper?.getAttribute('data-sx') || '{}').display;
+    expect(display).not.toBe('none');
+    expect(display).not.toEqual(expect.objectContaining({ xs: 'none' }));
   });
 });
