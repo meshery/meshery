@@ -14,6 +14,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import {
+  PANEL_LOAD_ERROR,
   useGetGrafanaBoardQuery,
   useGetGrafanaDatasourcesQuery,
   useQueryGrafanaRangeBatchQuery,
@@ -82,9 +83,7 @@ const ExpandButton = styled(IconButton, {
 
 /**
  * BoardView loads a Grafana dashboard, resolves every panel's queries, and
- * fetches them all in a SINGLE batched request (the backend fans out to Grafana
- * concurrently). Results are distributed to each presentational Panel, so a
- * board renders with one round trip instead of one request per panel target.
+ * fetches them in bounded batches. Query IDs associate each result with its panel.
  */
 const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, onRemove }) => {
   const theme = useTheme();
@@ -150,11 +149,10 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
   });
 
   // Index batch results by query id for distribution to panels.
-  const resultsById = useMemo(() => {
-    const map = new Map<string, { response?: any; error?: string }>();
-    for (const r of (batchData as any)?.results ?? []) map.set(r.id, r);
-    return map;
-  }, [batchData]);
+  const resultsById = useMemo(
+    () => new Map(batchData?.results.map((r) => [r.id, r] as const)),
+    [batchData],
+  );
 
   // Compute each panel's series / loading / error from the shared batch result.
   const panelStates = useMemo(() => {
@@ -167,17 +165,21 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         continue;
       }
       const series: ChartSeries[] = [];
-      let error: string | null = batchError ? 'Failed to load panel data' : null;
+      let error: string | null = null;
       for (const t of targets) {
         const r = resultsById.get(t.id);
         if (!r) continue;
         if (r.error) {
-          error = error ?? r.error;
+          if (!error || error === PANEL_LOAD_ERROR) error = r.error;
           continue;
         }
         series.push(...parsePromMatrix(r.response, t.legendFormat));
       }
-      states.set(panel.id, { series, loading: batchFetching, error });
+      states.set(panel.id, {
+        series,
+        loading: batchFetching,
+        error: batchError ? PANEL_LOAD_ERROR : error,
+      });
     }
     return states;
   }, [fullBoard, resolved, resultsById, batchFetching, batchError]);
@@ -240,11 +242,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         ) : (
           <PanelGrid>
             {fullBoard.panels.map((panel) => {
-              const state = panelStates.get(panel.id) ?? {
-                series: [],
-                loading: batchFetching,
-                error: null,
-              };
+              const state = panelStates.get(panel.id)!;
               return (
                 <Box
                   key={panel.id}
@@ -259,6 +257,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
                     series={state.series}
                     loading={state.loading}
                     error={state.error}
+                    showDataOnError={!batchError}
                   />
                 </Box>
               );
