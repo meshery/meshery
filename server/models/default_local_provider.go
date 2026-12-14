@@ -1611,6 +1611,10 @@ func (l *DefaultLocalProvider) GetKubeClient() *mesherykube.Client {
 }
 
 func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
+	if err := l.SeedDefaultOrganization(); err != nil {
+		log.Error(err)
+	}
+
 	seedContents := []string{"Pattern"}
 
 	// Use the relative directory for patterns
@@ -1684,10 +1688,6 @@ func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 				log.Error(ErrGettingSeededComponents(err, seedContent+"s"))
 			}
 		}
-	}
-
-	if err := l.SeedDefaultOrganization(); err != nil {
-		log.Error(err)
 	}
 }
 
