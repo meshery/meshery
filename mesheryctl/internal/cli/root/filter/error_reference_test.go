@@ -3,7 +3,6 @@ package filter
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -16,9 +15,7 @@ import (
 // page on docs.meshery.io, which is where the docs pages in
 // docs/content/en/reference/mesheryctl/filter are published.
 func TestFilterErrorsLinkToSubcommandDocs(t *testing.T) {
-	_, filename, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	emptyList, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "fixtures", "filter.list.empty.api.response.golden"))
+	emptyList, err := os.ReadFile(filepath.Join("fixtures", "filter.list.empty.api.response.golden"))
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -44,6 +41,9 @@ func TestFilterErrorsLinkToSubcommandDocs(t *testing.T) {
 			_ = utils.SetupMeshkitLoggerTesting(t, false)
 			defer utils.StopMockery(t)
 			defer utils.ResetCommandFlags(FilterCmd, t)
+			// FilterCmd is shared by every subtest. ResetCommandFlags resets
+			// flag values but not the arguments, so clear those too.
+			t.Cleanup(func() { FilterCmd.SetArgs(nil) })
 			utils.TokenFlag = utils.GetToken(t)
 
 			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/filter",
@@ -55,4 +55,13 @@ func TestFilterErrorsLinkToSubcommandDocs(t *testing.T) {
 			require.Contains(t, errors.GetRemedy(err), "See "+tt.docsURL+" for usage details")
 		})
 	}
+}
+
+// Errors without a subcommand page, such as an unknown filter subcommand, fall
+// back to the filter reference page, which must also be an absolute URL. The
+// error is built directly because a standalone FilterCmd has no parent, so
+// cobra rejects an unknown subcommand before RunE can return it.
+func TestFilterErrorFallbackLinksToFilterDocs(t *testing.T) {
+	err := ErrInvalidFilterCommand("no-such-subcommand", "")
+	require.Contains(t, errors.GetRemedy(err), "See https://docs.meshery.io/reference/mesheryctl/filter for usage details")
 }
