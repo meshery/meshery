@@ -712,11 +712,6 @@ design:
           description: Skip saving an application
           usage: mesheryctl design deploy --file [filepath] --skip-save
           example: mesheryctl design deploy -f "bookInfo.yaml" --skip-save
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design deploy --file [filepath] --source-type [manifest/compose/helm]
-          example: mesheryctl design deploy -f "bookInfo.yaml" --source-type manifest
     evaluate:
       name: evaluate
       description: Evaluate a design by running relationship evaluation policies
@@ -764,11 +759,6 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design import -f [file/URL] --source-type [manifest/compose/helm]
-          example: mesheryctl design import -f "bookInfo.yaml" --source-type manifest
     list:
       name: list
       description: Displays a list of available design files

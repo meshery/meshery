@@ -83,12 +83,6 @@ func TestDeployCmd(t *testing.T) {
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern/types",
-					Response:     "view.designTypes.response.golden",
-					ResponseCode: 200,
-				},
-				{
-					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=malformed-design",
 					Response:     "deploy.invalidPattern.response.golden",
 					ResponseCode: 200,
@@ -104,15 +98,9 @@ func TestDeployCmd(t *testing.T) {
 		},
 		{
 			Name:             "given malformed imported pattern file when design deploy then throw parse error",
-			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "-s", "Kubernetes Manifest"},
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
 			ExpectedResponse: "",
 			URLs: []utils.MockURL{
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern/types",
-					Response:     "view.designTypes.response.golden",
-					ResponseCode: 200,
-				},
 				{
 					Method:       "POST",
 					URL:          testContext.BaseURL + "/api/pattern/import",
@@ -151,12 +139,6 @@ func TestDeployCmd(t *testing.T) {
 				Args:             []string{"deploy", "malformed-multi-design"},
 				ExpectedResponse: "",
 				URLs: []utils.MockURL{
-					{
-						Method:       "GET",
-						URL:          testContext.BaseURL + "/api/pattern/types",
-						Response:     "view.designTypes.response.golden",
-						ResponseCode: 200,
-					},
 					{
 						Method:       "GET",
 						URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=malformed-multi-design",
