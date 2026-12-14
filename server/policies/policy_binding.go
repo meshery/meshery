@@ -521,7 +521,7 @@ func extractMutatedFromMatch(match *relationship.MatchSelector, comp1, comp2 *co
 func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind string) []*component.ComponentDefinition {
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
-		if matchName(comp.Component.Kind, kind) {
+		if componentMatchesKind(comp, kind) {
 			result = append(result, comp)
 		}
 	}

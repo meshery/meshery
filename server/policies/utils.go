@@ -101,8 +101,7 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
-// matchName checks if a component name matches a selector pattern.
-// Supports wildcards ("*"), exact match, and regex match.
+// matchName preserves regex and wildcard support for selector model names.
 func matchName(name, pattern string) bool {
 	if pattern == "*" {
 		return true
@@ -181,7 +180,6 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	}
 	return results
 }
-
 
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
@@ -309,5 +307,3 @@ func toGenericMap(v interface{}) (map[string]interface{}, error) {
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-
-

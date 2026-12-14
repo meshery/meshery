@@ -234,3 +234,15 @@ test_is_selector_and_declaration_model_registrant_matches_with_kind if {
 
 	relationship_evaluation_policy.is_selector_and_declaration_model_registrant_matches(selector, declaration)
 }
+
+test_missing_endpoint_kind_cannot_deny if {
+	model := {"name": "kubernetes", "registrant": {"kind": "github"}}
+	valid := {"kind": "Role", "model": model}
+	role := {"component": {"kind": "Role"}, "model": model}
+	every fields in [{}, {"kind": null}, {"kind": ""}] {
+		missing := object.union(fields, {"model": model})
+		decl := {"component": fields, "model": model}
+		not relationship_evaluation_policy.is_relationship_denied(decl, role, {"from": [missing], "to": [valid]})
+		not relationship_evaluation_policy.is_relationship_denied(role, decl, {"from": [valid], "to": [missing]})
+	}
+}

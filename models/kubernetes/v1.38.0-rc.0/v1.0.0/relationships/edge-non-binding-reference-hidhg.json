@@ -30,7 +30,7 @@
         "from": [
           {
             "id": null,
-            "kind": "APIResource",
+            "kind": "APIResourceList",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",

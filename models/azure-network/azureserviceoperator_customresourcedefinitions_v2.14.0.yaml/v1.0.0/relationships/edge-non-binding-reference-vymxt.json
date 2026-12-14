@@ -72,7 +72,7 @@
         "to": [
           {
             "id": null,
-            "kind": "PublicIP",
+            "kind": "PublicIPAddress",
             "match_strategy_matrix": null,
             "model": {
               "displayName": "",

@@ -322,7 +322,13 @@ An empty string. The property is deprecated (see the schema's deprecation notice
    may also use regular expressions.
 2. Absence or an empty value of a selector `model.name` is interpreted as the
    wildcard `*`.
-3. Values for `kind`, `version`, and `model` are case-sensitive.
+3. Use the exact, case-sensitive component kind. A selector for `API` matches
+   only `API`, even when the same model also defines `APIMapping`. The Go kind
+   matcher and Rego feasibility predicate accept a standalone `"*"` as the only
+   wildcard. An omitted, `null`, or empty selector kind matches nothing in
+   either predicate. For Go binding identification, use literal kinds for both
+   `allow.from` and `allow.to`. The endpoint comparisons in `eval_rules.rego`
+   also use literal equality. Version values are case-sensitive.
 4. Every endpoint must satisfy both its kind and model selector. A component in
    another model cannot satisfy a model-pinned endpoint even when its kind and
    configuration values match.

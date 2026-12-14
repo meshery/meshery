@@ -9,14 +9,9 @@ import (
 	"testing"
 )
 
-// knownUnmodelledSelectorKinds pins selectors, keyed `<model>/<kind>`, whose
-// kind is not modelled by the model they name at all, as opposed to being a
-// misspelling of a kind it does model. Whether to drop these selectors or add
-// the missing components is a maintainer decision tracked in
-// meshery/meshery#23093. They are pinned rather than ignored: each pinned kind
-// must still be missing from its model, so modelling one forces its removal
-// here. Keys use the registered model name, so they stay valid whether a
-// selector spells that name exactly or matches it through matchName.
+// knownUnmodelledSelectorKinds records literal kinds absent from the named
+// seeded model. Catalog corrections are tracked separately (#23093, #25184).
+// A pin must be removed once that model provides the exact kind.
 var knownUnmodelledSelectorKinds = map[string]bool{
 	"aws-applicationautoscaling-controller/AdoptedResource": true,
 	"aws-cloudfront-controller/AdoptedResource":             true,
@@ -91,13 +86,9 @@ func resolveSelectorModels(name string, kinds map[string]map[string]bool) []stri
 	return resolved
 }
 
-// A selector matches a component only when matchName accepts both the
-// component's model name and its kind (isRelationshipFeasible). A selector
-// whose kind is not a component of the model it names can therefore never
-// match. Every selector kind in the seeded relationships must be a component
-// kind of the model the selector names (meshery/meshery#23093). Selectors
-// naming a model that does not exist are left to
-// TestRelationshipSelectorsNameRegisteredModels.
+// TestRelationshipSelectorKindsExistInTheirModel checks literal kinds against
+// the models selected by matchName. TestRelationshipSelectorsNameRegisteredModels
+// covers selectors whose model name does not resolve.
 func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 	root := repoRoot(t)
 	seeded := seededModelDefDirs(t, root)
@@ -127,18 +118,10 @@ func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 				if len(models) == 0 {
 					continue
 				}
-				// matchName is an unanchored regex here, as at runtime, so this
-				// proves the kind matches some component kind of the model
-				// (Api would also match ApiMapping), not the intended one.
 				matched := false
 				for _, model := range models {
-					for componentKind := range kinds[model] {
-						if matchName(componentKind, kind) {
-							matched = true
-							break
-						}
-					}
-					if matched {
+					if kinds[model][kind] {
+						matched = true
 						break
 					}
 				}
@@ -166,11 +149,8 @@ func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 	}
 	for key := range knownUnmodelledSelectorKinds {
 		model, kind, _ := strings.Cut(key, "/")
-		for componentKind := range kinds[model] {
-			if matchName(componentKind, kind) {
-				t.Errorf("%s is pinned in knownUnmodelledSelectorKinds but %s now models %s; remove the pin", key, model, kind)
-				break
-			}
+		if kinds[model][kind] {
+			t.Errorf("%s is pinned in knownUnmodelledSelectorKinds but %s now models %s; remove the pin", key, model, kind)
 		}
 	}
 }
