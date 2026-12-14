@@ -74,7 +74,7 @@ None of the four checks out, builds or runs pull request code. `labeler.yml` and
 
 The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
 
-1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow does not need a write token on fork pull requests.
+1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow needs neither a write token nor any secret on fork pull requests: a `pull_request` run from a fork gets a read-only token and no secrets, read-only ones included.
 2. The administrator updates the policy before the workflow merges, or right after it.
 3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
 
