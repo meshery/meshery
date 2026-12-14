@@ -20,7 +20,6 @@ import (
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshery/server/models/designcompat"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/resource/selector"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
@@ -217,13 +216,6 @@ func (p *DesignPostPayload) UnmarshalJSON(data []byte) error {
 		DesignFileLegacy     *design.PatternFile `json:"design_file,omitempty"`
 		PatternFileLegacy    *design.PatternFile `json:"pattern_file,omitempty"`
 	}{alias: (*alias)(p)}
-	// A client still holding a design in the pre-v1.3.152 wire shape would
-	// otherwise have its registrant keys dropped by this typed decode and the
-	// loss saved.
-	data, err := designcompat.NormalizeLegacyDesignFields(data, "designFile", "patternFile", "design_file", "pattern_file")
-	if err != nil {
-		return err
-	}
 	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
@@ -1125,7 +1117,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		var designPattern design.PatternFile
 
-		err = designcompat.DecodeDesign([]byte(pattern.PatternFile), &designPattern)
+		err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
 
 		if err != nil {
 
@@ -1973,7 +1965,7 @@ func (h *Handler) GetMesheryPatternHandler(
 
 	// deprettify pattern for backward compatibility with older designs which had the configuration in prettified format
 	var designPattern design.PatternFile
-	err = designcompat.DecodeDesign([]byte(pattern.PatternFile), &designPattern)
+	err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
 
 	if err != nil {
 		err = ErrParsePattern(err)

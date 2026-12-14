@@ -22,7 +22,6 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
-	"github.com/meshery/meshery/server/models/designcompat"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
@@ -38,6 +37,7 @@ import (
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
 	"github.com/pkg/errors"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v2"
 	"gorm.io/gorm"
 )
 
@@ -2371,7 +2371,7 @@ func genericHTTPPatternFile(fileURL string, _ logger.Handler) ([]MesheryPattern,
 	}
 
 	var patternFile pattern.PatternFile
-	err = designcompat.DecodeDesign(body, &patternFile)
+	err = yaml.Unmarshal(body, &patternFile)
 	if err != nil {
 		err = errors.Wrapf(err, "error decoding design file")
 		return nil, utils.ErrDecodeYaml(err)

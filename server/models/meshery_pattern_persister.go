@@ -20,7 +20,6 @@ import (
 	"github.com/gofrs/uuid"
 	"gopkg.in/yaml.v2"
 
-	"github.com/meshery/meshery/server/models/designcompat"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/models/patterns"
@@ -225,7 +224,7 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 		return nil, err
 	}
 
-	pf, err := designcompat.GetPatternFormat(mesheryPattern.PatternFile)
+	pf, err := patterns.GetPatternFormat(mesheryPattern.PatternFile)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +311,7 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
 // or a clone/seed that minted its own ID) bumps the patch of the file's version.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
-	pf, err := designcompat.GetPatternFormat(pattern.PatternFile)
+	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 	if err != nil {
 		return nil, err
 	}
@@ -484,7 +483,7 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 	finalPatterns := []MesheryPattern{}
 	for _, pattern := range mesheryPatterns {
 
-		pf, err := designcompat.GetPatternFormat(pattern.PatternFile)
+		pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 		if err != nil {
 			return nil, err
 		}
