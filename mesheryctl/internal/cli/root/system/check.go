@@ -745,9 +745,13 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		hasOperatorName := name == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod
 		isOperator := owner != nil && owner.APIVersion == "apps/v1" && owner.Kind == "ReplicaSet" &&
 			slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
-				image, _, _ := strings.Cut(strings.TrimPrefix(container.Image, "docker.io/"), "@")
-				repository, _, _ := strings.Cut(image, ":")
-				if repository == "meshery/meshery-operator" {
+				repository, _, _ := strings.Cut(container.Image, "@")
+				if tag := strings.LastIndex(repository, ":"); tag > strings.LastIndex(repository, "/") {
+					repository = repository[:tag]
+				}
+				const operatorRepository = "meshery/meshery-operator"
+				if strings.TrimPrefix(repository, "docker.io/") == operatorRepository ||
+					(hasOperatorName && strings.HasSuffix(repository, "/"+operatorRepository)) {
 					return true
 				}
 				if container.Name != "manager" || !slices.Equal(container.Command, []string{"/manager"}) {

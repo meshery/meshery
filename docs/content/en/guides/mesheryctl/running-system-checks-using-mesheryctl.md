@@ -80,9 +80,10 @@ the check recognizes the current chart's manager container through its
 chart-managed `ENABLE_WEBHOOKS` variable. A legacy chart using both
 `fullnameOverride` and `nameOverride` can use the stock image repository
 (`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`) for
-detection. A legacy installation using a private mirror is detectable when its
-`manager` container runs `/manager` and either the pod name starts with
-`meshery-operator-` or the `app.kubernetes.io/name` label is `meshery-operator`.
+detection. For a legacy installation using a private mirror, keep either the
+`meshery-operator-` pod name prefix or the `meshery-operator` value for the
+`app.kubernetes.io/name` label. The check then recognizes an image mirrored
+under `meshery/meshery-operator` or a `manager` container running `/manager`.
 
 After the Operator passes, missing or unready MeshSync and Broker pods
 produce warnings. A ready Broker pod also triggers a check of the Broker custom
