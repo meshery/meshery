@@ -54,11 +54,17 @@ func TestRegisterMeshmodels_CSVLoggerFailure_StopsAfterOneError(t *testing.T) {
 		t.Fatalf("response body holds more than one JSON document: %s", rec.Body.String())
 	}
 
-	var stored int64
-	if err := provider.GenericPersister.Model(&events.Event{}).Count(&stored).Error; err != nil {
-		t.Fatalf("count events: %v", err)
+	var stored []events.Event
+	if err := provider.GenericPersister.Find(&stored).Error; err != nil {
+		t.Fatalf("load events: %v", err)
 	}
-	if stored != 1 {
-		t.Fatalf("stored %d error events, want 1", stored)
+	if len(stored) != 1 {
+		t.Fatalf("stored %d events, want 1: %+v", len(stored), stored)
+	}
+	if stored[0].Description != "Error setting logger" {
+		t.Fatalf("event description = %q, want %q", stored[0].Description, "Error setting logger")
+	}
+	if stored[0].Severity != events.Error {
+		t.Fatalf("event severity = %q, want %q", stored[0].Severity, events.Error)
 	}
 }
