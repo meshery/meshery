@@ -194,13 +194,8 @@ jobs:
         with:
           node-version: 22
       - name: Run mesheryctl coverage
-        # `| tee` makes the pipeline exit with tee's status, which is always 0.
-        # These steps run under GitHub's default shell, `bash -e {0}`, which does
-        # NOT set pipefail - so a failing `go test` here was invisible and this
-        # job could not fail on a mesheryctl test failure. The server step above
-        # pipes to tee as well and is protected the same way, by its own
-        # `exit "${PIPESTATUS[0]}"` line.
-        # Same pattern as ui/'s vitest step in eslint-gh.yml.
+        # GitHub's default Bash shell omits pipefail. Both coverage steps
+        # return the go test status because tee can succeed even when tests fail.
         run: |
           go test -json --short ./mesheryctl/... -race -coverprofile=mesheryctl-coverage.txt -covermode=atomic | tee mesheryctl-test-output.json
           exit "${PIPESTATUS[0]}"
