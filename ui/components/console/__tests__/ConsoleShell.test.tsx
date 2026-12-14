@@ -53,6 +53,7 @@ describe('ConsoleShell', () => {
   });
 
   it('removes window pointer listeners when minimized or closed mid-drag', () => {
+    const addSpy = vi.spyOn(window, 'addEventListener');
     const removeSpy = vi.spyOn(window, 'removeEventListener');
 
     const { rerender } = render(
@@ -63,18 +64,23 @@ describe('ConsoleShell', () => {
 
     fireEvent.pointerDown(screen.getByText('Consoles'), { clientX: 50, clientY: 50 });
 
+    const addedOnFirstDrag = addSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+
     rerender(
       <ConsoleShell {...baseProps} minimized>
         <div>content</div>
       </ConsoleShell>,
     );
 
-    const removedOnMinimize = removeSpy.mock.calls
-      .map(([type]) => type)
-      .filter((type) => type.startsWith('pointer'));
+    const removedOnMinimizeCalls = removeSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+    const removedOnMinimize = removedOnMinimizeCalls.map(([type]) => type);
     expect(removedOnMinimize).toEqual(['pointermove', 'pointerup', 'pointercancel']);
+    removedOnMinimizeCalls.forEach(([, handler], idx) => {
+      expect(handler).toBe(addedOnFirstDrag[idx][1]);
+    });
 
     removeSpy.mockClear();
+    addSpy.mockClear();
 
     rerender(
       <ConsoleShell {...baseProps} minimized={false}>
@@ -84,16 +90,20 @@ describe('ConsoleShell', () => {
 
     fireEvent.pointerDown(screen.getByText('Consoles'), { clientX: 60, clientY: 60 });
 
+    const addedOnSecondDrag = addSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+
     rerender(
       <ConsoleShell {...baseProps} open={false}>
         <div>content</div>
       </ConsoleShell>,
     );
 
-    const removedOnClose = removeSpy.mock.calls
-      .map(([type]) => type)
-      .filter((type) => type.startsWith('pointer'));
+    const removedOnCloseCalls = removeSpy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+    const removedOnClose = removedOnCloseCalls.map(([type]) => type);
     expect(removedOnClose).toEqual(['pointermove', 'pointerup', 'pointercancel']);
+    removedOnCloseCalls.forEach(([, handler], idx) => {
+      expect(handler).toBe(addedOnSecondDrag[idx][1]);
+    });
   });
 
   it('cleans up previous window pointer listeners if a new drag starts before pointerup', () => {
