@@ -512,6 +512,18 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		}
 	})
 
+	t.Run("short bounded repeat remains concrete", func(t *testing.T) {
+		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+		selectorSet := (*relDef.Selectors)[0]
+		(*selectorSet.Allow.From[0].Match.To)[0].Kind = ".{0,2}"
+		(*selectorSet.Allow.To[0].Match.From)[0].Kind = ".{0,2}"
+		(*relDef.Selectors)[0] = selectorSet
+
+		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+			t.Fatalf("identified %d relationships with short bounded-repeat match kinds, want 0", len(got))
+		}
+	})
+
 	t.Run("concrete kind remains effective with wildcard sibling", func(t *testing.T) {
 		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
 		selectorSet := (*relDef.Selectors)[0]

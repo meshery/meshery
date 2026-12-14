@@ -385,7 +385,9 @@ func matchesEveryString(re *syntax.Regexp) bool {
 	case syntax.OpQuest:
 		return matchesEveryString(re.Sub[0]) || matchesEveryNonEmptyString(re.Sub[0])
 	case syntax.OpRepeat:
-		return re.Min == 0 && re.Max == -1 && matchesAnyRune(re.Sub[0])
+		return re.Min == 0 &&
+			re.Max == -1 &&
+			matchesUniversalRuneLanguage(re.Sub[0])
 	case syntax.OpEmptyMatch:
 		return true
 	}
@@ -422,7 +424,9 @@ func matchesEveryNonEmptyString(re *syntax.Regexp) bool {
 	case syntax.OpQuest:
 		return matchesEveryNonEmptyString(re.Sub[0])
 	case syntax.OpRepeat:
-		return re.Min <= 1 && re.Max == -1 && matchesAnyRune(re.Sub[0])
+		return re.Min <= 1 &&
+			re.Max == -1 &&
+			matchesUniversalRuneLanguage(re.Sub[0])
 	}
 	return false
 }
@@ -456,6 +460,12 @@ func matchesAnyRune(re *syntax.Regexp) bool {
 		}
 	}
 	return coveredThrough == rune(0x10FFFF)
+}
+
+func matchesUniversalRuneLanguage(re *syntax.Regexp) bool {
+	return matchesAnyRune(re) ||
+		matchesEveryString(re) ||
+		matchesEveryNonEmptyString(re)
 }
 
 // copyMatchSelector creates a deep copy of a MatchSelector, isolating MatchSelectorItem
