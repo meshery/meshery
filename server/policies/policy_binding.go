@@ -334,9 +334,15 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 }
 
 func isConcreteBindingKind(kind string) bool {
+	normalizedKind := strings.Trim(kind, "^$")
+	for strings.HasPrefix(normalizedKind, "(") && strings.HasSuffix(normalizedKind, ")") {
+		normalizedKind = normalizedKind[1 : len(normalizedKind)-1]
+	}
 	return kind != "" &&
 		kind != "*" &&
-		kind != ".*" &&
+		normalizedKind != "*" &&
+		normalizedKind != ".*" &&
+		normalizedKind != ".+" &&
 		!strings.EqualFold(kind, "self")
 }
 
