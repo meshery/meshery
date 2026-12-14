@@ -1,8 +1,6 @@
 package stages
 
 import (
-	"fmt"
-
 	"github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshkit/models/patterns"
 )
