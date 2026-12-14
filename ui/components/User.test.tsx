@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -224,6 +224,28 @@ describe('User component', () => {
     await userEvent.setup().click(screen.getByTestId('next-link'));
     expect(document.cookie).toContain(`meshery_login_state=${state}`);
     expect(params.get('anonymousUserID')).toBe('anon-1');
+  });
+
+  // Middle-click fires auxclick, not click; the state cookie must still be
+  // written or the callback in the new tab is rejected.
+  it('writes the login state cookie on middle-click Sign In', () => {
+    document.cookie = 'meshery_login_state=; path=/; max-age=0';
+    mockGetUserQuery = {
+      data: { status: 'anonymous', id: 'anon-1' },
+      isSuccess: true,
+      isError: false,
+      error: undefined,
+    };
+
+    render(<UserProvider />);
+
+    const href = screen.getByTestId('next-link').getAttribute('href') || '';
+    const source = new URL(atob(new URL(href).searchParams.get('source') as string));
+    const state = source.searchParams.get('state');
+    expect(state).toBeTruthy();
+    expect(document.cookie).not.toContain('meshery_login_state=');
+    fireEvent.auxClick(screen.getByTestId('next-link'), { button: 1 });
+    expect(document.cookie).toContain(`meshery_login_state=${state}`);
   });
 
   it('renders a Sign In button when the user is anonymous', () => {

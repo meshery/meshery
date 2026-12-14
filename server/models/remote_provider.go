@@ -108,6 +108,11 @@ type RemoteProvider struct {
 	mostRecentTokenMut    sync.RWMutex
 	saveConnectionTimeout time.Duration
 
+	// postLoginWG tracks TokenHandler's fire-and-forget goroutines
+	// (connection save, capabilities pre-warm) so tests can wait for them
+	// instead of racing their viper/config reads against test cleanup.
+	postLoginWG sync.WaitGroup
+
 	// propertiesMu guards reads and full-struct writes to the embedded
 	// ProviderProperties. It protects snapshots and scalar getters, as well as
 	// capability checks and endpoint lookups, from concurrent initialization
@@ -1032,6 +1037,12 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 		// to bind.
 		if supportsAnonymousUserSessions {
 			l.clearRefCookie(w)
+			// A stale HttpOnly login-state cookie from a cancelled regular
+			// login cannot be replaced by the anonymous Sign In link's
+			// document.cookie write, so the link's nonce would never match
+			// the cookie and an echoing provider's callback would 403.
+			// Clear it server-side; the JS write can then land.
+			clearLoginStateCookie(w)
 			l.InterceptLoginAndInitiateAnonymousUserSession(r, w)
 			return
 		}
@@ -4895,7 +4906,9 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// stale value can't override the next login flow.
 	l.clearRefCookie(w)
 
+	l.postLoginWG.Add(1)
 	go func() {
+		defer l.postLoginWG.Done()
 		credential := make(map[string]interface{}, 0)
 		var temp *core.Uuid
 		credential["token"] = temp
@@ -4914,7 +4927,9 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// fetched the data; here we just resolve the user and persist it under
 	// the user-scoped key that ProviderCapabilityHandler reads. Running in a
 	// goroutine because the redirect should not block on a secondary API call.
+	l.postLoginWG.Add(1)
 	go func() {
+		defer l.postLoginWG.Done()
 		synReq, err := http.NewRequest(http.MethodGet, "/", nil)
 		if err != nil {
 			return
