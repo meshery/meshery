@@ -37,6 +37,16 @@ mesheryctl design deploy -f [filepath] -s [source type]
 </div>
 </pre> 
 
+Deploy a saved design by name
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design deploy [design-name]
+
+</div>
+</div>
+</pre>
+
 ## Options
 
 <pre class='codeblock-pre'>
@@ -65,6 +75,8 @@ mesheryctl design deploy -f [filepath] -s [source type]
 Usage of mesheryctl design deploy
 ![pattern-onboard-usage](../../../images/app-onboard.png)
 
+
+{{< mesheryctl/design-name-match >}}
 ## See Also
 
 Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.
