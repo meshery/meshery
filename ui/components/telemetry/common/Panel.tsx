@@ -17,8 +17,6 @@ import type { ChartSeries, PanelMeta } from './types';
 
 interface PanelProps {
   panel: PanelMeta;
-  // Data + state are computed once at the board/grid level (one batched request)
-  // and passed down, so this component is purely presentational.
   series: ChartSeries[];
   loading: boolean;
   error: string | null;
@@ -72,7 +70,7 @@ const StatValue = styled(Typography)(() => ({
 /**
  * Panel renders a single panel from already-fetched series as either a
  * time-series chart or a single-stat value, with explicit loading / error /
- * empty states. Data fetching is owned by the parent grid (one batched request).
+ * empty states. The parent grid owns data fetching.
  */
 const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOnError }) => {
   const theme = useTheme();
