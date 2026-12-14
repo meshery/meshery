@@ -14,6 +14,17 @@ const TAGS = {
 
 const base = (connectionID: string) => `telemetry/grafana/${connectionID}`;
 
+// Mirrors maxBatchQueries in server/handlers/telemetry_grafana_handler.go.
+const MAX_BATCH_QUERIES = 200;
+type BatchResult = { id: string; response?: unknown; error?: string };
+interface BatchArgs {
+  connectionID: string;
+  start: string;
+  end: string;
+  step: string;
+  queries: { id: string; ds: string; query: string }[];
+}
+
 const telemetryGrafanaApi = api.injectEndpoints({
   endpoints: (builder) => ({
     // Health-check a Grafana connection (reachability + credential).
@@ -63,17 +74,36 @@ const telemetryGrafanaApi = api.injectEndpoints({
       }),
     }),
 
-    // Batch-proxy every query for a board in a single request; the backend fans
-    // out to Grafana concurrently and returns one result per query id. This keeps
-    // a board's render to one round trip instead of one request per panel target.
-    queryGrafanaRangeBatch: builder.query({
-      query: ({ connectionID, start, end, step, queries }) => ({
-        url: mesheryApiPath(`${base(connectionID)}/query_range_batch`),
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: { start, end, step, queries },
-      }),
+    queryGrafanaRangeBatch: builder.query<{ results: BatchResult[] }, BatchArgs>({
+      async queryFn({ connectionID, start, end, step, queries }, { signal }, _extra, baseQuery) {
+        const fetchBatch = (batch: BatchArgs['queries']) =>
+          baseQuery({
+            url: mesheryApiPath(`${base(connectionID)}/query_range_batch`),
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: { start, end, step, queries: batch },
+          });
+
+        const results: BatchResult[] = [];
+        let firstError;
+        let hasSuccessfulBatch = false;
+        // Each request already fans out on the server. Send batches sequentially.
+        for (let offset = 0; offset < queries.length; offset += MAX_BATCH_QUERIES) {
+          signal.throwIfAborted();
+          const batch = queries.slice(offset, offset + MAX_BATCH_QUERIES);
+          const response = await fetchBatch(batch);
+          if (response.error) {
+            firstError ??= response.error;
+            for (const { id } of batch) results.push({ id, error: 'Failed to load panel data' });
+          } else {
+            hasSuccessfulBatch = true;
+            results.push(...(response.data as { results: BatchResult[] }).results);
+          }
+        }
+        if (firstError && !hasSuccessfulBatch) return { error: firstError };
+        return { data: { results } };
+      },
     }),
 
     // Read the user's pinned (added) boards for a connection.

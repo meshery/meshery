@@ -50,7 +50,8 @@ and are available wherever that connection is used.
 - Panels are laid out following the dashboard's own grid, and rendered as native
   time-series charts (and single-stat values) inside Meshery.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
-  saved order. A panel stays on the dashboard even when all its queries are hidden.
+  saved order. Boards with more than 200 visible queries load in batches.
+  A panel stays on the dashboard even when all its queries are hidden.
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to
   every panel; use **Refresh** to reload on demand or set an auto-refresh
   interval.

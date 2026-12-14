@@ -82,9 +82,7 @@ const ExpandButton = styled(IconButton, {
 
 /**
  * BoardView loads a Grafana dashboard, resolves every panel's queries, and
- * fetches them all in a SINGLE batched request (the backend fans out to Grafana
- * concurrently). Results are distributed to each presentational Panel, so a
- * board renders with one round trip instead of one request per panel target.
+ * fetches them in bounded batches. Query IDs associate each result with its panel.
  */
 const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, onRemove }) => {
   const theme = useTheme();
