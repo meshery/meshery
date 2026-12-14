@@ -285,10 +285,14 @@ describe('MesheryPatternCard', () => {
     });
   });
 
-  it('renders without crashing when description is null or non-object', () => {
-    expect(() =>
-      render(<MesheryPatternCard {...defaultProps} description={null as any} />),
-    ).not.toThrow();
-    expect(screen.getByTestId('pattern-card-back-title')).toHaveTextContent('Sample Pattern');
-  });
+  it.each([null, 'plain text', ['item']])(
+    'renders fallback YAML editor without crashing when description is %p',
+    (invalidDescription) => {
+      expect(() =>
+        render(<MesheryPatternCard {...defaultProps} description={invalidDescription as any} />),
+      ).not.toThrow();
+      expect(screen.getByTestId('pattern-card-back-title')).toHaveTextContent('Sample Pattern');
+      expect(screen.getByTestId('codemirror')).toBeInTheDocument();
+    },
+  );
 });
