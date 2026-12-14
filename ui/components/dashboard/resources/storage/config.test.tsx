@@ -73,4 +73,12 @@ describe('useStorageTableConfig', () => {
     );
     expect(container.textContent).toBe('gp2');
   });
-});
+  it('does not throw when spec or status contains malformed JSON', () => {
+    const pvCols = config.PersistentVolume.columns;
+    const scCol = pvCols.find((c: any) => c.label === 'Storage Class');
+    const { container } = require('@testing-library/react').render(
+      scCol.options.customBodyRender('{invalid'),
+      );
+    expect(container.textContent).toBe('');
+    });
+  });
