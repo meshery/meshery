@@ -385,7 +385,7 @@ func matchesEveryString(re *syntax.Regexp) bool {
 	case syntax.OpQuest:
 		return matchesEveryString(re.Sub[0]) || matchesEveryNonEmptyString(re.Sub[0])
 	case syntax.OpRepeat:
-		return re.Min == 0 && matchesAnyRune(re.Sub[0])
+		return re.Min == 0 && re.Max == -1 && matchesAnyRune(re.Sub[0])
 	case syntax.OpEmptyMatch:
 		return true
 	}
@@ -422,7 +422,7 @@ func matchesEveryNonEmptyString(re *syntax.Regexp) bool {
 	case syntax.OpQuest:
 		return matchesEveryNonEmptyString(re.Sub[0])
 	case syntax.OpRepeat:
-		return (re.Min == 0 || re.Max > 0) && matchesAnyRune(re.Sub[0])
+		return re.Min <= 1 && re.Max == -1 && matchesAnyRune(re.Sub[0])
 	}
 	return false
 }
@@ -430,6 +430,16 @@ func matchesEveryNonEmptyString(re *syntax.Regexp) bool {
 func matchesAnyRune(re *syntax.Regexp) bool {
 	if re.Op == syntax.OpAnyChar || re.Op == syntax.OpAnyCharNotNL {
 		return true
+	}
+	if re.Op == syntax.OpCapture {
+		return matchesAnyRune(re.Sub[0])
+	}
+	if re.Op == syntax.OpAlternate {
+		for _, sub := range re.Sub {
+			if matchesAnyRune(sub) || matchesEveryString(sub) || matchesEveryNonEmptyString(sub) {
+				return true
+			}
+		}
 	}
 	if re.Op != syntax.OpCharClass || len(re.Rune)%2 != 0 {
 		return false

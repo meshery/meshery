@@ -488,6 +488,30 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 		}
 	})
 
+	t.Run("nested catch-all patterns on both sides identify nothing", func(t *testing.T) {
+		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+		selectorSet := (*relDef.Selectors)[0]
+		(*selectorSet.Allow.From[0].Match.To)[0].Kind = "([\\s\\S]*|[\\s\\S]+)*"
+		(*selectorSet.Allow.To[0].Match.From)[0].Kind = "([\\s\\S]*|[\\s\\S]+)*"
+		(*relDef.Selectors)[0] = selectorSet
+
+		if got := identifyBindingRelationships(relDef, design); len(got) != 0 {
+			t.Fatalf("identified %d relationships with nested catch-all match kinds, want 0", len(got))
+		}
+	})
+
+	t.Run("bounded repeat remains concrete", func(t *testing.T) {
+		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+		selectorSet := (*relDef.Selectors)[0]
+		(*selectorSet.Allow.From[0].Match.To)[0].Kind = "Role.{4,11}"
+		(*selectorSet.Allow.To[0].Match.From)[0].Kind = "Role.{4,11}"
+		(*relDef.Selectors)[0] = selectorSet
+
+		if got := identifyBindingRelationships(relDef, design); len(got) != 1 {
+			t.Fatalf("identified %d relationships with bounded-repeat match kinds, want 1", len(got))
+		}
+	})
+
 	t.Run("concrete kind remains effective with wildcard sibling", func(t *testing.T) {
 		design, relDef := buildWildcardBindingFixture(1, map[string]int{})
 		selectorSet := (*relDef.Selectors)[0]
@@ -549,6 +573,30 @@ func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 			name: "catch-all character class to",
 			set: func(selectorSet *relationship.SelectorSetItem) {
 				(*selectorSet.Allow.To[0].Match.From)[0].Kind = "[\\s\\S]*"
+			},
+		},
+		{
+			name: "nested catch-all from",
+			set: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.From[0].Match.To)[0].Kind = "([\\s\\S]*|[\\s\\S]+)*"
+			},
+		},
+		{
+			name: "nested catch-all to",
+			set: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.To[0].Match.From)[0].Kind = "([\\s\\S]*|[\\s\\S]+)*"
+			},
+		},
+		{
+			name: "bounded repeat from",
+			set: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.From[0].Match.To)[0].Kind = "Role.{4,11}"
+			},
+		},
+		{
+			name: "bounded repeat to",
+			set: func(selectorSet *relationship.SelectorSetItem) {
+				(*selectorSet.Allow.To[0].Match.From)[0].Kind = "Role.{4,11}"
 			},
 		},
 	} {
