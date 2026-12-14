@@ -1,4 +1,4 @@
-package prometheus
+package grafana
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
-	prometheustelemetry "github.com/meshery/meshery/server/models/telemetry/prometheus"
+	grafanatelemetry "github.com/meshery/meshery/server/models/telemetry/grafana"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
@@ -14,14 +14,16 @@ import (
 	"github.com/spf13/viper"
 )
 
-type RegisterAction struct{}
+type ConnectAction struct{}
 
-func (ra *RegisterAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
+func (ra *ConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
 }
 
-// Execute verifies the reachable Prometheus instance and assigns its connection details.
-func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
+// Execute probes the Grafana endpoint with the connection's credential. With
+// SkipCredentialVerification set it sends no probe at all, and the connection
+// connects as given.
+func (ra *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	logLevel := viper.GetInt("LOG_LEVEL")
 	if viper.GetBool("DEBUG") {
 		logLevel = int(logrus.DebugLevel)
@@ -50,23 +52,25 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	promConn, err := utils.MarshalAndUnmarshal[map[string]interface{}, connections.PromConn](metadata)
+	grafanaConn, err := utils.MarshalAndUnmarshal[map[string]interface{}, connections.GrafanaConn](metadata)
 	if err != nil {
 		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	secret := models.CredentialAuthSecret(connPayload.CredentialSecret)
-	promClient := prometheustelemetry.New(promConn.URL, secret, log)
-
-	_, err = promClient.Health(ctx)
-
-	if err != nil && !connPayload.SkipCredentialVerification {
-		return machines.NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": models.ErrPrometheusScan(err)}).Build(), models.ErrPrometheusScan(err)
+	if connPayload.SkipCredentialVerification {
+		return machines.NoOp, nil, nil
 	}
-	return machines.Exit, nil, nil
+
+	secret := models.CredentialAuthSecret(connPayload.CredentialSecret)
+	grafanaClient := grafanatelemetry.New(grafanaConn.URL, secret, log)
+	_, err = grafanaClient.Health(ctx)
+	if err != nil {
+		return machines.NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": models.ErrGrafanaScan(err)}).Build(), models.ErrGrafanaScan(err)
+	}
+	return machines.NoOp, nil, nil
 }
 
-func (ra *RegisterAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
+func (ra *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
 }

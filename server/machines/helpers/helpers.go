@@ -45,10 +45,12 @@ func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
 // registered -> connected/ignored, connected -> disconnected/deleted,
 // disconnected -> connected/deleted.
 //
-// Kinds differ only in whether the REGISTERED state carries a verification
-// action. Grafana and Prometheus verify their endpoint is reachable before
-// advancing; every other kind (e.g. artifacthub, github) registers through
-// the default action, which persists the connection and its credential.
+// Every kind registers through the default action, which persists the
+// connection and its credential. Kinds differ only in whether the CONNECTED
+// state carries a verification action: Grafana and Prometheus verify their
+// endpoint is reachable with the given credential before the connection is
+// marked connected; kinds without a reachability probe (e.g. artifacthub,
+// github) connect with no extra action.
 //
 // This deliberately does NOT allowlist kinds. The set of registerable kinds is
 // the set of registered connection definitions - that is what drives the Create
@@ -66,22 +68,22 @@ func getMachine(initialState machines.StateType, mtype, id string, userID core.U
 		return mch, err
 	}
 
-	if action := registerActionForKind(mtype); action != nil {
-		register := mch.States[machines.REGISTERED]
-		mch.States[machines.REGISTERED] = *register.RegisterAction(action)
+	if action := connectActionForKind(mtype); action != nil {
+		connect := mch.States[machines.CONNECTED]
+		mch.States[machines.CONNECTED] = *connect.RegisterAction(action)
 	}
 
 	return mch, nil
 }
 
-// registerActionForKind returns the kind-specific action run on entry to the
-// REGISTERED state, or nil when the kind has no verification step.
-func registerActionForKind(mtype string) machines.Action {
+// connectActionForKind returns the kind-specific action run on entry to the
+// CONNECTED state, or nil when the kind has no verification step.
+func connectActionForKind(mtype string) machines.Action {
 	switch mtype {
 	case "grafana":
-		return &grafana.RegisterAction{}
+		return &grafana.ConnectAction{}
 	case "prometheus":
-		return &prometheus.RegisterAction{}
+		return &prometheus.ConnectAction{}
 	}
 	return nil
 }

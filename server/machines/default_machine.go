@@ -27,7 +27,8 @@ func Registered() State {
 
 // Connected carries a no-op action so every kind can enter CONNECTED: SendEvent
 // rejects a transition into a state with no action. Connecting persists
-// nothing; SendEvent writes the new status to the stored connection.
+// nothing; SendEvent writes the new status to the stored connection. getMachine
+// replaces it with a kind-specific verification action (grafana, prometheus).
 func Connected() State {
 	state := &State{
 		Action: &DefaultAction{},

@@ -3,6 +3,8 @@ package helpers
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -93,17 +95,18 @@ func TestGetMachineCoversEveryDefinitionKind(t *testing.T) {
 
 	tests := []struct {
 		kind string
-		// Kinds with a reachability probe run their own action on entry to
-		// REGISTERED; the rest persist through the default register action.
-		wantRegisterAction machines.Action
+		// Every kind registers through the default register action; kinds
+		// with a reachability probe run their own action on entry to
+		// CONNECTED, the rest the default machine's no-op action.
+		wantConnectAction machines.Action
 	}{
 		{kind: "kubernetes"},
-		{kind: "grafana", wantRegisterAction: &grafana.RegisterAction{}},
-		{kind: "prometheus", wantRegisterAction: &prometheus.RegisterAction{}},
-		{kind: "artifacthub", wantRegisterAction: &machines.DefaultRegisterAction{}},
-		{kind: "github", wantRegisterAction: &machines.DefaultRegisterAction{}},
+		{kind: "grafana", wantConnectAction: &grafana.ConnectAction{}},
+		{kind: "prometheus", wantConnectAction: &prometheus.ConnectAction{}},
+		{kind: "artifacthub", wantConnectAction: &machines.DefaultAction{}},
+		{kind: "github", wantConnectAction: &machines.DefaultAction{}},
 		// Any other definition-backed kind must resolve too, not error.
-		{kind: "some-future-kind", wantRegisterAction: &machines.DefaultRegisterAction{}},
+		{kind: "some-future-kind", wantConnectAction: &machines.DefaultAction{}},
 	}
 
 	for _, tt := range tests {
@@ -122,12 +125,12 @@ func TestGetMachineCoversEveryDefinitionKind(t *testing.T) {
 			}
 
 			got := reflect.TypeOf(mch.States[machines.REGISTERED].Action)
-			if want := reflect.TypeOf(tt.wantRegisterAction); got != want {
+			if want := reflect.TypeOf(&machines.DefaultRegisterAction{}); got != want {
 				t.Fatalf("getMachine(%q) REGISTERED action = %v, want %v", tt.kind, got, want)
 			}
-			// SendEvent rejects a transition into a state with no action.
-			if mch.States[machines.CONNECTED].Action == nil {
-				t.Fatalf("getMachine(%q) has no CONNECTED action; the connection could never connect", tt.kind)
+			got = reflect.TypeOf(mch.States[machines.CONNECTED].Action)
+			if want := reflect.TypeOf(tt.wantConnectAction); got != want {
+				t.Fatalf("getMachine(%q) CONNECTED action = %v, want %v", tt.kind, got, want)
 			}
 		})
 	}
@@ -299,6 +302,109 @@ func TestDefaultMachineRegisterWithoutProviderFails(t *testing.T) {
 	}
 	if mch.CurrentState != machines.DISCOVERED {
 		t.Fatalf("CurrentState = %q, want %q (nothing advanced)", mch.CurrentState, machines.DISCOVERED)
+	}
+}
+
+// fakeTelemetryServer answers a kind's health probe: 200 when the request
+// carries wantAuth, 401 otherwise.
+func fakeTelemetryServer(t *testing.T, kind, wantAuth string) *httptest.Server {
+	t.Helper()
+	healthPath, okBody := "/api/health", `{"database":"ok","version":"10.4.2"}`
+	if kind == "prometheus" {
+		healthPath, okBody = "/api/v1/status/buildinfo", `{"status":"success","data":{"version":"2.50.0"}}`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != healthPath {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != wantAuth {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"unauthorized"}`))
+			return
+		}
+		_, _ = w.Write([]byte(okBody))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// Grafana and Prometheus register like every kind - the connection and its
+// credential are stored - and verify their endpoint at connect. A connect
+// whose verification fails leaves the connection registered: it is stored,
+// not connected, and the machine can still connect it.
+func TestTelemetryMachinesVerifyAtConnect(t *testing.T) {
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	log, err := logger.New("test", logger.Options{Format: logger.JsonLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New() error = %v", err)
+	}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
+	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
+
+	for _, kind := range []string{"grafana", "prometheus"} {
+		t.Run(kind, func(t *testing.T) {
+			srv := fakeTelemetryServer(t, kind, "Bearer good-key")
+			secretKey := "grafanaAPIKey"
+			if kind == "prometheus" {
+				secretKey = "secret"
+			}
+			newPayload := func(id core.Uuid, key string) connections.ConnectionPayload {
+				return connections.ConnectionPayload{
+					ID:               id,
+					Kind:             kind,
+					Name:             "my-" + kind,
+					MetaData:         map[string]interface{}{"url": srv.URL},
+					CredentialSecret: map[string]interface{}{"name": "my-" + kind + "-cred", secretKey: key},
+				}
+			}
+
+			t.Run("reachable", func(t *testing.T) {
+				provider := newLocalProvider(t)
+				id := core.Uuid(uuid.Must(uuid.NewV4()))
+				mch, err := getMachine(machines.DISCOVERED, kind, id.String(), userID, log, nil)
+				if err != nil {
+					t.Fatalf("getMachine error = %v", err)
+				}
+				mch.Provider = provider
+				payload := newPayload(id, "good-key")
+
+				if _, err := mch.SendEvent(ctx, machines.Register, payload); err != nil {
+					t.Fatalf("SendEvent(Register) error = %v, want nil", err)
+				}
+				registered := assertStoredStatus(t, provider, id, connections.REGISTERED)
+				if registered.CredentialID == nil || registered.CredentialID.IsNil() {
+					t.Fatalf("registered connection links no credential")
+				}
+				if _, err := mch.SendEvent(ctx, machines.Connect, payload); err != nil {
+					t.Fatalf("SendEvent(Connect) error = %v, want nil", err)
+				}
+				assertStoredStatus(t, provider, id, connections.CONNECTED)
+			})
+
+			t.Run("verification fails", func(t *testing.T) {
+				provider := newLocalProvider(t)
+				id := core.Uuid(uuid.Must(uuid.NewV4()))
+				mch, err := getMachine(machines.DISCOVERED, kind, id.String(), userID, log, nil)
+				if err != nil {
+					t.Fatalf("getMachine error = %v", err)
+				}
+				mch.Provider = provider
+				payload := newPayload(id, "bad-key")
+
+				if _, err := mch.SendEvent(ctx, machines.Register, payload); err != nil {
+					t.Fatalf("SendEvent(Register) error = %v, want nil", err)
+				}
+				if _, err := mch.SendEvent(ctx, machines.Connect, payload); err == nil {
+					t.Fatalf("SendEvent(Connect) error = nil, want the failed verification")
+				}
+				assertStoredStatus(t, provider, id, connections.REGISTERED)
+				if mch.CurrentState != machines.REGISTERED {
+					t.Fatalf("CurrentState = %q, want %q", mch.CurrentState, machines.REGISTERED)
+				}
+			})
+		})
 	}
 }
 

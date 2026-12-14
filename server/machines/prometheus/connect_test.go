@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -15,14 +16,14 @@ import (
 	"github.com/meshery/schemas/models/core"
 )
 
-func registerTestContext() context.Context {
+func connectTestContext() context.Context {
 	userID := uuid.Must(uuid.NewV4())
 	sysID := uuid.Must(uuid.NewV4())
 	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
 	return context.WithValue(ctx, models.SystemIDKey, &sysID)
 }
 
-func TestRegisterAction_ResolvesAllCredentialShapes(t *testing.T) {
+func TestConnectAction_ResolvesAllCredentialShapes(t *testing.T) {
 	basicHeader := "Basic " + base64.StdEncoding.EncodeToString([]byte("prom:secret"))
 
 	cases := []struct {
@@ -94,13 +95,13 @@ func TestRegisterAction_ResolvesAllCredentialShapes(t *testing.T) {
 				CredentialSecret: tc.credSecret,
 			}
 
-			action := &RegisterAction{}
-			eventType, event, err := action.Execute(registerTestContext(), nil, payload)
+			action := &ConnectAction{}
+			eventType, event, err := action.Execute(connectTestContext(), nil, payload)
 			if err != nil {
 				t.Fatalf("Execute failed: %v (event=%+v)", err, event)
 			}
-			if eventType != machines.Exit {
-				t.Errorf("eventType = %q, want %q", eventType, machines.Exit)
+			if eventType != machines.NoOp {
+				t.Errorf("eventType = %q, want %q", eventType, machines.NoOp)
 			}
 			if gotAuth != tc.wantAuth {
 				t.Errorf("Authorization header = %q, want %q", gotAuth, tc.wantAuth)
@@ -109,7 +110,7 @@ func TestRegisterAction_ResolvesAllCredentialShapes(t *testing.T) {
 	}
 }
 
-func TestRegisterAction_RejectsUnauthorizedCredential(t *testing.T) {
+func TestConnectAction_RejectsUnauthorizedCredential(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"status":"error"}`))
@@ -123,8 +124,8 @@ func TestRegisterAction_RejectsUnauthorizedCredential(t *testing.T) {
 		CredentialSecret: map[string]interface{}{"secret": "bad-token"},
 	}
 
-	action := &RegisterAction{}
-	eventType, event, err := action.Execute(registerTestContext(), nil, payload)
+	action := &ConnectAction{}
+	eventType, event, err := action.Execute(connectTestContext(), nil, payload)
 	if err == nil {
 		t.Fatal("expected error for 401 health response, got nil")
 	}
@@ -136,5 +137,67 @@ func TestRegisterAction_RejectsUnauthorizedCredential(t *testing.T) {
 	}
 	if event == nil {
 		t.Error("expected error event to be returned")
+	}
+}
+
+// An endpoint that does not answer fails connect, unless the caller chose to
+// skip verification.
+func TestConnectAction_UnreachableEndpoint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+
+	for _, skip := range []bool{false, true} {
+		payload := connections.ConnectionPayload{
+			Kind:                       "prometheus",
+			Name:                       "test-prometheus",
+			MetaData:                   core.Map{"url": url},
+			SkipCredentialVerification: skip,
+		}
+		eventType, event, err := (&ConnectAction{}).Execute(connectTestContext(), nil, payload)
+		if eventType != machines.NoOp {
+			t.Errorf("skip=%v: eventType = %q, want %q", skip, eventType, machines.NoOp)
+		}
+		if skip {
+			if err != nil {
+				t.Errorf("skip=%v: Execute error = %v, want nil", skip, err)
+			}
+			continue
+		}
+		if code := errors.GetCode(err); code != models.ErrPrometheusScanCode {
+			t.Errorf("skip=%v: error code = %q, want %q", skip, code, models.ErrPrometheusScanCode)
+		}
+		if event == nil {
+			t.Errorf("skip=%v: expected an error event", skip)
+		}
+	}
+}
+
+// Skipping verification skips the probe itself: the endpoint receives no
+// request, so connect succeeds whatever it would have answered.
+func TestConnectAction_SkipVerificationSendsNoProbe(t *testing.T) {
+	var requests int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	payload := connections.ConnectionPayload{
+		Kind:                       "prometheus",
+		Name:                       "test-prometheus",
+		MetaData:                   core.Map{"url": srv.URL},
+		CredentialSecret:           map[string]interface{}{"secret": "rejected"},
+		SkipCredentialVerification: true,
+	}
+	eventType, _, err := (&ConnectAction{}).Execute(connectTestContext(), nil, payload)
+	if err != nil {
+		t.Fatalf("Execute error = %v, want nil", err)
+	}
+	if eventType != machines.NoOp {
+		t.Errorf("eventType = %q, want %q", eventType, machines.NoOp)
+	}
+	if n := atomic.LoadInt32(&requests); n != 0 {
+		t.Errorf("endpoint received %d requests, want none", n)
 	}
 }
