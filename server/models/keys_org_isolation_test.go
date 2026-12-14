@@ -77,3 +77,16 @@ func TestDefaultLocalProvider_GetUsersKeys_KnownOrgReturnsCatalogue(t *testing.T
 		t.Errorf("TotalCount = %d, want 0 (no keys seeded)", page.TotalCount)
 	}
 }
+
+// TestDefaultLocalProvider_GetUsersKeys_EmptyOrNilOrgIsRejected pins the
+// provider-layer contract matching the handler: an empty or nil-UUID
+// organization ID must not return the whole catalogue unscoped.
+func TestDefaultLocalProvider_GetUsersKeys_EmptyOrNilOrgIsRejected(t *testing.T) {
+	provider := newTestLocalProviderWithKeysDB(t)
+
+	for _, orgID := range []string{"", uuid.Nil.String()} {
+		if _, err := provider.GetUsersKeys("", "", "", "", "", "", orgID); err == nil {
+			t.Errorf("expected an error for organization ID %q, got nil", orgID)
+		}
+	}
+}

@@ -82,7 +82,7 @@ func (h *Handler) GetUsersKeys(w http.ResponseWriter, req *http.Request, _ *mode
 // identified by orgID. It returns false for a nil user, for a user whose
 // organization memberships were not resolved (nil Organizations or nil
 // OrganizationsWithRoles), and for a user with no membership record for
-// orgID — an unmeasured membership list is treated as no membership, never
+// orgID - an unmeasured membership list is treated as no membership, never
 // as an implicit grant. The local provider is exempt: it serves a
 // single-user deployment whose system user carries no organization
 // memberships, and it validates that the organization exists instead
