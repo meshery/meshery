@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"regexp"
 	"regexp/syntax"
 	"slices"
 	"sort"
@@ -224,11 +225,10 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						continue
 					}
 					for _, toSel := range ss.Allow.To {
-						if !isRelationshipFeasible(toSel, toDecl) {
+						if !bindingSelectorFeasible(toSel, toDecl) {
 							continue
 						}
-						if !selectorNamesBindingKind(toSel, bindingDecl.Component.Kind) &&
-							!bindingKindNamedBySelectors(ss.Allow.From, bindingDecl.Component.Kind) {
+						if !selectorMatchesBindingKind(toSel, ss.Allow.From, bindingDecl.Component.Kind) {
 							continue
 						}
 						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
@@ -241,7 +241,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 
 			for _, fromDecl := range fromComps {
 				for _, fromSel := range ss.Allow.From {
-					if !isRelationshipFeasible(fromSel, fromDecl) {
+					if !bindingSelectorFeasible(fromSel, fromDecl) {
 						continue
 					}
 					for _, bindingDecl := range bindingDecls {
@@ -252,8 +252,7 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						// match fields name. Check the concrete binding kind,
 						// not the collected pattern, so mixed exact and pattern
 						// selectors pair with the same binding component.
-						if !selectorNamesBindingKind(fromSel, bindingDecl.Component.Kind) &&
-							!bindingKindNamedBySelectors(ss.Allow.To, bindingDecl.Component.Kind) {
+						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
 							continue
 						}
 						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
@@ -335,24 +334,43 @@ func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[
 }
 
 func isConcreteBindingKind(kind string) bool {
-	normalizedKind := strings.Trim(kind, "^$")
-	for strings.HasPrefix(normalizedKind, "(") && strings.HasSuffix(normalizedKind, ")") {
-		normalizedKind = normalizedKind[1 : len(normalizedKind)-1]
+	if kind == "" || kind == "*" || strings.EqualFold(kind, "self") {
+		return false
 	}
-	return kind != "" &&
-		kind != "*" &&
-		normalizedKind != "*" &&
-		!matchesEveryBindingKind(normalizedKind) &&
-		!strings.EqualFold(kind, "self")
-}
-
-func matchesEveryBindingKind(pattern string) bool {
-	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	parsed, err := syntax.Parse(kind, syntax.Perl)
 	if err != nil {
 		return false
 	}
 	parsed = parsed.Simplify()
-	return matchesEveryString(parsed) || matchesEveryNonEmptyString(parsed)
+	return !matchesEmptyOnly(parsed) &&
+		!matchesEveryString(parsed) &&
+		!matchesEveryNonEmptyString(parsed)
+}
+
+func isEmptyOrAnchorOp(op syntax.Op) bool {
+	return op == syntax.OpEmptyMatch ||
+		op == syntax.OpBeginLine ||
+		op == syntax.OpEndLine ||
+		op == syntax.OpBeginText ||
+		op == syntax.OpEndText
+}
+
+func matchesEmptyOnly(re *syntax.Regexp) bool {
+	if isEmptyOrAnchorOp(re.Op) {
+		return true
+	}
+	switch re.Op {
+	case syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
+		return matchesEmptyOnly(re.Sub[0])
+	case syntax.OpConcat, syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if !matchesEmptyOnly(sub) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func matchesEveryString(re *syntax.Regexp) bool {
@@ -361,35 +379,32 @@ func matchesEveryString(re *syntax.Regexp) bool {
 		return matchesEveryString(re.Sub[0])
 	case syntax.OpAlternate:
 		for _, sub := range re.Sub {
-			if matchesEveryString(sub) || matchesEveryNonEmptyString(sub) {
+			if matchesEveryString(sub) {
 				return true
 			}
 		}
 	case syntax.OpConcat:
-		if len(re.Sub) == 0 {
-			return true
-		}
+		hasUniversal := false
 		for _, sub := range re.Sub {
-			if sub.Op != syntax.OpEmptyMatch &&
-				!matchesEveryString(sub) &&
-				sub.Op != syntax.OpBeginLine &&
-				sub.Op != syntax.OpEndLine &&
-				sub.Op != syntax.OpBeginText &&
-				sub.Op != syntax.OpEndText {
+			if matchesEveryString(sub) {
+				hasUniversal = true
+				continue
+			}
+			if !isEmptyOrAnchorOp(sub.Op) {
 				return false
 			}
 		}
-		return true
+		return hasUniversal
 	case syntax.OpStar:
-		return matchesAnyRune(re.Sub[0])
+		return matchesUniversalRuneLanguage(re.Sub[0])
+	case syntax.OpPlus:
+		return matchesEveryString(re.Sub[0])
 	case syntax.OpQuest:
 		return matchesEveryString(re.Sub[0]) || matchesEveryNonEmptyString(re.Sub[0])
 	case syntax.OpRepeat:
 		return re.Min == 0 &&
 			re.Max == -1 &&
 			matchesUniversalRuneLanguage(re.Sub[0])
-	case syntax.OpEmptyMatch:
-		return true
 	}
 	return false
 }
@@ -405,22 +420,26 @@ func matchesEveryNonEmptyString(re *syntax.Regexp) bool {
 			}
 		}
 	case syntax.OpConcat:
+		everyCount := 0
+		nonEmptyCount := 0
 		for _, sub := range re.Sub {
-			if sub.Op != syntax.OpEmptyMatch &&
-				sub.Op != syntax.OpBeginLine &&
-				sub.Op != syntax.OpEndLine &&
-				sub.Op != syntax.OpBeginText &&
-				sub.Op != syntax.OpEndText &&
-				!matchesEveryNonEmptyString(sub) &&
-				!matchesEveryString(sub) {
+			if matchesEveryString(sub) {
+				everyCount++
+				continue
+			}
+			if matchesEveryNonEmptyString(sub) {
+				nonEmptyCount++
+				continue
+			}
+			if !isEmptyOrAnchorOp(sub.Op) {
 				return false
 			}
 		}
-		return len(re.Sub) > 0
+		return nonEmptyCount == 1 || (nonEmptyCount == 0 && everyCount > 0)
 	case syntax.OpPlus:
-		return matchesAnyRune(re.Sub[0])
+		return matchesUniversalRuneLanguage(re.Sub[0])
 	case syntax.OpStar:
-		return matchesAnyRune(re.Sub[0])
+		return matchesUniversalRuneLanguage(re.Sub[0])
 	case syntax.OpQuest:
 		return matchesEveryNonEmptyString(re.Sub[0])
 	case syntax.OpRepeat:
@@ -652,6 +671,17 @@ func extractMutatedFromMatch(match *relationship.MatchSelector, comp1, comp2 *co
 	return nil, nil
 }
 
+func matchBindingKind(kind, pattern string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if kind == pattern {
+		return true
+	}
+	matched, err := regexp.MatchString("^("+pattern+")$", kind)
+	return err == nil && matched
+}
+
 // filterComponentsByKindTyped returns components matching the given kind.
 func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind string) []*component.ComponentDefinition {
 	if !isConcreteBindingKind(kind) {
@@ -659,11 +689,16 @@ func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind st
 	}
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
-		if matchName(comp.Component.Kind, kind) {
+		if matchBindingKind(comp.Component.Kind, kind) {
 			result = append(result, comp)
 		}
 	}
 	return result
+}
+
+func bindingSelectorFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
+	return matchBindingKind(comp.Component.Kind, selectorItemKind(sel)) &&
+		isRelationshipFeasible(sel, comp)
 }
 
 // filterComponentsBySelectorsTyped returns components feasible for at least
@@ -672,7 +707,7 @@ func filterComponentsBySelectorsTyped(comps []*component.ComponentDefinition, se
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
 		for _, sel := range selectors {
-			if isRelationshipFeasible(sel, comp) {
+			if bindingSelectorFeasible(sel, comp) {
 				result = append(result, comp)
 				break
 			}
@@ -681,23 +716,42 @@ func filterComponentsBySelectorsTyped(comps []*component.ComponentDefinition, se
 	return result
 }
 
-// selectorNamesBindingKind reports whether a selector match field names
-// the given binding kind.
-func selectorNamesBindingKind(sel relationship.SelectorItem, bindingKind string) bool {
+func inspectSelectorBindingKind(sel relationship.SelectorItem, bindingKind string) (matched, hasConcrete bool) {
 	if sel.Match == nil {
-		return false
+		return false, false
 	}
 	for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
 		if matchSels == nil {
 			continue
 		}
 		for _, mSel := range *matchSels {
-			if isConcreteBindingKind(mSel.Kind) && matchName(bindingKind, mSel.Kind) {
-				return true
+			if isConcreteBindingKind(mSel.Kind) {
+				hasConcrete = true
+				if matchBindingKind(bindingKind, mSel.Kind) {
+					return true, true
+				}
 			}
 		}
 	}
-	return false
+	return false, hasConcrete
+}
+
+// selectorNamesBindingKind reports whether a selector match field names
+// the given binding kind.
+func selectorNamesBindingKind(sel relationship.SelectorItem, bindingKind string) bool {
+	matched, _ := inspectSelectorBindingKind(sel, bindingKind)
+	return matched
+}
+
+func selectorMatchesBindingKind(sel relationship.SelectorItem, otherSide []relationship.SelectorItem, bindingKind string) bool {
+	matched, hasConcrete := inspectSelectorBindingKind(sel, bindingKind)
+	if matched {
+		return true
+	}
+	if hasConcrete {
+		return false
+	}
+	return bindingKindNamedBySelectors(otherSide, bindingKind)
 }
 
 func bindingKindNamedBySelectors(selectors []relationship.SelectorItem, bindingKind string) bool {

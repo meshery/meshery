@@ -110,7 +110,7 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString("^("+pattern+")$", name)
+	matched, err := regexp.MatchString(pattern, name)
 	return err == nil && matched
 }
 
