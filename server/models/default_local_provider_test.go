@@ -523,6 +523,14 @@ func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to open in-memory database: %v", err)
 			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("failed to get underlying sql.DB: %v", err)
+			}
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() {
+				_ = sqlDB.Close()
+			})
 			if err := db.AutoMigrate(&organization.Organization{}); err != nil {
 				t.Fatalf("failed to migrate organization schema: %v", err)
 			}
@@ -543,6 +551,9 @@ func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
 				OrganizationPersister:   &OrganizationPersister{DB: dbHandler},
 			}
 
+			provider.SeedContent(log)
+			// A repeat start against the same broken catalog must not
+			// create a second default organization.
 			provider.SeedContent(log)
 
 			count, err := provider.OrganizationPersister.GetOrganizationsCount()
