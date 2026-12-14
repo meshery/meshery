@@ -95,6 +95,14 @@ ui/public/static/wasm/wasm_exec.js
 allure-results/
 playwright-report/
 
+# Test logs and output
+ui/install.log
+ui/test-output.txt
+ui/test-results.json
+ui/test-run.log
+*.test-output
+*.test-results
+
 install/docker-extension/vm/vm
 .env
 ui/.env
