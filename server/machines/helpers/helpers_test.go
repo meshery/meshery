@@ -305,6 +305,63 @@ func TestDefaultMachineRegisterWithoutProviderFails(t *testing.T) {
 	}
 }
 
+// The Create Connection wizard retries a failed connect with the same id:
+// register again with the corrected details, then connect. Re-registering
+// links the new credential to the stored connection, so the retry connects.
+func TestFailedConnectCanReRegisterAndConnect(t *testing.T) {
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	log, err := logger.New("test", logger.Options{Format: logger.JsonLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New() error = %v", err)
+	}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
+	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
+	srv := fakeTelemetryServer(t, "grafana", "Bearer good-key")
+	provider := newLocalProvider(t)
+	id := core.Uuid(uuid.Must(uuid.NewV4()))
+	mch, err := getMachine(machines.DISCOVERED, "grafana", id.String(), userID, log, nil)
+	if err != nil {
+		t.Fatalf("getMachine error = %v", err)
+	}
+	mch.Provider = provider
+	payload := func(key string) connections.ConnectionPayload {
+		return connections.ConnectionPayload{
+			ID:               id,
+			Kind:             "grafana",
+			Name:             "my-grafana",
+			MetaData:         map[string]interface{}{"url": srv.URL},
+			CredentialSecret: map[string]interface{}{"name": "my-grafana-cred", "grafanaAPIKey": key},
+		}
+	}
+
+	if _, err := mch.SendEvent(ctx, machines.Register, payload("bad-key")); err != nil {
+		t.Fatalf("first SendEvent(Register) error = %v", err)
+	}
+	first := assertStoredStatus(t, provider, id, connections.REGISTERED)
+	if _, err := mch.SendEvent(ctx, machines.Connect, payload("bad-key")); err == nil {
+		t.Fatalf("SendEvent(Connect) with a rejected key error = nil, want the failed verification")
+	}
+
+	if _, err := mch.SendEvent(ctx, machines.Register, payload("good-key")); err != nil {
+		t.Fatalf("SendEvent(Register) retry error = %v, want nil", err)
+	}
+	retried := assertStoredStatus(t, provider, id, connections.REGISTERED)
+	if retried.CredentialID == nil || *retried.CredentialID == *first.CredentialID {
+		t.Fatalf("credentialId after re-register = %v, want a new one replacing %s", retried.CredentialID, *first.CredentialID)
+	}
+	if _, err := mch.SendEvent(ctx, machines.Connect, payload("good-key")); err != nil {
+		t.Fatalf("SendEvent(Connect) retry error = %v, want nil", err)
+	}
+	assertStoredStatus(t, provider, id, connections.CONNECTED)
+
+	var count int64
+	provider.GetGenericPersister().Model(&connections.Connection{}).Count(&count)
+	if count != 1 {
+		t.Fatalf("stored connections = %d, want 1: a retry re-registers, it does not add another", count)
+	}
+}
+
 // fakeTelemetryServer answers a kind's health probe: 200 when the request
 // carries wantAuth, 401 otherwise.
 func fakeTelemetryServer(t *testing.T, kind, wantAuth string) *httptest.Server {

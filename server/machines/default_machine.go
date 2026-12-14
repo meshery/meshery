@@ -16,11 +16,15 @@ func Discovered() State {
 
 // Registered persists the connection and its credential: registering is the
 // act of adding the connection, so every later transition finds it stored.
+// A registered connection can register again: when connect fails (an
+// unreachable endpoint, a rejected credential), the Create Connection wizard
+// retries with the same id and the corrected details, which re-register it.
 func Registered() State {
 	state := &State{
 		Action: &DefaultRegisterAction{},
 	}
 	return *state.
+		RegisterEvent(Register, REGISTERED).
 		RegisterEvent(Connect, CONNECTED).
 		RegisterEvent(Ignore, IGNORED)
 }
