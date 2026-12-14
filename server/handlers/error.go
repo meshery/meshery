@@ -246,6 +246,7 @@ const (
 	ErrGetUsersKeysCode          = "meshery-server-1461"
 	ErrFetchProfilesCode         = "meshery-server-1464"
 	ErrResetInProgressCode       = "meshery-server-1481"
+	ErrResetForbiddenCode        = "meshery-server-1523"
 	ErrInvalidClientEventCode    = "meshery-server-1489"
 	ErrNilProviderCode           = "meshery-server-1492"
 	ErrRequestTooLargeCode       = "meshery-server-1494"
@@ -1296,6 +1297,14 @@ func ErrResetInProgress() error {
 		[]string{"Seeding from a previous reset has not finished; starting another would drop tables mid-seed"},
 		[]string{"A reset was requested while an earlier one was still seeding keys, catalog designs, or components"},
 		[]string{"Wait for the in-flight reset to finish, then retry"})
+}
+
+func ErrResetForbidden() error {
+	return errors.New(ErrResetForbiddenCode, errors.Alert,
+		[]string{"Database reset is restricted to administrators"},
+		[]string{"Resetting the system database drops its tables and re-seeds it, so only a Provider Admin or an Org Admin may request it"},
+		[]string{"The signed-in account does not hold a Provider Admin or Org Admin role in any organization"},
+		[]string{"Ask a Provider Admin or Org Admin to reset the database, or sign in with an account that holds one of those roles"})
 }
 
 func ErrModelNotFound(modelName string) error {
