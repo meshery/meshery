@@ -548,8 +548,8 @@ func TestConnectionViewNotFoundOutput(t *testing.T) {
 		status int
 		body   string
 	}{
-		{"nonexistent UUID", http.StatusNotFound, "connection not found"},
-		{"null UUID lookup response", http.StatusOK, "null"},
+		{"given a nonexistent UUID (404) then display not found message", http.StatusNotFound, "connection not found"},
+		{"given a null UUID lookup response then display not found message", http.StatusOK, "null"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer utils.ResetCommandFlags(ConnectionsCmd, t)

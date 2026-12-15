@@ -134,7 +134,7 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 
 func processConnectionData(connectionsResponse *connection.ConnectionPage) ([][]string, int64) {
 	if connectionsResponse == nil {
-		return nil, 0
+		return [][]string{}, 0
 	}
 	rows := make([][]string, 0, len(connectionsResponse.Connections))
 	for _, connection := range connectionsResponse.Connections {

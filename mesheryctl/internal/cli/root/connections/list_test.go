@@ -194,6 +194,7 @@ func TestConnectionListOutputFormats(t *testing.T) {
 
 func TestProcessConnectionDataNilPage(t *testing.T) {
 	rows, total := processConnectionData(nil)
+	require.NotNil(t, rows)
 	require.Empty(t, rows)
 	require.Zero(t, total)
 }
@@ -208,4 +209,14 @@ func TestProcessConnectionDataSparsePage(t *testing.T) {
 	require.Len(t, rows, 2)
 	require.Equal(t, "first", rows[0][1])
 	require.Equal(t, "second", rows[1][1])
+}
+
+func TestProcessConnectionDataAllNullEntries(t *testing.T) {
+	rows, total := processConnectionData(&connection.ConnectionPage{
+		TotalCount:  4,
+		Connections: []*connection.Connection{nil, nil},
+	})
+	require.NotNil(t, rows)
+	require.Empty(t, rows)
+	require.Equal(t, int64(4), total)
 }
