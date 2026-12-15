@@ -1,8 +1,10 @@
 package utils
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -212,52 +214,153 @@ func TestIsCompatibleVersion(t *testing.T) {
 	}
 }
 
-func TestAreMesheryComponentsRunning(t *testing.T) {
-	tests := []struct {
-		platform string
-		expected bool
-	}{
-		{
-			platform: "docker",
-			expected: false,
-		},
-		{
-			platform: "kubernetes",
-			expected: false,
-		},
-	}
+// startFakeKubeAPI serves each Kubernetes API path in routes with its JSON
+// body, answers any other path with 404, and points KUBECONFIG at the server.
+// The checks below would otherwise read the machine's current kube context
+// and query whatever cluster it names, so their result would depend on the
+// machine and they would send requests to a developer's real cluster.
+func startFakeKubeAPI(t *testing.T, routes map[string]string) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := routes[r.URL.Path]
+		if !ok || r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	UseFakeKubeconfig(t, server.URL)
+}
 
-	for _, tt := range tests {
-		t.Run("Meshery Components Running", func(t *testing.T) {
-			if got, _ := AreMesheryComponentsRunning(tt.platform); got != tt.expected {
-				t.Errorf("Meshery Components Running got %v, want %v", got, tt.expected)
-			}
+// useUnreachableKubeAPI points KUBECONFIG at a closed port, so every
+// Kubernetes request fails the way it does on a machine with no cluster.
+func useUnreachableKubeAPI(t *testing.T) {
+	t.Helper()
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	UseFakeKubeconfig(t, server.URL)
+}
+
+const (
+	mesheryPodsPath        = "/api/v1/namespaces/meshery/pods"
+	mesheryDeploymentsPath = "/apis/apps/v1/namespaces/meshery/deployments"
+	namespacesPath         = "/api/v1/namespaces"
+)
+
+func TestAreMesheryComponentsRunning(t *testing.T) {
+	t.Run("docker without a reachable daemon reports not running", func(t *testing.T) {
+		IsolateMesheryHome(t)
+		t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "no-docker.sock"))
+
+		running, err := AreMesheryComponentsRunning("docker")
+		if running {
+			t.Error("expected Meshery components not to be running")
+		}
+		if err == nil {
+			t.Error("expected an error when Docker is unreachable")
+		}
+	})
+
+	t.Run("kubernetes without a reachable cluster reports not running", func(t *testing.T) {
+		useUnreachableKubeAPI(t)
+
+		running, err := AreMesheryComponentsRunning("kubernetes")
+		if running {
+			t.Error("expected Meshery components not to be running")
+		}
+		if err == nil {
+			t.Error("expected an error when the cluster is unreachable")
+		}
+	})
+
+	t.Run("kubernetes reads the cluster named by KUBECONFIG", func(t *testing.T) {
+		startFakeKubeAPI(t, map[string]string{
+			mesheryDeploymentsPath: `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery-operator","namespace":"meshery"}}]}`,
 		})
-	}
+
+		running, err := AreMesheryComponentsRunning("kubernetes")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !running {
+			t.Error("expected the meshery-operator deployment to count as running")
+		}
+	})
 }
 
 func TestAreAllPodsRunning(t *testing.T) {
-	tests := []struct {
-		expected bool
-	}{
-		{
-			expected: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run("Are All Pods Running", func(t *testing.T) {
-			if got, _ := AreAllPodsRunning(); got != tt.expected {
-				t.Errorf("Are all pods running got %v want %v", got, tt.expected)
-			}
+	t.Run("without a reachable cluster", func(t *testing.T) {
+		useUnreachableKubeAPI(t)
+
+		running, err := AreAllPodsRunning()
+		if running {
+			t.Error("expected pods not to be reported running")
+		}
+		if err == nil {
+			t.Error("expected an error when the cluster is unreachable")
+		}
+	})
+
+	t.Run("every pod running", func(t *testing.T) {
+		startFakeKubeAPI(t, map[string]string{
+			mesheryPodsPath: `{"apiVersion":"v1","kind":"PodList","items":[
+				{"metadata":{"name":"meshery-7d9c6b5f4-x2k8p","namespace":"meshery"},"status":{"phase":"Running"}},
+				{"metadata":{"name":"meshery-operator-5f6d8c7b9-q4w7r","namespace":"meshery"},"status":{"phase":"Running"}}]}`,
 		})
-	}
+
+		running, err := AreAllPodsRunning()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !running {
+			t.Error("expected all pods to be reported running")
+		}
+	})
+
+	t.Run("one pod pending", func(t *testing.T) {
+		startFakeKubeAPI(t, map[string]string{
+			mesheryPodsPath: `{"apiVersion":"v1","kind":"PodList","items":[
+				{"metadata":{"name":"meshery-7d9c6b5f4-x2k8p","namespace":"meshery"},"status":{"phase":"Running"}},
+				{"metadata":{"name":"meshery-operator-5f6d8c7b9-q4w7r","namespace":"meshery"},"status":{"phase":"Pending"}}]}`,
+		})
+
+		running, err := AreAllPodsRunning()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if running {
+			t.Error("expected a pending pod to stop all pods being reported running")
+		}
+	})
 }
 
 func TestCheckMesheryNsDelete(t *testing.T) {
-	expected := false
-	t.Run("Test Existing Meshery Namespace", func(t *testing.T) {
-		if got, _ := CheckMesheryNsDelete(); got != expected {
-			t.Errorf("Namespace not deleted got %v want %v ", got, expected)
+	t.Run("without a reachable cluster", func(t *testing.T) {
+		useUnreachableKubeAPI(t)
+
+		deleted, err := CheckMesheryNsDelete()
+		if deleted {
+			t.Error("expected the namespace not to be reported deleted")
+		}
+		if err == nil {
+			t.Error("expected an error when the cluster is unreachable")
+		}
+	})
+
+	t.Run("meshery namespace absent", func(t *testing.T) {
+		startFakeKubeAPI(t, map[string]string{
+			namespacesPath: `{"apiVersion":"v1","kind":"NamespaceList","items":[
+				{"metadata":{"name":"default"}},{"metadata":{"name":"kube-system"}}]}`,
+		})
+
+		deleted, err := CheckMesheryNsDelete()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !deleted {
+			t.Error("expected the namespace to be reported deleted")
 		}
 	})
 }

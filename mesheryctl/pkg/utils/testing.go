@@ -1008,6 +1008,41 @@ func IsolateMesheryHome(t *testing.T) string {
 	return mesheryDir
 }
 
+// UseFakeKubeconfig points every Kubernetes client the code under test creates
+// at serverURL, through a kubeconfig in a temporary folder, and returns that
+// kubeconfig's path. MeshKit tries the in-cluster config before $KUBECONFIG,
+// so the service variables are cleared too: without that, tests running in a
+// pod would reach the pod's own cluster instead.
+func UseFakeKubeconfig(t *testing.T, serverURL string) string {
+	t.Helper()
+
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	content := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, serverURL)
+	if err := os.WriteFile(kubeconfig, []byte(content), 0o600); err != nil {
+		t.Fatalf("unable to write kubeconfig %s: %v", kubeconfig, err)
+	}
+
+	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+	return kubeconfig
+}
+
 func AssertFileExists(t *testing.T, path string) {
 	t.Helper()
 
