@@ -191,6 +191,8 @@ describe('normalizeUnit', () => {
   });
 
   it('returns 0 Bytes for invalid or non-finite memory quantities', () => {
+    expect(normalizeUnit('memory', '1.5oopsGi')).toBe('0 Bytes');
+    expect(normalizeUnit('memory', undefined)).toBe('0 Bytes');
     expect(normalizeUnit('memory', 'invalid')).toBe('0 Bytes');
     expect(normalizeUnit('memory', '1e400')).toBe('0 Bytes');
   });

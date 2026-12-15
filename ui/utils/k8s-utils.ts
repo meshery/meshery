@@ -89,6 +89,8 @@ export function compareUnits(quantity1, quantity2) {
   return parseInt(qty1) === parseInt(qty2);
 }
 
+const MEMORY_DISPLAY_QUANTITY = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+|[KMGTPE]i|[numkMGTPE])?$/;
+
 export function normalizeUnit(resourceType, quantity) {
   let type = resourceType;
 
@@ -117,6 +119,9 @@ export function normalizeUnit(resourceType, quantity) {
        * Refer https://github.com/kubernetes-client/csharp/blob/840a90e24ef922adee0729e43859cf6b43567594/src/KubernetesClient.Models/ResourceQuantity.cs#L211
        */
 
+      if (typeof quantity !== 'string' || !MEMORY_DISPLAY_QUANTITY.test(quantity)) {
+        return '0 Bytes';
+      }
       bytes = parseFloat(quantity);
       if (quantity.endsWith('Ki')) {
         bytes *= 1024;
