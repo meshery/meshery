@@ -48,6 +48,29 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 		return model.StatusUnknown, ErrInvalidRequest
 	}
 
+	// Authorize destructive actions before anything else: no archive write,
+	// persister access, reset-lock acquisition, or cluster lookup may happen
+	// for a caller who may not perform them. Authentication alone is not
+	// enough - the hard reset drops every system table except events and
+	// re-seeds, and the flush deletes a cluster's recorded MeshSync
+	// resources - so both require an administrative role, exactly as the
+	// REST database reset does. The authenticated user is in the context
+	// (SessionInjectorMiddleware); a missing user fails closed. ReSync alone
+	// only triggers discovery and stays ungated.
+	if actions.ClearDb == "true" {
+		var user *models.User
+		if ctx != nil {
+			user, _ = ctx.Value(models.UserCtxKey).(*models.User)
+		}
+		if actions.HardReset == "true" {
+			if !handlers.CanResetSystemDatabase(user, provider) {
+				return model.StatusUnknown, handlers.ErrResetForbidden()
+			}
+		} else if !handlers.CanFlushMeshSyncData(user, provider) {
+			return model.StatusUnknown, handlers.ErrFlushMeshSyncForbidden()
+		}
+	}
+
 	if actions.ClearDb == "true" {
 		// copies the contents .meshery/config/mesherydb.sql to .meshery/config/.archive/mesherydb.sql
 		// then drops all the DB table and then migrate/create tables, missing foreign keys, constraints, columns and indexes.
