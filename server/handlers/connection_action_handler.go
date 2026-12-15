@@ -289,6 +289,10 @@ func (h *Handler) flushMeshsyncAction(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if !CanFlushMeshSyncData(user, provider) {
+		writeMeshkitError(w, ErrFlushMeshSyncForbidden(), http.StatusForbidden)
+		return
+	}
 	var userID core.Uuid
 	if user != nil {
 		userID = user.ID

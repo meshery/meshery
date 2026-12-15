@@ -108,6 +108,81 @@ func TestPerformConnectionAction_FlushMeshsync_NilProvider_ReturnsInternalServer
 	}
 }
 
+type flushAuthorizationTestProvider struct {
+	*resetAuthProvider
+}
+
+func (p *flushAuthorizationTestProvider) GetConnectionByID(
+	_ string,
+	_ core.Uuid,
+) (*connections.Connection, int, error) {
+	return nil, http.StatusNotFound, nil
+}
+func TestPerformConnectionAction_FlushMeshsync_Authorization(t *testing.T) {
+	tests := []struct {
+		name          string
+		user          *models.User
+		wantForbidden bool
+	}{
+		{
+			name:          "plain member",
+			user:          resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["user"]}]}}`),
+			wantForbidden: true,
+		},
+		{
+			name:          "team admin",
+			user:          resetTestUser(t, `{"roleNames":["team admin"]}`),
+			wantForbidden: true,
+		},
+		{
+			name:          "nil caller",
+			user:          nil,
+			wantForbidden: true,
+		},
+		{
+			name:          "workspace admin",
+			user:          resetTestUser(t, `{"roleNames":["workspace admin"]}`),
+			wantForbidden: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newConnectionActionTestHandler(t)
+
+			base := newControllersConfigFakeProvider()
+			provider := &flushAuthorizationTestProvider{
+				resetAuthProvider: &resetAuthProvider{
+					DefaultLocalProvider: base.DefaultLocalProvider,
+				},
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/integrations/connections/"+connID.String()+"/actions",
+				strings.NewReader(`{"action":"flushMeshsync"}`),
+			)
+			req = mux.SetURLVars(req, map[string]string{
+				"connectionId": connID.String(),
+			})
+
+			rec := httptest.NewRecorder()
+			h.PerformConnectionAction(rec, req, nil, tc.user, provider)
+
+			if tc.wantForbidden {
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
+				}
+				return
+			}
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 after authorization; body: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
 func TestPerformConnectionAction_UnsupportedAction(t *testing.T) {
 	h := newConnectionActionTestHandler(t)
 
