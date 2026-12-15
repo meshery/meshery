@@ -42,7 +42,7 @@ func listPageHandler[T any](displayData DisplayDataAsync, processDataFunc listRo
 
 		// A page can contain only filtered entries. Use the server total to
 		// skip it without waiting for a keypress on an empty table.
-		if totalCount <= 0 || int64(currentPage) >= (totalCount-1)/int64(pgSize) {
+		if totalCount <= 0 || pgSize <= 0 || int64(currentPage) >= (totalCount-1)/int64(pgSize) {
 			return false, nil
 		}
 		if len(rows) == 0 {

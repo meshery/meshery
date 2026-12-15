@@ -146,17 +146,20 @@ func TestListPageHandlerEmptyPage(t *testing.T) {
 		data        DisplayDataAsync
 		interactive bool
 		page        int
+		pageSize    int
 		total       int64
 		wantMore    bool
 	}{
-		{"filtered first page", DisplayDataAsync{}, true, 0, 4, true},
-		{"filtered middle page", DisplayDataAsync{}, true, 1, 5, true},
-		{"last page", DisplayDataAsync{}, true, 1, 4, false},
-		{"missing page", DisplayDataAsync{}, true, 0, 0, false},
-		{"count only", DisplayDataAsync{DisplayCountOnly: true}, true, 0, 4, false},
-		{"explicit page", DisplayDataAsync{IsPage: true}, true, 0, 4, false},
-		{"all results", DisplayDataAsync{UrlPath: "api/items?pagesize=all"}, true, 0, 4, false},
-		{"non-interactive", DisplayDataAsync{}, false, 0, 4, false},
+		{"filtered first page", DisplayDataAsync{}, true, 0, 2, 4, true},
+		{"filtered middle page", DisplayDataAsync{}, true, 1, 2, 5, true},
+		{"last page", DisplayDataAsync{}, true, 1, 2, 4, false},
+		{"zero page size", DisplayDataAsync{}, true, 0, 0, 4, false},
+		{"negative page size", DisplayDataAsync{}, true, 0, -1, 4, false},
+		{"missing page", DisplayDataAsync{}, true, 0, 2, 0, false},
+		{"count only", DisplayDataAsync{DisplayCountOnly: true}, true, 0, 2, 4, false},
+		{"explicit page", DisplayDataAsync{IsPage: true}, true, 0, 2, 4, false},
+		{"all results", DisplayDataAsync{UrlPath: "api/items?pagesize=all"}, true, 0, 2, 4, false},
+		{"non-interactive", DisplayDataAsync{}, false, 0, 2, 4, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			withTerminal(t, tt.interactive)
@@ -164,7 +167,7 @@ func TestListPageHandlerEmptyPage(t *testing.T) {
 			handler := listPageHandler(tt.data, func(_ *paginationTestItem) ([][]string, int64) {
 				return nil, tt.total
 			})
-			more, err := handler(nil, tt.page, 2)
+			more, err := handler(nil, tt.page, tt.pageSize)
 			if err != nil || more != tt.wantMore {
 				t.Fatalf("got (%v, %v), want (%v, nil)", more, err, tt.wantMore)
 			}
