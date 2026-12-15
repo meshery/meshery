@@ -16,6 +16,7 @@ import type { RootState } from '@/store';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
 import grafanaApi, {
   blankUidPinRepair,
+  isBlankPinUID,
   useGetPinnedBoardsQuery,
   usePingGrafanaConnectionQuery,
   useUpdatePinnedBoardsMutation,
@@ -168,7 +169,7 @@ const TelemetryDashboards: React.FC = () => {
   );
 
   const handleTogglePin = (board: PinnedBoard, shouldPin: boolean) => {
-    if (typeof board?.uid !== 'string' || !board.uid.trim()) return;
+    if (typeof board?.uid !== 'string' || isBlankPinUID(board.uid)) return;
     // Check the store at click time: a refetch may start before React rerenders.
     const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(store.getState());
     if (!current.isSuccess || store.getState().pinWrites[connectionID]) return;

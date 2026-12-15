@@ -572,3 +572,13 @@ it('allows an explicit all-invalid repair to clear the saved list', async () => 
   await ready();
   expect(posts).toEqual([{ connectionID: 'a', boards: [] }]);
 });
+
+it('treats Go-only Unicode whitespace UIDs as blank throughout repair and writes', async () => {
+  const legacy = [{ ...existing[0] }, { uid: '\u0085', title: 'Invalid' }];
+  const { posts } = mount({ saved: { a: legacy } });
+  await screen.findByRole('button', { name: 'Repair saved dashboards' });
+  fireEvent.click(screen.getByRole('button', { name: 'Repair saved dashboards' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+  await ready();
+  expect(posts).toEqual([{ connectionID: 'a', boards: [existing[0]] }]);
+});
