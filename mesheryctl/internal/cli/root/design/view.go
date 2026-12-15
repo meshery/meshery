@@ -145,14 +145,19 @@ mesheryctl design view [design-name | ID]
 // collectDesignViewPages keeps provider-specific fields intact for JSON and YAML.
 // Collect the full list before writing anything to stdout.
 func collectDesignViewPages(path string, first map[string]any) ([]any, error) {
-	total, ok := utils.ParseTotalCount(first)
-	if !ok {
-		return nil, ErrDesignInvalidApiResponse("'totalCount' field is missing or invalid")
-	}
+	var total, initialTotal int64
 	designs := make([]any, 0)
 	positions := make(map[string]int)
 	page := first
 	for n := 1; ; n++ {
+		reported, ok := utils.ParseTotalCount(page)
+		if !ok || reported < 0 {
+			return nil, ErrDesignInvalidApiResponse("'totalCount' field is missing or invalid")
+		}
+		if n == 1 {
+			initialTotal = reported
+		}
+		total = max(total, reported)
 		rows, ok := page["patterns"].([]any)
 		if !ok && (page["patterns"] != nil || total != 0) {
 			return nil, ErrDesignInvalidApiResponse("'patterns' field is not of expected type")
@@ -175,7 +180,8 @@ func collectDesignViewPages(path string, first map[string]any) ([]any, error) {
 		if collected == total {
 			return designs, nil
 		}
-		if len(designs) == before || collected > total {
+		// Bound the scan even if new designs keep arriving between requests.
+		if len(designs) == before || collected > total || int64(n) > initialTotal {
 			return nil, ErrDesignInvalidApiResponse(fmt.Sprintf("incomplete design list: received %d designs, but the server reported %d", collected, total))
 		}
 		next, err := api.Fetch[map[string]any](fmt.Sprintf("%s&page=%d", path, n))

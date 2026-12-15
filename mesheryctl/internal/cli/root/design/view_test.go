@@ -318,6 +318,17 @@ func TestDesignViewAllCappedPages(t *testing.T) {
 	}
 }
 
+func TestDesignViewAllGrowingTotal(t *testing.T) {
+	designs := exportedDesigns(t, []string{
+		`{"totalCount":3,"patterns":[{"id":"a"},{"id":"b","name":"old"}]}`,
+		`{"totalCount":4,"patterns":[{"id":"b","name":"updated"},{"id":"c"}]}`,
+		`{"totalCount":4,"patterns":[{"id":"d"}]}`,
+	})
+	if len(designs) != 4 || designs[1]["id"] != "b" || designs[1]["name"] != "updated" || designs[3]["id"] != "d" {
+		t.Fatalf("unexpected designs after the total grew: %v", designs)
+	}
+}
+
 func TestDesignViewAllNoDesigns(t *testing.T) {
 	for _, patterns := range []string{"[]", "null"} {
 		t.Run(patterns, func(t *testing.T) {
@@ -335,6 +346,15 @@ func TestDesignViewAllRejectsIncompleteResponses(t *testing.T) {
 		pages         []string
 		lastCode      int
 	}{
+		{"total grows but last page is empty", "received 3 designs, but the server reported 4", []string{
+			`{"totalCount":3,"patterns":[{"id":"exported-a"},{"id":"exported-b"}]}`,
+			`{"totalCount":4,"patterns":[{"id":"exported-b"},{"id":"exported-c"}]}`,
+			`{"totalCount":3,"patterns":[]}`,
+		}, http.StatusOK},
+		{"missing next total", "totalCount", []string{
+			`{"totalCount":2,"patterns":[{"id":"exported-a"}]}`,
+			`{"patterns":[{"id":"exported-b"}]}`,
+		}, http.StatusOK},
 		{"missing total", "totalCount", []string{`{"page_size":2,"patterns":[{"id":"exported-a"},{"id":"exported-b"}]}`}, http.StatusOK},
 		{"null designs with a total", "patterns", []string{`{"totalCount":3,"patterns":null}`}, http.StatusOK},
 		{"repeated designs without IDs", "invalid design", []string{`{"totalCount":2,"patterns":[{"name":"exported-a"}]}`, `{"totalCount":2,"patterns":[{"name":"exported-a"}]}`}, http.StatusOK},
