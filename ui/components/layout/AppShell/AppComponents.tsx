@@ -172,10 +172,7 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
     const resolvedSelection = activeContexts.includes('all') ? ['all'] : activeContexts;
     if (!isSameSelection(selectedK8sContextsRef.current, resolvedSelection)) {
       dispatch(
-        setK8sContexts(
-          { selectedK8sContexts: resolvedSelection },
-          { persist: !isImplicitDefault },
-        ),
+        setK8sContexts({ selectedK8sContexts: resolvedSelection }, { persist: !isImplicitDefault }),
       );
     } else if (!isImplicitDefault) {
       // Same selection redux-side, but storage may still hold a stale variant
