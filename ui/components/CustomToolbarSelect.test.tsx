@@ -152,11 +152,89 @@ describe('CustomToolbarSelect', () => {
 
     expect(screen.getByTestId('chart-dialog')).toBeInTheDocument();
     expect(screen.getByTestId('meshery-chart')).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId('meshery-chart').textContent!)).toEqual([
+      mockResultsSelection.k1.k2.runner_results,
+    ]);
   });
 
-  it('skips undefined entries when iterating results_selection', () => {
+  it('forwards camelCase runnerResults to MesheryChart when comparing selected results', async () => {
+    const runA = {
+      StartTime: '2023-01-01T00:00:00Z',
+      ActualDuration: 1000000,
+      Labels: 'run-a',
+    };
+    const runB = {
+      StartTime: '2023-01-01T00:05:00Z',
+      ActualDuration: 2000000,
+      Labels: 'run-b',
+    };
     mockResultsSelection = {
-      k1: { k2: undefined as any },
+      '0': {
+        '0': {
+          mesheryId: 'meshery-1',
+          name: 'profile-1',
+          runnerResults: runA,
+        },
+        '1': {
+          mesheryId: 'meshery-2',
+          name: 'profile-2',
+          runnerResults: runB,
+        },
+      },
+    };
+
+    const user = userEvent.setup();
+    render(<CustomToolbarSelect setSelectedRows={vi.fn()} />);
+
+    const tooltips = screen.getAllByTestId('tooltip');
+    const compareTooltip = tooltips.find(
+      (t) => t.getAttribute('data-title') === 'Compare selected',
+    );
+    const compareButton = compareTooltip!.querySelector('a');
+    await user.click(compareButton!);
+
+    expect(screen.getByTestId('chart-dialog')).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId('meshery-chart').textContent!)).toEqual([runA, runB]);
+  });
+
+  it('defaults missing or null runner results to {} when comparing selected results', async () => {
+    const validRun = {
+      StartTime: '2023-01-01T00:05:00Z',
+      ActualDuration: 2000000,
+      Labels: 'run-b',
+    };
+    mockResultsSelection = {
+      '0': {
+        '0': {
+          mesheryId: 'meshery-1',
+          name: 'profile-1',
+          runnerResults: null,
+        },
+        '1': {
+          mesheryId: 'meshery-2',
+          name: 'profile-2',
+          runnerResults: validRun,
+        },
+      },
+    };
+
+    const user = userEvent.setup();
+    render(<CustomToolbarSelect setSelectedRows={vi.fn()} />);
+
+    const tooltips = screen.getAllByTestId('tooltip');
+    const compareTooltip = tooltips.find(
+      (t) => t.getAttribute('data-title') === 'Compare selected',
+    );
+    const compareButton = compareTooltip!.querySelector('a');
+    await user.click(compareButton!);
+
+    expect(screen.getByTestId('chart-dialog')).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId('meshery-chart').textContent!)).toEqual([{}, validRun]);
+  });
+
+  it('skips undefined and null entries when iterating results_selection', () => {
+    mockResultsSelection = {
+      k1: { k2: undefined as any, k3: null as any },
     };
 
     expect(() => render(<CustomToolbarSelect setSelectedRows={vi.fn()} />)).not.toThrow();
