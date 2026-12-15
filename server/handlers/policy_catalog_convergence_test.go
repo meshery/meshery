@@ -91,6 +91,9 @@ func catalogDesignFiles(t *testing.T) []catalogDesignFile {
 // docs/data/catalog through EvaluateDesign with the Go engine and a registry seeded
 // from models/ as the server seeds it at boot, and checks that each design reaches
 // a pass with no component changes before the depth limit.
+//
+// It takes several minutes, so it is skipped with -short; the Catalog Convergence
+// workflow runs it when the catalog, the models or the evaluation code change.
 func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping catalog convergence test in short mode")
@@ -135,7 +138,7 @@ func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 		}
 		var design pattern.PatternFile
 		if err := json.Unmarshal(raw, &design); err != nil {
-			t.Logf("skipping %s: not a v1beta1 design: %v", f.path, err)
+			t.Errorf("decoding %s (%s) as a v1beta1 design: %v", f.path, f.id, err)
 			continue
 		}
 
@@ -144,15 +147,15 @@ func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 			rec := &depthLimitRecorder{Handler: base}
 			h := &Handler{log: rec, registryManager: rm, GoEngine: gopolicies.NewGoEngine(base)}
 			if _, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH); err != nil {
-				t.Fatalf("evaluating %q: %v", design.Name, err)
+				t.Fatalf("evaluating %q (%s): %v", design.Name, f.path, err)
 			}
 
 			_, known := knownUnsettledCatalogDesigns[f.id]
 			switch {
 			case rec.reached && !known:
-				t.Errorf("%q does not settle within %d passes; fix it, or add it to knownUnsettledCatalogDesigns with the reason", design.Name, MAX_RE_EVALUATION_DEPTH)
+				t.Errorf("%q (%s, %s) does not settle within %d passes; fix it, or add it to knownUnsettledCatalogDesigns with the reason", design.Name, f.id, f.path, MAX_RE_EVALUATION_DEPTH)
 			case !rec.reached && known:
-				t.Errorf("%q now settles; remove it from knownUnsettledCatalogDesigns", design.Name)
+				t.Errorf("%q (%s, %s) now settles; remove it from knownUnsettledCatalogDesigns", design.Name, f.id, f.path)
 			}
 		})
 	}

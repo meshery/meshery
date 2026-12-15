@@ -1,0 +1,56 @@
+name: Catalog Convergence
+
+# Runs TestCatalogDesignsSettleWithinDepthLimit, which the server unit-test job
+# skips with --short because it evaluates every catalog design.
+on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "docs/data/catalog/**"
+      - "models/**"
+      - "server/policies/**"
+      - "server/models/**"
+      - "server/helpers/**"
+      - "server/handlers/policy_relationship_handler.go"
+      - "server/handlers/policy_catalog_convergence_test.go"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/catalog-convergence.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "docs/data/catalog/**"
+      - "models/**"
+      - "server/policies/**"
+      - "server/models/**"
+      - "server/helpers/**"
+      - "server/handlers/policy_relationship_handler.go"
+      - "server/handlers/policy_catalog_convergence_test.go"
+      - "go.mod"
+      - "go.sum"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-convergence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catalog-convergence:
+    name: Catalog designs settle within the depth limit
+    if: github.repository == 'meshery/meshery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Evaluate every catalog design
+        run: go test -count=1 -timeout 40m -run '^TestCatalogDesignsSettleWithinDepthLimit$' ./server/handlers/
