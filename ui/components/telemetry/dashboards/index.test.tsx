@@ -3,7 +3,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import api from '@/rtk-query/telemetryGrafana';
+import api, { pinWrites } from '@/rtk-query/telemetryGrafana';
 import TelemetryDashboards from './index';
 import type { PinnedBoard } from './types';
 
@@ -90,7 +90,7 @@ const addition = { uid: 'new', title: 'New dashboard' };
 const stores: ReturnType<typeof createStore>[] = [];
 const createStore = () =>
   configureStore({
-    reducer: { [api.reducerPath]: api.reducer },
+    reducer: { [api.reducerPath]: api.reducer, pinWrites },
     middleware: (defaults) => defaults().concat(api.middleware),
   });
 const deferred = () => {
@@ -130,12 +130,14 @@ function mount({
   });
   const store = createStore();
   stores.push(store);
-  render(
-    <Provider store={store}>
-      <TelemetryDashboards />
-    </Provider>,
-  );
-  return { store, posts, reads, saved };
+  const view = () =>
+    render(
+      <Provider store={store}>
+        <TelemetryDashboards />
+      </Provider>,
+    );
+  const rendered = view();
+  return { store, posts, reads, saved, unmount: rendered.unmount, remount: view };
 }
 
 const addControl = () => screen.getByTitle('Add to telemetry').querySelector('button')!;
@@ -264,20 +266,30 @@ describe('TelemetryDashboards', () => {
     await waitFor(() => expect(posts[0]?.boards).toEqual([existing[1]]));
   });
 
-  it('blocks another replacement until the save and subsequent read finish', async () => {
+  it('blocks replacements across remounts until the save and fresh read finish', async () => {
     const pendingSave = deferred();
     const pendingRead = deferred();
-    const { posts } = mount({
+    const { posts, reads, unmount, remount } = mount({
       write: () => pendingSave.promise.then((response) => response.clone()),
       read: (_id, count) =>
-        count > 1 ? pendingRead.promise.then((response) => response.clone()) : undefined,
+        count > 2 ? pendingRead.promise.then((response) => response.clone()) : undefined,
     });
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Remove saved-1' }));
     await waitFor(() => expect(posts).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: 'Remove saved-2' }));
     expect(posts).toHaveLength(1);
+    unmount();
+    const mounted = remount();
+    await waitFor(() => expect(reads.a).toBe(2));
+    await screen.findByRole('button', { name: 'Remove saved-1' });
+    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved-2' }));
+    expect(posts).toHaveLength(1);
     await act(async () => pendingSave.resolve(Response.json([existing[1]])));
+    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
+    mounted.unmount();
+    remount();
     expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
     await act(async () => pendingRead.resolve(Response.json([existing[1]])));
     await ready();

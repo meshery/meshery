@@ -1,3 +1,4 @@
+import { createReducer, isAnyOf } from '@reduxjs/toolkit';
 import { api, mesheryApiPath } from './index';
 
 /**
@@ -142,6 +143,22 @@ const telemetryGrafanaApi = api.injectEndpoints({
       invalidatesTags: (_result, _err, arg) => [{ type: TAGS.PINNED_BOARDS, id: arg.connectionID }],
     }),
   }),
+});
+
+const { getPinnedBoards, updatePinnedBoards } = telemetryGrafanaApi.endpoints;
+const { matchPending, matchFulfilled, matchRejected } = updatePinnedBoards;
+type PinWrites = Record<string, 'pending' | 'awaitingRead'>;
+export const pinWrites = createReducer<PinWrites>({}, (builder) => {
+  builder
+    .addCase(api.util.resetApiState, () => ({}))
+    .addMatcher(isAnyOf(matchPending, matchFulfilled, matchRejected), (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      state[connectionID] = matchPending(action) ? 'pending' : 'awaitingRead';
+    })
+    .addMatcher(getPinnedBoards.matchPending, (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      if (state[connectionID] === 'awaitingRead') delete state[connectionID];
+    });
 });
 
 export const {

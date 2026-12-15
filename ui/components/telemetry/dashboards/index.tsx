@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AddIcon,
   Box,
@@ -11,8 +11,8 @@ import {
   useHasPermission,
   useTheme,
 } from '@sistent/sistent';
-import { useDispatch, useStore } from 'react-redux';
-import type { RootState, store as mesheryStore } from '@/store';
+import { useSelector, useStore } from 'react-redux';
+import type { RootState } from '@/store';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
 import grafanaApi, {
   useGetPinnedBoardsQuery,
@@ -82,7 +82,6 @@ const DrawerBody = styled(Box)(({ theme }) => ({
 const TelemetryDashboards: React.FC = () => {
   const theme = useTheme();
   const store = useStore<RootState>();
-  const dispatch = useDispatch<typeof mesheryStore.dispatch>();
   const { openCreateConnection } = useConnectionWizardModal();
 
   const canViewMetrics = useHasPermission(Keys.MesherySystemViewMetrics);
@@ -111,8 +110,7 @@ const TelemetryDashboards: React.FC = () => {
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const writePending = useRef(false);
-  const [saving, setSaving] = useState(false);
+  const saving = useSelector((state: RootState) => !!state.pinWrites[connectionID]);
   const [saveError, setSaveError] = useState<{ connectionID: string; error: unknown } | null>(null);
 
   // Default the selection to the first connection once loaded, and keep it valid.
@@ -148,30 +146,16 @@ const TelemetryDashboards: React.FC = () => {
   const handleTogglePin = async (board: PinnedBoard, shouldPin: boolean) => {
     // Check the store at click time: a refetch may start before React rerenders.
     const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(store.getState());
-    if (!current.isSuccess || writePending.current) return;
+    if (!current.isSuccess || store.getState().pinWrites[connectionID]) return;
     const pins = current.data as PinnedBoard[];
     const next = shouldPin
       ? [...pins.filter((b) => b.uid !== board.uid), board]
       : pins.filter((b) => b.uid !== board.uid);
-    writePending.current = true;
-    setSaving(true);
     setSaveError(null);
     try {
       await updatePinnedBoards({ connectionID, boards: next }).unwrap();
     } catch (error) {
       setSaveError({ connectionID, error });
-    } finally {
-      // A read started during the write can still return the old list. Wait for
-      // it, then require a fresh read before another replacement is allowed.
-      await dispatch(grafanaApi.util.getRunningQueryThunk('getPinnedBoards', { connectionID }));
-      await dispatch(
-        grafanaApi.endpoints.getPinnedBoards.initiate(
-          { connectionID },
-          { subscribe: false, forceRefetch: true },
-        ),
-      );
-      writePending.current = false;
-      setSaving(false);
     }
   };
 
