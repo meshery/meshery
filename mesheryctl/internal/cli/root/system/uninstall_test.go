@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	mesheryerrors "github.com/meshery/meshkit/errors"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -797,7 +799,7 @@ func TestUninstallHelmReleases(t *testing.T) {
 	// release, and optionally a lookup failure.
 	installedSpec := func(t *testing.T, installed ...string) {
 		t.Helper()
-		isHelmReleaseInstalled = func(_ kubernetes.Interface, namespace, releaseName string) (bool, error) {
+		isHelmReleaseInstalled = func(_ context.Context, _ kubernetes.Interface, namespace, releaseName string) (bool, error) {
 			assert.Equal(t, utils.MesheryNamespace, namespace, "releases must be looked up where they were installed")
 			return slices.Contains(installed, releaseName), nil
 		}
@@ -889,7 +891,7 @@ func TestUninstallRetryAfterInterruptedAttempt(t *testing.T) {
 	installed := map[string]bool{mesheryReleaseName: true, mesheryOperatorReleaseName: true}
 	var uninstalls []string
 
-	isHelmReleaseInstalled = func(_ kubernetes.Interface, _, releaseName string) (bool, error) {
+	isHelmReleaseInstalled = func(_ context.Context, _ kubernetes.Interface, _, releaseName string) (bool, error) {
 		return installed[releaseName], nil
 	}
 	applyHelmChart = func(_ *meshkitkube.Client, cfg meshkitkube.ApplyHelmChartConfig) error {
@@ -1011,7 +1013,7 @@ func TestKubernetesUninstallStagesUseOneConfiguration(t *testing.T) {
 	// the Helm stage from needing the chart repository at all.
 	t.Run("the Helm stage skips absent releases", func(t *testing.T) {
 		previousLookup := isHelmReleaseInstalled
-		isHelmReleaseInstalled = func(kubernetes.Interface, string, string) (bool, error) { return false, nil }
+		isHelmReleaseInstalled = func(context.Context, kubernetes.Interface, string, string) (bool, error) { return false, nil }
 		t.Cleanup(func() { isHelmReleaseInstalled = previousLookup })
 		applyHelmChart = func(*meshkitkube.Client, meshkitkube.ApplyHelmChartConfig) error {
 			t.Fatal("an absent release must not be uninstalled")
@@ -1076,4 +1078,82 @@ func TestUninstallCmdArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUninstallCmdPropagatesCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	cmd := &cobra.Command{Use: uninstallCmd.Use}
+	cmd.SetContext(ctx)
+
+	require.ErrorIs(t, uninstallCmd.PreRunE(cmd, nil), context.Canceled)
+	require.ErrorIs(t, uninstallCmd.RunE(cmd, nil), context.Canceled)
+}
+
+func TestDeleteCRInstanceContextCanceledDuringPoll(t *testing.T) {
+	previousInterval, previousTimeout := crDeletionPollInterval, crDeletionTimeout
+	crDeletionPollInterval = 5 * time.Millisecond
+	crDeletionTimeout = 5 * time.Second
+	t.Cleanup(func() {
+		crDeletionPollInterval, crDeletionTimeout = previousInterval, previousTimeout
+	})
+
+	scheme := runtime.NewScheme()
+	dynClient := dynamicfake.NewSimpleDynamicClient(scheme, &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "meshery.io/v1alpha1",
+			"kind":       "Broker",
+			"metadata": map[string]any{
+				"name":      "meshery-broker",
+				"namespace": utils.MesheryNamespace,
+			},
+		},
+	})
+	// Simulate an instance stuck in Terminating so Get keeps finding it after Delete.
+	dynClient.PrependReactor("delete", "brokers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, nil
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	client := &meshkitkube.Client{DynamicKubeClient: dynClient}
+	err := deleteCRInstanceContext(ctx, "brokers", "meshery-broker", client)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestUninstallHelpersHonorCanceledContext(t *testing.T) {
+	previousClient, previousApply := apiExtensionsClient, applyHelmChart
+	t.Cleanup(func() {
+		apiExtensionsClient = previousClient
+		applyHelmChart = previousApply
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	kubeClient := k8sfake.NewClientset()
+	_, err := helmReleaseExistsContext(ctx, kubeClient, utils.MesheryNamespace, mesheryReleaseName)
+	require.ErrorIs(t, err, context.Canceled)
+
+	applyHelmChart = func(*meshkitkube.Client, meshkitkube.ApplyHelmChartConfig) error {
+		t.Fatal("applyHelmChart must not be called when context is already canceled")
+		return nil
+	}
+	err = uninstallHelmReleaseContext(ctx, kubeClient, nil, &config.Context{}, mesheryReleaseName, utils.HelmChartName)
+	require.ErrorIs(t, err, context.Canceled)
+
+	apiExtensionsClient = func(*rest.Config) (apiextension.Interface, error) {
+		t.Fatal("apiExtensionsClient must not be called when context is already canceled")
+		return nil, nil
+	}
+	err = deleteMesheryCRDsContext(ctx, &rest.Config{})
+	require.ErrorIs(t, err, context.Canceled)
+
+	err = deleteNamespaceContext(ctx, utils.MesheryNamespace, kubeClient)
+	require.ErrorIs(t, err, context.Canceled)
+
+	err = uninstallNamespaceContext(ctx, false, utils.MesheryNamespace, kubeClient)
+	require.ErrorIs(t, err, context.Canceled)
 }
