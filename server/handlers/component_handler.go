@@ -939,6 +939,12 @@ func processComponentDefinitions(entities []entity.Entity) []component.Component
 	return comps
 }
 
+// setRegistryLogger opens meshkit's registry log files. It is a variable so
+// tests can make it fail without touching the real home directory. It is
+// package-level state: a test that replaces it must not call t.Parallel and
+// must restore the original with t.Cleanup.
+var setRegistryLogger = meshkitRegistryUtils.SetLogger
+
 // request content byte in form value and header of the type in form
 
 func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
@@ -978,10 +984,11 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 	var dir registration.Dir
 	switch importRequest.UploadType {
 	case "csv":
-		err := meshkitRegistryUtils.SetLogger(false)
+		err := setRegistryLogger(false)
 		if err != nil {
 			h.handleError(rw, err, "Error setting logger")
 			h.sendErrorEvent(userID, provider, "Error setting logger", err, token)
+			return
 		}
 		fetchBase64DataFromDataURL := func(dataURL string) ([]byte, error) {
 			if strings.HasPrefix(dataURL, "data:text/csv;base64,") {

@@ -41,10 +41,27 @@ mesheryctl system check
 `mesheryctl` runs the checks that match your context's platform:
 
 - **Docker platform:** the Docker checks.
-- **Kubernetes platform:** the Kubernetes API and version checks, plus the Meshery Operator checks.
+- **Kubernetes platform:** the Kubernetes API and version checks, plus the Meshery Operator checks. Meshery Operator, MeshSync, and Meshery Broker each need at least one pod in the `Running` phase with `Ready=True`. The `meshery-broker` custom resource must also report both internal and external addresses under `status.endpoint`.
 - **Both platforms:**
   - **Meshery version:** Meshery Server and `mesheryctl` are on the latest release.
   - **Meshery components:** each Meshery Adapter that is registered with Meshery Server is running and reachable.
+
+## Diagnose a running deployment
+
+For a consolidated diagnostic, run:
+
+```bash
+mesheryctl system doctor
+```
+
+Both `system check` and `system doctor` allow 10 seconds per request for the server version, GitHub release tags, session data, and each adapter probe.
+
+If Meshery Server returns malformed version data, `mesheryctl system check` without flags exits with a non-zero status. `mesheryctl system doctor` counts the error in its verdict and continues with the CLI version check.
+
+Use `--platform docker` or `--platform kubernetes` to override the active
+context's platform for this run. See the
+[doctor reference]({{< ref "reference/mesheryctl/system/doctor.md" >}})
+for the checks and verdict.
 
 ## Check one part of a deployment
 
@@ -56,7 +73,7 @@ Each of these flags runs only its own check:
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
 
-The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first.
+The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. If the session request times out, the adapter check fails.
 
 ## FAQ
 
@@ -78,7 +95,7 @@ See [Production Deployments]({{< ref "installation/production/_index.md" >}}).
 
 ### Do I need any add-ons to pass the checks?
 
-No. The checks only need Docker or Kubernetes, depending on your platform.
+Preflight checks require no Meshery add-ons. For a running deployment, see [the checks for your platform](#check-a-running-deployment), including the component requirements for Kubernetes.
 
 ### The adapter check fails with "Auth token not found". What should I do?
 
