@@ -36,7 +36,8 @@ func persistLocalProviderCapabilitiesForUser(user *models.User, provider *models
 	if user.ID.String() == "" || user.ID.String() == "00000000-0000-0000-0000-000000000000" {
 		return nil
 	}
-	return provider.WriteCapabilitiesForUser(user.ID.String(), &provider.ProviderProperties)
+	properties := provider.GetProviderProperties()
+	return provider.WriteCapabilitiesForUser(user.ID.String(), &properties)
 }
 
 // InstallExtensionHandler installs an extension for the local provider.
@@ -96,18 +97,26 @@ func (h *Handler) InstallExtensionHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if err := lp.InstallExtension(req.ExtType, req.PackageURL, req.ExtensionMetadata); err != nil {
+	var persistErr error
+	err = lp.WithExtensionMutation(func() error {
+		if err := lp.InstallExtension(req.ExtType, req.PackageURL, req.ExtensionMetadata); err != nil {
+			return err
+		}
+		persistErr = persistLocalProviderCapabilitiesForUser(user, lp)
+		return persistErr
+	})
+	if err != nil {
+		if persistErr != nil {
+			if h.log != nil {
+				h.log.Error(err)
+			}
+			writeMeshkitError(w, fmt.Errorf("failed to persist updated local provider capabilities: %w", persistErr), http.StatusInternalServerError)
+			return
+		}
 		if h.log != nil {
 			h.log.Error(err)
 		}
 		writeMeshkitError(w, fmt.Errorf("failed to install extension: %w", err), http.StatusInternalServerError)
-		return
-	}
-	if err := persistLocalProviderCapabilitiesForUser(user, lp); err != nil {
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, fmt.Errorf("failed to persist updated local provider capabilities: %w", err), http.StatusInternalServerError)
 		return
 	}
 
@@ -171,18 +180,26 @@ func (h *Handler) RemoveExtensionHandler(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	if err := lp.RemoveExtension(req.ExtType, req.Title); err != nil {
+	var persistErr error
+	err = lp.WithExtensionMutation(func() error {
+		if err := lp.RemoveExtension(req.ExtType, req.Title); err != nil {
+			return err
+		}
+		persistErr = persistLocalProviderCapabilitiesForUser(user, lp)
+		return persistErr
+	})
+	if err != nil {
+		if persistErr != nil {
+			if h.log != nil {
+				h.log.Error(err)
+			}
+			writeMeshkitError(w, fmt.Errorf("failed to persist updated local provider capabilities: %w", persistErr), http.StatusInternalServerError)
+			return
+		}
 		if h.log != nil {
 			h.log.Error(err)
 		}
 		writeMeshkitError(w, fmt.Errorf("failed to remove extension: %w", err), http.StatusInternalServerError)
-		return
-	}
-	if err := persistLocalProviderCapabilitiesForUser(user, lp); err != nil {
-		if h.log != nil {
-			h.log.Error(err)
-		}
-		writeMeshkitError(w, fmt.Errorf("failed to persist updated local provider capabilities: %w", err), http.StatusInternalServerError)
 		return
 	}
 

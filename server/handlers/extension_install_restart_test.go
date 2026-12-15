@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
@@ -118,4 +120,60 @@ func TestInstallExtensionAfterRestartKeepsPreviouslyInstalledExtensions(t *testi
 	require.Equal(t, http.StatusOK, f.install(afterRestart, "snapshot").Code)
 
 	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(afterRestart))
+}
+
+func TestExtensionMutationAndPersistenceAreSerialized(t *testing.T) {
+	provider := &models.DefaultLocalProvider{}
+	provider.Initialize()
+
+	firstMutated := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondStarted := make(chan struct{})
+	secondMutated := make(chan struct{})
+	var stored models.ProviderProperties
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		require.NoError(t, provider.WithExtensionMutation(func() error {
+			if err := provider.InstallExtension("account", "", map[string]interface{}{"title": "first"}); err != nil {
+				return err
+			}
+			snapshot := provider.GetProviderProperties()
+			close(firstMutated)
+			<-releaseFirst
+			stored = snapshot
+			return nil
+		}))
+	}()
+
+	<-firstMutated
+	go func() {
+		defer wg.Done()
+		close(secondStarted)
+		require.NoError(t, provider.WithExtensionMutation(func() error {
+			if err := provider.InstallExtension("account", "", map[string]interface{}{"title": "second"}); err != nil {
+				return err
+			}
+			stored = provider.GetProviderProperties()
+			close(secondMutated)
+			return nil
+		}))
+	}()
+
+	<-secondStarted
+	select {
+	case <-secondMutated:
+		t.Fatal("second mutation entered before the first snapshot was persisted")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(releaseFirst)
+	wg.Wait()
+
+	titles := make([]string, 0, len(stored.Extensions.Account))
+	for _, extension := range stored.Extensions.Account {
+		titles = append(titles, extension.Title)
+	}
+	require.ElementsMatch(t, []string{"first", "second"}, titles)
 }

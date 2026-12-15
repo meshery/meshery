@@ -75,6 +75,9 @@ type DefaultLocalProvider struct {
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
 	downloadMu sync.Mutex
+	// extensionMutationMu keeps an extension mutation and its persistence in
+	// the same order as other extension mutations.
+	extensionMutationMu sync.Mutex
 	// restoreMu serializes restoring the stored extensions, so a retry can never
 	// replace changes made after an earlier restore succeeded.
 	restoreMu sync.Mutex
@@ -245,6 +248,14 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 	}
 
 	return nil
+}
+
+// WithExtensionMutation serializes a local extension mutation with its
+// persistence so concurrent updates cannot overwrite a newer stored snapshot.
+func (l *DefaultLocalProvider) WithExtensionMutation(update func() error) error {
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
+	return update()
 }
 
 // Initialize will initialize the local provider
