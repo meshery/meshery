@@ -104,8 +104,16 @@ function MesheryChart(props) {
 
   const handleSocialExpandClick = (e, chartData) => {
     setAnchorEl(e.currentTarget);
-    const singleRps = chartData?.options?.metadata?.qps?.display?.value?.split(' ')?.[1];
-    const singlePercentile = chartData?.percentiles?.[4]?.Value;
+    const rawSingleRps = chartData?.options?.metadata?.qps?.display?.value?.split(' ')?.[1];
+    const singleRps =
+      rawSingleRps != null && rawSingleRps !== '' && Number.isFinite(Number(rawSingleRps))
+        ? rawSingleRps
+        : undefined;
+    const rawSinglePercentile = chartData?.percentiles?.[4]?.Value;
+    const singlePercentile =
+      typeof rawSinglePercentile === 'number' && Number.isFinite(rawSinglePercentile)
+        ? rawSinglePercentile
+        : undefined;
     let rps = singleRps;
     let percentile = singlePercentile;
 
@@ -388,12 +396,14 @@ function MesheryChart(props) {
     }
     const rawLabel = chartData?.data?.labels?.[idx];
     if (Array.isArray(rawLabel)) {
-      return rawLabel.join(' ');
-    }
-    if (typeof rawLabel === 'string' && rawLabel.trim()) {
+      const joined = rawLabel.join(' ');
+      if (joined.trim()) {
+        return joined;
+      }
+    } else if (typeof rawLabel === 'string' && rawLabel.trim()) {
       return rawLabel;
     }
-    return resultsList[idx]?.Labels || `Result ${idx + 1}`;
+    return resultsList[idx]?.Labels?.trim() || `Result ${idx + 1}`;
   };
   const partialEmptyNotice =
     !allResultsEmpty && resultsList.length >= 2 && emptyIndices.length > 0

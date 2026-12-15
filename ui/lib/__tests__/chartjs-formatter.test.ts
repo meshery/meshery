@@ -119,6 +119,10 @@ describe('formatDate', () => {
     const formatted = formatDate('2024-12-31T23:59:59Z');
     expect(formatted).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   });
+
+  it.each([null, undefined, '', 'not-a-date'])('returns "N/A" for invalid date %s', (bad) => {
+    expect(formatDate(bad)).toBe('N/A');
+  });
 });
 
 describe('Fortio error reporting', () => {
@@ -450,8 +454,8 @@ describe('fortioResultToJsChartData', () => {
     expect(chart.data.datasets[3].data.length).toBeGreaterThan(0);
   });
 
-  it.each([null, undefined])(
-    'handles %s results in fortioResultToJsChartData, getMetadata, makeTitle, and makeOverlayChart',
+  it.each([null, undefined, {}])(
+    'formats missing metadata and title fields cleanly without NaN or undefined for %o',
     (missing) => {
       let out: any;
       expect(() => {
@@ -459,9 +463,17 @@ describe('fortioResultToJsChartData', () => {
       }).not.toThrow();
       expect(out.dataP).toEqual([]);
       expect(out.dataH).toEqual([]);
+      expect(out.metadata.startTime.display.value).toBe('N/A');
       expect(out.metadata.errors.display.value).toBe('N/A');
       expect(out.metadata.minimum.display.value).toBe('N/A');
+      expect(out.metadata.qps.display.value).toBe('Achieved N/A (Requested N/A)');
+      expect(out.metadata.numberOfConnections.display.value).toBe('N/A');
+      expect(out.metadata.duration.display.value).toBe('Achieved N/A (Requested N/A)');
       expect(out.title).toContain('Errors: N/A');
+      expect(out.title).toContain('Target QPS: N/A ( Actual QPS: N/A )');
+      expect(out.title).toContain('No of Connections: N/A');
+      expect(out.title).toContain('Requested Duration: N/A ( Actual Duration: N/A )');
+      expect(out.title.join('\n')).not.toMatch(/\b(NaN|undefined)\b/);
 
       expect(() => getMetadata(null, missing)).not.toThrow();
       expect(() => makeTitle(null, missing)).not.toThrow();
@@ -472,6 +484,7 @@ describe('fortioResultToJsChartData', () => {
       expect(overlay.data.datasets[2].data).toEqual([]);
       expect(overlay.data.datasets[1].data.length).toBeGreaterThan(0);
       expect(overlay.data.datasets[3].data.length).toBeGreaterThan(0);
+      expect(overlay.options.title.text.join('\n')).not.toMatch(/\b(NaN|undefined)\b/);
     },
   );
 });
@@ -585,5 +598,14 @@ describe('makeMultiChart', () => {
     expect(chart.data.datasets[2].data).toEqual([5, null, 5]);
     expect(chart.data.datasets[7].data).toEqual([20, null, 20]);
     expect(chart.data.datasets[8].data).toEqual([100, 50, 200]);
+  });
+
+  it('omits NaN dates from multi-chart labels when StartTime and Labels are missing', () => {
+    const run1 = makeResult({ Labels: 'Run A', ActualQPS: 100 });
+    const run3 = makeResult({ Labels: 'Run C', ActualQPS: 200 });
+    const chart = makeMultiChart(null, [run1, {}, run3]);
+    expect(chart.data.labels[1]).toBe('');
+    const withLabelOnly = makeMultiChart(null, [run1, { Labels: 'Run B' }, run3]);
+    expect(withLabelOnly.data.labels[1]).toBe('Run B');
   });
 });

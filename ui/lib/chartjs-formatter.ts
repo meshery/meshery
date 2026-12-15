@@ -64,6 +64,20 @@ function formatLatencyStat(val): string {
   return typeof val === 'number' && Number.isFinite(val) ? `${myRound(1000.0 * val, 3)} ms` : 'N/A';
 }
 
+function formatRoundedNumber(val, digits = 1): string {
+  return typeof val === 'number' && Number.isFinite(val) ? String(myRound(val, digits)) : 'N/A';
+}
+
+function formatDisplayValue(val): string {
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : 'N/A';
+  if (typeof val === 'string') return val.trim() ? val : 'N/A';
+  return 'N/A';
+}
+
+function formatConnections(val): number | string {
+  return typeof val === 'number' && Number.isFinite(val) ? val : 'N/A';
+}
+
 function formatErrorRate(res, noErrors: string): string {
   const total = res?.DurationHistogram?.Count;
   if (!Number.isSafeInteger(total) || total < 0) return 'N/A';
@@ -136,21 +150,24 @@ export function getMetadata(rawdata, res) {
     qps: {
       display: {
         key: 'QPS',
-        value: `Achieved ${myRound(res?.ActualQPS, 1)} (Requested ${res?.RequestedQPS})`,
+        value: `Achieved ${formatRoundedNumber(res?.ActualQPS, 1)} (Requested ${formatDisplayValue(
+          res?.RequestedQPS,
+        )})`,
       },
     },
     numberOfConnections: {
       display: {
         key: 'Number Of Connections',
-        value: res?.NumThreads,
+        value: formatConnections(res?.NumThreads),
       },
     },
     duration: {
       display: {
         key: 'Duration',
-        value: `Achieved ${myRound(res?.ActualDuration / 1e9, 1)} (Requested ${
-          res?.RequestedDuration
-        })`,
+        value: `Achieved ${formatRoundedNumber(
+          typeof res?.ActualDuration === 'number' ? res.ActualDuration / 1e9 : undefined,
+          1,
+        )} (Requested ${formatDisplayValue(res?.RequestedDuration)})`,
       },
     },
     errors: {
@@ -166,7 +183,10 @@ export function getMetadata(rawdata, res) {
           return {
             display: {
               key: `p${p.Percentile}`,
-              value: `${myRound(1000 * p.Value, 2)} ms`,
+              value:
+                typeof p?.Value === 'number' && Number.isFinite(p.Value)
+                  ? `${myRound(1000 * p.Value, 2)} ms`
+                  : 'N/A',
             },
           };
         }),
@@ -246,19 +266,23 @@ export function getMetadata(rawdata, res) {
 
 export function makeTitle(rawdata, res) {
   var title = [];
-  if (res?.Labels !== '') {
+  const hasLabels = typeof res?.Labels === 'string' && res.Labels.trim() !== '';
+  if (hasLabels || (res?.Labels == null && (res?.URL || res?.Destination))) {
+    var labels = getLabels(res);
     if (res?.URL) {
       // http results
       // title.push(res.Labels + ' - ' + res.URL + ' - ' + formatDate(res.StartTime))
       // title.push(res.URL + ' - ' + formatDate(res.StartTime))
-      var labels = getLabels(res);
       // title.push(`Labels: ${labels.map(item => item + '\n')}`)
-      title.push(`Title: ${rawdata ? rawdata[0]?.name : labels[0]}`);
-      title.push(`URL: ${rawdata ? getRawResultUrl(rawdata) : labels[1]}`);
+      title.push(`Title: ${(rawdata ? rawdata[0]?.name : labels[0]) || 'No Title'}`);
+      title.push(`URL: ${(rawdata ? getRawResultUrl(rawdata) : labels[1]) || 'No URL'}`);
+      title.push(`Start Time: ${formatDate(res?.StartTime)}`);
+    } else if (res?.Destination) {
+      // grpc results
+      title.push(`Destination: ${res.Destination}`);
       title.push(`Start Time: ${formatDate(res?.StartTime)}`);
     } else {
-      // grpc results
-      title.push(`Destination: ${res?.Destination}`);
+      title.push(`Title: ${(rawdata ? rawdata[0]?.name : labels[0]) || 'No Title'}`);
       title.push(`Start Time: ${formatDate(res?.StartTime)}`);
     }
   }
@@ -278,11 +302,18 @@ export function makeTitle(rawdata, res) {
     }
     percStr = percStr.slice(0, -2);
   }
-  title.push(`Target QPS: ${res?.RequestedQPS} ( Actual QPS: ${myRound(res?.ActualQPS, 1)} )`);
-  title.push(`No of Connections: ${res?.NumThreads}`);
   title.push(
-    `Requested Duration: ${res?.RequestedDuration} ( Actual Duration: ${myRound(
-      res?.ActualDuration / 1e9,
+    `Target QPS: ${formatDisplayValue(res?.RequestedQPS)} ( Actual QPS: ${formatRoundedNumber(
+      res?.ActualQPS,
+      1,
+    )} )`,
+  );
+  title.push(`No of Connections: ${formatConnections(res?.NumThreads)}`);
+  title.push(
+    `Requested Duration: ${formatDisplayValue(
+      res?.RequestedDuration,
+    )} ( Actual Duration: ${formatRoundedNumber(
+      typeof res?.ActualDuration === 'number' ? res.ActualDuration / 1e9 : undefined,
       1,
     )} )`,
   );
@@ -390,7 +421,13 @@ export function pad(n) {
 }
 
 export function formatDate(dStr) {
+  if (dStr == null || dStr === '') {
+    return 'N/A';
+  }
   var d = new Date(dStr);
+  if (Number.isNaN(d.getTime())) {
+    return 'N/A';
+  }
   return (
     d.getFullYear() +
     '-' +
@@ -706,18 +743,18 @@ export function makeMultiChart(rawdata, results) {
   };
 
   const multiLabel = (res) => {
-    var l = formatDate(res?.StartTime);
-    if (res?.Labels) {
-      if (res.Labels.indexOf(' -_- ') > -1) {
-        const ls = res.Labels.split('-_-'); // trying to match this with server side in fortio.go
-        if (ls.length > 0) {
-          l += ' - ' + ls[0];
-        } else {
-          l += ' - ' + res.Labels;
+    const formattedDate = formatDate(res?.StartTime);
+    let l = formattedDate !== 'N/A' ? formattedDate : '';
+    const rawLabels = typeof res?.Labels === 'string' ? res.Labels.trim() : '';
+    if (rawLabels) {
+      let labelText = rawLabels;
+      if (rawLabels.indexOf(' -_- ') > -1) {
+        const ls = rawLabels.split('-_-'); // trying to match this with server side in fortio.go
+        if (ls.length > 0 && ls[0].trim()) {
+          labelText = ls[0];
         }
-      } else {
-        l += ' - ' + res.Labels;
       }
+      l = l ? `${l} - ${labelText}` : labelText;
     }
     return label_trunc(l);
   };

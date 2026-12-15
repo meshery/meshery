@@ -50,7 +50,14 @@ vi.mock('../lib/chartjs-formatter', async (importOriginal) => {
       options: {
         scales: { xAxes: [], yAxes: [] },
         title: { text: ['title-line'] },
-        metadata: { qps: { display: { value: 'rps 100' } } },
+        metadata: {
+          qps: {
+            display: {
+              value:
+                data?.data?.ActualQPS === null ? 'Achieved N/A (Requested N/A)' : 'rps 100',
+            },
+          },
+        },
       },
       percentiles: [
         { Percentile: 50, Value: 0.1 },
@@ -70,7 +77,11 @@ vi.mock('../lib/chartjs-formatter', async (importOriginal) => {
 });
 
 vi.mock('react-share', () => ({
-  TwitterShareButton: ({ children }: any) => <div>{children}</div>,
+  TwitterShareButton: ({ children, title }: any) => (
+    <div data-testid="twitter-share" data-share-title={title}>
+      {children}
+    </div>
+  ),
   LinkedinShareButton: ({ children }: any) => <div>{children}</div>,
   FacebookShareButton: ({ children }: any) => <div>{children}</div>,
   TwitterIcon: () => <svg data-testid="twitter-icon" />,
@@ -111,6 +122,32 @@ describe('MesheryChart', () => {
     render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
     fireEvent.click(screen.getByLabelText('Share'));
     expect(screen.getByTestId('popper')).toBeInTheDocument();
+  });
+
+  it('ignores non-numeric metadata RPS in social share fallback and falls back cleanly', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          {
+            StartTime: 1,
+            ActualQPS: null,
+            DurationHistogram: {
+              Count: 1,
+              Data: [{ Start: 0.001, End: 0.002, Count: 1 }],
+              Percentiles: [{ Percentile: 99.9, Value: 0.01 }],
+            },
+          },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('Share'));
+    expect(screen.getByTestId('popper')).toBeInTheDocument();
+    expect(screen.getByTestId('twitter-share')).toHaveAttribute(
+      'data-share-title',
+      'Check out my Meshery performance test results with @mesheryio and @smp_spec!',
+    );
   });
 
   it('renders without crashing when data is empty, undefined, or null', () => {
@@ -244,5 +281,30 @@ describe('MesheryChart', () => {
     const qpsCol = chartConfig.data.columns.find((c: any[]) => c[0] === 'QPS');
     expect(minCol).toEqual(['Min', 10, null, 10]);
     expect(qpsCol).toEqual(['QPS', 100, 50, 200]);
+  });
+
+  it('falls back to "Result 2" in partialEmptyNotice when a multi-chart run has no StartTime or Labels', () => {
+    const makeValidRun = (label: string, qps: number) => ({
+      Labels: label,
+      StartTime: '2024-01-15T10:30:00Z',
+      ActualQPS: qps,
+      DurationHistogram: {
+        Count: 10,
+        Min: 0.01,
+        Avg: 0.02,
+        Max: 0.03,
+        Data: [{ Start: 0.01, End: 0.03, Count: 10 }],
+      },
+    });
+
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[makeValidRun('Run A', 100), {}, makeValidRun('Run C', 200)]}
+      />,
+    );
+
+    expect(screen.getByText('Result 2: No latency samples')).toBeInTheDocument();
   });
 });
