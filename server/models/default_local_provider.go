@@ -41,6 +41,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// ProviderPackageArchiveFetcher downloads and extracts a provider package archive.
+type ProviderPackageArchiveFetcher func(srcURL, destination string, log logger.Handler) error
+
 // DefaultLocalProvider - represents a local provider
 type DefaultLocalProvider struct {
 	*MapPreferencePersister
@@ -75,6 +78,7 @@ type DefaultLocalProvider struct {
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
 	downloadMu sync.Mutex
+	packageArchiveFetcher ProviderPackageArchiveFetcher
 	// extensionMutationMu keeps an extension mutation and its persistence in
 	// the same order as other extension mutations.
 	extensionMutationMu sync.Mutex
@@ -404,6 +408,12 @@ func (l *DefaultLocalProvider) GetProviderType() ProviderType {
 func (l *DefaultLocalProvider) DownloadProviderExtensionPackage() {
 }
 
+// SetProviderPackageArchiveFetcher sets an optional archive fetcher. When unset,
+// provider packages are downloaded with TarXZF as usual.
+func (l *DefaultLocalProvider) SetProviderPackageArchiveFetcher(fetcher ProviderPackageArchiveFetcher) {
+	l.packageArchiveFetcher = fetcher
+}
+
 // DownloadProviderExtensionPackageFromURL will download the remote provider extensions
 // package
 func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUrl string, log logger.Handler) error {
@@ -437,7 +447,11 @@ func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUr
 	}
 
 	log.Info(fmt.Sprintf("[Initialize]: Package not found at %s proceeding to download", loc))
-	if err := TarXZF(packageUrl, loc, log); err != nil {
+	fetcher := l.packageArchiveFetcher
+	if fetcher == nil {
+		fetcher = TarXZF
+	}
+	if err := fetcher(packageUrl, loc, log); err != nil {
 		return ErrDownloadPackage(err, "provider package")
 	}
 
