@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "title": {"type": "string", "description": "Concise pull request title following repository configuration"},
+    "body": {"type": "string", "description": "GitHub-flavored markdown body starting with ## What Changed. Plain text, NOT JSON."}
+  },
+  "required": ["title", "body"]
+}
