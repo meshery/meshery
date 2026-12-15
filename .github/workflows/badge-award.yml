@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       badge_name:
-        description: 'Badge name (e.g., hacktoberfest25, Meshmate etc etc)'
+        description: 'Badge name (e.g., hacktoberfest25, Meshmate). Must be non-empty and cannot contain quotes, backslashes, or control characters.'
         required: true
         type: string
       issue_numbers:
