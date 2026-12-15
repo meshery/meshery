@@ -877,7 +877,15 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, http.StatusInternalServerError)
+		status := providerStatusOrInternal(err)
+		// A local persister reports a design that is already gone with
+		// ErrResultNotFound, which the helper already reads as 404. Check the
+		// code too, so a not-found that reaches us untagged is still a 404
+		// rather than a 500 that blames the server.
+		if errors.GetCode(err) == models.ErrResultNotFoundCode {
+			status = http.StatusNotFound
+		}
+		writeMeshkitError(rw, errPatternDelete, status)
 		return
 	}
 
@@ -1863,7 +1871,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDeletePattern(err))
 		}
-		writeMeshkitError(rw, ErrDeletePattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, ErrDeletePattern(err), providerStatusOrInternal(err))
 		return
 	}
 	rw.Header().Set("Content-Type", "application/json")
