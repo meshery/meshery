@@ -228,28 +228,30 @@ const (
 	// cause "Result Identifier provided is not valid") - a performance-results
 	// code with nothing to do with any of them. The codes below exist so the
 	// error a user and a maintainer see actually describes what failed.
-	ErrGetEnvironmentsCode       = "meshery-server-1446"
-	ErrGetEnvironmentCode        = "meshery-server-1447"
-	ErrSaveEnvironmentCode       = "meshery-server-1448"
-	ErrUpdateEnvironmentCode     = "meshery-server-1449"
-	ErrDeleteEnvironmentCode     = "meshery-server-1450"
-	ErrEnvironmentConnectionCode = "meshery-server-1451"
-	ErrGetWorkspacesCode         = "meshery-server-1452"
-	ErrGetWorkspaceCode          = "meshery-server-1453"
-	ErrSaveWorkspaceCode         = "meshery-server-1454"
-	ErrUpdateWorkspaceCode       = "meshery-server-1455"
-	ErrDeleteWorkspaceCode       = "meshery-server-1456"
-	ErrWorkspaceResourceCode     = "meshery-server-1457"
-	ErrGetOrganizationsCode      = "meshery-server-1458"
-	ErrGetUsersCode              = "meshery-server-1459"
-	ErrGetUserCode               = "meshery-server-1460"
-	ErrGetUsersKeysCode          = "meshery-server-1461"
-	ErrFetchProfilesCode         = "meshery-server-1464"
-	ErrResetInProgressCode       = "meshery-server-1481"
-	ErrInvalidClientEventCode    = "meshery-server-1489"
-	ErrNilProviderCode           = "meshery-server-1492"
-	ErrRequestTooLargeCode       = "meshery-server-1494"
-	ErrInvalidBoolQueryParamCode = "meshery-server-1506"
+	ErrGetEnvironmentsCode        = "meshery-server-1446"
+	ErrGetEnvironmentCode         = "meshery-server-1447"
+	ErrSaveEnvironmentCode        = "meshery-server-1448"
+	ErrUpdateEnvironmentCode      = "meshery-server-1449"
+	ErrDeleteEnvironmentCode      = "meshery-server-1450"
+	ErrEnvironmentConnectionCode  = "meshery-server-1451"
+	ErrGetWorkspacesCode          = "meshery-server-1452"
+	ErrGetWorkspaceCode           = "meshery-server-1453"
+	ErrSaveWorkspaceCode          = "meshery-server-1454"
+	ErrUpdateWorkspaceCode        = "meshery-server-1455"
+	ErrDeleteWorkspaceCode        = "meshery-server-1456"
+	ErrWorkspaceResourceCode      = "meshery-server-1457"
+	ErrGetOrganizationsCode       = "meshery-server-1458"
+	ErrGetUsersCode               = "meshery-server-1459"
+	ErrGetUserCode                = "meshery-server-1460"
+	ErrGetUsersKeysCode           = "meshery-server-1461"
+	ErrFetchProfilesCode          = "meshery-server-1464"
+	ErrResetInProgressCode        = "meshery-server-1481"
+	ErrResetForbiddenCode         = "meshery-server-1523"
+	ErrFlushMeshSyncForbiddenCode = "meshery-server-1524"
+	ErrInvalidClientEventCode     = "meshery-server-1489"
+	ErrNilProviderCode            = "meshery-server-1492"
+	ErrRequestTooLargeCode        = "meshery-server-1494"
+	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 )
 
 var (
@@ -484,7 +486,11 @@ func ErrRetrieveUserToken(err error) error {
 }
 
 func ErrFailToSave(err error, obj string) error {
-	return errors.New(ErrFailToSaveCode, errors.Alert, []string{"Failed to Save: ", obj}, []string{err.Error()}, []string{"Provider Database could be down or not reachable"}, []string{"Make sure provider is up and reachable"})
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	return errors.New(ErrFailToSaveCode, errors.Alert, []string{"Failed to Save: ", obj}, []string{errStr}, []string{"Provider Database could be down or not reachable"}, []string{"Make sure provider is up and reachable"})
 }
 
 // ErrMeshsyncReconcile reports a failure to (re)deploy MeshSync for a
@@ -755,7 +761,11 @@ func ErrCleanupCertificate(err error, obj string) error {
 }
 
 func ErrGetEvents(err error) error {
-	return errors.New(ErrGetEventsCode, errors.Alert, []string{"Could not retrieve events"}, []string{err.Error()}, []string{"Request contains unknown query variables.", "Database is not reachable or corrupt."}, []string{"Check the request URL and try again."})
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	return errors.New(ErrGetEventsCode, errors.Alert, []string{"Could not retrieve events"}, []string{errStr}, []string{"Request contains unknown query variables.", "Database is not reachable or corrupt."}, []string{"Check the request URL and try again."})
 }
 
 // ErrRetrieveEventTypes wraps failures from provider.GetEventTypes — the
@@ -1288,6 +1298,22 @@ func ErrResetInProgress() error {
 		[]string{"Seeding from a previous reset has not finished; starting another would drop tables mid-seed"},
 		[]string{"A reset was requested while an earlier one was still seeding keys, catalog designs, or components"},
 		[]string{"Wait for the in-flight reset to finish, then retry"})
+}
+
+func ErrResetForbidden() error {
+	return errors.New(ErrResetForbiddenCode, errors.Alert,
+		[]string{"Database reset is restricted to administrators"},
+		[]string{"Resetting the system database drops its tables and re-seeds it, so only a Provider Admin or an Org Admin may request it"},
+		[]string{"The signed-in account does not hold a Provider Admin or Org Admin role in any organization"},
+		[]string{"Ask a Provider Admin or Org Admin to reset the database, or sign in with an account that holds one of those roles"})
+}
+
+func ErrFlushMeshSyncForbidden() error {
+	return errors.New(ErrFlushMeshSyncForbiddenCode, errors.Alert,
+		[]string{"Flushing MeshSync data is restricted to administrators"},
+		[]string{"Flushing deletes the MeshSync resources recorded for a cluster, so only a Workspace Admin, an Org Admin, or a Provider Admin may request it"},
+		[]string{"The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization"},
+		[]string{"Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"})
 }
 
 func ErrModelNotFound(modelName string) error {
