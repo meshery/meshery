@@ -14,6 +14,7 @@ import (
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
+	"github.com/spf13/viper"
 )
 
 // TestResolveProviderName covers the precedence rules for picking the
@@ -476,6 +477,59 @@ func TestRegistrationAuthMiddleware(t *testing.T) {
 			}
 			if tc.wantReached && rec.Result().StatusCode != http.StatusOK {
 				t.Fatalf("expected 200 when handler is reached, got %d", rec.Result().StatusCode)
+			}
+		})
+	}
+}
+
+// TestProviderMiddlewareCallbackScheme pins the default login callback
+// scheme to the scheme the browser used. Behind a TLS-terminating ingress
+// the login-state cookie is Secure; an http callback would return without
+// it and TokenHandler would reject the login. An explicit
+// MESHERY_SERVER_CALLBACK_URL always wins.
+func TestProviderMiddlewareCallbackScheme(t *testing.T) {
+	prev := viper.GetString("MESHERY_SERVER_CALLBACK_URL")
+	t.Cleanup(func() { viper.Set("MESHERY_SERVER_CALLBACK_URL", prev) })
+
+	tests := []struct {
+		name        string
+		callbackURL string
+		setup       func(*http.Request)
+		want        string
+	}{
+		{
+			name: "plain http stays http",
+			want: "http://example.com/api/user/token",
+		},
+		{
+			name:  "forwarded https uses https",
+			setup: func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "https") },
+			want:  "https://example.com/api/user/token",
+		},
+		{
+			name:        "explicit callback URL wins over forwarded proto",
+			callbackURL: "https://meshery.example.com/api/user/token",
+			setup:       func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "http") },
+			want:        "https://meshery.example.com/api/user/token",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			viper.Set("MESHERY_SERVER_CALLBACK_URL", tc.callbackURL)
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			var got string
+			inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got, _ = r.Context().Value(models.MesheryServerCallbackURL).(string)
+				w.WriteHeader(http.StatusOK)
+			})
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/user/login", nil)
+			if tc.setup != nil {
+				tc.setup(req)
+			}
+			h.ProviderMiddleware(inner).ServeHTTP(httptest.NewRecorder(), req)
+			if got != tc.want {
+				t.Fatalf("callback URL = %q, want %q", got, tc.want)
 			}
 		})
 	}
