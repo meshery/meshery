@@ -2,6 +2,9 @@ package design
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -244,6 +247,107 @@ func TestDesignViewAllPages(t *testing.T) {
 			}
 			if result.Patterns[0]["name"] != "nginx-0" || result.Patterns[10]["patternFile"] != "name: NginxExact\nservices: {}\n" {
 				t.Fatal("expected designs in page order with their pattern files")
+			}
+		})
+	}
+}
+
+func runDesignViewAll(t *testing.T, pages []string, lastCode int) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "fixtures"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mocks := make([]utils.MockURL, 0, len(pages))
+	for i, body := range pages {
+		name := fmt.Sprintf("page%d.golden", i)
+		if err := os.WriteFile(filepath.Join(dir, "fixtures", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mock := utils.MockURL{URL: "/api/pattern?pagesize=10000&populate=pattern_file", Response: name}
+		if i > 0 {
+			mock.URL += fmt.Sprintf("&page=%d", i)
+		}
+		if i == len(pages)-1 {
+			mock.ResponseCode = lastCode
+		}
+		mocks = append(mocks, mock)
+	}
+	return utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
+		Cmd:        DesignCmd,
+		Args:       []string{"view", "--all", "-o", "json"},
+		CommandDir: dir,
+		Mocks:      mocks,
+	})
+}
+
+func exportedDesigns(t *testing.T, pages []string) []map[string]any {
+	t.Helper()
+	out, err := runDesignViewAll(t, pages, http.StatusOK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Patterns []map[string]any }
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result.Patterns
+}
+
+func TestDesignViewAllCappedPages(t *testing.T) {
+	for _, tt := range []struct{ total, pageSize int }{{3, 2}, {120, 2}, {10001, 100}} {
+		t.Run(fmt.Sprintf("%d designs in pages of %d", tt.total, tt.pageSize), func(t *testing.T) {
+			var pages []string
+			for start := 0; start < tt.total; start += tt.pageSize {
+				var rows []string
+				for i := start; i < min(start+tt.pageSize, tt.total); i++ {
+					rows = append(rows, fmt.Sprintf(`{"id":"id-%d","patternFile":"name: design-%d"}`, i, i))
+				}
+				pages = append(pages, fmt.Sprintf(`{"totalCount":%d,"patterns":[%s]}`, tt.total, strings.Join(rows, ",")))
+			}
+			designs := exportedDesigns(t, pages)
+			if len(designs) != tt.total {
+				t.Fatalf("got %d designs, want %d", len(designs), tt.total)
+			}
+			for i, design := range designs {
+				if design["id"] != fmt.Sprintf("id-%d", i) || design["patternFile"] != fmt.Sprintf("name: design-%d", i) {
+					t.Fatalf("unexpected design at position %d: %v", i, design)
+				}
+			}
+		})
+	}
+}
+
+func TestDesignViewAllNoDesigns(t *testing.T) {
+	for _, patterns := range []string{"[]", "null"} {
+		t.Run(patterns, func(t *testing.T) {
+			designs := exportedDesigns(t, []string{`{"totalCount":0,"patterns":` + patterns + `}`})
+			if len(designs) != 0 {
+				t.Fatalf("got %d designs, want none", len(designs))
+			}
+		})
+	}
+}
+
+func TestDesignViewAllRejectsIncompleteResponses(t *testing.T) {
+	for _, tt := range []struct {
+		name, wantErr string
+		pages         []string
+		lastCode      int
+	}{
+		{"missing total", "totalCount", []string{`{"page_size":2,"patterns":[{"id":"exported-a"},{"id":"exported-b"}]}`}, http.StatusOK},
+		{"null designs with a total", "patterns", []string{`{"totalCount":3,"patterns":null}`}, http.StatusOK},
+		{"repeated designs without IDs", "invalid design", []string{`{"totalCount":2,"patterns":[{"name":"exported-a"}]}`, `{"totalCount":2,"patterns":[{"name":"exported-a"}]}`}, http.StatusOK},
+		{"repeated page", "received 1 designs, but the server reported 3", []string{`{"totalCount":3,"patterns":[{"id":"exported-a"}]}`, `{"totalCount":3,"patterns":[{"id":"exported-a"}]}`}, http.StatusOK},
+		{"failed page", "", []string{`{"totalCount":2,"patterns":[{"id":"exported-a"}]}`, `{}`}, http.StatusInternalServerError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := runDesignViewAll(t, tt.pages, tt.lastCode)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
+			}
+			if strings.Contains(out, "exported-") {
+				t.Fatalf("partial export written: %s", out)
 			}
 		})
 	}

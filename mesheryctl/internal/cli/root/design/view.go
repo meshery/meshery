@@ -145,58 +145,45 @@ mesheryctl design view [design-name | ID]
 // collectDesignViewPages keeps provider-specific fields intact for JSON and YAML.
 // Collect the full list before writing anything to stdout.
 func collectDesignViewPages(path string, first map[string]any) ([]any, error) {
-	const maxPages = 50
-	total, counted := utils.ParseTotalCount(first)
+	total, ok := utils.ParseTotalCount(first)
+	if !ok {
+		return nil, ErrDesignInvalidApiResponse("'totalCount' field is missing or invalid")
+	}
 	designs := make([]any, 0)
 	positions := make(map[string]int)
 	page := first
-	for n := 0; n < maxPages; n++ {
-		if n > 0 {
-			next, err := api.Fetch[map[string]any](fmt.Sprintf("%s&page=%d", path, n))
-			if err != nil {
-				return nil, err
-			}
-			page = *next
-		}
+	for n := 1; ; n++ {
 		rows, ok := page["patterns"].([]any)
-		if !ok {
+		if !ok && (page["patterns"] != nil || total != 0) {
 			return nil, ErrDesignInvalidApiResponse("'patterns' field is not of expected type")
 		}
 		before := len(designs)
 		for _, row := range rows {
-			pattern, ok := row.(map[string]any)
-			if !ok {
+			pattern, _ := row.(map[string]any)
+			id, _ := pattern["id"].(string)
+			if id == "" {
 				return nil, ErrDesignInvalidApiResponse("invalid design in 'patterns'")
 			}
-			if id, _ := pattern["id"].(string); id != "" {
-				if i, seen := positions[id]; seen {
-					designs[i] = row
-					continue
-				}
-				positions[id] = len(designs)
+			if i, seen := positions[id]; seen {
+				designs[i] = row
+				continue
 			}
+			positions[id] = len(designs)
 			designs = append(designs, row)
 		}
-		if counted && int64(len(designs)) == total {
+		collected := int64(len(designs))
+		if collected == total {
 			return designs, nil
 		}
-		if (counted || len(rows) > 0) && before == len(designs) {
-			break
+		if len(designs) == before || collected > total {
+			return nil, ErrDesignInvalidApiResponse(fmt.Sprintf("incomplete design list: received %d designs, but the server reported %d", collected, total))
 		}
-		if !counted {
-			size, _ := page["pageSize"].(float64)
-			if size <= 0 {
-				size = designViewPageSize
-			}
-			if float64(len(rows)) < size {
-				return designs, nil
-			}
+		next, err := api.Fetch[map[string]any](fmt.Sprintf("%s&page=%d", path, n))
+		if err != nil {
+			return nil, err
 		}
-		if counted && int64(len(designs)) > total {
-			break
-		}
+		page = *next
 	}
-	return nil, ErrDesignInvalidApiResponse("incomplete design list")
 }
 
 func getDesignViewUrlPath(design string, isID bool, viewAll bool) string {
