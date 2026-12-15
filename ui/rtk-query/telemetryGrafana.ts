@@ -28,16 +28,34 @@ interface BatchArgs {
   queries: { id: string; ds: string; query: string }[];
 }
 
+const isPinnedBoard = (board: unknown): board is PinnedBoard =>
+  board !== null &&
+  typeof board === 'object' &&
+  'uid' in board &&
+  typeof board.uid === 'string' &&
+  'title' in board &&
+  typeof board.title === 'string';
+
 const isPinnedBoardList = (body: unknown): body is PinnedBoard[] =>
-  Array.isArray(body) &&
-  body.every(
-    (board) =>
-      board !== null &&
-      typeof board === 'object' &&
-      typeof board.uid === 'string' &&
-      board.uid.trim() !== '' &&
-      typeof board.title === 'string',
-  );
+  Array.isArray(body) && body.every((board) => isPinnedBoard(board) && board.uid.trim() !== '');
+
+// A rejected legacy list is repairable only when blank UIDs are its sole defect.
+// Normal reads remain strict: never silently omit records before a replacement write.
+export function blankUidPinRepair(error: unknown) {
+  if (
+    !error ||
+    typeof error !== 'object' ||
+    !('status' in error) ||
+    error.status !== 200 ||
+    !('data' in error) ||
+    !Array.isArray(error.data) ||
+    !error.data.every(isPinnedBoard)
+  )
+    return null;
+  const boards = error.data.filter((board) => board.uid.trim() !== '');
+  const removed = error.data.length - boards.length;
+  return removed ? { boards, removed, snapshot: JSON.stringify(error.data) } : null;
+}
 
 const telemetryGrafanaApi = api.injectEndpoints({
   endpoints: (builder) => ({
