@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 
 	"github.com/meshery/meshkit/encoding"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 
 	meshkitFileUtils "github.com/meshery/meshkit/files"
@@ -177,6 +179,17 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 	}
 }
 
+// registrationError returns err as a MeshKit error. A plain Go error has no
+// exported fields, so the response would carry it as an empty JSON object and
+// clients could not say why the entity was refused.
+func registrationError(err error, name, entityType string) error {
+	var meshkitErr *meshkiterrors.Error
+	if stderrors.As(err, &meshkitErr) {
+		return meshkitErr
+	}
+	return registration.ErrRegisterEntity(err, name, entityType)
+}
+
 func incrementCountersOnErr(mu *sync.Mutex, entityType entity.EntityType, response *models.RegistryAPIResponse) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -298,8 +311,8 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			}
 			incrementCountersOnErr(mu, errEntry.EntityType, response)
 			path := errEntry.EntityName
-			err := errEntry.Err
 			entityTypeStr := string(errEntry.EntityType)
+			err := registrationError(errEntry.Err, filepath.Base(path), entityTypeStr)
 			addUnsuccessfulEntry(path, response, err, entityTypeStr)
 		}
 	}

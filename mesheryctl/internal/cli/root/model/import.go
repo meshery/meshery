@@ -493,7 +493,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 			}
 		}
 		switch entityType {
-		case "unknown":
+		case "unknown", "model": // a refused model is reported as type "model"
 			utils.Log.Infof("\n%s: Error encountered while importing model %s: \n    %s\n\n    Ensure that you are importing an existing model.\n    Create a new model to import or find an existing model in the Meshery \x1b]8;;https://meshery.io/catalog/models\x1b\\catalog\x1b]8;;\x1b\\.", utils.BoldString("ERROR"), nameStr, longDescription)
 			if probableCause != "" {
 				utils.Log.Infof("\n  %s:\n  %s", utils.BoldString("PROBABLE CAUSE"), probableCause)
