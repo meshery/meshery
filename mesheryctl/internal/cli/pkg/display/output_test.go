@@ -290,24 +290,26 @@ func TestSaveJSONHonorsEncoderSettings(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		escape bool
+		prefix string
 		want   string
 	}{
-		{"literal", false, `"<a&b>"`},
-		{"escaped", true, `"\u003ca\u0026b\u003e"`},
+		{"literal", false, "", `"<a&b>"`},
+		{"prefixed", false, "  ", `"<a&b>"`},
+		{"escaped", true, "", `"\u003ca\u0026b\u003e"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "out.json")
 			var displayed bytes.Buffer
 			formatter := JSONOutputFormatter[map[string]string]{
 				Data:            map[string]string{"value": "<a&b>"},
-				EncoderSettings: JsonEncoderSettings{SetEscapeHTML: tt.escape, IndentValue: "\t"},
+				EncoderSettings: JsonEncoderSettings{SetEscapeHTML: tt.escape, IndentPrefix: tt.prefix, IndentValue: "\t"},
 				Out:             &displayed,
 			}
 			assert.NoError(t, formatter.Display())
 			assert.NoError(t, NewJSONOutputFormatterSaver(formatter).WithFilePath(path).Save())
 			content, err := os.ReadFile(path)
 			assert.NoError(t, err)
-			want := "{\n\t\"value\": " + tt.want + "\n}"
+			want := "{\n" + tt.prefix + "\t\"value\": " + tt.want + "\n" + tt.prefix + "}"
 			assert.Equal(t, want, string(content))
 			assert.Equal(t, want+"\n", displayed.String())
 		})
