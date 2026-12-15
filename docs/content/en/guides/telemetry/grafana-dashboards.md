@@ -49,6 +49,7 @@ If that read fails, use **Retry** before editing. A successful empty list still
 allows the first dashboard to be pinned.
 Editing also waits during list refreshes and until each save’s fresh read
 completes, including when you leave and return to Charts.
+The dashboard library remains available for browsing while pin edits are disabled.
 
 ## Render and read panels
 

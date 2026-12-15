@@ -45,11 +45,23 @@ vi.mock('@sistent/sistent', () => {
   const Container = ({ children, role }: React.ComponentProps<'div'>) => (
     <div role={role}>{children}</div>
   );
-  const Button = ({ children, onClick, disabled }: React.ComponentProps<'button'>) => (
-    <button onClick={onClick} disabled={disabled}>
-      {children}
-    </button>
-  );
+  const Button = ({
+    children,
+    onClick,
+    disabled,
+    component,
+    href,
+    'aria-label': label,
+  }: React.ComponentProps<'button'> & { component?: string; href?: string }) =>
+    component === 'a' ? (
+      <a href={href} aria-label={label}>
+        {children}
+      </a>
+    ) : (
+      <button onClick={onClick} disabled={disabled}>
+        {children}
+      </button>
+    );
   return {
     AddIcon: () => <span>+</span>,
     DoneIcon: () => <span>Added</span>,
@@ -103,10 +115,12 @@ function mount({
   saved = { a: existing },
   read = () => undefined,
   write = () => undefined,
+  panel = () => undefined,
 }: {
   saved?: Record<string, PinnedBoard[]>;
   read?: (id: string, count: number) => Response | Promise<Response> | undefined;
-  write?: () => Response | Promise<Response> | undefined;
+  write?: (id: string) => Response | Promise<Response> | undefined;
+  panel?: () => Response | Promise<Response> | undefined;
 } = {}) {
   const posts: { connectionID: string; boards: PinnedBoard[] }[] = [];
   const reads: Record<string, number> = {};
@@ -117,7 +131,7 @@ function mount({
       if (request.method === 'POST') {
         const boards = (await request.json()) as PinnedBoard[];
         posts.push({ connectionID, boards });
-        const response = write();
+        const response = write(connectionID);
         if (response) return response;
         saved[connectionID] = boards;
         return Response.json(boards);
@@ -125,8 +139,9 @@ function mount({
       reads[connectionID] = (reads[connectionID] ?? 0) + 1;
       return read(connectionID, reads[connectionID]) ?? Response.json(saved[connectionID] ?? []);
     }
+    if (path.endsWith('/query_range_batch')) return panel();
     expect(path.endsWith('/boards')).toBe(true);
-    return Response.json([addition]);
+    return Response.json([{ ...addition, url: '/d/new' }]);
   });
   const store = createStore();
   stores.push(store);
@@ -142,7 +157,15 @@ function mount({
 
 const addControl = () => screen.getByTitle('Add to telemetry').querySelector('button')!;
 const ready = async () =>
-  waitFor(() => expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeEnabled());
+  waitFor(() => {
+    const store = stores[stores.length - 1];
+    const connectionID = (screen.getByLabelText('Connection') as HTMLSelectElement).value;
+    expect(api.endpoints.getPinnedBoards.select({ connectionID })(store.getState()).isSuccess).toBe(
+      true,
+    );
+    expect(store.getState().pinWrites[connectionID]).toBeUndefined();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
 const openLibrary = () => fireEvent.click(screen.getByRole('button', { name: 'Add dashboards' }));
 
 beforeEach(() => {
@@ -154,6 +177,7 @@ beforeEach(() => {
         name: id.toUpperCase(),
         kind: 'grafana',
         status: 'connected',
+        metadata: { url: 'https://grafana.example' },
       })),
     },
     isLoading: false,
@@ -183,16 +207,21 @@ describe('TelemetryDashboards', () => {
     const { reads } = mount();
     expect(screen.getByTestId('default-error')).toBeInTheDocument();
     expect(reads).toEqual({});
+    expect(mocks.connections).toHaveBeenCalledWith(
+      { kind: 'grafana', pageSize: 100 },
+      { skip: true },
+    );
   });
 
   it('waits for the initial list, then adds without losing saved pins', async () => {
     const pending = deferred();
     const { posts } = mount({ read: (_id, count) => (count === 1 ? pending.promise : undefined) });
-    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
-    await act(async () => pending.resolve(Response.json(existing)));
-    await ready();
+    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeEnabled();
     openLibrary();
     await screen.findByText(addition.title);
+    expect(addControl()).toBeDisabled();
+    await act(async () => pending.resolve(Response.json(existing)));
+    await ready();
     fireEvent.click(addControl());
     await waitFor(() =>
       expect(posts).toEqual([{ connectionID: 'a', boards: [...existing, addition] }]),
@@ -202,17 +231,29 @@ describe('TelemetryDashboards', () => {
   it.each([
     [503, { error: 'Pins unavailable' }],
     [200, { error: 'Pins unavailable' }],
+    [200, [null]],
+    [200, [{ uid: '', title: '' }]],
+    [200, [{ uid: ' ', title: 'Missing UID' }]],
+    [200, [{ uid: 'missing-title' }]],
+    [200, [{ uid: 42, title: 'Wrong UID type' }]],
+    [200, [existing[0], { uid: 'invalid-title', title: 42 }]],
   ])('blocks edits after a %i read error and recovers through Retry', async (status, body) => {
     const { posts } = mount({
       read: (_id, count) => (count === 1 ? Response.json(body, { status }) : undefined),
     });
     await screen.findByRole('button', { name: 'Retry' });
-    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeEnabled();
+    openLibrary();
+    await screen.findByText(addition.title);
+    expect(screen.getByRole('link', { name: 'Open dashboard in Grafana' })).toHaveAttribute(
+      'href',
+      'https://grafana.example/d/new',
+    );
+    expect(addControl()).toBeDisabled();
+    fireEvent.click(addControl());
     expect(posts).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await ready();
-    openLibrary();
-    await screen.findByText(addition.title);
     fireEvent.click(addControl());
     await waitFor(() => expect(posts[0]?.boards).toEqual([...existing, addition]));
   });
@@ -269,10 +310,15 @@ describe('TelemetryDashboards', () => {
   it('blocks replacements across remounts until the save and fresh read finish', async () => {
     const pendingSave = deferred();
     const pendingRead = deferred();
+    const staleRead = deferred();
     const { posts, reads, unmount, remount } = mount({
       write: () => pendingSave.promise.then((response) => response.clone()),
       read: (_id, count) =>
-        count > 2 ? pendingRead.promise.then((response) => response.clone()) : undefined,
+        count === 2
+          ? staleRead.promise
+          : count > 2
+            ? pendingRead.promise.then((response) => response.clone())
+            : undefined,
     });
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Remove saved-1' }));
@@ -282,15 +328,19 @@ describe('TelemetryDashboards', () => {
     unmount();
     const mounted = remount();
     await waitFor(() => expect(reads.a).toBe(2));
+    mounted.unmount();
+    const returned = remount();
     await screen.findByRole('button', { name: 'Remove saved-1' });
-    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove saved-2' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Remove saved-2' }));
     expect(posts).toHaveLength(1);
     await act(async () => pendingSave.resolve(Response.json([existing[1]])));
-    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
-    mounted.unmount();
+    expect(screen.getByRole('button', { name: 'Remove saved-2' })).toBeDisabled();
+    await act(async () => staleRead.resolve(Response.json(existing)));
+    await waitFor(() => expect(reads.a).toBeGreaterThan(2));
+    returned.unmount();
     remount();
-    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove saved-2' })).toBeDisabled();
     await act(async () => pendingRead.resolve(Response.json([existing[1]])));
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Remove saved-2' }));
@@ -325,8 +375,93 @@ describe('TelemetryDashboards', () => {
     await act(async () => pendingSave.resolve(Response.json([existing[1]])));
     await act(async () => stale.resolve(Response.json(existing)));
     await waitFor(() => expect(reads.a).toBeGreaterThan(2));
-    expect(screen.getByRole('button', { name: 'Add dashboards' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove saved-2' })).toBeDisabled();
     await act(async () => fresh.resolve(Response.json([existing[1]])));
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved-2' }));
+    await waitFor(() => expect(posts[1]?.boards).toEqual([]));
+  });
+
+  it('refreshes pins without waiting for an unrelated panel query', async () => {
+    const pendingPanel = deferred();
+    const { store, reads } = mount({ panel: () => pendingPanel.promise });
+    await ready();
+    const query = store.dispatch(
+      api.endpoints.queryGrafanaRangeBatch.initiate({
+        connectionID: 'a',
+        start: '100',
+        end: '200',
+        step: '15',
+        queries: [{ id: 'panel-1', ds: 'prometheus', query: 'up' }],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved-1' }));
+    await waitFor(() => expect(reads.a).toBeGreaterThan(1));
+    await ready();
+    expect(screen.getByRole('button', { name: 'Remove saved-2' })).toBeEnabled();
+    await act(async () =>
+      pendingPanel.resolve(
+        Response.json({ results: [{ id: 'panel-1', response: { data: { result: [] } } }] }),
+      ),
+    );
+    await query;
+  });
+
+  it('preserves overlapping save errors independently for each connection', async () => {
+    const failureA = deferred();
+    const failureB = deferred();
+    const retryB = deferred();
+    let attemptsB = 0;
+    const { posts, store } = mount({
+      saved: { a: existing, b: existing },
+      write: (id) =>
+        id === 'a' ? failureA.promise : ++attemptsB === 1 ? failureB.promise : retryB.promise,
+    });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved-1' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'b' } });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved-1' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    await act(async () =>
+      failureB.resolve(Response.json({ error: 'B save failed' }, { status: 500 })),
+    );
+    await screen.findByText('B save failed');
+    await ready();
+    await act(async () =>
+      failureA.resolve(Response.json({ error: 'A save failed' }, { status: 500 })),
+    );
+    await waitFor(() =>
+      expect(
+        api.endpoints.getPinnedBoards.select({ connectionID: 'a' })(store.getState()).isSuccess,
+      ).toBe(true),
+    );
+    expect(screen.getByText('B save failed')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'a' } });
+    await screen.findByText('A save failed');
+    await ready();
+    fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'b' } });
+    await ready();
+    expect(screen.getByText('B save failed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved-1' }));
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(screen.queryByText('B save failed')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'a' } });
+    expect(screen.getByText('A save failed')).toBeInTheDocument();
+    await act(async () => retryB.resolve(Response.json([existing[1]])));
+  });
+
+  it('offers Retry when the read following a save fails', async () => {
+    const { posts } = mount({
+      read: (_id, count) =>
+        count === 2 ? Response.json({ error: 'Refresh failed' }, { status: 503 }) : undefined,
+    });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved-1' }));
+    await screen.findByText('Refresh failed');
+    expect(screen.getByRole('button', { name: 'Remove saved-2' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Remove saved-2' }));
     await waitFor(() => expect(posts[1]?.boards).toEqual([]));
