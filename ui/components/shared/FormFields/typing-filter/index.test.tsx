@@ -291,6 +291,54 @@ describe('TypingFilter', () => {
         'author: bob',
       ]);
     });
+
+    it('builds each selection on the previous one across separate events', () => {
+      const handleFilter = vi.fn();
+      render(
+        <TypingFilter
+          filterSchema={filterSchema}
+          placeholder="Filter..."
+          handleFilter={handleFilter}
+          defaultFilters={[{ type: 'AUTHOR', value: 'alice', label: 'author: alice' }]}
+        />,
+      );
+
+      select({ type: 'AUTHOR', value: 'bob', label: 'author: bob' });
+      select({ type: 'AUTHOR', value: 'carol', label: 'author: carol' });
+
+      expect(handleFilter).toHaveBeenLastCalledWith({ author: ['alice', 'bob', 'carol'] });
+      expect(screen.getAllByTestId('chip').map((chip) => chip.textContent)).toEqual([
+        'author: alice',
+        'author: bob',
+        'author: carol',
+      ]);
+    });
+
+    it('does not duplicate a value when the same option is selected twice before a re-render', () => {
+      const handleFilter = vi.fn();
+      render(
+        <TypingFilter
+          filterSchema={filterSchema}
+          placeholder="Filter..."
+          handleFilter={handleFilter}
+          defaultFilters={[{ type: 'AUTHOR', value: 'alice', label: 'author: alice' }]}
+        />,
+      );
+      const bob = { type: 'AUTHOR', value: 'bob', label: 'author: bob' };
+
+      act(() => lastAutocompleteProps.onInputChange(null, 'author: '));
+      act(() => {
+        const { onChange } = lastAutocompleteProps;
+        onChange(null, [], 'selectOption', { option: bob });
+        onChange(null, [], 'selectOption', { option: bob });
+      });
+
+      expect(handleFilter).toHaveBeenLastCalledWith({ author: ['alice', 'bob'] });
+      expect(screen.getAllByTestId('chip').map((chip) => chip.textContent)).toEqual([
+        'author: alice',
+        'author: bob',
+      ]);
+    });
   });
 
   it('opens and closes via onOpen / onClose blur', async () => {
