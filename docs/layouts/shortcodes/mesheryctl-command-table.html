@@ -1,6 +1,8 @@
 {{- $command_name := .Get "command" -}}
 {{- $commands := hugo.Data.mesheryctlcommands.cmds -}}
 {{- $command := index $commands $command_name -}}
+{{- /* Nested system commands are keyed like "system-token" in the data file but live at system/token */ -}}
+{{- $command_dir := replace $command_name "-" "/" -}}
 
 <table class="mesheryctl-reference-table">
 <thead>
@@ -16,7 +18,7 @@
     {{- if $command.name }}
       <!-- Standard command structure (global, system, perf, adapter, etc.) -->
       <tr>
-        {{- $command_path := printf "reference/mesheryctl/%s" (cond (eq $command_name "global") "" $command_name) -}}
+        {{- $command_path := printf "reference/mesheryctl/%s" (cond (eq $command_name "global") "" $command_dir) -}}
         {{- $command_page := site.GetPage $command_path -}}
         <td rowspan="100">{{ if $command_page }}<a href="{{ $command_page.RelPermalink }}">{{ $command.name }}</a>{{ else }}{{ $command.name }}{{ end }}</td>
         <td></td>
@@ -39,7 +41,7 @@
       {{- if $command.subcommands }}
         {{- range $subkey, $subcommand := $command.subcommands }}
       <tr>
-        {{- $subcommand_path := printf "reference/mesheryctl/%s%s" (cond (eq $command_name "global") "" (printf "%s/" $command_name)) $subkey -}}
+        {{- $subcommand_path := printf "reference/mesheryctl/%s%s" (cond (eq $command_name "global") "" (printf "%s/" $command_dir)) $subkey -}}
         {{- $subcommand_page := site.GetPage $subcommand_path -}}
         <td>{{ if $subcommand_page }}<a href="{{ $subcommand_page.RelPermalink }}">{{ $subcommand.name }}</a>{{ else }}{{ $subcommand.name }}{{ end }}</td>
         <td></td>
