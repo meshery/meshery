@@ -1,8 +1,8 @@
 package models
 
 import (
-	"net/http"
-	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -18,12 +18,11 @@ func TestDefaultLocalProviderPrepareExtensionInstall_DownloadHappensAfterRestore
 	defer viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, origSkip)
 	viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
 
-	var downloads atomic.Int32
-	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		downloads.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer packageServer.Close()
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	packageURL := "https://github.com/meshery-extensions/test-provider/releases/download/v1.0.0/provider.tar.gz"
 
 	t.Run("stored copy cannot be restored", func(t *testing.T) {
 		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -36,34 +35,80 @@ func TestDefaultLocalProviderPrepareExtensionInstall_DownloadHappensAfterRestore
 		}
 		sqlDB.SetMaxOpenConns(1)
 
+		var downloads atomic.Int32
 		provider := &DefaultLocalProvider{
 			UserCapabilitiesPersister: &UserCapabilitiesPersister{DB: &database.Handler{DB: db}},
+			Log:                       log,
 		}
 		provider.Initialize()
+		provider.SetProviderPackageArchiveFetcher(func(string, string, logger.Handler) error {
+			downloads.Add(1)
+			return nil
+		})
 
-		_, err = provider.PrepareExtensionInstall("navigator", packageServer.URL, map[string]interface{}{
+		_, err = provider.PrepareExtensionInstall("navigator", packageURL, map[string]interface{}{
 			"title": "Kanvas",
 		})
-		if err == nil {
-			t.Fatal("expected restore failure before package preparation")
+		if err == nil || !strings.Contains(err.Error(), "restore stored extensions:") ||
+			!strings.Contains(err.Error(), "no such table: user_capabilities") {
+			t.Fatalf("expected stored-extension restore error caused by the missing capabilities table, got %v", err)
 		}
 		if got := downloads.Load(); got != 0 {
-			t.Fatalf("package downloaded before restore succeeded: got %d requests", got)
+			t.Fatalf("archive fetcher called before restore succeeded: got %d calls", got)
 		}
 	})
 
 	t.Run("metadata is rejected before download", func(t *testing.T) {
-		provider := &DefaultLocalProvider{}
+		var downloads atomic.Int32
+		provider := &DefaultLocalProvider{Log: log}
 		provider.Initialize()
+		provider.SetProviderPackageArchiveFetcher(func(string, string, logger.Handler) error {
+			downloads.Add(1)
+			return nil
+		})
 
-		_, err := provider.PrepareExtensionInstall("navigator", packageServer.URL, map[string]interface{}{
+		_, err := provider.PrepareExtensionInstall("navigator", packageURL, map[string]interface{}{
 			"component": "/provider/navigator/meshmap/index.js",
 		})
-		if err == nil {
-			t.Fatal("expected missing navigator title to be rejected")
+		if err == nil || err.Error() != "InstallExtension: navigator extension title is required" {
+			t.Fatalf("expected navigator title validation error, got %v", err)
 		}
 		if got := downloads.Load(); got != 0 {
-			t.Fatalf("package downloaded before metadata validation succeeded: got %d requests", got)
+			t.Fatalf("archive fetcher called before metadata validation: got %d calls", got)
+		}
+	})
+
+	t.Run("valid install reaches archive fetcher", func(t *testing.T) {
+		var downloads atomic.Int32
+		provider := &DefaultLocalProvider{Log: log}
+		provider.Initialize()
+		provider.ProviderName = "test-download-observation-" + strings.ReplaceAll(t.Name(), "/", "-")
+		if _, err := os.Stat(provider.PackageLocation()); !os.IsNotExist(err) {
+			t.Fatalf("expected package location to be absent before positive control, stat error: %v", err)
+		}
+
+		var gotURL, gotDestination string
+		provider.SetProviderPackageArchiveFetcher(func(srcURL, destination string, _ logger.Handler) error {
+			downloads.Add(1)
+			gotURL = srcURL
+			gotDestination = destination
+			return nil
+		})
+
+		_, err := provider.PrepareExtensionInstall("navigator", packageURL, map[string]interface{}{
+			"title": "Kanvas",
+		})
+		if err != nil {
+			t.Fatalf("valid metadata should reach archive fetcher: %v", err)
+		}
+		if got := downloads.Load(); got != 1 {
+			t.Fatalf("expected one observed archive fetch, got %d", got)
+		}
+		if gotURL != packageURL {
+			t.Fatalf("archive fetcher received URL %q, want %q", gotURL, packageURL)
+		}
+		if gotDestination != provider.PackageLocation() {
+			t.Fatalf("archive fetcher received destination %q, want %q", gotDestination, provider.PackageLocation())
 		}
 	})
 }

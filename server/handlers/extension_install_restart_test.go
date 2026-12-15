@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,47 +125,59 @@ func TestInstallExtensionAfterRestartKeepsPreviouslyInstalledExtensions(t *testi
 }
 
 func TestInstallExtensionGatesPackageDownload(t *testing.T) {
+	packageURL := "https://github.com/meshery-extensions/test-provider/releases/download/v1.0.0/provider.tar.gz"
+
 	t.Run("restore failure happens before download", func(t *testing.T) {
 		f := newExtensionRestartFixture(t)
+		viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
+
 		var downloads atomic.Int32
-		packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			downloads.Add(1)
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer packageServer.Close()
+		log, err := logger.New("test", logger.Options{})
+		require.NoError(t, err)
 
 		require.NoError(t, f.persister.DB.DB.Exec("DROP TABLE user_capabilities").Error)
-		lp := &models.DefaultLocalProvider{UserCapabilitiesPersister: f.persister, Log: nil}
+		lp := &models.DefaultLocalProvider{UserCapabilitiesPersister: f.persister, Log: log}
 		lp.Initialize()
+		lp.SetProviderPackageArchiveFetcher(func(string, string, logger.Handler) error {
+			downloads.Add(1)
+			return nil
+		})
 
-		body := `{"extType":"navigator","packageUrl":"` + packageServer.URL +
+		body := `{"extType":"navigator","packageUrl":"` + packageURL +
 			`","extensionMetadata":{"title":"Kanvas","component":"/index.js","href":{"uri":"/kanvas"}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
 		rec := httptest.NewRecorder()
 		f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
 
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
-		require.Zero(t, downloads.Load(), "package downloaded before stored capabilities could be restored")
+		require.Contains(t, rec.Body.String(), "restore stored extensions:")
+		require.Contains(t, rec.Body.String(), "no such table: user_capabilities")
+		require.Zero(t, downloads.Load(), "archive fetcher called before stored capabilities could be restored")
 	})
 
 	t.Run("metadata failure happens before download", func(t *testing.T) {
 		f := newExtensionRestartFixture(t)
-		var downloads atomic.Int32
-		packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			downloads.Add(1)
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer packageServer.Close()
+		viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
 
 		lp := f.restart()
-		body := `{"extType":"navigator","packageUrl":"` + packageServer.URL +
+		lp.ProviderName = "test-handler-metadata-validation"
+		_, statErr := os.Stat(lp.PackageLocation())
+		require.True(t, os.IsNotExist(statErr), "expected package location to be absent, stat error: %v", statErr)
+		var downloads atomic.Int32
+		lp.SetProviderPackageArchiveFetcher(func(string, string, logger.Handler) error {
+			downloads.Add(1)
+			return nil
+		})
+
+		body := `{"extType":"navigator","packageUrl":"` + packageURL +
 			`","extensionMetadata":{"component":"/index.js","href":{"uri":"/kanvas"}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
 		rec := httptest.NewRecorder()
 		f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
 
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
-		require.Zero(t, downloads.Load(), "package downloaded before navigator metadata was validated")
+		require.Contains(t, rec.Body.String(), "InstallExtension: navigator extension title is required")
+		require.Zero(t, downloads.Load(), "archive fetcher called before navigator metadata was validated")
 	})
 }
 
