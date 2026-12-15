@@ -139,3 +139,35 @@ func TestPromptPageHandlerDoesNotAutoSelectOnePageOfMany(t *testing.T) {
 		t.Errorf("expected nothing to be selected, got %q", selected.ID)
 	}
 }
+
+func TestListPageHandlerEmptyPage(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		data        DisplayDataAsync
+		interactive bool
+		page        int
+		total       int64
+		wantMore    bool
+	}{
+		{"filtered first page", DisplayDataAsync{}, true, 0, 4, true},
+		{"filtered middle page", DisplayDataAsync{}, true, 1, 5, true},
+		{"last page", DisplayDataAsync{}, true, 1, 4, false},
+		{"missing page", DisplayDataAsync{}, true, 0, 0, false},
+		{"count only", DisplayDataAsync{DisplayCountOnly: true}, true, 0, 4, false},
+		{"explicit page", DisplayDataAsync{IsPage: true}, true, 0, 4, false},
+		{"all results", DisplayDataAsync{UrlPath: "api/items?pagesize=all"}, true, 0, 4, false},
+		{"non-interactive", DisplayDataAsync{}, false, 0, 4, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			withTerminal(t, tt.interactive)
+			tt.data.DataType = "item"
+			handler := listPageHandler(tt.data, func(_ *paginationTestItem) ([][]string, int64) {
+				return nil, tt.total
+			})
+			more, err := handler(nil, tt.page, 2)
+			if err != nil || more != tt.wantMore {
+				t.Fatalf("got (%v, %v), want (%v, nil)", more, err, tt.wantMore)
+			}
+		})
+	}
+}

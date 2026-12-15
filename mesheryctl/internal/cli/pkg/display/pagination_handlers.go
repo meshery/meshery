@@ -19,42 +19,34 @@ var (
 )
 
 // listPageHandler creates a pageHandler that displays each fetched page as a table.
-// It tracks the current index across pages to determine when all data has been shown
 func listPageHandler[T any](displayData DisplayDataAsync, processDataFunc listRowBuilder[T]) pageHandler[T] {
-	startIndex := 0
 	return func(data *T, currentPage int, pgSize int) (bool, error) {
 		rows, totalCount := processDataFunc(data)
 
 		// Display the total count and current page
 		utils.DisplayCount(displayData.DataType, totalCount)
 
-		if len(rows) == 0 {
-			return false, nil
-		}
-
 		if displayData.DisplayCountOnly {
 			return false, nil
 		}
 
-		// Display the current page number to be one-based
-		_, _ = whiteBoardPrinter.Fprint(os.Stdout, "Page: ", currentPage+1)
-		fmt.Println()
+		if len(rows) > 0 {
+			_, _ = whiteBoardPrinter.Fprint(os.Stdout, "Page: ", currentPage+1)
+			fmt.Println()
+			utils.PrintToTable(displayData.Header, rows, nil)
+		}
 
-		// Display the data in a table
-		utils.PrintToTable(displayData.Header, rows, nil)
-
-		if displayData.IsPage {
+		if displayData.IsPage || strings.Contains(displayData.UrlPath, "pagesize=all") {
 			return false, nil
 		}
 
-		// If the URL already contains "pagesize=all", it means all data has been fetched in one go,
-		// so we can break the loop without waiting for user input
-		if strings.Contains(displayData.UrlPath, "pagesize=all") {
+		// A page can contain only filtered entries. Use the server total to
+		// skip it without waiting for a keypress on an empty table.
+		if totalCount <= 0 || int64(currentPage) >= (totalCount-1)/int64(pgSize) {
 			return false, nil
 		}
-
-		if int64(startIndex+pgSize) >= totalCount {
-			return false, nil
+		if len(rows) == 0 {
+			return utils.IsInteractiveTerminal(), nil
 		}
 
 		// Paging on a keypress needs somebody to press the key. Without a
@@ -93,7 +85,6 @@ func listPageHandler[T any](displayData DisplayDataAsync, processDataFunc listRo
 		}
 
 		if slices.Contains(nextPageKeyboardKeys, event.Key) {
-			startIndex += pgSize
 			return true, nil
 		} else {
 			return false, nil
