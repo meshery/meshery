@@ -81,9 +81,29 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), errProvider
 	}
 
+	// Update only the enriched server ID and version under setupLock, preserving
+	// any concurrent updates to other fields on the stored context.
+	machinectx.setupLock.Lock()
+	// Guard against stale snapshot: if the stored context changed between the
+	// snapshot and now, discard this discovery result to avoid writing the old
+	// cluster's ID onto a refreshed context.
+	if machinectx.K8sContext.ConnectionID != k8sContext.ConnectionID ||
+		machinectx.K8sContext.Server != k8sContext.Server ||
+		machinectx.clientset != handler ||
+		!k8sContextCredentialsEqual(machinectx.K8sContext, k8sContext) {
+		machinectx.setupLock.Unlock()
+		return machines.NoOp, nil, nil
+	}
+	prev := machinectx.K8sContext
+	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
+	machinectx.K8sContext.Version = k8sContext.Version
+	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
+	machinectx.setupLock.Unlock()
+
 	// Persist the freshly-resolved context (k8sContext, which now carries the
-	// server ID and version assigned above) rather than the machine's original
-	// copy, so a brand-new connection is created with its server ID already set.
+	// server ID and version assigned above) only after the guard verified the
+	// snapshot is still current, so a stale discovery never writes to the
+	// connection.
 	_, err = provider.SaveK8sContext(token, k8sContext, nil)
 	if errors.Is(err, models.ErrContextAlreadyPersisted) {
 		machinectx.log.Info(fmt.Sprintf("context already persisted (\"%s\" at %s)", k8sContext.Name, k8sContext.Server))
@@ -104,25 +124,6 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	} else if err != nil {
 		return machines.NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", k8sContext.Name, k8sContext.Server)).WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
-
-	// Update only the enriched server ID and version under setupLock, preserving
-	// any concurrent updates to other fields on the stored context.
-	machinectx.setupLock.Lock()
-	// Guard against stale snapshot: if the stored context changed between the
-	// snapshot and now, discard this discovery result to avoid writing the old
-	// cluster's ID onto a refreshed context.
-	if machinectx.K8sContext.ConnectionID != k8sContext.ConnectionID ||
-		machinectx.K8sContext.Server != k8sContext.Server ||
-		machinectx.clientset != handler ||
-		!k8sContextCredentialsEqual(machinectx.K8sContext, k8sContext) {
-		machinectx.setupLock.Unlock()
-		return machines.NoOp, nil, nil
-	}
-	prev := machinectx.K8sContext
-	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
-	machinectx.K8sContext.Version = k8sContext.Version
-	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
-	machinectx.setupLock.Unlock()
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)
 
