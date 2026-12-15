@@ -21,6 +21,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
@@ -695,6 +696,8 @@ type eventsSpyProvider struct {
 
 	lastUserID core.Uuid
 	lastSysID  core.Uuid
+
+	getEventsFn func(token string, filter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*models.EventsResponse, error)
 }
 
 // newEventsSpyProvider instantiates a new eventsSpyProvider with an embedded DefaultLocalProvider.
@@ -708,6 +711,9 @@ func (s *eventsSpyProvider) GetEvents(token string, filter *events.EventsFilter,
 	s.getEventsCalled.Store(true)
 	s.lastUserID = userID
 	s.lastSysID = sysID
+	if s.getEventsFn != nil {
+		return s.getEventsFn(token, filter, page, userID, sysID)
+	}
 	return &models.EventsResponse{Events: []*events.Event{}}, nil
 }
 
@@ -1259,5 +1265,50 @@ func TestEventStreamHandler_WriteErrorStopsCoreProducer(t *testing.T) {
 	waitForSignal(t, writeFailed, "core event causes HTTP writer failure")
 	if _, err := io.Copy(io.Discard, response.Body); err != nil {
 		t.Fatalf("read completed event stream response: %v", err)
+	}
+}
+
+func TestErrGetEventsAndFailToSave_NilError_DoNotPanic(t *testing.T) {
+	if err := ErrGetEvents(nil); err == nil {
+		t.Fatal("ErrGetEvents(nil) returned nil, want non-nil error")
+	} else if got := meshkiterrors.GetCode(err); got != ErrGetEventsCode {
+		t.Fatalf("ErrGetEvents(nil) code = %q, want %q", got, ErrGetEventsCode)
+	}
+
+	if err := ErrFailToSave(nil, "connection"); err == nil {
+		t.Fatal("ErrFailToSave(nil, ...) returned nil, want non-nil error")
+	} else if got := meshkiterrors.GetCode(err); got != ErrFailToSaveCode {
+		t.Fatalf("ErrFailToSave(nil, ...) code = %q, want %q", got, ErrFailToSaveCode)
+	}
+}
+
+func TestGetAllEvents_ProviderReturnsNilEventsAndNilError_DoesNotPanic(t *testing.T) {
+	for _, withLogger := range []bool{true, false} {
+		name := "with_logger"
+		if !withLogger {
+			name = "nil_logger"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := &Handler{}
+			if withLogger {
+				h.log = newTestLogger(t)
+			}
+			spy := newEventsSpyProvider()
+			spy.getEventsFn = func(string, *events.EventsFilter, int, core.Uuid, core.Uuid) (*models.EventsResponse, error) {
+				return nil, nil
+			}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			req := httptest.NewRequest(http.MethodGet, "/api/system/events", nil)
+			rec := httptest.NewRecorder()
+
+			h.GetAllEvents(rec, req, nil, user, spy)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), ErrGetEventsCode) {
+				t.Errorf("expected response body to contain %s, got: %s", ErrGetEventsCode, rec.Body.String())
+			}
+		})
 	}
 }
