@@ -87,10 +87,12 @@ jobs:
             echo "=== Found $count email(s) ==="
             cat "$emails_file"
             
-            # Build award commands
+            # Build award commands. Keep newlines as \n escapes: the Slack
+            # payload below is a YAML double-quoted scalar, where literal
+            # newlines would be folded into spaces.
             commands=""
             while IFS= read -r email; do
-              [ -n "$email" ] && commands="${commands}/award-badge ${email} ${BADGE_NAME}"$'\n'
+              [ -n "$email" ] && commands="${commands}/award-badge ${email} ${BADGE_NAME}\n"
             done < "$emails_file"
             
             # Set outputs
