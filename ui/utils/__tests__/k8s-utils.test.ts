@@ -181,8 +181,18 @@ describe('normalizeUnit', () => {
   });
 
   it('handles sub-byte memory suffixes', () => {
+    expect(normalizeUnit('memory', '1u')).toBe('0 Bytes');
     expect(normalizeUnit('memory', '500m')).toBe('0.5 Bytes');
     expect(normalizeUnit('memory', '1000m')).toBe('1 Bytes');
+  });
+
+  it('keeps quantities above the largest display unit in YB', () => {
+    expect(normalizeUnit('memory', '1e27')).toBe('1000 YB');
+  });
+
+  it('returns 0 Bytes for invalid or non-finite memory quantities', () => {
+    expect(normalizeUnit('memory', 'invalid')).toBe('0 Bytes');
+    expect(normalizeUnit('memory', '1e400')).toBe('0 Bytes');
   });
 
   it('returns 0 Bytes for empty/zero memory', () => {
