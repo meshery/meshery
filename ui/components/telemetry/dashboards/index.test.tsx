@@ -412,7 +412,7 @@ describe('TelemetryDashboards', () => {
     const failureB = deferred();
     const retryB = deferred();
     let attemptsB = 0;
-    const { posts, store } = mount({
+    const { posts, store, unmount, remount } = mount({
       saved: { a: existing, b: existing },
       write: (id) =>
         id === 'a' ? failureA.promise : ++attemptsB === 1 ? failureB.promise : retryB.promise,
@@ -429,6 +429,7 @@ describe('TelemetryDashboards', () => {
     );
     await screen.findByText('B save failed');
     await ready();
+    unmount();
     await act(async () =>
       failureA.resolve(Response.json({ error: 'A save failed' }, { status: 500 })),
     );
@@ -437,7 +438,11 @@ describe('TelemetryDashboards', () => {
         api.endpoints.getPinnedBoards.select({ connectionID: 'a' })(store.getState()).isSuccess,
       ).toBe(true),
     );
-    expect(screen.getByText('B save failed')).toBeInTheDocument();
+    remount();
+    await screen.findByText('A save failed');
+    await ready();
+    fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'b' } });
+    await screen.findByText('B save failed');
     fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'a' } });
     await screen.findByText('A save failed');
     await ready();

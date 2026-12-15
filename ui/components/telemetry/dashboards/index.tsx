@@ -111,7 +111,6 @@ const TelemetryDashboards: React.FC = () => {
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const saving = useSelector((state: RootState) => !!state.pinWrites[connectionID]);
-  const [saveErrors, setSaveErrors] = useState<Record<string, unknown>>({});
 
   // Default the selection to the first connection once loaded, and keep it valid.
   useEffect(() => {
@@ -133,7 +132,9 @@ const TelemetryDashboards: React.FC = () => {
   );
   const pinned = (read.currentData as PinnedBoard[] | undefined) ?? [];
   const canEdit = !!connectionID && read.isSuccess && !read.isFetching && !read.error && !saving;
-  const [updatePinnedBoards] = useUpdatePinnedBoardsMutation();
+  const [updatePinnedBoards, { error: saveError }] = useUpdatePinnedBoardsMutation({
+    fixedCacheKey: `pinned-boards:${connectionID}`,
+  });
 
   // Resolve a fresh absolute timeWindow whenever the range or refresh signal changes,
   // so every panel re-queries against an aligned, current timeWindow.
@@ -143,7 +144,7 @@ const TelemetryDashboards: React.FC = () => {
     [durationSec, refreshSignal],
   );
 
-  const handleTogglePin = async (board: PinnedBoard, shouldPin: boolean) => {
+  const handleTogglePin = (board: PinnedBoard, shouldPin: boolean) => {
     // Check the store at click time: a refetch may start before React rerenders.
     const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(store.getState());
     if (!current.isSuccess || store.getState().pinWrites[connectionID]) return;
@@ -151,12 +152,7 @@ const TelemetryDashboards: React.FC = () => {
     const next = shouldPin
       ? [...pins.filter((b) => b.uid !== board.uid), board]
       : pins.filter((b) => b.uid !== board.uid);
-    setSaveErrors((errors) => ({ ...errors, [connectionID]: undefined }));
-    try {
-      await updatePinnedBoards({ connectionID, boards: next }).unwrap();
-    } catch (error) {
-      setSaveErrors((errors) => ({ ...errors, [connectionID]: error }));
-    }
+    updatePinnedBoards({ connectionID, boards: next });
   };
 
   const pinFeedback = (
@@ -176,10 +172,10 @@ const TelemetryDashboards: React.FC = () => {
           </Button>
         </Box>
       )}
-      {saveErrors[connectionID] !== undefined && (
+      {saveError !== undefined && (
         <Box role="alert" sx={{ p: 2 }}>
           <TelemetryError
-            error={saveErrors[connectionID]}
+            error={saveError}
             fallback="Could not save dashboard selection"
           />
         </Box>
