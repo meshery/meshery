@@ -95,7 +95,8 @@ type RemoteProvider struct {
 	refreshCalls             map[[32]byte]*tokenRefreshCall
 	refreshTombstoneDuration time.Duration // Optional retention override for tests.
 	refreshHTTPClient        *http.Client
-	requestHTTPClient        *http.Client // Optional HTTP client override for tests.
+	requestHTTPClient        *http.Client  // Optional HTTP client override for tests.
+	introspectTimeout        time.Duration // Optional introspection timeout override for tests.
 	Keys                     []map[string]string
 	keysMu                   sync.RWMutex
 
@@ -107,6 +108,11 @@ type RemoteProvider struct {
 	mostRecentToken       string
 	mostRecentTokenMut    sync.RWMutex
 	saveConnectionTimeout time.Duration
+
+	// postLoginWG tracks TokenHandler's fire-and-forget goroutines
+	// (connection save, capabilities pre-warm) so tests can wait for them
+	// instead of racing their viper/config reads against test cleanup.
+	postLoginWG sync.WaitGroup
 
 	// propertiesMu guards reads and full-struct writes to the embedded
 	// ProviderProperties. It protects snapshots and scalar getters, as well as
@@ -922,7 +928,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		return
 	}
 
-	l.SetJWTCookie(res, flowResponse.AccessToken)
+	l.SetJWTCookie(res, req, flowResponse.AccessToken)
 
 	err = l.WriteCapabilitiesForUser(flowResponse.UserID.String(), &providerProperties)
 	if err != nil {
@@ -1024,24 +1030,49 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 
 	ck, err := r.Cookie(TokenCookieName)
 	if err != nil || ck.Value == "" {
+		// The anonymous exit resolves its destination from this request's own
+		// ref and never returns through TokenHandler, so a cookie here would
+		// only outlive the attempt that set it and outrank the ?ref= a later
+		// Sign In carries - which is how mode=design got dropped. Clear it.
+		// It also issues no login state: there is no TokenHandler callback
+		// to bind.
+		if supportsAnonymousUserSessions {
+			l.clearRefCookie(w)
+			// A stale HttpOnly login-state cookie from a cancelled regular
+			// login cannot be replaced by the anonymous Sign In link's
+			// document.cookie write, so the link's nonce would never match
+			// the cookie and an echoing provider's callback would 403.
+			// Clear it server-side; the JS write can then land.
+			clearLoginStateCookie(w)
+			l.InterceptLoginAndInitiateAnonymousUserSession(r, w)
+			return
+		}
+
+		// Bind this login attempt to the browser that started it: mint a
+		// one-shot state nonce, carry it in the callback URL the provider
+		// redirects back to, and store the same value in a cookie below.
+		// TokenHandler only redeems a callback from a browser holding it.
+		state, err := newLoginState()
+		if err != nil {
+			l.Log.Error(fmt.Errorf("failed to generate login state: %v", err))
+			httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+			return
+		}
+		stateCallbackURL := baseCallbackURL
+		if callbackURLWithState, err := url.Parse(baseCallbackURL); err == nil {
+			q := callbackURLWithState.Query()
+			q.Set(LoginStateQueryParam, state)
+			callbackURLWithState.RawQuery = q.Encode()
+			stateCallbackURL = callbackURLWithState.String()
+		}
 		queryParams := url.Values{
-			"source": []string{base64.RawURLEncoding.EncodeToString([]byte(baseCallbackURL))},
+			"source": []string{base64.RawURLEncoding.EncodeToString([]byte(stateCallbackURL))},
 		}
 		if shouldPropagateProviderVersion(l.ProviderVersion) {
 			queryParams.Set("provider_version", l.ProviderVersion)
 		}
 		if shouldPropagateProviderVersion(mesheryVersion) {
 			queryParams.Set("meshery_version", mesheryVersion)
-		}
-
-		// The anonymous exit resolves its destination from this request's own
-		// ref and never returns through TokenHandler, so a cookie here would
-		// only outlive the attempt that set it and outrank the ?ref= a later
-		// Sign In carries - which is how mode=design got dropped. Clear it.
-		if supportsAnonymousUserSessions {
-			l.clearRefCookie(w)
-			l.InterceptLoginAndInitiateAnonymousUserSession(r, w)
-			return
 		}
 
 		// Capture the originally-requested in-app path as the post-login
@@ -1055,6 +1086,7 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 		// an abandoned earlier attempt would otherwise outrank this login's own
 		// fallback for the whole LoginCookieDuration.
 		l.persistRefCookie(w, refURLqueryParam)
+		setLoginStateCookie(w, r, state)
 
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 		w.Header().Set("Pragma", "no-cache")
@@ -1300,7 +1332,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	jwtClaims, verifyErr := l.VerifyToken(ts)
 	if verifyErr != nil {
 		// Local verification failed — try introspection as fallback
-		if introspectErr := l.introspectToken(ts); introspectErr == nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr == nil {
 			return nil
 		}
 		l.Log.Info("Token verification and introspection failed, attempting refresh")
@@ -1325,7 +1357,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	// Step 2: If JWT has an expiry claim, introspect to confirm it's not revoked.
 	// Tokens without exp are infinite JWTs — skip introspection for those.
 	if (*jwtClaims)["exp"] != nil {
-		if introspectErr := l.introspectToken(ts); introspectErr != nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr != nil {
 			l.Log.Info("Token introspection failed, attempting refresh")
 			// Introspection failed — attempt token refresh before giving up
 			newts, refreshErr := l.refreshToken(req.Context(), ts)
@@ -1333,7 +1365,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 				l.Log.Error(ErrTokenRefresh(refreshErr))
 				return ErrTokenRefresh(refreshErr)
 			}
-			if introspectErr2 := l.introspectToken(newts); introspectErr2 != nil {
+			if introspectErr2 := l.introspectToken(req.Context(), newts); introspectErr2 != nil {
 				return introspectErr2
 			}
 		}
@@ -4787,6 +4819,17 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 	}
 }
 
+// ValidateLoginToken verifies a token presented at a login callback the
+// same way GetSession verifies a session token: local JWT signature and
+// expiry verification first, remote introspection as the fallback for
+// tokens that cannot be verified locally (opaque tokens, unreachable JWKS).
+func (l *RemoteProvider) ValidateLoginToken(ctx context.Context, tokenString string) error {
+	if _, err := l.VerifyToken(tokenString); err == nil {
+		return nil
+	}
+	return l.introspectToken(ctx, tokenString)
+}
+
 // TokenHandler - specific to remote auth
 // Refreshes the token, sets the cookie and redirects to the home page and fetches the  latest capabilities
 func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ bool) {
@@ -4795,16 +4838,25 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// gets the session cookie from remote provider
 	sessionCookie := r.URL.Query().Get("session_cookie")
 
-	l.SetJWTCookie(w, tokenString)
-	// sets the session cookie for Meshery Session
-	l.SetProviderSessionCookie(w, sessionCookie)
-	// Clear the auth retry counter on successful token receipt
-	ClearAuthRetryCookie(w)
-
-	// Cache this token so DeleteMesheryConnection / shutdown logout can
-	// authenticate against the remote provider. Without this, shutdown
-	// uses the anonymous global token and the remote provider returns 401.
-	l.setMostRecentToken(tokenString)
+	// Nothing is written to the browser until the callback is proven to
+	// belong to a login this browser started and the token validates: no
+	// cookies at all on any rejection. Previously cookies were set first, so
+	// a forged token planted a session and an empty token wiped the old one.
+	if tokenString == "" {
+		l.Log.Info("[AUTH_FLOW] step=TokenHandler action=reject reason=missing_token")
+		httputil.WriteMeshkitError(w, ErrEmptySession, http.StatusBadRequest)
+		return
+	}
+	if !validLoginState(r) {
+		l.Log.Info("[AUTH_FLOW] step=TokenHandler action=reject reason=login_state_mismatch")
+		httputil.WriteMeshkitError(w, ErrTokenVerify(fmt.Errorf("login callback does not carry the state issued for this browser's login attempt")), http.StatusForbidden)
+		return
+	}
+	if err := l.ValidateLoginToken(r.Context(), tokenString); err != nil {
+		l.Log.Info(fmt.Sprintf("[AUTH_FLOW] step=TokenHandler action=reject reason=invalid_token err=%v", err))
+		httputil.WriteMeshkitError(w, ErrTokenVerify(err), http.StatusUnauthorized)
+		return
+	}
 
 	// Get new capabilities
 	// Doing this here is important so that the latest capabilities are always fetched when a user logs in
@@ -4816,6 +4868,20 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 		httputil.WriteMeshkitError(w, ErrRemoteProviderCapabilities(err), http.StatusInternalServerError)
 		return
 	}
+
+	// Token validated and capabilities loaded: only now write cookies. The
+	// login state is redeemed first so the nonce cannot authorize a second
+	// callback.
+	clearLoginStateCookie(w)
+	l.SetJWTCookie(w, r, tokenString)
+	l.SetProviderSessionCookie(w, r, sessionCookie)
+	// Clear the auth retry counter on successful token receipt
+	ClearAuthRetryCookie(w)
+
+	// Cache this token so DeleteMesheryConnection / shutdown logout can
+	// authenticate against the remote provider. Without this, shutdown
+	// uses the anonymous global token and the remote provider returns 401.
+	l.setMostRecentToken(tokenString)
 
 	l.setProviderPropertiesAndReconcile(providerProperties)
 
@@ -4841,7 +4907,9 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// stale value can't override the next login flow.
 	l.clearRefCookie(w)
 
+	l.postLoginWG.Add(1)
 	go func() {
+		defer l.postLoginWG.Done()
 		credential := make(map[string]interface{}, 0)
 		var temp *core.Uuid
 		credential["token"] = temp
@@ -4860,7 +4928,9 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// fetched the data; here we just resolve the user and persist it under
 	// the user-scoped key that ProviderCapabilityHandler reads. Running in a
 	// goroutine because the redirect should not block on a secondary API call.
+	l.postLoginWG.Add(1)
 	go func() {
+		defer l.postLoginWG.Done()
 		synReq, err := http.NewRequest(http.MethodGet, "/", nil)
 		if err != nil {
 			return
@@ -4899,7 +4969,7 @@ func (l *RemoteProvider) UpdateTokenWithError(w http.ResponseWriter, r *http.Req
 	}
 	if newToken != tokenString {
 		l.Log.Debug("set updated token: ", newToken)
-		l.SetJWTCookie(w, newToken)
+		l.SetJWTCookie(w, r, newToken)
 	}
 	return newToken, nil
 }
