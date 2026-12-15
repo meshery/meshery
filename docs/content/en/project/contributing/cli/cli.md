@@ -223,6 +223,24 @@ test was writing to it. The truncate is what breaks sibling packages, not the
 content, and only the file's modification time recorded that it happened.
 {{% /alert %}}
 
+#### Kubernetes and Docker checks read the machine's own cluster
+
+Functions such as `utils.AreAllPodsRunning` build their client with MeshKit's
+`kubernetes.New`, which uses the in-cluster config when the process runs in a
+pod, then `$KUBECONFIG`, then `~/.kube/config` from the account's home folder
+(not `$HOME`). A test that calls one without isolation queries whatever cluster
+the developer's current context names, so its result depends on the machine,
+and it sends requests to that cluster. CI runners have no cluster, which hides
+the problem there.
+
+Before calling such a function, point it at a fake API server with
+`utils.UseFakeKubeconfig(t, server.URL)`. It writes a kubeconfig to a temporary
+folder, sets `KUBECONFIG` (which MeshKit honors without falling back to the
+default file), and clears `KUBERNETES_SERVICE_HOST` and
+`KUBERNETES_SERVICE_PORT`. For the "no cluster" case, pass the URL of an
+`httptest` server you have already closed. Docker checks read `DOCKER_HOST`;
+point it at a socket path that does not exist, or at a fake daemon.
+
 #### End-to-end Tests
 
 End-to-end testing of mesheryctl uses the Bash Automated Testing System (BATS) framework to define and execute CLI tests. See [Contributing to Meshery CLI End-to-End Tests]({{< ref "project/contributing/cli/tests/index.md" >}})
