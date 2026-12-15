@@ -110,10 +110,14 @@ mesheryctl filter list 'Test Filter'
 		provider := tokenObj["meshery-provider"]
 		header, data, footer := processFilterData(response, filterListFlagsProvided.Verbose, utils.IsLocalProvider(provider))
 
-		if !cmd.Flags().Changed("page") {
-			utils.DisplayCount("filter", int64(response.TotalCount))
+		if cmd.Flags().Changed("page") {
+			utils.PrintToTable(header, data, footer)
+			return nil
 		}
-		utils.PrintToTable(header, data, footer)
+		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter", int64(response.TotalCount), data, header, footer)
+		if err != nil {
+			return utils.ErrHandlePagination(err)
+		}
 		return nil
 	},
 }
