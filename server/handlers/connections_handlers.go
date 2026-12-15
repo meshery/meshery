@@ -182,7 +182,8 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 
 // registrationEventToConnectionPayload converts the schemas wire event into the
 // internal payload the connection state machines consume
-// (machines/*/register.go casts the event data to connections.ConnectionPayload).
+// (the machine actions, such as machines/actions.go and machines/*/connect.go,
+// cast the event data to connections.ConnectionPayload).
 // The two shapes share the same wire fields; only the Go types differ.
 func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionRegistrationEvent) connections.ConnectionPayload {
 	payload := connections.ConnectionPayload{

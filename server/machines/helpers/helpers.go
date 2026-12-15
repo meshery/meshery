@@ -43,7 +43,9 @@ func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
 // `transitionMap` authored on the kind's connection definition
 // (models/.../connections/*.json): discovered -> registered/ignored,
 // registered -> connected/ignored, connected -> disconnected/deleted,
-// disconnected -> connected/deleted.
+// disconnected -> connected/deleted. It also accepts registered -> registered,
+// which re-registers a stored connection when the wizard retries after a
+// failed connect; that edge is not a user-facing transition.
 //
 // Every kind registers through the default action, which persists the
 // connection and its credential. Kinds differ only in whether the CONNECTED
