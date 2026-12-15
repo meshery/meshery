@@ -62,18 +62,21 @@ func TestFetchFilterSearchOverlappingPages(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		firstTotal int
+		laterTotal int
 	}{
-		{"fixed total", 4},
-		{"increasing total", 3},
+		{"fixed total", 4, 4},
+		{"increasing total", 3, 4},
+		{"decreasing total", 4, 3},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := searchFilterPages(t, "auth",
 				models.MesheryFilterPage{PageSize: 2, TotalCount: tt.firstTotal, Filters: []*models.MesheryFilter{a, b}},
-				models.MesheryFilterPage{PageSize: 2, TotalCount: 4, Filters: []*models.MesheryFilter{repeatedB, c}},
-				models.MesheryFilterPage{PageSize: 2, TotalCount: 4, Filters: []*models.MesheryFilter{d}},
+				models.MesheryFilterPage{PageSize: 2, TotalCount: tt.laterTotal, Filters: []*models.MesheryFilter{repeatedB, c}},
+				models.MesheryFilterPage{PageSize: 2, TotalCount: tt.laterTotal, Filters: []*models.MesheryFilter{d}},
 			)
 			require.NoError(t, err)
 			require.NotNil(t, got)
+			require.Equal(t, len(wantIDs), got.TotalCount)
 			require.Len(t, got.Filters, len(wantIDs))
 			for i, want := range wantIDs {
 				row := got.Filters[i]
@@ -87,6 +90,9 @@ func TestFetchFilterSearchOverlappingPages(t *testing.T) {
 }
 
 func TestFetchFilterSearchIncompletePages(t *testing.T) {
+	t.Run("negative total on empty page", func(t *testing.T) {
+		requireIncompleteFilterPages(t, models.MesheryFilterPage{PageSize: 1, TotalCount: -1})
+	})
 	const size = 10000
 	first := models.MesheryFilterPage{PageSize: size, TotalCount: size + 1, Filters: make([]*models.MesheryFilter, size)}
 	for i := range first.Filters {
@@ -116,10 +122,11 @@ func TestFetchFilterSearchIncompletePages(t *testing.T) {
 	}
 }
 
-func TestFetchFilterSearchRejectsDecreaseAfterGrowth(t *testing.T) {
+func TestFetchFilterSearchStallsAfterGrowthAndDecrease(t *testing.T) {
 	requireIncompleteFilterPages(t,
 		models.MesheryFilterPage{PageSize: 1, TotalCount: 2, Filters: []*models.MesheryFilter{paginationFilter(1)}},
 		models.MesheryFilterPage{PageSize: 1, TotalCount: 4, Filters: []*models.MesheryFilter{paginationFilter(2)}},
+		models.MesheryFilterPage{PageSize: 1, TotalCount: 3, Filters: []*models.MesheryFilter{paginationFilter(3)}},
 		models.MesheryFilterPage{PageSize: 1, TotalCount: 3, Filters: []*models.MesheryFilter{paginationFilter(3)}},
 	)
 }

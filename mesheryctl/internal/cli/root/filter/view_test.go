@@ -179,7 +179,6 @@ func runFilterViewWithResponder(t *testing.T, arg string, responder httpmock.Res
 	var output, commandErrors, logErrors bytes.Buffer
 	previousOut, previousErr := FilterCmd.OutOrStdout(), FilterCmd.ErrOrStderr()
 	previousSilenceUsage := FilterCmd.SilenceUsage
-	previousSilenceErrors := viewCmd.SilenceErrors
 	FilterCmd.SilenceUsage = true
 	FilterCmd.SetOut(&output)
 	FilterCmd.SetErr(&commandErrors)
@@ -189,12 +188,21 @@ func runFilterViewWithResponder(t *testing.T, arg string, responder httpmock.Res
 		FilterCmd.SetOut(previousOut)
 		FilterCmd.SetErr(previousErr)
 		FilterCmd.SilenceUsage = previousSilenceUsage
-		viewCmd.SilenceErrors = previousSilenceErrors
 		utils.ResetCommandFlags(FilterCmd, t)
 	}()
 	FilterCmd.SetArgs([]string{"view", arg})
 	err = FilterCmd.Execute()
 	return output.String(), commandErrors.String(), logErrors.String(), err
+}
+
+func requireFilterViewPaginationError(t *testing.T, stdout, stderr, logged string, err error) {
+	t.Helper()
+	require.ErrorContains(t, err, "incomplete filter search results")
+	require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+	require.Equal(t, 1, strings.Count(stderr, "incomplete filter search results"))
+	require.NotContains(t, stderr, display.ErrPaginationCode)
+	require.Empty(t, logged)
+	require.Empty(t, stdout)
 }
 
 func TestFilterViewSinglePageCounts(t *testing.T) {
@@ -207,6 +215,8 @@ func TestFilterViewSinglePageCounts(t *testing.T) {
 		wantErr  string
 	}{
 		{"legacy count", legacy, ""},
+		{"complete zero page size", `"pageSize":0,"totalCount":1`, ""},
+		{"incomplete zero page size", `"pageSize":0,"totalCount":2`, "unique filter count 1 differs from advertised total 2"},
 		{"explicit zero", `"pageSize":10,"totalCount":0`, "unique filter count 1 differs from advertised total 0"},
 		{"explicit zero with a legacy count", `"pageSize":10,"totalCount":0,"total_count":1`, "unique filter count 1 differs from advertised total 0"},
 		{"missing count", `"pageSize":10`, "missing total count"},
@@ -223,15 +233,13 @@ func TestFilterViewSinglePageCounts(t *testing.T) {
 				return httpmock.NewStringResponse(http.StatusOK, fmt.Sprintf(response, metadata)), nil
 			})
 			require.Equal(t, []string{"0"}, requested)
-			require.Empty(t, stderr)
 			if tt.wantErr != "" {
+				requireFilterViewPaginationError(t, stdout, stderr, logged, err)
 				require.ErrorContains(t, err, tt.wantErr)
-				require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
-				require.Contains(t, logged, tt.wantErr)
-				require.Empty(t, stdout)
 				return
 			}
 			require.NoError(t, err)
+			require.Empty(t, stderr)
 			require.Empty(t, logged)
 			var selected models.MesheryFilter
 			require.NoError(t, yaml.Unmarshal([]byte(stdout), &selected))
@@ -250,6 +258,8 @@ func TestFilterViewIncompleteSecondPage(t *testing.T) {
 		second *models.MesheryFilterPage
 	}{
 		{"replay", first},
+		{"replay with decreased total", &models.MesheryFilterPage{PageSize: 1, TotalCount: 1, Filters: filters[:1]}},
+		{"changed page size", &models.MesheryFilterPage{PageSize: 2, TotalCount: 3, Filters: filters[1:]}},
 		{"null", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -269,12 +279,7 @@ func TestFilterViewIncompleteSecondPage(t *testing.T) {
 				return httpmock.NewJsonResponse(http.StatusOK, page)
 			})
 			require.Equal(t, []string{"0", "1"}, requested)
-			require.ErrorContains(t, err, "incomplete filter search results")
-			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
-			require.Equal(t, 1, strings.Count(logged, "incomplete filter search results"))
-			require.Equal(t, 1, strings.Count(logged, display.ErrPaginationCode))
-			require.Empty(t, stderr)
-			require.Empty(t, stdout)
+			requireFilterViewPaginationError(t, stdout, stderr, logged, err)
 		})
 	}
 

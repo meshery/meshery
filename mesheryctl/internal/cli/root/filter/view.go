@@ -28,7 +28,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
-	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -123,10 +122,6 @@ mesheryctl filter view "filter name"
 				page, err = api.Fetch[models.MesheryFilterPage](urlString)
 			} else {
 				page, err = fetchFilterSearch(filter)
-				if err != nil && mkerrors.GetCode(err) == display.ErrPaginationCode {
-					utils.Log.Error(err)
-					cmd.SilenceErrors = true
-				}
 			}
 			if err != nil {
 				return err
@@ -226,10 +221,10 @@ func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 		if total == nil {
 			return nil, incompleteFilterSearch(pageNum, "missing total count")
 		}
-		if *total < result.TotalCount {
-			return nil, incompleteFilterSearch(pageNum, fmt.Sprintf("total count decreased from %d to %d", result.TotalCount, *total))
+		if *total < 0 {
+			return nil, incompleteFilterSearch(pageNum, "negative total count")
 		}
-		result.TotalCount = *total
+		result.TotalCount = max(result.TotalCount, *total)
 		before := len(seen)
 		for _, filter := range page.Filters {
 			if filter == nil || filter.ID == nil || filter.ID.IsNil() {
@@ -246,14 +241,14 @@ func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 		if found == result.TotalCount {
 			return result, nil
 		}
-		if page.TotalCount == nil || found > result.TotalCount || found == before {
+		if pageSize == 0 || page.TotalCount == nil || found > result.TotalCount || found == before {
 			return nil, incompleteFilterSearch(pageNum, fmt.Sprintf("unique filter count %d differs from advertised total %d", found, result.TotalCount))
 		}
 	}
 }
 
 func incompleteFilterSearch(page uint64, reason string) error {
-	return display.ErrPagination(fmt.Errorf("incomplete filter search results: %s (%s)", reason, display.ErrPaginationCode), int(page))
+	return display.ErrPagination(fmt.Errorf("incomplete filter search results: %s", reason), int(page))
 }
 
 var runFilterSelectPrompt = utils.RunSelectPrompt
