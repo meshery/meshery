@@ -207,6 +207,65 @@ func TestRunUninstallStages(t *testing.T) {
 		assert.NoError(t, runUninstallStages(stages, true))
 		assert.Equal(t, []string{"first", "second"}, *ran)
 	})
+
+	t.Run("force mode returns cancellation once without running remaining stages", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		ran := &[]string{}
+		stages := []uninstallStage{
+			{
+				description: "first",
+				run: func() error {
+					*ran = append(*ran, "first")
+					cancel()
+					return ctx.Err()
+				},
+			},
+			newTestStage(ran, "second", nil),
+			newTestStage(ran, "third", nil),
+		}
+
+		err := runUninstallStagesContext(ctx, stages, true)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, []string{"first"}, *ran, "remaining stages must not run after cancellation")
+		_, isAgg := err.(interface{ Errors() []error })
+		assert.False(t, isAgg, "a single cancellation must not be wrapped in an aggregate")
+	})
+
+	t.Run("force mode stops on pre-canceled context before any stage runs", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		ran := &[]string{}
+		stages := []uninstallStage{
+			newTestStage(ran, "first", nil),
+			newTestStage(ran, "second", nil),
+		}
+
+		err := runUninstallStagesContext(ctx, stages, true)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, *ran)
+	})
+
+	t.Run("force mode stops after earlier failure when canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		ran := &[]string{}
+		stages := []uninstallStage{
+			newTestStage(ran, "first", errors.New("boom")),
+			{
+				description: "second",
+				run: func() error {
+					*ran = append(*ran, "second")
+					cancel()
+					return ctx.Err()
+				},
+			},
+			newTestStage(ran, "third", nil),
+		}
+
+		err := runUninstallStagesContext(ctx, stages, true)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Contains(t, err.Error(), "boom")
+		assert.Equal(t, []string{"first", "second"}, *ran)
+	})
 }
 
 // TestKubernetesUninstallStageOrder pins the teardown order. The custom
@@ -1156,4 +1215,22 @@ func TestUninstallHelpersHonorCanceledContext(t *testing.T) {
 
 	err = uninstallNamespaceContext(ctx, false, utils.MesheryNamespace, kubeClient)
 	require.ErrorIs(t, err, context.Canceled)
+
+	// Canceling during the first CR deletion stops before attempting the second CR.
+	dynClient := newDynamicClient(
+		newCRInstanceOfKind("meshery-broker", "Broker"),
+		newCRInstanceOfKind("meshery-meshsync", "MeshSync"),
+	)
+	deleteAttempts := 0
+	dynClient.PrependReactor("delete", "brokers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		deleteAttempts++
+		return true, nil, context.Canceled
+	})
+	dynClient.PrependReactor("delete", "meshsyncs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		deleteAttempts++
+		return true, nil, nil
+	})
+	crErr := deleteMesheryCRsContext(context.Background(), &meshkitkube.Client{DynamicKubeClient: dynClient})
+	require.ErrorIs(t, crErr, context.Canceled)
+	assert.Equal(t, 1, deleteAttempts, "cancellation on the first CR must stop before deleting subsequent CRs")
 }

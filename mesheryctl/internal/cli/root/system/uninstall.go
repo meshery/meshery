@@ -327,22 +327,49 @@ type uninstallStage struct {
 // Without force the first failure is returned immediately: a normal uninstall
 // reports what blocked it and changes nothing after that point. With force every
 // stage is attempted and the genuine failures are returned as one aggregate, so
-// --force keeps making progress on a cluster that resists cleanup.
+// --force keeps making progress on a cluster that resists cleanup. Cancellation
+// always stops the teardown rather than being retried and aggregated per stage.
 func runUninstallStages(stages []uninstallStage, force bool) error {
+	return runUninstallStagesContext(context.Background(), stages, force)
+}
+
+func isContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func recordStageFailure(failures []error, err error, stopImmediately bool) ([]error, error) {
+	if stopImmediately {
+		if len(failures) == 0 {
+			return nil, err
+		}
+		return nil, utilerrors.NewAggregate(append(failures, err))
+	}
+	return append(failures, err), nil
+}
+
+func runUninstallStagesContext(ctx context.Context, stages []uninstallStage, force bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	var failures []error
 
 	for _, stage := range stages {
+		if err := ctx.Err(); err != nil {
+			_, stopErr := recordStageFailure(failures, err, true)
+			return stopErr
+		}
+
 		err := stage.run()
 		if err == nil {
 			continue
 		}
 
-		err = errors.Wrap(err, stage.description)
-		if !force {
-			return err
+		var stopErr error
+		failures, stopErr = recordStageFailure(failures, errors.Wrap(err, stage.description), !force || isContextError(err))
+		if stopErr != nil {
+			return stopErr
 		}
-
-		failures = append(failures, err)
 	}
 
 	return utilerrors.NewAggregate(failures)
@@ -354,7 +381,7 @@ func uninstallKubernetesInstallation(client *meshkitkube.Client, currCtx *config
 }
 
 func uninstallKubernetesInstallationContext(ctx context.Context, client *meshkitkube.Client, currCtx *config.Context) error {
-	return runUninstallStages(kubernetesUninstallStagesContext(ctx, client, currCtx), forceDelete)
+	return runUninstallStagesContext(ctx, kubernetesUninstallStagesContext(ctx, client, currCtx), forceDelete)
 }
 
 // kubernetesUninstallStages returns the teardown stages in the order they run.
@@ -598,7 +625,11 @@ func deleteMesheryCRsContext(ctx context.Context, client *meshkitkube.Client) er
 		{meshsyncResourceName, meshsyncInstanceName},
 	} {
 		if err := deleteCRInstanceContext(ctx, resource.resourceName, resource.instanceName, client); err != nil {
-			failures = append(failures, errors.Wrapf(err, "cannot delete CR %s", resource.instanceName))
+			var stopErr error
+			failures, stopErr = recordStageFailure(failures, errors.Wrapf(err, "cannot delete CR %s", resource.instanceName), isContextError(err))
+			if stopErr != nil {
+				return stopErr
+			}
 		}
 	}
 
@@ -705,7 +736,11 @@ func deleteMesheryCRDsContext(ctx context.Context, cfg *rest.Config) error {
 	for _, name := range []string{brokerCRDName, meshsyncCRDName} {
 		err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
-			failures = append(failures, errors.Wrapf(err, "cannot delete CRD %s", name))
+			var stopErr error
+			failures, stopErr = recordStageFailure(failures, errors.Wrapf(err, "cannot delete CRD %s", name), isContextError(err))
+			if stopErr != nil {
+				return stopErr
+			}
 		}
 	}
 
