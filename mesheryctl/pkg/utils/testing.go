@@ -1012,7 +1012,8 @@ func IsolateMesheryHome(t *testing.T) string {
 // at serverURL, through a kubeconfig in a temporary folder, and returns that
 // kubeconfig's path. MeshKit tries the in-cluster config before $KUBECONFIG,
 // so the service variables are cleared too: without that, tests running in a
-// pod would reach the pod's own cluster instead.
+// pod would reach the pod's own cluster instead. It uses t.Setenv, so the
+// calling test must not use t.Parallel.
 func UseFakeKubeconfig(t *testing.T, serverURL string) string {
 	t.Helper()
 
