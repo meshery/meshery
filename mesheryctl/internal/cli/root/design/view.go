@@ -83,21 +83,27 @@ mesheryctl design view [design-name | ID]
 			}
 		}
 
-		urlPath := getDesignViewUrlPath(design, isID, designViewFlagsProvided.All)
-
-		apiResponse, err := api.Fetch[map[string]interface{}](urlPath)
-		if err != nil {
-			return err
-		}
-
 		var designData interface{}
-
-		if isID { // Only one design will be returned when searching by ID
-			designData = *apiResponse
-		}
+		var apiResponse *map[string]interface{}
 
 		if designViewFlagsProvided.All { // all designs will be returned when --all flag is provided
-			designData = map[string]interface{}{"patterns": (*apiResponse)["patterns"]}
+			patterns, err := fetchAllDesigns()
+			if err != nil {
+				return err
+			}
+			designData = map[string]interface{}{"patterns": patterns}
+		} else {
+			urlPath := getDesignViewUrlPath(design, isID, designViewFlagsProvided.All)
+
+			resp, err := api.Fetch[map[string]interface{}](urlPath)
+			if err != nil {
+				return err
+			}
+			apiResponse = resp
+
+			if isID { // Only one design will be returned when searching by ID
+				designData = *resp
+			}
 		}
 
 		if !isID && !designViewFlagsProvided.All { // only the first match will be returned when searching by name
@@ -154,6 +160,47 @@ func getDesignViewUrlPath(design string, isID bool, viewAll bool) string {
 	}
 
 	return fmt.Sprintf("%s?%s", baseApiPath, queryParams.Encode())
+}
+
+// fetchAllDesigns collects every design when --all is used. The server caps the
+// page size, so a single request for a very large page can return only the first
+// page of results; keep requesting pages until the reported totalCount is reached.
+func fetchAllDesigns() ([]interface{}, error) {
+	designs := []interface{}{}
+	totalCount := 0
+	for page := 0; ; page++ {
+		urlPath := fmt.Sprintf("%s&page=%d", getDesignViewUrlPath("", false, true), page)
+		apiResponse, err := api.Fetch[map[string]interface{}](urlPath)
+		if err != nil {
+			return nil, err
+		}
+		if apiResponse == nil {
+			return nil, ErrDesignInvalidApiResponse("empty response")
+		}
+		patterns, ok := (*apiResponse)["patterns"]
+		if !ok {
+			return nil, ErrDesignInvalidApiResponse("'patterns' field missing")
+		}
+		arr, ok := patterns.([]interface{})
+		if !ok {
+			return nil, ErrDesignInvalidApiResponse("'patterns' field is not of expected type")
+		}
+		designs = append(designs, arr...)
+		if count, ok := (*apiResponse)["totalCount"].(float64); ok {
+			totalCount = int(count)
+		}
+		if !fetchNextDesignPage(len(designs), totalCount, len(arr)) {
+			return designs, nil
+		}
+	}
+}
+
+// fetchNextDesignPage reports whether another page of designs should be requested.
+func fetchNextDesignPage(collected, totalCount, pageLen int) bool {
+	if pageLen == 0 || totalCount <= 0 {
+		return false
+	}
+	return collected < totalCount
 }
 
 func init() {
