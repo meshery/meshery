@@ -128,17 +128,18 @@ func (j *JSONOutputFormatter[T]) Display() error {
 	if j.Out == nil {
 		j.Out = os.Stdout
 	}
-	encoder := json.NewEncoder(j.Out)
-
-	// Configure the JSON encoder settings.
-	encoder.SetEscapeHTML(j.EncoderSettings.SetEscapeHTML)
-	encoder.SetIndent(j.EncoderSettings.IndentPrefix, j.EncoderSettings.IndentValue)
-
-	if err := encoder.Encode(j.Data); err != nil {
+	if err := j.encode(j.Out); err != nil {
 		return ErrEncodingData(err, "json")
 	}
 
 	return nil
+}
+
+func (j *JSONOutputFormatter[T]) encode(out io.Writer) error {
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(j.EncoderSettings.SetEscapeHTML)
+	encoder.SetIndent(j.EncoderSettings.IndentPrefix, j.EncoderSettings.IndentValue)
+	return encoder.Encode(j.Data)
 }
 
 func (j *JSONOutputFormatterSaver[T]) Save() error {
@@ -146,17 +147,13 @@ func (j *JSONOutputFormatterSaver[T]) Save() error {
 		return ErrOutputFileNotSpecified()
 	}
 
-	var output []byte
-	var err error
-
-	fmt.Println()
-	if output, err = json.MarshalIndent(j.OutputFormatter.Data, j.OutputFormatter.EncoderSettings.IndentPrefix,
-		j.OutputFormatter.EncoderSettings.IndentValue); err != nil {
+	var output bytes.Buffer
+	if err := j.OutputFormatter.encode(&output); err != nil {
 		return utils.ErrMarshalIndent(errors.Wrap(err, "failed to format output in JSON"))
 	}
 
-	err = writeFile(j.FilePath, output)
-	if err != nil {
+	// Preserve the file format without the encoder's trailing newline.
+	if err := writeFile(j.FilePath, bytes.TrimSuffix(output.Bytes(), []byte("\n"))); err != nil {
 		return utils.ErrCreateFile(j.FilePath, errors.Wrap(err, "failed to save output as JSON file"))
 	}
 
