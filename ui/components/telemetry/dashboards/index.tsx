@@ -174,10 +174,7 @@ const TelemetryDashboards: React.FC = () => {
       )}
       {saveError !== undefined && (
         <Box role="alert" sx={{ p: 2 }}>
-          <TelemetryError
-            error={saveError}
-            fallback="Could not save dashboard selection"
-          />
+          <TelemetryError error={saveError} fallback="Could not save dashboard selection" />
         </Box>
       )}
     </>
