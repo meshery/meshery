@@ -1,0 +1,80 @@
+{{ $context := .context -}}
+{{ $sidebarRoot := .sidebarRoot -}}
+{{ $sidebarRootID := .sidebarRootID -}}
+{{ $cacheSidebar := .cacheSidebar -}}
+
+{{ with $context -}}
+
+{{/* When the sidebar is cached, "active" class is set client side. */ -}}
+{{ $shouldDelayActive := $cacheSidebar -}}
+
+{{ if $cacheSidebar -}}
+{{/* Outside #td-sidebar-menu: that element keeps d-none until JS reveals it, which would also hide this notice. */ -}}
+<noscript>
+  <p class="td-sidebar-nav__noscript">The navigation menu needs JavaScript. <a href="{{ site.Home.RelPermalink }}">Go to the docs home</a>.</p>
+</noscript>
+{{ end -}}
+<div id="td-sidebar-menu" class="td-sidebar__inner{{ if $shouldDelayActive }} d-none{{ end }}">
+  {{ if not .Site.Params.ui.sidebar_search_disable -}}
+
+  <form class="td-sidebar__search d-flex align-items-center">
+    {{ partial "search-input.html" . }}
+    <button class="btn btn-link td-sidebar__toggle" type="button" {{/**/ -}}
+      data-bs-toggle="collapse" data-bs-target="#td-section-nav" {{/**/ -}}
+      aria-controls="td-section-nav" aria-expanded="false" aria-label="Toggle section navigation">
+    </button>
+  </form>
+
+  {{- else -}}
+
+  <div id="content-mobile">
+  <form class="td-sidebar__search d-flex align-items-center">
+    {{ partial "search-input.html" . }}
+    <button class="btn btn-link td-sidebar__toggle" type="button" {{/**/ -}}
+      data-bs-toggle="collapse" data-bs-target="#td-section-nav" {{/**/ -}}
+      aria-controls="td-section-nav" aria-expanded="false" aria-label="Toggle section navigation">
+    </button>
+  </form>
+  </div>
+  <div id="content-desktop"></div>
+
+  {{- end }}
+  {{/* */ -}}
+
+  {{/*
+    With the sidebar cached, the navigation tree is identical on every page
+    (sidebar.html marks the active item client side). At ~250 KB it was ~85% of
+    every page's bytes, so inlining it into each of the site's ~4,600 pages made
+    one copy of the site ~570 MB, and gh-pages (production plus PR previews and
+    the archived snapshots) far exceeded the 1 GB GitHub Pages limit (#23221).
+    Publish the tree once as a fingerprinted file instead and let sidebar.html
+    fetch and mount it. The fingerprint makes the URL immutable, so the browser
+    downloads it once and reuses it on every page.
+  */ -}}
+  {{ $treeArgs := dict "page" . "sidebarRoot" $sidebarRoot "shouldDelayActive" $shouldDelayActive -}}
+  {{ $treeSrc := "" -}}
+  {{ if $cacheSidebar -}}
+    {{ $tree := partial "sidebar-nav-tree.html" $treeArgs -}}
+    {{ $treeName := printf "sidebar/nav-%s.html" (substr (md5 $sidebarRootID) 0 8) -}}
+    {{ $treeSrc = (resources.FromString $treeName $tree | minify | fingerprint).RelPermalink -}}
+  {{ end -}}
+
+  <nav class="td-sidebar-nav collapse
+        {{- if .Site.Params.ui.sidebar_search_disable }} td-sidebar-nav--search-disabled{{ end -}}
+        {{- if .Site.Params.ui.sidebar_menu_foldable }} foldable-nav{{ end }}" {{/**/ -}}
+      id="td-section-nav"
+      {{- if .Site.Params.ui.sidebar_root_enabled }} data-sidebar-root-id="{{ $sidebarRootID }}"{{ end -}}
+      {{- with $treeSrc }} data-sidebar-src="{{ . }}"{{ end -}}
+    >
+    {{ if and .Site.Params.ui.sidebar_lang_menu (gt (len .Site.Home.Translations) 0) -}}
+    <div class="td-sidebar-nav__section nav-item d-block d-lg-none">
+      {{ partial "navbar-lang-selector.html" . }}
+    </div>
+    {{ end -}}
+    {{ if not $treeSrc -}}
+      {{ partial "sidebar-nav-tree.html" $treeArgs }}
+    {{- end }}
+  </nav>
+</div>
+
+{{- end }}{{/* with $context */ -}}
