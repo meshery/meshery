@@ -1,12 +1,15 @@
 package design
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/pkg/errors"
 )
 
@@ -201,4 +204,47 @@ func TestDesignView(t *testing.T) {
 
 	// Run tests
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, currDir, "design", resetVariables)
+}
+
+func TestDesignViewAllPages(t *testing.T) {
+	const endpoint = "/api/pattern?pagesize=10000&populate=pattern_file"
+	for _, tt := range []struct {
+		name, secondPage string
+		wantErr          bool
+	}{
+		{"complete", "design.search.page1.response.golden", false},
+		{"empty", "pattern.empty.response.golden", true},
+		{"repeated", "design.search.page0.response.golden", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
+				Cmd:        DesignCmd,
+				Args:       []string{"view", "--all", "-o", "json"},
+				CommandDir: utils.CallerDir(t),
+				Mocks: []utils.MockURL{
+					{URL: endpoint, Response: "design.search.page0.response.golden"},
+					{URL: endpoint + "&page=1", Response: tt.secondPage},
+				},
+			})
+			if tt.wantErr {
+				if err == nil || meshkiterrors.GetCode(err) != ErrDesignInvalidApiResponseCode || strings.Contains(out, "nginx-0") {
+					t.Fatalf("incomplete export: err = %v, output length = %d", err, len(out))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct{ Patterns []map[string]any }
+			if err := json.Unmarshal([]byte(out), &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Patterns) != 11 {
+				t.Fatalf("got %d designs, want 11", len(result.Patterns))
+			}
+			if result.Patterns[0]["name"] != "nginx-0" || result.Patterns[10]["patternFile"] != "name: NginxExact\nservices: {}\n" {
+				t.Fatal("expected designs in page order with their pattern files")
+			}
+		})
+	}
 }
