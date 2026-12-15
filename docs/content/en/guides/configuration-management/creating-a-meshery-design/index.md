@@ -9,11 +9,24 @@ aliases:
   - /tasks/pattern-management/
 ---
 
-A Meshery Design is the primary unit of configuration management in Meshery. It is a declarative document that describes the desired state of your infrastructure and applications: the components you want, their configuration, and their relationships. You can deploy, share, version, export, and import designs.
+A Meshery Design is the primary unit of configuration management in Meshery. It is a declarative document that describes the desired state of your infrastructure and applications: the components you want, their configuration, and their relationships. You can share, version, export, and import designs, and deploy designs that contain deployable components.
 
 See [Meshery Designs]({{< ref "concepts/logical/designs.md" >}}) for a full description of design capabilities.
 
-## Ways to Create a Design
+Start with [Meshery installed]({{< ref "installation/_index.md" >}}) and running. Use Kanvas Designer for a visual canvas, or use the built-in Design Configurator to fill in component forms and edit YAML.
+
+## Create an annotation-only diagram in Kanvas
+
+Kanvas Designer is available in the [Meshery Playground]({{< ref "installation/playground.md" >}}) and on instances with the extension enabled.
+
+1. Open Kanvas in Designer mode and rename **Untitled Design**, for example to `Request flow`.
+2. Open the **Shapes** picker in the dock and drag two shapes onto the canvas. Double-click each shape to label it, for example *API gateway* and *Backend*.
+3. Drag an arrow from the **Arrows** library in the Shapes picker to show the direction of requests. Use the **Textbox** tool to add a label such as *HTTPS*.
+4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
+
+These elements are visual annotations. See [Canvas Objects](https://docs.layer5.io/kanvas/reference/canvas-objects/) for more diagramming tools. To learn how to register your own visual component and place it on the canvas, follow [Lab 2 of the model and design tutorial]({{< ref "guides/tutorials/playground/kubecon-build-your-own-model-and-design/index.md#lab-2-create-a-custom-model-and-add-it-to-your-design" >}}).
+
+## Create a design with deployable components
 
 {{< tabs id="creating-a-meshery-design-tabs" >}}
 Meshery UI | fa fa-desktop
@@ -44,6 +57,8 @@ The configurator lists a form for each component of the model, such as _Deployme
 
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 
+For example, add a Kubernetes Deployment and Service. For the Deployment, set the pod template label and the Deployment selector to `app: web`, and configure an HTTP container on port `80`. In the Service form, set the selector to `app: web` and set both the service port and target port to `80`. The matching label connects the Service to the Deployment's pods.
+
 Choose another category or model at any time to add components from it to the same design. Changing the category clears the selected model and collapses its component forms; choose a model in the new category to show its forms again.
 
 ### Step 5: Save the design
@@ -51,7 +66,7 @@ Choose another category or model at any time to add components from it to the sa
 - For a new design, click the **Save Design as New File** icon.
 - For a design you opened from the list, click the **Update Design** icon to save your changes, or **Save Design as New File** to save a copy.
 
-Your saved design appears on the **Designs** page, where you can deploy, export, share, or edit it.
+Your saved design appears on the **Designs** page. Open its action menu and choose **Validate Design** to check component configuration before deployment.
 
 ## Editing YAML directly
 
@@ -69,7 +84,7 @@ mesheryctl | fa fa-terminal
 
 ## Using mesheryctl
 
-Use `mesheryctl` to bring a design file into Meshery and deploy it from the command line.
+Use [`mesheryctl`]({{< ref "installation/mesheryctl/_index.md" >}}) to import a Meshery design or create one from an existing infrastructure file.
 
 ### Import a design from a file
 
@@ -78,6 +93,15 @@ mesheryctl design import -f your-design.yaml -n "My Design"
 ```
 
 `-f` accepts a local path or a direct URL. The file can be a Meshery design, a Kubernetes manifest, a Helm chart, or a Docker Compose file.
+
+For a Deployment and Service example, download `kubecon-design.yaml` from [Lab 1 of the model and design tutorial]({{< ref "guides/tutorials/playground/kubecon-build-your-own-model-and-design/index.md#lab-1-create-and-publish-your-design" >}}), then import it:
+
+```bash
+mesheryctl design import -f ./kubecon-design.yaml -n "Web Stack"
+mesheryctl design view "Web Stack"
+```
+
+Meshery converts the Kubernetes manifest to a design and saves it. You can open it in **Configuration** > **Designs** to review and edit it before deployment.
 
 ### Deploy a design from a file
 
@@ -99,3 +123,8 @@ mesheryctl design list
 
 See the [`mesheryctl design` reference]({{< ref "reference/mesheryctl/design/_index.md" >}}) for the full subcommand reference.
 {{< /tabs >}}
+
+## Export or publish your saved design
+
+- [Importing and Exporting Designs]({{< ref "guides/configuration-management/import-export-designs.md" >}}) covers downloading Meshery YAML, OCI images, Kubernetes manifests, and Helm charts.
+- [Publish a design to the Meshery Catalog]({{< ref "concepts/architecture/catalog/index.md#publish-a-design-to-the-meshery-catalog" >}}) to share it with the community.
