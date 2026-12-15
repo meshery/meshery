@@ -27,6 +27,7 @@ export const useCustomResourceConfig = (
       page: 0,
       pagesize: 'all',
       clusterIds: clusterIds,
+      includeLabels: false,
     },
     {
       skip: isClusterIdsEmpty,

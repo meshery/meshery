@@ -556,9 +556,19 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 	rw.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(rw)
 
-	clusterIds := r.URL.Query()["clusterId"]
-	namespaceScope := r.URL.Query()["namespace"]
-	patternIds := r.URL.Query()["patternId"]
+	query := r.URL.Query()
+	flags, err := extractBoolQueryParams(r, "includeLabels")
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
+	}
+	includeLabels := !query.Has("includeLabels") || flags["includeLabels"]
+	clusterIds := query["clusterId"]
+	namespaceScope := query["namespace"]
+	patternIds := query["patternId"]
 	if h != nil && h.log != nil {
 		h.log.Info("Fetching meshsync resources summary", "clusterIds", clusterIds)
 	}
@@ -623,18 +633,19 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 	}
 
 	var labels []model.KubernetesKeyValue
+	if includeLabels {
+		labelsQuery := selectDistinctKeyValues(persister.Model(&model.KubernetesResource{}), "label")
+		labelsQuery = filterByClusters(labelsQuery, clusterIds)
+		labelsQuery = filterByNamespaces(labelsQuery, namespaceScope)
+		labelsQuery = filterByPatternIds(labelsQuery, patternIds)
 
-	labelsQuery := selectDistinctKeyValues(persister.Model(&model.KubernetesResource{}), "label")
-	labelsQuery = filterByClusters(labelsQuery, clusterIds)
-	labelsQuery = filterByNamespaces(labelsQuery, namespaceScope)
-	labelsQuery = filterByPatternIds(labelsQuery, patternIds)
-
-	err := labelsQuery.Scan(&labels).Error
-
-	if err != nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrFetchMeshSyncResources(err))
+		if err := labelsQuery.Scan(&labels).Error; err != nil {
+			if h != nil && h.log != nil {
+				h.log.Error(ErrFetchMeshSyncResources(err))
+			}
 		}
+	} else {
+		labels = []model.KubernetesKeyValue{}
 	}
 
 	// only return error if both queries failed

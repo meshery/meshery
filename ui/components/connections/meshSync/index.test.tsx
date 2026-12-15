@@ -207,6 +207,7 @@ describe('MeshSyncTable', () => {
     expect(useGetMeshSyncResourceKindsQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         clusterIds: ['cluster-a', 'cluster-b'],
+        includeLabels: false,
       }),
     );
   });

@@ -130,6 +130,7 @@ export default function MeshSyncTable(props) {
     search: search,
     order: sortOrder,
     clusterIds: clusterIds,
+    includeLabels: false,
   });
 
   // The ref blocks a second click before React has re-rendered the disabled button.
