@@ -4,9 +4,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
+	dockerclient "github.com/docker/docker/client"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/spf13/viper"
 	"k8s.io/apimachinery/pkg/version"
@@ -253,13 +255,22 @@ func TestAreMesheryComponentsRunning(t *testing.T) {
 	t.Run("docker without a reachable daemon reports not running", func(t *testing.T) {
 		IsolateMesheryHome(t)
 		t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "no-docker.sock"))
+		// Ps loads the compose file before it contacts Docker, so a missing
+		// file would fail the check without ever trying the socket.
+		composeFile := filepath.Join(t.TempDir(), "meshery.yaml")
+		if err := os.WriteFile(composeFile, []byte("services:\n  meshery:\n    image: meshery/meshery:stable-latest\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		previousComposeFile := DockerComposeFile
+		DockerComposeFile = composeFile
+		t.Cleanup(func() { DockerComposeFile = previousComposeFile })
 
 		running, err := AreMesheryComponentsRunning("docker")
 		if running {
 			t.Error("expected Meshery components not to be running")
 		}
-		if err == nil {
-			t.Error("expected an error when Docker is unreachable")
+		if !dockerclient.IsErrConnectionFailed(err) {
+			t.Errorf("expected a Docker connection failure, got %v", err)
 		}
 	})
 
