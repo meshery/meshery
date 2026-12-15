@@ -193,6 +193,19 @@ class GraphQLDocsSyncTests(unittest.TestCase):
             check_sync(schema_with_scalar_field, doc_with_scalar_field), []
         )
 
+    def test_detects_undocumented_mutation_argument(self) -> None:
+        schema_with_extra_arg = self.schema_text.replace(
+            "changeAdapterStatus(input: AdapterStatusInput)",
+            "changeAdapterStatus(input: AdapterStatusInput, dryRun: Boolean!)",
+            1,
+        )
+        self.assertNotEqual(schema_with_extra_arg, self.schema_text)
+        errors = check_sync(schema_with_extra_arg, self.doc_text)
+        self.assertIn(
+            "Mutation.changeAdapterStatus: undocumented argument `dryRun` (`Boolean!`)",
+            errors,
+        )
+
     def test_resolves_non_null_mutation_input(self) -> None:
         schema_with_non_null_input = self.schema_text.replace(
             "changeAdapterStatus(input: AdapterStatusInput): Status!",
