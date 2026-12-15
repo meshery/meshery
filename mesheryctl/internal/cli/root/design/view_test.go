@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -228,9 +229,8 @@ func TestFetchNextDesignPage(t *testing.T) {
 	}
 }
 
-func TestFetchAllDesigns(t *testing.T) {
+func TestDesignViewAll(t *testing.T) {
 	testContext := utils.InitTestEnvironment(t)
-	utils.TokenFlag = utils.GetToken(t)
 
 	httpmock.Activate()
 	defer httpmock.DeactivateAndReset()
@@ -241,38 +241,88 @@ func TestFetchAllDesigns(t *testing.T) {
 	design := func(id, name string) string {
 		return fmt.Sprintf(`{"id":%q,"name":%q,"patternFile":"name: MesheryGeneratedPatternFile\n"}`, id, name)
 	}
-	// The server caps the page size, so page 0 reports totalCount 3 but returns
-	// two designs. Page 1 repeats design-2, which offset paging can do when a
-	// design is updated mid-scan, and adds design-3.
-	httpmock.RegisterResponder("GET", pageURL(0), httpmock.NewStringResponder(200,
-		`{"page":0,"pageSize":2,"totalCount":3,"patterns":[`+design("design-1-id", "design-1")+`,`+design("design-2-id", "design-2")+`]}`))
-	httpmock.RegisterResponder("GET", pageURL(1), httpmock.NewStringResponder(200,
-		`{"page":1,"pageSize":2,"totalCount":3,"patterns":[`+design("design-2-id", "design-2")+`,`+design("design-3-id", "design-3")+`]}`))
-
-	designs, err := fetchAllDesigns()
-	if err != nil {
-		t.Fatalf("fetchAllDesigns() returned an unexpected error: %v", err)
+	page := func(page, total int, designs ...string) string {
+		return fmt.Sprintf(`{"page":%d,"pageSize":2,"totalCount":%d,"patterns":[%s]}`, page, total, strings.Join(designs, ","))
 	}
 
-	names := make([]string, 0, len(designs))
-	for _, entry := range designs {
-		pattern, ok := entry.(map[string]interface{})
-		if !ok {
-			t.Fatalf("expected a design object, got %T", entry)
-		}
-		name, _ := pattern["name"].(string)
-		names = append(names, name)
+	design1 := design("design-1-id", "design-1")
+	design2 := design("design-2-id", "design-2")
+	design3 := design("design-3-id", "design-3")
+
+	tests := []struct {
+		name    string
+		first   string
+		second  string
+		want    []string
+		wantErr bool
+	}{
+		{
+			// The server caps the page size, so page 0 reports totalCount 3 but
+			// returns two designs. Page 1 repeats design-2, which offset paging
+			// can do when a design is updated mid-scan, and adds design-3.
+			name:   "given more designs than one page holds when design view --all then every design is displayed once",
+			first:  page(0, 3, design1, design2),
+			second: page(1, 3, design2, design3),
+			want:   []string{"design-1", "design-2", "design-3"},
+		},
+		{
+			name:    "given an empty page before the reported total when design view --all then the short list is reported as an error",
+			first:   page(0, 3, design1, design2),
+			second:  page(1, 3),
+			wantErr: true,
+		},
+		{
+			name:    "given a last page short of the reported total when design view --all then the short list is reported as an error",
+			first:   page(0, 4, design1, design2),
+			second:  page(1, 4, design3),
+			wantErr: true,
+		},
 	}
 
-	want := []string{"design-1", "design-2", "design-3"}
-	if fmt.Sprint(names) != fmt.Sprint(want) {
-		t.Fatalf("fetchAllDesigns() returned %v, want %v", names, want)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer resetVariables()
+			defer utils.ResetCommandFlags(DesignCmd, t)
+			utils.TokenFlag = utils.GetToken(t)
+			httpmock.Reset()
+			httpmock.RegisterResponder("GET", pageURL(0), httpmock.NewStringResponder(200, tt.first))
+			httpmock.RegisterResponder("GET", pageURL(1), httpmock.NewStringResponder(200, tt.second))
+			httpmock.RegisterResponder("GET", pageURL(2), httpmock.NewStringResponder(200, page(2, 0)))
 
-	calls := httpmock.GetCallCountInfo()
-	for page := 0; page < 2; page++ {
-		if got := calls["GET "+pageURL(page)]; got != 1 {
-			t.Fatalf("expected exactly one request for page %d, got %d", page, got)
-		}
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			DesignCmd.SetArgs([]string{"view", "--all"})
+			DesignCmd.SetOut(buf)
+			err := DesignCmd.Execute()
+
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("design view --all returned no error for a short list, output was:\n%s", buf.String())
+				}
+				if !strings.Contains(err.Error(), "incomplete design list") {
+					t.Fatalf("design view --all returned %v, want an incomplete-list error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("design view --all returned an unexpected error: %v", err)
+			}
+
+			out := buf.String()
+			for _, name := range tt.want {
+				if got := strings.Count(out, "name: "+name+"\n"); got != 1 {
+					t.Fatalf("expected %s exactly once in the output, found %d:\n%s", name, got, out)
+				}
+			}
+			if got := strings.Count(out, "name: design-"); got != len(tt.want) {
+				t.Fatalf("expected %d designs in the output, found %d:\n%s", len(tt.want), got, out)
+			}
+
+			calls := httpmock.GetCallCountInfo()
+			for p := 0; p < 2; p++ {
+				if got := calls["GET "+pageURL(p)]; got != 1 {
+					t.Fatalf("expected exactly one request for page %d, got %d", p, got)
+				}
+			}
+		})
 	}
 }
