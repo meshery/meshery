@@ -138,7 +138,9 @@ Name: **"Local"** (legacy alias: **"None"**)
 - Performance results are stored in the container-local database, including when
   remote shipping cannot proceed; local storage is ephemeral.
 - Locally installed navigator and account extensions are restored at startup
-  when their capabilities remain in the local database.
+  from the local capabilities database. Install and removal operations retry
+  restoration before changing extension state and fail if persisted capabilities
+  cannot be read.
 - Environment setup not saved.
 - Server events are stored locally in database. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
 - Free to use.
