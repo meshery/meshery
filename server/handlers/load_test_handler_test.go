@@ -837,6 +837,38 @@ func TestGetSMPServiceMeshes_NilReceiverAndLogger_DoesNotPanic(t *testing.T) {
 			tc.GetSMPServiceMeshes(rec, req, nil, nil, nil)
 		})
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
+		assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
+	}
+}
+
+func TestLoadTestHandlerInvalidQueryParams(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{
+			name: "non-numeric t",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=abc",
+		},
+		{
+			name: "non-numeric c",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&c=xyz",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			rec := httptest.NewRecorder()
+			h.LoadTestHandler(rec, req, nil, nil, provider)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			var body struct {
+				Code string `json:"code"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, ErrParseBoolCode, body.Code)
+		})
 	}
 }
