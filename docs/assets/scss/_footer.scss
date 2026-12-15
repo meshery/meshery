@@ -38,6 +38,7 @@ html {
   }
 
   & .footer-icons-list {
+    position: relative;
     display: flex;
     gap: 2rem;
     flex-wrap: wrap;
@@ -49,6 +50,10 @@ html {
 
     & .footer-icons {
       position: relative;
+
+      @media (max-width: 900px) {
+        position: static;
+      }
 
       & .social__link {
         display: inline-flex;
@@ -73,6 +78,10 @@ html {
           pointer-events: none;
           transition: opacity 0.3s;
           z-index: 20;
+
+          @media (prefers-reduced-motion: reduce) {
+            transition: none;
+          }
         }
 
         &:hover,
@@ -87,7 +96,7 @@ html {
             clip-path: none;
             opacity: 1;
 
-            @media (max-width: 600px) {
+            @media (max-width: 900px) {
               white-space: normal;
               text-align: center;
             }
@@ -128,6 +137,10 @@ html {
           filter: grayscale(1) invert(0.35);
           width: 25px;
           height: 25px;
+
+          @media (prefers-reduced-motion: reduce) {
+            transition: none;
+          }
 
           @media (max-width: 1200px) {
             width: 2rem;
