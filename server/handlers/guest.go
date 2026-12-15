@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -153,7 +152,7 @@ func (g *guestGate) session(w http.ResponseWriter, r *http.Request) (guest.Sessi
 		Expires:  session.Expires,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   models.RequestIsTLS(r),
 	})
 	return session, nil
 }
@@ -190,11 +189,4 @@ func routeTemplate(r *http.Request) string {
 func hasCookie(r *http.Request, name string) bool {
 	c, err := r.Cookie(name)
 	return err == nil && c.Value != ""
-}
-
-// isHTTPS reports whether the client reached the server over TLS, directly or
-// through a proxy that terminated it. A client can only set this for its own
-// cookie, so trusting the header costs nothing.
-func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
