@@ -205,14 +205,14 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 		return fmt.Errorf("resolving icons output path: %w", err)
 	}
 	iconsDir := filepath.Join(imgsOutputPath)
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
 		return err
 	}
 
 	// for color icons
 	colorIconsDir := filepath.Join(iconsDir, "icons", "color")
-	err = os.MkdirAll(colorIconsDir, 0777)
+	err = os.MkdirAll(colorIconsDir, 0o755)
 	if err != nil {
 		return err
 	}
@@ -224,7 +224,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 
 	// for white icons
 	whiteIconsDir := filepath.Join(iconsDir, "icons", "white")
-	err = os.MkdirAll(whiteIconsDir, 0777)
+	err = os.MkdirAll(whiteIconsDir, 0o755)
 	if err != nil {
 		return err
 	}
