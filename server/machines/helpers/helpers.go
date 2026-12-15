@@ -49,8 +49,8 @@ func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
 //
 // Every kind registers through the default action, which persists the
 // connection and its credential. Kinds differ only in whether the CONNECTED
-// state carries a verification action: Grafana and Prometheus verify their
-// endpoint is reachable with the given credential before the connection is
+// state carries a verification action: Grafana and Prometheus verify the
+// stored url is reachable with the linked credential before the connection is
 // marked connected; kinds without a reachability probe (e.g. artifacthub,
 // github) connect with no extra action.
 //

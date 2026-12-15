@@ -141,8 +141,8 @@ What must stay in step between the two files is the **resolution rules**, not th
 
 The helpers resolve the wrapper, not the field names inside it. A Kubernetes credential created through the credential form describes its cluster with `clusterName`/`clusterServerURL` rather than the kubeconfig-style `cluster` block `K8sContextFromConnection` reads, so it yields an auth block but no cluster; which side moves is tracked in [meshery/meshery#21336](https://github.com/meshery/meshery/issues/21336).
 
-{{% alert color="warning" title="The registration payload's `secret` is a string" %}}
-The server rehydrates `credentialSecret.secret` into `PromCred`/`GrafanaCred`, whose `secret` field is a plain string. Handing it an object fails the `connect` (verify) step outright, which is why the wizard sends `resolveCredentialAuthSecret(...)` rather than the payload object.
+{{% alert color="info" title="`connect` verifies what `register` stored" %}}
+For an existing credential, `register` links it by `credentialSecret.id`. The `connect` (verify) step then probes the Connection's stored `url` with its linked credential, resolved through `models.CredentialAuthSecret`, which accepts every persisted shape. It never reads the URL or secret carried in the `connect` request.
 {{% /alert %}}
 
 ### Visual identity: `styles`
