@@ -104,16 +104,16 @@ function MesheryChart(props) {
 
   const handleSocialExpandClick = (e, chartData) => {
     setAnchorEl(e.currentTarget);
+    const toMs = (value) =>
+      typeof value === 'number' && Number.isFinite(value)
+        ? Number((value * 1000).toFixed(2))
+        : undefined;
     const rawSingleRps = chartData?.options?.metadata?.qps?.display?.value?.split(' ')?.[1];
     const singleRps =
       rawSingleRps != null && rawSingleRps.trim() !== '' && Number.isFinite(Number(rawSingleRps))
         ? rawSingleRps
         : undefined;
-    const rawSinglePercentile = chartData?.percentiles?.[4]?.Value;
-    const singlePercentile =
-      typeof rawSinglePercentile === 'number' && Number.isFinite(rawSinglePercentile)
-        ? rawSinglePercentile
-        : undefined;
+    const singlePercentile = toMs(chartData?.percentiles?.[4]?.Value);
     let rps = singleRps;
     let percentile = singlePercentile;
 
@@ -135,7 +135,7 @@ function MesheryChart(props) {
           const p999 = fallbackResult.DurationHistogram.Percentiles.find(
             (p) => p?.Percentile === 99.9,
           );
-          percentile = p999 == null ? undefined : Number((p999.Value * 1000).toFixed(2));
+          percentile = toMs(p999?.Value);
         }
       }
     }

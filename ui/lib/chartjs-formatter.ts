@@ -769,6 +769,9 @@ export function makeMultiChart(rawdata, results) {
     }
   };
 
+  const finiteOrNull = (val, scale = 1) =>
+    typeof val === 'number' && Number.isFinite(val) ? scale * val : null;
+
   const findData = (slot, idx, res, p) => {
     // Not very efficient but there are only a handful of percentiles
     var pA = res?.DurationHistogram?.Percentiles;
@@ -779,10 +782,7 @@ export function makeMultiChart(rawdata, results) {
     var pN = Number(p);
     for (var i = 0; i < pA.length; i++) {
       if (pA[i]?.Percentile === pN) {
-        data.data.datasets[slot].data[idx] =
-          typeof pA[i]?.Value === 'number' && Number.isFinite(pA[i].Value)
-            ? 1000.0 * pA[i].Value
-            : null;
+        data.data.datasets[slot].data[idx] = finiteOrNull(pA[i]?.Value, 1000.0);
         return;
       }
     }
@@ -794,20 +794,20 @@ export function makeMultiChart(rawdata, results) {
     const hist = res?.DurationHistogram;
     const hasSamples = Array.isArray(hist?.Data) && hist.Data.length > 0;
     if (hasSamples) {
-      data.data.datasets[0].data[i] = typeof hist.Min === 'number' ? 1000.0 * hist.Min : null;
+      data.data.datasets[0].data[i] = finiteOrNull(hist.Min, 1000.0);
       findData(1, i, res, '50');
-      data.data.datasets[2].data[i] = typeof hist.Avg === 'number' ? 1000.0 * hist.Avg : null;
+      data.data.datasets[2].data[i] = finiteOrNull(hist.Avg, 1000.0);
       findData(3, i, res, '75');
       findData(4, i, res, '90');
       findData(5, i, res, '99');
       findData(6, i, res, '99.9');
-      data.data.datasets[7].data[i] = typeof hist.Max === 'number' ? 1000.0 * hist.Max : null;
+      data.data.datasets[7].data[i] = finiteOrNull(hist.Max, 1000.0);
     } else {
       for (var slot = 0; slot <= 7; slot++) {
         data.data.datasets[slot].data[i] = null;
       }
     }
-    data.data.datasets[8].data[i] = typeof res?.ActualQPS === 'number' ? res.ActualQPS : null;
+    data.data.datasets[8].data[i] = finiteOrNull(res?.ActualQPS);
   };
 
   const endMultiChart = (len) => {

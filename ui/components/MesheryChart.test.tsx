@@ -118,10 +118,14 @@ describe('MesheryChart', () => {
     expect(screen.queryByText('Percentile Summary')).not.toBeInTheDocument();
   });
 
-  it('opens the share popper when the share button is clicked', () => {
+  it('opens the share popper when the share button is clicked and formats P99.9 in ms', () => {
     render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
     fireEvent.click(screen.getByLabelText('Share'));
     expect(screen.getByTestId('popper')).toBeInTheDocument();
+    expect(screen.getByTestId('twitter-share')).toHaveAttribute(
+      'data-share-title',
+      'I achieved 100 RPS running my service at a P99.9 of 500 ms using @mesheryio with @smp_spec! Find out how fast your service is with',
+    );
   });
 
   it('ignores non-numeric metadata RPS in social share fallback and falls back cleanly', () => {

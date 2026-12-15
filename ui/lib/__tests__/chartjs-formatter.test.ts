@@ -658,4 +658,21 @@ describe('makeMultiChart', () => {
     expect(chart.data.datasets[4].data).toEqual([null]);
     expect(chart.data.datasets[5].data).toEqual([18]);
   });
+
+  it('stores null instead of NaN or Infinity in makeMultiChart when Min, Avg, Max, or ActualQPS is non-finite', () => {
+    const nonFiniteRun = makeResult({
+      ActualQPS: Number.POSITIVE_INFINITY,
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Min: Number.NaN,
+        Avg: Number.POSITIVE_INFINITY,
+        Max: Number.NEGATIVE_INFINITY,
+      },
+    });
+    const chart = makeMultiChart(null, [nonFiniteRun]);
+    expect(chart.data.datasets[0].data).toEqual([null]);
+    expect(chart.data.datasets[2].data).toEqual([null]);
+    expect(chart.data.datasets[7].data).toEqual([null]);
+    expect(chart.data.datasets[8].data).toEqual([null]);
+  });
 });
