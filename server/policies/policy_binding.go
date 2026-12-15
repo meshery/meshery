@@ -174,8 +174,8 @@ func findMatchSelectorComponent(mSel relationship.MatchSelectorItem, design *pat
 
 // identifyBindingRelationships identifies 3-party binding relationships.
 // A candidate only takes part when its kind and model both match the
-// selector, checked with isRelationshipFeasible, the same gate the
-// non-binding identification path uses. Matching by kind alone bound a
+// selector, checked with bindingSelectorFeasible (anchored kind matching plus
+// isRelationshipFeasible for model scoping). Matching by kind alone bound a
 // foreign model component as if it belonged to the selector model.
 func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, design *pattern.PatternFile) []*relationship.RelationshipDefinition {
 	if relDef.Selectors == nil {
@@ -248,8 +248,10 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						if fromDecl.ID == bindingDecl.ID {
 							continue
 						}
-						// A from selector only pairs with a binding kind its
-						// match fields name. Check the concrete binding kind,
+						// When a from selector names a concrete binding kind in
+						// its match fields, pair it only with a matching
+						// binding kind; otherwise fall back to kinds named by
+						// the to selectors. Check the concrete binding kind,
 						// not the collected pattern, so mixed exact and pattern
 						// selectors pair with the same binding component.
 						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
@@ -671,6 +673,10 @@ func extractMutatedFromMatch(match *relationship.MatchSelector, comp1, comp2 *co
 	return nil, nil
 }
 
+// matchBindingKind matches a component kind against a binding selector pattern
+// using a full-string anchor so exact kinds (e.g. RoleBinding) do not
+// substring-match related kinds (e.g. ClusterRoleBinding), unlike matchName
+// which remains unanchored for legacy non-binding model selectors.
 func matchBindingKind(kind, pattern string) bool {
 	if pattern == "*" {
 		return true
@@ -743,6 +749,9 @@ func selectorNamesBindingKind(sel relationship.SelectorItem, bindingKind string)
 	return matched
 }
 
+// selectorMatchesBindingKind checks whether sel permits pairing with bindingKind.
+// If sel specifies any concrete binding kind in its match fields, bindingKind
+// must match one of them; otherwise it falls back to otherSide.
 func selectorMatchesBindingKind(sel relationship.SelectorItem, otherSide []relationship.SelectorItem, bindingKind string) bool {
 	matched, hasConcrete := inspectSelectorBindingKind(sel, bindingKind)
 	if matched {
