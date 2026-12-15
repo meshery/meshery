@@ -8165,6 +8165,25 @@
       "suggestedRemediation": [
         "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
       ]
+    },
+    {
+      "code": "meshery-server-1525",
+      "moniker": "ErrInvalidEventIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1525",
+      "severity": "alert",
+      "shortDescription": "Invalid event ID",
+      "longDescription": "An event ID must be a UUID other than the nil UUID",
+      "probableCause": [
+        "The provided event ID is not a valid UUID",
+        "The provided event ID is the nil UUID"
+      ],
+      "suggestedRemediation": [
+        "Pass the ID of an existing event"
+      ]
     }
   ],
   "schemaVersion": 2
