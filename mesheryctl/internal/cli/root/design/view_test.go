@@ -202,3 +202,26 @@ func TestDesignView(t *testing.T) {
 	// Run tests
 	utils.RunMesheryctlMultiURLTests(t, update, DesignCmd, tests, currDir, "design", resetVariables)
 }
+
+func TestFetchNextDesignPage(t *testing.T) {
+	tests := []struct {
+		name       string
+		collected  int
+		totalCount int
+		pageLen    int
+		want       bool
+	}{
+		{name: "given more designs than the first page returned when --all then another page is requested", collected: 2, totalCount: 3, pageLen: 2, want: true},
+		{name: "given all designs collected when --all then no further page is requested", collected: 3, totalCount: 3, pageLen: 1, want: false},
+		{name: "given an empty page when --all then pagination stops", collected: 2, totalCount: 3, pageLen: 0, want: false},
+		{name: "given no totalCount when --all then pagination stops after the first page", collected: 2, totalCount: 0, pageLen: 2, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fetchNextDesignPage(tt.collected, tt.totalCount, tt.pageLen); got != tt.want {
+				t.Fatalf("fetchNextDesignPage(%d, %d, %d) = %v, want %v", tt.collected, tt.totalCount, tt.pageLen, got, tt.want)
+			}
+		})
+	}
+}
