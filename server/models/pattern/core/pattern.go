@@ -40,6 +40,8 @@ Note: We are keeping this function for backward compatibility with older designs
 */
 func (p prettifier) DePrettify(m map[string]interface{}, isSchema bool) map[string]interface{} {
 	res := ConvertMapInterfaceMapString(m, false, isSchema)
+	// A failed assertion leaves out as nil, which is the same empty result this
+	// function returned before the debug print was removed.
 	out, _ := res.(map[string]interface{})
 	return out
 
