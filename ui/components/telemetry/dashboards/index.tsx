@@ -111,7 +111,7 @@ const TelemetryDashboards: React.FC = () => {
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const saving = useSelector((state: RootState) => !!state.pinWrites[connectionID]);
-  const [saveError, setSaveError] = useState<{ connectionID: string; error: unknown } | null>(null);
+  const [saveErrors, setSaveErrors] = useState<Record<string, unknown>>({});
 
   // Default the selection to the first connection once loaded, and keep it valid.
   useEffect(() => {
@@ -151,11 +151,11 @@ const TelemetryDashboards: React.FC = () => {
     const next = shouldPin
       ? [...pins.filter((b) => b.uid !== board.uid), board]
       : pins.filter((b) => b.uid !== board.uid);
-    setSaveError(null);
+    setSaveErrors((errors) => ({ ...errors, [connectionID]: undefined }));
     try {
       await updatePinnedBoards({ connectionID, boards: next }).unwrap();
     } catch (error) {
-      setSaveError({ connectionID, error });
+      setSaveErrors((errors) => ({ ...errors, [connectionID]: error }));
     }
   };
 
@@ -176,9 +176,12 @@ const TelemetryDashboards: React.FC = () => {
           </Button>
         </Box>
       )}
-      {saveError?.connectionID === connectionID && (
+      {saveErrors[connectionID] !== undefined && (
         <Box role="alert" sx={{ p: 2 }}>
-          <TelemetryError error={saveError.error} fallback="Could not save dashboard selection" />
+          <TelemetryError
+            error={saveErrors[connectionID]}
+            fallback="Could not save dashboard selection"
+          />
         </Box>
       )}
     </>
@@ -247,7 +250,7 @@ const TelemetryDashboards: React.FC = () => {
           variant="outlined"
           startIcon={<AddIcon />}
           onClick={() => setLibraryOpen(true)}
-          disabled={!canEdit}
+          disabled={!connectionID}
         >
           Add dashboards
         </Button>

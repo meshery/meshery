@@ -1,5 +1,6 @@
 import { createReducer, isAnyOf } from '@reduxjs/toolkit';
 import { api, mesheryApiPath } from './index';
+import type { PinnedBoard } from '@/components/telemetry/dashboards/types';
 
 /**
  * RTK Query slice for the clean, connection-driven Grafana telemetry API
@@ -26,6 +27,17 @@ interface BatchArgs {
   step: string;
   queries: { id: string; ds: string; query: string }[];
 }
+
+const isPinnedBoardList = (body: unknown): body is PinnedBoard[] =>
+  Array.isArray(body) &&
+  body.every(
+    (board) =>
+      board !== null &&
+      typeof board === 'object' &&
+      typeof board.uid === 'string' &&
+      board.uid.trim() !== '' &&
+      typeof board.title === 'string',
+  );
 
 const telemetryGrafanaApi = api.injectEndpoints({
   endpoints: (builder) => ({
@@ -126,7 +138,7 @@ const telemetryGrafanaApi = api.injectEndpoints({
         url: mesheryApiPath(`${base(connectionID)}/pinned`),
         method: 'GET',
         credentials: 'include',
-        validateStatus: (response, body) => response.ok && Array.isArray(body),
+        validateStatus: (response, body) => response.ok && isPinnedBoardList(body),
       }),
       providesTags: (_result, _err, arg) => [{ type: TAGS.PINNED_BOARDS, id: arg.connectionID }],
     }),
@@ -140,7 +152,25 @@ const telemetryGrafanaApi = api.injectEndpoints({
         headers: { 'Content-Type': 'application/json' },
         body: boards,
       }),
-      invalidatesTags: (_result, _err, arg) => [{ type: TAGS.PINNED_BOARDS, id: arg.connectionID }],
+      async onQueryStarted({ connectionID }, { dispatch, queryFulfilled }): Promise<void> {
+        try {
+          await queryFulfilled;
+        } catch {
+          // A failed acknowledgement can still leave a saved change. Read it back.
+        }
+        // Delayed tag invalidation can wait for unrelated panel requests or be
+        // deduplicated against an older pin read. Wait only for that read, then
+        // explicitly start a new one after the save has settled.
+        await dispatch(
+          telemetryGrafanaApi.util.getRunningQueryThunk('getPinnedBoards', { connectionID }),
+        );
+        await dispatch(
+          telemetryGrafanaApi.endpoints.getPinnedBoards.initiate(
+            { connectionID },
+            { subscribe: false, forceRefetch: true },
+          ),
+        );
+      },
     }),
   }),
 });
