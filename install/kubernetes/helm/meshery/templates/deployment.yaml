@@ -33,7 +33,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
-              containerPort: 8080
+              containerPort: {{ .Values.service.target_port }}
               protocol: TCP
           {{- if .Values.probe.startupProbe.enabled }}
           startupProbe:
