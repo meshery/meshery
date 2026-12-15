@@ -251,6 +251,7 @@ const EnvironmentCard = ({
                       selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
                     }
                     permissionKey={Keys.WorkspaceManagementEditEnvironment}
+                    aria-label="Edit"
                   >
                     <EditIcon
                       style={{ ...iconMedium, margin: '0 2px' }}
@@ -269,6 +270,7 @@ const EnvironmentCard = ({
                       selectedEnvironments?.filter((id) => id == environmentDetails.id).length === 1
                     }
                     permissionKey={Keys.WorkspaceManagementDeleteEnvironment}
+                    aria-label="Delete"
                   >
                     <DeleteIcon
                       style={{ ...iconMedium, margin: '0 2px' }}
