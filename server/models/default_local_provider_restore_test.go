@@ -64,6 +64,23 @@ func TestDefaultLocalProviderRestoreExtensions_LoadsStoredExtensions(t *testing.
 	if len(provider.Extensions.Account) != 1 || provider.Extensions.Account[0].Title != "Billing" {
 		t.Fatalf("expected the stored account extension to be restored, got %+v", provider.Extensions.Account)
 	}
+
+	// Reinitializing the same instance must invalidate its restore cache and
+	// clear both extension lists so the persisted snapshot can be loaded again.
+	provider.Initialize()
+	if len(provider.Extensions.Navigator) != 0 || len(provider.Extensions.Account) != 0 {
+		t.Fatalf("expected reinitialization to clear both extension lists, got %+v", provider.Extensions)
+	}
+	if err := provider.RestoreExtensions(); err != nil {
+		t.Fatalf("RestoreExtensions after reinitialization returned error: %v", err)
+	}
+	if len(provider.Extensions.Navigator) != 1 || provider.Extensions.Navigator[0].Title != "Kanvas" {
+		t.Fatalf("expected navigator extension to be restored after reinitialization, got %+v", provider.Extensions.Navigator)
+	}
+	if len(provider.Extensions.Account) != 1 || provider.Extensions.Account[0].Title != "Billing" {
+		t.Fatalf("expected account extension to be restored after reinitialization, got %+v", provider.Extensions.Account)
+	}
+
 	if err := provider.RemoveExtension("navigator", "Kanvas"); err != nil {
 		t.Fatalf("a restored extension must be removable: %v", err)
 	}

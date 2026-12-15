@@ -286,7 +286,19 @@ func (l *DefaultLocalProvider) Initialize() {
 	l.ProviderType = LocalProviderType
 	l.PackageVersion = viper.GetString("BUILD")
 	l.PackageURL = ""
-	l.Extensions = Extensions{Navigator: NavigatorExtensions{}}
+	// Keep the restore state and in-memory extension lists in sync when
+	// the same provider instance is initialized again. Lock in the same
+	// order used by RestoreExtensions: restoreMu before mu.
+	l.restoreMu.Lock()
+	l.mu.Lock()
+	l.Extensions = Extensions{
+		Navigator: NavigatorExtensions{},
+		Account:   AccountExtensions{},
+	}
+	l.extensionsRestored = false
+	l.mu.Unlock()
+	l.restoreMu.Unlock()
+
 	l.Capabilities = Capabilities{
 		{Feature: PersistMesheryPatterns},
 		{Feature: PersistMesheryApplications},
