@@ -279,6 +279,10 @@ export const useConnectionColumns = ({
                   label: String(environment.name).trim(),
                   value: environment.id,
                 })) || [];
+            const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
+            const environmentHintId = canCreateAndAssignEnvironment
+              ? `connection-environments-hint-${connectionId ?? tableMeta.rowIndex ?? 'row'}`
+              : undefined;
 
             return (
               isEnvironmentsSuccess && (
@@ -295,6 +299,7 @@ export const useConnectionColumns = ({
                   <Box sx={{ width: '100%' }}>
                     {canCreateAndAssignEnvironment && (
                       <Box
+                        id={environmentHintId}
                         component="span"
                         sx={{
                           display: 'block',
@@ -309,10 +314,11 @@ export const useConnectionColumns = ({
                     <MultiSelectWrapper
                       updating={updatingConnection.current}
                       disabled={!canAssignConnectionsToEnv}
+                      aria-describedby={environmentHintId}
                       onChange={(selected, unselected) => {
                         if (!canAssignConnectionsToEnv) return;
                         return handleEnvironmentSelect(
-                          getColumnValue(tableMeta.rowData, 'id', nextColumns),
+                          connectionId,
                           getColumnValue(tableMeta.rowData, 'name', nextColumns),
                           cleanedEnvs,
                           selected.filter(

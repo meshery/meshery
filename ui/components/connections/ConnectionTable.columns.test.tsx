@@ -10,7 +10,7 @@ let capturedChipProps: any[] = [];
 
 vi.mock('@sistent/sistent', () => ({
   useHasPermission: (key: { id?: string }) => !deniedPermissionIds.has(key?.id ?? ''),
-  Box: ({ children }: any) => <div>{children}</div>,
+  Box: ({ children, id }: any) => <div id={id}>{children}</div>,
   IconButton: ({ children }: any) => <button type="button">{children}</button>,
   TableCell: ({ children }: any) => <td>{children}</td>,
   InfoOutlinedIcon: () => <svg />,
@@ -169,12 +169,26 @@ describe('useConnectionColumns Environments multi-select UX', () => {
   it('keeps create-and-assign guidance visible with and without assigned environments', () => {
     const columns = renderColumns();
     const column = columns.find((col) => col.name === 'environments');
-    const cell = (value: unknown) => column.options.customBodyRender(value, { rowData: [] });
-    const { rerender } = render(<>{cell([])}</>);
+    const idIndex = columns.findIndex((col) => col.name === 'id');
+    const rowData = (id: string) => {
+      const row: unknown[] = [];
+      row[idIndex] = id;
+      return row;
+    };
+    const cell = (value: unknown, id = 'conn-1') =>
+      column.options.customBodyRender(value, { rowData: rowData(id), rowIndex: 0 });
+    const { rerender } = render(<>{cell([], 'conn-1')}</>);
 
-    expect(screen.getByText('Type a name to create and assign an environment')).toBeVisible();
-    rerender(<>{cell([{ id: 'env-1', name: 'dev' }])}</>);
-    expect(screen.getByText('Type a name to create and assign an environment')).toBeVisible();
+    const initialHint = screen.getByText('Type a name to create and assign an environment');
+    expect(initialHint).toBeVisible();
+    expect(initialHint.id).toBe('connection-environments-hint-conn-1');
+    expect(capturedMultiSelectProps.at(-1)['aria-describedby']).toBe(initialHint.id);
+
+    rerender(<>{cell([{ id: 'env-1', name: 'dev' }], 'conn-2')}</>);
+    const assignedHint = screen.getByText('Type a name to create and assign an environment');
+    expect(assignedHint).toBeVisible();
+    expect(assignedHint.id).toBe('connection-environments-hint-conn-2');
+    expect(capturedMultiSelectProps.at(-1)['aria-describedby']).toBe(assignedHint.id);
   });
 
   it('does not invite creation when assigning environments is denied', () => {
@@ -187,6 +201,7 @@ describe('useConnectionColumns Environments multi-select UX', () => {
     expect(screen.queryByText('Type a name to create and assign an environment')).toBeNull();
     const props = capturedMultiSelectProps.at(-1);
     expect(props.disabled).toBe(true);
+    expect(props['aria-describedby']).toBeUndefined();
     props.onChange([{ label: 'dev', value: 'env-1' }], []);
     expect(handleEnvironmentSelect).not.toHaveBeenCalled();
   });
@@ -201,6 +216,7 @@ describe('useConnectionColumns Environments multi-select UX', () => {
 
     expect(screen.queryByText('Type a name to create and assign an environment')).toBeNull();
     expect(props.disabled).toBe(false);
+    expect(props['aria-describedby']).toBeUndefined();
     expect(props.placeholder).toBe('Select...');
     expect(props.noOptionsMessage({ inputValue: 'new' })).toBeNull();
     expect(props.isValidNewOption('new')).toBe(false);
