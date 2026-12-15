@@ -263,6 +263,33 @@
         "short_description": "Conflicting MeshSync watch-list configuration",
         "probable_cause": "Both whitelist and blacklist are populated in spec.watch-list",
         "suggested_remediation": "Specify either whitelist or blacklist in spec.watch-list, not both"
+      },
+      "1029": {
+        "name": "ErrInvalidTierConfigCode",
+        "code": "1029",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "1030": {
+        "name": "ErrNilConfigCode",
+        "code": "1030",
+        "severity": "Alert",
+        "long_description": "Handler has no active config handler initialized",
+        "short_description": "Config handler is nil",
+        "probable_cause": "Handler was invoked with an uninitialized or nil Config handler",
+        "suggested_remediation": "Supply a valid config.Handler to meshsync.New"
+      },
+      "1031": {
+        "name": "ErrNilPipelineResultCode",
+        "code": "1031",
+        "severity": "Alert",
+        "long_description": "Discovery pipeline Run() returned a nil result",
+        "short_description": "Pipeline returned nil result",
+        "probable_cause": "Discovery pipeline exited without producing a result",
+        "suggested_remediation": "Check the discovery pipeline configuration and informer state"
       }
     }
   }

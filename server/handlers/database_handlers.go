@@ -79,8 +79,142 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 	}
 }
 
+// CanResetSystemDatabase reports whether the caller may reset the system
+// database. Resetting drops every system table except events and re-seeds,
+// so authentication alone is not enough: on a remote provider the caller
+// must hold an administrative role - Provider Admin (the seeded global
+// "admin" role) or Org Admin ("organization admin") - globally or in at
+// least one organization. That is the same role set the Reset Database
+// permission key (server/permissions/keys.csv) is granted to; the UI gate
+// on that key is client-side only and authorizes nothing server-side. Both
+// reset entry points - DELETE /api/system/database/reset and the GraphQL
+// resyncCluster hard reset - must consult this predicate.
+//
+// The local provider is exempt: it is single-user, so the caller owns the
+// deployment and there is no other member whose data a reset could wipe.
+//
+// Anything else fails closed: a nil provider, a nil user, a user whose
+// organization memberships were not measured (Organizations or
+// OrganizationsWithRoles nil), and every non-admin role - including Team,
+// Workspace and Academy Admin - are denied.
+func CanResetSystemDatabase(user *models.User, provider models.Provider) bool {
+	return canPerformAdminAction(user, provider, resetAdminRoles)
+}
+
+// CanFlushMeshSyncData reports whether the caller may flush a cluster's
+// MeshSync data (the GraphQL resyncCluster clearDB action without a hard
+// reset). Flushing deletes the discovered resources recorded for a cluster,
+// so - as with a reset - authentication alone is not enough on a remote
+// provider: the caller must hold Workspace Admin, Org Admin, or Provider
+// Admin, globally or in at least one organization. That is the role set
+// the Flush Meshsync data permission key (server/permissions/keys.csv) is
+// granted to. The local provider is exempt and everything else fails
+// closed, exactly as in CanResetSystemDatabase.
+func CanFlushMeshSyncData(user *models.User, provider models.Provider) bool {
+	return canPerformAdminAction(user, provider, flushAdminRoles)
+}
+
+// resetAdminRoles and flushAdminRoles are the normalized role names allowed
+// to reset the system database and to flush MeshSync data respectively,
+// mirroring the Reset Database and Flush Meshsync data rows of
+// server/permissions/keys.csv.
+var (
+	resetAdminRoles = map[string]bool{
+		"admin":              true,
+		"provider admin":     true,
+		"org admin":          true,
+		"organization admin": true,
+		"organisation admin": true,
+	}
+	flushAdminRoles = map[string]bool{
+		"admin":              true,
+		"provider admin":     true,
+		"org admin":          true,
+		"organization admin": true,
+		"organisation admin": true,
+		"workspace admin":    true,
+	}
+)
+
+// canPerformAdminAction is the shared authorization core behind
+// CanResetSystemDatabase and CanFlushMeshSyncData: the local provider is
+// exempt, a remote caller must hold one of allowedRoles globally or in at
+// least one organization, and anything unmeasured or malformed fails
+// closed.
+func canPerformAdminAction(user *models.User, provider models.Provider, allowedRoles map[string]bool) bool {
+	if provider == nil {
+		return false
+	}
+	local, valid := classifyProvider(provider)
+	if !valid {
+		return false
+	}
+	if local {
+		return true
+	}
+	if user == nil {
+		return false
+	}
+	if hasAdminRole(user.RoleNames, allowedRoles) {
+		return true
+	}
+	if user.Organizations == nil || user.Organizations.OrganizationsWithRoles == nil {
+		return false
+	}
+	for _, org := range *user.Organizations.OrganizationsWithRoles {
+		if hasAdminRole(org.RoleNames, allowedRoles) {
+			return true
+		}
+	}
+	return false
+}
+
+// classifyProvider reports whether provider is the local provider and
+// whether it is usable at all. A provider whose GetProviderType panics -
+// for example a struct embedding a nil models.Provider interface, as test
+// stubs do - is not valid, so authorization fails closed instead of
+// crashing the request. Production providers are concrete local or remote
+// implementations and never take the panic path. A typed-nil local
+// provider is likewise invalid rather than exempt: there is no initialized
+// single-user deployment behind it to own the action.
+func classifyProvider(provider models.Provider) (local, valid bool) {
+	if lp, ok := provider.(*models.DefaultLocalProvider); ok {
+		return lp != nil, lp != nil
+	}
+	defer func() {
+		if recover() != nil {
+			local, valid = false, false
+		}
+	}()
+	return provider.GetProviderType() == models.LocalProviderType, true
+}
+
+// hasAdminRole reports whether any of the given role names is in the
+// allowed set. Role names are free-form values assigned by the provider,
+// so compare them normalized: case, surrounding and repeated whitespace,
+// and hyphen/underscore separators do not change which role a name denotes.
+func hasAdminRole(roleNames []string, allowedRoles map[string]bool) bool {
+	for _, roleName := range roleNames {
+		if allowedRoles[normalizeRoleName(roleName)] {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeRoleName(roleName string) string {
+	roleName = strings.NewReplacer("-", " ", "_", " ").Replace(roleName)
+	return strings.Join(strings.Fields(strings.ToLower(roleName)), " ")
+}
+
 // ResetSystemDatabase resets the system database to its initial state.
-func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	// Authorize before anything else: no archive write, table drop, or
+	// reset-lock acquisition may happen for a caller who may not reset.
+	if !CanResetSystemDatabase(user, provider) {
+		writeMeshkitError(w, ErrResetForbidden(), http.StatusForbidden)
+		return
+	}
 
 	mesherydbPath := path.Join(utils.GetHome(), ".meshery/config")
 	err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)

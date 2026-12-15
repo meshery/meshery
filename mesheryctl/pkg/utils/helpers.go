@@ -581,7 +581,32 @@ func UpdateMesheryContainers() error {
 // AskForConfirmation asks the user for confirmation. A user must type in "yes" or "no" and then press enter. It has fuzzy matching, so "y", "Y", "yes", "YES", and "Yes" all count as confirmations. If the input is not recognized, it will ask again. The function does not return until it gets a valid response from the user.
 // A failure to read from stdin (for example EOF in a non-interactive shell) is returned as an error instead of terminating the process.
 func AskForConfirmation(s string) (bool, error) {
-	reader := bufio.NewReader(os.Stdin)
+	return askForConfirmation(os.Stdin, s)
+}
+
+// AskForConfirmationContext also returns when the caller cancels while waiting for input.
+func AskForConfirmationContext(ctx context.Context, s string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if ctx.Done() == nil {
+		return AskForConfirmation(s)
+	}
+
+	confirmed, err := askForConfirmation(confirmationInput{ctx: ctx, file: os.Stdin}, s)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, ctxErr
+	}
+	return confirmed, err
+}
+
+type confirmationInput struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func askForConfirmation(input io.Reader, s string) (bool, error) {
+	reader := bufio.NewReader(input)
 
 	for {
 		fmt.Printf("%s [y/n]? ", s)
