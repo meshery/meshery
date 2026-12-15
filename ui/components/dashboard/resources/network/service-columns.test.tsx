@@ -3,7 +3,7 @@ import MUIDataTable from '@sistent/mui-datatables';
 import { render, screen, within } from '@testing-library/react';
 
 vi.mock('../../../../utils/k8s-utils', () => ({
-  getStatus: (v: any) => `STATUS:${v}`,
+  getStatus: () => false,
   timeAgo: (v: string) => `AGO:${v}`,
 }));
 vi.mock('../../../../utils/multi-ctx', () => ({
@@ -80,6 +80,21 @@ describe('buildServiceColumns', () => {
   it.each(['ClusterIP', 'NodePort'])('shows configured external IPs for %s', (type) => {
     const spec = { type, externalIPs: ['198.51.100.32', '2001:db8::1'] };
     expect(renderExternalIP({}, spec).container.textContent).toBe('198.51.100.32,2001:db8::1');
+  });
+
+  it('surfaces only active load balancer port errors', () => {
+    const column = cfg.columns.find((c) => c.label === 'Status')!;
+    const display = (status: string, reason?: string) => {
+      const conditions = [{ type: 'LoadBalancerPortsError', status, reason }];
+      const value = JSON.stringify({ conditions });
+      const cell = column.options.customBodyRender!(value, { rowData: [], rowIndex: 0 });
+      return render(<>{cell}</>).container.textContent;
+    };
+    expect(display('True', 'LoadBalancerMixedProtocolNotSupported')).toBe(
+      'LoadBalancerMixedProtocolNotSupported',
+    );
+    expect(display('True')).toBe('LoadBalancerPortsError');
+    expect(display('False', 'Inactive')).not.toContain('Inactive');
   });
 
   it('shows both ingress and configured addresses for LoadBalancer Services', () => {

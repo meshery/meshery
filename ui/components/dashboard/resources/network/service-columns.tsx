@@ -237,6 +237,14 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(value) {
+          const conditions = parseServiceAttribute(value)?.conditions;
+          const portError =
+            Array.isArray(conditions) &&
+            conditions.find(
+              (condition) =>
+                condition?.type === 'LoadBalancerPortsError' && condition.status === 'True',
+            );
+          if (portError) return <>{portError.reason || portError.type}</>;
           const status = getStatus(value);
           return <>{status}</>;
         },
