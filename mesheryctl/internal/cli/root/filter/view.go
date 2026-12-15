@@ -185,8 +185,10 @@ mesheryctl filter view "filter name"
 
 type filterSearchPage struct {
 	models.MesheryFilterPage
-	TotalCount       *int `json:"totalCount"`
-	LegacyTotalCount *int `json:"total_count"`
+	PageSize         *uint64 `json:"pageSize"`
+	LegacyPageSize   uint64  `json:"page_size"`
+	TotalCount       *int    `json:"totalCount"`
+	LegacyTotalCount *int    `json:"total_count"`
 }
 
 // fetchFilterSearch counts distinct, nonzero IDs across overlapping pages.
@@ -194,10 +196,11 @@ type filterSearchPage struct {
 // requires as many IDs as the highest total the provider reported.
 func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 	const requestedPageSize = 10000
+	const maxPages = 50 // Match utils.GetID if the provider keeps increasing the total.
 	result := &models.MesheryFilterPage{}
 	seen := make(map[core.Uuid]struct{})
 	var pageSize uint64
-	for pageNum := uint64(0); ; pageNum++ {
+	for pageNum := uint64(0); pageNum < maxPages; pageNum++ {
 		query := fmt.Sprintf("api/filter?pagesize=%d&search=%s&page=%d", requestedPageSize, url.QueryEscape(name), pageNum)
 		response, err := api.Fetch[*filterSearchPage](query)
 		if err != nil {
@@ -210,13 +213,17 @@ func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 			}
 			return nil, incompleteFilterSearch(pageNum, "empty response")
 		}
+		size := page.LegacyPageSize
+		if page.PageSize != nil {
+			size = *page.PageSize
+		}
 		if pageNum == 0 {
-			pageSize = page.PageSize
-		} else if page.PageSize != pageSize {
+			pageSize = size
+		} else if size != pageSize {
 			return nil, incompleteFilterSearch(pageNum, "page size changed")
 		}
 		total := page.TotalCount
-		if total == nil && pageNum == 0 {
+		if total == nil {
 			total = page.LegacyTotalCount
 		}
 		if total == nil {
@@ -242,10 +249,11 @@ func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 		if found == result.TotalCount {
 			return result, nil
 		}
-		if pageSize == 0 || page.TotalCount == nil || found > result.TotalCount || found == before {
+		if pageSize == 0 || found > result.TotalCount || found == before {
 			return nil, incompleteFilterSearch(pageNum, fmt.Sprintf("unique filter count %d differs from advertised total %d", found, result.TotalCount))
 		}
 	}
+	return nil, incompleteFilterSearch(maxPages-1, fmt.Sprintf("reached the %d-page limit with %d of %d unique filters", maxPages, len(seen), result.TotalCount))
 }
 
 func incompleteFilterSearch(page uint64, reason string) error {

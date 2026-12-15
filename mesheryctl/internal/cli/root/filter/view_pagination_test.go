@@ -130,3 +130,42 @@ func TestFetchFilterSearchStallsAfterGrowthAndDecrease(t *testing.T) {
 		models.MesheryFilterPage{PageSize: 1, TotalCount: 3, Filters: []*models.MesheryFilter{paginationFilter(3)}},
 	)
 }
+
+func TestFetchFilterSearchLegacyPages(t *testing.T) {
+	a, b, c := paginationFilter(1), paginationFilter(2), paginationFilter(3)
+	rows := map[string][]*models.MesheryFilter{"0": {a, b}, "1": {b, c}}
+	var requested []string
+	mockFilterAPI(t, func(req *http.Request) (*http.Response, error) {
+		page := req.URL.Query().Get("page")
+		requested = append(requested, page)
+		if rows[page] == nil || len(requested) > 2 {
+			return nil, fmt.Errorf("unexpected page %q", page)
+		}
+		return httpmock.NewJsonResponse(http.StatusOK, map[string]any{
+			"page_size": 2, "total_count": 3, "filters": rows[page],
+		})
+	})
+	got, err := fetchFilterSearch("auth")
+	require.NoError(t, err)
+	require.Equal(t, []string{"0", "1"}, requested)
+	require.Len(t, got.Filters, 3)
+	require.Equal(t, []*core.Uuid{a.ID, b.ID, c.ID}, []*core.Uuid{got.Filters[0].ID, got.Filters[1].ID, got.Filters[2].ID})
+}
+
+func TestFetchFilterSearchPageLimit(t *testing.T) {
+	pages := make([]models.MesheryFilterPage, 50)
+	for i := range pages {
+		pages[i] = models.MesheryFilterPage{
+			PageSize: 1, TotalCount: i + 2, Filters: []*models.MesheryFilter{paginationFilter(uint32(i + 1))},
+		}
+	}
+	got, err := searchFilterPages(t, "auth", pages...)
+	require.Nil(t, got)
+	require.ErrorContains(t, err, "50-page limit")
+	require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+
+	pages[49].TotalCount = 50
+	got, err = searchFilterPages(t, "auth", pages...)
+	require.NoError(t, err)
+	require.Len(t, got.Filters, 50)
+}

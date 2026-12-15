@@ -217,6 +217,7 @@ func TestFilterViewSinglePageCounts(t *testing.T) {
 		{"legacy count", legacy, ""},
 		{"complete zero page size", `"pageSize":0,"totalCount":1`, ""},
 		{"incomplete zero page size", `"pageSize":0,"totalCount":2`, "unique filter count 1 differs from advertised total 2"},
+		{"explicit zero with a legacy size", `"pageSize":0,"page_size":10,"totalCount":2`, "unique filter count 1 differs from advertised total 2"},
 		{"explicit zero", `"pageSize":10,"totalCount":0`, "unique filter count 1 differs from advertised total 0"},
 		{"explicit zero with a legacy count", `"pageSize":10,"totalCount":0,"total_count":1`, "unique filter count 1 differs from advertised total 0"},
 		{"missing count", `"pageSize":10`, "missing total count"},
