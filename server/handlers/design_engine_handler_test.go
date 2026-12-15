@@ -854,6 +854,7 @@ func TestPatternFileHandler_RejectsInvalidBoolQueryParams(t *testing.T) {
 
 // TestPatternFileHandler_MalformedPatternFileReturnsBadRequest verifies that
 // malformed YAML in pattern_file returns HTTP 400 with the existing error code.
+
 func TestPatternFileHandler_MalformedPatternFileReturnsBadRequest(t *testing.T) {
 	rm, db := newTestRegistryDB(t)
 
@@ -879,47 +880,69 @@ func TestPatternFileHandler_MalformedPatternFileReturnsBadRequest(t *testing.T) 
 		GenericPersister: db,
 	}
 
-	body, err := json.Marshal(models.MesheryPatternFileDeployPayload{
-		PatternFile: "invalid: [",
-	})
-	if err != nil {
-		t.Fatalf("failed to encode the payload: %v", err)
+	tests := []struct {
+		name        string
+		patternFile string
+	}{
+		{
+			name:        "malformed YAML",
+			patternFile: "invalid: [",
+		},
+		{
+			name:        "malformed JSON",
+			patternFile: `{"name": `,
+		},
+		{
+			name:        "empty pattern file",
+			patternFile: "",
+		},
 	}
 
-	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "test-token")
-	req := httptest.NewRequest(
-		http.MethodPost,
-		"/api/pattern/deploy",
-		bytes.NewReader(body),
-	).WithContext(ctx)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := json.Marshal(models.MesheryPatternFileDeployPayload{
+				PatternFile: tt.patternFile,
+			})
+			if err != nil {
+				t.Fatalf("failed to encode the payload: %v", err)
+			}
 
-	rec := httptest.NewRecorder()
+			ctx := context.WithValue(context.Background(), models.TokenCtxKey, "test-token")
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/pattern/deploy",
+				bytes.NewReader(body),
+			).WithContext(ctx)
 
-	h.PatternFileHandler(
-		rec,
-		req,
-		nil,
-		&models.User{ID: uuid.Must(uuid.NewV4())},
-		provider,
-	)
+			rec := httptest.NewRecorder()
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf(
-			"status = %d, want %d; body: %s",
-			rec.Code,
-			http.StatusBadRequest,
-			rec.Body.String(),
-		)
-	}
+			h.PatternFileHandler(
+				rec,
+				req,
+				nil,
+				&models.User{ID: uuid.Must(uuid.NewV4())},
+				provider,
+			)
 
-	var resp struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("response is not valid JSON: %v; body: %s", err, rec.Body.String())
-	}
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf(
+					"status = %d, want %d; body: %s",
+					rec.Code,
+					http.StatusBadRequest,
+					rec.Body.String(),
+				)
+			}
 
-	if resp.Code != ErrPatternFileCode {
-		t.Errorf("error code = %q, want %q", resp.Code, ErrPatternFileCode)
+			var resp struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v; body: %s", err, rec.Body.String())
+			}
+
+			if resp.Code != ErrPatternFileCode {
+				t.Errorf("error code = %q, want %q", resp.Code, ErrPatternFileCode)
+			}
+		})
 	}
 }
