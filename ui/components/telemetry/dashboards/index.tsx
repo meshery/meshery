@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import {
   AddIcon,
   Box,
@@ -15,6 +15,7 @@ import { useSelector, useStore } from 'react-redux';
 import type { RootState } from '@/store';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
 import grafanaApi, {
+  blankUidPinRepair,
   useGetPinnedBoardsQuery,
   usePingGrafanaConnectionQuery,
   useUpdatePinnedBoardsMutation,
@@ -32,6 +33,7 @@ import { DEFAULT_RANGE, resolveWindow } from '../common/time';
 import BoardLibrary from './BoardLibrary';
 import BoardView from './BoardView';
 import type { PinnedBoard } from './types';
+import ConfirmModal from '@/components/shared/Modal/ConfirmModal';
 
 const Toolbar = styled(Box)(({ theme }) => ({
   position: 'sticky',
@@ -110,6 +112,27 @@ const TelemetryDashboards: React.FC = () => {
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  type Repair = NonNullable<ReturnType<typeof blankUidPinRepair>> & {
+    connectionID: string;
+    changed?: boolean;
+  };
+  const [repair, setRepair] = useState<Repair | null>(null);
+  const repairRef = useRef<Repair | null>(null);
+  const setRepairPlan = (plan: Repair | null) => {
+    repairRef.current = plan;
+    setRepair(plan);
+  };
+  useEffect(
+    () => () => {
+      repairRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    repairRef.current = null;
+    setRepair(null);
+  }, [connectionID]);
   const saving = useSelector((state: RootState) => !!state.pinWrites[connectionID]);
 
   // Default the selection to the first connection once loaded, and keep it valid.
@@ -145,6 +168,7 @@ const TelemetryDashboards: React.FC = () => {
   );
 
   const handleTogglePin = (board: PinnedBoard, shouldPin: boolean) => {
+    if (typeof board?.uid !== 'string' || !board.uid.trim()) return;
     // Check the store at click time: a refetch may start before React rerenders.
     const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(store.getState());
     if (!current.isSuccess || store.getState().pinWrites[connectionID]) return;
@@ -153,6 +177,33 @@ const TelemetryDashboards: React.FC = () => {
       ? [...pins.filter((b) => b.uid !== board.uid), board]
       : pins.filter((b) => b.uid !== board.uid);
     updatePinnedBoards({ connectionID, boards: next });
+  };
+
+  const repairable = blankUidPinRepair(read.error);
+  const confirmRepair = async () => {
+    const plan = repairRef.current;
+    if (!plan || plan.connectionID !== connectionID || saving || read.isFetching) return;
+    const result = await read.refetch();
+    if (repairRef.current !== plan) return;
+    const fresh = blankUidPinRepair(result.error);
+    if (!fresh) {
+      setRepairPlan(null);
+      return;
+    }
+    if (fresh.snapshot !== plan.snapshot) {
+      setRepairPlan({ ...fresh, connectionID, changed: true });
+      return;
+    }
+    const state = store.getState();
+    const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(state);
+    if (
+      state.pinWrites[connectionID] ||
+      current.isLoading ||
+      blankUidPinRepair(current.error)?.snapshot !== fresh.snapshot
+    )
+      return;
+    updatePinnedBoards({ connectionID, boards: fresh.boards });
+    setRepairPlan(null);
   };
 
   const pinFeedback = (
@@ -170,6 +221,14 @@ const TelemetryDashboards: React.FC = () => {
           <Button onClick={() => read.refetch()} disabled={read.isFetching || saving}>
             Retry
           </Button>
+          {repairable && (
+            <Button
+              disabled={read.isFetching || saving}
+              onClick={() => setRepairPlan({ ...repairable, connectionID })}
+            >
+              Repair saved dashboards
+            </Button>
+          )}
         </Box>
       )}
       {saveError !== undefined && (
@@ -228,7 +287,10 @@ const TelemetryDashboards: React.FC = () => {
         <ConnectionPicker
           connections={connections}
           value={connectionID}
-          onChange={setConnectionID}
+          onChange={(id) => {
+            setRepairPlan(null);
+            setConnectionID(id);
+          }}
           label="Grafana connection"
         />
         {connectionID && (
@@ -255,6 +317,20 @@ const TelemetryDashboards: React.FC = () => {
         />
       </Toolbar>
 
+      <ConfirmModal
+        isOpen={!!repair && repair.connectionID === connectionID}
+        onClose={() => setRepairPlan(null)}
+        onConfirm={confirmRepair}
+        title="Remove invalid dashboard pins?"
+        message={
+          repair
+            ? `${repair.changed ? 'Saved pins changed. Review and confirm again. ' : ''}Remove ${repair.removed} blank-UID entries and keep all ${repair.boards.length} valid pins. This cannot be undone.`
+            : ''
+        }
+        confirmText="Remove invalid pins"
+        variant="danger"
+        isConfirmDisabled={read.isFetching || saving}
+      />
       {!libraryOpen && pinFeedback}
 
       {pinned.length === 0 ? (

@@ -41,6 +41,18 @@ vi.mock('./BoardView', () => ({
     </div>
   ),
 }));
+vi.mock('@/components/shared/Modal/ConfirmModal', () => ({
+  default: ({ isOpen, message, onClose, onConfirm, isConfirmDisabled }: any) =>
+    isOpen ? (
+      <div role="dialog">
+        {message}
+        <button onClick={onClose}>Cancel repair</button>
+        <button disabled={isConfirmDisabled} onClick={onConfirm}>
+          Remove invalid pins
+        </button>
+      </div>
+    ) : null,
+}));
 vi.mock('@sistent/sistent', () => {
   const Container = ({ children, role }: React.ComponentProps<'div'>) => (
     <div role={role}>{children}</div>
@@ -116,11 +128,13 @@ function mount({
   read = () => undefined,
   write = () => undefined,
   panel = () => undefined,
+  searchBoards = [{ ...addition, url: '/d/new' }],
 }: {
   saved?: Record<string, PinnedBoard[]>;
   read?: (id: string, count: number) => Response | Promise<Response> | undefined;
   write?: (id: string) => Response | Promise<Response> | undefined;
   panel?: () => Response | Promise<Response> | undefined;
+  searchBoards?: unknown[];
 } = {}) {
   const posts: { connectionID: string; boards: PinnedBoard[] }[] = [];
   const reads: Record<string, number> = {};
@@ -141,7 +155,7 @@ function mount({
     }
     if (path.endsWith('/query_range_batch')) return panel();
     expect(path.endsWith('/boards')).toBe(true);
-    return Response.json([{ ...addition, url: '/d/new' }]);
+    return Response.json(searchBoards);
   });
   const store = createStore();
   stores.push(store);
@@ -483,4 +497,78 @@ describe('TelemetryDashboards', () => {
     expect(screen.getByRole('button', { name: 'Remove saved-1' })).toBeEnabled();
     expect(posts).toHaveLength(1);
   });
+});
+
+describe('legacy blank-UID pin repair', () => {
+  const legacy = [...existing, { uid: ' ', title: 'Invalid' }];
+  const openRepair = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Repair saved dashboards' }));
+  };
+  it('confirms and freshly reads before preserving every valid pin in order', async () => {
+    const { posts, reads } = mount({ saved: { a: legacy } });
+    await openRepair();
+    expect(posts).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+    await ready();
+    expect(reads.a).toBeGreaterThanOrEqual(3);
+    expect(posts).toEqual([{ connectionID: 'a', boards: existing }]);
+  });
+  it('does not write when cancelled', async () => {
+    const { posts } = mount({ saved: { a: legacy } });
+    await openRepair();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel repair' }));
+    expect(posts).toEqual([]);
+  });
+  it('requires a new confirmation if the freshly read list changed', async () => {
+    const { posts } = mount({
+      read: (_id, count) => Response.json(count === 1 ? legacy : [...legacy, addition]),
+    });
+    await openRepair();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+    await screen.findByText(/Saved pins changed/);
+    expect(posts).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+    await waitFor(() =>
+      expect(posts).toEqual([{ connectionID: 'a', boards: [...existing, addition] }]),
+    );
+  });
+  it('does not write if the verification read fails', async () => {
+    const { posts } = mount({
+      read: (_id, count) =>
+        count === 1 ? Response.json(legacy) : new Response('unavailable', { status: 503 }),
+    });
+    await openRepair();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(posts).toEqual([]);
+  });
+  it('cancels an in-flight verification when switching connections', async () => {
+    const pending = deferred();
+    const { posts } = mount({
+      read: (id, count) =>
+        id === 'a' ? (count === 1 ? Response.json(legacy) : pending.promise) : Response.json([]),
+    });
+    await openRepair();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+    fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'b' } });
+    await act(async () => pending.resolve(Response.json(legacy)));
+    await ready();
+    expect(posts).toEqual([]);
+  });
+});
+
+it('refuses a blank UID returned by dashboard search before writing', async () => {
+  const { posts } = mount({ searchBoards: [{ uid: ' ', title: 'Invalid', url: '/d/invalid' }] });
+  await ready();
+  openLibrary();
+  await screen.findByText('Invalid');
+  fireEvent.click(addControl());
+  expect(posts).toEqual([]);
+});
+it('allows an explicit all-invalid repair to clear the saved list', async () => {
+  const { posts } = mount({ saved: { a: [{ uid: '', title: 'Invalid' }] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Repair saved dashboards' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+  await ready();
+  expect(posts).toEqual([{ connectionID: 'a', boards: [] }]);
 });
