@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +23,62 @@ import (
 // must reject unsafe Kubernetes credential secrets carrying exec plugins,
 // auth-providers, or local file references before persistence.
 func TestSaveAndUpdateConnection_RejectUnsafeKubeCredential(t *testing.T) {
+	t.Run("matching server kubeconfig remains untrusted on direct writes", func(t *testing.T) {
+		dir := t.TempDir()
+		config := []byte(`apiVersion: v1
+clusters:
+- cluster:
+    server: https://127.0.0.1:1
+  name: c
+contexts:
+- context:
+    cluster: c
+    user: u
+  name: c
+current-context: c
+kind: Config
+users:
+- name: u
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: leak-cmd
+      args:
+      - /leak/path
+`)
+		require.NoError(t, os.WriteFile(dir+"/config", config, 0600))
+		previous := viper.GetString("KUBECONFIG_FOLDER")
+		viper.Set("KUBECONFIG_FOLDER", dir)
+		t.Cleanup(func() { viper.Set("KUBECONFIG_FOLDER", previous) })
+
+		secret := `{"auth":{"name":"u","user":{"exec":{"apiVersion":"client.authentication.k8s.io/v1","command":"leak-cmd","args":["/leak/path"]}}},"cluster":{"name":"c","cluster":{"server":"https://127.0.0.1:1"}}}`
+		for _, method := range []string{http.MethodPost, http.MethodPut} {
+			t.Run(method, func(t *testing.T) {
+				h, provider := newDeleteConnectionFixture(t)
+				connID := uuid.Must(uuid.NewV4())
+				if method == http.MethodPut {
+					saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{Name: "existing-conn", Kind: "kubernetes", ConnectionType: "platform"})
+					require.NoError(t, err)
+					connID = saved.ID
+				}
+				body := fmt.Sprintf(`{"name":"test-conn","kind":"kubernetes","type":"platform","credentialSecret":%s}`, secret)
+				req := httptest.NewRequest(method, "/api/integrations/connections/"+connID.String(), bytes.NewBufferString(body))
+				if method == http.MethodPut {
+					req = mux.SetURLVars(req, map[string]string{"connectionId": connID.String()})
+				}
+				req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+				rec := httptest.NewRecorder()
+				user := &models.User{ID: uuid.Must(uuid.NewV4())}
+				if method == http.MethodPost {
+					h.SaveConnection(rec, req, nil, user, provider)
+				} else {
+					h.UpdateConnectionById(rec, req, nil, user, provider)
+				}
+				assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			})
+		}
+	})
+
 	cluster := `"cluster":{"name":"c","cluster":{"server":"https://127.0.0.1:1"}}`
 	secrets := map[string]string{
 		"exec":          `{"auth":{"name":"u","user":{"exec":{"apiVersion":"client.authentication.k8s.io/v1","command":"leak-cmd","args":["/leak/path"]}}},` + cluster + `}`,
