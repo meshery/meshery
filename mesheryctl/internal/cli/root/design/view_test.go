@@ -1,10 +1,12 @@
 package design
 
 import (
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
@@ -197,51 +199,6 @@ func TestDesignView(t *testing.T) {
 			IsOutputGolden: false,
 			ExpectedError:  display.ErrUnsupportedFormat("invalid"),
 		},
-		{
-			Name:             "given --all when design view then every design from every page is displayed once",
-			Args:             []string{"view", "--all"},
-			ExpectedResponse: "view.all.output.golden",
-			URLs: []utils.MockURL{
-				{
-					// The server caps the page size, so the fixture reports
-					// totalCount 3 with two designs on page 0 and the third on
-					// page 1.
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=0",
-					Response:     "view.all.page0.response.golden",
-					ResponseCode: 200,
-				},
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=1",
-					Response:     "view.all.page1.response.golden",
-					ResponseCode: 200,
-				},
-			},
-			ExpectError: false,
-		},
-		{
-			Name:             "given a design repeated on the next page when design view --all then it is displayed once",
-			Args:             []string{"view", "--all"},
-			ExpectedResponse: "view.all.deduped.output.golden",
-			URLs: []utils.MockURL{
-				{
-					// Offset paging shifts when a design is updated mid-scan, so
-					// page 1 repeats design-2 and adds design-3.
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=0",
-					Response:     "view.all.dup.page0.response.golden",
-					ResponseCode: 200,
-				},
-				{
-					Method:       "GET",
-					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=1",
-					Response:     "view.all.dup.page1.response.golden",
-					ResponseCode: 200,
-				},
-			},
-			ExpectError: false,
-		},
 	}
 
 	// Run tests
@@ -268,5 +225,54 @@ func TestFetchNextDesignPage(t *testing.T) {
 				t.Fatalf("fetchNextDesignPage(%d, %d, %d) = %v, want %v", tt.collected, tt.totalCount, tt.pageLen, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFetchAllDesigns(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+
+	pageURL := func(page int) string {
+		return fmt.Sprintf("%s/api/pattern?pagesize=10000&populate=pattern_file&page=%d", testContext.BaseURL, page)
+	}
+	design := func(id, name string) string {
+		return fmt.Sprintf(`{"id":%q,"name":%q,"patternFile":"name: MesheryGeneratedPatternFile\n"}`, id, name)
+	}
+	// The server caps the page size, so page 0 reports totalCount 3 but returns
+	// two designs. Page 1 repeats design-2, which offset paging can do when a
+	// design is updated mid-scan, and adds design-3.
+	httpmock.RegisterResponder("GET", pageURL(0), httpmock.NewStringResponder(200,
+		`{"page":0,"pageSize":2,"totalCount":3,"patterns":[`+design("design-1-id", "design-1")+`,`+design("design-2-id", "design-2")+`]}`))
+	httpmock.RegisterResponder("GET", pageURL(1), httpmock.NewStringResponder(200,
+		`{"page":1,"pageSize":2,"totalCount":3,"patterns":[`+design("design-2-id", "design-2")+`,`+design("design-3-id", "design-3")+`]}`))
+
+	designs, err := fetchAllDesigns()
+	if err != nil {
+		t.Fatalf("fetchAllDesigns() returned an unexpected error: %v", err)
+	}
+
+	names := make([]string, 0, len(designs))
+	for _, entry := range designs {
+		pattern, ok := entry.(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected a design object, got %T", entry)
+		}
+		name, _ := pattern["name"].(string)
+		names = append(names, name)
+	}
+
+	want := []string{"design-1", "design-2", "design-3"}
+	if fmt.Sprint(names) != fmt.Sprint(want) {
+		t.Fatalf("fetchAllDesigns() returned %v, want %v", names, want)
+	}
+
+	calls := httpmock.GetCallCountInfo()
+	for page := 0; page < 2; page++ {
+		if got := calls["GET "+pageURL(page)]; got != 1 {
+			t.Fatalf("expected exactly one request for page %d, got %d", page, got)
+		}
 	}
 }
