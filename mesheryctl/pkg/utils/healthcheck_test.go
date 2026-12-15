@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -246,7 +247,7 @@ func TestAreAllPodsRunning(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("Are All Pods Running", func(t *testing.T) {
-			if got, _ := AreAllPodsRunning(); got != tt.expected {
+			if got, _ := AreAllPodsRunning(context.Background()); got != tt.expected {
 				t.Errorf("Are all pods running got %v want %v", got, tt.expected)
 			}
 		})

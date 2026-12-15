@@ -103,7 +103,7 @@ mesheryctl system start --provider Meshery
 			return ErrHealthCheckFailed(err)
 		}
 		// execute healthchecks
-		err = hc.RunPreflightHealthChecks()
+		err = hc.RunPreflightHealthChecks(cmd.Context())
 		if err != nil {
 			cmd.SilenceUsage = true
 			return err
@@ -130,7 +130,7 @@ mesheryctl system start --provider Meshery
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := start(); err != nil {
+		if err := start(cmd.Context()); err != nil {
 			return errors.Wrap(err, utils.SystemError("failed to start Meshery"))
 		}
 		return nil
@@ -141,7 +141,10 @@ mesheryctl system start --provider Meshery
 	},
 }
 
-func start() error {
+func start(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ensureMesheryFolder(); err != nil {
 		return err
 	}
@@ -158,7 +161,7 @@ func start() error {
 			return err
 		}
 	case platformKubernetes:
-		if err := startKubernetesDeployment(currCtx, mesheryImageVersion, callbackURL, providerURL); err != nil {
+		if err := startKubernetesDeployment(ctx, currCtx, mesheryImageVersion, callbackURL, providerURL); err != nil {
 			return err
 		}
 	default:
@@ -512,7 +515,7 @@ func waitForMesheryEndpoint(endpoint meshkitutils.HostPort) {
 	utils.Log.Info("You can check the status later with: mesheryctl system status")
 }
 
-func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, callbackURL, providerURL string) error {
+func startKubernetesDeployment(ctx context.Context, currCtx *config.Context, mesheryImageVersion, callbackURL, providerURL string) error {
 	kubeClient, err := meshkitkube.New([]byte(""))
 	if err != nil {
 		return err
@@ -531,7 +534,7 @@ func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, cal
 	}
 
 	time.Sleep(20 * time.Second)
-	ready, err := mesheryReadinessHealthCheck()
+	ready, err := mesheryReadinessHealthCheck(ctx)
 	if err != nil {
 		return err
 	}

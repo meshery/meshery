@@ -82,7 +82,7 @@ mesheryctl system stop --force
 		if err != nil {
 			return ErrHealthCheckFailed(err)
 		}
-		return hc.RunPreflightHealthChecks()
+		return hc.RunPreflightHealthChecks(cmd.Context())
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := stopContext(cmd.Context()); err != nil {
@@ -93,11 +93,6 @@ mesheryctl system stop --force
 }
 
 var userResponse bool
-
-// stop stops Meshery without a caller-supplied context.
-func stop() error {
-	return stopContext(context.Background())
-}
 
 // interruptibleContext returns a context that is canceled when ctx is done or
 // on the first interrupt. Once canceled, default interrupt handling is

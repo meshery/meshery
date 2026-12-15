@@ -177,7 +177,7 @@ mesheryctl system check --operator
 		runPreflightCheck := systemCheckFlags.Pre || systemCheckFlags.Preflight
 		if runPreflightCheck {
 			failure = 0
-			err := hc.RunPreflightHealthChecks()
+			err := hc.RunPreflightHealthChecks(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -225,7 +225,7 @@ mesheryctl system check --operator
 			if platformDocker == currPlatform {
 				return ErrOperatorUnsupportedPlatform(currPlatform)
 			}
-			if err := hc.runOperatorHealthChecks(); err != nil {
+			if err := hc.runOperatorHealthChecks(cmd.Context()); err != nil {
 				return err
 			}
 		}
@@ -243,12 +243,12 @@ mesheryctl system check --operator
 		hc.Options.RunKubernetesChecks = currPlatform == platformKubernetes
 		// if platform is kubernetes only then run operator checks as well since operator is only supported on kubernetes
 		hc.Options.RunOperatorChecks = currPlatform == platformKubernetes
-		return hc.Run()
+		return hc.Run(cmd.Context())
 	},
 }
 
-// Run triggers all the healthchecks according to the requirements defined from struct HealthChecks
-func (hc *HealthChecker) Run() error {
+// Run triggers all the healthchecks according to the requirements defined in hc.Options
+func (hc *HealthChecker) Run(ctx context.Context) error {
 	// Run meshery docker checks
 	if hc.Options.RunDockerChecks {
 		if err := hc.runDockerHealthChecks(); err != nil {
@@ -257,7 +257,7 @@ func (hc *HealthChecker) Run() error {
 	}
 	// Run meshery kubernetes checks
 	if hc.Options.RunKubernetesChecks {
-		if err := hc.runKubernetesHealthChecks(); err != nil {
+		if err := hc.runKubernetesHealthChecks(ctx); err != nil {
 			return err
 		}
 	}
@@ -275,7 +275,7 @@ func (hc *HealthChecker) Run() error {
 	}
 
 	if hc.Options.RunOperatorChecks {
-		if err := hc.runOperatorHealthChecks(); err != nil {
+		if err := hc.runOperatorHealthChecks(ctx); err != nil {
 			return err
 		}
 	}
@@ -284,7 +284,7 @@ func (hc *HealthChecker) Run() error {
 }
 
 // RunPreflightHealthChecks runs preflight healthchecks to verify environment health.
-func (hc *HealthChecker) RunPreflightHealthChecks() error {
+func (hc *HealthChecker) RunPreflightHealthChecks(ctx context.Context) error {
 	// Docker healthchecks are only invoked when it's not a PreRunExecution
 	// or it's a PreRunExecution and current platform is docker
 	if !hc.Options.IsPreRunE || (hc.Options.IsPreRunE && hc.context.Platform == platformDocker) {
@@ -297,7 +297,7 @@ func (hc *HealthChecker) RunPreflightHealthChecks() error {
 	// invoked when it's not a PreRunExecution
 	// or it's a PreRunExecution and current platform is kubernetes
 	if !hc.Options.IsPreRunE || (hc.Options.IsPreRunE && hc.context.Platform == platformKubernetes) {
-		if err := hc.runKubernetesHealthChecks(); err != nil {
+		if err := hc.runKubernetesHealthChecks(ctx); err != nil {
 			return err
 		}
 	}
@@ -390,7 +390,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 }
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried
-func (hc *HealthChecker) runKubernetesAPIHealthCheck() error {
+func (hc *HealthChecker) runKubernetesAPIHealthCheck(ctx context.Context) error {
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nKubernetes API \n--------------")
 	}
@@ -417,8 +417,11 @@ func (hc *HealthChecker) runKubernetesAPIHealthCheck() error {
 
 	//Check whether kubernetes can be queried
 	podInterface := client.KubeClient.CoreV1().Pods("")
-	_, err = podInterface.List(context.TODO(), v1.ListOptions{})
+	_, err = podInterface.List(ctx, v1.ListOptions{})
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if hc.context.Platform == platformKubernetes { // increase failure count
 			failure++
 		}
@@ -493,9 +496,9 @@ func (hc *HealthChecker) runKubernetesVersionHealthCheck() error {
 }
 
 // runKubernetesHealthChecks runs checks regarding k8s api and k8s plus kubectl version
-func (hc *HealthChecker) runKubernetesHealthChecks() error {
+func (hc *HealthChecker) runKubernetesHealthChecks(ctx context.Context) error {
 	// Run k8s API healthchecks
-	if err := hc.runKubernetesAPIHealthCheck(); err != nil {
+	if err := hc.runKubernetesAPIHealthCheck(ctx); err != nil {
 		return err
 	}
 	// Teardown has to work against an outdated cluster or kubectl, so the
@@ -635,7 +638,7 @@ func isBrokerPodName(cleanedName string) bool {
 }
 
 // runOperatorHealthChecks executes health-checks for Operators
-func (hc *HealthChecker) runOperatorHealthChecks() error {
+func (hc *HealthChecker) runOperatorHealthChecks(ctx context.Context) error {
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nMeshery Operators \n--------------")
 	}
@@ -645,7 +648,7 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	}
 
 	// List the pods in the `meshery` Namespace
-	podList, err := utils.GetPodList(clientMesh, utils.MesheryNamespace)
+	podList, err := utils.GetPodList(ctx, clientMesh, utils.MesheryNamespace)
 	if err != nil {
 		return err
 	}
@@ -702,8 +705,11 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 			Resource: brokerResource,
 		}
 
-		brokerCR, err := clientMesh.DynamicKubeClient.Resource(brokerGVR).Namespace(utils.MesheryNamespace).Get(context.Background(), brokerName, v1.GetOptions{})
+		brokerCR, err := clientMesh.DynamicKubeClient.Resource(brokerGVR).Namespace(utils.MesheryNamespace).Get(ctx, brokerName, v1.GetOptions{})
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			utils.Log.Info("!! Could not retrieve Meshery Broker CR")
 		} else {
 			// Check if status.endpoint exists with external and internal parts
@@ -805,12 +811,12 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 }
 
 // mesheryReadinessHealthCheck is waiting for Meshery to start, returns (ready, error)
-func mesheryReadinessHealthCheck() (bool, error) {
+func mesheryReadinessHealthCheck(ctx context.Context) (bool, error) {
 	kubeClient, err := meshkitkube.New([]byte(""))
 	if err != nil {
 		return false, err
 	}
-	if err := utils.WaitForPodRunning(kubeClient, "meshery", utils.MesheryNamespace, 300); err != nil {
+	if err := utils.WaitForPodRunning(ctx, kubeClient, "meshery", utils.MesheryNamespace, 300); err != nil {
 		return false, err
 	}
 

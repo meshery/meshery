@@ -214,7 +214,7 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 		if err != nil {
 			return err
 		}
-		return hc.RunPreflightHealthChecks()
+		return hc.RunPreflightHealthChecks(cmd.Context())
 	},
 	Args: validateChannelArgs("switch"),
 	RunE: func(cmd *cobra.Command, args []string) error {

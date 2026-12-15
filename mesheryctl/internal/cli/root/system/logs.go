@@ -124,7 +124,7 @@ mesheryctl system logs meshery
 			return ErrHealthCheckFailed(err)
 		}
 		// execute healthchecks
-		err = hc.RunPreflightHealthChecks()
+		err = hc.RunPreflightHealthChecks(cmd.Context())
 		if err != nil {
 			cmd.SilenceUsage = true
 		}
@@ -207,7 +207,7 @@ mesheryctl system logs meshery
 			}
 
 			// List the pods in the MesheryNamespace
-			podList, err := utils.GetPodList(client, utils.MesheryNamespace)
+			podList, err := utils.GetPodList(cmd.Context(), client, utils.MesheryNamespace)
 			if err != nil {
 				return err
 			}
