@@ -41,7 +41,7 @@ mesheryctl system check
 `mesheryctl` runs the checks that match your context's platform:
 
 - **Docker platform:** the Docker checks.
-- **Kubernetes platform:** the Kubernetes API and version checks, plus the Meshery Operator checks. Meshery Operator, MeshSync, and Meshery Broker each need at least one pod in the `Running` phase with `Ready=True`.
+- **Kubernetes platform:** the Kubernetes API and version checks, plus the Meshery Operator checks. Meshery Operator, MeshSync, and Meshery Broker each need at least one pod in the `Running` phase with `Ready=True`. The `meshery-broker` custom resource must also report both internal and external addresses under `status.endpoint`.
 - **Both platforms:**
   - **Meshery version:** Meshery Server and `mesheryctl` are on the latest release.
   - **Meshery components:** each Meshery Adapter that is registered with Meshery Server is running and reachable.
@@ -53,6 +53,8 @@ For a consolidated diagnostic, run:
 ```bash
 mesheryctl system doctor
 ```
+
+Both `system check` and `system doctor` allow 10 seconds per request for the server version, GitHub release tags, session data, and each adapter probe.
 
 If Meshery Server returns malformed version data, `mesheryctl system check` without flags exits with a non-zero status. `mesheryctl system doctor` counts the error in its verdict and continues with the CLI version check.
 
@@ -71,7 +73,7 @@ Each of these flags runs only its own check:
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
 
-The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. Both `system check` and `system doctor` allow 10 seconds for this session request. If it times out, the adapter check fails.
+The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. If the session request times out, the adapter check fails.
 
 ## FAQ
 
