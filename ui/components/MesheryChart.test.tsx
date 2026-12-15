@@ -113,8 +113,31 @@ describe('MesheryChart', () => {
     expect(screen.getByTestId('popper')).toBeInTheDocument();
   });
 
-  it('renders without crashing when data is undefined', () => {
+  it('renders without crashing when data is empty, undefined, or null', () => {
     expect(() => render(<MesheryChart rawdata={{}} data={[]} />)).not.toThrow();
+    expect(() => render(<MesheryChart rawdata={{}} data={undefined} />)).not.toThrow();
+    expect(() => render(<MesheryChart rawdata={{}} data={null} />)).not.toThrow();
+  });
+
+  it('handles null entries in single and 2-run comparison charts without throwing', () => {
+    const { rerender } = render(<MesheryChart rawdata={{}} hideTitle data={[null]} />);
+    expect(screen.getByText('No latency samples')).toBeInTheDocument();
+
+    rerender(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          null,
+          {
+            StartTime: 2,
+            DurationHistogram: { Count: 10, Data: [{ Start: 0.001, End: 0.002, Count: 10 }] },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('A: No latency samples')).toBeInTheDocument();
+    expect(generateMock).toHaveBeenCalled();
   });
 
   it('displays "No latency samples" when a single Fortio result has an empty histogram', () => {

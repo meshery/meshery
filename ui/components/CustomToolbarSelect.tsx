@@ -55,11 +55,11 @@ function CustomToolbarSelect({ setSelectedRows }) {
 
     Object.keys(rs).forEach((k1) => {
       Object.keys(rs[k1]).forEach((k2) => {
-        if (typeof rs[k1][k2] !== 'undefined') {
+        if (rs[k1][k2] != null) {
           // Directly update the data state.
           setData((prevData) => [
             ...prevData,
-            rs[k1][k2].runnerResults ?? rs[k1][k2].runner_results,
+            rs[k1][k2].runnerResults ?? rs[k1][k2].runner_results ?? {},
           ]);
         }
       });
@@ -70,7 +70,7 @@ function CustomToolbarSelect({ setSelectedRows }) {
   const rs = results_selection;
   Object.keys(rs).forEach((k1) => {
     Object.keys(rs[k1]).forEach((k2) => {
-      if (typeof rs[k1][k2] !== 'undefined') {
+      if (rs[k1][k2] != null) {
         fullData.push(rs[k1][k2]);
       }
     });

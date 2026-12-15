@@ -57,7 +57,7 @@ function getRawResultUrl(rawdata) {
 }
 
 function getLabels(res) {
-  return res.Labels?.split(' -_- ') || [];
+  return res?.Labels?.split(' -_- ') || [];
 }
 
 function formatLatencyStat(val): string {
@@ -65,15 +65,15 @@ function formatLatencyStat(val): string {
 }
 
 function formatErrorRate(res, noErrors: string): string {
-  const total = res.DurationHistogram?.Count;
+  const total = res?.DurationHistogram?.Count;
   if (!Number.isSafeInteger(total) || total < 0) return 'N/A';
 
-  let failures = res.ErrorsDurationHistogram?.Count;
+  let failures = res?.ErrorsDurationHistogram?.Count;
   if (!Number.isSafeInteger(failures) || failures < 0 || failures > total) {
     // Older Fortio results only have RetCodes. Fortio accepts 2xx and 418 for
     // HTTP requests and SERVING for gRPC health checks.
     let successes = 0;
-    for (const [code, count] of Object.entries<number>(res.RetCodes ?? {})) {
+    for (const [code, count] of Object.entries<number>(res?.RetCodes ?? {})) {
       if (code === 'SERVING' || code === '418' || /^2[0-9]{2}$/.test(code)) {
         if (!Number.isSafeInteger(count) || count < 0) return 'N/A';
         successes += count;
@@ -100,7 +100,7 @@ export function getMetadata(rawdata, res) {
       display: {
         key: 'Title',
         // value : res.Labels.split(' -_- ')?.[0] || "No Title"
-        value: (rawdata ? rawdata[0].name : labels[0]) || 'No Title',
+        value: (rawdata ? rawdata[0]?.name : labels[0]) || 'No Title',
       },
     },
     url: {
@@ -112,44 +112,44 @@ export function getMetadata(rawdata, res) {
     startTime: {
       display: {
         key: 'Start Time',
-        value: formatDate(res.StartTime),
+        value: formatDate(res?.StartTime),
       },
     },
     minimum: {
       display: {
         key: 'Minimum',
-        value: formatLatencyStat(res.DurationHistogram?.Min),
+        value: formatLatencyStat(res?.DurationHistogram?.Min),
       },
     },
     average: {
       display: {
         key: 'Average',
-        value: formatLatencyStat(res.DurationHistogram?.Avg),
+        value: formatLatencyStat(res?.DurationHistogram?.Avg),
       },
     },
     maximum: {
       display: {
         key: 'Maximum',
-        value: formatLatencyStat(res.DurationHistogram?.Max),
+        value: formatLatencyStat(res?.DurationHistogram?.Max),
       },
     },
     qps: {
       display: {
         key: 'QPS',
-        value: `Achieved ${myRound(res.ActualQPS, 1)} (Requested ${res?.RequestedQPS})`,
+        value: `Achieved ${myRound(res?.ActualQPS, 1)} (Requested ${res?.RequestedQPS})`,
       },
     },
     numberOfConnections: {
       display: {
         key: 'Number Of Connections',
-        value: res.NumThreads,
+        value: res?.NumThreads,
       },
     },
     duration: {
       display: {
         key: 'Duration',
-        value: `Achieved ${myRound(res.ActualDuration / 1e9, 1)} (Requested ${
-          res.RequestedDuration
+        value: `Achieved ${myRound(res?.ActualDuration / 1e9, 1)} (Requested ${
+          res?.RequestedDuration
         })`,
       },
     },
@@ -162,7 +162,7 @@ export function getMetadata(rawdata, res) {
     percentiles: {
       display: {
         key: 'Percentiles',
-        value: res.DurationHistogram?.Percentiles?.map((p) => {
+        value: res?.DurationHistogram?.Percentiles?.map((p) => {
           return {
             display: {
               key: `p${p.Percentile}`,
@@ -179,13 +179,13 @@ export function getMetadata(rawdata, res) {
           {
             display: {
               key: 'Server Version',
-              value: res.kubernetes?.server_version,
+              value: res?.kubernetes?.server_version,
             },
           },
           {
             display: {
               key: 'Nodes',
-              value: res.kubernetes?.nodes?.map((node, i) => {
+              value: res?.kubernetes?.nodes?.map((node, i) => {
                 return {
                   display: {
                     key: `Node ${i + 1}`,
@@ -246,31 +246,31 @@ export function getMetadata(rawdata, res) {
 
 export function makeTitle(rawdata, res) {
   var title = [];
-  if (res.Labels !== '') {
-    if (res.URL) {
+  if (res?.Labels !== '') {
+    if (res?.URL) {
       // http results
       // title.push(res.Labels + ' - ' + res.URL + ' - ' + formatDate(res.StartTime))
       // title.push(res.URL + ' - ' + formatDate(res.StartTime))
       var labels = getLabels(res);
       // title.push(`Labels: ${labels.map(item => item + '\n')}`)
-      title.push(`Title: ${rawdata ? rawdata[0].name : labels[0]}`);
+      title.push(`Title: ${rawdata ? rawdata[0]?.name : labels[0]}`);
       title.push(`URL: ${rawdata ? getRawResultUrl(rawdata) : labels[1]}`);
-      title.push(`Start Time: ${formatDate(res.StartTime)}`);
+      title.push(`Start Time: ${formatDate(res?.StartTime)}`);
     } else {
       // grpc results
-      title.push(`Destination: ${res.Destination}`);
-      title.push(`Start Time: ${formatDate(res.StartTime)}`);
+      title.push(`Destination: ${res?.Destination}`);
+      title.push(`Start Time: ${formatDate(res?.StartTime)}`);
     }
   }
-  const minStr = formatLatencyStat(res.DurationHistogram?.Min);
-  const avgStr = formatLatencyStat(res.DurationHistogram?.Avg);
-  const maxStr = formatLatencyStat(res.DurationHistogram?.Max);
+  const minStr = formatLatencyStat(res?.DurationHistogram?.Min);
+  const avgStr = formatLatencyStat(res?.DurationHistogram?.Avg);
+  const maxStr = formatLatencyStat(res?.DurationHistogram?.Max);
   title.push(`Minimum: ${minStr}`);
   title.push(`Average: ${avgStr}`);
   title.push(`Maximum: ${maxStr}`);
   var percStr = `Minimum: ${minStr} \nAverage: ${avgStr} \nMaximum: ${maxStr}\n`;
   var percStr_2 = 'Percentiles: ';
-  if (res.DurationHistogram?.Percentiles) {
+  if (res?.DurationHistogram?.Percentiles) {
     for (var i = 0; i < res.DurationHistogram.Percentiles.length; i++) {
       var p = res.DurationHistogram.Percentiles[i];
       percStr_2 += `p${p.Percentile}: ${myRound(1000 * p.Value, 2)} ms; `;
@@ -278,17 +278,17 @@ export function makeTitle(rawdata, res) {
     }
     percStr = percStr.slice(0, -2);
   }
-  title.push(`Target QPS: ${res.RequestedQPS} ( Actual QPS: ${myRound(res.ActualQPS, 1)} )`);
-  title.push(`No of Connections: ${res.NumThreads}`);
+  title.push(`Target QPS: ${res?.RequestedQPS} ( Actual QPS: ${myRound(res?.ActualQPS, 1)} )`);
+  title.push(`No of Connections: ${res?.NumThreads}`);
   title.push(
-    `Requested Duration: ${res.RequestedDuration} ( Actual Duration: ${myRound(
-      res.ActualDuration / 1e9,
+    `Requested Duration: ${res?.RequestedDuration} ( Actual Duration: ${myRound(
+      res?.ActualDuration / 1e9,
       1,
     )} )`,
   );
   title.push(`Errors: ${formatErrorRate(res, 'No Error')}`);
   title.push(percStr_2);
-  if (res.kubernetes) {
+  if (res?.kubernetes) {
     title.push(`Kubernetes server version: ${res.kubernetes.server_version}`);
     title.push('Nodes:');
     res.kubernetes?.nodes?.forEach((node, ind) => {
@@ -305,7 +305,7 @@ export function makeTitle(rawdata, res) {
 }
 
 export function fortioResultToJsChartData(rawdata, res) {
-  var histData = res.DurationHistogram?.Data ?? [];
+  var histData = res?.DurationHistogram?.Data ?? [];
   var len = histData.length;
   var dataP = len > 0 ? [{ x: 0.0, y: 0.0 }] : [];
   var prevX = 0.0;
@@ -318,7 +318,7 @@ export function fortioResultToJsChartData(rawdata, res) {
       dataP.push({
         x: x,
         // y: myRound(100.0 / res.DurationHistogram.Count, 3)
-        y: res.DurationHistogram.Count ? myRound(100.0 / res.DurationHistogram.Count, 2) : 0,
+        y: res?.DurationHistogram?.Count ? myRound(100.0 / res.DurationHistogram.Count, 2) : 0,
       });
     } else {
       if (prevX !== x) {
@@ -375,7 +375,7 @@ export function fortioResultToJsChartData(rawdata, res) {
     metadata: getMetadata(rawdata, res),
     dataP: dataP,
     dataH: dataH,
-    percentiles: res.DurationHistogram?.Percentiles,
+    percentiles: res?.DurationHistogram?.Percentiles,
   };
 }
 

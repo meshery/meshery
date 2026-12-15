@@ -449,6 +449,31 @@ describe('fortioResultToJsChartData', () => {
     expect(chart.data.datasets[1].data.length).toBeGreaterThan(0);
     expect(chart.data.datasets[3].data.length).toBeGreaterThan(0);
   });
+
+  it.each([null, undefined])(
+    'handles %s results in fortioResultToJsChartData, getMetadata, makeTitle, and makeOverlayChart',
+    (missing) => {
+      let out: any;
+      expect(() => {
+        out = fortioResultToJsChartData(null, missing);
+      }).not.toThrow();
+      expect(out.dataP).toEqual([]);
+      expect(out.dataH).toEqual([]);
+      expect(out.metadata.errors.display.value).toBe('N/A');
+      expect(out.metadata.minimum.display.value).toBe('N/A');
+      expect(out.title).toContain('Errors: N/A');
+
+      expect(() => getMetadata(null, missing)).not.toThrow();
+      expect(() => makeTitle(null, missing)).not.toThrow();
+
+      const valid = fortioResultToJsChartData(null, makeResult());
+      const overlay = makeOverlayChart(out, valid);
+      expect(overlay.data.datasets[0].data).toEqual([]);
+      expect(overlay.data.datasets[2].data).toEqual([]);
+      expect(overlay.data.datasets[1].data.length).toBeGreaterThan(0);
+      expect(overlay.data.datasets[3].data.length).toBeGreaterThan(0);
+    },
+  );
 });
 
 describe('makeChart', () => {

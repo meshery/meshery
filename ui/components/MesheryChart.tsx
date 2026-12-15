@@ -77,7 +77,7 @@ const ShareIconContainer = styled('div')({
 
 function NonRecursiveConstructDisplayCells(data) {
   return Object.keys(data).map((el) => {
-    if (typeof data[el].display?.value === 'string' && !data[el].display?.hide) {
+    if (typeof data[el]?.display?.value === 'string' && !data[el]?.display?.hide) {
       return (
         <>
           <b>{data[el].display?.key}</b>: {data[el].display?.value}
@@ -96,6 +96,7 @@ function MesheryChart(props) {
   const [socialExpand, setSocialExpand] = useState(false);
   const [anchorEl, setAnchorEl] = useState(null);
   const [socialMessage, setSocialMessage] = useState('');
+  const resultsList = Array.isArray(props.data) ? props.data : [];
 
   const getSocialMessageForPerformanceTest = (rps, percentile) => {
     return `I achieved ${rps.trim()} RPS running my service at a P99.9 of ${percentile} ms using @mesheryio with @smp_spec! Find out how fast your service is with`;
@@ -109,7 +110,7 @@ function MesheryChart(props) {
     let percentile = singlePercentile;
 
     if (rps == null || percentile == null) {
-      const fallbackResult = (Array.isArray(props.data) ? props.data : []).find(
+      const fallbackResult = resultsList.find(
         (r) =>
           typeof r?.ActualQPS === 'number' &&
           Number.isFinite(r.ActualQPS) &&
@@ -141,7 +142,7 @@ function MesheryChart(props) {
   };
 
   const singleChart = (rawdata, data) => {
-    if (typeof data === 'undefined' || typeof data.StartTime === 'undefined') {
+    if (data == null || typeof data.StartTime === 'undefined') {
       return {};
     }
     return makeChart(fortioResultToJsChartData(rawdata, data));
@@ -248,7 +249,7 @@ function MesheryChart(props) {
           tooltip: { show: true },
         };
         if (!props.hideTitle) {
-          if (props.data.length == 4) {
+          if (resultsList.length == 4) {
             titleRef.current.innerText =
               chartData.options.title.text.slice(0, 2).join('\n') +
               '\n' +
@@ -361,25 +362,20 @@ function MesheryChart(props) {
 
   let chartData;
 
-  if (typeof props.data !== 'undefined') {
-    const results = props.data;
-    if (results.length === 2) {
-      chartData = makeOverlayChart(
-        fortioResultToJsChartData(props.rawdata, results[0]),
-        fortioResultToJsChartData(props.rawdata, results[1]),
-      );
-    } else if (results.length > 2) {
-      chartData = makeMultiChart(props.rawdata, results);
-    }
+  if (resultsList.length === 2) {
+    chartData = makeOverlayChart(
+      fortioResultToJsChartData(props.rawdata, resultsList[0]),
+      fortioResultToJsChartData(props.rawdata, resultsList[1]),
+    );
+  } else if (resultsList.length > 2) {
+    chartData = makeMultiChart(props.rawdata, resultsList);
   }
 
   if (typeof chartData === 'undefined') {
-    const tmpData =
-      typeof props.data !== 'undefined' ? (props.data.length === 1 ? props.data[0] : {}) : {};
+    const tmpData = resultsList.length === 1 ? resultsList[0] : {};
     chartData = singleChart(props.rawdata, tmpData);
   }
 
-  const resultsList = Array.isArray(props.data) ? props.data : [];
   const hasEmptyHistogram = (r) =>
     !Array.isArray(r?.DurationHistogram?.Data) || r.DurationHistogram.Data.length === 0;
   const emptyIndices = resultsList
@@ -469,14 +465,14 @@ function MesheryChart(props) {
           <ChartPercentiles
             ref={(ch) => {
               percentileRef.current = ch;
-              if (props.data.length > 2) {
+              if (resultsList.length > 2) {
                 processMultiChartData(chartData);
               } else {
                 processChartData(chartData);
               }
             }}
           >
-            {props.data.length === 1 ? (
+            {resultsList.length === 1 ? (
               <div>
                 <Typography style={{ whiteSpace: 'nowrap' }} gutterBottom>
                   Percentile Summary
