@@ -18,7 +18,7 @@ Consistency is key when designing intuitive interfaces. Although `mesheryctl per
 **2. Intuitive user experiences feel natural to users.**
 
 - _When being designed, each of Meshery's user experiences should be examined first from the user's perspective. Design user experiences that are familiar._
-Command structure and command behavior should be designed in such a way that they are intuitive. Users should ideally be able to understand what a command is used for without having to extensively go through the documentation. For example, `mesheryctl design apply -f <design name>` requires no further clarification as it is evident that the command will apply the design specified.
+Command structure and command behavior should be designed in such a way that they are intuitive. Users should ideally be able to understand what a command is used for without having to extensively go through the documentation. For example, `mesheryctl design apply <design-name>` requires no further clarification as it is evident that the command will apply the design specified.
 
 Part of delivering a great user experience is providing intuitive interfaces. In the case of `mesheryctl` takes inspiration from and delivers similar user experiences as popular CLIs do in this ecosystem, like `kubectl` and `docker`. Here is relevant `kubectl` information to reference - [Kubectl SIG CLI Community Meeting Minutes](https://docs.google.com/document/u/2/d/1r0YElcXt6G5mOWxwZiXgGu_X6he3F--wKwg-9UBc29I/edit#), [contributing to kubectl](https://github.com/kubernetes/community/blob/master/sig-cli/CONTRIBUTING.md).
 

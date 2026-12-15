@@ -217,6 +217,10 @@ func (h *Handler) handleFilterPOST(
 			Location:       parsedBody.FilterData.Location,
 			FilterResource: filterResource,
 			CatalogData:    parsedBody.FilterData.CatalogData,
+			// Preserve the visibility the caller asked for. Without
+			// this the rebuild drops it to "", so even an explicitly
+			// sent "private" never reaches the provider.
+			Visibility: parsedBody.FilterData.Visibility,
 		}
 
 		if parsedBody.Save {
