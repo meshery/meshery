@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	ghodssyaml "github.com/ghodss/yaml"
@@ -282,4 +283,33 @@ func Test_Given_YAML_Unsafe_Runes_When_YAML_Display_Then_Values_Round_Trip(t *te
 	var got testStruct
 	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
 	assert.Equal(t, input, got)
+}
+
+func TestSaveJSONHonorsEncoderSettings(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	for _, tt := range []struct {
+		name   string
+		escape bool
+		want   string
+	}{
+		{"literal", false, `"<a&b>"`},
+		{"escaped", true, `"\u003ca\u0026b\u003e"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "out.json")
+			var displayed bytes.Buffer
+			formatter := JSONOutputFormatter[map[string]string]{
+				Data:            map[string]string{"value": "<a&b>"},
+				EncoderSettings: JsonEncoderSettings{SetEscapeHTML: tt.escape, IndentValue: "\t"},
+				Out:             &displayed,
+			}
+			assert.NoError(t, formatter.Display())
+			assert.NoError(t, NewJSONOutputFormatterSaver(formatter).WithFilePath(path).Save())
+			content, err := os.ReadFile(path)
+			assert.NoError(t, err)
+			want := "{\n\t\"value\": " + tt.want + "\n}"
+			assert.Equal(t, want, string(content))
+			assert.Equal(t, want+"\n", displayed.String())
+		})
+	}
 }
