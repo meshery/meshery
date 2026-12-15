@@ -254,8 +254,9 @@ const (
 func TestAreMesheryComponentsRunning(t *testing.T) {
 	t.Run("docker without a reachable daemon reports not running", func(t *testing.T) {
 		IsolateMesheryHome(t)
-		// Keep the path short and fixed: a unix socket path over ~108 bytes (easy
-		// to reach through t.TempDir and this subtest's name) aborts the process.
+		// Not under t.TempDir: past the platform's unix socket path limit (about
+		// 104 to 108 bytes) the Docker CLI library calls os.Exit, which kills the
+		// whole test binary without naming a test.
 		t.Setenv("DOCKER_HOST", "unix:///nonexistent/no-docker.sock")
 		// Ps loads the compose file before it contacts Docker, so a missing
 		// file would fail the check without ever trying the socket.

@@ -238,8 +238,13 @@ Before calling such a function, point it at a fake API server with
 folder, sets `KUBECONFIG` (which MeshKit honors without falling back to the
 default file), and clears `KUBERNETES_SERVICE_HOST` and
 `KUBERNETES_SERVICE_PORT`. For the "no cluster" case, pass the URL of an
-`httptest` server you have already closed. Docker checks read `DOCKER_HOST`;
-point it at a socket path that does not exist, or at a fake daemon.
+`httptest` server you have already closed.
+
+Docker checks read `DOCKER_HOST`; point it at a fake daemon, or at a short,
+fixed socket path that does not exist, such as
+`unix:///nonexistent/no-docker.sock`. Do not build that path with `t.TempDir`:
+where the temporary folder's path is long, it exceeds the unix socket limit and
+the Docker CLI library exits the test binary without naming a test.
 
 #### End-to-end Tests
 
