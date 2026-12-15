@@ -39,7 +39,10 @@ failure count when it is valid. If that count is missing or invalid, Meshery
 counts HTTP 2xx and 418 responses and gRPC `SERVING` responses as successes.
 All other requests count as failures in that calculation. If the request total
 is invalid, or the fallback success counts are invalid or exceed that total,
-both displays show `N/A`.
+both displays show `N/A`. Missing or non-finite Fortio result fields (such as
+start time, latency statistics, percentiles, QPS, duration, or connection count)
+also display `N/A`, and if a run has no latency histogram samples, the chart
+displays `No latency samples`.
 
 ![Performance results in Meshery](images/performance-dashboard.png)
 
@@ -58,3 +61,9 @@ select two or more results and choose **Compare selected**.
 
 Meshery calculates results with the load generator that ran the test, so compare
 results from the same load generator.
+
+If some of the selected runs have no latency histogram samples, Meshery renders
+the comparison chart for the runs that do and shows a `<label>: No latency samples`
+notice above the chart (`A` or `B` for two-run comparisons, or the run label or
+`Result <n>` for three or more runs). When none of the selected runs have
+latency samples, the chart displays `No latency samples`.
