@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,6 +121,51 @@ func TestInstallExtensionAfterRestartKeepsPreviouslyInstalledExtensions(t *testi
 	require.Equal(t, http.StatusOK, f.install(afterRestart, "snapshot").Code)
 
 	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(afterRestart))
+}
+
+func TestInstallExtensionGatesPackageDownload(t *testing.T) {
+	t.Run("restore failure happens before download", func(t *testing.T) {
+		f := newExtensionRestartFixture(t)
+		var downloads atomic.Int32
+		packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			downloads.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer packageServer.Close()
+
+		require.NoError(t, f.persister.DB.DB.Exec("DROP TABLE user_capabilities").Error)
+		lp := &models.DefaultLocalProvider{UserCapabilitiesPersister: f.persister, Log: nil}
+		lp.Initialize()
+
+		body := `{"extType":"navigator","packageUrl":"` + packageServer.URL +
+			`","extensionMetadata":{"title":"Kanvas","component":"/index.js","href":{"uri":"/kanvas"}}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
+
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Zero(t, downloads.Load(), "package downloaded before stored capabilities could be restored")
+	})
+
+	t.Run("metadata failure happens before download", func(t *testing.T) {
+		f := newExtensionRestartFixture(t)
+		var downloads atomic.Int32
+		packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			downloads.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer packageServer.Close()
+
+		lp := f.restart()
+		body := `{"extType":"navigator","packageUrl":"` + packageServer.URL +
+			`","extensionMetadata":{"component":"/index.js","href":{"uri":"/kanvas"}}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
+
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Zero(t, downloads.Load(), "package downloaded before navigator metadata was validated")
+	})
 }
 
 func TestExtensionMutationPersistenceFailureRestoresInMemoryState(t *testing.T) {
