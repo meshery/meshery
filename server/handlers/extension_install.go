@@ -97,9 +97,18 @@ func (h *Handler) InstallExtensionHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	prepared, err := lp.PrepareExtensionInstall(req.ExtType, req.PackageURL, req.ExtensionMetadata)
+	if err != nil {
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(w, fmt.Errorf("failed to install extension: %w", err), http.StatusInternalServerError)
+		return
+	}
+
 	var persistErr error
 	err = lp.WithExtensionMutation(func() error {
-		if err := lp.InstallExtension(req.ExtType, req.PackageURL, req.ExtensionMetadata); err != nil {
+		if err := lp.InstallPreparedExtension(prepared); err != nil {
 			return err
 		}
 		persistErr = persistLocalProviderCapabilitiesForUser(user, lp)

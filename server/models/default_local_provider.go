@@ -96,12 +96,18 @@ const (
 	LocalProviderLegacyAlias = "None"
 )
 
-func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl string, extensionMetadata map[string]interface{}) error {
+type PreparedExtensionInstall struct {
+	extType   string
+	navigator *NavigatorExtension
+	account   *AccountExtension
+}
+
+func (l *DefaultLocalProvider) PrepareExtensionInstall(extType string, packageUrl string, extensionMetadata map[string]interface{}) (*PreparedExtensionInstall, error) {
 	if extensionMetadata == nil {
-		return fmt.Errorf("InstallExtension called with nil extensionMetadata")
+		return nil, fmt.Errorf("InstallExtension called with nil extensionMetadata")
 	}
 	if err := l.RestoreExtensions(); err != nil {
-		return err
+		return nil, err
 	}
 
 	extType = strings.ToLower(strings.TrimSpace(extType))
@@ -109,9 +115,10 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 	// marshal incoming map to JSON then unmarshal into the concrete struct
 	metaBytes, err := json.Marshal(extensionMetadata)
 	if err != nil {
-		return ErrMarshal(err, "extension metadata")
+		return nil, ErrMarshal(err, "extension metadata")
 	}
 
+	prepared := &PreparedExtensionInstall{extType: extType}
 	// Only the navigator and account extension points carry a Title, which is
 	// the identity used to upsert (on install) and locate (on remove) an
 	// extension. The other extension types have no stable identity here and
@@ -121,7 +128,7 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 	case "navigator":
 		var parsed NavigatorExtension
 		if err := json.Unmarshal(metaBytes, &parsed); err != nil {
-			return ErrUnmarshal(err, "navigator extension metadata")
+			return nil, ErrUnmarshal(err, "navigator extension metadata")
 		}
 
 		// ensure Title is present (fallback to map value if needed)
@@ -131,21 +138,18 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 			}
 		}
 		if strings.TrimSpace(parsed.Title) == "" {
-			return fmt.Errorf("InstallExtension: navigator extension title is required")
+			return nil, fmt.Errorf("InstallExtension: navigator extension title is required")
 		}
 
 		if err := l.DownloadProviderExtensionPackageFromURL(packageUrl, l.Log); err != nil {
-			return err
+			return nil, err
 		}
-
-		l.mu.Lock()
-		l.Extensions.Navigator = upsertNavigatorExtension(l.Extensions.Navigator, parsed)
-		l.mu.Unlock()
+		prepared.navigator = &parsed
 
 	case "account":
 		var parsed AccountExtension
 		if err := json.Unmarshal(metaBytes, &parsed); err != nil {
-			return ErrUnmarshal(err, "account extension metadata")
+			return nil, ErrUnmarshal(err, "account extension metadata")
 		}
 
 		if parsed.Title == "" {
@@ -154,17 +158,47 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 			}
 		}
 		if strings.TrimSpace(parsed.Title) == "" {
-			return fmt.Errorf("InstallExtension: account extension title is required")
+			return nil, fmt.Errorf("InstallExtension: account extension title is required")
 		}
-
-		l.mu.Lock()
-		l.Extensions.Account = upsertAccountExtension(l.Extensions.Account, parsed)
-		l.mu.Unlock()
+		prepared.account = &parsed
 
 	default:
-		return fmt.Errorf("InstallExtension: unsupported extension type %q (supported types: navigator, account)", extType)
+		return nil, fmt.Errorf("InstallExtension: unsupported extension type %q (supported types: navigator, account)", extType)
+	}
+	return prepared, nil
+}
+
+func (l *DefaultLocalProvider) InstallPreparedExtension(prepared *PreparedExtensionInstall) error {
+	if prepared == nil {
+		return fmt.Errorf("InstallPreparedExtension called with nil prepared extension")
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	switch prepared.extType {
+	case "navigator":
+		if prepared.navigator == nil {
+			return fmt.Errorf("InstallPreparedExtension called without navigator metadata")
+		}
+		l.Extensions.Navigator = upsertNavigatorExtension(l.Extensions.Navigator, *prepared.navigator)
+	case "account":
+		if prepared.account == nil {
+			return fmt.Errorf("InstallPreparedExtension called without account metadata")
+		}
+		l.Extensions.Account = upsertAccountExtension(l.Extensions.Account, *prepared.account)
+	default:
+		return fmt.Errorf("InstallPreparedExtension called with unsupported extension type %q", prepared.extType)
 	}
 	return nil
+}
+
+func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl string, extensionMetadata map[string]interface{}) error {
+	prepared, err := l.PrepareExtensionInstall(extType, packageUrl, extensionMetadata)
+	if err != nil {
+		return err
+	}
+	return l.InstallPreparedExtension(prepared)
 }
 
 // upsertNavigatorExtension replaces the navigator extension that has a matching
