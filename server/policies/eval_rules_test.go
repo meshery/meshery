@@ -1823,3 +1823,131 @@ func TestFeasibleRelationshipSelectorBetween_UsesIsRelationshipDenied(t *testing
 		t.Errorf("expected Service(github)->Pod(artifacthub) to be feasible (not blocked by deny registrant=github)")
 	}
 }
+
+func TestGoEngineEvaluateDesign_PopulatesModelReferenceRegistrantAndAppliesDeny(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New() failed: %v", err)
+	}
+
+	makeModelOnlyComp := func(name, kind, regKind string) *component.ComponentDefinition {
+		comp := newTestComponent(name, kind)
+		comp.ModelReference = modelv1beta1.ModelReference{}
+		comp.Model = &modelv1beta1.ModelDefinition{
+			Name:       "kubernetes",
+			Registrant: connectionv1beta1.Connection{Kind: regKind},
+		}
+		comp.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name":      name,
+				"namespace": "default",
+			},
+		}
+		return comp
+	}
+
+	svcGithub := makeModelOnlyComp("svc-gh", "Service", "github")
+	podGithub := makeModelOnlyComp("pod-gh", "Pod", "github")
+	podArtifacthub := makeModelOnlyComp("pod-ah", "Pod", "artifacthub")
+	podExistingRef := makeModelOnlyComp("pod-existing", "Pod", "github")
+	podExistingRef.ModelReference = modelv1beta1.ModelReference{
+		Name:       "kubernetes",
+		Registrant: modelv1beta1.RegistrantReference{Kind: "artifacthub"},
+	}
+
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+	fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+	toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+
+	relDef := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind:                                 strPtr("Service"),
+							Model:                                &modelv1beta1.ModelReference{Name: "kubernetes"},
+							RelationshipDefinitionSelectorsPatch: fromPatch,
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind:                                 strPtr("Pod"),
+							Model:                                &modelv1beta1.ModelReference{Name: "kubernetes"},
+							RelationshipDefinitionSelectorsPatch: toPatch,
+						},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Service"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Pod"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	design := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svcGithub, podGithub, podArtifacthub, podExistingRef},
+	}
+
+	resp, err := NewGoEngine(log).EvaluateDesign(design, []*relationship.RelationshipDefinition{relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign() failed: %v", err)
+	}
+
+	wantRegByID := map[uuid.UUID]string{
+		svcGithub.ID:      "github",
+		podGithub.ID:      "github",
+		podArtifacthub.ID: "artifacthub",
+		podExistingRef.ID: "artifacthub",
+	}
+	if len(resp.Design.Components) != len(wantRegByID) {
+		t.Fatalf("expected %d components in response design, got %d", len(wantRegByID), len(resp.Design.Components))
+	}
+	for _, comp := range resp.Design.Components {
+		wantReg, ok := wantRegByID[comp.ID]
+		if !ok {
+			continue
+		}
+		if comp.ModelReference.Registrant.Kind != wantReg {
+			t.Errorf("component %s ModelReference.Registrant.Kind = %q, want %q", comp.DisplayName, comp.ModelReference.Registrant.Kind, wantReg)
+		}
+	}
+
+	identifiedTo := make(map[string]bool)
+	for _, rel := range resp.Design.Relationships {
+		if fromComponentID(rel) == svcGithub.ID.String() {
+			identifiedTo[toComponentID(rel)] = true
+		}
+	}
+	if identifiedTo[podGithub.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(github) to be denied during EvaluateDesign")
+	}
+	if !identifiedTo[podArtifacthub.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be identified during EvaluateDesign")
+	}
+	if !identifiedTo[podExistingRef.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(existing ModelReference=artifacthub) to be identified during EvaluateDesign")
+	}
+}
