@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -439,6 +440,13 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 	if err := json.Unmarshal(body, &boards); err != nil {
 		writeMeshkitError(w, models.ErrUnmarshal(err, "pinned boards"), http.StatusBadRequest)
 		return
+	}
+
+	for _, board := range boards {
+		if strings.TrimSpace(board.UID) == "" {
+			writeMeshkitError(w, ErrRequestBody(fmt.Errorf("pinned dashboard UID must not be blank")), http.StatusBadRequest)
+			return
+		}
 	}
 
 	if connection.Metadata == nil {
