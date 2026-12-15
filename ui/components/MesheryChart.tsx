@@ -106,7 +106,7 @@ function MesheryChart(props) {
     setAnchorEl(e.currentTarget);
     const rawSingleRps = chartData?.options?.metadata?.qps?.display?.value?.split(' ')?.[1];
     const singleRps =
-      rawSingleRps != null && rawSingleRps !== '' && Number.isFinite(Number(rawSingleRps))
+      rawSingleRps != null && rawSingleRps.trim() !== '' && Number.isFinite(Number(rawSingleRps))
         ? rawSingleRps
         : undefined;
     const rawSinglePercentile = chartData?.percentiles?.[4]?.Value;
@@ -213,30 +213,40 @@ function MesheryChart(props) {
 
         const grid = {};
 
-        if (chartData.percentiles && chartData.percentiles.length > 0) {
+        if (Array.isArray(chartData.percentiles) && chartData.percentiles.length > 0) {
           // position: "middle"
           // position: "start"
           let reTrack = 0;
-          const percentiles = chartData.percentiles.map(({ Percentile, Value }) => {
-            const re = { value: (Value * 1000).toFixed(2), text: `p${Percentile}` };
-            switch (reTrack % 3) {
-              case 0:
-                // re.position
-                break;
-              case 1:
-                re.position = 'middle';
-                break;
-              case 2:
-                re.position = 'start';
-                break;
-            }
+          const percentiles = chartData.percentiles
+            .filter(
+              (p) =>
+                typeof p?.Value === 'number' &&
+                Number.isFinite(p.Value) &&
+                typeof p?.Percentile === 'number' &&
+                Number.isFinite(p.Percentile),
+            )
+            .map(({ Percentile, Value }) => {
+              const re = { value: (Value * 1000).toFixed(2), text: `p${Percentile}` };
+              switch (reTrack % 3) {
+                case 0:
+                  // re.position
+                  break;
+                case 1:
+                  re.position = 'middle';
+                  break;
+                case 2:
+                  re.position = 'start';
+                  break;
+              }
 
-            reTrack++;
+              reTrack++;
 
-            return re;
-          });
+              return re;
+            });
 
-          grid.x = { lines: percentiles };
+          if (percentiles.length > 0) {
+            grid.x = { lines: percentiles };
+          }
         }
 
         const chartConfig = {

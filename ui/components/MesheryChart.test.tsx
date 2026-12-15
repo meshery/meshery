@@ -59,7 +59,7 @@ vi.mock('../lib/chartjs-formatter', async (importOriginal) => {
           },
         },
       },
-      percentiles: [
+      percentiles: data?.data?.percentiles ?? [
         { Percentile: 50, Value: 0.1 },
         { Percentile: 75, Value: 0.2 },
         { Percentile: 90, Value: 0.3 },
@@ -306,5 +306,32 @@ describe('MesheryChart', () => {
     );
 
     expect(screen.getByText('Result 2: No latency samples')).toBeInTheDocument();
+  });
+
+  it('skips non-finite or null percentile entries when building Billboard x-grid lines', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          {
+            StartTime: 1,
+            DurationHistogram: {
+              Count: 1,
+              Data: [{ Start: 0.001, End: 0.002, Count: 1 }],
+            },
+            percentiles: [
+              { Percentile: 50, Value: undefined },
+              { Percentile: 75, Value: null },
+              { Percentile: 90, Value: Number.NaN },
+              null,
+              { Percentile: 99, Value: 0.02 },
+            ],
+          },
+        ]}
+      />,
+    );
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    expect(generateMock.mock.calls[0][0].grid.x.lines).toEqual([{ value: '20.00', text: 'p99' }]);
   });
 });

@@ -600,12 +600,62 @@ describe('makeMultiChart', () => {
     expect(chart.data.datasets[8].data).toEqual([100, 50, 200]);
   });
 
+  it('handles non-finite percentile values as N/A in getMetadata and makeTitle', () => {
+    const res = makeResult({
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Percentiles: [
+          { Percentile: 50, Value: undefined },
+          { Percentile: 75, Value: null },
+          { Percentile: 90, Value: Number.NaN },
+          null,
+          { Percentile: 99, Value: 0.018 },
+        ],
+      },
+    });
+    const md = getMetadata(null, res);
+    expect(md.percentiles.display.value.map((p: any) => p.display.value)).toEqual([
+      'N/A',
+      'N/A',
+      'N/A',
+      'N/A',
+      '18 ms',
+    ]);
+    const title = makeTitle(null, res);
+    const percLine = title.find((s: string) => s.startsWith('Percentiles:'));
+    expect(percLine).toContain('p50: N/A;');
+    expect(percLine).toContain('p75: N/A;');
+    expect(percLine).toContain('p90: N/A;');
+    expect(percLine).toContain('p99: 18 ms;');
+    expect(percLine).not.toContain('NaN');
+  });
+
   it('omits NaN dates from multi-chart labels when StartTime and Labels are missing', () => {
     const run1 = makeResult({ Labels: 'Run A', ActualQPS: 100 });
     const run3 = makeResult({ Labels: 'Run C', ActualQPS: 200 });
     const chart = makeMultiChart(null, [run1, {}, run3]);
     expect(chart.data.labels[1]).toBe('');
     const withLabelOnly = makeMultiChart(null, [run1, { Labels: 'Run B' }, run3]);
-    expect(withLabelOnly.data.labels[1]).toBe('Run B');
+    const label1 = withLabelOnly.data.labels[1];
+    expect(Array.isArray(label1) ? label1.join(' ') : label1).toBe('Run B');
+  });
+
+  it('stores null instead of NaN or 0 in makeMultiChart when percentile Value is non-finite', () => {
+    const runWithBadPercentiles = makeResult({
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Percentiles: [
+          { Percentile: 50, Value: undefined },
+          { Percentile: 75, Value: null },
+          { Percentile: 90, Value: Number.NaN },
+          { Percentile: 99, Value: 0.018 },
+        ],
+      },
+    });
+    const chart = makeMultiChart(null, [runWithBadPercentiles]);
+    expect(chart.data.datasets[1].data).toEqual([null]);
+    expect(chart.data.datasets[3].data).toEqual([null]);
+    expect(chart.data.datasets[4].data).toEqual([null]);
+    expect(chart.data.datasets[5].data).toEqual([18]);
   });
 });

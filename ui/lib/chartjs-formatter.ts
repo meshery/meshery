@@ -78,6 +78,10 @@ function formatConnections(val): number | string {
   return typeof val === 'number' && Number.isFinite(val) ? val : 'N/A';
 }
 
+function formatPercentileValue(val): string {
+  return typeof val === 'number' && Number.isFinite(val) ? `${myRound(1000 * val, 2)} ms` : 'N/A';
+}
+
 function formatErrorRate(res, noErrors: string): string {
   const total = res?.DurationHistogram?.Count;
   if (!Number.isSafeInteger(total) || total < 0) return 'N/A';
@@ -182,11 +186,8 @@ export function getMetadata(rawdata, res) {
         value: res?.DurationHistogram?.Percentiles?.map((p) => {
           return {
             display: {
-              key: `p${p.Percentile}`,
-              value:
-                typeof p?.Value === 'number' && Number.isFinite(p.Value)
-                  ? `${myRound(1000 * p.Value, 2)} ms`
-                  : 'N/A',
+              key: `p${p?.Percentile ?? 'N/A'}`,
+              value: formatPercentileValue(p?.Value),
             },
           };
         }),
@@ -297,8 +298,9 @@ export function makeTitle(rawdata, res) {
   if (res?.DurationHistogram?.Percentiles) {
     for (var i = 0; i < res.DurationHistogram.Percentiles.length; i++) {
       var p = res.DurationHistogram.Percentiles[i];
-      percStr_2 += `p${p.Percentile}: ${myRound(1000 * p.Value, 2)} ms; `;
-      percStr += `p${p.Percentile}: ${myRound(1000 * p.Value, 2)} ms; `;
+      const formattedPercentile = formatPercentileValue(p?.Value);
+      percStr_2 += `p${p?.Percentile ?? 'N/A'}: ${formattedPercentile}; `;
+      percStr += `p${p?.Percentile ?? 'N/A'}: ${formattedPercentile}; `;
     }
     percStr = percStr.slice(0, -2);
   }
@@ -776,8 +778,11 @@ export function makeMultiChart(rawdata, results) {
     }
     var pN = Number(p);
     for (var i = 0; i < pA.length; i++) {
-      if (pA[i].Percentile === pN) {
-        data.data.datasets[slot].data[idx] = 1000.0 * pA[i].Value;
+      if (pA[i]?.Percentile === pN) {
+        data.data.datasets[slot].data[idx] =
+          typeof pA[i]?.Value === 'number' && Number.isFinite(pA[i].Value)
+            ? 1000.0 * pA[i].Value
+            : null;
         return;
       }
     }
