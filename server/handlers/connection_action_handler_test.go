@@ -110,12 +110,14 @@ func TestPerformConnectionAction_FlushMeshsync_NilProvider_ReturnsInternalServer
 
 type flushAuthorizationTestProvider struct {
 	*resetAuthProvider
+	lookupCalls int
 }
 
 func (p *flushAuthorizationTestProvider) GetConnectionByID(
 	_ string,
 	_ core.Uuid,
 ) (*connections.Connection, int, error) {
+	p.lookupCalls++
 	return nil, http.StatusNotFound, nil
 }
 func TestPerformConnectionAction_FlushMeshsync_Authorization(t *testing.T) {
@@ -174,11 +176,17 @@ func TestPerformConnectionAction_FlushMeshsync_Authorization(t *testing.T) {
 				if rec.Code != http.StatusForbidden {
 					t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
 				}
+				if provider.lookupCalls != 0 {
+					t.Fatalf("connection lookup calls = %d, want 0 before 403", provider.lookupCalls)
+				}
 				return
 			}
 
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("status = %d, want 404 after authorization; body: %s", rec.Code, rec.Body.String())
+			}
+			if provider.lookupCalls != 1 {
+				t.Fatalf("connection lookup calls = %d, want 1 after authorization", provider.lookupCalls)
 			}
 		})
 	}
