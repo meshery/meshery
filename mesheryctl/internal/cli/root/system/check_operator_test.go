@@ -78,6 +78,8 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	legacyOverriddenOperator.Spec.Containers[0].Env = nil
 	qualifiedLegacyOperator := *legacyOverriddenOperator.DeepCopy()
 	qualifiedLegacyOperator.Spec.Containers[0].Image = "docker.io/meshery/meshery-operator:stable-latest"
+	mirroredOverriddenOperator := *legacyOverriddenOperator.DeepCopy()
+	mirroredOverriddenOperator.Spec.Containers[0].Image = "registry.example.com:5000/meshery/meshery-operator:v1.0.0"
 	customLegacyOperator := *readyOperator.DeepCopy()
 	customLegacyOperator.Spec.Containers[0] = corev1.Container{
 		Name:    "operator-manager",
@@ -146,6 +148,11 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		{
 			name:     "ready legacy operator with a qualified image and both Helm naming overrides",
 			pods:     []corev1.Pod{qualifiedLegacyOperator},
+			wantLogs: []string{"Meshery Operator is running"},
+		},
+		{
+			name:     "ready legacy operator with a mirrored image and both Helm naming overrides",
+			pods:     []corev1.Pod{mirroredOverriddenOperator},
 			wantLogs: []string{"Meshery Operator is running"},
 		},
 		{
