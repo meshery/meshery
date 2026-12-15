@@ -1,6 +1,9 @@
 package models
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/meshery/meshkit/database"
@@ -9,6 +12,61 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestDefaultLocalProviderPrepareExtensionInstall_DownloadHappensAfterRestoreAndMetadataValidation(t *testing.T) {
+	origSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	defer viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, origSkip)
+	viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
+
+	var downloads atomic.Int32
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer packageServer.Close()
+
+	t.Run("stored copy cannot be restored", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("failed to open in-memory database: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("failed to inspect sqlite handle: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+
+		provider := &DefaultLocalProvider{
+			UserCapabilitiesPersister: &UserCapabilitiesPersister{DB: &database.Handler{DB: db}},
+		}
+		provider.Initialize()
+
+		_, err = provider.PrepareExtensionInstall("navigator", packageServer.URL, map[string]interface{}{
+			"title": "Kanvas",
+		})
+		if err == nil {
+			t.Fatal("expected restore failure before package preparation")
+		}
+		if got := downloads.Load(); got != 0 {
+			t.Fatalf("package downloaded before restore succeeded: got %d requests", got)
+		}
+	})
+
+	t.Run("metadata is rejected before download", func(t *testing.T) {
+		provider := &DefaultLocalProvider{}
+		provider.Initialize()
+
+		_, err := provider.PrepareExtensionInstall("navigator", packageServer.URL, map[string]interface{}{
+			"component": "/provider/navigator/meshmap/index.js",
+		})
+		if err == nil {
+			t.Fatal("expected missing navigator title to be rejected")
+		}
+		if got := downloads.Load(); got != 0 {
+			t.Fatalf("package downloaded before metadata validation succeeded: got %d requests", got)
+		}
+	})
+}
 
 func TestDefaultLocalProviderRestoreExtensions_WithoutStoreLeavesProviderUntouched(t *testing.T) {
 	provider := &DefaultLocalProvider{}
