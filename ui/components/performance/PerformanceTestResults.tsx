@@ -32,7 +32,7 @@ const PerformanceTestResults: React.FC<PerformanceTestResultsProps> = ({
   return (
     <div>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <IconButton onClick={onBack}>
+        <IconButton aria-label="Back" onClick={onBack}>
           <ArrowBack />
         </IconButton>
         <Typography variant="h6" gutterBottom sx={{ textAlign: 'center' }} id="timerAnchor">
