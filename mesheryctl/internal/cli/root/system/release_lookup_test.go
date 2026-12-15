@@ -61,7 +61,7 @@ func TestBoundedReleaseLookupRespectsDeadline(t *testing.T) {
 
 func TestBoundedReleaseLookupParsesTags(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `<a href="/meshery/meshery/releases/tag/v0.9.0">a</a><a href="/meshery/meshery/releases/tag/v0.10.0">b</a>`)
+		_, _ = fmt.Fprint(w, `<a href="/meshery/meshery/releases/tag/v0.9.0">a</a><a href="/meshery/meshery/releases/tag/v0.10.0">b</a>`)
 	}))
 	defer srv.Close()
 	setReleaseLookup(t, srv.URL, 5*time.Second)

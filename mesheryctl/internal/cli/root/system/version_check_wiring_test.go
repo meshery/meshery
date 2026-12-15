@@ -35,7 +35,7 @@ func nullVersionChecker(t *testing.T, aggregate bool) *HealthChecker {
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprint(w, "null")
+		_, _ = fmt.Fprint(w, "null")
 	}))
 	t.Cleanup(srv.Close)
 	return &HealthChecker{
@@ -73,7 +73,7 @@ func TestRunMesheryVersionHealthChecksAggregatesForDoctor(t *testing.T) {
 	var cliLookups atomic.Int32
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		cliLookups.Add(1)
-		fmt.Fprint(w, `<a href="/meshery/meshery/releases/tag/v9.9.9">x</a>`)
+		_, _ = fmt.Fprint(w, `<a href="/meshery/meshery/releases/tag/v9.9.9">x</a>`)
 	}))
 	defer gh.Close()
 	setReleaseLookup(t, gh.URL, 5*time.Second)
