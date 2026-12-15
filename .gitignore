@@ -57,6 +57,7 @@ main
 cmd/meshery
 
 log.txt
+ui/test-output.log
 
 # Docs
 docs/public
