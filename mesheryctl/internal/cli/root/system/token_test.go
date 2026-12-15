@@ -453,6 +453,101 @@ func TestTokenSetCmd(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenSetCmd_TrimSpaceAndRejectBlankName(t *testing.T) {
+	baseConfig := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: token-local
+    platform: docker
+    provider: Meshery
+current-context: local
+tokens:
+  - location: auth-local.json
+    name: token-local
+`
+
+	run := func(t *testing.T, args ...string) (string, *config.MesheryCtlConfig, error) {
+		t.Helper()
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(configPath, []byte(baseConfig), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		origCfg, origDefault := utils.CfgFile, utils.DefaultConfigPath
+		viper.Reset()
+		utils.CfgFile = configPath
+		utils.DefaultConfigPath = configPath
+		t.Cleanup(func() {
+			utils.CfgFile = origCfg
+			utils.DefaultConfigPath = origDefault
+			utils.Log.UpdateErrorLogOutput(os.Stderr)
+			viper.Reset()
+			BreakupFunc()
+		})
+
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		var errBuf bytes.Buffer
+		utils.Log.UpdateErrorLogOutput(&errBuf)
+		SystemCmd.SetOut(b)
+		SystemCmd.SetArgs(args)
+		err := SystemCmd.Execute()
+
+		v := viper.New()
+		v.SetConfigFile(configPath)
+		if readErr := v.ReadInConfig(); readErr != nil {
+			t.Fatal(readErr)
+		}
+		cfg, cfgErr := config.GetMesheryCtl(v)
+		if cfgErr != nil {
+			t.Fatal(cfgErr)
+		}
+		return b.String() + errBuf.String(), cfg, err
+	}
+
+	t.Run("rejects empty token name", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", "")
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "token name is required")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 1)
+	})
+
+	t.Run("rejects whitespace-only token name", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", " ")
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "token name is required")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 1)
+	})
+
+	t.Run("rejects multiple whitespace token name", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", "   ")
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "token name is required")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 1)
+	})
+
+	t.Run("normalizes padded token name", func(t *testing.T) {
+		out, cfg, err := run(t, "token", "set", "  token-local  ", "-c", "local")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Token token-local set for context local")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 1)
+	})
+
+	t.Run("accepts ordinary valid token name", func(t *testing.T) {
+		out, cfg, err := run(t, "token", "set", "token-local", "-c", "local")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Token token-local set for context local")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 1)
+	})
+}
+
 func TestTokenViewCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
