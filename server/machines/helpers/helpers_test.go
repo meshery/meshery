@@ -218,6 +218,7 @@ func TestDefaultMachineRegistersAndConnectsAFreshConnection(t *testing.T) {
 // a new one, and links none when it is given neither.
 func TestDefaultMachineRegisterCredentialChoices(t *testing.T) {
 	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	otherUser := core.Uuid(uuid.Must(uuid.NewV4()))
 	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
 	log, err := logger.New("test", logger.Options{Format: logger.JsonLogFormat})
 	if err != nil {
@@ -225,22 +226,39 @@ func TestDefaultMachineRegisterCredentialChoices(t *testing.T) {
 	}
 	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
 	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
-	existing := core.Uuid(uuid.Must(uuid.NewV4()))
+	missing := core.Uuid(uuid.Must(uuid.NewV4()))
 
+	// owned and foreign are seeded into each subtest's provider: a credential
+	// of the registering user, and one of another user.
+	var owned, foreign core.Uuid
 	tests := []struct {
 		name     string
 		payload  func(p *connections.ConnectionPayload)
-		wantCred *core.Uuid
+		wantCred func() *core.Uuid
+		wantErr  bool
 	}{
-		{name: "existing credential by credentialId", payload: func(p *connections.ConnectionPayload) { p.CredentialID = &existing }, wantCred: &existing},
+		{name: "existing credential by credentialId", payload: func(p *connections.ConnectionPayload) { p.CredentialID = &owned }, wantCred: func() *core.Uuid { return &owned }},
 		{name: "existing credential by credentialSecret id", payload: func(p *connections.ConnectionPayload) {
-			p.CredentialSecret = map[string]interface{}{"id": existing.String()}
-		}, wantCred: &existing},
+			p.CredentialSecret = map[string]interface{}{"id": owned.String()}
+		}, wantCred: func() *core.Uuid { return &owned }},
 		{name: "no credential", payload: func(*connections.ConnectionPayload) {}},
+		{name: "credentialId that does not exist", payload: func(p *connections.ConnectionPayload) { p.CredentialID = &missing }, wantErr: true},
+		{name: "credentialSecret id that does not exist", payload: func(p *connections.ConnectionPayload) {
+			p.CredentialSecret = map[string]interface{}{"id": missing.String()}
+		}, wantErr: true},
+		{name: "credential of another user", payload: func(p *connections.ConnectionPayload) { p.CredentialID = &foreign }, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			provider := newLocalProvider(t)
+			seed := func(owner core.Uuid) core.Uuid {
+				cred, err := provider.SaveUserCredential("", &models.Credential{Name: "seeded", UserId: owner, Type: "github", Secret: map[string]interface{}{"token": "ghp_x"}})
+				if err != nil {
+					t.Fatalf("seed credential: %v", err)
+				}
+				return cred.ID
+			}
+			owned, foreign = seed(userID), seed(otherUser)
 			id := core.Uuid(uuid.Must(uuid.NewV4()))
 			mch, err := getMachine(machines.DISCOVERED, "github", id.String(), userID, log, nil)
 			if err != nil {
@@ -250,23 +268,33 @@ func TestDefaultMachineRegisterCredentialChoices(t *testing.T) {
 			payload := connections.ConnectionPayload{ID: id, Kind: "github", Name: "gh"}
 			tt.payload(&payload)
 
-			if _, err := mch.SendEvent(ctx, machines.Register, payload); err != nil {
+			_, err = mch.SendEvent(ctx, machines.Register, payload)
+			var credCount int64
+			provider.GetGenericPersister().Model(&models.Credential{}).Count(&credCount)
+			if credCount != 2 {
+				t.Fatalf("credentials stored = %d, want only the 2 seeded", credCount)
+			}
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("SendEvent(Register) error = nil, want the credential to be rejected")
+				}
+				if _, _, getErr := provider.GetConnectionByID("", id); getErr == nil {
+					t.Fatal("a connection was stored although its credential was rejected")
+				}
+				return
+			}
+			if err != nil {
 				t.Fatalf("SendEvent(Register) error = %v, want nil", err)
 			}
 			stored := assertStoredStatus(t, provider, id, connections.REGISTERED)
-			var credCount int64
-			provider.GetGenericPersister().Model(&models.Credential{}).Count(&credCount)
-			if credCount != 0 {
-				t.Fatalf("register saved %d credentials, want none", credCount)
-			}
 			if tt.wantCred == nil {
 				if stored.CredentialID != nil && !stored.CredentialID.IsNil() {
 					t.Fatalf("credentialId = %s, want none", *stored.CredentialID)
 				}
 				return
 			}
-			if stored.CredentialID == nil || *stored.CredentialID != *tt.wantCred {
-				t.Fatalf("credentialId = %v, want %s", stored.CredentialID, *tt.wantCred)
+			if want := tt.wantCred(); stored.CredentialID == nil || *stored.CredentialID != *want {
+				t.Fatalf("credentialId = %v, want %s", stored.CredentialID, *want)
 			}
 		})
 	}

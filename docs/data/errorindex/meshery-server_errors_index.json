@@ -8193,6 +8193,7 @@
       },
       "numericCode": "1526",
       "severity": "alert",
+      "shortDescription": "Unable to register a connection without an id.",
       "longDescription": "The register request carried no connection id, or the nil id.",
       "probableCause": [
         "The client did not assign the connection an id before registering it."
