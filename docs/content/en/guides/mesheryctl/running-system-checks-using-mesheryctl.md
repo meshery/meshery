@@ -73,9 +73,13 @@ Each of these flags runs only its own check:
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
 
-The Operator check fails unless at least one non-terminating Meshery Operator
-pod in the `meshery` namespace has the Kubernetes `Ready` condition set to
-`True`. It ignores pods created by Helm hook Jobs. With Helm naming overrides,
+For each component in the `meshery` namespace, one non-terminating pod with
+the Kubernetes `Ready` condition set to `True` is enough. The check ignores
+Job pods (including Helm hooks) and Meshery Server pods, even when their
+names resemble a component's name.
+
+The check fails if no ready Meshery Operator pod is controlled by a
+ReplicaSet. With Helm naming overrides,
 the check recognizes the current chart's manager container through its
 chart-managed `ENABLE_WEBHOOKS` variable. A legacy chart using both
 `fullnameOverride` and `nameOverride` can use the stock image repository
@@ -86,8 +90,8 @@ detection. For a legacy installation using a private mirror, keep either the
 under `meshery/meshery-operator` or a container running `/manager`, even if
 you customize both the mirror path and the container name.
 
-After the Operator passes, missing or unready MeshSync and Broker pods
-produce warnings. A ready Broker pod also triggers a check of the Broker custom
+After the Operator passes, the check warns if MeshSync or the Broker has
+no ready pods. A ready Broker pod also triggers a check of the Broker custom
 resource's advertised endpoints.
 
 The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. If the session request times out, the adapter check fails.
