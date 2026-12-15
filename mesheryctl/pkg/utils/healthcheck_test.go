@@ -1,13 +1,21 @@
 package utils
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/spf13/viper"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/version"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 var versionCheck = []struct {
@@ -258,6 +266,100 @@ func TestCheckMesheryNsDelete(t *testing.T) {
 	t.Run("Test Existing Meshery Namespace", func(t *testing.T) {
 		if got, _ := CheckMesheryNsDelete(); got != expected {
 			t.Errorf("Namespace not deleted got %v want %v ", got, expected)
+		}
+	})
+}
+
+// TestCheckNamespaceDeletedWithClient pins the namespace wait used when a
+// client is already in hand: it polls the given clientset until the namespace
+// is gone, and reports a timeout or an API failure as not deleted.
+func TestCheckNamespaceDeletedWithClient(t *testing.T) {
+	previousInterval, previousTimeout := namespaceDeletionPollInterval, namespaceDeletionTimeout
+	t.Cleanup(func() {
+		namespaceDeletionPollInterval, namespaceDeletionTimeout = previousInterval, previousTimeout
+	})
+	namespaceDeletionPollInterval = time.Millisecond
+
+	terminating := corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: MesheryNamespace},
+		Status:     corev1.NamespaceStatus{Phase: corev1.NamespaceTerminating},
+	}
+
+	t.Run("keeps polling the given client until the namespace is gone", func(t *testing.T) {
+		namespaceDeletionTimeout = 5 * time.Second
+		kube := k8sfake.NewClientset()
+		polls := 0
+		kube.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+			polls++
+			if polls < 3 {
+				return true, &corev1.NamespaceList{Items: []corev1.Namespace{terminating}}, nil
+			}
+			return true, &corev1.NamespaceList{}, nil
+		})
+
+		deleted, err := CheckNamespaceDeletedWithClient(kube, MesheryNamespace)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !deleted {
+			t.Fatal("expected the namespace to be reported deleted")
+		}
+		if polls != 3 {
+			t.Fatalf("expected 3 polls through the given client, got %d", polls)
+		}
+	})
+
+	t.Run("reports a namespace that outlives the timeout as not deleted", func(t *testing.T) {
+		namespaceDeletionTimeout = 20 * time.Millisecond
+		kube := k8sfake.NewClientset(terminating.DeepCopy())
+
+		deleted, err := CheckNamespaceDeletedWithClient(kube, MesheryNamespace)
+		if !wait.Interrupted(err) {
+			t.Fatalf("expected a timeout error, got %v", err)
+		}
+		if deleted {
+			t.Fatal("a namespace still present must not be reported deleted")
+		}
+	})
+
+	t.Run("returns the API error", func(t *testing.T) {
+		namespaceDeletionTimeout = 5 * time.Second
+		listErr := errors.New("connection refused")
+		kube := k8sfake.NewClientset()
+		kube.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, listErr
+		})
+
+		deleted, err := CheckNamespaceDeletedWithClient(kube, MesheryNamespace)
+		if !errors.Is(err, listErr) {
+			t.Fatalf("expected the list error, got %v", err)
+		}
+		if deleted {
+			t.Fatal("a failed wait must not report the namespace deleted")
+		}
+	})
+
+	t.Run("returns an error instead of panicking on a nil client", func(t *testing.T) {
+		namespaceDeletionTimeout = 5 * time.Second
+
+		var (
+			deleted bool
+			err     error
+		)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("expected an error for a nil client, got panic: %v", r)
+				}
+			}()
+			deleted, err = CheckNamespaceDeletedWithClient(nil, MesheryNamespace)
+		}()
+
+		if err == nil {
+			t.Fatal("expected an error for a nil client")
+		}
+		if deleted {
+			t.Fatal("a nil client must not report the namespace deleted")
 		}
 	})
 }
