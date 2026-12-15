@@ -231,6 +231,11 @@ func TestAutoMigrateSystemTablesIndexesMeshSyncQueries(t *testing.T) {
 			sql:           "EXPLAIN QUERY PLAN SELECT id, kind FROM kubernetes_key_values WHERE id = 'res-1' AND kind = 'label'",
 			expectedIndex: "idx_kubernetes_key_values_id_kind",
 		},
+		{
+			name:          "joined kubernetes_resources and kubernetes_resource_object_meta lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT kr.id FROM kubernetes_resources kr WHERE kr.cluster_id IN ('c1', 'c2') AND kr.kind = 'Pod' AND EXISTS (SELECT 1 FROM kubernetes_resource_object_meta om WHERE om.id = kr.id AND om.namespace IN ('istio-system'))",
+			expectedIndex: "idx_kubernetes_resources_cluster_id_kind",
+		},
 	}
 
 	for _, pq := range planQueries {

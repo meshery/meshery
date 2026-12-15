@@ -1,6 +1,8 @@
 package models
 
 import (
+	"fmt"
+
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
@@ -127,17 +129,29 @@ func migrateEventQueryIndexes(db *database.Handler) error {
 // meshSyncIndexes back the GraphQL ControlPlane/Addons/DataPlane and MeshSync
 // handler queries. meshsyncmodel types omit composite indexes, so they are created
 // idempotently here after AutoMigrate on every boot and database reset.
-var meshSyncIndexes = []string{
-	"CREATE INDEX IF NOT EXISTS idx_kubernetes_resources_cluster_id_kind ON kubernetes_resources (cluster_id, kind)",
-	"CREATE INDEX IF NOT EXISTS idx_kubernetes_resource_object_meta_namespace_name ON kubernetes_resource_object_meta (namespace, name)",
-	"CREATE INDEX IF NOT EXISTS idx_kubernetes_key_values_id_kind ON kubernetes_key_values (id, kind)",
+var meshSyncIndexes = []struct {
+	name string
+	ddl  string
+}{
+	{
+		name: "idx_kubernetes_resources_cluster_id_kind",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_resources_cluster_id_kind ON kubernetes_resources (cluster_id, kind)",
+	},
+	{
+		name: "idx_kubernetes_resource_object_meta_namespace_name",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_resource_object_meta_namespace_name ON kubernetes_resource_object_meta (namespace, name)",
+	},
+	{
+		name: "idx_kubernetes_key_values_id_kind",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_key_values_id_kind ON kubernetes_key_values (id, kind)",
+	},
 }
 
 // migrateMeshSyncIndexes creates every index in meshSyncIndexes.
 func migrateMeshSyncIndexes(db *database.Handler) error {
-	for _, stmt := range meshSyncIndexes {
-		if err := db.Exec(stmt).Error; err != nil {
-			return ErrMigrateMeshSyncIndexes(err)
+	for _, idx := range meshSyncIndexes {
+		if err := db.Exec(idx.ddl).Error; err != nil {
+			return ErrMigrateMeshSyncIndexes(fmt.Errorf("creating index %s: %w", idx.name, err))
 		}
 	}
 	return nil
