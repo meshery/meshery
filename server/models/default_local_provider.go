@@ -334,7 +334,7 @@ func (l *DefaultLocalProvider) PackageLocation() string {
 	return filepath.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
 }
 
-func (l *DefaultLocalProvider) SetJWTCookie(_ http.ResponseWriter, _ string) {
+func (l *DefaultLocalProvider) SetJWTCookie(_ http.ResponseWriter, _ *http.Request, _ string) {
 }
 
 func (l *DefaultLocalProvider) UnSetJWTCookie(_ http.ResponseWriter) {
