@@ -47,6 +47,8 @@ and are available wherever that connection is used.
 Pin and unpin controls wait for the selected connection’s saved list to load.
 If that read fails, use **Retry** before editing. A successful empty list still
 allows the first dashboard to be pinned.
+Editing also waits during list refreshes and until each save’s fresh read
+completes, including when you leave and return to Charts.
 
 ## Render and read panels
 
