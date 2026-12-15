@@ -80,8 +80,12 @@ func validTime(s string) error {
 	return nil
 }
 
-// schemePrefix matches the scheme that an absolute URI starts with.
-var schemePrefix = regexp.MustCompile(`^[^:]+:`)
+// schemePrefix matches the scheme that an absolute URI starts with, as RFC 3986
+// section 3.1 defines it: a letter, then letters, digits, "+", "-" or ".",
+// followed by a colon. Anchoring on that grammar (rather than "any run of
+// non-colon characters") keeps relative references that merely contain a colon,
+// such as /api/v1/items:batchGet, //host:8080 or ?q=a:b, from passing as URIs.
+var schemePrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
 func validURI(s string) error {
 	if _, err := url.Parse(s); err != nil {

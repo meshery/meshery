@@ -11,6 +11,60 @@ func TestValidIPv4RejectsIPv6Mapped(t *testing.T) {
 	}
 }
 
+// Relative references have no scheme, so they are not URIs (RFC 3986 section 3),
+// even when they contain a colon somewhere after the first character.
+func TestValidURIRejectsRelativeReferences(t *testing.T) {
+	for _, uri := range []string{
+		"/etc/hosts:backup",
+		"/api/v1/items:batchGet",
+		"//example.com:8080/x",
+		"?filter=a:b",
+		"#section:2",
+		"./config:prod",
+		"../a/b:c",
+		"relative/path",
+		"example.com/path",
+		"",
+	} {
+		err := validURI(uri)
+		if err == nil {
+			t.Errorf("validURI accepted a relative reference with no scheme: %q", uri)
+			continue
+		}
+		if want := "not a valid URI: missing scheme"; err.Error() != want {
+			t.Errorf("validURI(%q) = %q, want %q", uri, err, want)
+		}
+	}
+}
+
+// A leading digit, "-" or ":" is not a valid scheme start. url.Parse already
+// refuses these, so they are rejected as malformed rather than as "missing scheme".
+func TestValidURIRejectsInvalidSchemeStart(t *testing.T) {
+	for _, uri := range []string{"1http://x", "-http://x", ":foo"} {
+		if err := validURI(uri); err == nil {
+			t.Errorf("validURI accepted a value with an invalid scheme: %q", uri)
+		}
+	}
+}
+
+func TestValidURIAcceptsRFC3986Schemes(t *testing.T) {
+	for _, uri := range []string{
+		"http://x/ok",
+		"https://example.com:8080/path?q=a:b#frag",
+		"mailto:user@example.com",
+		"urn:isbn:0451450523",
+		"a:b",
+		"git+ssh://host/repo",
+		"coap.tcp://host/x",
+		"x-custom-1://host",
+		"HTTP://EXAMPLE.COM",
+	} {
+		if err := validURI(uri); err != nil {
+			t.Errorf("validURI rejected a valid URI %q: %v", uri, err)
+		}
+	}
+}
+
 func TestValidURIRejectsWhitespaceAndControls(t *testing.T) {
 	for _, uri := range []string{
 		"http://x/a b",
