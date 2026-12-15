@@ -13,7 +13,9 @@ import (
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshkit/database"
 	meshkitpatterns "github.com/meshery/meshkit/models/patterns"
+	corev1beta2 "github.com/meshery/schemas/models/v1beta2/core"
 	"github.com/meshery/schemas/models/v1beta3/environment"
+	"github.com/sirupsen/logrus"
 	// NOTE: workspace_persister uses v1beta3/workspace for the canonical
 	// camelCase wire form (Phase 5 identifier-naming flip). Designs nested
 	// inside workspace pages still ride on v1beta1/pattern because both
@@ -641,6 +643,62 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 	return designsJSON, nil
 }
 
+// resolvedAliasesV1beta2ToV1beta1 converts canonical v1beta2 ResolvedAlias
+// entries to the core.ResolvedAlias snake_case wire shape expected by
+// v1beta1/pattern.PatternFile.
+func resolvedAliasesV1beta2ToV1beta1(src *map[string]corev1beta2.ResolvedAlias) *map[string]core.ResolvedAlias {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]core.ResolvedAlias, len(*src))
+	for key, alias := range *src {
+		dst[key] = core.ResolvedAlias{
+			AliasComponentId:      alias.AliasComponentId,
+			ImmediateParentId:     alias.ImmediateParentId,
+			ImmediateRefFieldPath: append([]string(nil), alias.ImmediateRefFieldPath...),
+			RelationshipId:        alias.RelationshipId,
+			ResolvedParentId:      alias.ResolvedParentId,
+			ResolvedRefFieldPath:  append([]string(nil), alias.ResolvedRefFieldPath...),
+		}
+	}
+	return &dst
+}
+
+func schemaMesheryPatternFile(p *MesheryPattern) *patternv1beta1.PatternFile {
+	if p == nil || p.PatternFile == "" {
+		return nil
+	}
+	designID := "<nil>"
+	if p.ID != nil {
+		designID = p.ID.String()
+	}
+	pf, err := meshkitpatterns.GetPatternFormat(p.PatternFile)
+	if err != nil {
+		logrus.Warnf("workspace designs: failed to parse patternFile for design %s: %v", designID, err)
+		return nil
+	}
+	if pf == nil {
+		return nil
+	}
+	rawPF, err := json.Marshal(pf)
+	if err != nil {
+		logrus.Warnf("workspace designs: failed to marshal parsed patternFile for design %s: %v", designID, err)
+		return nil
+	}
+	var v1beta1PF patternv1beta1.PatternFile
+	if err := json.Unmarshal(rawPF, &v1beta1PF); err != nil {
+		logrus.Warnf("workspace designs: failed to convert patternFile to v1beta1 for design %s: %v", designID, err)
+		return nil
+	}
+	if pf.Metadata != nil && pf.Metadata.ResolvedAliases != nil {
+		if v1beta1PF.Metadata == nil {
+			v1beta1PF.Metadata = &patternv1beta1.PatternFile_Metadata{}
+		}
+		v1beta1PF.Metadata.ResolvedAliases = resolvedAliasesV1beta2ToV1beta1(pf.Metadata.ResolvedAliases)
+	}
+	return &v1beta1PF
+}
+
 func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.MesheryPattern, error) {
 	// MesheryPattern persists patternFile as a raw YAML/JSON string, whereas
 	// the v1beta1 workspace design page expects *patternv1beta1.PatternFile.
@@ -652,19 +710,20 @@ func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.Meshery
 		PatternFile *patternv1beta1.PatternFile `json:"patternFile,omitempty"`
 	}
 
-	envelopes := make([]patternWireEnvelope, len(patterns))
-	for i, p := range patterns {
-		envelopes[i] = patternWireEnvelope{MesheryPattern: p}
-		if p != nil && p.PatternFile != "" {
-			if pf, err := meshkitpatterns.GetPatternFormat(p.PatternFile); err == nil && pf != nil {
-				if rawPF, err := json.Marshal(pf); err == nil {
-					var v1beta1PF patternv1beta1.PatternFile
-					if err := json.Unmarshal(rawPF, &v1beta1PF); err == nil {
-						envelopes[i].PatternFile = &v1beta1PF
-					}
-				}
-			}
+	validPatterns := make([]*MesheryPattern, 0, len(patterns))
+	envelopes := make([]patternWireEnvelope, 0, len(patterns))
+	for _, p := range patterns {
+		if p == nil {
+			continue
 		}
+		validPatterns = append(validPatterns, p)
+		envelopes = append(envelopes, patternWireEnvelope{
+			MesheryPattern: p,
+			PatternFile:    schemaMesheryPatternFile(p),
+		})
+	}
+	if len(envelopes) == 0 {
+		return []patternv1beta1.MesheryPattern{}, nil
 	}
 
 	encoded, err := json.Marshal(envelopes)
@@ -683,10 +742,10 @@ func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.Meshery
 	// carry it. Copy it across the version boundary explicitly, otherwise every
 	// workspace design listing reports the nil UUID as its owner.
 	for i := range decoded {
-		if i >= len(patterns) || patterns[i] == nil || patterns[i].UserID == nil {
+		if i >= len(validPatterns) || validPatterns[i].UserID == nil {
 			continue
 		}
-		decoded[i].UserId = *patterns[i].UserID
+		decoded[i].UserId = *validPatterns[i].UserID
 	}
 
 	return decoded, nil
