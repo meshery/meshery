@@ -70,7 +70,7 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 	// so the status write would fail after the rows (and possibly a
 	// credential) were stored, and every retry would add more.
 	if payload.ID == uuid.Nil {
-		err := ErrMissingConnectionID(payload.Name)
+		err := ErrMissingConnectionID()
 		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
 
@@ -104,6 +104,25 @@ func (da *DefaultRegisterAction) ExecuteOnExit(ctx context.Context, machineCtx i
 // registerCredential resolves the credential a registering connection links to:
 // an existing one named by credentialId or by credentialSecret's "id" key (the
 // wizard's shape), a new one saved from the secret, or none.
+// existingCredential returns id once the provider confirms the credential
+// exists and, where it records an owner, belongs to the registering user. The
+// lookup uses the caller's token, so a remote provider scopes it to that user;
+// without it a register could link a credential the user cannot see, and
+// connect would later probe with it.
+func existingCredential(provider models.Provider, token string, userUUID core.Uuid, id core.Uuid) (*core.Uuid, error) {
+	credential, _, err := provider.GetCredentialByID(token, id)
+	if err != nil {
+		return nil, models.ErrPersistCredential(fmt.Errorf("credential %s could not be found: %w", id, err))
+	}
+	if credential == nil {
+		return nil, models.ErrPersistCredential(fmt.Errorf("credential %s could not be found", id))
+	}
+	if credential.UserId != uuid.Nil && userUUID != uuid.Nil && credential.UserId != userUUID {
+		return nil, models.ErrPersistCredential(fmt.Errorf("credential %s does not belong to the registering user", id))
+	}
+	return &id, nil
+}
+
 func registerCredential(provider models.Provider, token string, userUUID core.Uuid, payload *connections.ConnectionPayload) (*core.Uuid, error) {
 	if existing, ok := payload.CredentialSecret["id"]; ok {
 		idStr, isStr := existing.(string)
@@ -114,11 +133,10 @@ func registerCredential(provider models.Provider, token string, userUUID core.Uu
 		if err != nil {
 			return nil, models.ErrPersistCredential(err)
 		}
-		id := core.Uuid(parsed)
-		return &id, nil
+		return existingCredential(provider, token, userUUID, core.Uuid(parsed))
 	}
 	if payload.CredentialID != nil && *payload.CredentialID != uuid.Nil {
-		return payload.CredentialID, nil
+		return existingCredential(provider, token, userUUID, *payload.CredentialID)
 	}
 	if len(payload.CredentialSecret) == 0 {
 		return nil, nil

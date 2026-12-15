@@ -182,12 +182,22 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 		// A kubernetes context's connection ID is deterministic, so re-importing
 		// the same cluster collides here. Keep the existing connection's status
 		// (and, for Kubernetes, its metadata) and return *that* record, rather
-		// than the caller's transient payload — which previously surfaced a
+		// than the caller's transient payload - which previously surfaced a
 		// stale/empty status on re-import.
 		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err == nil {
 			// Only the columns changed below are written: the row read above
 			// may already be stale, and writing it back whole would overwrite
 			// a status another request set in the meantime.
+			// An id names one connection of one kind. Re-registering it as
+			// another kind would apply that kind's rules (replace or keep
+			// metadata, relink the credential) to a row whose kind stays as
+			// stored, leaving its kind at odds with its details. A missing
+			// kind on either side is not a conflict: an omitted kind keeps the
+			// stored one and an empty stored kind is repaired below.
+			if existingConnection.Kind != "" && connection.Kind != "" && !strings.EqualFold(existingConnection.Kind, connection.Kind) {
+				return fmt.Errorf("connection %s is stored as kind %q and cannot be re-registered as kind %q", connection.ID, existingConnection.Kind, connection.Kind)
+			}
+
 			var columns []string
 			set := func(column string) { columns = append(columns, column) }
 
@@ -253,9 +263,12 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 				}
 			}
 			// Status is the connection state machine's to change. The one
-			// exception repairs a row stored with no status at all, and the
-			// condition makes it a no-op once any status is set.
-			if connection.Status != "" {
+			// exception repairs a row read with no status at all. It is
+			// skipped otherwise: a write on every re-import would take
+			// SQLite's write lock even when it changes nothing, and fail if
+			// another writer committed since the read. The SQL condition still
+			// guards a status set after the read.
+			if existingConnection.Status == "" && connection.Status != "" {
 				if err := tx.Model(&connections.Connection{}).
 					Where("id = ? AND (status = '' OR status IS NULL)", connection.ID).
 					Update("status", connection.Status).Error; err != nil {

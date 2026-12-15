@@ -49,7 +49,8 @@ func ErrProviderUnavailable() error {
 
 // ErrMissingConnectionID reports a register request without a connection id.
 // The id names the connection every later step reads back, so registering
-// without one would store a connection nothing can find.
-func ErrMissingConnectionID(name string) error {
-	return errors.New(ErrMissingConnectionIDCode, errors.Alert, []string{fmt.Sprintf("Unable to register the connection %q: it has no id.", name)}, []string{"The register request carried no connection id, or the nil id."}, []string{"The client did not assign the connection an id before registering it."}, []string{"Send the register and connect requests with the same non-nil connection id."})
+// without one would store a connection nothing can find. Its descriptions are
+// literals so the generated error reference carries them.
+func ErrMissingConnectionID() error {
+	return errors.New(ErrMissingConnectionIDCode, errors.Alert, []string{"Unable to register a connection without an id."}, []string{"The register request carried no connection id, or the nil id."}, []string{"The client did not assign the connection an id before registering it."}, []string{"Send the register and connect requests with the same non-nil connection id."})
 }
