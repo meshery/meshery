@@ -30,6 +30,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           echo "=== Badge Award Automation ==="
+          if [ -z "$BADGE_NAME" ] || [[ "$BADGE_NAME" =~ [\"\\[:cntrl:]] ]]; then
+            echo "::error::Invalid badge_name: must be non-empty and cannot contain quotes, backslashes, or control characters."
+            exit 1
+          fi
           echo "Badge: $BADGE_NAME"
           echo "Issues: $ISSUE_NUMBERS"
           echo ""
@@ -77,6 +81,18 @@ jobs:
             done
           done
           
+          # Drop malformed emails before they reach the YAML double-quoted
+          # Slack payload below.
+          valid_emails_file="$(mktemp)"
+          while IFS= read -r email; do
+            if [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+              printf '%s\n' "$email" >> "$valid_emails_file"
+            else
+              echo "::warning::Ignoring malformed Signed-off-by email: $(printf '%q' "$email")"
+            fi
+          done < "$emails_file"
+          mv "$valid_emails_file" "$emails_file"
+
           # Process results
           if [ -s "$emails_file" ]; then
             # Remove duplicates
