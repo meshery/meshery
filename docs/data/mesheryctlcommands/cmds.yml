@@ -448,7 +448,7 @@ system-token:
     create:
       name: create
       description: Create a token in your meshconfig
-      usage: mesheryctl system token create [token-name] [flags]
+      usage: mesheryctl system token create <token-name> [flags]
       example: |
         mesheryctl system token create my-token
           mesheryctl system token create my-token -f [token-path] --set
@@ -456,20 +456,20 @@ system-token:
         filepath:
           name: --filepath, -f
           description: Add the token location. Defaults to auth.json
-          usage: mesheryctl system token create [token-name] -f [token-path]
+          usage: mesheryctl system token create <token-name> -f [token-path]
         set:
           name: --set, -s
           description: Set as current token
-          usage: mesheryctl system token create [token-name] --set
+          usage: mesheryctl system token create <token-name> --set
     delete:
       name: delete
       description: Delete a token from your meshconfig
-      usage: mesheryctl system token delete [token-name]
+      usage: mesheryctl system token delete <token-name>
       example: mesheryctl system token delete my-token
     set:
       name: set
       description: Set token for current context or the context given with --context
-      usage: mesheryctl system token set [token-name]
+      usage: mesheryctl system token set <token-name>
       example: mesheryctl system token set my-token
     list:
       name: list

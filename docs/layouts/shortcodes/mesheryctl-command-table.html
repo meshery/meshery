@@ -1,8 +1,8 @@
 {{- $command_name := .Get "command" -}}
 {{- $commands := hugo.Data.mesheryctlcommands.cmds -}}
 {{- $command := index $commands $command_name -}}
-{{- /* Nested system commands are keyed like "system-token" in the data file but live at system/token */ -}}
-{{- $command_dir := replace $command_name "-" "/" -}}
+{{- /* Nested system commands are keyed like "system-token" in the data file but live at system/token. Only the system- prefix is rewritten, so other hyphenated keys keep their own path. */ -}}
+{{- $command_dir := replaceRE "^system-" "system/" $command_name -}}
 
 <table class="mesheryctl-reference-table">
 <thead>
