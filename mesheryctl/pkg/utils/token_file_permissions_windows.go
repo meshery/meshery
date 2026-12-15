@@ -455,17 +455,21 @@ func isUnsupportedRenameClassError(err error) bool {
 		errors.Is(err, windows.ERROR_INVALID_NAME)
 }
 
+// Rename flags for the two classes replaceTokenFile uses. FILE_RENAME_INFO's
+// first member is a BOOLEAN ReplaceIfExists in a union with FileRenameInfoEx's
+// DWORD Flags, so 1 means ReplaceIfExists for the standard class too.
+const (
+	fileRenameStandardReplaceIfExists = 1
+	fileRenameExFlags                 = 0x1 | 0x2 // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
+)
+
 func replaceTokenFileEx(file *os.File, name []uint16) error {
-	const replaceIfExists = 0x1
-	const posixSemantics = 0x2
-	buffer := newFileRenameInfo(replaceIfExists|posixSemantics, name)
+	buffer := newFileRenameInfo(fileRenameExFlags, name)
 	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfoEx, &buffer[0], uint32(len(buffer)))
 }
 
 func replaceTokenFileStandard(file *os.File, name []uint16) error {
-	// FILE_RENAME_INFO's first member is a BOOLEAN ReplaceIfExists in a union
-	// with FileRenameInfoEx's DWORD Flags, so 1 sets ReplaceIfExists.
-	buffer := newFileRenameInfo(1, name)
+	buffer := newFileRenameInfo(fileRenameStandardReplaceIfExists, name)
 	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfo, &buffer[0], uint32(len(buffer)))
 }
 
@@ -488,7 +492,7 @@ type fileRenameInfo struct {
 // and the real destination kept its old content.
 func newFileRenameInfo(flags uint32, name []uint16) []byte {
 	offset := int(unsafe.Offsetof(fileRenameInfo{}.FileName))
-	buffer := make([]byte, offset+(len(name)+1)*2)
+	buffer := make([]byte, offset+(len(name)+1)*2) // zeroed, so the final uint16 is the NUL terminator
 	entry := (*fileRenameInfo)(unsafe.Pointer(&buffer[0]))
 	entry.Flags = flags
 	entry.FileNameLength = uint32(len(name) * 2)

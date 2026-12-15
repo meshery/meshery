@@ -1034,8 +1034,8 @@ func TestWriteTokenFileRenameStopsAtDestinationName(t *testing.T) {
 		class uint32
 		flags uint32
 	}{
-		{"FileRenameInfo", windows.FileRenameInfo, 1},
-		{"FileRenameInfoEx", windows.FileRenameInfoEx, 0x1 | 0x2},
+		{"FileRenameInfo", windows.FileRenameInfo, fileRenameStandardReplaceIfExists},
+		{"FileRenameInfoEx", windows.FileRenameInfoEx, fileRenameExFlags},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1073,6 +1073,8 @@ func TestWriteTokenFileRenameStopsAtDestinationName(t *testing.T) {
 			for i := len(buffer); i < len(padded); i += 2 {
 				padded[i] = 'X'
 			}
+			// Pass len(buffer), not len(padded): the X padding stands in for
+			// whatever memory follows the real rename buffer.
 			if err := windows.SetFileInformationByHandle(handle, tc.class, &padded[0], uint32(len(buffer))); err != nil {
 				t.Fatalf("rename: %v", err)
 			}
