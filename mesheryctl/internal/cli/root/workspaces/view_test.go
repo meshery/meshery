@@ -185,29 +185,31 @@ func TestViewWorkspaceMissingDetails(t *testing.T) {
 	const id = "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b"
 	const org = "da154170-4582-46d7-8c0f-ea5f1964776d"
 	for _, lookup := range []string{id, "example"} {
-		t.Run(lookup, func(t *testing.T) {
-			utils.SetupContextEnv(t)
-			utils.StartMockery(t)
-			defer utils.StopMockery(t)
-			mesheryctlflags.InitValidators(WorkSpaceCmd)
-			defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+		for _, body := range []string{"null", "{}"} {
+			t.Run(lookup+"/"+body, func(t *testing.T) {
+				utils.SetupContextEnv(t)
+				utils.StartMockery(t)
+				defer utils.StopMockery(t)
+				mesheryctlflags.InitValidators(WorkSpaceCmd)
+				defer utils.ResetCommandFlags(WorkSpaceCmd, t)
 
-			httpmock.RegisterRegexpResponder("GET", regexp.MustCompile("/"+workspacesApiPath+"[?]"),
-				httpmock.NewStringResponder(http.StatusOK, `{"totalCount":1,"workspaces":[{"id":"`+id+`","name":"example"}]}`))
-			httpmock.RegisterRegexpResponder("GET", regexp.MustCompile("/"+workspacesApiPath+"/"+id+"[?]"),
-				httpmock.NewStringResponder(http.StatusOK, "null"))
+				httpmock.RegisterRegexpResponder("GET", regexp.MustCompile("/"+workspacesApiPath+"[?]"),
+					httpmock.NewStringResponder(http.StatusOK, `{"totalCount":1,"workspaces":[{"id":"`+id+`","name":"example"}]}`))
+				httpmock.RegisterRegexpResponder("GET", regexp.MustCompile("/"+workspacesApiPath+"/"+id+"[?]"),
+					httpmock.NewStringResponder(http.StatusOK, body))
 
-			var out bytes.Buffer
-			WorkSpaceCmd.SetOut(&out)
-			defer WorkSpaceCmd.SetOut(nil)
-			WorkSpaceCmd.SetArgs([]string{"view", lookup, "--orgId", org, "-o", "json"})
-			defer WorkSpaceCmd.SetArgs(nil)
-			if err := WorkSpaceCmd.Execute(); err != nil {
-				t.Fatal(err)
-			}
-			if want := "No workspace(s) found for the given name or ID: " + lookup + "\n"; out.String() != want {
-				t.Fatalf("got %q, want %q", out.String(), want)
-			}
-		})
+				var out bytes.Buffer
+				WorkSpaceCmd.SetOut(&out)
+				defer WorkSpaceCmd.SetOut(nil)
+				WorkSpaceCmd.SetArgs([]string{"view", lookup, "--orgId", org, "-o", "json"})
+				defer WorkSpaceCmd.SetArgs(nil)
+				if err := WorkSpaceCmd.Execute(); err != nil {
+					t.Fatal(err)
+				}
+				if want := "No workspace(s) found for the given name or ID: " + lookup + "\n"; out.String() != want {
+					t.Fatalf("got %q, want %q", out.String(), want)
+				}
+			})
+		}
 	}
 }
