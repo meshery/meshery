@@ -122,6 +122,34 @@ func TestInstallExtensionAfterRestartKeepsPreviouslyInstalledExtensions(t *testi
 	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(afterRestart))
 }
 
+func TestExtensionMutationPersistenceFailureRestoresInMemoryState(t *testing.T) {
+	f := newExtensionRestartFixture(t)
+	require.Equal(t, http.StatusOK, f.install(f.restart(), "kanvas").Code)
+	provider := f.restart()
+	db := f.persister.DB.DB
+	require.NoError(t, db.Exec(`
+		CREATE TRIGGER reject_capabilities_update
+		BEFORE UPDATE ON user_capabilities
+		BEGIN
+			SELECT RAISE(FAIL, 'capabilities write rejected');
+		END
+	`).Error)
+
+	installResponse := f.install(provider, "snapshot")
+	require.Equal(t, http.StatusInternalServerError, installResponse.Code)
+	require.Equal(t, []string{"kanvas"}, f.shown(provider),
+		"a failed install must leave the restored extension list unchanged")
+
+	removeResponse := f.remove(provider, "kanvas")
+	require.Equal(t, http.StatusInternalServerError, removeResponse.Code)
+	require.Equal(t, []string{"kanvas"}, f.shown(provider),
+		"a failed removal must leave the restored extension list unchanged")
+
+	require.NoError(t, db.Exec("DROP TRIGGER reject_capabilities_update").Error)
+	require.Equal(t, http.StatusOK, f.install(provider, "snapshot").Code)
+	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(provider))
+}
+
 func TestExtensionMutationAndPersistenceAreSerialized(t *testing.T) {
 	provider := &models.DefaultLocalProvider{}
 	provider.Initialize()

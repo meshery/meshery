@@ -255,7 +255,23 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 func (l *DefaultLocalProvider) WithExtensionMutation(update func() error) error {
 	l.extensionMutationMu.Lock()
 	defer l.extensionMutationMu.Unlock()
-	return update()
+	if err := l.RestoreExtensions(); err != nil {
+		return err
+	}
+
+	l.mu.RLock()
+	navigator := append(NavigatorExtensions(nil), l.Extensions.Navigator...)
+	account := append(AccountExtensions(nil), l.Extensions.Account...)
+	l.mu.RUnlock()
+
+	if err := update(); err != nil {
+		l.mu.Lock()
+		l.Extensions.Navigator = navigator
+		l.Extensions.Account = account
+		l.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // Initialize will initialize the local provider
