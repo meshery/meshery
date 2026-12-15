@@ -254,7 +254,9 @@ const (
 func TestAreMesheryComponentsRunning(t *testing.T) {
 	t.Run("docker without a reachable daemon reports not running", func(t *testing.T) {
 		IsolateMesheryHome(t)
-		t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "no-docker.sock"))
+		// Keep the path short and fixed: a unix socket path over ~108 bytes (easy
+		// to reach through t.TempDir and this subtest's name) aborts the process.
+		t.Setenv("DOCKER_HOST", "unix:///nonexistent/no-docker.sock")
 		// Ps loads the compose file before it contacts Docker, so a missing
 		// file would fail the check without ever trying the socket.
 		composeFile := filepath.Join(t.TempDir(), "meshery.yaml")
