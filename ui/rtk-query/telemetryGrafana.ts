@@ -163,8 +163,16 @@ const telemetryGrafanaApi = api.injectEndpoints({
         url: mesheryApiPath(`${base(connectionID)}/pinned`),
         method: 'GET',
         credentials: 'include',
+        timeout: 60000,
         validateStatus: (response, body) => response.ok && isPinnedBoardList(body),
       }),
+      transformErrorResponse: (error) =>
+        error.status === 200
+          ? {
+              ...error,
+              error: 'Saved dashboard list failed validation. Retry or repair invalid pins.',
+            }
+          : error,
       providesTags: (_result, _err, arg) => [{ type: TAGS.PINNED_BOARDS, id: arg.connectionID }],
     }),
 
