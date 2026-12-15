@@ -1457,10 +1457,10 @@ func TestEdgeNonBindingAndWalletPoliciesEnforceSelectorSetDeny(t *testing.T) {
 
 	svc := makeMatchComp("svc-1", "Service", "default", "github")
 	pod := makeMatchComp("pod-1", "Pod", "default", "github")
-	podTpl := makeMatchComp("podtpl-1", "PodTemplate", "default", "github")
+	cm := makeMatchComp("cm-1", "ConfigMap", "default", "github")
 	deploy := makeMatchComp("deploy-1", "Deployment", "default", "github")
 	design := &pattern.PatternFile{
-		Components: []*component.ComponentDefinition{svc, pod, podTpl, deploy},
+		Components: []*component.ComponentDefinition{svc, pod, cm, deploy},
 	}
 
 	makeSel := func(kind string, patch *relationship.RelationshipDefinitionSelectorsPatch) relationship.SelectorItem {
@@ -1501,7 +1501,7 @@ func TestEdgeNonBindingAndWalletPoliciesEnforceSelectorSetDeny(t *testing.T) {
 	}
 
 	for _, tc := range policies {
-		t.Run(tc.name+"/deny_blocks_pod_allows_podtemplate_and_deployment", func(t *testing.T) {
+		t.Run(tc.name+"/deny_blocks_pod_allows_configmap_and_deployment", func(t *testing.T) {
 			relDef := &relationship.RelationshipDefinition{
 				ID:               uuid.Must(uuid.NewV4()),
 				Kind:             tc.kind,
@@ -1523,7 +1523,7 @@ func TestEdgeNonBindingAndWalletPoliciesEnforceSelectorSetDeny(t *testing.T) {
 
 			got := tc.policy.IdentifyRelationship(relDef, design)
 			if len(got) != 2 {
-				t.Fatalf("expected 2 relationships (Service->PodTemplate, Service->Deployment), got %d", len(got))
+				t.Fatalf("expected 2 relationships (Service->ConfigMap, Service->Deployment), got %d", len(got))
 			}
 			for _, rel := range got {
 				if toComponentID(rel) == pod.ID.String() {
@@ -1668,10 +1668,10 @@ func TestHierarchicalParentChildPolicy_DenyScopedPerSelectorSet(t *testing.T) {
 	})
 }
 
-func TestIsRelationshipDenied_KindExactAndRegistrant(t *testing.T) {
+func TestIsRelationshipDenied_KindAndRegistrant(t *testing.T) {
 	svcGithub := makeMatchComp("svc", "Service", "default", "github")
 	podGithub := makeMatchComp("pod", "Pod", "default", "github")
-	podTplGithub := makeMatchComp("podtpl", "PodTemplate", "default", "github")
+	deployGithub := makeMatchComp("deploy", "Deployment", "default", "github")
 	podArtifacthub := makeMatchComp("pod-ah", "Pod", "default", "artifacthub")
 	podNoReg := makeMatchComp("pod-noreg", "Pod", "default", "")
 	podModelFallback := newTestComponent("pod-model", "Pod")
@@ -1698,6 +1698,25 @@ func TestIsRelationshipDenied_KindExactAndRegistrant(t *testing.T) {
 		}
 	}
 
+	omittedKindDeny := &relationship.Selector{
+		From: []relationship.SelectorItem{
+			{
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+		To: []relationship.SelectorItem{
+			{
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+	}
+
 	tests := []struct {
 		name     string
 		from     *component.ComponentDefinition
@@ -1713,18 +1732,32 @@ func TestIsRelationshipDenied_KindExactAndRegistrant(t *testing.T) {
 			expected: true,
 		},
 		{
-			name:     "exact kind does not prefix-match PodTemplate",
+			name:     "non-matching kind not denied",
 			from:     svcGithub,
-			to:       podTplGithub,
+			to:       deployGithub,
 			deny:     makeDeny("Service", "Pod", "github"),
 			expected: false,
 		},
 		{
-			name:     "wildcard kind matches PodTemplate",
+			name:     "wildcard kind matches Deployment",
 			from:     svcGithub,
-			to:       podTplGithub,
+			to:       deployGithub,
 			deny:     makeDeny("Service", "*", "github"),
 			expected: true,
+		},
+		{
+			name:     "omitted kind matches on model and registrant",
+			from:     svcGithub,
+			to:       podGithub,
+			deny:     omittedKindDeny,
+			expected: true,
+		},
+		{
+			name:     "omitted kind does not deny when registrant differs",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     omittedKindDeny,
+			expected: false,
 		},
 		{
 			name:     "different registrant kind not denied",
@@ -1775,7 +1808,7 @@ func TestIsRelationshipDenied_KindExactAndRegistrant(t *testing.T) {
 func TestFeasibleRelationshipSelectorBetween_UsesIsRelationshipDenied(t *testing.T) {
 	svcGithub := makeMatchComp("svc", "Service", "default", "github")
 	podGithub := makeMatchComp("pod", "Pod", "default", "github")
-	podTplGithub := makeMatchComp("podtpl", "PodTemplate", "default", "github")
+	deployGithub := makeMatchComp("deploy", "Deployment", "default", "github")
 	podArtifacthub := makeMatchComp("pod-ah", "Pod", "default", "artifacthub")
 
 	rel := &relationship.RelationshipDefinition{
@@ -1816,11 +1849,51 @@ func TestFeasibleRelationshipSelectorBetween_UsesIsRelationshipDenied(t *testing
 	if ss := feasibleRelationshipSelectorBetween(svcGithub, podGithub, rel); ss != nil {
 		t.Errorf("expected Service(github)->Pod(github) to be denied, got %+v", ss)
 	}
-	if ss := feasibleRelationshipSelectorBetween(svcGithub, podTplGithub, rel); ss == nil {
-		t.Errorf("expected Service(github)->PodTemplate(github) to be feasible (not blocked by deny.to.kind=Pod)")
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, deployGithub, rel); ss == nil {
+		t.Errorf("expected Service(github)->Deployment(github) to be feasible (not blocked by deny.to.kind=Pod)")
 	}
 	if ss := feasibleRelationshipSelectorBetween(svcGithub, podArtifacthub, rel); ss == nil {
 		t.Errorf("expected Service(github)->Pod(artifacthub) to be feasible (not blocked by deny registrant=github)")
+	}
+
+	omittedKindRel := &relationship.RelationshipDefinition{
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{Kind: strPtr("Service"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+					To: []relationship.SelectorItem{
+						{Kind: strPtr("*"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podGithub, omittedKindRel); ss != nil {
+		t.Errorf("expected Service(github)->Pod(github) to be denied when deny omits kind, got %+v", ss)
+	}
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podArtifacthub, omittedKindRel); ss == nil {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be feasible when deny omits kind for registrant=github")
 	}
 }
 

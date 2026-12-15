@@ -116,8 +116,7 @@ func selectorAndComponentKindMatches(sel relationship.SelectorItem, comp *compon
 	if comp == nil {
 		return false
 	}
-	selKind := selectorItemKind(sel)
-	return selKind != "" && (selKind == "*" || comp.Component.Kind == selKind)
+	return matchName(comp.Component.Kind, selectorItemKind(sel))
 }
 
 func selectorAndComponentModelMatches(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
