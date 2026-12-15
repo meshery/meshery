@@ -284,8 +284,12 @@ func main() {
 	// Local remote provider is initalized here.
 	lProv.Initialize()
 	// Initialize leaves the extension list empty; bring back what was installed
-	// before the last restart so it matches the stored capabilities.
-	lProv.RestoreExtensions()
+	// before the last restart so it matches the stored capabilities. A failure
+	// is not fatal: installing and removing extensions retry the restore and
+	// refuse to run until it succeeds.
+	if err := lProv.RestoreExtensions(); err != nil {
+		log.Warn(err)
+	}
 
 	hc := &models.HandlerConfig{
 		Providers:              provs,

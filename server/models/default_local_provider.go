@@ -75,6 +75,12 @@ type DefaultLocalProvider struct {
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
 	downloadMu sync.Mutex
+	// restoreMu serializes restoring the stored extensions, so a retry can never
+	// replace changes made after an earlier restore succeeded.
+	restoreMu sync.Mutex
+	// extensionsRestored is true once the stored extensions were loaded, or
+	// there was nothing to load. Guarded by restoreMu.
+	extensionsRestored bool
 }
 
 // LocalProviderName is the canonical name of the built-in local provider.
@@ -90,6 +96,9 @@ const (
 func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl string, extensionMetadata map[string]interface{}) error {
 	if extensionMetadata == nil {
 		return fmt.Errorf("InstallExtension called with nil extensionMetadata")
+	}
+	if err := l.RestoreExtensions(); err != nil {
+		return err
 	}
 
 	extType = strings.ToLower(strings.TrimSpace(extType))
@@ -195,6 +204,9 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 	if title == "" {
 		return fmt.Errorf("RemoveExtension called with empty title")
 	}
+	if err := l.RestoreExtensions(); err != nil {
+		return err
+	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -260,22 +272,41 @@ func (l *DefaultLocalProvider) Initialize() {
 // the provider. Initialize starts every process with an empty extension list,
 // while the capabilities endpoint serves the stored copy. Without this the two
 // disagree after a restart: an extension that is shown as installed cannot be
-// removed, and the next install overwrites the stored copy without it. If there
-// is no stored copy, or it cannot be read, the provider is left as Initialize
-// set it up.
-func (l *DefaultLocalProvider) RestoreExtensions() {
+// removed, and the next install overwrites the stored copy without it.
+//
+// It returns an error if the stored copy exists but cannot be read. In that
+// case InstallExtension and RemoveExtension retry it and refuse to run until it
+// succeeds, so they never work from a list that is missing what is stored. Once
+// it has succeeded, further calls do nothing.
+func (l *DefaultLocalProvider) RestoreExtensions() error {
+	l.restoreMu.Lock()
+	defer l.restoreMu.Unlock()
+	if l.extensionsRestored {
+		return nil
+	}
+
+	// Without a database nothing is stored, so there is nothing to restore.
+	if l.UserCapabilitiesPersister == nil || l.UserCapabilitiesPersister.DB == nil {
+		l.extensionsRestored = true
+		return nil
+	}
+
 	stored, err := l.ReadCapabilitiesForUser(LocalProviderUserID.String())
 	if err != nil {
-		if l.Log != nil && meshkiterrors.GetCode(err) != ErrResultNotFoundCode {
-			l.Log.Warn(err)
+		if meshkiterrors.GetCode(err) != ErrResultNotFoundCode {
+			return fmt.Errorf("restore stored extensions: %w", err)
 		}
-		return
+		// First run, or nothing was installed yet.
+		l.extensionsRestored = true
+		return nil
 	}
 
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.Extensions.Navigator = append(NavigatorExtensions{}, stored.Extensions.Navigator...)
 	l.Extensions.Account = append(AccountExtensions{}, stored.Extensions.Account...)
+	l.mu.Unlock()
+	l.extensionsRestored = true
+	return nil
 }
 
 // Name - Returns Provider's friendly name

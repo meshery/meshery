@@ -57,7 +57,7 @@ func (f *extensionRestartFixture) restart() *models.DefaultLocalProvider {
 	lp := &models.DefaultLocalProvider{UserCapabilitiesPersister: f.persister, Log: log}
 	// Same two steps as server startup in cmd/main.go.
 	lp.Initialize()
-	lp.RestoreExtensions()
+	require.NoError(f.t, lp.RestoreExtensions())
 	return lp
 }
 
