@@ -1,8 +1,8 @@
 ---
 title: Managing Connections
-aliases: 
-- /tasks/lifecycle-management
-- /guides/infrastructure-management/managing-connections
+aliases:
+  - /tasks/lifecycle-management
+  - /guides/infrastructure-management/managing-connections
 categories: [infrastructure]
 description: Find, inspect, transition, reconfigure, and remove the Connections Meshery manages, from Meshery UI or mesheryctl.
 ---
@@ -20,6 +20,7 @@ Every cluster, metrics server, and source that Meshery manages is a [Connection]
 Open **Lifecycle → Connections**. The table lists each Connection with its **Name**, **Environments**, **Kind**, **Category**, **Status**, and timestamps. Search by name, or filter the table by kind and status. Click a Kubernetes Connection's row to expand it and see its server, its Operator, MeshSync, and Broker status, and its [Diagnostics]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#diagnostics" >}}).
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
+
 ```bash
 mesheryctl connection list
 mesheryctl connection list --kind kubernetes --status connected
@@ -35,12 +36,12 @@ mesheryctl connection view <connection-name|connection-id> --output-format json
 
 The **Status** column holds a selector for each Connection. Choose the state you want, then confirm the transition. The selector only offers transitions that the Connection's kind allows, and you need permission to change Connection state. Common transitions:
 
-| Goal | Choose | Result |
-|---|---|---|
-| Start managing a discovered or registered Connection | **Connected** | Meshery connects and, for a Kubernetes cluster, starts MeshSync. |
-| Stop managing it but keep it | **Disconnected** | Meshery disconnects. Reconnect it later from the same selector. |
-| Stop Meshery from rediscovering it | **Ignored** | Meshery keeps the Connection on record and leaves it alone. |
-| Remove it | **Deleted** | Meshery deletes the Connection. You cannot transition it again. |
+| Goal                                                 | Choose           | Result                                                           |
+| ---------------------------------------------------- | ---------------- | ---------------------------------------------------------------- |
+| Start managing a discovered or registered Connection | **Connected**    | Meshery connects and, for a Kubernetes cluster, starts MeshSync. |
+| Stop managing it but keep it                         | **Disconnected** | Meshery disconnects. Reconnect it later from the same selector.  |
+| Stop Meshery from rediscovering it                   | **Ignored**      | Meshery keeps the Connection on record and leaves it alone.      |
+| Remove it                                            | **Deleted**      | Meshery deletes the Connection. You cannot transition it again.  |
 
 The **Status** filter also lists **Maintenance**, but no current Connection kind offers a transition into it.
 
@@ -65,9 +66,11 @@ Use the **Environments** column to assign a Connection to one or more [Environme
 Set the Connection's **Status** to **Deleted** and confirm.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
+
 ```bash
 mesheryctl connection delete <connection-id>
 ```
+
 {{% /tab %}}
 {{< /tabpane >}}
 

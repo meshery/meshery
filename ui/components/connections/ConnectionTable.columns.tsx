@@ -316,14 +316,17 @@ export const useConnectionColumns = ({
                           getColumnValue(tableMeta.rowData, 'name', nextColumns),
                           cleanedEnvs,
                           selected.filter(
-                            (environment) => canCreateAndAssignEnvironment || !environment.__isNew__,
+                            (environment) =>
+                              canCreateAndAssignEnvironment || !environment.__isNew__,
                           ),
                           unselected,
                         );
                       }}
                       options={environmentOptions}
                       value={cleanedEnvs}
-                      placeholder={canCreateAndAssignEnvironment ? 'Select or create...' : 'Select...'}
+                      placeholder={
+                        canCreateAndAssignEnvironment ? 'Select or create...' : 'Select...'
+                      }
                       isValidNewOption={canCreateAndAssignEnvironment ? undefined : () => false}
                       noOptionsMessage={({ inputValue }) =>
                         canCreateAndAssignEnvironment && inputValue?.trim()
