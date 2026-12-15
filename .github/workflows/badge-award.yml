@@ -82,10 +82,12 @@ jobs:
           done
           
           # Drop malformed emails before they reach the YAML double-quoted
-          # Slack payload below.
+          # Slack payload below. Allow YAML-safe RFC atext characters in the
+          # local part; quotes, backslashes, and control characters stay out.
+          email_pattern='^[A-Za-z0-9.!#$%&'\''*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
           valid_emails_file="$(mktemp)"
           while IFS= read -r email; do
-            if [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+            if [[ "$email" =~ $email_pattern ]]; then
               printf '%s\n' "$email" >> "$valid_emails_file"
             else
               echo "::warning::Ignoring malformed Signed-off-by email: $(printf '%q' "$email")"
