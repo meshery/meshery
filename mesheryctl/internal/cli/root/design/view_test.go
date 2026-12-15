@@ -351,6 +351,11 @@ func TestDesignViewAllRejectsIncompleteResponses(t *testing.T) {
 			`{"totalCount":4,"patterns":[{"id":"exported-b"},{"id":"exported-c"}]}`,
 			`{"totalCount":3,"patterns":[]}`,
 		}, http.StatusOK},
+		{"last page short of the reported total", "incomplete design list: received 3 designs, but the server reported 4", []string{
+			`{"page":0,"pageSize":2,"totalCount":4,"patterns":[{"id":"exported-a"},{"id":"exported-b"}]}`,
+			`{"page":1,"pageSize":2,"totalCount":4,"patterns":[{"id":"exported-c"}]}`,
+			`{"page":2,"pageSize":2,"totalCount":0,"patterns":[]}`,
+		}, http.StatusOK},
 		{"missing next total", "totalCount", []string{
 			`{"totalCount":2,"patterns":[{"id":"exported-a"}]}`,
 			`{"patterns":[{"id":"exported-b"}]}`,
