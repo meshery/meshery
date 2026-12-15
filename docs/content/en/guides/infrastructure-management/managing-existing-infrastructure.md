@@ -106,12 +106,12 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
    mesheryctl system check --operator
    ```
 
-   See [what the Operator check verifies][operator-check].
+   See [what the Operator check verifies]({{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md#check-one-part-of-a-deployment" >}}).
 
    For deeper, kubectl-level checks (MeshSync's `/healthz` and `/readyz`
    probes, `BROKER_URL` wiring), see
-   [MeshSync's common tasks][meshsync-tasks] and the
-   [troubleshooting guide][operator-troubleshooting].
+   [MeshSync's common tasks]({{< ref "concepts/architecture/meshsync.md#common-tasks" >}}) and the
+   [troubleshooting guide]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}}).
 4. **Watch the inventory populate.** Your estate appears in Meshery's dashboard and resource views as the initial listing completes - existing resources first, then live updates as your clusters change. On a large estate, give the first sync time to finish before judging completeness. From the CLI:
 
    ```bash
@@ -173,8 +173,3 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 - [Multi-Cluster and Multi-Cloud]({{< ref "installation/production/multi-cluster-and-multi-cloud.md" >}}) - running Meshery across many clusters.
 
 {{< discuss >}}
-
-[meshsync-tasks]: {{< ref "concepts/architecture/meshsync.md#common-tasks" >}}
-[operator-troubleshooting]: {{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}}
-
-[operator-check]: {{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md#check-one-part-of-a-deployment" >}}

@@ -26,13 +26,19 @@ func podFixture(name string, phase v1core.PodPhase, ready bool) v1core.Pod {
 	if ready {
 		status = v1core.ConditionTrue
 	}
-	return v1core.Pod{
+	pod := v1core.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Status: v1core.PodStatus{
 			Phase:      phase,
 			Conditions: []v1core.PodCondition{{Type: v1core.PodReady, Status: status}},
 		},
 	}
+	if name == "meshery-operator-0" {
+		controller := true
+		pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Controller: &controller}}
+		pod.Spec.Containers = []v1core.Container{{Image: "meshery/meshery-operator"}}
+	}
+	return pod
 }
 
 func TestComponentPodStatus(t *testing.T) {
@@ -52,7 +58,7 @@ func TestComponentPodStatus(t *testing.T) {
 		},
 		{
 			name:   "pending operator is not healthy",
-			pods:   []v1core.Pod{podFixture("meshery-operator-0", v1core.PodPending, false)},
+			pods:   []v1core.Pod{podFixture("meshery-operator-0", v1core.PodPending, true)},
 			wantOp: false,
 		},
 		{
@@ -68,7 +74,8 @@ func TestComponentPodStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			op, br, ms := componentPodStatus(tt.pods)
+			ready := componentPodStatus(tt.pods)
+			op, br, ms := ready["meshery-operator"], ready["meshery-broker"], ready["meshery-meshsync"]
 			if op != tt.wantOp || br != tt.wantBr || ms != tt.wantMs {
 				t.Fatalf("got op=%v br=%v ms=%v; want op=%v br=%v ms=%v", op, br, ms, tt.wantOp, tt.wantBr, tt.wantMs)
 			}

@@ -73,24 +73,20 @@ Each of these flags runs only its own check:
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
 
-For each component in the `meshery` namespace, one non-terminating pod with
-the Kubernetes `Ready` condition set to `True` is enough. The check ignores
+For each component in the `meshery` namespace, one non-terminating pod in
+the `Running` phase with `Ready=True` is enough. The check ignores
 Job pods (including Helm hooks) and Meshery Server pods, even when their
 names resemble a component's name.
 
 The check fails if no ready Meshery Operator pod is controlled by a
-ReplicaSet. With Helm naming overrides,
-the check recognizes the current chart's manager container through its
-chart-managed `ENABLE_WEBHOOKS` variable. A legacy chart using both
-`fullnameOverride` and `nameOverride` can use the stock image repository
-(`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`) for
-detection. For a legacy installation using a private mirror, keep either the
-`meshery-operator-` pod name prefix or the `meshery-operator` value for the
-`app.kubernetes.io/name` label. The check then recognizes an image mirrored
-under `meshery/meshery-operator` or a container running `/manager`, even if
-you customize both the mirror path and the container name.
+ReplicaSet. With both Helm names overridden, use the stock Operator image
+repository (`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`),
+or keep the `meshery/meshery-operator` repository path in the mirror and use
+the standard `manager` container running `/manager`. For a custom mirror
+path, keep the `meshery-operator-` pod name prefix or the `meshery-operator`
+value for `app.kubernetes.io/name`, along with the `/manager` command.
 
-After the Operator passes, the check warns if MeshSync or the Broker has
+After the Operator passes, the check counts a failure for each dependency with
 no ready pods. A ready Broker pod also triggers a check of the Broker custom
 resource's advertised endpoints.
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -17,6 +18,8 @@ import (
 )
 
 func TestOperatorHealthChecksPodReadiness(t *testing.T) {
+	previousFailure := failure
+	t.Cleanup(func() { failure = previousFailure })
 	const (
 		operatorReplicaSet = "meshery-operator-75d8b57bbb"
 		operatorName       = operatorReplicaSet + "-p8kj7"
@@ -69,10 +72,15 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	overriddenOperator.Labels["app.kubernetes.io/name"] = "operator-manager"
 	overriddenOperator.Spec.Containers = []corev1.Container{{
 		Name:    "manager",
-		Image:   "registry.example.com/operator:v1.0.0",
+		Image:   "meshery/meshery-operator:v1.0.0",
 		Command: []string{"/manager"},
 		Env:     []corev1.EnvVar{{Name: "ENABLE_WEBHOOKS", Value: "true"}},
 	}}
+	unrelatedOperator := *overriddenOperator.DeepCopy()
+	unrelatedOperator.Name = "other-operator-75d8b57bbb-p8kj7"
+	unrelatedOperator.Labels["app.kubernetes.io/name"] = "other-operator"
+	unrelatedOperator.OwnerReferences[0].Name = "other-operator-75d8b57bbb"
+	unrelatedOperator.Spec.Containers[0].Image = "registry.example.com/other/operator:v1.0.0"
 	legacyOverriddenOperator := *overriddenOperator.DeepCopy()
 	legacyOverriddenOperator.Spec.Containers[0].Image = "meshery/meshery-operator:stable-latest"
 	legacyOverriddenOperator.Spec.Containers[0].Env = nil
@@ -113,6 +121,7 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		name      string
 		pods      []corev1.Pod
 		wantError string
+		wantCode  string
 		wantLogs  []string
 	}{
 		{
@@ -171,19 +180,28 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 			wantLogs: []string{"Meshery Operator is running"},
 		},
 		{
+			name:      "ready unrelated operator alongside a crash-looping Meshery Operator",
+			pods:      []corev1.Pod{unrelatedOperator, crashingOperator},
+			wantError: "Meshery Operator has no ready pods",
+			wantCode:  ErrOperatorPodsUnreadyCode,
+		},
+		{
 			name:      "ready Helm hook alongside crash-looping pods",
 			pods:      []corev1.Pod{crashingOperator, readyHook("meshery-operator"), crashingPod(meshSyncName), crashingPod("meshery-nats-0")},
-			wantError: "!! Meshery Operator has no ready pods",
+			wantError: "Meshery Operator has no ready pods",
+			wantCode:  ErrOperatorPodsUnreadyCode,
 		},
 		{
 			name:      "ready server with an operator pod-name prefix",
 			pods:      []corev1.Pod{crashingRenamedOperator, readyServer("meshery-operator-console", "meshery-operator-console")},
-			wantError: "!! Meshery Operator has no ready pods",
+			wantError: "Meshery Operator has no ready pods",
+			wantCode:  ErrOperatorPodsUnreadyCode,
 		},
 		{
 			name:      "ready server with the operator app label",
 			pods:      []corev1.Pod{crashingRenamedOperator, readyServer("meshery-console", "meshery-operator")},
-			wantError: "!! Meshery Operator has no ready pods",
+			wantError: "Meshery Operator has no ready pods",
+			wantCode:  ErrOperatorPodsUnreadyCode,
 		},
 		{
 			name:     "ready server with a meshery-meshsync prefix",
@@ -202,12 +220,14 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		},
 		{
 			name:      "missing pods",
-			wantError: "!! Meshery Operator is not running",
+			wantError: "Meshery Operator is not running",
+			wantCode:  ErrOperatorPodsMissingCode,
 		},
 		{
 			name:      "terminating operator pod",
 			pods:      []corev1.Pod{terminatingPod},
-			wantError: "!! Meshery Operator has no ready pods",
+			wantError: "Meshery Operator has no ready pods",
+			wantCode:  ErrOperatorPodsUnreadyCode,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,7 +273,8 @@ current-context: test
 			if tc.wantError == "" {
 				require.NoError(t, err)
 			} else {
-				require.EqualError(t, err, tc.wantError)
+				require.ErrorContains(t, err, tc.wantError)
+				require.Equal(t, tc.wantCode, errors.GetCode(err))
 				assert.NotContains(t, logs.String(), "Meshery Operator is running")
 				assert.NotContains(t, logs.String(), "Meshsync")
 				assert.NotContains(t, logs.String(), "Meshery Broker")
@@ -261,6 +282,30 @@ current-context: test
 			for _, message := range tc.wantLogs {
 				assert.Contains(t, logs.String(), message)
 			}
+		})
+	}
+}
+
+func TestIsMesheryOperatorPod(t *testing.T) {
+	owner := &metav1.OwnerReference{APIVersion: "apps/v1", Kind: "ReplicaSet"}
+	for _, tc := range []struct {
+		name  string
+		image string
+		want  bool
+	}{
+		{"registry port without a tag", "registry.example.com:5000/meshery/meshery-operator", true},
+		{"digest", "docker.io/meshery/meshery-operator@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true},
+		{"mirrored repository", "registry.example.com:5000/meshery/meshery-operator:v1.0.0", true},
+		{"unrelated repository", "registry.example.com/other/operator:v1.0.0", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name:    "manager",
+				Image:   tc.image,
+				Command: []string{"/manager"},
+				Env:     []corev1.EnvVar{{Name: "ENABLE_WEBHOOKS", Value: "true"}},
+			}}}}
+			assert.Equal(t, tc.want, isMesheryOperatorPod(pod, owner, "custom-operator"))
 		})
 	}
 }

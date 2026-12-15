@@ -306,7 +306,7 @@ The following commands are available to troubleshoot Meshery Operator, MeshSync,
 
 - Run `mesheryctl system check --operator` against the cluster of your
   kubeconfig's current context.
-  See [what the Operator check verifies][operator-check].
+  See [what the Operator check verifies]({{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md#check-one-part-of-a-deployment" >}}).
 
 ### Exporting a connection diagnostics report
 
@@ -403,5 +403,3 @@ kubectl -n meshery get deploy meshery-meshsync \
 - **Discovery is watch-driven with no periodic re-list.** MeshSync relies on the Kubernetes watch stream rather than polling. If you suspect the in-memory snapshot has drifted, force a re-list with `kubectl -n meshery rollout restart deploy/meshery-meshsync` or reset the Meshery Database from the UI.
 
 {{< related-discussions tag="meshery" >}}
-
-[operator-check]: {{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md#check-one-part-of-a-deployment" >}}
