@@ -224,3 +224,75 @@ func TestSaveConnectionHealsAMissingStatus(t *testing.T) {
 		t.Errorf("status = %q, want %q", got.Status, connections.REGISTERED)
 	}
 }
+
+// An id names one connection of one kind: re-registering it as another kind
+// is rejected and leaves the stored row untouched, while a kind that differs
+// only in case, or is omitted, still re-registers it.
+func TestSaveConnectionRejectsAConflictingKind(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	id, cred, otherCred := mustUUID(t), mustUUID(t), mustUUID(t)
+	if _, err := cp.SaveConnection(&connections.Connection{
+		ID: id, Name: "grafana", Kind: "grafana", Status: connections.REGISTERED,
+		CredentialID: &cred, Metadata: core.Map{"url": "http://grafana:3000"},
+	}); err != nil {
+		t.Fatalf("SaveConnection: %v", err)
+	}
+
+	if _, err := cp.SaveConnection(&connections.Connection{
+		ID: id, Name: "prometheus", Kind: "prometheus", Status: connections.REGISTERED,
+		CredentialID: &otherCred, Metadata: core.Map{"url": "http://prometheus:9090"},
+	}); err == nil {
+		t.Fatal("re-registering as another kind succeeded, want an error")
+	}
+	got, err := cp.GetConnection(id, "")
+	if err != nil {
+		t.Fatalf("GetConnection: %v", err)
+	}
+	if got.Kind != "grafana" || got.Name != "grafana" || got.Metadata["url"] != "http://grafana:3000" ||
+		got.CredentialID == nil || *got.CredentialID != cred {
+		t.Fatalf("stored row changed by a rejected re-registration: kind=%q name=%q metadata=%v credential=%v",
+			got.Kind, got.Name, got.Metadata, got.CredentialID)
+	}
+
+	for _, kind := range []string{"Grafana", ""} {
+		if _, err := cp.SaveConnection(&connections.Connection{
+			ID: id, Kind: kind, Metadata: core.Map{"url": "http://grafana-" + kind + ":3000"},
+		}); err != nil {
+			t.Fatalf("re-registering with kind %q: %v, want success", kind, err)
+		}
+	}
+}
+
+// Re-importing an unchanged connection writes nothing. A write would take
+// SQLite's write lock and fail if another writer committed since the read,
+// so an unchanged re-import must stay read-only even when it passes a status.
+func TestSaveConnectionUnchangedReImportWritesNothing(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	id := mustUUID(t)
+	conn := func() *connections.Connection {
+		return &connections.Connection{
+			ID: id, Name: "cluster", Kind: "kubernetes", Status: connections.DISCOVERED,
+			Metadata: core.Map{"meshsyncDeploymentMode": "embedded"},
+		}
+	}
+	if _, err := cp.SaveConnection(conn()); err != nil {
+		t.Fatalf("SaveConnection: %v", err)
+	}
+	if err := db.Model(&connections.Connection{}).Where("id = ?", id).Update("status", connections.CONNECTED).Error; err != nil {
+		t.Fatalf("set status: %v", err)
+	}
+
+	writes := 0
+	if err := db.Callback().Update().Before("gorm:update").Register("test:count_writes", func(*gorm.DB) { writes++ }); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	if _, err := cp.SaveConnection(conn()); err != nil {
+		t.Fatalf("SaveConnection: %v", err)
+	}
+	if writes != 0 {
+		t.Fatalf("an unchanged re-import issued %d updates, want none", writes)
+	}
+}
