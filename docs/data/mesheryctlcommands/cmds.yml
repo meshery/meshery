@@ -414,7 +414,7 @@ system-provider:
           example: mesheryctl system provider set Meshery --force
     reset:
       name: reset
-      description: Reset provider for current context to default (Meshery)
+      description: Clear the configured provider for the current context
       usage: mesheryctl system provider reset [flags]
       example: mesheryctl system provider reset
     switch:
