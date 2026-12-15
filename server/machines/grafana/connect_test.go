@@ -3,6 +3,7 @@ package grafana
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -16,11 +17,40 @@ import (
 	"github.com/meshery/schemas/models/core"
 )
 
-func connectTestContext() context.Context {
+// storedProvider serves one stored connection and its credential, as
+// register would have stored them.
+type storedProvider struct {
+	models.Provider
+	connection *connections.Connection
+	credential *models.Credential
+}
+
+func (p *storedProvider) GetConnectionByID(_ string, _ uuid.UUID) (*connections.Connection, int, error) {
+	return p.connection, http.StatusOK, nil
+}
+
+func (p *storedProvider) GetCredentialByID(_ string, _ uuid.UUID) (*models.Credential, int, error) {
+	if p.credential == nil {
+		return nil, http.StatusNotFound, fmt.Errorf("credential not found")
+	}
+	return p.credential, http.StatusOK, nil
+}
+
+// connectTestContext returns a context whose provider has stored the
+// connection payload describes - its url and credential secret - the way
+// register stores them.
+func connectTestContext(payload connections.ConnectionPayload) context.Context {
 	userID := uuid.Must(uuid.NewV4())
 	sysID := uuid.Must(uuid.NewV4())
 	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
-	return context.WithValue(ctx, models.SystemIDKey, &sysID)
+	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
+	stored := &storedProvider{connection: &connections.Connection{ID: payload.ID, Kind: payload.Kind, Metadata: core.Map(payload.MetaData)}}
+	if len(payload.CredentialSecret) > 0 {
+		credID := uuid.Must(uuid.NewV4())
+		stored.connection.CredentialID = &credID
+		stored.credential = &models.Credential{ID: credID, Secret: payload.CredentialSecret}
+	}
+	return context.WithValue(ctx, models.ProviderCtxKey, models.Provider(stored))
 }
 
 func TestConnectAction_ResolvesAllCredentialShapes(t *testing.T) {
@@ -106,7 +136,7 @@ func TestConnectAction_ResolvesAllCredentialShapes(t *testing.T) {
 			}
 
 			action := &ConnectAction{}
-			eventType, event, err := action.Execute(connectTestContext(), nil, payload)
+			eventType, event, err := action.Execute(connectTestContext(payload), nil, payload)
 			if err != nil {
 				t.Fatalf("Execute failed: %v (event=%+v)", err, event)
 			}
@@ -135,7 +165,7 @@ func TestConnectAction_RejectsUnauthorizedCredential(t *testing.T) {
 	}
 
 	action := &ConnectAction{}
-	eventType, event, err := action.Execute(connectTestContext(), nil, payload)
+	eventType, event, err := action.Execute(connectTestContext(payload), nil, payload)
 	if err == nil {
 		t.Fatal("expected error for 401 health response, got nil")
 	}
@@ -164,7 +194,7 @@ func TestConnectAction_UnreachableEndpoint(t *testing.T) {
 			MetaData:                   core.Map{"url": url},
 			SkipCredentialVerification: skip,
 		}
-		eventType, event, err := (&ConnectAction{}).Execute(connectTestContext(), nil, payload)
+		eventType, event, err := (&ConnectAction{}).Execute(connectTestContext(payload), nil, payload)
 		if eventType != machines.NoOp {
 			t.Errorf("skip=%v: eventType = %q, want %q", skip, eventType, machines.NoOp)
 		}
@@ -200,7 +230,7 @@ func TestConnectAction_SkipVerificationSendsNoProbe(t *testing.T) {
 		CredentialSecret:           map[string]interface{}{"secret": "rejected"},
 		SkipCredentialVerification: true,
 	}
-	eventType, _, err := (&ConnectAction{}).Execute(connectTestContext(), nil, payload)
+	eventType, _, err := (&ConnectAction{}).Execute(connectTestContext(payload), nil, payload)
 	if err != nil {
 		t.Fatalf("Execute error = %v, want nil", err)
 	}
@@ -209,5 +239,49 @@ func TestConnectAction_SkipVerificationSendsNoProbe(t *testing.T) {
 	}
 	if n := atomic.LoadInt32(&requests); n != 0 {
 		t.Errorf("endpoint received %d requests, want none", n)
+	}
+}
+
+// Connect probes the URL and credential register stored, not the copy in the
+// connect request: those are what later telemetry requests use. A request
+// naming a healthy endpoint or a working key cannot connect a connection whose
+// stored endpoint or key fails, and the reverse connects.
+func TestConnectAction_VerifiesStoredDetailsNotTheRequest(t *testing.T) {
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/health" || r.Header.Get("Authorization") != "Bearer good-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"database":"ok"}`))
+	}))
+	defer healthy.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	downURL := down.URL
+	down.Close()
+
+	payload := func(url, key string) connections.ConnectionPayload {
+		return connections.ConnectionPayload{
+			Kind:             "grafana",
+			Name:             "test-grafana",
+			MetaData:         core.Map{"url": url},
+			CredentialSecret: map[string]interface{}{"grafanaAPIKey": key},
+		}
+	}
+	cases := []struct {
+		name            string
+		stored, request connections.ConnectionPayload
+		wantErr         bool
+	}{
+		{name: "stored endpoint down, request names a healthy one", stored: payload(downURL, "good-key"), request: payload(healthy.URL, "good-key"), wantErr: true},
+		{name: "stored key rejected, request carries a working one", stored: payload(healthy.URL, "bad-key"), request: payload(healthy.URL, "good-key"), wantErr: true},
+		{name: "stored details work, request differs", stored: payload(healthy.URL, "good-key"), request: payload(downURL, "bad-key")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := (&ConnectAction{}).Execute(connectTestContext(tc.stored), nil, tc.request)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Execute error = %v, want error: %v", err, tc.wantErr)
+			}
+		})
 	}
 }

@@ -20,9 +20,10 @@ func (ra *ConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interfac
 	return machines.NoOp, nil, nil
 }
 
-// Execute probes the Prometheus endpoint with the connection's credential. With
-// SkipCredentialVerification set it sends no probe at all, and the connection
-// connects as given.
+// Execute probes the Prometheus endpoint stored for the connection, with its linked
+// credential: the details later telemetry requests use, which register stored.
+// With SkipCredentialVerification set it sends no probe at all, and the
+// connection connects as registered.
 func (ra *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	logLevel := viper.GetInt("LOG_LEVEL")
 	if viper.GetBool("DEBUG") {
@@ -46,24 +47,15 @@ func (ra *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	metadata, err := utils.Cast[map[string]interface{}](connPayload.MetaData)
-	if err != nil {
-		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
-		return machines.NoOp, eventBuilder.Build(), err
-	}
-
-	promConn, err := utils.MarshalAndUnmarshal[map[string]interface{}, connections.PromConn](metadata)
-	if err != nil {
-		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
-		return machines.NoOp, eventBuilder.Build(), err
-	}
-
 	if connPayload.SkipCredentialVerification {
 		return machines.NoOp, nil, nil
 	}
 
-	secret := models.CredentialAuthSecret(connPayload.CredentialSecret)
-	promClient := prometheustelemetry.New(promConn.URL, secret, log)
+	url, secret, err := machines.StoredEndpoint(ctx, connPayload.ID)
+	if err != nil {
+		return machines.NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": models.ErrPrometheusScan(err)}).Build(), models.ErrPrometheusScan(err)
+	}
+	promClient := prometheustelemetry.New(url, secret, log)
 
 	_, err = promClient.Health(ctx)
 
