@@ -12,6 +12,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshkit/database"
+	meshkitpatterns "github.com/meshery/meshkit/models/patterns"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	// NOTE: workspace_persister uses v1beta3/workspace for the canonical
 	// camelCase wire form (Phase 5 identifier-naming flip). Designs nested
@@ -381,8 +382,7 @@ func (wp *WorkspacePersister) GetWorkspaceEnvironments(workspaceID core.Uuid, se
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_environments_mappings AS wem WHERE e.id = wem.environment_id AND wem.workspace_id = ? AND wem.deleted_at IS NULL)", workspaceID)
 	} else {
 		// Environments not assigned to the workspace
-		query = query.Joins("LEFT JOIN workspaces_environments_mappings AS wem ON e.id = wem.environment_id AND wem.workspace_id = ?", workspaceID).
-			Where("wem.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_environments_mappings AS wem WHERE e.id = wem.environment_id AND wem.workspace_id = ? AND wem.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {
@@ -576,8 +576,7 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_designs_mappings AS wdm WHERE d.id = wdm.design_id AND wdm.workspace_id = ? AND wdm.deleted_at IS NULL)", workspaceID)
 	} else {
 		// Designs not assigned to the workspace
-		query = query.Joins("LEFT JOIN workspaces_designs_mappings AS wdm ON d.id = wdm.design_id AND wdm.workspace_id = ?", workspaceID).
-			Where("wdm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_designs_mappings AS wdm WHERE d.id = wdm.design_id AND wdm.workspace_id = ? AND wdm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if search != "" {
@@ -643,7 +642,32 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 }
 
 func schemaMesheryPatterns(patterns []*MesheryPattern) ([]patternv1beta1.MesheryPattern, error) {
-	encoded, err := json.Marshal(patterns)
+	// MesheryPattern persists patternFile as a raw YAML/JSON string, whereas
+	// the v1beta1 workspace design page expects *patternv1beta1.PatternFile.
+	// Shadow PatternFile with the parsed v1beta1 struct during the JSON bridge so
+	// GetWorkspaceDesigns can serialize non-empty design pages without failing
+	// json.Unmarshal on a string value.
+	type patternWireEnvelope struct {
+		*MesheryPattern
+		PatternFile *patternv1beta1.PatternFile `json:"patternFile,omitempty"`
+	}
+
+	envelopes := make([]patternWireEnvelope, len(patterns))
+	for i, p := range patterns {
+		envelopes[i] = patternWireEnvelope{MesheryPattern: p}
+		if p != nil && p.PatternFile != "" {
+			if pf, err := meshkitpatterns.GetPatternFormat(p.PatternFile); err == nil && pf != nil {
+				if rawPF, err := json.Marshal(pf); err == nil {
+					var v1beta1PF patternv1beta1.PatternFile
+					if err := json.Unmarshal(rawPF, &v1beta1PF); err == nil {
+						envelopes[i].PatternFile = &v1beta1PF
+					}
+				}
+			}
+		}
+	}
+
+	encoded, err := json.Marshal(envelopes)
 	if err != nil {
 		return nil, err
 	}
@@ -763,8 +787,7 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	if workspaceFilter.Assigned {
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_views_mappings AS wvm WHERE v.id = wvm.view_id AND wvm.workspace_id = ? AND wvm.deleted_at IS NULL)", workspaceID)
 	} else {
-		query = query.Joins("LEFT JOIN workspaces_views_mappings AS wvm ON v.id = wvm.view_id AND wvm.workspace_id = ?", workspaceID).
-			Where("wvm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_views_mappings AS wvm WHERE v.id = wvm.view_id AND wvm.workspace_id = ? AND wvm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {
@@ -918,8 +941,7 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 	if workspaceFilter.Assigned {
 		query = query.Where("EXISTS (SELECT 1 FROM workspaces_teams_mappings AS wtm WHERE t.id = wtm.team_id AND wtm.workspace_id = ? AND wtm.deleted_at IS NULL)", workspaceID)
 	} else {
-		query = query.Joins("LEFT JOIN workspaces_teams_mappings AS wtm ON t.id = wtm.team_id AND wtm.workspace_id = ?", workspaceID).
-			Where("wtm.workspace_id IS NULL")
+		query = query.Where("NOT EXISTS (SELECT 1 FROM workspaces_teams_mappings AS wtm WHERE t.id = wtm.team_id AND wtm.workspace_id = ? AND wtm.deleted_at IS NULL)", workspaceID)
 	}
 
 	if workspaceFilter.DeletedAt {

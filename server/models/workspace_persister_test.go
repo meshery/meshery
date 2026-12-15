@@ -1,6 +1,9 @@
 package models
 
 import (
+	"encoding/json"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,11 +12,11 @@ import (
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
+	viewv1beta2 "github.com/meshery/schemas/models/v1beta2/view"
+	"github.com/meshery/schemas/models/v1beta3/environment"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"net/http"
-	"strings"
 )
 
 func newWorkspaceTestDB(t *testing.T) *database.Handler {
@@ -389,4 +392,326 @@ func TestWorkspacePersister_MissingWorkspace_ReturnsResultNotFound(t *testing.T)
 			t.Errorf("returned JSON %s does not contain workspace ID %s", got, workspaceID)
 		}
 	})
+}
+
+type testWorkspaceTeam struct {
+	ID        core.Uuid `gorm:"primaryKey"`
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	DeletedAt *time.Time
+}
+
+func (testWorkspaceTeam) TableName() string {
+	return "teams"
+}
+
+type softDeleteWorkspaceMapping struct {
+	ID        core.GeneralId `gorm:"column:id;primaryKey"`
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at"`
+}
+
+func newWorkspaceSubresourceTestDB(t *testing.T) *database.Handler {
+	t.Helper()
+
+	db := newWorkspaceMappingDB(t)
+	if err := db.AutoMigrate(&viewv1beta2.MesheryView{}, &testWorkspaceTeam{}); err != nil {
+		t.Fatalf("auto-migrate workspace subresources: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return db
+}
+
+type workspaceSubresourceSpec struct {
+	name         string
+	mappingTable string
+	fkColumn     string
+	itemsKey     string
+	createItem   func(t *testing.T, db *database.Handler) core.Uuid
+	assign       func(*WorkspacePersister, core.Uuid, core.Uuid) ([]byte, error)
+	unassign     func(*WorkspacePersister, core.Uuid, core.Uuid) ([]byte, error)
+	list         func(*WorkspacePersister, core.Uuid, string) ([]byte, error)
+}
+
+var workspaceSubresourceSpecs = []workspaceSubresourceSpec{
+	{
+		name:         "environment",
+		mappingTable: "workspaces_environments_mappings",
+		fkColumn:     "environment_id",
+		itemsKey:     "environments",
+		createItem: func(t *testing.T, db *database.Handler) core.Uuid {
+			t.Helper()
+			env := &environment.Environment{
+				ID:   mustUUID(t),
+				Name: "test-env",
+			}
+			if _, err := (&EnvironmentPersister{DB: db}).SaveEnvironment(env); err != nil {
+				t.Fatalf("save environment: %v", err)
+			}
+			return env.ID
+		},
+		assign:   (*WorkspacePersister).AddEnvironmentToWorkspace,
+		unassign: (*WorkspacePersister).DeleteEnvironmentFromWorkspace,
+		list: func(wp *WorkspacePersister, wsID core.Uuid, filter string) ([]byte, error) {
+			return wp.GetWorkspaceEnvironments(wsID, "", "", "0", "10", filter)
+		},
+	},
+	{
+		name:         "design",
+		mappingTable: "workspaces_designs_mappings",
+		fkColumn:     "design_id",
+		itemsKey:     "designs",
+		createItem: func(t *testing.T, db *database.Handler) core.Uuid {
+			t.Helper()
+			id := mustUUID(t)
+			pattern := &MesheryPattern{
+				ID:          &id,
+				Name:        "test-design",
+				PatternFile: persisterTestDesign,
+			}
+			if _, err := (&MesheryPatternPersister{DB: db}).SaveMesheryPattern(pattern); err != nil {
+				t.Fatalf("save design: %v", err)
+			}
+			return id
+		},
+		assign:   (*WorkspacePersister).AddDesignToWorkspace,
+		unassign: (*WorkspacePersister).DeleteDesignFromWorkspace,
+		list: func(wp *WorkspacePersister, wsID core.Uuid, filter string) ([]byte, error) {
+			return wp.GetWorkspaceDesigns(wsID, "", "", "0", "10", filter, nil)
+		},
+	},
+	{
+		name:         "view",
+		mappingTable: "workspaces_views_mappings",
+		fkColumn:     "view_id",
+		itemsKey:     "views",
+		createItem: func(t *testing.T, db *database.Handler) core.Uuid {
+			t.Helper()
+			now := time.Now().UTC()
+			view := &viewv1beta2.MesheryView{
+				ID:         mustUUID(t),
+				Name:       "test-view",
+				Visibility: "private",
+				Filters:    core.Map{},
+				Metadata:   core.Map{},
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			}
+			if err := db.Create(view).Error; err != nil {
+				t.Fatalf("save view: %v", err)
+			}
+			return view.ID
+		},
+		assign:   (*WorkspacePersister).AddViewToWorkspace,
+		unassign: (*WorkspacePersister).DeleteViewFromWorkspace,
+		list: func(wp *WorkspacePersister, wsID core.Uuid, filter string) ([]byte, error) {
+			return wp.GetWorkspaceViews(wsID, "", "", "0", "10", filter)
+		},
+	},
+	{
+		name:         "team",
+		mappingTable: "workspaces_teams_mappings",
+		fkColumn:     "team_id",
+		itemsKey:     "teams",
+		createItem: func(t *testing.T, db *database.Handler) core.Uuid {
+			t.Helper()
+			now := time.Now().UTC()
+			team := &testWorkspaceTeam{
+				ID:        mustUUID(t),
+				Name:      "test-team",
+				CreatedAt: now,
+				UpdatedAt: now,
+			}
+			if err := db.Create(team).Error; err != nil {
+				t.Fatalf("save team: %v", err)
+			}
+			return team.ID
+		},
+		assign:   (*WorkspacePersister).AddTeamToWorkspace,
+		unassign: (*WorkspacePersister).DeleteTeamFromWorkspace,
+		list: func(wp *WorkspacePersister, wsID core.Uuid, filter string) ([]byte, error) {
+			return wp.GetWorkspaceTeams(wsID, "", "", "0", "10", filter)
+		},
+	},
+}
+
+func assertWorkspaceResourcePage(t *testing.T, raw []byte, itemsKey string, wantIDs ...core.Uuid) {
+	t.Helper()
+
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("decode page %s: %v", raw, err)
+	}
+
+	var totalCount int
+	if rawTotal, ok := payload["totalCount"]; ok && len(rawTotal) > 0 && string(rawTotal) != "null" {
+		if err := json.Unmarshal(rawTotal, &totalCount); err != nil {
+			t.Fatalf("decode totalCount in %s: %v", raw, err)
+		}
+	}
+	if totalCount != len(wantIDs) {
+		t.Fatalf("totalCount = %d, want %d (payload=%s)", totalCount, len(wantIDs), raw)
+	}
+
+	var items []struct {
+		ID core.Uuid `json:"id"`
+	}
+	if rawItems, ok := payload[itemsKey]; ok && len(rawItems) > 0 && string(rawItems) != "null" {
+		if err := json.Unmarshal(rawItems, &items); err != nil {
+			t.Fatalf("decode %s in %s: %v", itemsKey, raw, err)
+		}
+	}
+	if len(items) != len(wantIDs) {
+		t.Fatalf("len(%s) = %d, want %d (payload=%s)", itemsKey, len(items), len(wantIDs), raw)
+	}
+
+	got := make(map[core.Uuid]bool, len(items))
+	for _, item := range items {
+		got[item.ID] = true
+	}
+	for _, wantID := range wantIDs {
+		if !got[wantID] {
+			t.Errorf("%s missing expected ID %s (got=%v)", itemsKey, wantID, items)
+		}
+	}
+}
+
+func TestWorkspacePersisterGetUnassignedExcludesSoftDeletedMappings(t *testing.T) {
+	for _, spec := range workspaceSubresourceSpecs {
+		t.Run(spec.name, func(t *testing.T) {
+			db := newWorkspaceSubresourceTestDB(t)
+			wp := &WorkspacePersister{DB: db}
+
+			ws := &workspace.Workspace{
+				ID:             mustUUID(t),
+				Name:           "soft-delete-regression-ws",
+				Metadata:       core.Map{},
+				OrganizationID: mustUUID(t),
+			}
+			if _, err := wp.SaveWorkspace(ws); err != nil {
+				t.Fatalf("save workspace: %v", err)
+			}
+			otherWS := &workspace.Workspace{
+				ID:             mustUUID(t),
+				Name:           "soft-delete-other-ws",
+				Metadata:       core.Map{},
+				OrganizationID: ws.OrganizationID,
+			}
+			if _, err := wp.SaveWorkspace(otherWS); err != nil {
+				t.Fatalf("save other workspace: %v", err)
+			}
+
+			resourceID := spec.createItem(t, db)
+			activeResourceID := spec.createItem(t, db)
+			if _, err := spec.assign(wp, ws.ID, resourceID); err != nil {
+				t.Fatalf("assign %s: %v", spec.name, err)
+			}
+			if _, err := spec.assign(wp, ws.ID, activeResourceID); err != nil {
+				t.Fatalf("assign active %s: %v", spec.name, err)
+			}
+			if _, err := spec.assign(wp, otherWS.ID, resourceID); err != nil {
+				t.Fatalf("assign %s to other workspace: %v", spec.name, err)
+			}
+
+			// Active assignment: returned by assigned:true and excluded by assigned:false.
+			rawAssigned, err := spec.list(wp, ws.ID, `{"assigned":true}`)
+			if err != nil {
+				t.Fatalf("list assigned=true: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawAssigned, spec.itemsKey, resourceID, activeResourceID)
+
+			rawUnassigned, err := spec.list(wp, ws.ID, `{"assigned":false}`)
+			if err != nil {
+				t.Fatalf("list assigned=false while assigned: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawUnassigned, spec.itemsKey)
+
+			// Soft-delete only the ws mapping row via GORM so deleted_at is populated while the row remains.
+			if err := db.Table(spec.mappingTable).
+				Where("workspace_id = ? AND "+spec.fkColumn+" = ?", ws.ID, resourceID).
+				Delete(&softDeleteWorkspaceMapping{}).Error; err != nil {
+				t.Fatalf("soft-delete mapping: %v", err)
+			}
+
+			var softDeletedCount int64
+			if err := db.Table(spec.mappingTable).
+				Where("workspace_id = ? AND "+spec.fkColumn+" = ? AND deleted_at IS NOT NULL", ws.ID, resourceID).
+				Count(&softDeletedCount).Error; err != nil {
+				t.Fatalf("count soft-deleted mappings: %v", err)
+			}
+			if softDeletedCount != 1 {
+				t.Fatalf("soft-deleted mapping rows = %d, want 1", softDeletedCount)
+			}
+
+			// After soft-delete: excluded by assigned:true and returned by assigned:false,
+			// while the still-active resource and other workspace assignment remain unaffected.
+			rawAssignedAfter, err := spec.list(wp, ws.ID, `{"assigned":true}`)
+			if err != nil {
+				t.Fatalf("list assigned=true after soft-delete: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawAssignedAfter, spec.itemsKey, activeResourceID)
+
+			rawUnassignedAfter, err := spec.list(wp, ws.ID, `{"assigned":false}`)
+			if err != nil {
+				t.Fatalf("list assigned=false after soft-delete: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawUnassignedAfter, spec.itemsKey, resourceID)
+
+			rawOtherAssigned, err := spec.list(wp, otherWS.ID, `{"assigned":true}`)
+			if err != nil {
+				t.Fatalf("list other workspace assigned=true: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawOtherAssigned, spec.itemsKey, resourceID)
+		})
+	}
+}
+
+func TestWorkspacePersisterAssignUnassignLifecycle(t *testing.T) {
+	for _, spec := range workspaceSubresourceSpecs {
+		t.Run(spec.name, func(t *testing.T) {
+			db := newWorkspaceSubresourceTestDB(t)
+			wp := &WorkspacePersister{DB: db}
+
+			ws := &workspace.Workspace{
+				ID:             mustUUID(t),
+				Name:           "lifecycle-ws",
+				Metadata:       core.Map{},
+				OrganizationID: mustUUID(t),
+			}
+			if _, err := wp.SaveWorkspace(ws); err != nil {
+				t.Fatalf("save workspace: %v", err)
+			}
+
+			resourceID := spec.createItem(t, db)
+			if _, err := spec.assign(wp, ws.ID, resourceID); err != nil {
+				t.Fatalf("assign %s: %v", spec.name, err)
+			}
+
+			rawAssigned, err := spec.list(wp, ws.ID, `{"assigned":true}`)
+			if err != nil {
+				t.Fatalf("list assigned=true: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawAssigned, spec.itemsKey, resourceID)
+
+			if _, err := spec.unassign(wp, ws.ID, resourceID); err != nil {
+				t.Fatalf("unassign %s: %v", spec.name, err)
+			}
+
+			rawAssignedAfter, err := spec.list(wp, ws.ID, `{"assigned":true}`)
+			if err != nil {
+				t.Fatalf("list assigned=true after unassign: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawAssignedAfter, spec.itemsKey)
+
+			rawUnassignedAfter, err := spec.list(wp, ws.ID, `{"assigned":false}`)
+			if err != nil {
+				t.Fatalf("list assigned=false after unassign: %v", err)
+			}
+			assertWorkspaceResourcePage(t, rawUnassignedAfter, spec.itemsKey, resourceID)
+		})
+	}
 }
