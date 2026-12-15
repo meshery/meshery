@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"runtime"
 	"slices"
 	"strings"
@@ -328,12 +329,12 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nDocker \n--------------")
 	}
-	endpointParts := strings.Split(hc.context.GetEndpoint(), ":")
+	isLocalhost := isLocalhostEndpoint(hc.context.GetEndpoint())
 
 	// Check whether docker daemon is running using Docker client API
 	dockerCli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
 	if err != nil {
-		if endpointParts[1] != "//localhost" {
+		if !isLocalhost {
 			return wrapDockerContextError(err, hc)
 		}
 		if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
@@ -359,7 +360,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 		// Try to ping the Docker daemon to verify it's actually running
 		_, err = dockerCli.Ping(context.Background())
 		if err != nil {
-			if endpointParts[1] != "//localhost" {
+			if !isLocalhost {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
@@ -393,6 +394,17 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 	}
 
 	return nil
+}
+
+// isLocalhostEndpoint reports whether endpoint points at localhost. A missing,
+// colon-less or otherwise unparseable endpoint is treated as non-localhost, so a
+// malformed Docker context can no longer panic the Docker health check.
+func isLocalhostEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	return u.Hostname() == "localhost"
 }
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried
