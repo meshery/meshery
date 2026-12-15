@@ -246,6 +246,14 @@ system:
       description: Invalidate current session with your Meshery Provider.
       usage: mesheryctl system logout
 
+    doctor:
+      name: doctor
+      description: Report whether the system health checks passed and how many issues were found.
+      flags:
+        platform:
+          name: --platform, -p
+          description: Select Docker or Kubernetes checks for this run.
+
     check:
       name: check
       description: Run system checks for both pre and post mesh deployment scenarios on Meshery
