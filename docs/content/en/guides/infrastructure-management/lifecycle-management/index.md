@@ -50,7 +50,7 @@ For what each state means, see [States and the Lifecycle of Connections]({{< ref
 
 Open the Connection's **Actions** menu:
 
-- **Configure** opens the [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md#updating-a-connection" >}}) in configure mode. For a Kubernetes Connection, this is where you rename it, change its status, switch the MeshSync deployment mode, and flush MeshSync data.
+- **Configure** opens the [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md#updating-a-connection" >}}) in configure mode. For a Kubernetes Connection, this is where you rename it, change its status, switch the MeshSync deployment mode, and flush MeshSync data. On remote providers, flushing requires an admin role (such as Workspace Admin, Organization Admin, or Provider Admin) globally or in at least one organization; the local provider is exempt.
 - **Configure Controllers** (Kubernetes only) tunes the Operator, MeshSync, and Broker for that cluster. See [Configuring Meshery Operator, MeshSync, and Broker]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md" >}}).
 - **Copy link** copies a direct link to the Connection.
 
