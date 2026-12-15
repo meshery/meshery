@@ -19,7 +19,7 @@ import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTest } from '@/store/slices/prefTest';
-import { normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { normalizeLoadTestPrefs, toPositiveInt } from '../../lib/load-test-prefs';
 import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
@@ -296,7 +296,7 @@ const MesheryPerformanceComponent_ = (props) => {
       mesh: meshName === '' || meshName === 'None' ? '' : meshNameState, // to prevent None from getting to the DB
       url: urlState,
       qps: qpsState,
-      c: cState,
+      c: toPositiveInt(cState),
       t: t1,
       dur,
       uuid: testUUIDState,
