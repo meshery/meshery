@@ -1,0 +1,296 @@
+﻿
+> meshery-ui@1.0.0 test
+> npm run test:scripts && vitest run ui/utils/__tests__/fileDownloader.test.ts
+
+
+> meshery-ui@1.0.0 test:scripts
+> node --test scripts/audit-size.test.js scripts/audit-mui.test.js scripts/audit-hex.test.js
+
+node:internal/modules/cjs/loader:1607
+  throw err;
+  ^
+
+Error: Cannot find module 'typescript'
+Require stack:
+- C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-hex.test.js
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+    at require.resolve (node:internal/modules/helpers:350:31)
+    at Object.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-hex.test.js:11:64)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19) {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: [
+    'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-hex.test.js'
+  ]
+}
+
+Node.js v26.15.0
+✖ scripts\audit-hex.test.js (263.8397ms)
+node:internal/modules/cjs/loader:1607
+  throw err;
+  ^
+
+Error: Cannot find module 'typescript'
+Require stack:
+- C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-mui.test.js
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+    at require.resolve (node:internal/modules/helpers:350:31)
+    at Object.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-mui.test.js:11:33)
+    at Module._compile (node:internal/modules/cjs/loader:1968:14)
+    at Object..js (node:internal/modules/cjs/loader:2108:10)
+    at Module.load (node:internal/modules/cjs/loader:1690:32)
+    at Module._load (node:internal/modules/cjs/loader:1480:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19) {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: [
+    'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-mui.test.js'
+  ]
+}
+
+Node.js v26.15.0
+✖ scripts\audit-mui.test.js (260.6782ms)
+✖ counts comment-like template and JSX text while skipping actual comments (57.2822ms)
+✖ counts code sharing a line with comments and regex literals containing slashes (15.5528ms)
+✖ handles multiline block comments and code after their closing delimiter (25.3363ms)
+✖ counts JSX text in JavaScript files and regex literals containing comment-like text (21.9693ms)
+✖ counts code on lines containing block comments (14.652ms)
+✖ skips comments before closing delimiters, keywords, JSX tags, and EOF (16.2221ms)
+✖ does not treat unclosed or inline comment tokens in JSX text as comments (19.6361ms)
+✖ skips same-line opening multiline comments and JSDoc containing string literals (19.3047ms)
+✖ skips JSDoc comments attached to closing tokens and EOF (23.0438ms)
+✖ falls back to non-empty-line counting when parser traversal throws (23.1825ms)
+✖ continues auditing other files when one source file cannot be read (19.2914ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 0
+ℹ fail 13
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 628.3664
+
+✖ failing tests:
+
+test at scripts\audit-hex.test.js:1:1
+✖ scripts\audit-hex.test.js (263.8397ms)
+  'test failed'
+
+test at scripts\audit-mui.test.js:1:1
+✖ scripts\audit-mui.test.js (260.6782ms)
+  'test failed'
+
+test at scripts\audit-size.test.js:45:1
+✖ counts comment-like template and JSX text while skipping actual comments (57.2822ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:68:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:78:1
+✖ counts code sharing a line with comments and regex literals containing slashes (15.5528ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:88:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:95:1
+✖ handles multiline block comments and code after their closing delimiter (25.3363ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:110:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:117:1
+✖ counts JSX text in JavaScript files and regex literals containing comment-like text (21.9693ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:130:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:140:1
+✖ counts code on lines containing block comments (14.652ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:149:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:157:1
+✖ skips comments before closing delimiters, keywords, JSX tags, and EOF (16.2221ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:183:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:194:1
+✖ does not treat unclosed or inline comment tokens in JSX text as comments (19.6361ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:204:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:211:1
+✖ skips same-line opening multiline comments and JSDoc containing string literals (19.3047ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:228:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:238:1
+✖ skips JSDoc comments attached to closing tokens and EOF (23.0438ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:251:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:258:1
+✖ falls back to non-empty-line counting when parser traversal throws (23.1825ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:291:21)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
+
+test at scripts\audit-size.test.js:298:1
+✖ continues auditing other files when one source file cannot be read (19.2914ms)
+  Error: Cannot find module 'typescript'
+  Require stack:
+  - C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at require.resolve (node:internal/modules/helpers:350:31)
+      at runAudit (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:30:60)
+      at TestContext.<anonymous> (C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01M9VSY1QZBDMBEPXFVPQ28ABD\ui\scripts\audit-size.test.js:319:21)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19) {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: [ 'C:\\Users\\poona\\.no-mistakes\\worktrees\\5d12af8e6f36\\01M9VSY1QZBDMBEPXFVPQ28ABD\\ui\\scripts\\audit-size.test.js' ]
+  }
