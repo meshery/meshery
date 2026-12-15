@@ -271,6 +271,34 @@ func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 // warning and returns a partial result.
 const MAX_RE_EVALUATION_DEPTH = 5
 
+const evaluationDepthLimitWarning = "Evaluation depth limit of %d reached; returning partial result"
+
+type evaluationStop int
+
+const (
+	evaluationContinues evaluationStop = iota
+	evaluationSettled
+	evaluationDepthLimitReached
+	evaluationStoppedByCaller
+)
+
+// evaluationStopAfter decides whether the re-evaluation loop stops after the given
+// 1-based pass. The depth limit is checked before evalIterations because the HTTP
+// handler asks for exactly MAX_RE_EVALUATION_DEPTH passes, and a design that is
+// still changing on the last pass must be reported as partial, not as completed.
+func evaluationStopAfter(pass, evalIterations int, settled bool) evaluationStop {
+	switch {
+	case settled:
+		return evaluationSettled
+	case pass >= MAX_RE_EVALUATION_DEPTH:
+		return evaluationDepthLimitReached
+	case pass == evalIterations:
+		return evaluationStoppedByCaller
+	default:
+		return evaluationContinues
+	}
+}
+
 // defaultPolicyEvalTimeout bounds a single evaluation. Override via POLICY_EVAL_TIMEOUT.
 const defaultPolicyEvalTimeout = 3 * time.Minute
 
@@ -469,19 +497,21 @@ func (h *Handler) EvaluateDesign(
 		lastEvaluationResponse.Actions = append(lastEvaluationResponse.Actions, evaluationResponse.Actions...)
 		mergeTraceUnique(&lastEvaluationResponse.Trace, &evaluationResponse.Trace)
 
-		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) {
-			if h.log != nil {
+		stop := evaluationStopAfter(i+1, evalIterations, doesntNeedReeval(evaluationResponse))
+		if stop == evaluationContinues {
+			continue
+		}
+		if h.log != nil {
+			switch stop {
+			case evaluationSettled:
 				h.log.Info("Evaluation completed in iteration ", i+1)
+			case evaluationDepthLimitReached:
+				h.log.Warnf(evaluationDepthLimitWarning, MAX_RE_EVALUATION_DEPTH)
+			case evaluationStoppedByCaller:
+				h.log.Infof("Evaluation stopped after the %d iteration(s) requested; the design may still change on re-evaluation", evalIterations)
 			}
-			break
 		}
-		if i == (MAX_RE_EVALUATION_DEPTH - 1) {
-			if h.log != nil {
-				h.log.Warnf("Evaluation depth limit of %d reached; returning partial result", MAX_RE_EVALUATION_DEPTH)
-			}
-			break
-		}
-
+		break
 	}
 
 	currentTime := time.Now()
