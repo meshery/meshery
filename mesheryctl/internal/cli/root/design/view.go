@@ -203,13 +203,23 @@ func fetchAllDesigns() ([]interface{}, error) {
 			designs = append(designs, pattern)
 			added++
 		}
-		if count, ok := (*apiResponse)["totalCount"].(float64); ok {
+		// Keep the largest total the server reports: a later page can answer with
+		// its own totalCount of 0, which must not make a short list look complete.
+		if count, ok := (*apiResponse)["totalCount"].(float64); ok && int(count) > totalCount {
 			totalCount = int(count)
 		}
 		if !fetchNextDesignPage(len(designs), totalCount, len(arr)) || (added == 0 && page >= totalCount) {
-			return designs, nil
+			break
 		}
 	}
+	// A page can end the scan before totalCount is reached, for example when the
+	// server reports three designs and then returns an empty page. Returning
+	// that short list with exit code 0 is the silent truncation this command
+	// exists to fix, so say so instead.
+	if totalCount > 0 && len(designs) < totalCount {
+		return nil, ErrDesignInvalidApiResponse(fmt.Sprintf("incomplete design list: received %d designs, but the server reported %d", len(designs), totalCount))
+	}
+	return designs, nil
 }
 
 // fetchNextDesignPage reports whether another page of designs should be requested.
