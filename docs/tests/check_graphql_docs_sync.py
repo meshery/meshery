@@ -278,6 +278,9 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
             doc_ret = rm.group(1) if rm else "<missing>"
             errors.append(f"{mname}: documented return `{doc_ret}` != schema `{ret_type}`")
         im = re.search(r"\*\*Input type:\*\*\s+`([^`]+)`", body)
+        # The inline table documents fields of `input`, not sibling arguments.
+        for arg in sorted(args.keys() - {"input"}):
+            errors.append(f"{mname}: undocumented argument `{arg}` (`{args[arg]}`)")
         input_ref = args.get("input", "")
         if not im or im.group(1) != input_ref:
             doc_in = im.group(1) if im else "<missing>"
