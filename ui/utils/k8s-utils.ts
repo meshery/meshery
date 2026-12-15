@@ -21,7 +21,7 @@ export const CLUSTER_ACTION_GRACE_PERIOD = 5000; // ms
  *
  * @param date - The date since which to calculate the duration.
  * @param options - `format` takes "brief" or "mini". "brief" rounds the date and uses the largest suitable unit (e.g. "4 weeks"). "mini" uses something like "4w" (for 4 weeks).
- * @returns The formatted date.
+ * @returns The formatted duration, or `-` if the date is missing or invalid.
  */
 export function timeAgo(date, options = {}) {
   if (date == null) return '-';
