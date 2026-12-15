@@ -179,6 +179,8 @@ mesheryctl filter view "filter name"
 // change between requests can repeat one filter and hide another. Completion is
 // therefore judged against the highest total reported, and a page that adds
 // nothing before that total is reached is an error rather than a short export.
+// A filter without an ID is an invalid response: it cannot be told apart from a
+// repeat, so counting it could make a short export look complete.
 func fetchAllFilters(fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
 	const requestedPageSize = 10000
 	var result *models.MesheryFilterPage
@@ -198,15 +200,13 @@ func fetchAllFilters(fetch func(string) (*models.MesheryFilterPage, error)) (*mo
 
 		before := len(result.Filters)
 		for _, filter := range filters {
-			if filter == nil {
+			if filter == nil || filter.ID == nil || filter.ID.IsNil() {
+				return nil, display.ErrPagination(errors.New("invalid filter response: received a filter without an ID"), pageNum)
+			}
+			if _, ok := seen[*filter.ID]; ok {
 				continue
 			}
-			if filter.ID != nil {
-				if _, ok := seen[*filter.ID]; ok {
-					continue
-				}
-				seen[*filter.ID] = struct{}{}
-			}
+			seen[*filter.ID] = struct{}{}
 			result.Filters = append(result.Filters, filter)
 		}
 

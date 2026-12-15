@@ -142,9 +142,41 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out, savedPath, _, err := runViewAll(t, tt.pages)
-			require.Error(t, err)
+			require.ErrorContains(t, err, "incomplete filter export")
 			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
 			require.NotContains(t, out, "filter-1")
+			require.NoFileExists(t, savedPath)
+		})
+	}
+}
+
+func TestFilterViewAllRejectsFiltersWithoutID(t *testing.T) {
+	withoutID := &models.MesheryFilter{Name: "filter-without-id"}
+	tests := []struct {
+		name  string
+		pages []models.MesheryFilterPage
+	}{
+		// Counting the repeated row would reach the total with filter 3 missing.
+		{"repeated across pages", []models.MesheryFilterPage{
+			{PageSize: 2, TotalCount: 4, Filters: append(numberedFilters(1, 1), withoutID)},
+			{PageSize: 2, TotalCount: 4, Filters: append(numberedFilters(2, 2), withoutID)},
+		}},
+		{"missing ID on an otherwise complete page", []models.MesheryFilterPage{
+			{PageSize: 2, TotalCount: 2, Filters: append(numberedFilters(1, 1), withoutID)},
+		}},
+		{"all-zero ID", []models.MesheryFilterPage{
+			{PageSize: 2, TotalCount: 1, Filters: []*models.MesheryFilter{{ID: &core.Uuid{}, Name: "filter-zero-id"}}},
+		}},
+		{"null entry", []models.MesheryFilterPage{
+			{PageSize: 2, TotalCount: 1, Filters: []*models.MesheryFilter{nil}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, savedPath, _, err := runViewAll(t, tt.pages)
+			require.ErrorContains(t, err, "filter without an ID")
+			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+			require.NotContains(t, out, `"filters"`)
 			require.NoFileExists(t, savedPath)
 		})
 	}
