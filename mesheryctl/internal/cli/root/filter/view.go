@@ -189,8 +189,9 @@ type filterSearchPage struct {
 	LegacyTotalCount *int `json:"total_count"`
 }
 
-// fetchFilterSearch collects every page so that selection can consider exact
-// matches and duplicates even when the provider caps the requested page size.
+// fetchFilterSearch counts distinct, nonzero IDs across overlapping pages.
+// A lower total on a later page must not hide a stalled search, so selection
+// requires as many IDs as the highest total the provider reported.
 func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 	const requestedPageSize = 10000
 	result := &models.MesheryFilterPage{}
