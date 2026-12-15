@@ -24,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
@@ -253,6 +254,28 @@ func (l *DefaultLocalProvider) Initialize() {
 		{Feature: PersistMesheryFilters},
 		{Feature: PersistCredentials},
 	}
+}
+
+// RestoreExtensions loads the extensions stored for the local user back into
+// the provider. Initialize starts every process with an empty extension list,
+// while the capabilities endpoint serves the stored copy. Without this the two
+// disagree after a restart: an extension that is shown as installed cannot be
+// removed, and the next install overwrites the stored copy without it. If there
+// is no stored copy, or it cannot be read, the provider is left as Initialize
+// set it up.
+func (l *DefaultLocalProvider) RestoreExtensions() {
+	stored, err := l.ReadCapabilitiesForUser(LocalProviderUserID.String())
+	if err != nil {
+		if l.Log != nil && meshkiterrors.GetCode(err) != ErrResultNotFoundCode {
+			l.Log.Warn(err)
+		}
+		return
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.Extensions.Navigator = append(NavigatorExtensions{}, stored.Extensions.Navigator...)
+	l.Extensions.Account = append(AccountExtensions{}, stored.Extensions.Account...)
 }
 
 // Name - Returns Provider's friendly name

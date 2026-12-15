@@ -1,0 +1,121 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+// extensionRestartFixture lets a test restart the server: restart returns a
+// freshly initialized local provider that shares the same database, which is
+// what happens when the Meshery process starts again with its data volume.
+type extensionRestartFixture struct {
+	t         *testing.T
+	h         *Handler
+	persister *models.UserCapabilitiesPersister
+	user      *models.User
+}
+
+func newExtensionRestartFixture(t *testing.T) *extensionRestartFixture {
+	t.Helper()
+
+	original := viper.Get(models.SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() { viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, original) })
+	viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	// An in-memory sqlite database exists per connection, so keep one.
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&models.UserCapabilities{}))
+
+	return &extensionRestartFixture{
+		t:         t,
+		h:         newTestHandler(t, map[string]models.Provider{}, ""),
+		persister: &models.UserCapabilitiesPersister{DB: &database.Handler{DB: db}},
+		// The local provider has a single system user; every request carries it.
+		user: models.LocalProviderUser(),
+	}
+}
+
+func (f *extensionRestartFixture) restart() *models.DefaultLocalProvider {
+	f.t.Helper()
+	log, err := logger.New("test", logger.Options{})
+	require.NoError(f.t, err)
+	lp := &models.DefaultLocalProvider{UserCapabilitiesPersister: f.persister, Log: log}
+	// Same two steps as server startup in cmd/main.go.
+	lp.Initialize()
+	lp.RestoreExtensions()
+	return lp
+}
+
+func (f *extensionRestartFixture) install(lp *models.DefaultLocalProvider, title string) *httptest.ResponseRecorder {
+	body := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"` + title +
+		`","component":"/provider/navigator/` + title + `/index.js","href":{"uri":"/` + title + `"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
+	return rec
+}
+
+func (f *extensionRestartFixture) remove(lp *models.DefaultLocalProvider, title string) *httptest.ResponseRecorder {
+	body := `{"extType":"navigator","title":"` + title + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/remove", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	f.h.RemoveExtensionHandler(rec, req, nil, f.user, lp)
+	return rec
+}
+
+// shown returns the navigator extensions the capabilities endpoint reports,
+// which is what the Extensions page uses to decide what is installed.
+func (f *extensionRestartFixture) shown(lp *models.DefaultLocalProvider) []string {
+	f.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+	rec := httptest.NewRecorder()
+	f.h.ProviderCapabilityHandler(rec, req, nil, f.user, lp)
+	require.Equal(f.t, http.StatusOK, rec.Code)
+
+	var props models.ProviderProperties
+	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &props))
+	titles := []string{}
+	for _, e := range props.Extensions.Navigator {
+		titles = append(titles, e.Title)
+	}
+	return titles
+}
+
+func TestRemoveExtensionAfterRestartRemovesInstalledExtension(t *testing.T) {
+	f := newExtensionRestartFixture(t)
+	require.Equal(t, http.StatusOK, f.install(f.restart(), "kanvas").Code)
+
+	afterRestart := f.restart()
+	require.Equal(t, []string{"kanvas"}, f.shown(afterRestart),
+		"the installed extension is still reported after a restart")
+
+	rec := f.remove(afterRestart, "kanvas")
+	require.Equal(t, http.StatusOK, rec.Code,
+		"an extension that is reported as installed must be removable: %s", rec.Body.String())
+	require.Empty(t, f.shown(afterRestart))
+}
+
+func TestInstallExtensionAfterRestartKeepsPreviouslyInstalledExtensions(t *testing.T) {
+	f := newExtensionRestartFixture(t)
+	require.Equal(t, http.StatusOK, f.install(f.restart(), "kanvas").Code)
+
+	afterRestart := f.restart()
+	require.Equal(t, http.StatusOK, f.install(afterRestart, "snapshot").Code)
+
+	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(afterRestart))
+}
