@@ -46,7 +46,7 @@ func mockRequestFlagServer(t *testing.T, baseURL, profilePage string) *requestFl
 	httpmock.RegisterResponder(http.MethodGet, baseURL+"/api/user/performance/profiles/"+requestFlagsProfileID+"/run",
 		func(req *http.Request) (*http.Response, error) {
 			calls.run = req.URL.Query()
-			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			return httpmock.NewStringResponse(http.StatusOK, "data: {\"status\":\"success\"}\n\n"), nil
 		})
 
 	return calls
