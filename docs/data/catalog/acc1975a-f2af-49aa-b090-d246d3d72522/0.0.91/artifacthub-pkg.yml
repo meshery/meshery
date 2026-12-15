@@ -1,0 +1,20 @@
+version: 0.0.91
+name: cloud-native-web-application
+displayName: Cloud-Native Web Application
+createdAt: "2026-10-31T15:59:54Z"
+description: A cloud-native three-tier web application on Kubernetes. An Ingress routes "/" to a frontend Deployment and "/api" to a backend Deployment through ClusterIP Services. The backend connects to a PostgreSQL Deployment via its own Service. Configuration comes from a ConfigMap, database credentials from a Secret, and PostgreSQL data persists on a PersistentVolumeClaim. All resources live in the cloud-app namespace.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/acc1975a-f2af-49aa-b090-d246d3d72522/0.0.91/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "- Requires an NGINX-compatible ingress controller in the cluster.\n- The backend image is a placeholder (http-echo); replace it with your own application image.\n- The Secret contains a sample password (\"change-me\"); replace it before any real deployment.\n- Postgres runs as a single replica with a 1Gi PVC and is intended for demonstration, not production. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 64a90569-21d1-4903-ad11-4b00bf058875
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
