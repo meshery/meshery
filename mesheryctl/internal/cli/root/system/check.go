@@ -396,9 +396,8 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 	return nil
 }
 
-// isLocalhostEndpoint reports whether endpoint points at localhost. A missing,
-// colon-less or otherwise unparseable endpoint is treated as non-localhost, so a
-// malformed Docker context can no longer panic the Docker health check.
+// isLocalhostEndpoint uses the parsed hostname so an empty or malformed
+// endpoint cannot cause an indexing panic when Docker is unavailable.
 func isLocalhostEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil {
