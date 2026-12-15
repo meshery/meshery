@@ -7,7 +7,13 @@ import {
 import { useUpdateConnectionByIdMutation } from '@/rtk-query/connection';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
-import { ACTION_TYPES, getErrorMessage } from './ConnectionTable.constants';
+import {
+  ACTION_TYPES,
+  formatConnectionSummary,
+  getErrorMessage,
+  type ConnectionNotificationTarget,
+} from './ConnectionTable.constants';
+import { CONNECTION_STATES } from '../../utils/Enum';
 
 type UseConnectionActionsArgs = {
   organizationId?: string;
@@ -96,20 +102,37 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
   );
 
   const updateConnectionStatus = useCallback(
-    async (connectionId: string, newStatus: string) => {
+    async (
+      connectionId: string,
+      newStatus: string,
+      fallbackConnection?: ConnectionNotificationTarget,
+    ) => {
+      const fallback: ConnectionNotificationTarget = {
+        ...fallbackConnection,
+        id: fallbackConnection?.id || connectionId,
+      };
+      const isDeleteTransition = newStatus.toLowerCase() === CONNECTION_STATES.DELETED;
+
       try {
-        await updateConnectionByIdMutator({
+        const updatedConnection = (await updateConnectionByIdMutator({
           connectionId,
           body: { status: newStatus },
-        }).unwrap();
+        }).unwrap()) as ConnectionNotificationTarget | null | undefined;
 
+        const summary = formatConnectionSummary(updatedConnection, fallback);
         notify({
-          message: `Connection status updated`,
+          message: isDeleteTransition
+            ? `1 Connection deleted: ${summary}`
+            : `Connection status updated: ${summary} (${newStatus})`,
           event_type: EVENT_TYPES.SUCCESS,
         });
       } catch (error) {
+        const summary = formatConnectionSummary(undefined, fallback);
+        const errorPrefix = isDeleteTransition
+          ? ACTION_TYPES.DELETE_CONNECTION.error_msg
+          : ACTION_TYPES.UPDATE_CONNECTION.error_msg;
         notify({
-          message: `${ACTION_TYPES.UPDATE_CONNECTION.error_msg}: ${getErrorMessage(error)}`,
+          message: `${errorPrefix} (${summary}): ${getErrorMessage(error)}`,
           event_type: EVENT_TYPES.ERROR,
           details: String(error),
         });

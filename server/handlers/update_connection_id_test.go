@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -317,4 +318,64 @@ func TestUpdateConnectionByIDFallsBackToPersistedKind(t *testing.T) {
 	var errorEvents int64
 	require.NoError(t, provider.EventsPersister.DB.Model(&events.Event{}).Where("severity = ?", string(events.Error)).Count(&errorEvents).Error)
 	assert.Zero(t, errorEvents, "an empty kind in the update response must fall back to the persisted kind")
+}
+
+// TestUpdateConnectionByIDReturnsDeletedConnectionDetails verifies that deleting a
+// connection via PUT /api/integrations/connections/{id} returns the updated/deleted
+// connection details in the JSON response body and records them in the delete event.
+func TestUpdateConnectionByIDReturnsDeletedConnectionDetails(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name:           "meshery-server-local",
+		Kind:           "meshery",
+		ConnectionType: "platform",
+		SubType:        "meshery",
+		Status:         connections.CONNECTED,
+	})
+	require.NoError(t, err)
+
+	rec := putConnectionBody(h, provider, saved.ID.String(), `{"status":"deleted"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var respConn connections.Connection
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &respConn), "response body must be valid connection JSON: %s", rec.Body.String())
+	assert.Equal(t, saved.ID, respConn.ID)
+	assert.Equal(t, "meshery-server-local", respConn.Name)
+	assert.Equal(t, "meshery", respConn.Kind)
+	assert.Equal(t, connections.DELETED, respConn.Status)
+
+	var deleteEvents []events.Event
+	require.NoError(t, provider.EventsPersister.DB.Where("action = ?", "delete").Find(&deleteEvents).Error)
+	require.Len(t, deleteEvents, 1)
+	assert.Equal(t, "Connection meshery-server-local deleted.", deleteEvents[0].Description)
+	assert.Equal(t, "meshery-server-local", deleteEvents[0].Metadata["connectionName"])
+	assert.Equal(t, saved.ID.String(), deleteEvents[0].Metadata["connectionID"])
+	assert.Equal(t, "meshery", deleteEvents[0].Metadata["connectionKind"])
+}
+
+// TestUpdateConnectionByIDDeleteKubernetesWithoutContextNoErrorEvent verifies that
+// marking a Kubernetes connection deleted when no K8s context is present does not
+// persist a spurious error event while still returning the deleted connection JSON.
+func TestUpdateConnectionByIDDeleteKubernetesWithoutContextNoErrorEvent(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name:           "kind-cluster",
+		Kind:           "kubernetes",
+		ConnectionType: "platform",
+		Status:         connections.NOTFOUND,
+	})
+	require.NoError(t, err)
+
+	rec := putConnectionBody(h, provider, saved.ID.String(), `{"status":"deleted"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var respConn connections.Connection
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &respConn))
+	assert.Equal(t, "kind-cluster", respConn.Name)
+	assert.Equal(t, "kubernetes", respConn.Kind)
+	assert.Equal(t, connections.DELETED, respConn.Status)
+
+	var errorEvents int64
+	require.NoError(t, provider.EventsPersister.DB.Model(&events.Event{}).Where("severity = ?", string(events.Error)).Count(&errorEvents).Error)
+	assert.Zero(t, errorEvents, "deleting a kubernetes connection must not emit an error event when no context exists")
 }

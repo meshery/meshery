@@ -312,7 +312,13 @@ describe('ConnectionTable', () => {
     uiState.controllerState = {};
 
     updateConnectionByIdMutator.mockImplementation(({ connectionId, body }) => ({
-      unwrap: () => Promise.resolve({ connectionId, body }),
+      unwrap: () =>
+        Promise.resolve({
+          id: connectionId,
+          name: connectionId === 'connection-2' ? 'cluster-b' : 'cluster-a',
+          kind: 'kubernetes',
+          ...body,
+        }),
     }));
     addConnectionToEnvironmentMutator.mockImplementation(() => ({
       unwrap: () => Promise.resolve({}),
@@ -550,11 +556,12 @@ describe('ConnectionTable', () => {
       body: { status: 'deleted' },
     });
 
-    // Both succeeded → one consolidated success notification, no error toast.
+    // Both succeeded → one consolidated success notification with deleted connection details, no error toast.
     await waitFor(() => {
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: '2 Connections deleted',
+          message:
+            '2 Connections deleted: cluster-a (kubernetes, connection-1), cluster-b (kubernetes, connection-2)',
           event_type: expect.objectContaining({ type: 'success' }),
         }),
       );
@@ -564,14 +571,69 @@ describe('ConnectionTable', () => {
     );
   });
 
-  it('emits consolidated success and failure counts on partial bulk-delete failure', async () => {
+  it('displays server-returned deleted connection details on single connection delete', async () => {
+    getConnectionsQuery.mockReturnValue({
+      data: {
+        connections: [
+          makeConnection({
+            id: 'meshery-conn-1',
+            name: 'meshery-instance-1',
+            kind: 'meshery',
+            status: 'connected',
+          }),
+        ],
+        totalCount: 1,
+      },
+      isError: false,
+      error: undefined,
+      refetch: refetchConnections,
+      isLoading: false,
+    });
+
+    updateConnectionByIdMutator.mockImplementation(({ connectionId, body }) => ({
+      unwrap: () =>
+        Promise.resolve({
+          id: connectionId,
+          name: 'meshery-instance-server',
+          kind: 'meshery',
+          ...body,
+        }),
+    }));
+
+    render(<ConnectionTable />);
+
+    const toolbar = dataTableProps.options.customToolbarSelect({
+      data: [{ index: 0 }],
+    });
+    const user = userEvent.setup();
+    render(toolbar);
+
+    await user.click(screen.getByRole('button', { name: /delete/i }));
+
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: '1 Connection deleted: meshery-instance-server (meshery, meshery-conn-1)',
+          event_type: expect.objectContaining({ type: 'success' }),
+        }),
+      );
+    });
+  });
+
+  it('emits consolidated success and failure counts with details on partial bulk-delete failure', async () => {
     const user = userEvent.setup();
 
-    // First call rejects (network error), second succeeds.
+    // First call rejects (network error), second succeeds with deleted connection details.
     updateConnectionByIdMutator
       .mockImplementationOnce(() => ({ unwrap: () => Promise.reject(new Error('server error')) }))
       .mockImplementationOnce(({ connectionId, body }) => ({
-        unwrap: () => Promise.resolve({ connectionId, body }),
+        unwrap: () =>
+          Promise.resolve({
+            id: connectionId,
+            name: 'cluster-b',
+            kind: 'kubernetes',
+            ...body,
+          }),
       }));
 
     render(<ConnectionTable />);
@@ -584,16 +646,16 @@ describe('ConnectionTable', () => {
     await user.click(screen.getByRole('button', { name: /delete/i }));
 
     await waitFor(() => {
-      // 1 success, 1 failure → both notifications fired.
+      // 1 success, 1 failure → both notifications fired with connection details.
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: '1 Connection deleted',
+          message: '1 Connection deleted: cluster-b (kubernetes, connection-2)',
           event_type: expect.objectContaining({ type: 'success' }),
         }),
       );
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: 'Failed to delete 1 Connection',
+          message: 'Failed to delete 1 Connection: cluster-a (kubernetes, connection-1)',
           event_type: expect.objectContaining({ type: 'error' }),
         }),
       );
@@ -620,7 +682,8 @@ describe('ConnectionTable', () => {
     await waitFor(() => {
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: 'Failed to delete 2 Connections',
+          message:
+            'Failed to delete 2 Connections: cluster-a (kubernetes, connection-1), cluster-b (kubernetes, connection-2)',
           event_type: expect.objectContaining({ type: 'error' }),
         }),
       );
