@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -183,8 +182,7 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 // exported fields, so the response would carry it as an empty JSON object and
 // clients could not say why the entity was refused.
 func registrationError(err error, name, entityType string) error {
-	var meshkitErr *meshkiterrors.Error
-	if stderrors.As(err, &meshkitErr) {
+	if meshkitErr, ok := err.(*meshkiterrors.Error); ok {
 		return meshkitErr
 	}
 	return registration.ErrRegisterEntity(err, name, entityType)
