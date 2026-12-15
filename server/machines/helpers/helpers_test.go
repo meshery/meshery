@@ -302,6 +302,50 @@ func TestDefaultMachineRegisterWithoutProviderFails(t *testing.T) {
 	}
 }
 
+// A register without a connection id fails before anything is stored. The
+// provider would store a nil id under a new random one while SendEvent reads
+// it back by the nil id, so the status write would fail after the connection
+// and its credential were saved, and every retry would add another pair.
+func TestDefaultMachineRegisterWithoutIDStoresNothing(t *testing.T) {
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	log, err := logger.New("test", logger.Options{Format: logger.JsonLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New() error = %v", err)
+	}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, &models.User{ID: userID})
+	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
+	provider := newLocalProvider(t)
+	mch, err := getMachine(machines.DISCOVERED, "github", uuid.Nil.String(), userID, log, nil)
+	if err != nil {
+		t.Fatalf("getMachine error = %v", err)
+	}
+	mch.Provider = provider
+
+	_, err = mch.SendEvent(ctx, machines.Register, connections.ConnectionPayload{
+		Kind:             "github",
+		Name:             "no-id",
+		CredentialSecret: map[string]interface{}{"name": "token", "token": "ghp_x"},
+	})
+	if code := meshkiterrors.GetCode(err); code != machines.ErrMissingConnectionIDCode {
+		t.Fatalf("SendEvent(Register) error = %v (code %q), want code %q", err, code, machines.ErrMissingConnectionIDCode)
+	}
+	if mch.CurrentState != machines.DISCOVERED {
+		t.Fatalf("CurrentState = %q, want %q (nothing advanced)", mch.CurrentState, machines.DISCOVERED)
+	}
+	var stored, creds int64
+	db := provider.GetGenericPersister()
+	if err := db.Model(&connections.Connection{}).Count(&stored).Error; err != nil {
+		t.Fatalf("count connections: %v", err)
+	}
+	if err := db.Model(&models.Credential{}).Count(&creds).Error; err != nil {
+		t.Fatalf("count credentials: %v", err)
+	}
+	if stored != 0 || creds != 0 {
+		t.Fatalf("stored %d connections and %d credentials, want none", stored, creds)
+	}
+}
+
 func assertStoredStatus(t *testing.T, provider *models.DefaultLocalProvider, id core.Uuid, want connections.ConnectionStatus) *connections.Connection {
 	t.Helper()
 	got, _, err := provider.GetConnectionByID("", id)

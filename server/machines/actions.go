@@ -65,6 +65,14 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 	if err != nil {
 		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
+	// Reject before saving anything: a provider stores a nil id under a new
+	// random one, while SendEvent reads the connection back by the nil id,
+	// so the status write would fail after the rows (and possibly a
+	// credential) were stored, and every retry would add more.
+	if payload.ID == uuid.Nil {
+		err := ErrMissingConnectionID(payload.Name)
+		return NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": err}).Build(), err
+	}
 
 	credentialID, err := registerCredential(provider, token, userUUID, &payload)
 	if err != nil {

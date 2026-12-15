@@ -8183,6 +8183,23 @@
       "suggestedRemediation": [
         "Retry the operation; if it persists, restart Meshery Server."
       ]
+    },
+    {
+      "code": "meshery-server-1526",
+      "moniker": "ErrMissingConnectionIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1526",
+      "severity": "alert",
+      "longDescription": "The register request carried no connection id, or the nil id.",
+      "probableCause": [
+        "The client did not assign the connection an id before registering it."
+      ],
+      "suggestedRemediation": [
+        "Send the register and connect requests with the same non-nil connection id."
+      ]
     }
   ],
   "schemaVersion": 2

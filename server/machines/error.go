@@ -14,6 +14,7 @@ const (
 	ErrInvalidTypeCode            = "meshery-server-1218"
 	ErrConnectionNotFoundCode     = "meshery-server-1444"
 	ErrProviderUnavailableCode    = "meshery-server-1525"
+	ErrMissingConnectionIDCode    = "meshery-server-1526"
 )
 
 func ErrInvalidTransition(from, to StateType) error {
@@ -44,4 +45,11 @@ func ErrConnectionNotFound(id string) error {
 // but was run by a machine with no provider assigned.
 func ErrProviderUnavailable() error {
 	return errors.New(ErrProviderUnavailableCode, errors.Alert, []string{"No provider is available to persist the connection."}, []string{"The connection state machine was run without a provider."}, []string{"The machine was initialized without a provider."}, []string{"Retry the operation; if it persists, restart Meshery Server."})
+}
+
+// ErrMissingConnectionID reports a register request without a connection id.
+// The id names the connection every later step reads back, so registering
+// without one would store a connection nothing can find.
+func ErrMissingConnectionID(name string) error {
+	return errors.New(ErrMissingConnectionIDCode, errors.Alert, []string{fmt.Sprintf("Unable to register the connection %q: it has no id.", name)}, []string{"The register request carried no connection id, or the nil id."}, []string{"The client did not assign the connection an id before registering it."}, []string{"Send the register and connect requests with the same non-nil connection id."})
 }
