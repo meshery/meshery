@@ -167,6 +167,7 @@ func getDesignViewUrlPath(design string, isID bool, viewAll bool) string {
 // page of results; keep requesting pages until the reported totalCount is reached.
 func fetchAllDesigns() ([]interface{}, error) {
 	designs := []interface{}{}
+	positions := map[string]int{}
 	totalCount := 0
 	for page := 0; ; page++ {
 		urlPath := fmt.Sprintf("%s&page=%d", getDesignViewUrlPath("", false, true), page)
@@ -185,11 +186,27 @@ func fetchAllDesigns() ([]interface{}, error) {
 		if !ok {
 			return nil, ErrDesignInvalidApiResponse("'patterns' field is not of expected type")
 		}
-		designs = append(designs, arr...)
+		// Offset paging shifts when a design is updated mid-scan, so a page can
+		// repeat a design already collected. Keep each design once and replace
+		// the earlier copy with the fresher one.
+		added := 0
+		for _, pattern := range arr {
+			if design, ok := pattern.(map[string]interface{}); ok {
+				if id, ok := design["id"].(string); ok && id != "" {
+					if pos, duplicate := positions[id]; duplicate {
+						designs[pos] = pattern
+						continue
+					}
+					positions[id] = len(designs)
+				}
+			}
+			designs = append(designs, pattern)
+			added++
+		}
 		if count, ok := (*apiResponse)["totalCount"].(float64); ok {
 			totalCount = int(count)
 		}
-		if !fetchNextDesignPage(len(designs), totalCount, len(arr)) {
+		if !fetchNextDesignPage(len(designs), totalCount, len(arr)) || (added == 0 && page >= totalCount) {
 			return designs, nil
 		}
 	}
