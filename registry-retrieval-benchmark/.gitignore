@@ -1,0 +1,4 @@
+data/raw/
+__pycache__/
+.pytest_cache/
+*.py[cod]
