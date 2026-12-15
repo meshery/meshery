@@ -82,6 +82,7 @@ securityContext:
 service:
   type: LoadBalancer
   port: 9081
+  # -- Meshery container port used by the Service and health probes. For a custom listener port, set `env.PORT` to the same value.
   target_port: 8080
   annotations: {}
 

@@ -44,6 +44,16 @@ the same dashboards you have in Grafana and draws their panels natively.
 
 Pinned dashboards are stored on the Grafana connection itself, so they persist
 and are available wherever that connection is used.
+Pin and unpin controls wait for the selected connection’s saved list to load.
+Saved-list reads time out after 60 seconds. If a read fails or times out, use
+**Retry** before editing. A successful empty list still allows the first
+dashboard to be pinned.
+For saved lists containing blank dashboard UIDs, **Repair saved dashboards**
+asks for confirmation before removing only those invalid entries. Valid pins
+are preserved; a changed list requires confirmation again.
+Editing also waits during list refreshes and until each save’s fresh read
+completes, including when you leave and return to Charts.
+The dashboard library remains available for browsing while pin edits are disabled.
 
 ## Render and read panels
 
