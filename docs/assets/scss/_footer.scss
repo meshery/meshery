@@ -38,7 +38,6 @@ html {
   }
 
   & .footer-icons-list {
-    position: relative;
     display: flex;
     gap: 2rem;
     flex-wrap: wrap;
@@ -50,10 +49,6 @@ html {
 
     & .footer-icons {
       position: relative;
-
-      @media (max-width: 900px) {
-        position: static;
-      }
 
       & .social__link {
         display: inline-flex;
@@ -99,6 +94,10 @@ html {
             @media (max-width: 900px) {
               white-space: normal;
               text-align: center;
+            }
+
+            @media (max-width: 600px) {
+              max-width: min(calc(100vw - 2rem), 14rem);
             }
           }
 
@@ -151,6 +150,35 @@ html {
             width: 1.1rem;
             height: 1.1rem;
           }
+        }
+      }
+
+      @media (max-width: 900px) {
+        &:nth-child(-n+2) .social__link .footer-icons-text {
+          left: 0;
+          transform: translate(0, -120%);
+        }
+
+        &:nth-child(n+9) .social__link .footer-icons-text {
+          left: auto;
+          right: 0;
+          transform: translate(0, -120%);
+        }
+      }
+
+      @media (max-width: 600px) {
+        &:nth-child(3) .social__link .footer-icons-text {
+          transform: translate(-35%, -120%);
+        }
+
+        &:nth-child(4) .social__link .footer-icons-text {
+          transform: translate(-40%, -120%);
+        }
+
+        &:nth-child(8) .social__link .footer-icons-text {
+          left: auto;
+          right: 0;
+          transform: translate(0, -120%);
         }
       }
     }
