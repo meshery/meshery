@@ -1,8 +1,11 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,9 +15,15 @@ import (
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	componentv1beta2 "github.com/meshery/schemas/models/v1beta2/component"
+	corev1beta2 "github.com/meshery/schemas/models/v1beta2/core"
+	teamv1beta2 "github.com/meshery/schemas/models/v1beta2/team"
 	viewv1beta2 "github.com/meshery/schemas/models/v1beta2/view"
+	designv1beta3 "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
+	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -394,18 +403,6 @@ func TestWorkspacePersister_MissingWorkspace_ReturnsResultNotFound(t *testing.T)
 	})
 }
 
-type testWorkspaceTeam struct {
-	ID        core.Uuid `gorm:"primaryKey"`
-	Name      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	DeletedAt *time.Time
-}
-
-func (testWorkspaceTeam) TableName() string {
-	return "teams"
-}
-
 type softDeleteWorkspaceMapping struct {
 	ID        core.GeneralId `gorm:"column:id;primaryKey"`
 	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at"`
@@ -415,7 +412,7 @@ func newWorkspaceSubresourceTestDB(t *testing.T) *database.Handler {
 	t.Helper()
 
 	db := newWorkspaceMappingDB(t)
-	if err := db.AutoMigrate(&viewv1beta2.MesheryView{}, &testWorkspaceTeam{}); err != nil {
+	if err := db.AutoMigrate(&viewv1beta2.MesheryView{}, &teamv1beta2.Team{}); err != nil {
 		t.Fatalf("auto-migrate workspace subresources: %v", err)
 	}
 	t.Cleanup(func() {
@@ -520,9 +517,10 @@ var workspaceSubresourceSpecs = []workspaceSubresourceSpec{
 		createItem: func(t *testing.T, db *database.Handler) core.Uuid {
 			t.Helper()
 			now := time.Now().UTC()
-			team := &testWorkspaceTeam{
+			team := &teamv1beta2.Team{
 				ID:        mustUUID(t),
 				Name:      "test-team",
+				Metadata:  core.Map{},
 				CreatedAt: now,
 				UpdatedAt: now,
 			}
@@ -577,6 +575,16 @@ func assertWorkspaceResourcePage(t *testing.T, raw []byte, itemsKey string, want
 		if !got[wantID] {
 			t.Errorf("%s missing expected ID %s (got=%v)", itemsKey, wantID, items)
 		}
+	}
+}
+
+func insertSoftDeletedWorkspaceMapping(t *testing.T, db *database.Handler, table, fkColumn string, wsID, resourceID core.Uuid) {
+	t.Helper()
+
+	now := time.Now().UTC()
+	insert := fmt.Sprintf("INSERT INTO %s (id, workspace_id, %s, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)", table, fkColumn)
+	if err := db.Exec(insert, mustUUID(t), wsID, resourceID, now, now, now).Error; err != nil {
+		t.Fatalf("insert soft-deleted %s mapping: %v", table, err)
 	}
 }
 
@@ -637,18 +645,39 @@ func TestWorkspacePersisterGetUnassignedExcludesSoftDeletedMappings(t *testing.T
 				t.Fatalf("soft-delete mapping: %v", err)
 			}
 
+			// Add a second soft-deleted mapping for (ws, resourceID) to verify duplicate soft-deleted rows
+			// do not duplicate the returned unassigned resource, and add a soft-deleted mapping alongside the
+			// active row for (ws, activeResourceID) to verify mixed active + soft-deleted mappings stay assigned.
+			insertSoftDeletedWorkspaceMapping(t, db, spec.mappingTable, spec.fkColumn, ws.ID, resourceID)
+			insertSoftDeletedWorkspaceMapping(t, db, spec.mappingTable, spec.fkColumn, ws.ID, activeResourceID)
+
 			var softDeletedCount int64
 			if err := db.Table(spec.mappingTable).
 				Where("workspace_id = ? AND "+spec.fkColumn+" = ? AND deleted_at IS NOT NULL", ws.ID, resourceID).
 				Count(&softDeletedCount).Error; err != nil {
 				t.Fatalf("count soft-deleted mappings: %v", err)
 			}
-			if softDeletedCount != 1 {
-				t.Fatalf("soft-deleted mapping rows = %d, want 1", softDeletedCount)
+			if softDeletedCount != 2 {
+				t.Fatalf("soft-deleted mapping rows = %d, want 2", softDeletedCount)
 			}
 
-			// After soft-delete: excluded by assigned:true and returned by assigned:false,
-			// while the still-active resource and other workspace assignment remain unaffected.
+			var activeRowCount, mixedDeletedCount int64
+			if err := db.Table(spec.mappingTable).
+				Where("workspace_id = ? AND "+spec.fkColumn+" = ? AND deleted_at IS NULL", ws.ID, activeResourceID).
+				Count(&activeRowCount).Error; err != nil {
+				t.Fatalf("count active mappings: %v", err)
+			}
+			if err := db.Table(spec.mappingTable).
+				Where("workspace_id = ? AND "+spec.fkColumn+" = ? AND deleted_at IS NOT NULL", ws.ID, activeResourceID).
+				Count(&mixedDeletedCount).Error; err != nil {
+				t.Fatalf("count mixed soft-deleted mappings: %v", err)
+			}
+			if activeRowCount != 1 || mixedDeletedCount != 1 {
+				t.Fatalf("mixed mapping counts = (active=%d, deleted=%d), want (1, 1)", activeRowCount, mixedDeletedCount)
+			}
+
+			// After soft-delete: excluded by assigned:true and returned once by assigned:false;
+			// the resource with mixed active + soft-deleted mappings stays in assigned:true once and is excluded from assigned:false.
 			rawAssignedAfter, err := spec.list(wp, ws.ID, `{"assigned":true}`)
 			if err != nil {
 				t.Fatalf("list assigned=true after soft-delete: %v", err)
@@ -667,6 +696,172 @@ func TestWorkspacePersisterGetUnassignedExcludesSoftDeletedMappings(t *testing.T
 			}
 			assertWorkspaceResourcePage(t, rawOtherAssigned, spec.itemsKey, resourceID)
 		})
+	}
+}
+
+func TestWorkspacePersisterGetWorkspaceDesigns_PreservesResolvedAliasesAndComponents(t *testing.T) {
+	db := newWorkspaceSubresourceTestDB(t)
+	wp := &WorkspacePersister{DB: db}
+	mpp := &MesheryPatternPersister{DB: db}
+
+	ws := &workspace.Workspace{
+		ID:             mustUUID(t),
+		Name:           "design-aliases-ws",
+		Metadata:       core.Map{},
+		OrganizationID: mustUUID(t),
+	}
+	if _, err := wp.SaveWorkspace(ws); err != nil {
+		t.Fatalf("save workspace: %v", err)
+	}
+
+	aliasID := mustUUID(t)
+	immediateParentID := mustUUID(t)
+	resolvedParentID := mustUUID(t)
+	relID := mustUUID(t)
+	compID := mustUUID(t)
+	designID := mustUUID(t)
+	immediateRefPath := []string{"configuration", "spec", "template"}
+	resolvedRefPath := []string{"configuration", "spec", "containers", "0"}
+
+	patternDoc := designv1beta3.PatternFile{
+		ID:            designID,
+		Name:          "aliased-design",
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Version:       "0.0.1",
+		Metadata: &designv1beta3.PatternFile_Metadata{
+			ResolvedAliases: &map[string]corev1beta2.ResolvedAlias{
+				aliasID.String(): {
+					AliasComponentId:      aliasID,
+					ImmediateParentId:     immediateParentID,
+					ImmediateRefFieldPath: immediateRefPath,
+					RelationshipId:        relID,
+					ResolvedParentId:      resolvedParentID,
+					ResolvedRefFieldPath:  resolvedRefPath,
+				},
+			},
+		},
+		Components: []*componentv1beta2.ComponentDefinition{
+			{
+				ID:            compID,
+				SchemaVersion: "components.meshery.io/v1beta1",
+				Version:       "v1.0.0",
+				DisplayName:   "nginx",
+				ModelReference: modelv1beta1.ModelReference{
+					Name: "kubernetes",
+				},
+				Component: componentv1beta2.Component{
+					Kind:    "Deployment",
+					Version: "apps/v1",
+				},
+			},
+		},
+	}
+
+	rawPatternFile, err := json.Marshal(patternDoc)
+	if err != nil {
+		t.Fatalf("marshal pattern doc: %v", err)
+	}
+
+	if _, err := mpp.SaveMesheryPattern(&MesheryPattern{
+		ID:          &designID,
+		Name:        "aliased-design",
+		PatternFile: string(rawPatternFile),
+	}); err != nil {
+		t.Fatalf("save pattern: %v", err)
+	}
+
+	if _, err := wp.AddDesignToWorkspace(ws.ID, designID); err != nil {
+		t.Fatalf("assign design: %v", err)
+	}
+
+	wantAlias := core.ResolvedAlias{
+		AliasComponentId:      aliasID,
+		ImmediateParentId:     immediateParentID,
+		ImmediateRefFieldPath: immediateRefPath,
+		RelationshipId:        relID,
+		ResolvedParentId:      resolvedParentID,
+		ResolvedRefFieldPath:  resolvedRefPath,
+	}
+
+	assertDesignPage := func(raw []byte) {
+		t.Helper()
+		var page workspace.MesheryDesignPage
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("decode design page %s: %v", raw, err)
+		}
+		if page.TotalCount != 1 || len(page.Designs) != 1 {
+			t.Fatalf("got (totalCount=%d, len=%d), want (1, 1)", page.TotalCount, len(page.Designs))
+		}
+		gotDesign := page.Designs[0]
+		if gotDesign.PatternFile == nil {
+			t.Fatal("expected PatternFile to be populated, got nil")
+		}
+		if len(gotDesign.PatternFile.Components) != 1 {
+			t.Fatalf("len(Components) = %d, want 1", len(gotDesign.PatternFile.Components))
+		}
+		if gotDesign.PatternFile.Components[0].DisplayName != "nginx" || gotDesign.PatternFile.Components[0].Component.Kind != "Deployment" {
+			t.Errorf("unexpected component %+v", gotDesign.PatternFile.Components[0])
+		}
+		if gotDesign.PatternFile.Metadata == nil || gotDesign.PatternFile.Metadata.ResolvedAliases == nil {
+			t.Fatal("expected Metadata.ResolvedAliases to be preserved, got nil")
+		}
+		gotAlias, ok := (*gotDesign.PatternFile.Metadata.ResolvedAliases)[aliasID.String()]
+		if !ok {
+			t.Fatalf("missing alias key %s in %+v", aliasID, *gotDesign.PatternFile.Metadata.ResolvedAliases)
+		}
+		if !reflect.DeepEqual(gotAlias, wantAlias) {
+			t.Errorf("resolved alias = %#v, want %#v", gotAlias, wantAlias)
+		}
+	}
+
+	rawAssigned, err := wp.GetWorkspaceDesigns(ws.ID, "", "", "0", "10", `{"assigned":true}`, nil)
+	if err != nil {
+		t.Fatalf("get assigned designs: %v", err)
+	}
+	assertDesignPage(rawAssigned)
+
+	if err := db.Table("workspaces_designs_mappings").
+		Where("workspace_id = ? AND design_id = ?", ws.ID, designID).
+		Delete(&softDeleteWorkspaceMapping{}).Error; err != nil {
+		t.Fatalf("soft-delete design mapping: %v", err)
+	}
+
+	rawUnassigned, err := wp.GetWorkspaceDesigns(ws.ID, "", "", "0", "10", `{"assigned":false}`, nil)
+	if err != nil {
+		t.Fatalf("get unassigned designs: %v", err)
+	}
+	assertDesignPage(rawUnassigned)
+}
+
+func TestSchemaMesheryPatterns_HandlesNilAndMalformedPatternFile(t *testing.T) {
+	var logBuf bytes.Buffer
+	prevOut := logrus.StandardLogger().Out
+	logrus.SetOutput(&logBuf)
+	defer logrus.SetOutput(prevOut)
+
+	emptyID := mustUUID(t)
+	badID := mustUUID(t)
+
+	got, err := schemaMesheryPatterns([]*MesheryPattern{
+		nil,
+		{ID: &emptyID, Name: "empty-file", PatternFile: ""},
+		{ID: &badID, Name: "malformed-file", PatternFile: ":::[invalid"},
+	})
+	if err != nil {
+		t.Fatalf("schemaMesheryPatterns unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len(got) = %d, want 2 (nil entry skipped)", len(got))
+	}
+	if got[0].PatternFile != nil || got[1].PatternFile != nil {
+		t.Errorf("expected nil PatternFile for empty/malformed inputs, got %+v", got)
+	}
+	logs := logBuf.String()
+	if !strings.Contains(logs, badID.String()) {
+		t.Errorf("expected warning log for malformed design %s, got %q", badID, logs)
+	}
+	if strings.Contains(logs, emptyID.String()) {
+		t.Errorf("did not expect warning log for empty design %s, got %q", emptyID, logs)
 	}
 }
 
