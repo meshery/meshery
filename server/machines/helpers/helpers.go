@@ -47,8 +47,8 @@ func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
 //
 // Kinds differ only in whether the REGISTERED state carries a verification
 // action. Grafana and Prometheus verify their endpoint is reachable before
-// advancing; kinds without a reachability probe (e.g. artifacthub, github)
-// register with no extra action and persist on connect.
+// advancing; every other kind (e.g. artifacthub, github) registers through
+// the default action, which persists the connection and its credential.
 //
 // This deliberately does NOT allowlist kinds. The set of registerable kinds is
 // the set of registered connection definitions - that is what drives the Create
@@ -70,9 +70,6 @@ func getMachine(initialState machines.StateType, mtype, id string, userID core.U
 		register := mch.States[machines.REGISTERED]
 		mch.States[machines.REGISTERED] = *register.RegisterAction(action)
 	}
-
-	connect := mch.States[machines.CONNECTED]
-	mch.States[machines.CONNECTED] = *connect.RegisterAction(&machines.DefaultConnectAction{})
 
 	return mch, nil
 }
