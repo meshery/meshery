@@ -53,8 +53,7 @@ vi.mock('../lib/chartjs-formatter', async (importOriginal) => {
         metadata: {
           qps: {
             display: {
-              value:
-                data?.data?.ActualQPS === null ? 'Achieved N/A (Requested N/A)' : 'rps 100',
+              value: data?.data?.ActualQPS === null ? 'Achieved N/A (Requested N/A)' : 'rps 100',
             },
           },
         },

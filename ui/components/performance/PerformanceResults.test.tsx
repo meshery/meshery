@@ -64,4 +64,43 @@ describe('PerformanceResults', () => {
     });
     expect(lastQueryArgs()).toMatchObject({ page: '0', search: 'istio' });
   });
+
+  it('handles null or non-finite percentile values without throwing', () => {
+    useGetPerformanceProfileResultsQuery.mockReturnValue({
+      data: {
+        totalCount: 1,
+        pageSize: 10,
+        results: [
+          {
+            name: 'Null Percentile Row',
+            mesh: '',
+            testStartTime: '2026-12-15T12:27:00Z',
+            runnerResults: {
+              DurationHistogram: {
+                Count: 0,
+                Data: null,
+                Percentiles: [
+                  null,
+                  { Percentile: 50, Value: null },
+                  { Percentile: 99, Value: 0.02 },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      isFetching: false,
+      isError: false,
+      error: undefined,
+    });
+
+    expect(() =>
+      render(<MesheryResults endpoint="/api/user/performance/profiles/profile-1/results" />),
+    ).not.toThrow();
+    expect(tableProps.current.data[0]).toMatchObject({
+      name: 'Null Percentile Row',
+      p50: 0,
+      p99: '0.020',
+    });
+  });
 });
