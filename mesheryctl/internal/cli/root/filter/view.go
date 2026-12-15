@@ -24,11 +24,13 @@ import (
 	"github.com/meshery/meshery/server/models"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -96,22 +98,11 @@ mesheryctl filter view "filter name"
 			}
 		}
 
-		urlString := ""
-		if len(filter) == 0 {
-			urlString = "api/filter?pagesize=10000"
-		} else if isID {
-			// if filter is a valid uuid, then directly fetch the filter
-			urlString = "api/filter/" + filter
-		} else {
-			// else search filter by name
-			urlString = "api/filter?pagesize=10000&search=" + url.QueryEscape(filter)
-		}
-
 		var selectedFilter *models.MesheryFilter
 		var filterPage *models.MesheryFilterPage
 		if isID {
 			// Fetch single filter
-			filter, err := api.Fetch[models.MesheryFilter](urlString)
+			filter, err := api.Fetch[models.MesheryFilter]("api/filter/" + filter)
 			if err != nil {
 				return err
 			}
@@ -119,7 +110,7 @@ mesheryctl filter view "filter name"
 		} else {
 			var page *models.MesheryFilterPage
 			if filterViewFlagsProvided.ViewAllFlag {
-				page, err = api.Fetch[models.MesheryFilterPage](urlString)
+				page, err = fetchAllFilters(api.Fetch[models.MesheryFilterPage])
 			} else {
 				page, err = fetchFilterSearch(filter, api.Fetch[models.MesheryFilterPage])
 			}
@@ -181,6 +172,51 @@ mesheryctl filter view "filter name"
 		)
 
 	},
+}
+
+// fetchAllFilters collects every page of filters into a single page, keeping the
+// first occurrence of each ID. The server orders filters by last update, so a
+// change between requests can repeat one filter and hide another. Completion is
+// therefore judged against the highest total reported, and a page that adds
+// nothing before that total is reached is an error rather than a short export.
+func fetchAllFilters(fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
+	const requestedPageSize = 10000
+	var result *models.MesheryFilterPage
+	seen := make(map[core.Uuid]struct{})
+	for pageNum := 0; ; pageNum++ {
+		page, err := fetch(fmt.Sprintf("api/filter?pagesize=%d&page=%d", requestedPageSize, pageNum))
+		if err != nil {
+			return nil, err
+		}
+		filters := page.Filters
+		if result == nil {
+			// Keep the first page's metadata and its empty-versus-null filters.
+			result = page
+			result.Filters = filters[:0:0]
+		}
+		result.TotalCount = max(result.TotalCount, page.TotalCount)
+
+		before := len(result.Filters)
+		for _, filter := range filters {
+			if filter == nil {
+				continue
+			}
+			if filter.ID != nil {
+				if _, ok := seen[*filter.ID]; ok {
+					continue
+				}
+				seen[*filter.ID] = struct{}{}
+			}
+			result.Filters = append(result.Filters, filter)
+		}
+
+		if len(result.Filters) >= result.TotalCount {
+			return result, nil
+		}
+		if len(result.Filters) == before {
+			return nil, display.ErrPagination(fmt.Errorf("incomplete filter export: received %d of %d filters", len(result.Filters), result.TotalCount), pageNum)
+		}
+	}
 }
 
 // fetchFilterSearch collects every page so that selection can consider exact
