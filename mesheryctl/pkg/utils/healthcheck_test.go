@@ -10,6 +10,7 @@ import (
 
 	dockerclient "github.com/docker/docker/client"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/viper"
 	"k8s.io/apimachinery/pkg/version"
 )
@@ -302,6 +303,20 @@ func TestAreMesheryComponentsRunning(t *testing.T) {
 			t.Error("expected the meshery-operator deployment to count as running")
 		}
 	})
+
+	t.Run("kubernetes without Meshery installed reports not running", func(t *testing.T) {
+		startFakeKubeAPI(t, map[string]string{
+			mesheryDeploymentsPath: `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[]}`,
+		})
+
+		running, err := AreMesheryComponentsRunning("kubernetes")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if running {
+			t.Error("expected a cluster with no Meshery deployments to be reported not running")
+		}
+	})
 }
 
 func TestAreAllPodsRunning(t *testing.T) {
@@ -393,6 +408,27 @@ func TestCheckMesheryNsDelete(t *testing.T) {
 		}
 		if !deleted {
 			t.Error("expected the namespace to be reported deleted")
+		}
+	})
+
+	// Calls the single check rather than CheckMesheryNsDelete, which polls for
+	// five minutes while the namespace exists and then returns a timeout error.
+	t.Run("meshery namespace still present", func(t *testing.T) {
+		startFakeKubeAPI(t, map[string]string{
+			namespacesPath: `{"apiVersion":"v1","kind":"NamespaceList","items":[
+				{"metadata":{"name":"default"}},{"metadata":{"name":"meshery"}}]}`,
+		})
+		client, err := meshkitkube.New([]byte(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		deleted, err := isNamespaceDeleted(client, MesheryNamespace)()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if deleted {
+			t.Error("expected an existing namespace not to be reported deleted")
 		}
 	})
 }
