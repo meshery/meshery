@@ -4615,6 +4615,24 @@
         "short_description": "Flushing MeshSync data is restricted to administrators",
         "probable_cause": "The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization",
         "suggested_remediation": "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
+      },
+      "1525": {
+        "name": "ErrProviderUnavailableCode",
+        "code": "1525",
+        "severity": "Alert",
+        "long_description": "The connection state machine was run without a provider.",
+        "short_description": "No provider is available to persist the connection.",
+        "probable_cause": "The machine was initialized without a provider.",
+        "suggested_remediation": "Retry the operation; if it persists, restart Meshery Server."
+      },
+      "1526": {
+        "name": "ErrMissingConnectionIDCode",
+        "code": "1526",
+        "severity": "Alert",
+        "long_description": "The register request carried no connection id, or the nil id.",
+        "short_description": "Unable to register a connection without an id.",
+        "probable_cause": "The client did not assign the connection an id before registering it.",
+        "suggested_remediation": "Send the register and connect requests with the same non-nil connection id."
       }
     }
   }

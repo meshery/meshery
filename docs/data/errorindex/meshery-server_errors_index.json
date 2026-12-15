@@ -8165,6 +8165,42 @@
       "suggestedRemediation": [
         "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
       ]
+    },
+    {
+      "code": "meshery-server-1525",
+      "moniker": "ErrProviderUnavailableCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1525",
+      "severity": "alert",
+      "shortDescription": "No provider is available to persist the connection.",
+      "longDescription": "The connection state machine was run without a provider.",
+      "probableCause": [
+        "The machine was initialized without a provider."
+      ],
+      "suggestedRemediation": [
+        "Retry the operation; if it persists, restart Meshery Server."
+      ]
+    },
+    {
+      "code": "meshery-server-1526",
+      "moniker": "ErrMissingConnectionIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1526",
+      "severity": "alert",
+      "shortDescription": "Unable to register a connection without an id.",
+      "longDescription": "The register request carried no connection id, or the nil id.",
+      "probableCause": [
+        "The client did not assign the connection an id before registering it."
+      ],
+      "suggestedRemediation": [
+        "Send the register and connect requests with the same non-nil connection id."
+      ]
     }
   ],
   "schemaVersion": 2

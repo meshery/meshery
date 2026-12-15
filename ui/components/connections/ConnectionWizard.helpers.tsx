@@ -252,13 +252,11 @@ export const normalizeCredentialPayload = (formData?: GenericRecord | null): Gen
 /**
  * Builds the `credentialSecret` payload the registration state machine expects.
  *
- * For an existing credential we must forward the stored auth material alongside
- * the id and name, otherwise the backend `register` (verify) step rehydrates an
- * empty `PromCred`/`GrafanaCred` and verification fails for any auth-protected
- * endpoint. Which persisted shape holds that material is not this function's
- * business - `resolveCredentialAuthSecret` tolerates all of them. For a new
- * credential we pass the normalized form payload, which the backend persists
- * verbatim.
+ * For an existing credential we send its id, name and auth material:
+ * `register` links the credential by id, and the backend `connect` (verify)
+ * step then probes the stored url with that linked credential, not with
+ * anything sent here. For a new credential we pass the normalized form
+ * payload, which the backend persists verbatim.
  */
 export const buildCredentialSecret = (
   selectedCredential?: CredentialRecord | null,

@@ -43,12 +43,16 @@ func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
 // `transitionMap` authored on the kind's connection definition
 // (models/.../connections/*.json): discovered -> registered/ignored,
 // registered -> connected/ignored, connected -> disconnected/deleted,
-// disconnected -> connected/deleted.
+// disconnected -> connected/deleted. It also accepts registered -> registered,
+// which re-registers a stored connection when the wizard retries after a
+// failed connect; that edge is not a user-facing transition.
 //
-// Kinds differ only in whether the REGISTERED state carries a verification
-// action. Grafana and Prometheus verify their endpoint is reachable before
-// advancing; kinds without a reachability probe (e.g. artifacthub, github)
-// register with no extra action and persist on connect.
+// Every kind registers through the default action, which persists the
+// connection and its credential. Kinds differ only in whether the CONNECTED
+// state carries a verification action: Grafana and Prometheus verify the
+// stored url is reachable with the linked credential before the connection is
+// marked connected; kinds without a reachability probe (e.g. artifacthub,
+// github) connect with no extra action.
 //
 // This deliberately does NOT allowlist kinds. The set of registerable kinds is
 // the set of registered connection definitions - that is what drives the Create
@@ -66,25 +70,22 @@ func getMachine(initialState machines.StateType, mtype, id string, userID core.U
 		return mch, err
 	}
 
-	if action := registerActionForKind(mtype); action != nil {
-		register := mch.States[machines.REGISTERED]
-		mch.States[machines.REGISTERED] = *register.RegisterAction(action)
+	if action := connectActionForKind(mtype); action != nil {
+		connect := mch.States[machines.CONNECTED]
+		mch.States[machines.CONNECTED] = *connect.RegisterAction(action)
 	}
-
-	connect := mch.States[machines.CONNECTED]
-	mch.States[machines.CONNECTED] = *connect.RegisterAction(&machines.DefaultConnectAction{})
 
 	return mch, nil
 }
 
-// registerActionForKind returns the kind-specific action run on entry to the
-// REGISTERED state, or nil when the kind has no verification step.
-func registerActionForKind(mtype string) machines.Action {
+// connectActionForKind returns the kind-specific action run on entry to the
+// CONNECTED state, or nil when the kind has no verification step.
+func connectActionForKind(mtype string) machines.Action {
 	switch mtype {
 	case "grafana":
-		return &grafana.RegisterAction{}
+		return &grafana.ConnectAction{}
 	case "prometheus":
-		return &prometheus.RegisterAction{}
+		return &prometheus.ConnectAction{}
 	}
 	return nil
 }

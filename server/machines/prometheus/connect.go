@@ -14,14 +14,17 @@ import (
 	"github.com/spf13/viper"
 )
 
-type RegisterAction struct{}
+type ConnectAction struct{}
 
-func (ra *RegisterAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
+func (ra *ConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
 }
 
-// Execute verifies the reachable Prometheus instance and assigns its connection details.
-func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
+// Execute probes the Prometheus endpoint stored for the connection, with its linked
+// credential: the details later telemetry requests use, which register stored.
+// With SkipCredentialVerification set it sends no probe at all, and the
+// connection connects as registered.
+func (ra *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	logLevel := viper.GetInt("LOG_LEVEL")
 	if viper.GetBool("DEBUG") {
 		logLevel = int(logrus.DebugLevel)
@@ -44,29 +47,24 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	metadata, err := utils.Cast[map[string]interface{}](connPayload.MetaData)
-	if err != nil {
-		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
-		return machines.NoOp, eventBuilder.Build(), err
+	if connPayload.SkipCredentialVerification {
+		return machines.NoOp, nil, nil
 	}
 
-	promConn, err := utils.MarshalAndUnmarshal[map[string]interface{}, connections.PromConn](metadata)
+	url, secret, err := machines.StoredEndpoint(ctx, connPayload.ID)
 	if err != nil {
-		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
-		return machines.NoOp, eventBuilder.Build(), err
+		return machines.NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": models.ErrPrometheusScan(err)}).Build(), models.ErrPrometheusScan(err)
 	}
-
-	secret := models.CredentialAuthSecret(connPayload.CredentialSecret)
-	promClient := prometheustelemetry.New(promConn.URL, secret, log)
+	promClient := prometheustelemetry.New(url, secret, log)
 
 	_, err = promClient.Health(ctx)
 
-	if err != nil && !connPayload.SkipCredentialVerification {
+	if err != nil {
 		return machines.NoOp, eventBuilder.WithMetadata(map[string]interface{}{"error": models.ErrPrometheusScan(err)}).Build(), models.ErrPrometheusScan(err)
 	}
-	return machines.Exit, nil, nil
+	return machines.NoOp, nil, nil
 }
 
-func (ra *RegisterAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
+func (ra *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
 }
