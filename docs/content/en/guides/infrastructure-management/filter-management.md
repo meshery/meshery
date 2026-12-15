@@ -82,9 +82,11 @@ mesheryctl filter view --all --output-format json --save
 If several filters match the same name, `mesheryctl` prompts you to choose by ID.
 The prompt lists each ID once, in the order the server first returned it.
 
-If a page adds no new IDs before the search reaches the reported total,
-`mesheryctl` reports `incomplete filter search results` without displaying or
-saving partial results.
+When you search by name, `mesheryctl` counts distinct IDs across pages until
+it reaches the highest total the server has reported. It ignores filters with
+missing or all-zero IDs. If a page adds no new IDs or reports a page size of
+zero before the search reaches that total, `mesheryctl` reports
+`incomplete filter search results` without displaying or saving partial results.
 
 `--output-format` accepts `yaml` (the default) or `json`. `--save` writes the output to a file.
 {{% /tab %}}
