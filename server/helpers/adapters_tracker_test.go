@@ -155,6 +155,11 @@ func TestExtractAdapterPort(t *testing.T) {
 			want:     "10000",
 		},
 		{
+			name:     "normalizes leading-zero port",
+			location: "meshery-istio:010000",
+			want:     "10000",
+		},
+		{
 			name:     "empty location",
 			location: "",
 			wantErr:  true,

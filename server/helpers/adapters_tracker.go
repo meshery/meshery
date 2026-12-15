@@ -98,7 +98,7 @@ func extractAdapterPort(location string) (string, error) {
 	if err != nil || portNum < 1 || portNum > 65535 {
 		return "", fmt.Errorf("invalid adapter port %q in location %q", port, location)
 	}
-	return port, nil
+	return strconv.Itoa(portNum), nil
 }
 
 // DeployAdapter deploys the adapter on the current platform (Docker or Kubernetes) and then adds it to the collection.
