@@ -12,12 +12,9 @@ identify_relationship(
 	lower(relationship.type) == "binding"
 
 	some selector_set in relationship.selectors
-	from_selectors := {kind: selectors |
-		some selectors in selector_set.allow.from
-		kind := selectors.kind
-	}
+	from_selectors := selector_set.allow.from
 
-	to_selectors := {kind: selectors |
+	to_selectors := {selectors |
 		some selectors in selector_set.allow.to
 
 		some val in selectors.match
@@ -29,13 +26,11 @@ identify_relationship(
 		# The relationship schema, can be used to allow more than one bindings b/w the edge,
 		# but currently the implementation considers only one binding component between the edge.
 		val[0].kind != "self"
-
-		kind := concat("#", {selectors.kind, val[0].kind})
 	}
 
 	# contains "selectors.from" components only, eg: Role/ClusterRole(s) comps only
-	from := extract_components(design_file.components, from_selectors)
-	to := extract_components(design_file.components, to_selectors)
+	from := extract_binding_components(design_file.components, from_selectors)
+	to := extract_binding_components(design_file.components, to_selectors)
 
 	# should consider model and versions (regex/operator/normal string)
 	binding_comps := {type |
@@ -50,7 +45,7 @@ identify_relationship(
 	# It contains results for a particular binding_type and each binding_type can be binded by different type of nodes.
 	evaluation_results := union({result |
 		some comp in binding_comps
-		binding_declarations := extract_components(design_file.components, [{"kind": comp}])
+		binding_declarations := extract_binding_components(design_file.components, [{"kind": comp}])
 
 		count(binding_declarations) > 0
 		result := evaluate_bindings(binding_declarations, relationship, from, to, from_selectors, to_selectors, deny_selectors)
@@ -70,19 +65,23 @@ evaluate_bindings(
 
 	from_declaration.id != binding_declaration.id
 
-	selector := from_selectors[from_declaration.component.kind]
+	some selector in from_selectors
+	selector_names_binding_kind(selector, binding_declaration.component.kind)
+	is_binding_selector_feasible(selector, from_declaration)
 
 	is_valid_binding(from_declaration, binding_declaration, selector)
 
 	some k, to_declaration in to
+	some to_selector in to_selectors
+	selector_names_binding_kind(to_selector, binding_declaration.component.kind)
+	is_binding_selector_feasible(to_selector, to_declaration)
 
 	to_declaration.id != binding_declaration.id
-
-	to_selector := to_selectors[concat("#", {to_declaration.component.kind, binding_declaration.component.kind})]
 
 	not is_relationship_denied(from_declaration, to_declaration, deny_selectors)
 
 	is_valid_binding(binding_declaration, to_declaration, to_selector)
+	is_binding_model_feasible(binding_declaration, selector, to_selector)
 	match_selector_for_from := json.patch(selector, [
 		{
 			"op": "add",
@@ -134,6 +133,13 @@ evaluate_bindings(
 	}
 
 	result := object.union_n([relationship, cloned_selectors, {"status": "approved"}])
+}
+
+selector_names_binding_kind(selector, binding_kind) if {
+	some match_selectors in selector.match
+	some match_selector in match_selectors
+	match_selector.kind != "self"
+	match_selector.kind == binding_kind
 }
 
 is_valid_binding(resource1, resource2, selectors) if {
