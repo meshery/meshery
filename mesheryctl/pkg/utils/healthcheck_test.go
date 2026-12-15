@@ -3,6 +3,10 @@ package utils
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -327,6 +331,54 @@ func TestIsMesheryRunning(t *testing.T) {
 		}
 		if !running {
 			t.Error("expected the given context's endpoint to be checked")
+		}
+	})
+}
+
+// fakeKubectl puts a kubectl stand-in first on PATH. Like the real binary, it
+// prints the client version and then exits non-zero when the API server cannot
+// be reached, unless --client limits it to the client version.
+func fakeKubectl(t *testing.T, clientVersion string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake kubectl is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+echo "Client Version: ` + clientVersion + `"
+echo "Kustomize Version: v5.8.1"
+for arg in "$@"; do
+	if [ "$arg" = "--client" ]; then
+		exit 0
+	fi
+done
+echo "The connection to the server localhost:8080 was refused - did you specify the right host or port?" >&2
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(script), 0o755); err != nil {
+		t.Fatalf("writing fake kubectl: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestCheckKubectlVersionChecksOnlyTheClient(t *testing.T) {
+	t.Run("supported client passes when the cluster is unreachable", func(t *testing.T) {
+		fakeKubectl(t, "v1.36.1")
+
+		if err := CheckKubectlVersion(); err != nil {
+			t.Fatalf("CheckKubectlVersion() = %v, want nil: only the kubectl client version is being checked", err)
+		}
+	})
+
+	t.Run("client older than the minimum is still rejected", func(t *testing.T) {
+		fakeKubectl(t, "v1.11.0")
+
+		err := CheckKubectlVersion()
+		if err == nil {
+			t.Fatal("CheckKubectlVersion() = nil, want an error for kubectl v1.11.0")
+		}
+		if !strings.Contains(err.Error(), "kubectl is on version [1.11.0]") {
+			t.Errorf("CheckKubectlVersion() error = %q, want it to report the client version", err)
 		}
 	})
 }
