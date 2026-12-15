@@ -28,6 +28,13 @@ interface BatchArgs {
   queries: { id: string; ds: string; query: string }[];
 }
 
+// Match Go unicode.IsSpace (used by the server's strings.TrimSpace) rather
+// than JavaScript trim(), which omits U+0085 and includes U+FEFF.
+export const isBlankPinUID = (uid: string) =>
+  /^[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*$/u.test(
+    uid,
+  );
+
 const isPinnedBoard = (board: unknown): board is PinnedBoard =>
   board !== null &&
   typeof board === 'object' &&
@@ -37,7 +44,7 @@ const isPinnedBoard = (board: unknown): board is PinnedBoard =>
   typeof board.title === 'string';
 
 const isPinnedBoardList = (body: unknown): body is PinnedBoard[] =>
-  Array.isArray(body) && body.every((board) => isPinnedBoard(board) && board.uid.trim() !== '');
+  Array.isArray(body) && body.every((board) => isPinnedBoard(board) && !isBlankPinUID(board.uid));
 
 // A rejected legacy list is repairable only when blank UIDs are its sole defect.
 // Normal reads remain strict: never silently omit records before a replacement write.
@@ -52,7 +59,7 @@ export function blankUidPinRepair(error: unknown) {
     !error.data.every(isPinnedBoard)
   )
     return null;
-  const boards = error.data.filter((board) => board.uid.trim() !== '');
+  const boards = error.data.filter((board) => !isBlankPinUID(board.uid));
   const removed = error.data.length - boards.length;
   return removed ? { boards, removed, snapshot: JSON.stringify(error.data) } : null;
 }
