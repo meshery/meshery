@@ -95,7 +95,7 @@ See [Production Deployments]({{< ref "installation/production/_index.md" >}}).
 
 ### Do I need any add-ons to pass the checks?
 
-No. The checks only need Docker or Kubernetes, depending on your platform.
+Preflight checks require no Meshery add-ons. For a running deployment, see [the checks for your platform](#check-a-running-deployment), including the component requirements for Kubernetes.
 
 ### The adapter check fails with "Auth token not found". What should I do?
 
