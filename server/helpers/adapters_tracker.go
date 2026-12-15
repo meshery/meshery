@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +70,37 @@ func (a *AdaptersTracker) GetAdapters(_ context.Context) []models.Adapter {
 	return ad
 }
 
+// extractAdapterPort parses the TCP port from an adapter location such as
+// "meshery-istio:10000", "[::1]:10000", or "http://meshery-istio:10000".
+func extractAdapterPort(location string) (string, error) {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return "", fmt.Errorf("adapter location is empty")
+	}
+
+	hostPort := loc
+	if strings.Contains(loc, "://") {
+		u, err := url.Parse(loc)
+		if err != nil || u.Host == "" {
+			return "", fmt.Errorf("invalid adapter location %q", location)
+		}
+		hostPort = u.Host
+	}
+
+	host, port, err := net.SplitHostPort(hostPort)
+	if err != nil {
+		return "", fmt.Errorf("invalid adapter location %q: %w", location, err)
+	}
+	if host == "" {
+		return "", fmt.Errorf("adapter location %q is missing host", location)
+	}
+	portNum, err := strconv.Atoi(port)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return "", fmt.Errorf("invalid adapter port %q in location %q", port, location)
+	}
+	return port, nil
+}
+
 // DeployAdapter deploys the adapter on the current platform (Docker or Kubernetes) and then adds it to the collection.
 func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
 	platform := utils.GetPlatform()
@@ -75,6 +108,10 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 	// Deploy to current platform
 	switch platform {
 	case "docker":
+		portNum, err := extractAdapterPort(adapter.Location)
+		if err != nil {
+			return ErrDeployingAdapterInDocker(err)
+		}
 		cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 		if err != nil {
 			return ErrDeployingAdapterInDocker(err)
@@ -125,7 +162,6 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 			for _, net := range nets {
 				if net.Name == netName {
 					// Create and start the container
-					portNum := strings.Split(adapter.Location, ":")[1] // eg: for location=meshery-istio:10000, portNum=10000
 					port := nat.Port(portNum + "/tcp")
 					adapterContainerCreatedBody, err := cli.ContainerCreate(ctx, &container.Config{
 						Image: adapterImage,
@@ -228,6 +264,10 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 	// Undeploy from current platform
 	switch platform {
 	case "docker":
+		portNum, err := extractAdapterPort(adapter.Location)
+		if err != nil {
+			return ErrUnDeployingAdapterInDocker(err)
+		}
 		cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 		if err != nil {
 			return ErrUnDeployingAdapterInDocker(err)
@@ -245,14 +285,14 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 		var containerID string
 		for _, container := range containers {
 			for _, p := range container.Ports {
-				if strconv.Itoa(int(p.PublicPort)) == strings.Split(adapter.Location, ":")[1] {
+				if strconv.Itoa(int(p.PublicPort)) == portNum {
 					containerID = container.ID
 					break
 				}
 			}
 		}
 		if containerID == "" {
-			return ErrUnDeployingAdapterInDocker(fmt.Errorf("no container found for port %s", strings.Split(adapter.Location, ":")[1]))
+			return ErrUnDeployingAdapterInDocker(fmt.Errorf("no container found for port %s", portNum))
 		}
 
 		// Stop and remove the container

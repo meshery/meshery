@@ -117,6 +117,109 @@ func TestAdaptersTrackerGetAdaptersReturnsSnapshot(t *testing.T) {
 	})
 }
 
+func TestExtractAdapterPort(t *testing.T) {
+	tests := []struct {
+		name     string
+		location string
+		want     string
+		wantErr  bool
+	}{
+		{
+			name:     "host and port",
+			location: "meshery-istio:10000",
+			want:     "10000",
+		},
+		{
+			name:     "ipv4 and port",
+			location: "127.0.0.1:10001",
+			want:     "10001",
+		},
+		{
+			name:     "ipv6 and port",
+			location: "[::1]:10002",
+			want:     "10002",
+		},
+		{
+			name:     "http url with host and port",
+			location: "http://meshery-istio:10000",
+			want:     "10000",
+		},
+		{
+			name:     "https url with ipv6 and path",
+			location: "https://[::1]:10443/status",
+			want:     "10443",
+		},
+		{
+			name:     "trims surrounding whitespace",
+			location: "  meshery-istio:10000  ",
+			want:     "10000",
+		},
+		{
+			name:     "empty location",
+			location: "",
+			wantErr:  true,
+		},
+		{
+			name:     "whitespace only",
+			location: "   ",
+			wantErr:  true,
+		},
+		{
+			name:     "missing port",
+			location: "meshery-istio",
+			wantErr:  true,
+		},
+		{
+			name:     "empty port",
+			location: "meshery-istio:",
+			wantErr:  true,
+		},
+		{
+			name:     "missing host",
+			location: ":10000",
+			wantErr:  true,
+		},
+		{
+			name:     "non-numeric port",
+			location: "meshery-istio:abc",
+			wantErr:  true,
+		},
+		{
+			name:     "port zero",
+			location: "meshery-istio:0",
+			wantErr:  true,
+		},
+		{
+			name:     "port out of range",
+			location: "meshery-istio:65536",
+			wantErr:  true,
+		},
+		{
+			name:     "url without port",
+			location: "http://meshery-istio",
+			wantErr:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := extractAdapterPort(tt.location)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("extractAdapterPort(%q) expected error, got port %q", tt.location, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("extractAdapterPort(%q) unexpected error: %v", tt.location, err)
+			}
+			if got != tt.want {
+				t.Fatalf("extractAdapterPort(%q) = %q, want %q", tt.location, got, tt.want)
+			}
+		})
+	}
+}
+
 func assertAdaptersEqual(t *testing.T, got, want []models.Adapter) {
 	t.Helper()
 
