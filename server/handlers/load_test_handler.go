@@ -396,7 +396,19 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	loadTestOptions.Body = body
 	loadTestOptions.ContentType = contentType
 
-	tt, _ := strconv.Atoi(q.Get("t"))
+	tt := 0
+	if tStr := q.Get("t"); tStr != "" {
+		parsedT, err := strconv.Atoi(tStr)
+		if err != nil {
+			obj := "t"
+			if h != nil && h.log != nil {
+				h.log.Error(ErrParseBool(err, obj))
+			}
+			writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
+			return
+		}
+		tt = parsedT
+	}
 	if tt < 1 {
 		tt = 1
 	}
@@ -420,7 +432,19 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 		return
 	}
 
-	cc, _ := strconv.Atoi(q.Get("c"))
+	cc := 0
+	if cStr := q.Get("c"); cStr != "" {
+		parsedC, err := strconv.Atoi(cStr)
+		if err != nil {
+			obj := "c"
+			if h != nil && h.log != nil {
+				h.log.Error(ErrParseBool(err, obj))
+			}
+			writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
+			return
+		}
+		cc = parsedC
+	}
 	if cc < 1 {
 		cc = 1
 	}
