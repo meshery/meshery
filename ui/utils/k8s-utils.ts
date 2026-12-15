@@ -89,7 +89,8 @@ export function compareUnits(quantity1, quantity2) {
   return parseInt(qty1) === parseInt(qty2);
 }
 
-const MEMORY_DISPLAY_QUANTITY = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+|[KMGTPE]i|[numkMGTPE])?$/;
+const MEMORY_DISPLAY_QUANTITY =
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+|[KMGTPE]i|[numkMGTPE])?$/;
 
 export function normalizeUnit(resourceType, quantity) {
   let type = resourceType;
