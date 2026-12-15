@@ -178,6 +178,8 @@ func doctorVerdict(failure int, checkErrors []error) (string, error) {
 	if len(details) > 0 {
 		summary += "\n" + strings.Join(details, "\n")
 	}
-	summary += fmt.Sprintf("\n!! %d issue(s) found. Review the messages above and apply the suggested fixes.", issues)
-	return summary, ErrHealthCheckFailed(fmt.Errorf("%d issue(s) found", issues))
+	// The count is rendered once, through the returned error, so the root
+	// command does not repeat it and it is not mislabelled as an
+	// initialization failure.
+	return summary, fmt.Errorf("doctor found %d issue(s); review the messages above and apply the suggested fixes", issues)
 }

@@ -36,6 +36,7 @@ func TestDoctorVerdict(t *testing.T) {
 		checkErrors []error
 		wantErr     bool
 		wantSummary string // substring; "" asserts the healthy line
+		wantErrText string // substring of the returned verdict error
 	}{
 		{
 			name:        "all checks passed",
@@ -49,21 +50,24 @@ func TestDoctorVerdict(t *testing.T) {
 			failure:     2,
 			checkErrors: nil,
 			wantErr:     true,
-			wantSummary: "2 issue(s) found",
+			wantSummary: "--------------",
+			wantErrText: "doctor found 2 issue(s)",
 		},
 		{
 			name:        "absent operator is counted once",
 			failure:     0,
 			checkErrors: []error{errors.New("Meshery Operator is not running")},
 			wantErr:     true,
-			wantSummary: "1 issue(s) found",
+			wantSummary: "--------------",
+			wantErrText: "doctor found 1 issue(s)",
 		},
 		{
 			name:        "a check that logs one issue and returns a distinct error counts both",
 			failure:     1,
 			checkErrors: []error{errors.New("no versions found")},
 			wantErr:     true,
-			wantSummary: "2 issue(s) found",
+			wantSummary: "--------------",
+			wantErrText: "doctor found 2 issue(s)",
 		},
 		{
 			name:        "returned error with nothing logged",
@@ -83,6 +87,10 @@ func TestDoctorVerdict(t *testing.T) {
 			}
 			if !tt.wantErr && err != nil {
 				t.Fatalf("expected a nil error, got %v", err)
+			}
+
+			if tt.wantErrText != "" && !strings.Contains(err.Error(), tt.wantErrText) {
+				t.Fatalf("expected error to contain %q, got %v", tt.wantErrText, err)
 			}
 
 			if tt.wantSummary == "" {
