@@ -111,11 +111,16 @@ const existing = [
   { uid: 'saved-2', title: 'Saved 2' },
 ];
 const addition = { uid: 'new', title: 'New dashboard' };
+const pinWriteStarted = vi.fn();
 const stores: ReturnType<typeof createStore>[] = [];
 const createStore = () =>
   configureStore({
     reducer: { [api.reducerPath]: api.reducer, pinWrites },
-    middleware: (defaults) => defaults().concat(api.middleware),
+    middleware: (defaults) =>
+      defaults().concat(api.middleware, () => (next) => (action) => {
+        if (api.endpoints.updatePinnedBoards.matchPending(action)) pinWriteStarted();
+        return next(action);
+      }),
   });
 const deferred = () => {
   let resolve!: (response: Response) => void;
@@ -166,7 +171,20 @@ function mount({
       </Provider>,
     );
   const rendered = view();
-  return { store, posts, reads, saved, unmount: rendered.unmount, remount: view };
+  return {
+    store,
+    posts,
+    reads,
+    saved,
+    unmount: rendered.unmount,
+    remount: view,
+    rerender: () =>
+      rendered.rerender(
+        <Provider store={store}>
+          <TelemetryDashboards />
+        </Provider>,
+      ),
+  };
 }
 
 const addControl = () => screen.getByTitle('Add to telemetry').querySelector('button')!;
@@ -558,11 +576,14 @@ describe('legacy blank-UID pin repair', () => {
 });
 
 it('refuses a blank UID returned by dashboard search before writing', async () => {
-  const { posts } = mount({ searchBoards: [{ uid: ' ', title: 'Invalid', url: '/d/invalid' }] });
+  const { posts } = mount({
+    searchBoards: [{ uid: '\u0085', title: 'Invalid', url: '/d/invalid' }],
+  });
   await ready();
   openLibrary();
   await screen.findByText('Invalid');
   fireEvent.click(addControl());
+  expect(pinWriteStarted).not.toHaveBeenCalled();
   expect(posts).toEqual([]);
 });
 it('allows an explicit all-invalid repair to clear the saved list', async () => {
@@ -581,4 +602,19 @@ it('treats Go-only Unicode whitespace UIDs as blank throughout repair and writes
   fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
   await ready();
   expect(posts).toEqual([{ connectionID: 'a', boards: [existing[0]] }]);
+});
+
+it('cancels repair verification when metrics permission is revoked', async () => {
+  const pending = deferred();
+  const { posts, rerender } = mount({
+    read: (_id, count) =>
+      count === 1 ? Response.json([{ uid: '', title: 'Invalid' }]) : pending.promise,
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Repair saved dashboards' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove invalid pins' }));
+  mocks.allowed.mockReturnValue(false);
+  rerender();
+  await act(async () => pending.resolve(Response.json([{ uid: '', title: 'Invalid' }])));
+  expect(pinWriteStarted).not.toHaveBeenCalled();
+  expect(posts).toEqual([]);
 });

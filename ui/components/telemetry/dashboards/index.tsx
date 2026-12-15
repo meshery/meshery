@@ -133,7 +133,7 @@ const TelemetryDashboards: React.FC = () => {
   useEffect(() => {
     repairRef.current = null;
     setRepair(null);
-  }, [connectionID]);
+  }, [connectionID, canViewMetrics]);
   const saving = useSelector((state: RootState) => !!state.pinWrites[connectionID]);
 
   // Default the selection to the first connection once loaded, and keep it valid.
