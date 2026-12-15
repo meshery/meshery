@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -333,7 +334,7 @@ func (l *DefaultLocalProvider) PackageLocation() string {
 	return filepath.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
 }
 
-func (l *DefaultLocalProvider) SetJWTCookie(_ http.ResponseWriter, _ string) {
+func (l *DefaultLocalProvider) SetJWTCookie(_ http.ResponseWriter, _ *http.Request, _ string) {
 }
 
 func (l *DefaultLocalProvider) UnSetJWTCookie(_ http.ResponseWriter) {
@@ -776,16 +777,56 @@ func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, err
 	return key.String(), nil
 }
 
+func providerShippingURL(baseURL, endpoint string) (*url.URL, error) {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, fmt.Errorf("provider base URL has unsupported scheme %q", parsed.Scheme)
+	}
+	if parsed.Hostname() == "" {
+		return nil, fmt.Errorf("provider base URL has no host")
+	}
+	if strings.HasSuffix(parsed.Host, ":") {
+		return nil, fmt.Errorf("provider base URL has an empty port")
+	}
+	if port := parsed.Port(); port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			return nil, fmt.Errorf("provider base URL has invalid port %q", port)
+		}
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(baseURL, "#") {
+		return nil, fmt.Errorf("provider base URL must not contain a query or fragment")
+	}
+
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/" + strings.TrimLeft(endpoint, "/")
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed, nil
+}
+
 func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string, error) {
 	bf := bytes.NewBuffer(data)
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/api/performance/results")
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "api/performance/results")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return "", ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPost, remoteProviderURL.String()))
+		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 	c := &http.Client{}
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return "", nil
+		return "", ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -809,9 +850,6 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 		}
 		return "", nil
 	}
-	if err != nil {
-		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-	}
 	return "", nil
 }
 
@@ -831,14 +869,22 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/result/metrics")
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "result/metrics")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPut, remoteProviderURL.String()))
+		return ErrDoRequest(err, http.MethodPut, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
 	c := &http.Client{}
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return nil
+		return ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -1564,7 +1610,15 @@ func (l *DefaultLocalProvider) GetKubeClient() *mesherykube.Client {
 	return l.KubeClient
 }
 
+// SeedContent seeds the built-in default organization and imports catalog
+// patterns for the Local provider. SeedDefaultOrganization runs first so
+// catalog errors or early returns cannot leave the provider without an
+// organization.
 func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
+	if err := l.SeedDefaultOrganization(); err != nil {
+		log.Error(err)
+	}
+
 	seedContents := []string{"Pattern"}
 
 	// Use the relative directory for patterns
@@ -1638,10 +1692,6 @@ func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 				log.Error(ErrGettingSeededComponents(err, seedContent+"s"))
 			}
 		}
-	}
-
-	if err := l.SeedDefaultOrganization(); err != nil {
-		log.Error(err)
 	}
 }
 
@@ -1858,8 +1908,32 @@ func (l *DefaultLocalProvider) GetOrganizations(_, page, pageSize, search, order
 	return l.OrganizationPersister.GetOrganizations(search, order, pg, pgs, all, updatedAfter)
 }
 
-// GetUsersKeys returns the list of keys
-func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter string, _ string) ([]byte, error) {
+// GetUsersKeys returns the list of keys for one organization. The local
+// provider serves a single-user deployment, so there is no per-caller
+// membership to enforce here; but the organization scope is still
+// required at this layer, matching the handler contract: an empty or
+// nil-UUID identifier is rejected instead of returning the whole
+// catalogue unscoped, and a named organization that does not exist is
+// reported as a 404 so callers cannot mistake a mistyped or foreign
+// organization identifier for a valid one.
+func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter string, orgID string) ([]byte, error) {
+	orgUUID, err := uuid.FromString(orgID)
+	if err != nil || orgUUID == uuid.Nil {
+		if orgID == "" {
+			return nil, ErrInvalidUUID(errors.New("organization ID is required"))
+		}
+		if err != nil {
+			return nil, ErrInvalidUUID(err)
+		}
+		return nil, ErrInvalidUUID(fmt.Errorf("invalid organization ID %q: must not be the nil UUID", orgID))
+	}
+	if _, err := l.OrganizationPersister.GetOrganzation(orgUUID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(fmt.Errorf("organization with ID %s not found", orgID))
+		}
+		return nil, err
+	}
+
 	keys, err := l.KeyPersister.GetUsersKeys(search, order, updatedAfter)
 	if err != nil {
 		return nil, err
@@ -2303,6 +2377,17 @@ func (l *DefaultLocalProvider) BulkUpdateEventStatus(token string, eventIDs []*c
 	}
 	return nil
 
+}
+
+func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, userID core.Uuid) error {
+	if l.EventsPersister == nil || l.EventsPersister.DB == nil {
+		return ErrDBConnection
+	}
+	return l.EventsPersister.DB.WithContext(ctx).
+		Model(&events.Event{Status: events.Read}).
+		Where("owner = ? AND status = ?", userID, events.Unread).
+		Update("status", events.Read).
+		Error
 }
 
 func (l *DefaultLocalProvider) DeleteEvent(token string, eventID core.Uuid) error {

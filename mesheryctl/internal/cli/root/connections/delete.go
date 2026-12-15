@@ -16,6 +16,7 @@ package connections
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -35,7 +36,7 @@ mesheryctl connection delete [connection-id]
 `,
 
 	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) == 0 {
+		if len(args) == 0 || (len(args) == 1 && strings.TrimSpace(args[0]) == "") {
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, deleteUsageMsg))
 		}
 		if len(args) > 1 {

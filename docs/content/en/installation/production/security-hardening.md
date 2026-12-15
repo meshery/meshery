@@ -329,14 +329,16 @@ a private network path and apply the controls in
 ## Remote URL imports
 
 Meshery Server accepts HTTP and HTTPS URLs for design, filter, and pattern
-imports. It refuses connections to non-public addresses, including loopback,
-private, link-local, and cloud metadata addresses. The address check applies to
-each connection, including redirects. Filter and pattern fetches allow at most
-five redirects; design URL imports stop redirect chains at ten. The server
-reads at most 10 MiB from a response. Design URL imports have a 60-second
-request timeout; filter and pattern URL fetches have a 30-second timeout.
-These limits apply to server-side imports; they do not replace an egress policy
-for controlling which public hosts the Server can reach.
+imports. It refuses connections to restricted IP ranges, including loopback,
+private, link-local, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4
+(`2002::/16`), discard-only (`100::/64`), and cloud metadata addresses. The
+address check applies to each connection, including redirects. Filter and
+pattern fetches allow at most five redirects; design URL imports stop redirect
+chains at ten. The server reads at most 10 MiB from a response. Design URL
+imports have a 60-second request timeout; filter and pattern URL fetches have a
+30-second timeout. These limits apply to server-side imports; they do not
+replace an egress policy for controlling which public hosts the Server can
+reach.
 
 See [Importing and Exporting Designs]({{< ref "guides/configuration-management/import-export-designs.md" >}})
 and [Envoy WASM Filter Management]({{< ref "guides/infrastructure-management/filter-management.md" >}})
@@ -497,7 +499,9 @@ environment permits**:
 - **Pin the capabilities document.** `PROVIDER_CAPABILITIES_FILEPATH` loads capabilities
   from a local file instead of the provider's endpoint, which fixes the extension set for a
   deployment. Use it deliberately: it pins capabilities rather than tracking the provider's
-  current set. See
+  current set. Every remote registered from `PROVIDER_BASE_URLS` loads the same file, so
+  list only the provider you pin there; with more than one remote registered, a `PROVIDER`
+  naming the file's `providerName` stops the server from starting. See
   [PROVIDER_CAPABILITIES_FILEPATH]({{< ref "reference/extensibility/providers/index.md#provider_capabilities_filepath" >}}).
 - **Pre-package for air-gapped and regulated environments.** Ship a reviewed extension
   package in your own container image with

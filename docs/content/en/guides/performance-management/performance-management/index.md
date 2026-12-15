@@ -3,6 +3,7 @@ title: Performance Management with Meshery
 description: Run a load test against a service endpoint from Meshery UI, mesheryctl, or a CI pipeline, save it as a reusable performance profile, and compare results over time.
 aliases: 
 - /functionality/performance-management
+- /tasks/performance-management
 categories: [performance]
 command: perf
 ---
