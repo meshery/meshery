@@ -456,39 +456,44 @@ func isUnsupportedRenameClassError(err error) bool {
 }
 
 func replaceTokenFileEx(file *os.File, name []uint16) error {
-	type renameInfoEx struct {
-		Flags          uint32
-		RootDirectory  windows.Handle
-		FileNameLength uint32
-		FileName       [1]uint16
-	}
 	const replaceIfExists = 0x1
 	const posixSemantics = 0x2
-	var info renameInfoEx
-	offset := int(unsafe.Offsetof(info.FileName))
-	buffer := make([]byte, offset+len(name)*2)
-	entry := (*renameInfoEx)(unsafe.Pointer(&buffer[0]))
-	entry.Flags = replaceIfExists | posixSemantics
-	entry.FileNameLength = uint32(len(name) * 2)
-	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&buffer[offset])), len(name)), name)
+	buffer := newFileRenameInfo(replaceIfExists|posixSemantics, name)
 	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfoEx, &buffer[0], uint32(len(buffer)))
 }
 
 func replaceTokenFileStandard(file *os.File, name []uint16) error {
-	type renameInfoStd struct {
-		ReplaceIfExists uint32
-		RootDirectory   windows.Handle
-		FileNameLength  uint32
-		FileName        [1]uint16
-	}
-	var info renameInfoStd
-	offset := int(unsafe.Offsetof(info.FileName))
-	buffer := make([]byte, offset+len(name)*2)
-	entry := (*renameInfoStd)(unsafe.Pointer(&buffer[0]))
-	entry.ReplaceIfExists = 1
+	// FILE_RENAME_INFO's first member is a BOOLEAN ReplaceIfExists in a union
+	// with FileRenameInfoEx's DWORD Flags, so 1 sets ReplaceIfExists.
+	buffer := newFileRenameInfo(1, name)
+	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfo, &buffer[0], uint32(len(buffer)))
+}
+
+// fileRenameInfo is the FILE_RENAME_INFO layout shared by FileRenameInfo and
+// FileRenameInfoEx; FileName extends past the struct for FileNameLength bytes.
+type fileRenameInfo struct {
+	Flags          uint32
+	RootDirectory  windows.Handle
+	FileNameLength uint32
+	FileName       [1]uint16
+}
+
+// newFileRenameInfo builds a FILE_RENAME_INFO buffer for name, which carries
+// no terminator of its own.
+//
+// The buffer ends with a NUL after the name, and FileNameLength excludes it.
+// SetFileInformationByHandle does not stop at FileNameLength: without the NUL
+// it reads whatever memory follows the buffer into the new name, so the token
+// file was intermittently renamed to "auth.json" followed by stray characters
+// and the real destination kept its old content.
+func newFileRenameInfo(flags uint32, name []uint16) []byte {
+	offset := int(unsafe.Offsetof(fileRenameInfo{}.FileName))
+	buffer := make([]byte, offset+(len(name)+1)*2)
+	entry := (*fileRenameInfo)(unsafe.Pointer(&buffer[0]))
+	entry.Flags = flags
 	entry.FileNameLength = uint32(len(name) * 2)
 	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&buffer[offset])), len(name)), name)
-	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfo, &buffer[0], uint32(len(buffer)))
+	return buffer
 }
 
 func tokenFileLongPath(path string) (string, error) {
