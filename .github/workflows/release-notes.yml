@@ -95,6 +95,10 @@ jobs:
               core.setFailed(`Invalid release tag for release notes filename: ${JSON.stringify(tag)}`);
               return;
             }
+            if (isManual && !(body || '').trim()) {
+              core.setFailed('release-body input must be non-empty for workflow_dispatch runs; refusing to overwrite release notes with an empty body.');
+              return;
+            }
 
             const processedBody = body.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
             const content = [
