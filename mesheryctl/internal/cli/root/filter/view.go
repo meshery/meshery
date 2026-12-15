@@ -21,14 +21,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/meshery/meshery/server/models"
-
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
-
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
+	mkerrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -121,7 +122,11 @@ mesheryctl filter view "filter name"
 			if filterViewFlagsProvided.ViewAllFlag {
 				page, err = api.Fetch[models.MesheryFilterPage](urlString)
 			} else {
-				page, err = fetchFilterSearch(filter, api.Fetch[models.MesheryFilterPage])
+				page, err = fetchFilterSearch(filter)
+				if err != nil && mkerrors.GetCode(err) == display.ErrPaginationCode {
+					utils.Log.Error(err)
+					cmd.SilenceErrors = true
+				}
 			}
 			if err != nil {
 				return err
@@ -183,34 +188,72 @@ mesheryctl filter view "filter name"
 	},
 }
 
+type filterSearchPage struct {
+	models.MesheryFilterPage
+	TotalCount       *int `json:"totalCount"`
+	LegacyTotalCount *int `json:"total_count"`
+}
+
 // fetchFilterSearch collects every page so that selection can consider exact
 // matches and duplicates even when the provider caps the requested page size.
-func fetchFilterSearch(name string, fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
+func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 	const requestedPageSize = 10000
 	result := &models.MesheryFilterPage{}
+	seen := make(map[core.Uuid]struct{})
 	var pageSize uint64
 	for pageNum := uint64(0); ; pageNum++ {
 		query := fmt.Sprintf("api/filter?pagesize=%d&search=%s&page=%d", requestedPageSize, url.QueryEscape(name), pageNum)
-		page, err := fetch(query)
+		response, err := api.Fetch[*filterSearchPage](query)
 		if err != nil {
 			return nil, err
 		}
+		page := *response
 		if page == nil {
-			return nil, fmt.Errorf("empty filter search response")
+			if pageNum == 0 {
+				return result, nil
+			}
+			return nil, incompleteFilterSearch(pageNum, "empty response")
 		}
 		if pageNum == 0 {
 			pageSize = page.PageSize
 		} else if page.PageSize != pageSize {
-			return nil, fmt.Errorf("filter search page size changed")
+			return nil, incompleteFilterSearch(pageNum, "page size changed")
 		}
-		result.Filters = append(result.Filters, page.Filters...)
-		if len(result.Filters) >= page.TotalCount {
+		total := page.TotalCount
+		if total == nil && pageNum == 0 {
+			total = page.LegacyTotalCount
+		}
+		if total == nil {
+			return nil, incompleteFilterSearch(pageNum, "missing total count")
+		}
+		if *total < result.TotalCount {
+			return nil, incompleteFilterSearch(pageNum, fmt.Sprintf("total count decreased from %d to %d", result.TotalCount, *total))
+		}
+		result.TotalCount = *total
+		before := len(seen)
+		for _, filter := range page.Filters {
+			if filter == nil || filter.ID == nil || filter.ID.IsNil() {
+				continue
+			}
+			id := *filter.ID
+			if _, exists := seen[id]; exists {
+				continue
+			}
+			seen[id] = struct{}{}
+			result.Filters = append(result.Filters, filter)
+		}
+		found := len(seen)
+		if found == result.TotalCount {
 			return result, nil
 		}
-		if pageSize == 0 || len(page.Filters) == 0 {
-			return nil, fmt.Errorf("incomplete filter search results")
+		if page.TotalCount == nil || found > result.TotalCount || found == before {
+			return nil, incompleteFilterSearch(pageNum, fmt.Sprintf("unique filter count %d differs from advertised total %d", found, result.TotalCount))
 		}
 	}
+}
+
+func incompleteFilterSearch(page uint64, reason string) error {
+	return display.ErrPagination(fmt.Errorf("incomplete filter search results: %s (%s)", reason, display.ErrPaginationCode), int(page))
 }
 
 var runFilterSelectPrompt = utils.RunSelectPrompt

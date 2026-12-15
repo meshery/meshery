@@ -1,18 +1,24 @@
 package filter
 
 import (
+	"bytes"
 	"fmt"
-	"net/url"
+	"net/http"
+	"os"
 	"path/filepath"
-
-	mkerrors "github.com/meshery/meshkit/errors"
 	"runtime"
+	"strings"
 	"testing"
 
-	"github.com/meshery/meshery/server/models"
-
+	"github.com/ghodss/yaml"
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
+	mkerrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/core"
+	"github.com/stretchr/testify/require"
 )
 
 func TestViewCmd(t *testing.T) {
@@ -109,31 +115,200 @@ func TestSelectFilterByName(t *testing.T) {
 }
 
 func TestFetchFilterSearchPages(t *testing.T) {
-	calls := 0
-	got, err := fetchFilterSearch("auth & token", func(raw string) (*models.MesheryFilterPage, error) {
-		u, parseErr := url.Parse(raw)
-		if parseErr != nil {
-			t.Fatal(parseErr)
-		}
-		if u.Query().Get("search") != "auth & token" || u.Query().Get("page") != fmt.Sprint(calls) {
-			t.Fatalf("unexpected query %s", raw)
-		}
-		calls++
-		if calls == 1 {
-			return &models.MesheryFilterPage{PageSize: 1, TotalCount: 2, Filters: []*models.MesheryFilter{{Name: "partial"}}}, nil
-		}
-		return &models.MesheryFilterPage{PageSize: 1, TotalCount: 2, Filters: []*models.MesheryFilter{{Name: "auth & token"}}}, nil
-	})
-	if err != nil || calls != 2 || len(got.Filters) != 2 || got.Filters[1].Name != "auth & token" {
-		t.Fatalf("pages=%d result=%v error=%v", calls, got, err)
+	got, err := searchFilterPages(t, "auth & token",
+		models.MesheryFilterPage{
+			PageSize: 3, TotalCount: 2,
+			Filters: []*models.MesheryFilter{
+				{ID: paginationFilter(1).ID, Name: "partial"},
+				nil,
+				{ID: new(core.Uuid), Name: "zero ID"},
+			},
+		},
+		models.MesheryFilterPage{
+			PageSize: 3, TotalCount: 2,
+			Filters: []*models.MesheryFilter{{Name: "missing ID"}, {ID: paginationFilter(2).ID, Name: "auth & token"}},
+		},
+	)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	var names []string
+	for _, row := range got.Filters {
+		require.NotNil(t, row)
+		require.NotNil(t, row.ID)
+		names = append(names, row.Name)
 	}
+	require.Equal(t, []string{"partial", "auth & token"}, names)
 }
 
 func TestFilterViewNotFoundReturnsTypedError(t *testing.T) {
 	mesheryctlflags.InitValidators(FilterCmd)
-	run := utils.MesheryCommandRun{Cmd: FilterCmd, Args: []string{"view", "xyz"}, CommandDir: utils.CallerDir(t), Mocks: []utils.MockURL{{URL: "/api/filter", Response: "view.nonexisting.filter.api.response.golden"}}}
-	_, err := utils.RunMesheryctlCommand(t, run)
-	if err == nil || mkerrors.GetCode(err) != ErrFilterNotFoundCode {
-		t.Fatalf("got %v, want %s", err, ErrFilterNotFoundCode)
+	for _, tt := range []struct{ name, idLookup, search string }{
+		{"empty page", "view.nonexisting.filter.api.response.golden", "view.nonexisting.filter.api.response.golden"},
+		{"null page", "view.filter.api.response.golden", "filter.list.null.api.response.golden"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
+				Cmd:        FilterCmd,
+				Args:       []string{"view", "KumaTest"},
+				CommandDir: utils.CallerDir(t),
+				Mocks: []utils.MockURL{
+					{URL: "/api/filter", Response: tt.idLookup},
+					{URL: "/api/filter?pagesize=10000&search=KumaTest&page=0", Response: tt.search},
+				},
+			})
+			require.Error(t, err)
+			require.Equal(t, ErrFilterNotFoundCode, mkerrors.GetCode(err))
+		})
+	}
+}
+
+func mockFilterAPI(t *testing.T, responder httpmock.Responder) {
+	t.Helper()
+	testContext := utils.InitTestEnvironment(t)
+	utils.TokenFlag = utils.GetToken(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/filter", responder)
+	t.Cleanup(func() { utils.StopMockery(t) })
+}
+
+func runFilterViewWithResponder(t *testing.T, arg string, responder httpmock.Responder) (stdout, stderr, logged string, err error) {
+	t.Helper()
+	mesheryctlflags.InitValidators(FilterCmd)
+	mockFilterAPI(t, responder)
+
+	var output, commandErrors, logErrors bytes.Buffer
+	previousOut, previousErr := FilterCmd.OutOrStdout(), FilterCmd.ErrOrStderr()
+	previousSilenceUsage := FilterCmd.SilenceUsage
+	previousSilenceErrors := viewCmd.SilenceErrors
+	FilterCmd.SilenceUsage = true
+	FilterCmd.SetOut(&output)
+	FilterCmd.SetErr(&commandErrors)
+	utils.Log.UpdateErrorLogOutput(&logErrors)
+	defer func() {
+		utils.Log.UpdateErrorLogOutput(os.Stderr)
+		FilterCmd.SetOut(previousOut)
+		FilterCmd.SetErr(previousErr)
+		FilterCmd.SilenceUsage = previousSilenceUsage
+		viewCmd.SilenceErrors = previousSilenceErrors
+		utils.ResetCommandFlags(FilterCmd, t)
+	}()
+	FilterCmd.SetArgs([]string{"view", arg})
+	err = FilterCmd.Execute()
+	return output.String(), commandErrors.String(), logErrors.String(), err
+}
+
+func TestFilterViewSinglePageCounts(t *testing.T) {
+	const id = "957fbc9b-a655-4892-823d-375102a9587c"
+	const response = `{"page":0,%s,"filters":[{"id":"` + id + `","name":"auth"}]}`
+	const legacy = `"page_size":10,"total_count":1`
+	for _, tt := range []struct {
+		name     string
+		metadata string
+		wantErr  string
+	}{
+		{"legacy count", legacy, ""},
+		{"explicit zero", `"pageSize":10,"totalCount":0`, "unique filter count 1 differs from advertised total 0"},
+		{"explicit zero with a legacy count", `"pageSize":10,"totalCount":0,"total_count":1`, "unique filter count 1 differs from advertised total 0"},
+		{"missing count", `"pageSize":10`, "missing total count"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var requested []string
+			stdout, stderr, logged, err := runFilterViewWithResponder(t, "auth", func(req *http.Request) (*http.Response, error) {
+				query := req.URL.Query()
+				metadata := legacy
+				if query.Get("search") == "auth" {
+					requested = append(requested, query.Get("page"))
+					metadata = tt.metadata
+				}
+				return httpmock.NewStringResponse(http.StatusOK, fmt.Sprintf(response, metadata)), nil
+			})
+			require.Equal(t, []string{"0"}, requested)
+			require.Empty(t, stderr)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+				require.Contains(t, logged, tt.wantErr)
+				require.Empty(t, stdout)
+				return
+			}
+			require.NoError(t, err)
+			require.Empty(t, logged)
+			var selected models.MesheryFilter
+			require.NoError(t, yaml.Unmarshal([]byte(stdout), &selected))
+			require.NotNil(t, selected.ID)
+			require.Equal(t, id, selected.ID.String())
+			require.Equal(t, "auth", selected.Name)
+		})
+	}
+}
+
+func TestFilterViewIncompleteSecondPage(t *testing.T) {
+	filters := []*models.MesheryFilter{paginationFilter(1), paginationFilter(2), paginationFilter(3)}
+	first := &models.MesheryFilterPage{PageSize: 1, TotalCount: 3, Filters: filters[:1]}
+	for _, tt := range []struct {
+		name   string
+		second *models.MesheryFilterPage
+	}{
+		{"replay", first},
+		{"null", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pages := map[string]*models.MesheryFilterPage{"0": first, "1": tt.second}
+			var requested []string
+			stdout, stderr, logged, err := runFilterViewWithResponder(t, "auth", func(req *http.Request) (*http.Response, error) {
+				query := req.URL.Query()
+				if !query.Has("search") {
+					return httpmock.NewJsonResponse(http.StatusOK, models.MesheryFilterPage{PageSize: 10000, TotalCount: 3, Filters: filters})
+				}
+				number := query.Get("page")
+				requested = append(requested, number)
+				page, ok := pages[number]
+				if !ok || len(requested) > len(pages) || query.Get("search") != "auth" {
+					return nil, fmt.Errorf("unexpected search request: %s", req.URL)
+				}
+				return httpmock.NewJsonResponse(http.StatusOK, page)
+			})
+			require.Equal(t, []string{"0", "1"}, requested)
+			require.ErrorContains(t, err, "incomplete filter search results")
+			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+			require.Equal(t, 1, strings.Count(logged, "incomplete filter search results"))
+			require.Equal(t, 1, strings.Count(logged, display.ErrPaginationCode))
+			require.Empty(t, stderr)
+			require.Empty(t, stdout)
+		})
+	}
+
+	_, stderr, logged, err := runFilterViewWithResponder(t, "--unknown-filter-flag", httpmock.NewStringResponder(http.StatusOK, "{}"))
+	require.ErrorContains(t, err, "unknown flag")
+	require.Contains(t, stderr, "unknown flag")
+	require.Empty(t, logged)
+}
+
+func TestFilterViewFetchErrorReportedOnce(t *testing.T) {
+	const failure = "filter service unavailable"
+	for _, tt := range []struct {
+		arg   string
+		pages []string
+	}{
+		{"--all", []string{""}},
+		{"auth", []string{"", "0"}},
+	} {
+		t.Run(tt.arg, func(t *testing.T) {
+			var requested []string
+			_, stderr, logged, err := runFilterViewWithResponder(t, tt.arg, func(req *http.Request) (*http.Response, error) {
+				query := req.URL.Query()
+				requested = append(requested, query.Get("page"))
+				if tt.arg == "auth" && !query.Has("search") {
+					return httpmock.NewStringResponse(http.StatusOK, `{"totalCount":0,"filters":[]}`), nil
+				}
+				return httpmock.NewStringResponse(http.StatusInternalServerError, failure), nil
+			})
+			require.Equal(t, tt.pages, requested)
+			require.ErrorContains(t, err, failure)
+			require.Equal(t, utils.ErrMesheryServerInternalErrorCode, mkerrors.GetCode(err))
+			require.Equal(t, 1, strings.Count(stderr, failure))
+			require.NotContains(t, stderr, display.ErrPaginationCode)
+			require.Empty(t, logged)
+		})
 	}
 }
