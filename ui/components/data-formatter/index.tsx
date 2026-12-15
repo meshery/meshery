@@ -190,7 +190,10 @@ export const createColumnUiSchema = (input: any = {}) => {
       const cols = numCols[colKey];
       return {
         ...colSpan,
-        [colKey]: typeof cols === 'number' && Number.isFinite(cols) && cols > 0 ? Math.floor(12 / cols) : 12,
+        [colKey]:
+          typeof cols === 'number' && Number.isFinite(cols) && cols > 0
+            ? Math.floor(12 / cols)
+            : 12,
       };
     }, {});
     return schema;
