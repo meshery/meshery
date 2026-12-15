@@ -38,8 +38,8 @@ const model_import: {
 };
 
 test.describe.serial('Model Workflow Tests', () => {
-  // "Create a Model" and "Import a Model via CSV Import" download from GitHub
-  // during the test body and extend their own timeouts to 600s via
+  // "Create a Model" (600s) and "Import a Model via CSV Import" (720s)
+  // download from GitHub during the test body and extend their own timeouts via
   // test.setTimeout. The shared beforeEach calls navigateToDashboard() +
   // navigateToSettings() + waits on settings-tab-registry, each with their own
   // 120s inner timeouts. Default BASE_TIMEOUT=60s is too short for the hook on
