@@ -77,7 +77,7 @@ type DefaultLocalProvider struct {
 	mu sync.RWMutex
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
-	downloadMu sync.Mutex
+	downloadMu            sync.Mutex
 	packageArchiveFetcher ProviderPackageArchiveFetcher
 	// extensionMutationMu keeps an extension mutation and its persistence in
 	// the same order as other extension mutations.

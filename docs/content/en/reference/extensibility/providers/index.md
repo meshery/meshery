@@ -137,6 +137,8 @@ Name: **"Local"** (legacy alias: **"None"**)
 - Immediate login - users are redirected directly to the dashboard without authentication prompts.
 - Performance results are stored in the container-local database, including when
   remote shipping cannot proceed; local storage is ephemeral.
+- Locally installed navigator and account extensions are restored at startup
+  when their capabilities remain in the local database.
 - Environment setup not saved.
 - Server events are stored locally in database. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
 - Free to use.
