@@ -94,11 +94,6 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 // because MakeRequest replaces that policy.
 const maxRedirects = 10
 
-// doBoundedRequest keeps the caller's deadline in effect through response body reads.
-func doBoundedRequest(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return MakeRequest(req.WithContext(ctx))
-}
-
 // MakeRequest sends an HTTP request, validates the response, and returns the response or an error.
 func MakeRequest(req *http.Request) (*http.Response, error) {
 	// net/http follows a 301, 302 or 303 answer to a request other than GET or

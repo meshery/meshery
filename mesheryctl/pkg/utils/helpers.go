@@ -1033,7 +1033,7 @@ func GetSessionDataWithContext(ctx context.Context, mctlCfg *config.MesheryCtlCo
 		return nil, ErrCreatingRequest(err)
 	}
 
-	res, err := doBoundedRequest(ctx, req)
+	res, err := MakeRequest(req.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
