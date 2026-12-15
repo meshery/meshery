@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	models "github.com/meshery/meshery/server/models"
 )
@@ -95,6 +96,16 @@ func (h *Handler) InstallExtensionHandler(w http.ResponseWriter, r *http.Request
 	if !ok {
 		writeMeshkitError(w, fmt.Errorf("local provider does not support InstallExtension"), http.StatusNotImplemented)
 		return
+	}
+
+	if strings.EqualFold(strings.TrimSpace(req.ExtType), "navigator") {
+		if err := lp.DownloadProviderExtensionPackageFromURL(req.PackageURL, lp.Log); err != nil {
+			if h.log != nil {
+				h.log.Error(err)
+			}
+			writeMeshkitError(w, fmt.Errorf("failed to install extension: %w", err), http.StatusInternalServerError)
+			return
+		}
 	}
 
 	var persistErr error
