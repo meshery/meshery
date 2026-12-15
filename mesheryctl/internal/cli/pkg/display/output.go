@@ -150,6 +150,7 @@ func (j *JSONOutputFormatterSaver[T]) Save() error {
 	}
 
 	var output bytes.Buffer
+	fmt.Println()
 	if err := j.OutputFormatter.encode(&output); err != nil {
 		return utils.ErrMarshalIndent(errors.Wrap(err, "failed to format output in JSON"))
 	}
