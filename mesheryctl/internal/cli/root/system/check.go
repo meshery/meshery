@@ -35,7 +35,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/models"
-	meshkitutils "github.com/meshery/meshkit/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	v1core "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -570,7 +569,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 				return errors.New("\n  Invalid response: the server returned no version information")
 			}
 
-			isOutdated, _, err := handlers.CheckLatestVersion(serverVersion.GetBuild())
+			isOutdated, _, err := handlers.CheckLatestVersionWith(serverVersion.GetBuild(), boundedReleaseLookup)
 			if err != nil {
 				return err
 			}
@@ -597,7 +596,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		}
 	}
 
-	latestVersions, err := meshkitutils.GetLatestReleaseTagsSorted(c.GetMesheryGitHubOrg(), c.GetMesheryGitHubRepo())
+	latestVersions, err := boundedReleaseLookup(c.GetMesheryGitHubOrg(), c.GetMesheryGitHubRepo())
 	if err != nil {
 		if hc.Options.PrintLogs { // log if we're supposed to
 			failure++
