@@ -179,6 +179,39 @@ func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 	}
 }
 
+func TestGetBoardSkipsHiddenTargets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
+			{"type":"row","collapsed":true,"panels":[
+				{"id":43,"type":"timeseries","targets":[
+					{"refId":"A","expr":"node_filesystem_avail_bytes"},
+					{"refId":"B","expr":"node_filesystem_free_bytes","hide":true},
+					{"refId":"C","expr":"node_filesystem_size_bytes","hide":false}]}
+			]},
+			{"id":44,"targets":[{"refId":"A","expr":"up","hide":true}]}
+		]}}`))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "node-exporter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Panels) != 2 || board.Panels[0].ID != 43 || board.Panels[1].ID != 44 {
+		t.Fatalf("expected both panels in order, got %+v", board.Panels)
+	}
+	want := []Target{
+		{RefID: "A", Expr: "node_filesystem_avail_bytes"},
+		{RefID: "C", Expr: "node_filesystem_size_bytes"},
+	}
+	if got := board.Panels[0].Targets; !reflect.DeepEqual(got, want) {
+		t.Errorf("mixed targets: got %+v, want %+v", got, want)
+	}
+	if got := board.Panels[1].Targets; len(got) != 0 {
+		t.Errorf("all-hidden panel: got %+v, want no targets", got)
+	}
+}
+
 func TestDatasourceUID(t *testing.T) {
 	cases := []struct {
 		name string
@@ -282,7 +315,8 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 		"templating":{"list":[
 			{"name":"node","label":"Node","type":"query","query":"up","multi":true,"includeAll":true,
 				"current":{"value":["n1","n2"]}},
-			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}}
+			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}},
+			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":"$__all"}}
 		]}}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
@@ -293,8 +327,8 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
-	if len(board.TemplateVars) != 2 {
-		t.Fatalf("expected 2 template vars, got %d", len(board.TemplateVars))
+	if len(board.TemplateVars) != 3 {
+		t.Fatalf("expected 3 template vars, got %d", len(board.TemplateVars))
 	}
 	node := board.TemplateVars[0]
 	if !node.Multi || !node.IncludeAll || node.Query != "up" {
@@ -302,6 +336,10 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	}
 	if !reflect.DeepEqual(node.Current, []string{"n1", "n2"}) {
 		t.Errorf("node.Current = %v, want [n1 n2]", node.Current)
+	}
+	deployment := board.TemplateVars[2]
+	if deployment.AllValue != "()" || !reflect.DeepEqual(deployment.Current, []string{"$__all"}) {
+		t.Errorf("unexpected Deployment var: %+v", deployment)
 	}
 	job := board.TemplateVars[1]
 	if job.Query != "a,b" || !reflect.DeepEqual(job.Current, []string{"a"}) {

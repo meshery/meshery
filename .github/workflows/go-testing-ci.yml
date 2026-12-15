@@ -54,16 +54,15 @@ jobs:
   golangci-server:
     strategy:
       matrix:
-        go: [1.26.4]
         os: [ubuntu-24.04]
     name: golangci-lint-server
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version: ${{ matrix.go }}
-      - uses: actions/checkout@v6
+          go-version-file: go.mod
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -162,16 +161,15 @@ jobs:
   golangci-cli:
     strategy:
       matrix:
-        go: [1.26.4]
         os: [ubuntu-24.04]
     name: golangci-lint-cli
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version: ${{ matrix.go }}
-      - uses: actions/checkout@v6
+          go-version-file: go.mod
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -196,12 +194,8 @@ jobs:
         with:
           node-version: 22
       - name: Run mesheryctl coverage
-        # `| tee` makes the pipeline exit with tee's status, which is always 0.
-        # These steps run under GitHub's default shell, `bash -e {0}`, which does
-        # NOT set pipefail - so a failing `go test` here was invisible and this
-        # job could not fail on a mesheryctl test failure. The server step above
-        # is unaffected because it redirects with `>` rather than piping.
-        # Same pattern as ui/'s vitest step in eslint-gh.yml.
+        # GitHub's default Bash shell omits pipefail. Both coverage steps
+        # return the go test status because tee can succeed even when tests fail.
         run: |
           go test -json --short ./mesheryctl/... -race -coverprofile=mesheryctl-coverage.txt -covermode=atomic | tee mesheryctl-test-output.json
           exit "${PIPESTATUS[0]}"

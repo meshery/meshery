@@ -698,7 +698,7 @@ type Provider interface {
 	GetUsersKeys(token, page, pageSize, search, order, filter string, orgID string) ([]byte, error)
 	GetProviderToken(req *http.Request) (string, error)
 	UpdateToken(http.ResponseWriter, *http.Request) string
-	SetJWTCookie(w http.ResponseWriter, token string)
+	SetJWTCookie(w http.ResponseWriter, r *http.Request, token string)
 	UnSetJWTCookie(w http.ResponseWriter)
 	Logout(http.ResponseWriter, *http.Request) error
 	HandleUnAuthenticated(w http.ResponseWriter, req *http.Request)
