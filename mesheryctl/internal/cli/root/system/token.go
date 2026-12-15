@@ -127,7 +127,10 @@ mesheryctl system token set my-token
 	`,
 	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		tokenName := args[0]
+		tokenName := strings.TrimSpace(args[0])
+		if tokenName == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("token name is required"))
+		}
 		configPath := utils.GetActiveConfigPath()
 		targetContext := resolveTokenTargetContext(cmd, configPath)
 
