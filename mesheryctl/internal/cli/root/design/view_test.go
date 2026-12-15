@@ -197,6 +197,51 @@ func TestDesignView(t *testing.T) {
 			IsOutputGolden: false,
 			ExpectedError:  display.ErrUnsupportedFormat("invalid"),
 		},
+		{
+			Name:             "given --all when design view then every design from every page is displayed once",
+			Args:             []string{"view", "--all"},
+			ExpectedResponse: "view.all.output.golden",
+			URLs: []utils.MockURL{
+				{
+					// The server caps the page size, so the fixture reports
+					// totalCount 3 with two designs on page 0 and the third on
+					// page 1.
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=0",
+					Response:     "view.all.page0.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=1",
+					Response:     "view.all.page1.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: false,
+		},
+		{
+			Name:             "given a design repeated on the next page when design view --all then it is displayed once",
+			Args:             []string{"view", "--all"},
+			ExpectedResponse: "view.all.deduped.output.golden",
+			URLs: []utils.MockURL{
+				{
+					// Offset paging shifts when a design is updated mid-scan, so
+					// page 1 repeats design-2 and adds design-3.
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=0",
+					Response:     "view.all.dup.page0.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?pagesize=10000&populate=pattern_file&page=1",
+					Response:     "view.all.dup.page1.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: false,
+		},
 	}
 
 	// Run tests
