@@ -1172,6 +1172,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   links.forEach(function (link) {
     link.addEventListener("click", function (event) {
+      // Only intercept plain clicks so the browser can open links in a new tab.
       if (
         event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
