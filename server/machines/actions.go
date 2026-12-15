@@ -101,9 +101,6 @@ func (da *DefaultRegisterAction) ExecuteOnExit(ctx context.Context, machineCtx i
 	return NoOp, nil, nil
 }
 
-// registerCredential resolves the credential a registering connection links to:
-// an existing one named by credentialId or by credentialSecret's "id" key (the
-// wizard's shape), a new one saved from the secret, or none.
 // existingCredential returns id once the provider confirms the credential
 // exists and, where it records an owner, belongs to the registering user. The
 // lookup uses the caller's token, so a remote provider scopes it to that user;
@@ -123,6 +120,9 @@ func existingCredential(provider models.Provider, token string, userUUID core.Uu
 	return &id, nil
 }
 
+// registerCredential resolves the credential a registering connection links to:
+// an existing one named by credentialId or by credentialSecret's "id" key (the
+// wizard's shape), a new one saved from the secret, or none.
 func registerCredential(provider models.Provider, token string, userUUID core.Uuid, payload *connections.ConnectionPayload) (*core.Uuid, error) {
 	if existing, ok := payload.CredentialSecret["id"]; ok {
 		idStr, isStr := existing.(string)
