@@ -186,6 +186,21 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 			wantError: "!! Meshery Operator has no ready pods",
 		},
 		{
+			name:     "ready server with a meshery-meshsync prefix",
+			pods:     []corev1.Pod{readyOperator, crashingPod(meshSyncName), readyServer("meshery-meshsync-console", "meshery-meshsync-console")},
+			wantLogs: []string{"!! Meshsync has no ready pods"},
+		},
+		{
+			name:     "ready server with a meshery-broker prefix",
+			pods:     []corev1.Pod{readyOperator, crashingPod("meshery-broker-0"), readyServer("meshery-broker-console", "meshery-broker-console")},
+			wantLogs: []string{"!! Meshery Broker has no ready pods"},
+		},
+		{
+			name:     "ready server with a meshery-nats prefix",
+			pods:     []corev1.Pod{readyOperator, crashingPod("meshery-nats-0"), readyServer("meshery-nats-console", "meshery-nats-console")},
+			wantLogs: []string{"!! Meshery Broker has no ready pods"},
+		},
+		{
 			name:      "missing pods",
 			wantError: "!! Meshery Operator is not running",
 		},

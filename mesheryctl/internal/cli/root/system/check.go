@@ -770,6 +770,10 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		switch {
 		case isOperator:
 			name = operatorPod
+		case slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+			return container.Name == "meshery"
+		}):
+			continue
 		case isBrokerPodName(name):
 			name = brokerPod
 		case name == meshSyncPod:
