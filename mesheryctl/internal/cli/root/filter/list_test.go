@@ -1,13 +1,18 @@
 package filter
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/fatih/color"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -248,5 +253,47 @@ func TestProcessFilterData(t *testing.T) {
 				t.Errorf("gotFooter = %#v, want %#v", gotFooter, tt.wantFooter)
 			}
 		})
+	}
+}
+
+func TestHandlePaginationReportsTotalCount(t *testing.T) {
+	origStdout := os.Stdout
+	origColorOutput := color.Output
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	color.Output = w
+	t.Cleanup(func() {
+		os.Stdout = origStdout
+		color.Output = origColorOutput
+	})
+
+	header := []string{"FILTER ID", "NAME", "CREATED", "UPDATED"}
+	data := [][]string{
+		{"12345678", "filter-1", "1-2-2025", "1-2-2025"},
+		{"87654321", "filter-2", "1-2-2025", "1-2-2025"},
+	}
+	footer := []string{"Total", "30", "", ""}
+
+	err = utils.HandlePagination(2, 30, "filter files", data, header, footer)
+	_ = w.Close()
+	if err != nil {
+		t.Fatalf("HandlePagination returned error: %v", err)
+	}
+
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+
+	out := buf.String()
+	if !strings.Contains(out, "Total number of filter files:30") {
+		t.Errorf("expected output to contain %q, got:\n%s", "Total number of filter files:30", out)
+	}
+	if strings.Contains(out, "Total number of filter files:2") {
+		t.Errorf("output must not report page size as total count, got:\n%s", out)
 	}
 }

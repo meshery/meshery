@@ -55,7 +55,7 @@ func List(data DisplayedData) error {
 		utils.PrintToTable(data.Header, data.Rows, nil)
 	} else {
 		maxRowsPerPage := 25
-		err := utils.HandlePagination(maxRowsPerPage, data.DataType, data.Rows, data.Header)
+		err := utils.HandlePagination(maxRowsPerPage, data.Count, data.DataType, data.Rows, data.Header)
 		if err != nil {
 			return utils.ErrHandlePagination(err)
 		}

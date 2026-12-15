@@ -1405,11 +1405,11 @@ func CheckFileExists(name string) (bool, error) {
 }
 
 // HandlePagination handles interactive pagination and prints the content in the terminal.
-// It takes the page size, data to paginate, header for the data table, and an optional footer.
+// It takes the page size, total item count, component name, data to paginate, header for the data table, and an optional footer.
 // If no footer is provided, it will be omitted.
 // Pagination allows users to navigate through the data using Enter or ↓ to continue,
 // Esc or Ctrl+C (Ctrl+Cmd for OS users) to exit.
-func HandlePagination(pageSize int, component string, data [][]string, header []string, footer ...[]string) error {
+func HandlePagination(pageSize int, totalCount int64, component string, data [][]string, header []string, footer ...[]string) error {
 	startIndex := 0
 	endIndex := min(len(data), startIndex+pageSize)
 
@@ -1418,8 +1418,8 @@ func HandlePagination(pageSize int, component string, data [][]string, header []
 		ClearLine()
 		remaining := len(data) - endIndex
 
-		// Print number of filter files and current page number
-		_, _ = whiteBoardPrinter.Print("Total number of ", component, ":", len(data))
+		// Print total number of items and current page number
+		_, _ = whiteBoardPrinter.Print("Total number of ", component, ":", totalCount)
 		fmt.Println()
 		_, _ = whiteBoardPrinter.Print("Page: ", startIndex/pageSize+1)
 		fmt.Println()
