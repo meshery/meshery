@@ -1,4 +1,5 @@
 import React from 'react';
+import { safeJsonParse } from '../../../../utils/json-utils';
 import { timeAgo } from '../../../../utils/k8s-utils';
 import { getK8sContextFromClusterId } from '../../../../utils/multi-ctx';
 import { SINGLE_VIEW } from '../config';
@@ -116,9 +117,8 @@ export const buildReplicaSetColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let readyReplicas = attribute?.readyReplicas;
-          return <>{readyReplicas}</>;
+          const status = safeJsonParse(val);
+          return <>{status ? (status.readyReplicas ?? 0) : null}</>;
         },
       },
     },

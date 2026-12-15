@@ -98,7 +98,10 @@ export const buildServiceColumns = ({
         },
         customBodyRender: function CustomBody(val) {
           const attribute = parseServiceAttribute(val);
-          let clusterIP = attribute?.clusterIP;
+          const clusterIP =
+            Array.isArray(attribute?.clusterIPs) && attribute.clusterIPs.length
+              ? attribute.clusterIPs.join(', ')
+              : attribute?.clusterIP;
           return <>{clusterIP}</>;
         },
       },
@@ -146,6 +149,7 @@ export const buildServiceColumns = ({
                 {ports?.slice(0, 1).map((p, i) => (
                   <div key={i}>
                     {`${p.port}/${p.targetPort}:${p.protocol}`}
+                    {p.nodePort ? ` (NodePort ${p.nodePort})` : ''}
                     {ports.length > 1 && i === 0 && ','}
                   </div>
                 ))}
@@ -237,6 +241,14 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(value) {
+          const conditions = parseServiceAttribute(value)?.conditions;
+          const portError =
+            Array.isArray(conditions) &&
+            conditions.find(
+              (condition) =>
+                condition?.type === 'LoadBalancerPortsError' && condition.status === 'True',
+            );
+          if (portError) return <>{portError.reason || portError.type}</>;
           const status = getStatus(value);
           return <>{status}</>;
         },

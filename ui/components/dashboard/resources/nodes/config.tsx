@@ -12,6 +12,16 @@ import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
 import { safeJsonParse } from '../../../../utils/json-utils';
 
+function nodeAddresses(value: string, type: 'InternalIP' | 'ExternalIP') {
+  const addresses = safeJsonParse(value)?.addresses;
+  if (!Array.isArray(addresses)) return '';
+  return addresses
+    .filter((entry) => entry?.type === type)
+    .map((entry) => entry.address)
+    .filter(Boolean)
+    .join(', ');
+}
+
 export const useNodeTableConfig = (
   switchView,
   meshSyncResources,
@@ -161,11 +171,7 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = safeJsonParse(val);
-            let addresses = attribute?.addresses || [];
-            let internalIP =
-              addresses?.find((address) => address.type === 'InternalIP')?.address || '';
-            return <>{internalIP}</>;
+            return <>{nodeAddresses(val, 'InternalIP')}</>;
           },
         },
       },
@@ -178,11 +184,13 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = safeJsonParse(val);
-            let addresses = attribute?.addresses || [];
-            let externalIP = addresses?.find((address) => address.type === 'ExternalIP')
-              ?.address || <span style={{ display: 'flex', justifyContent: 'center' }}>-</span>;
-            return <>{externalIP}</>;
+            return (
+              <>
+                {nodeAddresses(val, 'ExternalIP') || (
+                  <span style={{ display: 'flex', justifyContent: 'center' }}>-</span>
+                )}
+              </>
+            );
           },
         },
       },
@@ -217,12 +225,11 @@ export const useNodeTableConfig = (
             );
           },
           customBodyRender: function CustomBody(val) {
-            let status = getStatus(val);
-            if (status) {
-              return <>{status}</>;
-            } else {
-              return <>-</>;
-            }
+            const conditions = safeJsonParse(val)?.conditions;
+            const ready = Array.isArray(conditions) && conditions.find((c) => c?.type === 'Ready');
+            if (ready?.status === 'False') return <>NotReady</>;
+            if (ready?.status === 'Unknown') return <>Unknown</>;
+            return <>{getStatus(val) || '-'}</>;
           },
         },
       },

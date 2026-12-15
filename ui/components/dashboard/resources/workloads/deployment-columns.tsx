@@ -1,4 +1,5 @@
 import React from 'react';
+import { safeJsonParse } from '../../../../utils/json-utils';
 import { timeAgo } from '../../../../utils/k8s-utils';
 import { getK8sContextFromClusterId } from '../../../../utils/multi-ctx';
 import { SINGLE_VIEW } from '../config';
@@ -86,14 +87,13 @@ export const buildDeploymentColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          const parsedStatus = JSON.parse(val);
-          const pods =
-            parsedStatus?.replicas === undefined
-              ? parsedStatus?.availableReplicas?.toString()
-              : `${
-                  parsedStatus?.availableReplicas?.toString() ?? '0'
-                } / ${parsedStatus?.replicas?.toString()}`;
-          return <>{pods}</>;
+          const status = safeJsonParse(val);
+          if (!status) return null;
+          return (
+            <>
+              {status.availableReplicas ?? 0} / {status.replicas ?? 0}
+            </>
+          );
         },
       },
     },
@@ -106,9 +106,8 @@ export const buildDeploymentColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let replicas = attribute?.replicas;
-          return <>{replicas}</>;
+          const status = safeJsonParse(val);
+          return <>{status ? (status.replicas ?? 0) : null}</>;
         },
       },
     },

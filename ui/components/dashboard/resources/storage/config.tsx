@@ -20,7 +20,7 @@ export const useStorageTableConfig = (
 ) => {
   const ping = useKubernetesHook();
 
-  return {
+  const tables = {
     PersistentVolume: {
       name: 'PersistentVolume',
       colViews: [
@@ -109,7 +109,10 @@ export const useStorageTableConfig = (
             customBodyRender: function CustomBody(val) {
               let attribute = safeJsonParse(val);
               let claimRef = attribute?.claimRef;
-              let name = claimRef?.name;
+              const name =
+                claimRef?.namespace && claimRef.name
+                  ? `${claimRef.namespace}/${claimRef.name}`
+                  : claimRef?.name;
               return <>{name}</>;
             },
           },
@@ -279,12 +282,16 @@ export const useStorageTableConfig = (
             customHeadRender: function CustomHead({ ...column }) {
               return <DefaultTableCell columnData={column} />;
             },
-            customBodyRender: function CustomBody(val) {
-              let attribute = safeJsonParse(val);
-              let resources = attribute?.resources;
-              let requests = resources?.requests;
-              let storage = requests?.storage;
-              return <>{storage}</>;
+            customBodyRender: function CustomBody(val, tableMeta) {
+              const requested = safeJsonParse(val)?.resources?.requests?.storage;
+              const capacity = safeJsonParse(tableMeta.rowData[statusIndex])?.capacity?.storage;
+              if (!capacity) return <>{requested && `${requested} (requested)`}</>;
+              return (
+                <>
+                  {capacity}
+                  {requested && requested !== capacity ? ` (requested ${requested})` : ''}
+                </>
+              );
             },
           },
         },
@@ -468,4 +475,8 @@ export const useStorageTableConfig = (
       ],
     },
   };
+  const statusIndex = tables.PersistentVolumeClaim.columns.findIndex(
+    ({ name }) => name === 'status.attribute',
+  );
+  return tables;
 };

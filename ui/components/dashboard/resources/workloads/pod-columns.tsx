@@ -1,4 +1,5 @@
 import React from 'react';
+import { safeJsonParse } from '../../../../utils/json-utils';
 import { timeAgo } from '../../../../utils/k8s-utils';
 import { getK8sContextFromClusterId } from '../../../../utils/multi-ctx';
 import { SINGLE_VIEW } from '../config';
@@ -10,6 +11,15 @@ import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { getPodRestarts } from './pod-restarts';
 import { FormatId } from '@/components/data-formatter';
 import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
+
+function podAddresses(addresses: { ip: string }[] | undefined, primary: string) {
+  return Array.isArray(addresses) && addresses.length
+    ? addresses
+        .map((entry) => entry?.ip)
+        .filter(Boolean)
+        .join(', ')
+    : primary;
+}
 
 export const buildPodColumns = ({
   switchView,
@@ -72,9 +82,8 @@ export const buildPodColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let hostIP = attribute?.hostIP;
-          return <>{hostIP}</>;
+          const status = safeJsonParse(val);
+          return <>{podAddresses(status?.hostIPs, status?.hostIP)}</>;
         },
       },
     },
@@ -87,9 +96,8 @@ export const buildPodColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let podIP = attribute?.podIP;
-          return <>{podIP}</>;
+          const status = safeJsonParse(val);
+          return <>{podAddresses(status?.podIPs, status?.podIP)}</>;
         },
       },
     },
@@ -125,8 +133,12 @@ export const buildPodColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(value) {
-          const parsedSpec = JSON.parse(value);
-          return <>{parsedSpec?.containers?.length ?? 0}</>;
+          const spec = safeJsonParse(value);
+          const sidecars = Array.isArray(spec?.initContainers)
+            ? spec.initContainers.filter((container) => container?.restartPolicy === 'Always')
+                .length
+            : 0;
+          return <>{(spec?.containers?.length ?? 0) + sidecars}</>;
         },
       },
     },

@@ -24,7 +24,9 @@ export const CLUSTER_ACTION_GRACE_PERIOD = 5000; // ms
  * @returns The formatted date.
  */
 export function timeAgo(date, options = {}) {
+  if (date == null) return '-';
   const fromDate = new Date(date);
+  if (Number.isNaN(fromDate.getTime())) return '-';
   let now = new Date();
 
   if (process.env.UNDER_TEST === 'true') {
