@@ -125,6 +125,7 @@ const telemetryGrafanaApi = api.injectEndpoints({
         url: mesheryApiPath(`${base(connectionID)}/pinned`),
         method: 'GET',
         credentials: 'include',
+        validateStatus: (response, body) => response.ok && Array.isArray(body),
       }),
       providesTags: (_result, _err, arg) => [{ type: TAGS.PINNED_BOARDS, id: arg.connectionID }],
     }),

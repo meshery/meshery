@@ -44,6 +44,9 @@ the same dashboards you have in Grafana and draws their panels natively.
 
 Pinned dashboards are stored on the Grafana connection itself, so they persist
 and are available wherever that connection is used.
+Pin and unpin controls wait for the selected connection’s saved list to load.
+If that read fails, use **Retry** before editing. A successful empty list still
+allows the first dashboard to be pinned.
 
 ## Render and read panels
 

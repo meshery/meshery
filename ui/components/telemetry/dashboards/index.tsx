@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AddIcon,
   Box,
@@ -11,8 +11,10 @@ import {
   useHasPermission,
   useTheme,
 } from '@sistent/sistent';
+import { useDispatch, useStore } from 'react-redux';
+import type { RootState, store as mesheryStore } from '@/store';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
-import {
+import grafanaApi, {
   useGetPinnedBoardsQuery,
   usePingGrafanaConnectionQuery,
   useUpdatePinnedBoardsMutation,
@@ -23,6 +25,7 @@ import DefaultError from '../../general/error-404/index';
 import { useConnectionWizardModal } from '@/utils/context/ConnectionWizardContextProvider';
 import ConnectionPicker, { TelemetryConnection } from '../common/ConnectionPicker';
 import PingStatus from '../common/PingStatus';
+import TelemetryError from '../common/TelemetryError';
 import TimeRangePicker from '../common/TimeRangePicker';
 import RefreshControl from '../common/RefreshControl';
 import { DEFAULT_RANGE, resolveWindow } from '../common/time';
@@ -78,6 +81,8 @@ const DrawerBody = styled(Box)(({ theme }) => ({
  */
 const TelemetryDashboards: React.FC = () => {
   const theme = useTheme();
+  const store = useStore<RootState>();
+  const dispatch = useDispatch<typeof mesheryStore.dispatch>();
   const { openCreateConnection } = useConnectionWizardModal();
 
   const canViewMetrics = useHasPermission(Keys.MesherySystemViewMetrics);
@@ -106,6 +111,9 @@ const TelemetryDashboards: React.FC = () => {
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const writePending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<{ connectionID: string; error: unknown } | null>(null);
 
   // Default the selection to the first connection once loaded, and keep it valid.
   useEffect(() => {
@@ -121,11 +129,12 @@ const TelemetryDashboards: React.FC = () => {
   const selectedConnection = connections.find((c) => c.id === connectionID);
   const baseURL = selectedConnection?.metadata?.url as string | undefined;
 
-  const { data: pinnedData } = useGetPinnedBoardsQuery(
+  const read = useGetPinnedBoardsQuery(
     { connectionID },
-    { skip: !canViewMetrics || !connectionID },
+    { skip: !canViewMetrics || !connectionID, refetchOnMountOrArgChange: true },
   );
-  const pinned = (pinnedData as PinnedBoard[] | undefined) ?? [];
+  const pinned = (read.currentData as PinnedBoard[] | undefined) ?? [];
+  const canEdit = !!connectionID && read.isSuccess && !read.isFetching && !read.error && !saving;
   const [updatePinnedBoards] = useUpdatePinnedBoardsMutation();
 
   // Resolve a fresh absolute timeWindow whenever the range or refresh signal changes,
@@ -137,15 +146,59 @@ const TelemetryDashboards: React.FC = () => {
   );
 
   const handleTogglePin = async (board: PinnedBoard, shouldPin: boolean) => {
+    // Check the store at click time: a refetch may start before React rerenders.
+    const current = grafanaApi.endpoints.getPinnedBoards.select({ connectionID })(store.getState());
+    if (!current.isSuccess || writePending.current) return;
+    const pins = current.data as PinnedBoard[];
     const next = shouldPin
-      ? [...pinned.filter((b) => b.uid !== board.uid), board]
-      : pinned.filter((b) => b.uid !== board.uid);
+      ? [...pins.filter((b) => b.uid !== board.uid), board]
+      : pins.filter((b) => b.uid !== board.uid);
+    writePending.current = true;
+    setSaving(true);
+    setSaveError(null);
     try {
       await updatePinnedBoards({ connectionID, boards: next }).unwrap();
-    } catch {
-      /* invalidation will resync; surfaced via the library's own states */
+    } catch (error) {
+      setSaveError({ connectionID, error });
+    } finally {
+      // A read started during the write can still return the old list. Wait for
+      // it, then require a fresh read before another replacement is allowed.
+      await dispatch(grafanaApi.util.getRunningQueryThunk('getPinnedBoards', { connectionID }));
+      await dispatch(
+        grafanaApi.endpoints.getPinnedBoards.initiate(
+          { connectionID },
+          { subscribe: false, forceRefetch: true },
+        ),
+      );
+      writePending.current = false;
+      setSaving(false);
     }
   };
+
+  const pinFeedback = (
+    <>
+      {connectionID && (read.isFetching || saving) && (
+        <Box role="status" sx={{ px: 2, py: 1 }}>
+          <Typography variant="body2">
+            {saving ? 'Saving dashboard selection…' : 'Loading saved dashboards…'}
+          </Typography>
+        </Box>
+      )}
+      {connectionID && read.error && (
+        <Box role="alert" sx={{ p: 2 }}>
+          <TelemetryError error={read.error} fallback="Could not load saved dashboards" />
+          <Button onClick={() => read.refetch()} disabled={read.isFetching || saving}>
+            Retry
+          </Button>
+        </Box>
+      )}
+      {saveError?.connectionID === connectionID && (
+        <Box role="alert" sx={{ p: 2 }}>
+          <TelemetryError error={saveError.error} fallback="Could not save dashboard selection" />
+        </Box>
+      )}
+    </>
+  );
 
   if (!canViewMetrics) {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
@@ -210,7 +263,7 @@ const TelemetryDashboards: React.FC = () => {
           variant="outlined"
           startIcon={<AddIcon />}
           onClick={() => setLibraryOpen(true)}
-          disabled={!connectionID}
+          disabled={!canEdit}
         >
           Add dashboards
         </Button>
@@ -222,21 +275,32 @@ const TelemetryDashboards: React.FC = () => {
         />
       </Toolbar>
 
+      {!libraryOpen && pinFeedback}
+
       {pinned.length === 0 ? (
-        <Centered>
-          <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />
-          <Box>
-            <Typography variant="h6" gutterBottom>
-              No dashboards added
-            </Typography>
-            <Typography color="textSecondary" sx={{ maxWidth: 460 }}>
-              Browse this Grafana instance and add the dashboards you want to monitor from Meshery.
-            </Typography>
-          </Box>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setLibraryOpen(true)}>
-            Browse dashboards
-          </Button>
-        </Centered>
+        canEdit ? (
+          <Centered>
+            <InsertChartIcon
+              style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }}
+            />
+            <Box>
+              <Typography variant="h6" gutterBottom>
+                No dashboards added
+              </Typography>
+              <Typography color="textSecondary" sx={{ maxWidth: 460 }}>
+                Browse this Grafana instance and add the dashboards you want to monitor from
+                Meshery.
+              </Typography>
+            </Box>
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => setLibraryOpen(true)}
+            >
+              Browse dashboards
+            </Button>
+          </Centered>
+        ) : null
       ) : (
         <Content>
           {pinned.map((board) => (
@@ -245,7 +309,7 @@ const TelemetryDashboards: React.FC = () => {
               connectionID={connectionID}
               board={board}
               timeWindow={timeWindow}
-              onRemove={(b) => handleTogglePin(b, false)}
+              onRemove={canEdit ? (b) => handleTogglePin(b, false) : undefined}
             />
           ))}
         </Content>
@@ -259,11 +323,13 @@ const TelemetryDashboards: React.FC = () => {
               ? `Browsing ${selectedConnection.name}`
               : 'Browse and add dashboards'}
           </Typography>
+          {pinFeedback}
           {connectionID && (
             <BoardLibrary
               connectionID={connectionID}
               baseURL={baseURL}
               pinned={pinned}
+              canEdit={canEdit}
               onTogglePin={handleTogglePin}
             />
           )}
