@@ -100,9 +100,9 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			m.setupLock.Lock()
 			// Guard against stale snapshot: re-validate under the lock that the
 			// stored context credentials still match newCtx. A concurrent refresh
-			// to a different cluster could have interleaved between the snapshot
-			// and the lock, so if credentials no longer match, return false to
-			// take the full refresh path.
+			// could have interleaved between the snapshot and the lock, so if
+			// credentials no longer match, unlock and return (false, nil)
+			// without mutating the updated context.
 			if !k8sContextCredentialsEqual(m.K8sContext, newCtx) {
 				m.setupLock.Unlock()
 				return false, nil
