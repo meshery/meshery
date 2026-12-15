@@ -90,6 +90,8 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		Command: []string{"/manager"},
 		Image:   "registry.example.com:5000/meshery/meshery-operator:v1.0.0",
 	}
+	customMirrorOperator := *mirroredLegacyOperator.DeepCopy()
+	customMirrorOperator.Spec.Containers[0].Image = "registry.example.com:5000/platform/operator:v1.0.0"
 	crashingRenamedOperator := *overriddenOperator.DeepCopy()
 	crashingRenamedOperator.Status = crashingPod(overriddenOperator.Name).Status
 	readyServer := func(fullname, appLabel string) corev1.Pod {
@@ -154,6 +156,11 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 		{
 			name:     "ready legacy operator with a mirrored image and custom container name",
 			pods:     []corev1.Pod{mirroredLegacyOperator},
+			wantLogs: []string{"Meshery Operator is running"},
+		},
+		{
+			name:     "ready legacy operator with a custom mirror path and container name",
+			pods:     []corev1.Pod{customMirrorOperator},
 			wantLogs: []string{"Meshery Operator is running"},
 		},
 		{

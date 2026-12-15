@@ -83,7 +83,8 @@ chart-managed `ENABLE_WEBHOOKS` variable. A legacy chart using both
 detection. For a legacy installation using a private mirror, keep either the
 `meshery-operator-` pod name prefix or the `meshery-operator` value for the
 `app.kubernetes.io/name` label. The check then recognizes an image mirrored
-under `meshery/meshery-operator` or a `manager` container running `/manager`.
+under `meshery/meshery-operator` or a container running `/manager`, even if
+you customize both the mirror path and the container name.
 
 After the Operator passes, missing or unready MeshSync and Broker pods
 produce warnings. A ready Broker pod also triggers a check of the Broker custom

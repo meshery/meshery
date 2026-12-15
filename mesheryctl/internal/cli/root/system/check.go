@@ -754,10 +754,10 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 					(hasOperatorName && strings.HasSuffix(repository, "/"+operatorRepository)) {
 					return true
 				}
-				if container.Name != "manager" || !slices.Equal(container.Command, []string{"/manager"}) {
+				if !slices.Equal(container.Command, []string{"/manager"}) {
 					return false
 				}
-				return hasOperatorName || slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool {
+				return hasOperatorName || container.Name == "manager" && slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool {
 					return env.Name == "ENABLE_WEBHOOKS"
 				})
 			})
