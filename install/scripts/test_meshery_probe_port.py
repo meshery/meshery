@@ -39,6 +39,20 @@ class MesheryProbePortTest(unittest.TestCase):
                     env = {entry["name"]: entry["value"] for entry in container["env"]}
                     self.assertEqual(env["PORT"], str(expected_port))
 
+    def test_mismatched_ports_fail(self):
+        for overrides in (
+            "env.PORT=9090,service.target_port=18080",
+            "env.PORT=9090",
+            "service.target_port=9090",
+        ):
+            with self.subTest(overrides=overrides):
+                result = subprocess.run([
+                    "helm", "template", "probe-check", str(CHART),
+                    "--set", overrides,
+                ], capture_output=True, text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("env.PORT and service.target_port must be set to the same value", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
