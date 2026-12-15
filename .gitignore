@@ -13,10 +13,7 @@
 # Output of the go coverage tool, specifically when used with LiteIDE
 *.out
 
-# macOS Finder and AppleDouble metadata
 .DS_Store
-._*
-.AppleDouble/
 .dccache
 .go-cache/
 .vscode/
