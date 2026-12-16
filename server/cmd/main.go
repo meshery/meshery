@@ -283,6 +283,13 @@ func main() {
 
 	// Local remote provider is initalized here.
 	lProv.Initialize()
+	// Initialize leaves the extension list empty; bring back what was installed
+	// before the last restart so it matches the stored capabilities. A failure
+	// is not fatal: installing and removing extensions retry the restore and
+	// refuse to run until it succeeds.
+	if err := lProv.RestoreExtensions(); err != nil {
+		log.Warn(err)
+	}
 
 	hc := &models.HandlerConfig{
 		Providers:              provs,
@@ -429,18 +436,19 @@ func main() {
 	// can drop Local (and any other remotes) from the registration map.
 	// The tracker holds a reference to this map and snapshots statuses at
 	// construction; callers must finish populating it first.
-	resolveStart := time.Now()
-	resolvedProviderKey, providerResolved := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
-	if probeElapsed := time.Since(resolveStart); providerEnvVar != "" && probeElapsed > time.Second {
-		log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
-	}
-	if providerResolved {
+	if providerEnvVar != "" {
+		resolveStart := time.Now()
+		resolvedProviderKey, err := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
+		if probeElapsed := time.Since(resolveStart); probeElapsed > time.Second {
+			log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
+		}
+		if err != nil {
+			log.Error(err)
+			os.Exit(1)
+		}
 		providerEnvVar = resolvedProviderKey
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
-	} else if providerEnvVar != "" {
-		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). %s", providerEnvVar, models.UnregisteredEnforcedProviderRemedy))
-		os.Exit(1)
 	}
 
 	// Remaining providers are registered. Build the tracker now and kick off

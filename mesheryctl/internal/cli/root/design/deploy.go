@@ -60,6 +60,9 @@ var deployDesignCmd = &cobra.Command{
 	Example: `
 // Deploy design by providing file path
 mesheryctl design deploy -f [filepath] -s [source type]
+
+// Deploy a saved design by name
+mesheryctl design deploy [design-name]
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -116,27 +119,41 @@ mesheryctl design deploy -f [filepath] -s [source type]
 			// Merge args to get pattern-name
 			patternName := strings.TrimSpace(strings.Join(args, " "))
 
-			queryParams := url.Values{}
-			queryParams.Set("populate", "pattern_file")
-			queryParams.Set("search", url.QueryEscape(patternName))
-			urlPath := fmt.Sprintf("%s?%s", patternURLPath, queryParams.Encode())
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
 
-			response, err := api.Fetch[models.PatternsAPIResponse](urlPath)
+			fetchPage := func(page uint) (*models.PatternsAPIResponse, error) {
+				queryParams := url.Values{}
+				queryParams.Set("populate", "pattern_file")
+				queryParams.Set("search", patternName)
+				if page > 0 {
+					queryParams.Set("page", strconv.FormatUint(uint64(page), 10))
+				}
+				urlPath := fmt.Sprintf("%s?%s", patternURLPath, queryParams.Encode())
+				return api.Fetch[models.PatternsAPIResponse](urlPath)
+			}
+
+			allPatterns, err := fetchAllPatternPages(fetchPage)
 			if err != nil {
 				return err
 			}
 
 			index := 0
-			if len(response.Patterns) == 0 {
+			matches := exactNameMatches(allPatterns, patternName)
+			if len(matches) == 0 {
 				return ErrDesignNotFound(patternName)
-			} else if len(response.Patterns) == 1 {
-				patternFile, _ = patterns.GetPatternFormat(response.Patterns[0].PatternFile)
+			} else if len(matches) == 1 {
+				patternFile, err = patterns.GetPatternFormat(matches[0].PatternFile)
+				if err != nil {
+					return ErrParseDesignFile(err)
+				}
 			} else {
 				// Multiple patterns with same name
-				index = multiplepatternsConfirmation(response.Patterns)
-				patternFile, _ = patterns.GetPatternFormat(response.Patterns[index].PatternFile)
+				index = multiplepatternsConfirmation(matches)
+				patternFile, err = patterns.GetPatternFormat(matches[index].PatternFile)
+				if err != nil {
+					return ErrParseDesignFile(err)
+				}
 			}
 		} else if designDeployFlags.SkipSave {
 			patternFile, err = readPatternFromFile(designDeployFlags.File)
@@ -154,10 +171,17 @@ mesheryctl design deploy -f [filepath] -s [source type]
 				return err
 			}
 
-			patternFile, _ = patterns.GetPatternFormat(pattern.PatternFile)
+			patternFile, err = patterns.GetPatternFormat(pattern.PatternFile)
+			if err != nil {
+				return ErrParseDesignFile(err)
+			}
 		}
 
-		patternFileByt, _ := yaml.Marshal(patternFile)
+		patternFileByt, err := yaml.Marshal(patternFile)
+		if err != nil {
+			return utils.ErrMarshal(err)
+		}
+
 		payload := models.MesheryPatternFileDeployPayload{
 			PatternFile: string(patternFileByt),
 		}
