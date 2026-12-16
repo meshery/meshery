@@ -2,6 +2,10 @@
   "id": "00000000-0000-0000-0000-000000000000",
   "evaluationQuery": "",
   "kind": "edge",
+  "type": "non-binding",
+  "subType": "reference",
+  "version": "v1.0.0",
+  "status": "enabled",
   "metadata": {
     "description": "Reference relationship between AWS SQS Queue and Kubernetes Job.",
     "isAnnotation": false,
@@ -25,9 +29,9 @@
     "version": "v1.0.0"
   },
   "schemaVersion": "relationships.meshery.io/v1beta2",
-  "selectors": {
-    "allow": [
-      {
+  "selectors": [
+    {
+      "allow": {
         "from": [
           {
             "id": null,
@@ -50,7 +54,7 @@
             "name": "aws-sqs-controller",
             "namespaces": null,
             "patch": {
-              "mutatedRef": [
+              "mutatorRef": [
                 [
                   "configuration",
                   "metadata",
@@ -88,8 +92,8 @@
             }
           }
         ]
-      }
-    ],
-    "deny": []
-  }
+      },
+      "deny": {}
+    }
+  ]
 }
