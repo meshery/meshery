@@ -88,6 +88,56 @@ Some common failure situations that Meshery users might face are described below
       - The Meshery Database is stale. Meshery Server's database is a cache of cluster state, and you can reset it from Meshery UI.
       - MeshSync and Broker are orphaned: Meshery Operator is gone, but MeshSync and Broker are still running.
       - **Broker unreachable / not authenticated (out-of-cluster Meshery):** the Broker is `ClusterIP`-only and unreachable, or Meshery is not presenting the NATS token. See [Out-of-Cluster Deployment](#out-of-cluster-deployment); the connection's [Diagnostics](#diagnostics-in-the-connection-detail-view) will report `broker_unreachable` with remediation.
+
+1. **Situation:** A MeshSync flush/resync operation fails because the Broker is
+   disconnected, or resources do not reappear after a successful flush.
+   1. **Probable causes:**
+      - The MeshSync handler is unavailable or the Broker is disconnected, so
+        Meshery Server cannot publish the resync request. In this case, the
+        cache is not flushed.
+      - A resync request was published and the cache flush succeeded, but
+        resources have not yet repopulated. Allow discovery time to complete
+        before triggering another resync.
+   2. **Diagnostics:**
+      - Open the Kubernetes connection's **Diagnostics** section in Meshery UI
+        and check the Operator, MeshSync, and Broker connectivity status.
+
+      - Inspect MeshSync logs:
+
+        ```bash
+        kubectl -n meshery logs deploy/meshery-meshsync
+        ```
+
+      - Check MeshSync startup readiness with `/readyz` (see the
+        [Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}})).
+        For current connectivity, check the connection's **Diagnostics**
+        section in Meshery and inspect MeshSync and Meshery Server logs:
+
+        ```bash
+        kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000
+        curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
+        ```
+
+      - Inspect Meshery Server logs for Broker disconnection or resync
+        publication errors.
+
+   3. **Remediation and verification:**
+      - Restore Broker connectivity. For out-of-cluster deployments, verify
+        Broker reachability and NATS authentication as described in
+        [Out-of-Cluster Deployment](#out-of-cluster-deployment).
+      - Confirm current MeshSync and Broker connectivity in the connection's
+        **Diagnostics** section.
+      - If a previous flush succeeded but resources remain absent after
+        allowing discovery time, trigger a fresh discovery by restarting
+        MeshSync:
+
+        ```bash
+        kubectl -n meshery rollout restart deploy/meshery-meshsync
+        ```
+
+      - Allow discovery time to complete, then verify that cluster resources
+        reappear in Meshery.
+
 1. **Situation:** The `meshery-nats` (Broker) pod is in `CrashLoopBackOff` and never becomes ready.
    1. **Probable cause:** Some Meshery Operator versions inject the NATS token into `nats.conf` **unquoted** (`token: $NATS_TOKEN`). When the generated token happens to look like a number, the NATS config parser rejects it and the pod crash-loops. Confirm with `kubectl logs -n meshery meshery-nats-0 -c nats` (look for a `variable reference for 'NATS_TOKEN' ... could not be parsed` error). The fix belongs in the Operator (quote it: `token: "$NATS_TOKEN"`); redeploying often generates a token that parses.
 1. **Situation:** The `meshery-operator` pod never becomes ready after connecting a cluster. Its `kube-rbac-proxy` container is in `ImagePullBackOff`, and/or its `manager` container crash-loops with `open /tmp/k8s-webhook-server/serving-certs/tls.crt: no such file or directory`.
@@ -256,6 +306,30 @@ The following commands are available to troubleshoot Meshery Operator, MeshSync,
 
 - `mesheryctl system check --operator` shows whether Meshery Operator, MeshSync, and Broker are running in the cluster of your kubeconfig's current context. It works only when your `mesheryctl` context's platform is `kubernetes`.
 
+### Exporting a connection diagnostics report
+
+To print a shareable JSON report for one Kubernetes connection, run:
+
+```sh
+mesheryctl connection view <name-or-id> --diagnostics
+```
+
+Use the Kubernetes connection UUID or its exact name, including any
+whitespace. Quote names with spaces so the shell passes them as one
+argument. Use the UUID if multiple Kubernetes connections share the name
+or if a single response cannot confirm uniqueness, including when it
+fills the 100-result page.
+
+If you specify `--output-format`, use `json` (case-insensitive). For
+`--save`, see the
+[command reference]({{< ref "reference/mesheryctl/connection/view.md" >}}).
+
+The report includes recognized Operator, MeshSync, and Broker statuses,
+release versions and conventional prerelease versions when available,
+and recognized diagnostic codes with predefined next steps. The report
+omits connection names, IDs, endpoints, credentials, kubeconfig contents,
+Kubernetes Secrets, environment variables, raw logs, and raw errors.
+
 ## Troubleshooting using Meshery UI
 
 Meshery UI lets you do the following from a Kubernetes connection:
@@ -267,12 +341,25 @@ Meshery UI lets you do the following from a Kubernetes connection:
 - Reconnect Meshery Server to Meshery Broker.
 - Ad hoc Connectivity Test for Kubernetes context.
 - Rediscover kubeconfig, delete, (re)upload kubeconfig.
+- Tail the logs of Operator, MeshSync and Broker.
 
 ### Diagnostics in the connection detail view
 
 Click a Kubernetes connection's row in the Connections table to open its detail view. Below the Operator / MeshSync / Broker status chips, a **Diagnostics** section lists actionable problems and remediation, derived from the live controller status and Meshery's actual Broker connection. Every code it reports, and the remedy for each, is listed in [Diagnostics]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#diagnostics" >}}).
 
 The same data is available at `GET /api/system/controllers/diagnostics?connectionId=<id>`.
+
+### Controller logs in the connection detail view
+
+Next to each of the Operator, MeshSync and Broker status chips is a **View logs** button (its tooltip names the controller, e.g. **View Operator logs**). It opens a live log stream of that controller in the console panel, the same panel the **View logs** action on a pod opens, so you can dock it, float it or minimize it and keep it running while you work elsewhere. It is the in-UI equivalent of:
+
+```bash
+kubectl -n meshery logs -f deploy/meshery-operator
+kubectl -n meshery logs -f deploy/meshery-meshsync
+kubectl -n meshery logs -f statefulset/meshery-nats   # Meshery Operator older than v1.0.2: statefulset/meshery-broker
+```
+
+The stream attaches to the pod's default container; use the panel's container selector to switch to another one, such as a sidecar. The button is offered whenever the controller is deployed, including when it is unhealthy, because that is when its logs are most useful. It is hidden for a controller that is not deployed, and for connections running MeshSync in embedded mode, which have no in-cluster controllers.
 
 ## Inspecting MeshSync Directly
 
@@ -291,11 +378,13 @@ kubectl -n meshery set env deploy/meshery-meshsync DEBUG=true
 ```bash
 kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
 curl -sS http://127.0.0.1:11000/healthz    # liveness
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz   # 200 == connected to Broker
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
 ```
 
 {{% alert color="info" title="What readiness does and does not mean" %}}
-<code>/readyz</code> returns <code>200</code> once MeshSync has connected to the Broker, <strong>not</strong> once its informer caches have finished priming. Immediately after a (re)start MeshSync may report ready while its cluster snapshot is still filling in. If Meshery shows a partial cluster right after a restart, give discovery a moment or trigger a fresh discovery with <code>kubectl -n meshery rollout restart deploy/meshery-meshsync</code>.
+For `/readyz` semantics and how to check current Broker connectivity, see the
+[Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}}). Allow discovery time after a
+restart for informer caches to populate.
 {{% /alert %}}
 
 **Verify the Broker is reachable from MeshSync.** On startup MeshSync runs a connectivity test against the Broker's monitoring endpoint (`http://<broker-host>:8222/connz`) before opening its NATS client; a failure here appears in the MeshSync logs and blocks readiness. Confirm the `BROKER_URL` value and that the Broker Service is reachable:

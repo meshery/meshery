@@ -624,6 +624,15 @@
         "probable_cause": "Insufficient permissions",
         "suggested_remediation": "Verify that directory exist at the provided location\nVerify sufficient directory read permission."
       },
+      "11187": {
+        "name": "ErrDryRunHelmChartCode",
+        "code": "11187",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "the chart is corrupted\ntemplate structure is not valid",
+        "suggested_remediation": "delete the chart and try again\nvalidate the chart and try again"
+      },
       "11188": {
         "name": "ErrLoadHelmChartCode",
         "code": "11188",
@@ -776,6 +785,15 @@
         "short_description": "Entry for the chart version does not exist",
         "probable_cause": "",
         "suggested_remediation": ""
+      },
+      "11205": {
+        "name": "ErrRestConfigFromKubeConfigCode",
+        "code": "11205",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to create REST config from kubeconfig.",
+        "probable_cause": "The provided kubeconfig data might be invalid or corrupted.\nThe kubeconfig might be incomplete or missing required fields.",
+        "suggested_remediation": "Verify that the kubeconfig data is valid.\nEnsure the kubeconfig contains all necessary cluster, user, and context information.\nCheck if the kubeconfig data was properly read and passed to the function."
       },
       "11206": {
         "name": "ErrGettingResourceCode",
@@ -1020,6 +1038,15 @@
         "probable_cause": "Since the Docker Compose specification does not mandate the version field from version 3 onwards, most sources do not provide them.",
         "suggested_remediation": "Make sure that the compose file has version specified,\nAdd any version less than or equal to 3.3 if you cannot get the exact version from the source"
       },
+      "11233": {
+        "name": "ErrGetCrdNamesCode",
+        "code": "11233",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Error getting crd names",
+        "probable_cause": "Could not execute kubeopenapi-jsonschema correctly",
+        "suggested_remediation": "Make sure the binary is valid and correct\nMake sure the filter passed is correct"
+      },
       "11234": {
         "name": "ErrGetSchemasCode",
         "code": "11234",
@@ -1101,6 +1128,15 @@
         "probable_cause": "",
         "suggested_remediation": ""
       },
+      "11243": {
+        "name": "ErrConnectingToRegistryCode",
+        "code": "11243",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "connecting to registry failed",
+        "probable_cause": "failed to connect to the registry",
+        "suggested_remediation": "Try using a different registry\ncheck if registry URL is correct"
+      },
       "11244": {
         "name": "ErrFileNotFoundCode",
         "code": "11244",
@@ -1109,6 +1145,51 @@
         "short_description": "",
         "probable_cause": "",
         "suggested_remediation": "Try using a different file\ncheck if file exists"
+      },
+      "11245": {
+        "name": "ErrAuthenticatingToRegistryCode",
+        "code": "11245",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "authenticating to registry failed",
+        "probable_cause": "failed to authenticate to the registry",
+        "suggested_remediation": "Please check if the credentials are correct"
+      },
+      "11246": {
+        "name": "ErrWriteFilesCode",
+        "code": "11246",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "writing file failed",
+        "probable_cause": "failed to write the file",
+        "suggested_remediation": "Try using a different file\ncheck if appropriate write permissions are given to the file"
+      },
+      "11247": {
+        "name": "ErrAddLayerCode",
+        "code": "11247",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "adding file failed",
+        "probable_cause": "failed to add the layer",
+        "suggested_remediation": "Try using a different file's\ncheck if layer is compatible with the base image"
+      },
+      "11248": {
+        "name": "ErrTaggingPackageCode",
+        "code": "11248",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "tagging package failed",
+        "probable_cause": "failed to tag the package",
+        "suggested_remediation": "Try using a different tag\ncheck if package is not malformed"
+      },
+      "11249": {
+        "name": "ErrPushingPackageCode",
+        "code": "11249",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "pushing package failed",
+        "probable_cause": "failed to push the package",
+        "suggested_remediation": "Try using a different tag\ncheck if package is not malformed"
       },
       "11250": {
         "name": "ErrUnmarshalUnsupportedTypeCode",
@@ -1569,6 +1650,33 @@
         "probable_cause": "",
         "suggested_remediation": ""
       },
+      "11301": {
+        "name": "ErrInvalidModelCode",
+        "code": "11301",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11302": {
+        "name": "ErrInvalidModelArchiveCode",
+        "code": "11302",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11303": {
+        "name": "ErrEmptyModelCode",
+        "code": "11303",
+        "severity": "Alert",
+        "long_description": "No component found in model provided. Models must have at least one component.",
+        "short_description": "No component found in model provided.",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
       "11304": {
         "name": "ErrFileReadCode",
         "code": "11304",
@@ -1577,6 +1685,15 @@
         "short_description": "File read error",
         "probable_cause": "The provided file is not present or has an invalid path.",
         "suggested_remediation": "To proceed, provide a valid file path with a valid file."
+      },
+      "11305": {
+        "name": "ErrGeneratesModelCode",
+        "code": "11305",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "Registrant used for the model is not supported\nVerify the model's source URL.\nFailed to create a local directory in the filesystem for this model.",
+        "suggested_remediation": "Ensure that each kind of registrant used is a supported kind.\nEnsure correct model source URL is provided and properly formatted.\nEnsure sufficient permissions to allow creation of model directory."
       },
       "11306": {
         "name": "ErrReadCSVRowCode",
@@ -1748,6 +1865,15 @@
         "short_description": "Unable to decode validated document",
         "probable_cause": "The document is valid against the schema but could not be decoded into the requested Go type",
         "suggested_remediation": "Ensure the destination Go type matches the target schema model"
+      },
+      "11327": {
+        "name": "ErrUnmarshalSchemaAssetCode",
+        "code": "11327",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to unmarshal embedded schema asset",
+        "probable_cause": "The embedded schema asset is not valid JSON or YAML",
+        "suggested_remediation": "Ensure the embedded schema asset is valid JSON or YAML"
       },
       "11328": {
         "name": "ErrResolvingGitRefCode",
@@ -2036,6 +2162,204 @@
         "short_description": "In-process GKE token minting is active for an IP endpoint",
         "probable_cause": "The kubeconfig names a GKE control plane by IP address, and the GKE API confirmed that IP and CA certificate belong to a cluster in the ADC project, GOOGLE_CLOUD_PROJECT or GOOGLE_PROJECT",
         "suggested_remediation": "No action is needed if this cluster should use in-process token minting\nTo use the exec plugin for this context instead, disable in-process cloud auth for that context's kubeconfig user (every context sharing that user switches with it), or set MESHKIT_DISABLE_INPROCESS_CLOUD_AUTH=true for the whole process"
+      },
+      "11353": {
+        "name": "ErrGetClusterIDCode",
+        "code": "11353",
+        "severity": "Alert",
+        "long_description": "Failed to retrieve the kube-system namespace UID.",
+        "short_description": "Failed to resolve Kubernetes cluster ID",
+        "probable_cause": "The Kubernetes API server may be unreachable, or the credentials may lack permission to read the kube-system namespace.",
+        "suggested_remediation": "Verify that the cluster is reachable and that the configured credentials have permission to get the kube-system namespace."
+      },
+      "11354": {
+        "name": "ErrEnsureStreamCode",
+        "code": "11354",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Ensure stream failed",
+        "probable_cause": "NATS is unhealthy\nThe stream configuration conflicts with an existing stream",
+        "suggested_remediation": "Make sure NATS is up and running\nCheck the existing stream configuration"
+      },
+      "11355": {
+        "name": "ErrPublishDurableCode",
+        "code": "11355",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Durable publish failed",
+        "probable_cause": "NATS is unhealthy\nThe publish timed out before the stream stored the message",
+        "suggested_remediation": "Make sure NATS is up and running\nRetry the publish with the same idempotency key. Without a key, a retry can store the message twice"
+      },
+      "11356": {
+        "name": "ErrJetStreamUnavailableCode",
+        "code": "11356",
+        "severity": "None",
+        "long_description": "",
+        "short_description": "JetStream is unavailable",
+        "probable_cause": "JetStream is not enabled on the NATS server\nThe stream has not been created yet",
+        "suggested_remediation": "Enable JetStream on the broker\nCreate the stream with EnsureStream before publishing or subscribing"
+      },
+      "11357": {
+        "name": "ErrSubscribeDurableCode",
+        "code": "11357",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Durable subscribe failed",
+        "probable_cause": "NATS is unhealthy\nThe consumer configuration conflicts with an existing consumer of the same name",
+        "suggested_remediation": "Make sure NATS is up and running\nCheck the existing consumer configuration or use another durable name"
+      },
+      "11358": {
+        "name": "ErrNilRegistryManagerCode",
+        "code": "11358",
+        "severity": "Alert",
+        "long_description": "nil RegistryManager passed to NewRegoInstance",
+        "short_description": "registry manager is not initialized",
+        "probable_cause": "caller did not initialize RegistryManager before creating Rego instance",
+        "suggested_remediation": "initialize a valid RegistryManager and pass it to NewRegoInstance"
+      },
+      "11359": {
+        "name": "ErrUnsubscribeCode",
+        "code": "11359",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unsubscribe failed",
+        "probable_cause": "NATS is unhealthy",
+        "suggested_remediation": "Make sure NATS is up and running"
+      },
+      "11360": {
+        "name": "ErrDecodeYamlCode",
+        "code": "11360",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11361": {
+        "name": "ErrUnmarshalCode",
+        "code": "11361",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11362": {
+        "name": "ErrUnmarshalInvalidCode",
+        "code": "11362",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11363": {
+        "name": "ErrUnmarshalSyntaxCode",
+        "code": "11363",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11364": {
+        "name": "ErrUnmarshalTypeCode",
+        "code": "11364",
+        "severity": "",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11365": {
+        "name": "ErrUncompressedTarCode",
+        "code": "11365",
+        "severity": "Critical",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "The archive was created as an uncompressed .tar, but archives required to be compressed.",
+        "suggested_remediation": "Compress the .tar file to .tgz or .tar.gz and try again.\nIf it is a Helm chart archive, create using 'helm package' or gzip the archive before uploading."
+      },
+      "11366": {
+        "name": "ErrUnknownFormatCode",
+        "code": "11366",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "The format is not supported by the current version of Meshery server",
+        "suggested_remediation": "Make sure to export design in one of the supported format"
+      },
+      "11367": {
+        "name": "ErrUpdateEntityStatusCode",
+        "code": "11367",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11368": {
+        "name": "ErrAppendToSheetCode",
+        "code": "11368",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "Error occurred while appending to the spreadsheet\nThe credential might be incorrect/expired",
+        "suggested_remediation": "Ensure correct append range (A1 notation) is used\nEnsure correct credential is used"
+      },
+      "11369": {
+        "name": "ErrUpdateToSheetCode",
+        "code": "11369",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "Error occurred while updating to the spreadsheet\nThe credential might be incorrect/expired",
+        "suggested_remediation": "Ensure correct update range (A1 notation) is used\nEnsure correct credential is used"
+      },
+      "11370": {
+        "name": "ErrMarshalStructToCSVCode",
+        "code": "11370",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to marshal struct to csv",
+        "probable_cause": "The column names in your spreadsheet do not match the names in the struct.\n For example, the spreadsheet has a column named 'First Name' but the struct expects a column named 'firstname'. Please make sure the names match exactly.",
+        "suggested_remediation": "The column names in the spreadsheet do not match the names in the struct. Please make sure they are spelled exactly the same and use the same case (uppercase/lowercase).\nThe value you are trying to convert is not of the expected type for the column. Please ensure it is a [number, string, date, etc.].\nThe column names in your spreadsheet do not match the names in the struct. For example, the spreadsheet has a column named 'First Name' but the struct expects a column named 'firstname'. Please make sure the names match exactly."
+      },
+      "11371": {
+        "name": "ErrCompressToTarGZCode",
+        "code": "11371",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "The file might be corrupt\nInsufficient permissions to read the file",
+        "suggested_remediation": "Verify sufficient read permissions"
+      },
+      "11372": {
+        "name": "ErrConvertToByteCode",
+        "code": "11372",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "Unsupported data types\ninvalid configuration data\nfailed serialization of data",
+        "suggested_remediation": "check for any custom types in the data that might not be serializable\nVerify that the data type being passed is valid for conversion to []byte"
+      },
+      "11373": {
+        "name": "ErrExposeResourceCode",
+        "code": "11373",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "11374": {
+        "name": "ErrMultipleDocumentsCode",
+        "code": "11374",
+        "severity": "Alert",
+        "long_description": "Docker Compose files must be a single YAML document",
+        "short_description": "Multiple YAML documents found in input",
+        "probable_cause": "Input contains multiple YAML documents separated by '---'\nThis may be a Kubernetes manifest with multiple resources",
+        "suggested_remediation": "Ensure the input is a single Docker Compose file\nIf importing Kubernetes manifests, use the appropriate import method"
       }
     }
   }

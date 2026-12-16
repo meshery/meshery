@@ -17,6 +17,19 @@ const okResponse = (body: unknown = {}) => ({
   },
 });
 
+const errorResponse = (body: unknown, status = 500) => ({
+  ok: false,
+  status,
+  redirected: false,
+  headers: new Headers({ 'content-type': 'application/json; charset=utf-8' }),
+  url: '',
+  text: () => Promise.resolve(JSON.stringify(body)),
+  json: () => Promise.resolve(body),
+  clone() {
+    return this;
+  },
+});
+
 const setupStore = async () => {
   vi.resetModules();
   const apiMod = await import('../index');
@@ -218,5 +231,57 @@ describe('system endpoints', () => {
     const body = await req.text();
     expect(body).toContain('meshLocationURL=');
     expect(body).toContain(encodeURIComponent('tcp://meshery-istio:10000'));
+  });
+
+  it('manageAdapter invalidates adapters cache on 503 local-save envelope but not on 500 failure', async () => {
+    const { api, store } = await setupStore();
+    fetchMock
+      .mockResolvedValueOnce(okResponse([{ adapterLocation: 'localhost:10000' }]))
+      .mockResolvedValueOnce(
+        errorResponse(
+          {
+            error: 'unable to save user config data',
+            code: 'meshery-server-1016',
+            severity: 'ALERT',
+            longDescription: [
+              'preference saved locally but remote synchronization was not queued: queue full',
+            ],
+          },
+          503,
+        ),
+      )
+      .mockResolvedValueOnce(
+        okResponse([
+          { adapterLocation: 'localhost:10000' },
+          { adapterLocation: 'localhost:10001' },
+        ]),
+      )
+      .mockResolvedValueOnce(errorResponse({ error: 'database write failed' }, 500));
+
+    const sub = store.dispatch(api.endpoints.getAdapters.initiate({}));
+    await sub;
+    expect(api.endpoints.getAdapters.select({})(store.getState()).data).toEqual([
+      { adapterLocation: 'localhost:10000' },
+    ]);
+
+    await store.dispatch(
+      api.endpoints.manageAdapter.initiate({
+        meshLocationURL: 'localhost:10001',
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(api.endpoints.getAdapters.select({})(store.getState()).data).toEqual([
+        { adapterLocation: 'localhost:10000' },
+        { adapterLocation: 'localhost:10001' },
+      ]);
+    });
+
+    await store.dispatch(
+      api.endpoints.manageAdapter.initiate({
+        meshLocationURL: 'localhost:10002',
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    sub.unsubscribe();
   });
 });
