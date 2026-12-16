@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 
 vi.mock('../../../../utils/k8s-utils', () => ({ timeAgo: (v: string) => `AGO:${v}` }));
 vi.mock('../../../../utils/multi-ctx', () => ({
@@ -56,16 +56,17 @@ describe('buildReplicaSetColumns', () => {
   };
 
   it('shows 0 Ready Replicas when ReplicaSet has replicas but omitted readyReplicas', () => {
-    renderColumn('Current Replicas', JSON.stringify({ replicas: 3 }));
-    expect(screen.getByText('3')).toBeTruthy();
-
-    renderColumn('Ready Replicas', JSON.stringify({ replicas: 3 }));
-    expect(screen.getByText('0')).toBeTruthy();
+    expect(renderColumn('Current Replicas', JSON.stringify({ replicas: 3 })).textContent).toBe('3');
+    expect(renderColumn('Ready Replicas', JSON.stringify({ replicas: 3 })).textContent).toBe('0');
   });
 
   it('shows 0 Desired Replicas when spec omits zero-valued replicas', () => {
-    renderColumn('Desired Replicas', JSON.stringify({ selector: { matchLabels: { app: 'web' } } }));
-    expect(screen.getByText('0')).toBeTruthy();
+    expect(
+      renderColumn(
+        'Desired Replicas',
+        JSON.stringify({ selector: { matchLabels: { app: 'web' } } }),
+      ).textContent,
+    ).toBe('0');
   });
 
   it('keeps missing ReplicaSet status distinct and blank', () => {

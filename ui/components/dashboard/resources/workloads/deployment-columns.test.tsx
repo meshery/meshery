@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 
 vi.mock('../../../../utils/k8s-utils', () => ({ timeAgo: (v: string) => `AGO:${v}` }));
 vi.mock('../../../../utils/multi-ctx', () => ({
@@ -56,19 +56,21 @@ describe('buildDeploymentColumns', () => {
   };
 
   it('shows 0 / 0 Pods and 0 Replicas for an observed scaled-down Deployment', () => {
-    renderColumn('Pods', JSON.stringify({ observedGeneration: 2 }));
-    expect(screen.getByText('0 / 0')).toBeTruthy();
-
-    renderColumn('Replicas', JSON.stringify({ observedGeneration: 2 }));
-    expect(screen.getByText('0')).toBeTruthy();
+    expect(renderColumn('Pods', JSON.stringify({ observedGeneration: 2 })).textContent).toBe(
+      '0 / 0',
+    );
+    expect(renderColumn('Replicas', JSON.stringify({ observedGeneration: 2 })).textContent).toBe(
+      '0',
+    );
   });
 
   it('shows available / total Pods and Replicas when counts are present', () => {
-    renderColumn('Pods', JSON.stringify({ replicas: 3, availableReplicas: 2 }));
-    expect(screen.getByText('2 / 3')).toBeTruthy();
-
-    renderColumn('Replicas', JSON.stringify({ replicas: 3, availableReplicas: 2 }));
-    expect(screen.getByText('3')).toBeTruthy();
+    expect(
+      renderColumn('Pods', JSON.stringify({ replicas: 3, availableReplicas: 2 })).textContent,
+    ).toBe('2 / 3');
+    expect(
+      renderColumn('Replicas', JSON.stringify({ replicas: 3, availableReplicas: 2 })).textContent,
+    ).toBe('3');
   });
 
   it('keeps missing Deployment status distinct and blank', () => {

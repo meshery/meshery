@@ -26,15 +26,34 @@ export function hasObservedAttribute(
   return Boolean(parsed && Object.keys(parsed).length > 0);
 }
 
+function toFiniteReplicaCount(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return 0;
+  }
+  if (
+    typeof value === 'boolean' ||
+    typeof value === 'object' ||
+    (typeof value === 'string' && value.trim() === '')
+  ) {
+    return undefined;
+  }
+  const count = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(count) ? count : undefined;
+}
+
 export function formatWorkloadPods(val: unknown): string | undefined {
   const parsedStatus = parseWorkloadAttribute(val);
   if (!hasObservedAttribute(parsedStatus)) {
     return undefined;
   }
 
-  const availableReplicas = parsedStatus.availableReplicas ?? 0;
-  const totalReplicas = parsedStatus.replicas ?? 0;
-  return `${String(availableReplicas)} / ${String(totalReplicas)}`;
+  const availableReplicas = toFiniteReplicaCount(parsedStatus.availableReplicas);
+  const totalReplicas = toFiniteReplicaCount(parsedStatus.replicas);
+  if (availableReplicas === undefined || totalReplicas === undefined) {
+    return undefined;
+  }
+
+  return `${availableReplicas} / ${totalReplicas}`;
 }
 
 export function formatReplicaCount(val: unknown, field = 'replicas'): number | undefined {
@@ -43,10 +62,5 @@ export function formatReplicaCount(val: unknown, field = 'replicas'): number | u
     return undefined;
   }
 
-  const value = parsed[field];
-  if (value === undefined || value === null) {
-    return 0;
-  }
-
-  return typeof value === 'number' ? value : Number(value);
+  return toFiniteReplicaCount(parsed[field]);
 }
