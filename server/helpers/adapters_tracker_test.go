@@ -391,6 +391,131 @@ func TestFindAdapterContainerID(t *testing.T) {
 	}
 }
 
+func TestCanonicalizeAndNormalizeAdapterLocation(t *testing.T) {
+	t.Run("preserves dns grpc resolver target", func(t *testing.T) {
+		raw := "  dns://10.0.0.53:53/adapter.internal:10000  "
+		got, err := CanonicalizeAdapterLocation(raw)
+		if err != nil {
+			t.Fatalf("CanonicalizeAdapterLocation(%q) unexpected error: %v", raw, err)
+		}
+		want := "dns://10.0.0.53:53/adapter.internal:10000"
+		if got != want {
+			t.Fatalf("CanonicalizeAdapterLocation(%q) = %q, want %q", raw, got, want)
+		}
+		if norm := NormalizeAdapterLocation(raw); norm != want {
+			t.Fatalf("NormalizeAdapterLocation(%q) = %q, want %q", raw, norm, want)
+		}
+		if _, _, err := parseAdapterLocation(raw); err == nil {
+			t.Fatalf("parseAdapterLocation(%q) expected error for non-HTTP(S) scheme", raw)
+		}
+
+		tracker := NewAdaptersTracker([]string{raw})
+		assertAdaptersEqual(t, tracker.GetAdapters(context.Background()), []models.Adapter{
+			{Location: want},
+		})
+	})
+
+	t.Run("rejects invalid locations in CanonicalizeAdapterLocation", func(t *testing.T) {
+		for _, raw := range []string{"", "   ", "meshery-istio", "meshery-istio:0", "meshery-istio:65536", "http://meshery-istio"} {
+			if got, err := CanonicalizeAdapterLocation(raw); err == nil {
+				t.Fatalf("CanonicalizeAdapterLocation(%q) expected error, got %q", raw, got)
+			}
+		}
+	})
+}
+
+func TestFindAdapterContainerIDWithInspect(t *testing.T) {
+	customAliasContainer := container.Summary{
+		ID:    "alias-only-1",
+		Names: []string{"/custom-container"},
+		Image: "custom/image:latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+	}
+	unrelatedTCP := container.Summary{
+		ID:    "unrelated-tcp",
+		Names: []string{"/web-proxy"},
+		Image: "nginx:latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+	}
+	udpCandidate := container.Summary{
+		ID:    "udp-only",
+		Names: []string{"/custom-udp"},
+		Image: "custom/image:latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "udp"}},
+	}
+	wrongPortCandidate := container.Summary{
+		ID:    "wrong-port",
+		Names: []string{"/custom-wrong-port"},
+		Image: "custom/image:latest",
+		Ports: []container.Port{{PublicPort: 10001, Type: "tcp"}},
+	}
+
+	t.Run("matches via ContainerInspect network aliases when ContainerList omits aliases", func(t *testing.T) {
+		var inspected []string
+		gotID, err := findAdapterContainerIDWithInspect(
+			context.Background(),
+			[]container.Summary{udpCandidate, wrongPortCandidate, unrelatedTCP, customAliasContainer},
+			models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"},
+			"10000",
+			func(_ context.Context, id string) (container.InspectResponse, error) {
+				inspected = append(inspected, id)
+				if id == "alias-only-1" {
+					return container.InspectResponse{
+						NetworkSettings: &container.NetworkSettings{
+							Networks: map[string]*network.EndpointSettings{
+								"meshery_default": {Aliases: []string{"meshery-istio"}},
+							},
+						},
+					}, nil
+				}
+				return container.InspectResponse{
+					NetworkSettings: &container.NetworkSettings{
+						Networks: map[string]*network.EndpointSettings{
+							"bridge": {Aliases: []string{"web-proxy"}},
+						},
+					},
+				}, nil
+			},
+		)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotID != "alias-only-1" {
+			t.Fatalf("got ID %q, want %q", gotID, "alias-only-1")
+		}
+		// Only TCP port 10000 candidates should be inspected.
+		if len(inspected) != 2 || inspected[0] != "unrelated-tcp" || inspected[1] != "alias-only-1" {
+			t.Fatalf("inspected IDs = %v, want [unrelated-tcp alias-only-1]", inspected)
+		}
+	})
+
+	t.Run("rejects unrelated container without alias and skips non-TCP or wrong-port", func(t *testing.T) {
+		var inspected []string
+		_, err := findAdapterContainerIDWithInspect(
+			context.Background(),
+			[]container.Summary{udpCandidate, wrongPortCandidate, unrelatedTCP},
+			models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"},
+			"10000",
+			func(_ context.Context, id string) (container.InspectResponse, error) {
+				inspected = append(inspected, id)
+				return container.InspectResponse{
+					NetworkSettings: &container.NetworkSettings{
+						Networks: map[string]*network.EndpointSettings{
+							"bridge": {Aliases: []string{"other"}},
+						},
+					},
+				}, nil
+			},
+		)
+		if err == nil {
+			t.Fatal("expected error when no container matches adapter identity")
+		}
+		if len(inspected) != 1 || inspected[0] != "unrelated-tcp" {
+			t.Fatalf("inspected IDs = %v, want [unrelated-tcp]", inspected)
+		}
+	})
+}
+
 func assertAdaptersEqual(t *testing.T, got, want []models.Adapter) {
 	t.Helper()
 

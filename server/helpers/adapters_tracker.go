@@ -32,7 +32,7 @@ type AdaptersTracker struct {
 func NewAdaptersTracker(adapterURLs []string) *AdaptersTracker {
 	initialAdapters := map[string]models.Adapter{}
 	for _, u := range adapterURLs {
-		loc := normalizeAdapterLocation(u)
+		loc := NormalizeAdapterLocation(u)
 		initialAdapters[loc] = models.Adapter{
 			Location: loc,
 		}
@@ -47,7 +47,7 @@ func NewAdaptersTracker(adapterURLs []string) *AdaptersTracker {
 
 // AddAdapter is used to add new adapters to the collection
 func (a *AdaptersTracker) AddAdapter(_ context.Context, adapter models.Adapter) {
-	adapter.Location = normalizeAdapterLocation(adapter.Location)
+	adapter.Location = NormalizeAdapterLocation(adapter.Location)
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
 	a.adapters[adapter.Location] = adapter
@@ -55,7 +55,7 @@ func (a *AdaptersTracker) AddAdapter(_ context.Context, adapter models.Adapter) 
 
 // RemoveAdapter is used to remove existing adapters from the collection
 func (a *AdaptersTracker) RemoveAdapter(_ context.Context, adapter models.Adapter) {
-	loc := normalizeAdapterLocation(adapter.Location)
+	loc := NormalizeAdapterLocation(adapter.Location)
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
 	delete(a.adapters, loc)
@@ -76,6 +76,8 @@ func (a *AdaptersTracker) GetAdapters(_ context.Context) []models.Adapter {
 // parseAdapterLocation parses and validates an adapter location such as
 // "meshery-istio:10000", "[::1]:10000", or "http://meshery-istio:10000",
 // returning the canonical "host:port" address and normalized decimal port.
+// Only HTTP and HTTPS schemes are accepted for URL authority extraction;
+// non-HTTP(S) gRPC resolver targets (such as dns://...) are rejected here.
 func parseAdapterLocation(location string) (string, string, error) {
 	loc := strings.TrimSpace(location)
 	if loc == "" {
@@ -87,6 +89,9 @@ func parseAdapterLocation(location string) (string, string, error) {
 		u, err := url.Parse(loc)
 		if err != nil || u.Host == "" {
 			return "", "", fmt.Errorf("invalid adapter location %q", location)
+		}
+		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return "", "", fmt.Errorf("unsupported adapter location scheme %q in %q", u.Scheme, location)
 		}
 		hostPort = u.Host
 	}
@@ -107,10 +112,35 @@ func parseAdapterLocation(location string) (string, string, error) {
 	return net.JoinHostPort(host, normalizedPort), normalizedPort, nil
 }
 
-// normalizeAdapterLocation returns the canonical host:port form when valid,
+// CanonicalizeAdapterLocation validates and normalizes an adapter location.
+// HTTP/HTTPS URLs and host:port locations are canonicalized to host:port with
+// a validated port (1-65535). Non-HTTP(S) gRPC resolver targets (such as
+// dns://...) are trimmed and preserved verbatim if non-empty.
+func CanonicalizeAdapterLocation(location string) (string, error) {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return "", fmt.Errorf("adapter location is empty")
+	}
+	if strings.Contains(loc, "://") {
+		u, err := url.Parse(loc)
+		if err != nil || u.Host == "" {
+			return "", fmt.Errorf("invalid adapter location %q", location)
+		}
+		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return loc, nil
+		}
+	}
+	canonical, _, err := parseAdapterLocation(loc)
+	if err != nil {
+		return "", err
+	}
+	return canonical, nil
+}
+
+// NormalizeAdapterLocation returns the canonical location when valid,
 // or the whitespace-trimmed input otherwise.
-func normalizeAdapterLocation(location string) string {
-	if canonical, _, err := parseAdapterLocation(location); err == nil {
+func NormalizeAdapterLocation(location string) string {
+	if canonical, err := CanonicalizeAdapterLocation(location); err == nil {
 		return canonical
 	}
 	return strings.TrimSpace(location)
@@ -123,7 +153,7 @@ func extractAdapterPort(location string) (string, error) {
 
 // DeployAdapter deploys the adapter on the current platform (Docker or Kubernetes) and then adds it to the collection.
 func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
-	adapter.Location = normalizeAdapterLocation(adapter.Location)
+	adapter.Location = NormalizeAdapterLocation(adapter.Location)
 	platform := utils.GetPlatform()
 
 	// Deploy to current platform
@@ -321,19 +351,28 @@ func matchesAdapterIdentity(c container.Summary, adapterName string) bool {
 		return true
 	}
 
-	if c.NetworkSettings != nil {
-		for _, ep := range c.NetworkSettings.Networks {
-			if ep == nil {
-				continue
-			}
-			for _, alias := range ep.Aliases {
-				if alias == name {
-					return true
-				}
+	if c.NetworkSettings != nil && matchesNetworkAliases(c.NetworkSettings.Networks, name) {
+		return true
+	}
+
+	return false
+}
+
+func matchesNetworkAliases(networks map[string]*network.EndpointSettings, adapterName string) bool {
+	name := strings.TrimSpace(adapterName)
+	if name == "" {
+		return false
+	}
+	for _, ep := range networks {
+		if ep == nil {
+			continue
+		}
+		for _, alias := range ep.Aliases {
+			if alias == name {
+				return true
 			}
 		}
 	}
-
 	return false
 }
 
@@ -349,9 +388,40 @@ func findAdapterContainerID(containers []container.Summary, adapter models.Adapt
 	return "", fmt.Errorf("no container found for adapter %q on TCP port %s", adapter.Name, portNum)
 }
 
+func findAdapterContainerIDWithInspect(
+	ctx context.Context,
+	containers []container.Summary,
+	adapter models.Adapter,
+	portNum string,
+	inspectFn func(context.Context, string) (container.InspectResponse, error),
+) (string, error) {
+	if id, err := findAdapterContainerID(containers, adapter, portNum); err == nil {
+		return id, nil
+	} else if strings.TrimSpace(adapter.Name) == "" {
+		return "", err
+	}
+
+	if inspectFn != nil {
+		for _, c := range containers {
+			if !hasTCPPublicPort(c, portNum) {
+				continue
+			}
+			resp, err := inspectFn(ctx, c.ID)
+			if err != nil || resp.NetworkSettings == nil {
+				continue
+			}
+			if matchesNetworkAliases(resp.NetworkSettings.Networks, adapter.Name) {
+				return c.ID, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("no container found for adapter %q on TCP port %s", adapter.Name, portNum)
+}
+
 // UndeployAdapter undeploys the adapter from the current platform (Docker or Kubernetes) and then removes it from the collection.
 func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
-	adapter.Location = normalizeAdapterLocation(adapter.Location)
+	adapter.Location = NormalizeAdapterLocation(adapter.Location)
 	platform := utils.GetPlatform()
 
 	// Undeploy from current platform
@@ -376,7 +446,9 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 		if err != nil {
 			return ErrUnDeployingAdapterInDocker(err)
 		}
-		containerID, err := findAdapterContainerID(containers, adapter, portNum)
+		containerID, err := findAdapterContainerIDWithInspect(ctx, containers, adapter, portNum, func(ctx context.Context, id string) (container.InspectResponse, error) {
+			return cli.ContainerInspect(ctx, id)
+		})
 		if err != nil {
 			return ErrUnDeployingAdapterInDocker(err)
 		}
