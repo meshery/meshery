@@ -9,7 +9,7 @@ description: Install Meshery on Kubernetes. Deploy Meshery in Kubernetes in-clus
 weight: 15
 ---
 
-<h1>Quick Start with Kubernetes <img src="images/kubernetes.svg" style="width:35px;height:35px;" /></h1>
+<h1>Quick Start with Kubernetes <img src="images/kubernetes.svg" alt="" style="width:35px;height:35px;" /></h1>
 
 Manage your Kubernetes clusters with Meshery. Deploy Meshery inside a Kubernetes cluster ([in-cluster](#in-cluster-installation)) or outside of it ([out-of-cluster](#out-of-cluster-installation)). **_Note: We recommend installing Meshery in your Kubernetes clusters._**
 

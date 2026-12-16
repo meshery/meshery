@@ -8,7 +8,7 @@ image: installation/kubernetes/aks/images/aks.svg
 description: Manage your AKS clusters with Meshery. Deploy Meshery in AKS in-cluster or out-of-cluster.
 ---
 
-<h1>Quick Start with AKS <img src="images/aks.svg" style="width:35px;height:35px;" /></h1>
+<h1>Quick Start with AKS <img src="images/aks.svg" alt="" style="width:35px;height:35px;" /></h1>
 
 Manage your AKS clusters with Meshery. Deploy Meshery inside your AKS cluster ([in-cluster](#in-cluster-installation)), or run it outside of AKS ([out-of-cluster]({{< ref "installation/kubernetes/_index.md#out-of-cluster-installation" >}})) and connect it to your cluster. **_Note: We recommend installing Meshery in your AKS clusters._**
 

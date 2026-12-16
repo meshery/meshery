@@ -9,7 +9,7 @@ image: installation/kubernetes/digitalocean/images/digitalocean.svg
 description: Install Meshery on DigitalOcean. Deploy Meshery out-of-cluster with Docker on a Droplet, or in-cluster on DigitalOcean Kubernetes (DOKS).
 ---
 
-<h1>Quick Start with DigitalOcean <img src="images/digitalocean.svg" style="width:35px;height:35px;" /></h1>
+<h1>Quick Start with DigitalOcean <img src="images/digitalocean.svg" alt="" style="width:35px;height:35px;" /></h1>
 
 Deploy and manage your DigitalOcean infrastructure with Meshery. You can run Meshery on DigitalOcean in two ways: [out-of-cluster](#option-1-docker-on-a-droplet-out-of-cluster) using Docker on a Droplet, or [in-cluster](#option-2-digitalocean-kubernetes-in-cluster) on a DigitalOcean Kubernetes (DOKS) cluster. **_Note: We recommend installing Meshery in your DOKS cluster._**
 
