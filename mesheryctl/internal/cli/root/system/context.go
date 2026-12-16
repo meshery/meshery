@@ -18,9 +18,10 @@ import (
 )
 
 var (
-	configuration     *config.MesheryCtlConfig
-	tempCntxt         = "local"
-	tokenNameLocation = map[string]string{} //maps each token name to its specified location
+	configuration      *config.MesheryCtlConfig
+	tempCntxt          = "local"
+	tokenNameLocation  = map[string]string{} //maps each token name to its specified location
+	writeContextConfig = viper.WriteConfig
 )
 
 type contextWithLocation struct {
@@ -148,6 +149,10 @@ mesheryctl system context delete [context name]
 			return ErrContextNotExists(fmt.Errorf("no context name found : %s", contextName))
 		}
 
+		var (
+			switchedCurrentContext bool
+			switchedToContext      string
+		)
 		if viper.GetString("current-context") == contextName {
 			var res bool
 			if utils.SilentFlag {
@@ -197,15 +202,19 @@ mesheryctl system context delete [context name]
 			}
 
 			viper.Set("current-context", newContext)
-			utils.Log.Infof("The current context is now %q", newContext)
+			switchedCurrentContext = true
+			switchedToContext = newContext
 		}
 		delete(configuration.Contexts, contextName)
 		viper.Set("contexts", configuration.Contexts)
-		utils.Log.Infof("deleted context %s", contextName)
-		err = viper.WriteConfig()
+		err = writeContextConfig()
 		if err != nil {
 			return config.ErrWriteMeshConfig(err)
 		}
+		if switchedCurrentContext {
+			utils.Log.Infof("The current context is now %q", switchedToContext)
+		}
+		utils.Log.Infof("deleted context %s", contextName)
 		return nil
 	},
 }
@@ -450,11 +459,11 @@ mesheryctl system context create `
 
 		configuration.CurrentContext = contextName
 		viper.Set("current-context", configuration.CurrentContext)
-		utils.Log.Infof("switched to context '%s'", contextName)
-		err = viper.WriteConfig()
+		err = writeContextConfig()
 		if err != nil {
 			return config.ErrWriteMeshConfig(err)
 		}
+		utils.Log.Infof("switched to context '%s'", contextName)
 
 		return nil
 	},
