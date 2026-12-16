@@ -17,6 +17,7 @@ const User = (props) => {
   const [account, setAccount] = useState([]);
   const capabilitiesLoadedRef = useRef(false);
   const loginStateRef = useRef(null);
+  // Deduplicate error notifications across effect re-runs for the same error instance.
   const lastNotifiedErrorRef = useRef(null);
   const { notify } = useNotification();
   const dispatch = useDispatch();
