@@ -138,21 +138,29 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	pageParam := q.Get("page")
 	page, err := strconv.Atoi(pageParam)
 	if pageParam != "" && err != nil {
-		writeJSONError(w, fmt.Sprintf("invalid page parameter %q: must be an integer", pageParam), http.StatusBadRequest)
+		writeMeshkitError(w, ErrInvalidPagingParam("page", pageParam), http.StatusBadRequest)
 		return
 	}
 	order := q.Get("order")
 	search := q.Get("search")
 	// The generated client sends the canonical camelCase pageSize; keep
 	// page_size as a legacy fallback so older callers keep working.
-	pageSizeParam := q.Get("pageSize")
+	pageSizeParam, pageSizeName := q.Get("pageSize"), "pageSize"
 	if pageSizeParam == "" {
-		pageSizeParam = q.Get("page_size")
+		pageSizeParam, pageSizeName = q.Get("page_size"), "page_size"
 	}
 	pageSize, err := strconv.Atoi(pageSizeParam)
 	if pageSizeParam != "" && err != nil {
-		writeJSONError(w, fmt.Sprintf("invalid pageSize parameter %q: must be an integer", pageSizeParam), http.StatusBadRequest)
+		writeMeshkitError(w, ErrInvalidPagingParam(pageSizeName, pageSizeParam), http.StatusBadRequest)
 		return
+	}
+	// A malformed legacy alias is still a malformed request, even when the
+	// camelCase spelling is present and takes precedence.
+	if alias := q.Get("page_size"); alias != "" && pageSizeName != "page_size" {
+		if _, aliasErr := strconv.Atoi(alias); aliasErr != nil {
+			writeMeshkitError(w, ErrInvalidPagingParam("page_size", alias), http.StatusBadRequest)
+			return
+		}
 	}
 
 	if pageSize > 25 {

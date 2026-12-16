@@ -719,12 +719,15 @@ func TestSaveAndUpdateUserCredential_RejectUnsafeKubeCredential(t *testing.T) {
 // requests look like page 0 with the default page size.
 func TestGetUserCredentials_RejectsNonNumericPaging(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		query string
+		name      string
+		query     string
+		wantParam string
+		wantValue string
 	}{
-		{"non-numeric page", "page=abc"},
-		{"non-numeric pageSize", "page=1&pageSize=xyz"},
-		{"non-numeric page_size", "page=1&page_size=xyz"},
+		{"non-numeric page", "page=abc", "page", "abc"},
+		{"non-numeric pageSize", "page=1&pageSize=xyz", "pageSize", "xyz"},
+		{"non-numeric page_size", "page=1&page_size=xyz", "page_size", "xyz"},
+		{"non-numeric legacy alias next to pageSize", "pageSize=20&page_size=xyz", "page_size", "xyz"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
@@ -740,6 +743,54 @@ func TestGetUserCredentials_RejectsNonNumericPaging(t *testing.T) {
 			}
 			if got := p.observedList.Load(); got != nil {
 				t.Fatalf("provider was invoked with page/pageSize %v, want no call", *got)
+			}
+			body := decodeErrorBody(t, rec.Body.Bytes())
+			if body.Code != ErrInvalidPagingParamCode {
+				t.Fatalf("error code = %q, want %q (body=%q)", body.Code, ErrInvalidPagingParamCode, rec.Body.String())
+			}
+			if raw := rec.Body.String(); !strings.Contains(raw, tc.wantParam) {
+				t.Fatalf("error body does not name %q: %q", tc.wantParam, raw)
+			}
+			if raw := rec.Body.String(); !strings.Contains(raw, tc.wantValue) {
+				t.Fatalf("error body does not include the rejected value %q: %q", tc.wantValue, raw)
+			}
+		})
+	}
+}
+
+// TestGetUserCredentials_PagingDefaultsAndPrecedence pins that empty paging
+// parameters still fall back to the defaults and that a valid camelCase
+// pageSize wins over a valid legacy page_size.
+func TestGetUserCredentials_PagingDefaultsAndPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		query        string
+		wantPage     int
+		wantPageSize int
+	}{
+		{"no paging parameters", "", 0, 10},
+		{"empty paging values", "page=&pageSize=", 0, 10},
+		{"valid page and pageSize", "page=2&pageSize=25", 2, 25},
+		{"pageSize wins over page_size", "pageSize=20&page_size=5", 0, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := newCredentialSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			got := p.observedList.Load()
+			if got == nil {
+				t.Fatal("provider GetUserCredentials was not invoked")
+			}
+			if got[0] != tc.wantPage || got[1] != tc.wantPageSize {
+				t.Fatalf("page/pageSize = %v, want [%d %d]", *got, tc.wantPage, tc.wantPageSize)
 			}
 		})
 	}
