@@ -55,8 +55,8 @@ func NewErrPartialRegistration(err error) error {
 // that are generated from a cluster. A template file keeps the styles at its top
 // level, beside the model name and the capabilities.
 //
-// Styles must stay a named field: embedding component.Styles promotes its
-// generated UnmarshalJSON to ModelTemplate, which then decodes only the styles.
+// Styles is a named field because embedding component.Styles would promote its
+// generated JSON methods, which handle only the styles, to ModelTemplate.
 type ModelTemplate struct {
 	Styles       component.Styles
 	ModelName    string

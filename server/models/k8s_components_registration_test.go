@@ -109,8 +109,7 @@ func TestLoadK8sMeshModelMetadata_CorruptedJSON(t *testing.T) {
 
 // TestLoadK8sMeshModelMetadata_LiveTemplate verifies that the template file shipped at
 // k8sMeshModelPath fills every part of ModelTemplate: the styles, the model name and the
-// capabilities. The capabilities were once dropped on load, which left every component
-// registered from a cluster without any.
+// capabilities, which components registered from a cluster take from it.
 func TestLoadK8sMeshModelMetadata_LiveTemplate(t *testing.T) {
 	metadata, err := loadK8sMeshModelMetadata(k8sMeshModelPath)
 	require.NoError(t, err, "failed to load live model_template.json")
