@@ -48,3 +48,50 @@ func TestSessionSyncHandlerSetsJSONContentType(t *testing.T) {
 		t.Fatalf("session sync body is not a JSON object: %v", err)
 	}
 }
+
+// TestSessionSyncHandlerMarshalFailureReturnsMeshkitError pins that an encoding
+// failure is reported as a JSON MeshKit error with HTTP 500, rather than a
+// committed success response or a partially written payload. json.Marshal
+// refuses a preference carrying a value that has no JSON representation (a
+// channel here), so the handler must not have written a 200 header first.
+func TestSessionSyncHandlerMarshalFailureReturnsMeshkitError(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	h := &Handler{
+		config: &models.HandlerConfig{AdapterTracker: newMockAdaptersTracker()},
+		log:    log,
+	}
+	provider := &userSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+
+	pref := &models.Preference{
+		DashboardPreferences: map[string]interface{}{"unsupported": make(chan int)},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/system/sync", nil)
+	rec := httptest.NewRecorder()
+
+	h.SessionSyncHandler(rec, req, pref, &models.User{}, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	if ct := rec.Result().Header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("committed Content-Type = %q, want application/json; charset=utf-8", ct)
+	}
+	var body struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("error body is not a JSON object: %v; body: %s", err, rec.Body.String())
+	}
+	if body.Code != models.ErrMarshalCode {
+		t.Fatalf("error code = %q, want %q; body: %s", body.Code, models.ErrMarshalCode, rec.Body.String())
+	}
+	if body.Error == "" {
+		t.Fatalf("error body has no message: %s", rec.Body.String())
+	}
+}
