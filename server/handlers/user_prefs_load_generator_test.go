@@ -26,6 +26,9 @@ func postUserPrefs(t *testing.T, generator, body string) *httptest.ResponseRecor
 	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	(&Handler{log: newTestLogger(t)}).UserPrefsHandler(rec, req, saved, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	if rec.Code == http.StatusBadRequest {
+		require.Equal(t, generator, saved.LoadTestPreferences.LoadGenerator, "rejected updates must leave the saved generator unchanged")
+	}
 	return rec
 }
 
