@@ -60,8 +60,10 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 			res, e := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(b))
 			require.NoError(t, e)
 			var got pattern.EvaluationResponse
-			require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
-			res.Body.Close()
+			decodeErr := json.NewDecoder(res.Body).Decode(&got)
+			closeErr := res.Body.Close()
+			require.NoError(t, decodeErr)
+			require.NoError(t, closeErr)
 			require.Equal(t, http.StatusOK, res.StatusCode)
 			return got
 		}
