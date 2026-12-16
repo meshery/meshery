@@ -145,9 +145,11 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
   beforeEach(() => {
     canSpy.mockReturnValue(true);
     REDUX_STATE.ui.k8sConfig = {};
+    REDUX_STATE.ui.selectedK8sContexts = [];
     getUserPrefQuerySpy.mockClear();
     notifySpy.mockClear();
-    fetchControlPlanesSpy.mockClear();
+    fetchControlPlanesSpy.mockReset();
+    fetchControlPlanesSpy.mockReturnValue({ subscribe: vi.fn() });
     performanceFormSpy.mockClear();
     vi.mocked(getMeshModels).mockClear();
     vi.mocked(getMeshModels).mockResolvedValue({ models: [] });
@@ -457,5 +459,39 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
         }),
       );
     });
+  });
+
+  it('re-scans for meshes when k8sConfig becomes configured after mount', async () => {
+    const unsubscribeSpy = vi.fn();
+    const { rerender, unmount } = render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
+
+    REDUX_STATE.ui.k8sConfig = { clusterConfigured: true };
+    fetchControlPlanesSpy.mockReturnValueOnce({
+      subscribe: ({ next }: { next: (res: any) => void }) => {
+        next({
+          controlPlanesState: [{ name: 'linkerd', members: [{ name: 'linkerd-controller' }] }],
+        });
+        return { unsubscribe: unsubscribeSpy };
+      },
+    });
+
+    rerender(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledTimes(1);
+      expect(performanceFormSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedMesh: 'linkerd',
+        }),
+      );
+    });
+
+    unmount();
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
   });
 });
