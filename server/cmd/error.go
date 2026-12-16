@@ -20,7 +20,7 @@ const (
 	ErrInitializingRegistryManagerCode            = "meshery-server-1012"
 	ErrInitializingKeysRegistrationCode           = "meshery-server-1013"
 	ErrStartingMetricsServerCode                  = "meshery-server-1530"
-	ErrInvalidGuestModeConfigCode                 = "meshery-server-1526"
+	ErrInvalidGuestModeConfigCode                 = "meshery-server-1530"
 	ErrGuestModeWithLocalProviderCode             = "meshery-server-1529"
 )
 
