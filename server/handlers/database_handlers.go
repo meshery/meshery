@@ -332,7 +332,8 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		// dropped and re-migrated above but was only ever seeded at boot, and
 		// the UI skips its keys query without an org - resolving to no
 		// permissions until a restart.
-		if lp, ok := provider.(*models.DefaultLocalProvider); ok {
+		if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
+			lp.ResetExtensions()
 			if err := lp.SeedDefaultOrganization(); err != nil {
 				writeMeshkitError(w, err, http.StatusInternalServerError)
 				return

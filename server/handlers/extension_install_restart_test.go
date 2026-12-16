@@ -264,3 +264,113 @@ func TestExtensionMutationAndPersistenceAreSerialized(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"first", "second"}, titles)
 }
+
+func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
+	originalSkip := viper.Get(models.SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() { viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, originalSkip) })
+	viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+	originalModelsPath := models.ModelsPath
+	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
+	models.ModelsPath = t.TempDir()
+
+	tempHome := t.TempDir()
+	origWD, wdErr := os.Getwd()
+	if wdErr == nil {
+		_ = os.Chdir(tempHome)
+		t.Cleanup(func() { _ = os.Chdir(origWD) })
+	}
+	t.Setenv("HOME", tempHome)
+	configDir := tempHome + "/.meshery/config"
+	require.NoError(t, os.MkdirAll(configDir, 0o755))
+	require.NoError(t, os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600))
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+	require.NoError(t, models.AutoMigrateSystemTables(dbHandler))
+
+	log, err := logger.New("test", logger.Options{})
+	require.NoError(t, err)
+
+	persister := &models.UserCapabilitiesPersister{DB: dbHandler}
+	lp := &models.DefaultLocalProvider{
+		UserCapabilitiesPersister: persister,
+		OrganizationPersister:     &models.OrganizationPersister{DB: dbHandler},
+		MesheryPatternPersister:   &models.MesheryPatternPersister{DB: dbHandler},
+		GenericPersister:          dbHandler,
+		Log:                       log,
+	}
+	lp.Initialize()
+	require.NoError(t, lp.RestoreExtensions())
+
+	h := newTestHandler(t, map[string]models.Provider{lp.Name(): lp}, "")
+	h.dbHandler = dbHandler
+	user := models.LocalProviderUser()
+
+	// Install Kanvas (navigator) and an account extension, and verify persistence.
+	navBody := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"Kanvas","component":"/provider/navigator/kanvas/index.js","href":{"uri":"/kanvas"}}}`
+	navReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(navBody))
+	navRec := httptest.NewRecorder()
+	h.InstallExtensionHandler(navRec, navReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, navRec.Code)
+
+	accBody := `{"extType":"account","packageUrl":"","extensionMetadata":{"title":"Cloud Account","component":"/provider/account/cloud/index.js","href":{"uri":"/account"}}}`
+	accReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(accBody))
+	accRec := httptest.NewRecorder()
+	h.InstallExtensionHandler(accRec, accReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, accRec.Code)
+
+	storedBeforeReset, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+	require.NoError(t, err)
+	require.Len(t, storedBeforeReset.Extensions.Navigator, 1)
+	require.Equal(t, "Kanvas", storedBeforeReset.Extensions.Navigator[0].Title)
+	require.Len(t, storedBeforeReset.Extensions.Account, 1)
+	require.Equal(t, "Cloud Account", storedBeforeReset.Extensions.Account[0].Title)
+
+	// Trigger a real REST hard reset without restarting the server.
+	resetReq := httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil)
+	resetRec := httptest.NewRecorder()
+	h.ResetSystemDatabase(resetRec, resetReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, resetRec.Code, "hard reset failed: %s", resetRec.Body.String())
+
+	// Wait for the asynchronous post-reset seeding goroutine to finish.
+	require.Eventually(t, func() bool {
+		if models.TryAcquireResetLock() {
+			models.ReleaseResetLock()
+			return true
+		}
+		return false
+	}, 20*time.Second, 25*time.Millisecond)
+
+	// Database capabilities were wiped by the hard reset.
+	_, err = persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+	require.Error(t, err)
+
+	// Capabilities endpoint must immediately reflect empty extensions on the live provider.
+	capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+	capRec := httptest.NewRecorder()
+	h.ProviderCapabilityHandler(capRec, capReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, capRec.Code)
+	var afterResetProps models.ProviderProperties
+	require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &afterResetProps))
+	require.Empty(t, afterResetProps.Extensions.Navigator)
+	require.Empty(t, afterResetProps.Extensions.Account)
+
+	// Installing a new extension must not resurrect pre-reset extensions into memory or DB.
+	snapBody := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"Snapshot","component":"/provider/navigator/snapshot/index.js","href":{"uri":"/snapshot"}}}`
+	snapReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(snapBody))
+	snapRec := httptest.NewRecorder()
+	h.InstallExtensionHandler(snapRec, snapReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, snapRec.Code)
+
+	storedAfterInstall, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+	require.NoError(t, err)
+	require.Len(t, storedAfterInstall.Extensions.Navigator, 1)
+	require.Equal(t, "Snapshot", storedAfterInstall.Extensions.Navigator[0].Title)
+	require.Empty(t, storedAfterInstall.Extensions.Account)
+}
