@@ -64,3 +64,44 @@ func TestSeededModelsRetainRelationships(t *testing.T) {
 		}
 	}
 }
+
+func isPlainASCIIJSONFilename(name string) bool {
+	if !strings.HasSuffix(name, ".json") {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// TestKubernetesRelationshipFilenames guards issue #25776. Relationship loaders
+// filter entries by ".json" suffix, so a trailing invisible character such as
+// U+200E causes the file to be silently skipped instead of failing validation.
+func TestKubernetesRelationshipFilenames(t *testing.T) {
+	relDirs, err := filepath.Glob(filepath.Join(ModelsPath, "kubernetes", "*", "v1.0.0", "relationships"))
+	if err != nil {
+		t.Fatalf("filepath.Glob: %v", err)
+	}
+	if len(relDirs) == 0 {
+		t.Fatalf("no kubernetes relationship directories found under %q", ModelsPath)
+	}
+
+	for _, relDir := range relDirs {
+		entries, err := os.ReadDir(relDir)
+		if err != nil {
+			t.Errorf("os.ReadDir(%q): %v", relDir, err)
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if !isPlainASCIIJSONFilename(e.Name()) {
+				t.Errorf("relationship file %q in %q must be plain ASCII ending in .json", e.Name(), relDir)
+			}
+		}
+	}
+}
