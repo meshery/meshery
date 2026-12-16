@@ -14,20 +14,57 @@
 
 package system
 
-import "testing"
+import (
+	"fmt"
+	"testing"
 
-// TestLoginCmdArgs pins the argument validator of `system login`:
-// the command takes no positional arguments, so any supplied argument
-// must be rejected before the login handler runs.
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/stretchr/testify/assert"
+)
+
+// TestLoginCmdArgs pins the argument validator of `system login`: the command
+// takes no positional arguments, so any supplied argument must be rejected
+// with a structured utils.ErrInvalidArgument naming the rejected arguments and
+// carrying usage guidance, before the browser-based login handler runs. The
+// validator is exercised directly so the test stays offline and deterministic.
 func TestLoginCmdArgs(t *testing.T) {
-	if err := loginCmd.Args(loginCmd, []string{"unexpected-arg"}); err == nil {
-		t.Error("expected an error when passing a positional argument to 'system login', got nil")
+	expectedUsage := "Usage: mesheryctl system login [flags]\nRun 'mesheryctl system login --help' to see detailed help message"
+
+	tests := []struct {
+		Name          string
+		Args          []string
+		ExpectError   bool
+		ExpectedError error
+	}{
+		{
+			Name:        "valid with no positional arguments",
+			Args:        []string{},
+			ExpectError: false,
+		},
+		{
+			Name:          "invalid with unexpected positional argument",
+			Args:          []string{"extra_arg"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"extra_arg"}, expectedUsage)),
+		},
+		{
+			Name:          "invalid with multiple unexpected positional arguments",
+			Args:          []string{"arg1", "arg2"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"arg1", "arg2"}, expectedUsage)),
+		},
 	}
-	if err := loginCmd.Args(loginCmd, []string{"unexpected-arg-1", "unexpected-arg-2"}); err == nil {
-		t.Error("expected an error when passing multiple positional arguments to 'system login', got nil")
-	}
-	if err := loginCmd.Args(loginCmd, []string{}); err != nil {
-		t.Errorf("expected no error when passing no arguments to 'system login', got %v", err)
+
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			err := loginCmd.Args(loginCmd, tt.Args)
+			if tt.ExpectError {
+				assert.Error(t, err)
+				utils.AssertMeshkitErrorsEqual(t, err, tt.ExpectedError)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
 	}
 }
 
