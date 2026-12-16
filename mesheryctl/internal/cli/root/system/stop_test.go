@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
@@ -312,5 +313,108 @@ users:
 	case <-canceled:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the Kubernetes API did not observe the canceled request")
+	}
+}
+
+// TestStopResetWhenMesheryIsNotRunning verifies that --reset still resets the
+// meshconfig when there is nothing to stop, and that without --reset the
+// meshconfig is left as it is.
+func TestStopResetWhenMesheryIsNotRunning(t *testing.T) {
+	// A Kubernetes API with no Meshery deployments, so Meshery is not running.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"DeploymentList","apiVersion":"apps/v1","items":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, server.URL)
+	require.NoError(t, os.WriteFile(kubeconfigPath, []byte(kubeconfig), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfigPath)
+	// MeshKit tries the in-cluster config before KUBECONFIG.
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+
+	tests := []struct {
+		name      string
+		reset     bool
+		wantReset bool
+	}{
+		{name: "with --reset the meshconfig is reset", reset: true, wantReset: true},
+		{name: "without --reset the meshconfig is unchanged", reset: false, wantReset: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			meshconfig := `contexts:
+    local:
+        endpoint: http://custom-local:9081
+        token: default
+        platform: kubernetes
+        channel: edge
+        version: v0.8.0
+current-context: local
+tokens:
+    - location: auth.json
+      name: default
+`
+			require.NoError(t, os.WriteFile(configPath, []byte(meshconfig), 0o600))
+
+			prevCfgFile, prevDefaultPath := utils.CfgFile, utils.DefaultConfigPath
+			utils.CfgFile, utils.DefaultConfigPath = configPath, configPath
+			prevReset, prevSilent := utils.ResetFlag, utils.SilentFlag
+			utils.ResetFlag, utils.SilentFlag = tt.reset, true
+			fetched := false
+			prevFetch := fetchManifestsFunc
+			fetchManifestsFunc = func(*config.MesheryCtlConfig) error {
+				fetched = true
+				return nil
+			}
+			t.Cleanup(func() {
+				utils.CfgFile, utils.DefaultConfigPath = prevCfgFile, prevDefaultPath
+				utils.ResetFlag, utils.SilentFlag = prevReset, prevSilent
+				fetchManifestsFunc = prevFetch
+				viper.Reset()
+			})
+			viper.Reset()
+			viper.SetConfigFile(configPath)
+			require.NoError(t, viper.ReadInConfig())
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			require.NoError(t, stopContext(context.Background()))
+			assert.Contains(t, buf.String(), "Nothing to stop")
+
+			v := viper.New()
+			v.SetConfigFile(configPath)
+			require.NoError(t, v.ReadInConfig())
+			persisted, err := config.GetMesheryCtl(v)
+			require.NoError(t, err)
+			local := persisted.Contexts["local"]
+			if tt.wantReset {
+				assert.Equal(t, utils.TemplateContext.Endpoint, local.Endpoint)
+				assert.Equal(t, utils.TemplateContext.Channel, local.Channel)
+				assert.Equal(t, utils.TemplateContext.Version, local.Version)
+				assert.Equal(t, "kubernetes", local.Platform)
+			} else {
+				assert.Equal(t, "http://custom-local:9081", local.Endpoint)
+				assert.Equal(t, "edge", local.Channel)
+				assert.Equal(t, "v0.8.0", local.Version)
+			}
+			assert.Equal(t, tt.wantReset, fetched, "manifests are fetched only by a reset")
+		})
 	}
 }
