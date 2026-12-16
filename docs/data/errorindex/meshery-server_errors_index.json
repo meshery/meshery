@@ -8073,6 +8073,134 @@
         "Request a command that exists in the image with the `command` query parameter.",
         "Attach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
       ]
+    },
+    {
+      "code": "meshery-server-1520",
+      "moniker": "ErrMarkAllReadCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1520",
+      "severity": "alert",
+      "shortDescription": "Could not mark all notifications as read.",
+      "probableCause": [
+        "The database is unavailable.",
+        "The remote provider is unreachable or rejected the request.",
+        "The current provider does not support event persistence."
+      ],
+      "suggestedRemediation": [
+        "Retry the request.",
+        "Verify the configured provider is reachable and supports event persistence."
+      ]
+    },
+    {
+      "code": "meshery-server-1521",
+      "moniker": "ErrUnregisteredEnforcedProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1521",
+      "severity": "fatal",
+      "shortDescription": "Configured PROVIDER names no registered provider",
+      "longDescription": "Meshery Server refuses to start rather than fall back to the provider chooser, which would include the unauthenticated Local Provider",
+      "probableCause": [
+        "The value names no listed remote provider, or names a provider whose capabilities did not load at startup"
+      ],
+      "suggestedRemediation": [
+        "Remote providers are registered only from PROVIDER_BASE_URLS: list the provider's URL there and set PROVIDER to that URL, which resolves without contacting the provider, or unset PROVIDER to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, from the provider's capabilities probe or from PROVIDER_CAPABILITIES_FILEPATH when that is set."
+      ]
+    },
+    {
+      "code": "meshery-server-1522",
+      "moniker": "ErrAmbiguousEnforcedProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1522",
+      "severity": "fatal",
+      "shortDescription": "Configured PROVIDER names more than one registered provider",
+      "longDescription": "Meshery Server refuses to start rather than pin one of the remote providers that publish the configured name",
+      "probableCause": [
+        "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName"
+      ],
+      "suggestedRemediation": [
+        "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
+      ]
+    },
+    {
+      "code": "meshery-server-1523",
+      "moniker": "ErrResetForbiddenCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1523",
+      "severity": "alert",
+      "shortDescription": "Database reset is restricted to administrators",
+      "longDescription": "Resetting the system database drops its tables and re-seeds it, so only a Provider Admin or an Org Admin may request it",
+      "probableCause": [
+        "The signed-in account does not hold a Provider Admin or Org Admin role in any organization"
+      ],
+      "suggestedRemediation": [
+        "Ask a Provider Admin or Org Admin to reset the database, or sign in with an account that holds one of those roles"
+      ]
+    },
+    {
+      "code": "meshery-server-1524",
+      "moniker": "ErrFlushMeshSyncForbiddenCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1524",
+      "severity": "alert",
+      "shortDescription": "Flushing MeshSync data is restricted to administrators",
+      "longDescription": "Flushing deletes the MeshSync resources recorded for a cluster, so only a Workspace Admin, an Org Admin, or a Provider Admin may request it",
+      "probableCause": [
+        "The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization"
+      ],
+      "suggestedRemediation": [
+        "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
+      ]
+    },
+    {
+      "code": "meshery-server-1525",
+      "moniker": "ErrInvalidEventIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1525",
+      "severity": "alert",
+      "shortDescription": "Invalid event ID",
+      "longDescription": "An event ID must be a UUID other than the nil UUID",
+      "probableCause": [
+        "The provided event ID is not a valid UUID",
+        "The provided event ID is the nil UUID"
+      ],
+      "suggestedRemediation": [
+        "Pass the ID of an existing event"
+      ]
+    },
+    {
+      "code": "meshery-server-1526",
+      "moniker": "ErrMigrateConnectionTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1526",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not carry saved connection types into the type column",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2

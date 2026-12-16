@@ -279,4 +279,15 @@ describe('FiltersCard', () => {
     expect(screen.getByTestId('avatar')).toBeInTheDocument();
     expect(screen.getByTestId('avatar').closest('a')).toBeNull();
   });
+
+  it.each([null, undefined, 'plain text', ['item'], 42])(
+    'renders fallback YAML editor without crashing when description is %p',
+    (invalidDescription) => {
+      expect(() =>
+        render(<FiltersCard {...baseProps} description={invalidDescription as any} />),
+      ).not.toThrow();
+      expect(screen.getAllByText(baseProps.name)).toHaveLength(2);
+      expect(screen.getByTestId('codemirror')).toBeInTheDocument();
+    },
+  );
 });
