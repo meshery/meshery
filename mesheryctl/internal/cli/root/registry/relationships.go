@@ -23,8 +23,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitutils "github.com/meshery/meshkit/utils"
 )
 
 // modelVersions records the version directories present before generation so
@@ -55,9 +55,6 @@ func snapshotModelVersions(modelsPath string) (modelVersions, error) {
 			if !versionEntry.IsDir() {
 				continue
 			}
-			if _, err := semver.NewVersion(versionEntry.Name()); err != nil {
-				continue
-			}
 			if models[modelEntry.Name()] == nil {
 				models[modelEntry.Name()] = make(map[string]struct{})
 			}
@@ -86,33 +83,22 @@ func carryForwardRelationships(modelsPath string, before modelVersions) error {
 	sort.Strings(modelNames)
 
 	for _, modelName := range modelNames {
-		versions := after[modelName]
-		newVersions := make([]string, 0)
-		for version := range versions {
-			if _, existed := before[modelName][version]; !existed {
-				newVersions = append(newVersions, version)
-			}
-		}
-		sort.Slice(newVersions, func(i, j int) bool {
-			left, _ := semver.NewVersion(newVersions[i])
-			right, _ := semver.NewVersion(newVersions[j])
-			return left.LessThan(right)
-		})
-
 		modelPath := filepath.Join(modelsPath, modelName)
+		versions, err := modelVersionsOldestFirst(modelPath)
+		if err != nil {
+			carryErrors = append(carryErrors, fmt.Errorf("order versions of %s: %w", modelName, err))
+			continue
+		}
+
 		// A version that failed or is incomplete is not a source for newer
 		// versions; they fall back to the next older one and are reported as
 		// incomplete too, so removing them all and rerunning retries the chain.
 		failed := make(map[string]struct{})
-		for _, newVersion := range newVersions {
-			sources := make(map[string]struct{}, len(versions))
-			for version := range versions {
-				if _, isFailed := failed[version]; !isFailed {
-					sources[version] = struct{}{}
-				}
+		for i, newVersion := range versions {
+			if _, existed := before[modelName][newVersion]; existed {
+				continue
 			}
-			previousVersion := latestPreviousVersion(newVersion, sources)
-			skipped := failedVersionsBetween(failed, previousVersion, newVersion)
+			previousVersion, skipped := closestUsableVersion(versions[:i], failed)
 
 			var versionErrors []error
 			if previousVersion != "" {
@@ -196,30 +182,34 @@ func carryVersionRelationships(modelPath, modelName, previousVersion, newVersion
 	return errors.Join(append(checkErrors, copyRelationships(missingFiles, source, destination, newVersion))...)
 }
 
-// failedVersionsBetween lists the failed versions newer than source and older
-// than version, which version would otherwise have inherited from.
-func failedVersionsBetween(failed map[string]struct{}, source, version string) []string {
-	upper, err := semver.NewVersion(version)
+// modelVersionsOldestFirst lists the version directories of a model in the
+// order Meshery Server uses to pick the newest one to register. Not every
+// version directory is a semantic version: Azure models, for example, use names
+// such as "azureserviceoperator_customresourcedefinitions_v2.14.0.yaml".
+func modelVersionsOldestFirst(modelPath string) ([]string, error) {
+	directories, err := meshkitutils.GetAllVersionDirsSortedDesc(modelPath)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var lower *semver.Version
-	if source != "" {
-		if lower, err = semver.NewVersion(source); err != nil {
-			return nil
-		}
+	versions := make([]string, 0, len(directories))
+	for i := len(directories) - 1; i >= 0; i-- {
+		versions = append(versions, filepath.Base(directories[i]))
 	}
+	return versions, nil
+}
 
-	skipped := make([]string, 0)
-	for candidate := range failed {
-		parsed, err := semver.NewVersion(candidate)
-		if err != nil || !parsed.LessThan(upper) || (lower != nil && !parsed.GreaterThan(lower)) {
-			continue
+// closestUsableVersion returns the newest version in older, which is sorted
+// oldest first, that did not fail, or an empty string if there is none. It also
+// returns the failed versions it passed over.
+func closestUsableVersion(older []string, failed map[string]struct{}) (string, []string) {
+	var skipped []string
+	for i := len(older) - 1; i >= 0; i-- {
+		if _, isFailed := failed[older[i]]; !isFailed {
+			return older[i], skipped
 		}
-		skipped = append(skipped, candidate)
+		skipped = append(skipped, older[i])
 	}
-	sort.Strings(skipped)
-	return skipped
+	return "", skipped
 }
 
 func modelComponentKinds(directory string) (map[string]struct{}, error) {
@@ -313,28 +303,6 @@ type relationshipEndpoint struct {
 		From []relationshipEndpoint `json:"from"`
 		To   []relationshipEndpoint `json:"to"`
 	} `json:"match"`
-}
-
-func latestPreviousVersion(version string, versions map[string]struct{}) string {
-	current, err := semver.NewVersion(version)
-	if err != nil {
-		return ""
-	}
-
-	var previous string
-	var previousSemver *semver.Version
-	for candidate := range versions {
-		parsed, err := semver.NewVersion(candidate)
-		if err != nil || !parsed.LessThan(current) {
-			continue
-		}
-		if previousSemver == nil || parsed.GreaterThan(previousSemver) {
-			previous = candidate
-			previousSemver = parsed
-		}
-	}
-
-	return previous
 }
 
 // relationshipFiles lists the regular .json files in directory. Component

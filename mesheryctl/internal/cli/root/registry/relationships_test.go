@@ -407,3 +407,69 @@ func TestCarryForwardRelationshipsSkipsFailedVersionAsSource(t *testing.T) {
 		t.Errorf("embedded model version = %q, want v1.4.0", relationship.Model.Model.Version)
 	}
 }
+
+// Azure models name their version directories after the upstream release file,
+// which is not a semantic version. They must inherit relationships the same
+// way other models do, or the version the server registers loses them.
+func TestCarryForwardRelationshipsToNonSemverModelVersion(t *testing.T) {
+	const (
+		olderVersion    = "azureserviceoperator_customresourcedefinitions_v2.9.0.yaml"
+		previousVersion = "azureserviceoperator_customresourcedefinitions_v2.13.0.yaml"
+		newVersion      = "azureserviceoperator_customresourcedefinitions_v2.14.0.yaml"
+	)
+
+	modelsPath := t.TempDir()
+	modelPath := filepath.Join(modelsPath, "azure-sample")
+	// v2.9.0 sorts after v2.13.0 as plain text, so inheriting its relationship
+	// would mean the version numbers were not compared as numbers.
+	for version, name := range map[string]string{
+		olderVersion:    "older-edge.json",
+		previousVersion: "previous-edge.json",
+	} {
+		relationships := filepath.Join(modelPath, version, defVersion, "relationships")
+		if err := os.MkdirAll(relationships, 0755); err != nil {
+			t.Fatal(err)
+		}
+		definition := []byte(`{"model":{"model":{"version":"` + version + `"}}}`)
+		if err := os.WriteFile(filepath.Join(relationships, name), definition, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before, err := snapshotModelVersions(modelsPath)
+	if err != nil {
+		t.Fatalf("snapshot model versions: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(modelPath, newVersion, defVersion, "components"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := carryForwardRelationships(modelsPath, before); err != nil {
+		t.Fatalf("carry forward relationships: %v", err)
+	}
+
+	newRelationships := filepath.Join(modelPath, newVersion, defVersion, "relationships")
+	carried, err := os.ReadFile(filepath.Join(newRelationships, "previous-edge.json"))
+	if err != nil {
+		t.Fatalf("relationship was not carried from %s: %v", previousVersion, err)
+	}
+	var relationship struct {
+		Model struct {
+			Model struct {
+				Version string `json:"version"`
+			} `json:"model"`
+		} `json:"model"`
+	}
+	if err := json.Unmarshal(carried, &relationship); err != nil {
+		t.Fatalf("decode carried relationship: %v", err)
+	}
+	if relationship.Model.Model.Version != newVersion {
+		t.Errorf("embedded model version = %q, want %q", relationship.Model.Model.Version, newVersion)
+	}
+	if _, err := os.Stat(filepath.Join(newRelationships, "older-edge.json")); !os.IsNotExist(err) {
+		t.Errorf("relationship was carried from %s instead of the closest older version; stat error = %v", olderVersion, err)
+	}
+	if _, err := os.Stat(filepath.Join(modelPath, previousVersion, defVersion, "relationships", "older-edge.json")); !os.IsNotExist(err) {
+		t.Errorf("relationship was copied into a version that existed before generation; stat error = %v", err)
+	}
+}
