@@ -140,7 +140,12 @@ Name: **"Local"** (legacy alias: **"None"**)
 - Locally installed navigator and account extensions are restored at startup
   from the local capabilities database. Install and removal operations retry
   restoration before changing extension state and fail if persisted capabilities
-  cannot be read.
+  cannot be read. A system database hard reset (`DELETE /api/system/database/reset`
+  or GraphQL `resyncCluster` with `clearDB` and `hardReset`) clears the live
+  in-memory extension list and resets restore state while serializing against
+  concurrent extension restores and mutations, so `/api/provider/capabilities`
+  reports empty extensions immediately and subsequent installs do not resurrect
+  pre-reset extensions.
 - Environment setup not saved.
 - Server events are stored locally in database. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
 - Free to use.
