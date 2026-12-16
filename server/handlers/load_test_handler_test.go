@@ -861,12 +861,28 @@ func TestLoadTestHandlerInvalidQueryParams(t *testing.T) {
 			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=9223372037&dur=s",
 		},
 		{
+			name: "duration overflow minutes",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=153722868&dur=m",
+		},
+		{
+			name: "duration overflow hours",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=2562048&dur=h",
+		},
+		{
 			name: "non-numeric qps",
 			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=abc",
 		},
 		{
 			name: "NaN qps",
 			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=NaN",
+		},
+		{
+			name: "unsigned Inf qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=Inf",
+		},
+		{
+			name: "Infinity qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=Infinity",
 		},
 		{
 			name: "positive Inf qps",
@@ -889,6 +905,65 @@ func TestLoadTestHandlerInvalidQueryParams(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 			assert.Equal(t, ErrParseBoolCode, body.Code)
+		})
+	}
+}
+
+func TestLoadTestHandlerPreservesDefaultQueryParams(t *testing.T) {
+	tests := []struct {
+		name  string
+		query url.Values
+	}{
+		{
+			name: "omitted t c dur qps use defaults",
+			query: url.Values{
+				"name": {"defaults-omitted"},
+			},
+		},
+		{
+			name: "non-positive t c qps clamp to defaults",
+			query: url.Values{
+				"name": {"defaults-clamped"},
+				"t":    {"0"},
+				"c":    {"-1"},
+				"qps":  {"-5"},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			target := &methodRecorder{methods: map[string]bool{}}
+			srv := httptest.NewServer(target)
+			defer srv.Close()
+
+			profile, err := json.Marshal(models.PerformanceProfile{
+				Name:     "defaults-profile",
+				Metadata: map[string]interface{}{},
+			})
+			require.NoError(t, err)
+
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+			query := url.Values{}
+			for k, v := range tc.query {
+				query[k] = v
+			}
+			query.Set("url", srv.URL)
+
+			profileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+profileID+"/run?"+query.Encode(), nil)
+			req = mux.SetURLVars(req, map[string]string{"id": profileID})
+			rec := httptest.NewRecorder()
+
+			h.LoadTestHandler(rec, req, &models.Preference{}, &models.User{}, &savedProfileProvider{profile: profile})
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Header().Get("Content-Type"), "text/event-stream")
+			assert.Contains(t, rec.Body.String(), `"status":"success"`)
+			assert.Equal(t, []string{http.MethodGet}, target.seen())
 		})
 	}
 }
