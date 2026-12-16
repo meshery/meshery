@@ -207,3 +207,20 @@ func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterG
 	}
 	return namespaces, nil
 }
+
+// DedupClusterIDs trims surrounding whitespace and returns unique non-empty cluster IDs preserving input order.
+func DedupClusterIDs(clusterIDs []string) []string {
+	seen := make(map[string]struct{}, len(clusterIDs))
+	uniq := make([]string, 0, len(clusterIDs))
+	for _, c := range clusterIDs {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if _, ok := seen[c]; !ok {
+			seen[c] = struct{}{}
+			uniq = append(uniq, c)
+		}
+	}
+	return uniq
+}
