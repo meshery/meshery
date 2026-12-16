@@ -65,20 +65,23 @@ func GuestRules() []guest.Rule {
 	return rules
 }
 
+// NewGuestAllowlist builds the allowlist from GuestRules. The server calls it at
+// start when guest mode is on, so a mistake in the rules stops the server with
+// the same MeshKit error as any other guest mode misconfiguration.
+func NewGuestAllowlist() (*guest.Allowlist, error) {
+	return guest.NewAllowlist(GuestRules()...)
+}
+
 // GuestMiddleware returns the guest gate for the router to install, or nil when
 // guest mode is off, so a server that does not use guest mode runs no extra code
-// on any request.
+// on any request. The gate uses the allowlist from the handler config; with none
+// it refuses every request that carries no sign-in, so a missing list fails
+// closed.
 func (h *Handler) GuestMiddleware() func(http.Handler) http.Handler {
 	if h.config == nil || h.config.GuestSigner == nil {
 		return nil
 	}
-	allow, err := guest.NewAllowlist(GuestRules()...)
-	if err != nil {
-		// GuestRules is fixed in this file, so an error here is a typo in it, and
-		// the tests build the gate and fail on it before it can ship.
-		panic(err)
-	}
-	return newGuestGate(h.config.GuestSigner, allow, h.log).middleware
+	return newGuestGate(h.config.GuestSigner, h.config.GuestAllowlist, h.log).middleware
 }
 
 // guestGate lets a request that carries no sign-in through only when the guest

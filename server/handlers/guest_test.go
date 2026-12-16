@@ -98,9 +98,21 @@ func TestGuestMiddlewareIsNilWhenGuestModeIsOff(t *testing.T) {
 	}
 }
 
-// Building the gate through the Handler runs the real rule list, so a typo in
+// The server builds the allowlist from the real rule list at start, so a typo in
 // GuestRules fails here and not at a user's first request.
-func TestGuestMiddlewareBuildsFromTheRealRules(t *testing.T) {
+func TestNewGuestAllowlistBuildsFromTheRealRules(t *testing.T) {
+	allow, err := NewGuestAllowlist()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !allow.Allows(http.MethodGet, guestUserRoute) {
+		t.Fatalf("the allowlist does not permit GET %s", guestUserRoute)
+	}
+}
+
+// A handler config with a signer but no allowlist must not open anything: the
+// gate is installed and refuses even the who-am-I route.
+func TestGuestMiddlewareWithoutAllowlistFailsClosed(t *testing.T) {
 	signer, err := guest.NewSigner(guestTestKey, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -110,8 +122,19 @@ func TestGuestMiddlewareBuildsFromTheRealRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Handler{config: &models.HandlerConfig{GuestSigner: signer}, log: log}
-	if h.GuestMiddleware() == nil {
+	gate := h.GuestMiddleware()
+	if gate == nil {
 		t.Fatal("GuestMiddleware returned nil with guest mode on")
+	}
+	r := mux.NewRouter()
+	r.Use(gate)
+	r.HandleFunc(guestUserRoute, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the handler ran for a guest with no allowlist")
+	}).Methods(http.MethodGet)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, guestUserRoute, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
 	}
 }
 

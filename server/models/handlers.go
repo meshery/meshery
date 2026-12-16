@@ -292,7 +292,10 @@ type HandlerConfig struct {
 	// GuestSigner issues and verifies guest cookies. It is nil unless GUEST_MODE
 	// is on, and a nil signer means guest mode adds nothing to any request.
 	GuestSigner *guest.Signer
-	Providers   map[string]Provider
+	// GuestAllowlist is what a guest may request. It is built at start with the
+	// signer; a signer with no allowlist refuses every guest request.
+	GuestAllowlist *guest.Allowlist
+	Providers      map[string]Provider
 	// ProviderTracker is the authoritative availability state for
 	// Providers. /api/providers reads its snapshot and
 	// /api/providers/stream subscribes to its updates so the provider

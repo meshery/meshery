@@ -341,7 +341,13 @@ func run() int {
 		log.Error(ErrInvalidGuestModeConfig(err))
 		os.Exit(1)
 	}
+	var guestAllowlist *guest.Allowlist
 	if guestSigner != nil {
+		guestAllowlist, err = handlers.NewGuestAllowlist()
+		if err != nil {
+			log.Error(ErrInvalidGuestModeConfig(err))
+			os.Exit(1)
+		}
 		log.Info("Guest mode is on")
 		if guestKeyGenerated {
 			log.Warnf("GUEST_COOKIE_SECRET is not set: guest sessions use a key generated at start, so they end when the server restarts and are not shared between replicas")
@@ -358,6 +364,7 @@ func run() int {
 		// assignment, but every route is registered after.
 		PlaygroundBuild: viper.GetBool("PLAYGROUND"),
 		GuestSigner:     guestSigner,
+		GuestAllowlist:  guestAllowlist,
 		AdapterTracker:  adapterTracker,
 
 		KubeConfigFolder: viper.GetString("KUBECONFIG_FOLDER"),
