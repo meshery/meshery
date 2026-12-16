@@ -4624,6 +4624,15 @@
         "short_description": "Invalid event ID",
         "probable_cause": "The provided event ID is not a valid UUID\nThe provided event ID is the nil UUID",
         "suggested_remediation": "Pass the ID of an existing event"
+      },
+      "1526": {
+        "name": "ErrMigrateConnectionTypeCode",
+        "code": "1526",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not carry saved connection types into the type column",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       }
     }
   }
