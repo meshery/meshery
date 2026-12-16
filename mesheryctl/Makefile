@@ -153,8 +153,8 @@ e2e-clean:
 system-start: build
 	./$(BINARY) system start
 
-## Build mesheryctl and run end-to-end tests.
 # The e2e recipes keep bats's exit status, so make fails when a test fails.
+## Build mesheryctl and run end-to-end tests.
 e2e: build e2e-libs
 	@echo "\n\n#### MESHERYCTL END-TO-END TESTING - START ####\n\n"; \
 	temp_data_dir="$$(mktemp -d)"; \
@@ -180,10 +180,10 @@ test-converter:
 e2e-ci: e2e
 	ALLURE_LABELS="epic=MesheryCtl,type=e2e,env=ci" node bats-to-allure.js tests/e2e/bats.tap
 
-## Run end-to-end tests using an existing mesheryctl binary.
 # BATS_TEMP_DATA_DIR runs mktemp on every reference, so it is read once into
 # temp_data_dir. The directory is removed afterwards unless the caller set
 # BATS_TEMP_DATA_DIR, in which case it is kept.
+## Run end-to-end tests using an existing mesheryctl binary.
 e2e-no-build: e2e-libs
 	@echo "\n\n#### MESHERYCTL END-TO-END TESTING - START ####\n\n"; \
 	temp_data_dir="$(BATS_TEMP_DATA_DIR)"; \
