@@ -1,18 +1,17 @@
+import { safeJsonParse } from '../../../utils/json-utils';
+
 export function parseResourceAttribute(val: unknown): Record<string, unknown> | null {
+  // Some callers/tests pass pre-parsed attribute objects directly instead of JSON strings.
   if (typeof val === 'object' && val !== null && !Array.isArray(val)) {
     return val as Record<string, unknown>;
   }
   if (typeof val !== 'string' || val.trim() === '') {
     return null;
   }
-  try {
-    const parsed = JSON.parse(val);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
+  const parsed = safeJsonParse(val);
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null;
 }
 
 export function formatDualStackAddresses(primary: unknown, list: unknown): string {
