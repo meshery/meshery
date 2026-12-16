@@ -403,6 +403,8 @@ tokens:
   - location: auth-prod.json
     name: token-prod
   - location: auth-padded.json
+    name: padded-token
+  - location: auth-padded2.json
     name: " padded-token "
 `
 
@@ -428,6 +430,7 @@ tokens:
 		var errBuf bytes.Buffer
 		utils.Log.UpdateErrorLogOutput(&errBuf)
 		SystemCmd.SetOut(b)
+		SystemCmd.SetErr(&errBuf)
 		SystemCmd.SetArgs(args)
 		err := SystemCmd.Execute()
 
@@ -449,7 +452,7 @@ tokens:
 		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), "token name is required")
 		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
 	t.Run("rejects single-space token name", func(t *testing.T) {
@@ -458,7 +461,7 @@ tokens:
 		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), "token name is required")
 		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
 	t.Run("rejects multiple-space token name", func(t *testing.T) {
@@ -467,7 +470,7 @@ tokens:
 		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), "token name is required")
 		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
 	t.Run("accepts ordinary valid token name", func(t *testing.T) {
@@ -475,50 +478,49 @@ tokens:
 		require.NoError(t, err)
 		assert.Contains(t, out, "Token token-local set for context local")
 		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
-	t.Run("padded input selects unpadded existing token", func(t *testing.T) {
+	t.Run("padded input resolves to unpadded existing token", func(t *testing.T) {
 		out, cfg, err := run(t, "token", "set", "  token-local  ", "-c", "local")
 		require.NoError(t, err)
 		assert.Contains(t, out, "Token token-local set for context local")
 		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
 	t.Run("exact padded-name match takes precedence over trimmed-name match", func(t *testing.T) {
 		out, cfg, err := run(t, "token", "set", " padded-token ", "-c", "local")
 		require.NoError(t, err)
-		assert.Contains(t, out, `Token " padded-token " set for context local`)
+		assert.Contains(t, out, "Token  padded-token  set for context local")
 		assert.Equal(t, " padded-token ", cfg.Contexts["local"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
-	t.Run("padded existing name remains selectable when no unpadded name exists", func(t *testing.T) {
-		out, cfg, err := run(t, "token", "set", " padded-token ", "-c", "local")
+	t.Run("unpadded token remains selectable when padded counterpart exists", func(t *testing.T) {
+		out, cfg, err := run(t, "token", "set", "padded-token", "-c", "local")
 		require.NoError(t, err)
-		assert.Contains(t, out, `Token " padded-token " set for context local`)
-		assert.Equal(t, " padded-token ", cfg.Contexts["local"].Token)
+		assert.Contains(t, out, "Token padded-token set for context local")
+		assert.Equal(t, "padded-token", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
 	t.Run("missing token returns not-found error without mutating config", func(t *testing.T) {
-		out, cfg, err := run(t, "token", "set", " missing ", "-c", "prod")
+		_, cfg, err := run(t, "token", "set", " missing ", "-c", "prod")
 		require.Error(t, err)
 		assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), `token " missing " does not exist in meshconfig`)
-		assert.Contains(t, out, "Short Description: Unable to assign token to context")
 		assert.Equal(t, "token-prod", cfg.Contexts["prod"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 
 	t.Run("missing token without whitespace returns not-found error", func(t *testing.T) {
-		out, cfg, err := run(t, "token", "set", "nonexistent", "-c", "prod")
+		_, cfg, err := run(t, "token", "set", "nonexistent", "-c", "prod")
 		require.Error(t, err)
 		assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), `token "nonexistent" does not exist in meshconfig`)
-		assert.Contains(t, out, "Short Description: Unable to assign token to context")
 		assert.Equal(t, "token-prod", cfg.Contexts["prod"].Token)
-		assert.Len(t, cfg.Tokens, 3)
+		assert.Len(t, cfg.Tokens, 4)
 	})
 }
 

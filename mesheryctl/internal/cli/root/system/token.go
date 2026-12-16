@@ -131,57 +131,15 @@ mesheryctl system token set my-token
 	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
-		if strings.TrimSpace(tokenName) == "" {
-			return utils.ErrInvalidArgument(fmt.Errorf("token name is required"))
-		}
 		configPath := utils.GetActiveConfigPath()
 		targetContext := resolveTokenTargetContext(cmd, configPath)
 
-		// Resolve the token name: prefer an exact match against configured
-		// tokens; fall back to the trimmed name only when no exact match
-		// exists. Preserve exact padded names when they are configured.
-		viper.SetConfigFile(configPath)
-		if err := viper.ReadInConfig(); err != nil {
-			return utils.ErrReadConfigFile(err)
-		}
-		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
-		if err != nil {
-			return errors.Wrap(err, "error processing config")
-		}
-
-		resolvedName := tokenName
-		tokens := *mctlCfg.GetTokens()
-		exactExists := false
-		for _, t := range tokens {
-			if t.Name == tokenName {
-				exactExists = true
-				break
-			}
-		}
-		if !exactExists {
-			trimmed := strings.TrimSpace(tokenName)
-			if trimmed == tokenName {
-				return ErrAssignToken(fmt.Errorf("token %q does not exist in meshconfig", tokenName), tokenName, targetContext)
-			}
-			trimmedExists := false
-			for _, t := range tokens {
-				if t.Name == trimmed {
-					trimmedExists = true
-					break
-				}
-			}
-			if !trimmedExists {
-				return ErrAssignToken(fmt.Errorf("token %q does not exist in meshconfig", tokenName), tokenName, targetContext)
-			}
-			resolvedName = trimmed
-		}
-
-		if err = config.SetTokenToConfig(resolvedName, configPath, targetContext); err != nil {
-			assignErr := ErrAssignToken(err, resolvedName, targetContext)
+		if err = config.SetTokenToConfig(tokenName, configPath, targetContext); err != nil {
+			assignErr := ErrAssignToken(err, tokenName, targetContext)
 			utils.Log.Error(assignErr)
 			return assignErr
 		}
-		utils.Log.Infof("Token %s set for context %s", resolvedName, targetContext)
+		utils.Log.Infof("Token %s set for context %s", tokenName, targetContext)
 		return nil
 	},
 }
