@@ -3,7 +3,9 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"math/big"
 	"strconv"
+	"strings"
 
 	"github.com/meshery/meshkit/encoding"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
@@ -26,10 +28,17 @@ func UnmarshalDesign(data []byte, design *pattern.PatternFile) error {
 // RestoreConfigurationIntegers replaces the component configurations of a
 // design that encoding/json decoded from data with ones that hold integers as
 // int64 or uint64. encoding/json stores every number of an untyped map as
-// float64, which rounds integers above 2^53.
+// float64, which rounds integers above 2^53. Only component configurations are
+// restored; integers elsewhere in the design, such as metadata, still round.
 //
-// An integer that does not fit 64 bits stays a float64: yaml.v3 writes the
-// types that could hold it, json.Number and big.Int, as quoted strings.
+// A whole number written with a fraction or an exponent (9007199254740993.0,
+// 9.007199254740993e15) is restored too. A number that is not whole, or does
+// not fit 64 bits, stays a float64: yaml.v3 writes the types that could hold
+// it, json.Number and big.Int, as quoted strings.
+//
+// Both decodes read the same document, so the components pair by index. For a
+// .json file the design and data are the same bytes, since SanitizeFile does not
+// rewrite them.
 func RestoreConfigurationIntegers(data []byte, design *pattern.PatternFile) error {
 	var exact struct {
 		Components []*struct {
@@ -68,6 +77,9 @@ func typedNumbers(value interface{}) (interface{}, error) {
 		if u, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
 			return u, nil
 		}
+		if whole, ok := wholeNumber(v.String()); ok {
+			return whole, nil
+		}
 		return v.Float64()
 	case map[string]interface{}:
 		for key, nested := range v {
@@ -87,4 +99,29 @@ func typedNumbers(value interface{}) (interface{}, error) {
 		}
 	}
 	return value, nil
+}
+
+// wholeNumber returns the int64 or uint64 that a number written with a fraction
+// or an exponent holds, when its value is whole and fits. big.Rat expands the
+// exponent, so an exponent beyond ±400 is left to the float path rather than
+// expanded into a huge number.
+func wholeNumber(literal string) (interface{}, bool) {
+	if i := strings.IndexAny(literal, "eE"); i >= 0 {
+		exp, err := strconv.Atoi(literal[i+1:])
+		if err != nil || exp > 400 || exp < -400 {
+			return nil, false
+		}
+	}
+	r, ok := new(big.Rat).SetString(literal)
+	if !ok || !r.IsInt() {
+		return nil, false
+	}
+	n := r.Num()
+	if n.IsInt64() {
+		return n.Int64(), true
+	}
+	if n.IsUint64() {
+		return n.Uint64(), true
+	}
+	return nil, false
 }
