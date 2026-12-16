@@ -54,8 +54,11 @@ var tokenCmd = &cobra.Command{
 
 func checkTokenName(n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
-		if len(args) != n || strings.TrimSpace(args[0]) == "" {
-			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty/whitespace-only string", n, len(args))
+		if len(args) != n {
+			return utils.ErrInvalidArgument(fmt.Errorf("token name is required in command, accepts %d arg(s), received %d", n, len(args)))
+		}
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("token name is required"))
 		}
 		return nil
 	}
@@ -125,18 +128,60 @@ var setTokenCmd = &cobra.Command{
 	Example: `
 mesheryctl system token set my-token
 	`,
-	Args: cobra.ExactArgs(1),
+	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
+		if strings.TrimSpace(tokenName) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("token name is required"))
+		}
 		configPath := utils.GetActiveConfigPath()
 		targetContext := resolveTokenTargetContext(cmd, configPath)
 
-		if err = config.SetTokenToConfig(tokenName, configPath, targetContext); err != nil {
-			assignErr := ErrAssignToken(err, tokenName, targetContext)
+		// Resolve the token name: prefer an exact match against configured
+		// tokens; fall back to the trimmed name only when no exact match
+		// exists. Preserve exact padded names when they are configured.
+		viper.SetConfigFile(configPath)
+		if err := viper.ReadInConfig(); err != nil {
+			return utils.ErrReadConfigFile(err)
+		}
+		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			return errors.Wrap(err, "error processing config")
+		}
+
+		resolvedName := tokenName
+		tokens := *mctlCfg.GetTokens()
+		exactExists := false
+		for _, t := range tokens {
+			if t.Name == tokenName {
+				exactExists = true
+				break
+			}
+		}
+		if !exactExists {
+			trimmed := strings.TrimSpace(tokenName)
+			if trimmed == tokenName {
+				return ErrAssignToken(fmt.Errorf("token %q does not exist in meshconfig", tokenName), tokenName, targetContext)
+			}
+			trimmedExists := false
+			for _, t := range tokens {
+				if t.Name == trimmed {
+					trimmedExists = true
+					break
+				}
+			}
+			if !trimmedExists {
+				return ErrAssignToken(fmt.Errorf("token %q does not exist in meshconfig", tokenName), tokenName, targetContext)
+			}
+			resolvedName = trimmed
+		}
+
+		if err = config.SetTokenToConfig(resolvedName, configPath, targetContext); err != nil {
+			assignErr := ErrAssignToken(err, resolvedName, targetContext)
 			utils.Log.Error(assignErr)
 			return assignErr
 		}
-		utils.Log.Infof("Token %s set for context %s", tokenName, targetContext)
+		utils.Log.Infof("Token %s set for context %s", resolvedName, targetContext)
 		return nil
 	},
 }
