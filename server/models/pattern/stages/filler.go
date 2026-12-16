@@ -14,9 +14,17 @@ import (
 	"github.com/pkg/errors"
 )
 
-const FillerPattern = `\$\(#ref\.([^)]+)\)`
+const fillerPrefix = "$(#ref."
 
-var FillerRegex = regexp.MustCompile(FillerPattern)
+// FillerPattern matches reference expressions prefixed with fillerPrefix.
+// Keep fillerPrefix in sync with this pattern so fillMapString's substring
+// fast-path never skips valid matches.
+const FillerPattern = `\$\(#ref\.(?P<key>[^)]+)\)`
+
+var (
+	FillerRegex    = regexp.MustCompile(FillerPattern)
+	fillerKeyGroup = FillerRegex.SubexpIndex("key")
+)
 
 // formatScalar formats scalar values (strings, integers, floats, booleans) into strings.
 func formatScalar(val interface{}) string {
@@ -269,7 +277,7 @@ func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{})
 
 // fillMapString substitutes all references in a string in a single pass without reprocessing substituted values.
 func fillMapString(str string, flattenedPattern map[string]interface{}) (string, bool, error) {
-	if !strings.Contains(str, "$(#ref.") {
+	if !strings.Contains(str, fillerPrefix) {
 		return "", false, nil
 	}
 
@@ -279,7 +287,7 @@ func fillMapString(str string, flattenedPattern map[string]interface{}) (string,
 	}
 
 	resolve := func(m []int) (string, error) {
-		key := str[m[2]:m[3]]
+		key := str[m[2*fillerKeyGroup]:m[2*fillerKeyGroup+1]]
 		val, found := flattenedPattern[key]
 		if !found || mutils.IsInterfaceNil(val) {
 			return "", fmt.Errorf("invalid reference query: %s", key)
