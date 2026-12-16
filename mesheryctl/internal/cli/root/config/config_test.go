@@ -585,6 +585,10 @@ func TestContextMutationRollbackPreservesLegacyProvider(t *testing.T) {
     endpoint: http://localhost:9081
     platform: docker
     provider: None
+  gke:
+    endpoint: http://gke.example.com:9081
+    platform: kubernetes
+    provider: Local
 current-context: local
 `), 0o600); err != nil {
 		t.Fatal(err)
@@ -605,6 +609,10 @@ current-context: local
 		t.Fatalf("GetMesheryCtl() provider = %q, want migrated value %q", got, "Local")
 	}
 
+	// Provider commands temporarily select an alternate context in the loaded
+	// config without changing Viper's persisted current-context.
+	cfg.CurrentContext = "gke"
+
 	originalWriteConfig := writeMeshConfig
 	writeMeshConfig = func() error { return errors.New("permission denied") }
 	t.Cleanup(func() { writeMeshConfig = originalWriteConfig })
@@ -621,12 +629,18 @@ current-context: local
 	if got := cfg.Contexts["local"].Provider; got != "None" {
 		t.Errorf("config provider after failed write = %q, want original value %q", got, "None")
 	}
+	if got := cfg.CurrentContext; got != "local" {
+		t.Errorf("config current-context after failed write = %q, want original value %q", got, "local")
+	}
 	var restored map[string]Context
 	if err := viper.UnmarshalKey("contexts", &restored); err != nil {
 		t.Fatal(err)
 	}
 	if got := restored["local"].Provider; got != "None" {
 		t.Errorf("Viper provider after failed write = %q, want original value %q", got, "None")
+	}
+	if got := viper.GetString("current-context"); got != "local" {
+		t.Errorf("Viper current-context after failed write = %q, want original value %q", got, "local")
 	}
 }
 

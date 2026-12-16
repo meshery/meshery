@@ -29,7 +29,7 @@ func WriteConfigWithContextRollback(cfg *MesheryCtlConfig, mutate func()) error 
 	if err := viper.UnmarshalKey("contexts", &contexts); err != nil {
 		return err
 	}
-	currentContext := cfg.CurrentContext
+	currentContext := viper.GetString("current-context")
 
 	mutate()
 	if err := writeMeshConfig(); err != nil {
