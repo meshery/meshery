@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/meshery/meshery/server/models/pattern/planner"
 	"github.com/meshery/meshery/server/models/pattern/utils"
@@ -268,33 +269,45 @@ func fillMap(mp map[string]interface{}, flattenedPattern map[string]interface{})
 
 // fillMapString substitutes all references in a string in a single pass without reprocessing substituted values.
 func fillMapString(str string, flattenedPattern map[string]interface{}) (string, bool, error) {
-	if !FillerRegex.MatchString(str) {
+	if !strings.Contains(str, "$(#ref.") {
 		return "", false, nil
 	}
 
-	var resolveErr error
-	result := FillerRegex.ReplaceAllStringFunc(str, func(m string) string {
-		if resolveErr != nil {
-			return m
-		}
-
-		sub := FillerRegex.FindStringSubmatch(m)
-		if len(sub) < 2 {
-			return m
-		}
-
-		val, found := flattenedPattern[sub[1]]
-		if !found || mutils.IsInterfaceNil(val) {
-			resolveErr = fmt.Errorf("invalid reference query: %s", sub[1])
-			return m
-		}
-
-		return formatScalar(val)
-	})
-
-	if resolveErr != nil {
-		return "", false, resolveErr
+	matches := FillerRegex.FindAllStringSubmatchIndex(str, -1)
+	if len(matches) == 0 {
+		return "", false, nil
 	}
 
-	return result, true, nil
+	resolve := func(m []int) (string, error) {
+		key := str[m[2]:m[3]]
+		val, found := flattenedPattern[key]
+		if !found || mutils.IsInterfaceNil(val) {
+			return "", fmt.Errorf("invalid reference query: %s", key)
+		}
+		return formatScalar(val), nil
+	}
+
+	if len(matches) == 1 && matches[0][0] == 0 && matches[0][1] == len(str) {
+		val, err := resolve(matches[0])
+		if err != nil {
+			return "", false, err
+		}
+		return val, true, nil
+	}
+
+	var b strings.Builder
+	b.Grow(len(str))
+	last := 0
+	for _, m := range matches {
+		b.WriteString(str[last:m[0]])
+		val, err := resolve(m)
+		if err != nil {
+			return "", false, err
+		}
+		b.WriteString(val)
+		last = m[1]
+	}
+	b.WriteString(str[last:])
+
+	return b.String(), true, nil
 }
