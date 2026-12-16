@@ -73,6 +73,8 @@ tags:
     description: Typed reads over the organization's analytics ledgers.
   - name: Analytics_History_analytics
     description: Typed reads over the organization's analytics ledgers.
+  - name: BlowhornDesktop_blowhornDesktop
+    description: Aggregate reads for the Blowhorn desktop shell and activity pages.
   - name: Claim_claims
     description: Operations related to claims on resources.
   - name: ContentItem_contentItems

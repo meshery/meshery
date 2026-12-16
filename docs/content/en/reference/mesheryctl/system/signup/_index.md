@@ -28,6 +28,9 @@ confirmed; there is no password flag. Missing --email, --first-name and
 --last-name values are asked for interactively. Sign-up needs an interactive
 terminal, a running Meshery Server, and a remote provider with the account
 sign-up API enabled. The Local provider has no accounts.
+
+For non-interactive scripts or automation, use the split-step subcommands:
+'start', 'verify', and 'resend'.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
