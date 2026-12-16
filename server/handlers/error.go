@@ -1400,7 +1400,7 @@ func ErrGuestSession(err error) error {
 		ErrGuestSessionCode,
 		errors.Alert,
 		[]string{"Could not start a guest session"},
-		[]string{err.Error()},
+		[]string{"Meshery Server could not create a signed guest session for this request", " " + err.Error()},
 		[]string{"The server could not read from the system's secure random source"},
 		[]string{"Retry the request; if it keeps failing, check the host's entropy source"},
 	)
