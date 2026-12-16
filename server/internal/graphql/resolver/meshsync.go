@@ -71,8 +71,8 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 	}
 
 	if actions.ClearDb == "true" {
-		// copies the contents .meshery/config/mesherydb.sql to .meshery/config/.archive/mesherydb.sql
-		// then drops all the DB table and then migrate/create tables, missing foreign keys, constraints, columns and indexes.
+		// Copies mesherydb.sql from models.UserDataFolder() into its .archive/mesherydb.sql,
+		// then drops all DB tables (except events) and re-migrates system tables.
 		if actions.HardReset == "true" {
 			mesherydbPath := models.UserDataFolder()
 			err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
