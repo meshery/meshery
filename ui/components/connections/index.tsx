@@ -109,36 +109,6 @@ function Connections({ hasViewConnections }) {
         ? kindParam[0]
         : null;
 
-  useEffect(() => {
-    if (!hasViewConnections || !isReady || !isCreateConnectionQuery(createFlag)) {
-      return;
-    }
-    openCreateConnection({
-      kind: kindFromQuery,
-      skipKindSelection: Boolean(kindFromQuery),
-    });
-    const nextQuery = { ...query };
-    delete nextQuery[CREATE_CONNECTION_QUERY.create];
-    delete nextQuery[CREATE_CONNECTION_QUERY.kind];
-    replace({ pathname, query: nextQuery }, undefined, { shallow: true });
-  }, [
-    hasViewConnections,
-    isReady,
-    createFlag,
-    kindFromQuery,
-    openCreateConnection,
-    pathname,
-    query,
-    replace,
-  ]);
-
-  useEffect(() => {
-    if (prevHasViewConnectionsRef.current && !hasViewConnections) {
-      closeCreateConnection();
-    }
-    prevHasViewConnectionsRef.current = hasViewConnections;
-  }, [hasViewConnections, closeCreateConnection]);
-
   // Next.js's pages-router `router.query` and `router.push` get fresh
   // references on each render, which previously cascaded into a new
   // `updateUrlWithConnectionId` every commit. That prop is a dep of
@@ -154,8 +124,34 @@ function Connections({ hasViewConnections }) {
   // ConnectionTable's expansion-sync effect does call `updateUrlParams`
   // through this ref. Writing in render keeps the ref in lockstep with the
   // values React just rendered with, before any child effect can read it.
-  const routerStateRef = useRef({ query, pathname, push });
-  routerStateRef.current = { query, pathname, push };
+  const routerStateRef = useRef({ query, pathname, push, replace });
+  routerStateRef.current = { query, pathname, push, replace };
+
+  useEffect(() => {
+    if (!hasViewConnections || !isReady || !isCreateConnectionQuery(createFlag)) {
+      return;
+    }
+    openCreateConnection({
+      kind: kindFromQuery,
+      skipKindSelection: Boolean(kindFromQuery),
+    });
+    const {
+      query: currentQuery,
+      pathname: currentPathname,
+      replace: currentReplace,
+    } = routerStateRef.current;
+    const nextQuery = { ...currentQuery };
+    delete nextQuery[CREATE_CONNECTION_QUERY.create];
+    delete nextQuery[CREATE_CONNECTION_QUERY.kind];
+    currentReplace({ pathname: currentPathname, query: nextQuery }, undefined, { shallow: true });
+  }, [hasViewConnections, isReady, createFlag, kindFromQuery, openCreateConnection]);
+
+  useEffect(() => {
+    if (prevHasViewConnectionsRef.current && !hasViewConnections) {
+      closeCreateConnection();
+    }
+    prevHasViewConnectionsRef.current = hasViewConnections;
+  }, [hasViewConnections, closeCreateConnection]);
 
   const updateUrlParams = useCallback((params) => {
     const {
