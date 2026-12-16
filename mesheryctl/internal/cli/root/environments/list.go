@@ -15,6 +15,8 @@
 package environments
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -116,19 +118,27 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		query.Set("page", fmt.Sprint(environmentListFlagsProvided.Page-1))
 		query.Set("pagesize", fmt.Sprint(environmentListFlagsProvided.PageSize))
 		// Use the API's JSON object directly so zero-valued fields such as page 0
-		// remain present in structured output, as they are in the response.
-		environmentResponse, err := api.Fetch[map[string]any](fmt.Sprintf("%s?%s", environmentApiPath, query.Encode()))
+		// remain present in structured output. Numbers are decoded as
+		// json.Number because float64 silently rounds integers beyond 2^53 such
+		// as metadata build IDs.
+		payload, err := api.FetchData(fmt.Sprintf("%s?%s", environmentApiPath, query.Encode()))
 		if err != nil {
 			return err
 		}
-		if *environmentResponse == nil {
+		var environmentResponse map[string]any
+		decoder := json.NewDecoder(bytes.NewReader(payload))
+		decoder.UseNumber()
+		if err := decoder.Decode(&environmentResponse); err != nil {
+			return utils.ErrUnmarshal(err)
+		}
+		if environmentResponse == nil {
 			err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
 			utils.Log.Error(err)
 			return err
 		}
 
 		outputFormatterFactory := display.OutputFormatterFactory[map[string]any]{}
-		outputFormatter, err := outputFormatterFactory.New(strings.ToLower(environmentListFlagsProvided.OutputFormat), *environmentResponse)
+		outputFormatter, err := outputFormatterFactory.New(strings.ToLower(environmentListFlagsProvided.OutputFormat), environmentResponse)
 		if err != nil {
 			return err
 		}

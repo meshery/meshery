@@ -306,3 +306,38 @@ func TestProcessEnvironmentData_EmptyDescriptionFallback(t *testing.T) {
 		t.Fatalf("expected preserved description 'Production Environment', got %q", rows[2][3])
 	}
 }
+
+// TestListEnvironmentPreservesLargeIntegers pins that structured output keeps
+// JSON numbers intact. Decoding the page into map[string]any turned every
+// number into float64, so a metadata value such as 9007199254740993 was
+// printed as 9007199254740992 without any error.
+func TestListEnvironmentPreservesLargeIntegers(t *testing.T) {
+	if args := flag.Args(); len(args) >= 3 && args[0] == "environment-list-bigint" {
+		configPath, body := args[1], args[2]
+		utils.SetupCustomContextEnv(t, configPath)
+		utils.StartMockery(t)
+		utils.TokenFlag = utils.GetToken(t)
+		utils.Log = mesheryctllogger.GetMeshkitLogger(logrus.InfoLevel)
+		orgID := testConstants["orgId"]
+		url := fmt.Sprintf("%s/%s?orgId=%s&page=0&pagesize=10", utils.MesheryEndpoint, environmentApiPath, orgID)
+		httpmock.RegisterResponder(http.MethodGet, url, httpmock.NewStringResponder(http.StatusOK, body))
+		mesheryctlflags.InitValidators(EnvironmentCmd)
+		EnvironmentCmd.SilenceUsage = true
+		EnvironmentCmd.SetArgs([]string{"list", "--orgId", orgID, "-o", "json"})
+		if err := EnvironmentCmd.Execute(); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
+	body := `{"page":0,"pageSize":1,"totalCount":1,"environments":[{"id":"0dd47d1a-d1c9-47dc-897c-40bf4a71d96b","name":"example","organizationId":"da154170-4582-46d7-8c0f-ea5f1964776d","createdAt":"2025-01-02T03:04:05Z","updatedAt":"2025-01-02T03:04:05Z","metadata":{"build":9007199254740993}}]}`
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestListEnvironmentPreservesLargeIntegers$", "--", "environment-list-bigint", configPath, body)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	require.NoError(t, err, stderr.String())
+	require.Contains(t, string(output), "9007199254740993")
+	require.NotContains(t, string(output), "9007199254740992")
+}
