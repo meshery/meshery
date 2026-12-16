@@ -597,16 +597,13 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*rel
 	}
 	response.Design.Relationships = changed
 
-	changedIDs := make(map[legacycoremodel.Uuid]bool)
+	addedIDs := make(map[legacycoremodel.Uuid]bool, len(response.Trace.ComponentsAdded))
 	for _, comp := range response.Trace.ComponentsAdded {
-		changedIDs[comp.ID] = true
-	}
-	for _, comp := range response.Trace.ComponentsUpdated {
-		changedIDs[comp.ID] = true
+		addedIDs[comp.ID] = true
 	}
 	components := []*component.ComponentDefinition{}
 	for _, comp := range response.Design.Components {
-		if comp != nil && changedIDs[comp.ID] {
+		if comp != nil && addedIDs[comp.ID] {
 			components = append(components, comp)
 		}
 	}
