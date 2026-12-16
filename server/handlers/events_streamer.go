@@ -51,11 +51,15 @@ type statusIDs struct {
 }
 
 func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if h == nil {
+		writeJSONError(w, "handler not initialized", http.StatusInternalServerError)
+		return
+	}
 	if user == nil {
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -64,7 +68,7 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		search, order, sortOnCol, status := getPaginationParams(req)
 	// eventCategory :=
 	filter, err := getEventFilter(req)
-	if err != nil {
+	if err != nil && h.log != nil {
 		h.log.Warn(err)
 	}
 	filter.Limit = limit
@@ -85,8 +89,14 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 	e, err := provider.GetEvents(token, filter, page, userID, sysID)
 
 	if err != nil || e == nil {
-		h.log.Error(ErrGetEvents(err))
-		writeMeshkitError(w, ErrGetEvents(err), http.StatusInternalServerError)
+		if err == nil {
+			err = fmt.Errorf("provider returned no events")
+		}
+		_err := ErrGetEvents(err)
+		if h.log != nil {
+			h.log.Error(_err)
+		}
+		writeMeshkitError(w, _err, http.StatusInternalServerError)
 		return
 	}
 
@@ -98,7 +108,9 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		// Content-Type: application/json is committed and a partial JSON
 		// envelope is on the wire. A fresh error response would corrupt
 		// it, so log only.
-		h.log.Error(models.ErrMarshal(err, "events response"))
+		if h.log != nil {
+			h.log.Error(models.ErrMarshal(err, "events response"))
+		}
 		return
 	}
 
@@ -166,7 +178,14 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
 	defer func() {
@@ -324,9 +343,16 @@ func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj 
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
-	err := provider.DeleteEvent(token, eventID)
+	err = provider.DeleteEvent(token, eventID)
 
 	if err != nil {
 		_err := ErrDeleteEvent(err, eventID.String())

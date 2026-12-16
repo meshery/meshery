@@ -116,8 +116,8 @@ func TestInterceptAnonymousSession_RefusesReplyWithoutUserID(t *testing.T) {
 // the same gate as TokenHandler and the local provider. Prefix-matching
 // "/extension" on the raw ref admits a string http.Redirect then normalizes:
 // "/extension/../../api/user/token" cleans onto the token endpoint, and the
-// browser's GET of it carries no token, so TokenHandler sets an empty JWT cookie
-// and wipes the session that was just minted here.
+// browser's GET of it carries no token, so TokenHandler rejects it with 400
+// and sets no cookie — the session minted here survives the refused redirect.
 func TestInterceptAnonymousSession_RefusesRefsThatNormalizeOntoAnAuthPath(t *testing.T) {
 	tests := []struct {
 		name     string
