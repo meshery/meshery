@@ -121,7 +121,7 @@ function Connections({ hasViewConnections }) {
   // documented "latest value" pattern. Effects run child-first in the commit
   // phase, so deferring the sync to a parent useEffect would leave child
   // effects reading a stale `query`/`push`/`replace` on the same commit they
-  // fire - and ConnectionTable's expansion-sync effect calls `updateUrlParams`
+  // fire — and ConnectionTable's expansion-sync effect calls `updateUrlParams`
   // through this ref. Writing in render keeps the ref in lockstep with the
   // values React just rendered with, before any child effect can read it.
   const routerStateRef = useRef({ query, pathname, push, replace });
