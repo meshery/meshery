@@ -33,6 +33,7 @@ import CloneIcon from '../../public/static/img/CloneIcon';
 import { Public as PublicIcon, GetApp as GetAppIcon, Public, Lock } from '@/assets/icons';
 import TooltipButton from '../../utils/TooltipButton';
 import { VISIBILITY } from '../../utils/Enum';
+import { asObject } from '@/utils/objects';
 import { useResourceOwner } from '@/utils/hooks/useResourceOwner';
 import { MESHERY_CLOUD_PROD } from '../../constants/endpoints';
 import { Keys } from '@meshery/schemas/permissions';
@@ -97,8 +98,9 @@ function FiltersCard_({
     setFullScreen(!fullScreen);
   };
 
-  const catalogContentKeys = Object.keys(description);
-  const catalogContentValues = Object.values(description);
+  const safeDescription = asObject<FilterDescription>(description);
+  const catalogContentKeys = Object.keys(safeDescription);
+  const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme<Theme>();
   const catalogAction = getFilterCatalogAction({ canPublishFilter, visibility });
 

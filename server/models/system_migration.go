@@ -71,6 +71,9 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	if err := db.AutoMigrate(SystemDatabaseModels()...); err != nil {
 		return err
 	}
+	if err := migrateConnectionTypeColumn(db); err != nil {
+		return err
+	}
 	if err := migrateEventCorrelationIndex(db); err != nil {
 		return err
 	}
@@ -117,6 +120,26 @@ func migrateEventQueryIndexes(db *database.Handler) error {
 		if err := db.Exec(stmt).Error; err != nil {
 			return ErrMigrateEventIndexes(err)
 		}
+	}
+	return nil
+}
+
+// migrateConnectionTypeColumn carries connection types saved before schemas
+// v1.3.152 into the `type` column. The v1beta3 Connection used to map
+// ConnectionType onto `connection_type`; it now maps onto `type`, the column
+// meshkit's registry already wrote, so rows the server saved itself would
+// otherwise read back with no type. The old column is left in place so a
+// downgrade still finds its data. The update only touches rows whose `type`
+// is empty, which makes it safe on every boot and reset.
+func migrateConnectionTypeColumn(db *database.Handler) error {
+	m := db.Migrator()
+	if !m.HasTable("connections") || !m.HasColumn("connections", "connection_type") || !m.HasColumn("connections", "type") {
+		return nil
+	}
+	err := db.Exec(`UPDATE connections SET type = connection_type
+		WHERE (type IS NULL OR type = '') AND connection_type IS NOT NULL AND connection_type <> ''`).Error
+	if err != nil {
+		return ErrMigrateConnectionType(err)
 	}
 	return nil
 }
