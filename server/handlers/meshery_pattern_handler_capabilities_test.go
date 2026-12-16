@@ -9,8 +9,8 @@ import (
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
-	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta3/component"
+	"github.com/meshery/schemas/models/v1beta3/connection"
 	design "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,12 +37,12 @@ func registerShippedComponent(t *testing.T, rm *registry.RegistryManager, relPat
 	comp.ID = id
 
 	conn := connection.Connection{
-		Name:   comp.Model.Name,
-		Kind:   comp.Model.Name,
-		Type:   "registry",
-		Status: connection.ConnectionStatusConnected,
+		Name:           comp.Model.Name,
+		Kind:           comp.Model.Name,
+		ConnectionType: "registry",
+		Status:         connection.ConnectionStatusConnected,
 	}
-	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
+	_, _, err = rm.RegisterEntity(conn, &comp)
 	require.NoError(t, err, "registering %s", relPath)
 	return comp
 }

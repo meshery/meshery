@@ -19,6 +19,8 @@ import (
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta1/capability"
+	"github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	"github.com/spf13/viper"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -622,6 +624,37 @@ type systemEventSink struct {
 
 func (systemEventSink) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
 	return models.PersistedEvent{Event: &event}, nil
+}
+
+// TestApplyTemplateCapabilities_OnlyKubernetesModel covers a component whose registry
+// definition belongs to another model. writeK8sMetadata can hand such a component
+// that model, and it must keep no capabilities from the Kubernetes template.
+func TestApplyTemplateCapabilities_OnlyKubernetesModel(t *testing.T) {
+	template := models.ModelTemplate{
+		ModelName:    "kubernetes",
+		Capabilities: &[]capability.Capability{{DisplayName: "Performance Test"}},
+	}
+	previous := models.K8sMeshModelMetadata
+	models.K8sMeshModelMetadata = template
+	t.Cleanup(func() { models.K8sMeshModelMetadata = previous })
+
+	pod := component.ComponentDefinition{Model: &model.ModelDefinition{Name: "kubernetes"}}
+	applyTemplateCapabilities(&pod)
+	if pod.Capabilities == nil || len(*pod.Capabilities) != 1 || (*pod.Capabilities)[0].DisplayName != "Performance Test" {
+		t.Fatalf("a kubernetes component takes the template's capabilities, got %v", pod.Capabilities)
+	}
+
+	knative := component.ComponentDefinition{Model: &model.ModelDefinition{Name: "knative-serving"}}
+	applyTemplateCapabilities(&knative)
+	if knative.Capabilities != nil {
+		t.Fatalf("a component of another model must keep no template capabilities, got %v", *knative.Capabilities)
+	}
+
+	var unmodelled component.ComponentDefinition
+	applyTemplateCapabilities(&unmodelled)
+	if unmodelled.Capabilities != nil {
+		t.Fatalf("a component without a model must keep no template capabilities, got %v", *unmodelled.Capabilities)
+	}
 }
 
 // TestRegisterK8sMeshModelComponents_AppliesTemplateCapabilities registers a
