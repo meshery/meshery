@@ -16,6 +16,7 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -58,11 +59,11 @@ func TestLoadK8sMeshModelMetadata_Success(t *testing.T) {
 		assert.Equal(t, len(beforeFDs), len(afterFDs), "file descriptor count should remain unchanged after successful load")
 	}
 
-	assert.Equal(t, "#326CE5", metadata.PrimaryColor)
-	require.NotNil(t, metadata.SecondaryColor)
-	assert.Equal(t, "#7aa1f0", *metadata.SecondaryColor)
-	require.NotNil(t, metadata.Shape)
-	assert.Equal(t, "circle", string(*metadata.Shape))
+	assert.Equal(t, "#326CE5", metadata.Styles.PrimaryColor)
+	require.NotNil(t, metadata.Styles.SecondaryColor)
+	assert.Equal(t, "#7aa1f0", *metadata.Styles.SecondaryColor)
+	require.NotNil(t, metadata.Styles.Shape)
+	assert.Equal(t, "circle", string(*metadata.Styles.Shape))
 
 	// Verify the file descriptor was closed: on Windows, an open file descriptor
 	// prevents removing or renaming the file. Successful deletion confirms closure.
@@ -77,8 +78,8 @@ func TestLoadK8sMeshModelMetadata_FileNotFound(t *testing.T) {
 
 	metadata, err := loadK8sMeshModelMetadata(nonExistentPath)
 	assert.Error(t, err, "expected error for non-existent file")
-	assert.Empty(t, metadata.PrimaryColor)
-	assert.Nil(t, metadata.SecondaryColor)
+	assert.Empty(t, metadata.Styles.PrimaryColor)
+	assert.Nil(t, metadata.Styles.SecondaryColor)
 }
 
 // TestLoadK8sMeshModelMetadata_CorruptedJSON verifies that malformed JSON files return
@@ -99,41 +100,59 @@ func TestLoadK8sMeshModelMetadata_CorruptedJSON(t *testing.T) {
 	if len(beforeFDs) > 0 && len(afterFDs) > 0 {
 		assert.Equal(t, len(beforeFDs), len(afterFDs), "file descriptor should be closed even on unmarshal error")
 	}
-	assert.Empty(t, metadata.PrimaryColor)
+	assert.Empty(t, metadata.Styles.PrimaryColor)
 
 	// Verify deferred close executed despite JSON unmarshal error (effective on Windows file locks):
 	removeErr := os.Remove(filePath)
 	assert.NoError(t, removeErr, "file descriptor should be closed even on unmarshal error")
 }
 
-// TestLoadK8sMeshModelMetadata_LiveTemplate verifies that the actual project-relative
-// template file at k8sMeshModelPath can be read and parsed without coupling to volatile values.
+// TestLoadK8sMeshModelMetadata_LiveTemplate verifies that the template file shipped at
+// k8sMeshModelPath fills every part of ModelTemplate: the styles, the model name and the
+// capabilities. The capabilities were once dropped on load, which left every component
+// registered from a cluster without any.
 func TestLoadK8sMeshModelMetadata_LiveTemplate(t *testing.T) {
-	if _, err := os.Stat(k8sMeshModelPath); os.IsNotExist(err) {
-		t.Skipf("skipping live template test: %s not found from current directory", k8sMeshModelPath)
-	}
-
 	metadata, err := loadK8sMeshModelMetadata(k8sMeshModelPath)
 	require.NoError(t, err, "failed to load live model_template.json")
-	assert.NotEmpty(t, metadata.PrimaryColor)
-	require.NotNil(t, metadata.SecondaryColor)
-	assert.NotEmpty(t, *metadata.SecondaryColor)
-	require.NotNil(t, metadata.Shape)
-	assert.NotEmpty(t, string(*metadata.Shape))
+	assert.NotEmpty(t, metadata.Styles.PrimaryColor)
+	require.NotNil(t, metadata.Styles.SecondaryColor)
+	assert.NotEmpty(t, *metadata.Styles.SecondaryColor)
+	require.NotNil(t, metadata.Styles.Shape)
+	assert.NotEmpty(t, string(*metadata.Styles.Shape))
+
+	raw, err := os.ReadFile(k8sMeshModelPath)
+	require.NoError(t, err)
+	var file struct {
+		Model        string            `json:"model"`
+		Capabilities []json.RawMessage `json:"capabilities"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &file))
+	require.NotEmpty(t, file.Capabilities, "the shipped template must declare capabilities")
+
+	assert.Equal(t, file.Model, metadata.ModelName)
+	require.NotNil(t, metadata.Capabilities)
+	require.Len(t, *metadata.Capabilities, len(file.Capabilities))
+	for i, want := range file.Capabilities {
+		got, err := json.Marshal((*metadata.Capabilities)[i])
+		require.NoError(t, err)
+		assert.JSONEq(t, string(want), string(got))
+	}
+
+	// Styles are stored on every registered component, so the template's other keys must not leak into them.
+	assert.NotContains(t, metadata.Styles.AdditionalProperties, "model")
+	assert.NotContains(t, metadata.Styles.AdditionalProperties, "capabilities")
 }
 
 // TestK8sMeshModelMetadata_PackageVar verifies that the package-level K8sMeshModelMetadata
-// is initialized by init() when the template file is available without coupling to volatile values.
+// is initialized by init() from the shipped template file, without coupling to volatile values.
 func TestK8sMeshModelMetadata_PackageVar(t *testing.T) {
-	if _, err := os.Stat(k8sMeshModelPath); os.IsNotExist(err) {
-		t.Skipf("skipping package var test: %s not found from current directory", k8sMeshModelPath)
-	}
-
-	assert.NotEmpty(t, K8sMeshModelMetadata.PrimaryColor)
-	require.NotNil(t, K8sMeshModelMetadata.SecondaryColor)
-	assert.NotEmpty(t, *K8sMeshModelMetadata.SecondaryColor)
-	require.NotNil(t, K8sMeshModelMetadata.Shape)
-	assert.NotEmpty(t, string(*K8sMeshModelMetadata.Shape))
+	assert.NotEmpty(t, K8sMeshModelMetadata.Styles.PrimaryColor)
+	require.NotNil(t, K8sMeshModelMetadata.Styles.SecondaryColor)
+	assert.NotEmpty(t, *K8sMeshModelMetadata.Styles.SecondaryColor)
+	require.NotNil(t, K8sMeshModelMetadata.Styles.Shape)
+	assert.NotEmpty(t, string(*K8sMeshModelMetadata.Styles.Shape))
+	require.NotNil(t, K8sMeshModelMetadata.Capabilities)
+	assert.NotEmpty(t, *K8sMeshModelMetadata.Capabilities)
 }
 
 type mockCompRegProvider struct {

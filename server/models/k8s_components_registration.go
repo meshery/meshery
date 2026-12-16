@@ -51,10 +51,44 @@ func NewErrPartialRegistration(err error) error {
 	return &ErrPartialRegistration{Err: err}
 }
 
+// ModelTemplate holds the model-level defaults applied to Kubernetes components
+// that are generated from a cluster. A template file keeps the styles at its top
+// level, beside the model name and the capabilities.
+//
+// Styles must stay a named field: embedding component.Styles promotes its
+// generated UnmarshalJSON to ModelTemplate, which then decodes only the styles.
 type ModelTemplate struct {
-	component.Styles
-	ModelName    string                   `json:"modelName"`
-	Capabilities *[]capability.Capability `json:"capabilities"`
+	Styles       component.Styles
+	ModelName    string
+	Capabilities *[]capability.Capability
+}
+
+// UnmarshalJSON decodes the flat template document. Styles keeps every key it
+// does not declare in AdditionalProperties, so the template's own keys are
+// removed from there; otherwise each registered component would store them again
+// inside its styles.
+func (t *ModelTemplate) UnmarshalJSON(data []byte) error {
+	var own struct {
+		ModelName    string                   `json:"model"`
+		Capabilities *[]capability.Capability `json:"capabilities"`
+	}
+	if err := json.Unmarshal(data, &own); err != nil {
+		return err
+	}
+
+	var styles component.Styles
+	if err := json.Unmarshal(data, &styles); err != nil {
+		return err
+	}
+	delete(styles.AdditionalProperties, "model")
+	delete(styles.AdditionalProperties, "capabilities")
+
+	*t = ModelTemplate{
+		Styles:       styles,
+		ModelName:    own.ModelName,
+		Capabilities: own.Capabilities,
+	}
+	return nil
 }
 
 var K8sMeshModelMetadata = ModelTemplate{}
@@ -258,13 +292,13 @@ func loadK8sMeshModelMetadata(path string) (ModelTemplate, error) {
 		return ModelTemplate{}, err
 	}
 
-	componentStyles := ModelTemplate{}
-	err = json.Unmarshal(byt, &componentStyles)
+	template := ModelTemplate{}
+	err = json.Unmarshal(byt, &template)
 	if err != nil {
 		return ModelTemplate{}, err
 	}
 
-	return componentStyles, nil
+	return template, nil
 }
 
 // Caches k8sMeshModel metadatas in memory to use at the time of dynamic k8s component generation
