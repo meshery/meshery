@@ -83,6 +83,232 @@ tokens:
 	assert.Equal(t, original, string(after), "whitespace-only create must leave the meshconfig unchanged")
 }
 
+func TestTokenSetWhitespaceNameRejected(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalCfgFile := utils.CfgFile
+	originalDefaultConfigPath := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.CfgFile = originalCfgFile
+		utils.DefaultConfigPath = originalDefaultConfigPath
+		viper.Reset()
+		BreakupFunc()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{name: "empty name", args: []string{"token", "set", ""}, wantErr: true},
+		{name: "single space", args: []string{"token", "set", " "}, wantErr: true},
+		{name: "multiple spaces", args: []string{"token", "set", "   "}, wantErr: true},
+		{name: "whitespace characters", args: []string{"token", "set", " \t\n "}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Restore the original config before each subtest execution.
+			if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			b := utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetOut(b)
+			SystemCmd.SetArgs(tt.args)
+			err := SystemCmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "token name is required")
+
+			after, readErr := os.ReadFile(configPath)
+			require.NoError(t, readErr)
+			assert.Equal(t, original, string(after), "whitespace-only set must leave the meshconfig unchanged")
+		})
+	}
+
+	t.Run("valid existing token name is set", func(t *testing.T) {
+		if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		SystemCmd.SetArgs([]string{"token", "set", "default"})
+		err := SystemCmd.Execute()
+		require.NoError(t, err)
+		assert.Contains(t, b.String(), "Token default set for context local")
+	})
+}
+
+func TestTokenSetExactNameTakesPrecedenceOverTrimmed(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: padded-token
+  - location: auth.json
+    name: " padded-token "
+`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalCfgFile := utils.CfgFile
+	originalDefaultConfigPath := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.CfgFile = originalCfgFile
+		utils.DefaultConfigPath = originalDefaultConfigPath
+		viper.Reset()
+		BreakupFunc()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+
+	b := utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetOut(b)
+	SystemCmd.SetArgs([]string{"token", "set", " padded-token "})
+	err := SystemCmd.Execute()
+	require.NoError(t, err)
+
+	after, readErr := os.ReadFile(configPath)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(after), `token: " padded-token "`, "exact padded-name match must take precedence over trimmed match")
+}
+
+func TestTokenSetTrimmedFallbackWhenExactMissing(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: padded-token
+`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalCfgFile := utils.CfgFile
+	originalDefaultConfigPath := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.CfgFile = originalCfgFile
+		utils.DefaultConfigPath = originalDefaultConfigPath
+		viper.Reset()
+		BreakupFunc()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+
+	b := utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetOut(b)
+	SystemCmd.SetArgs([]string{"token", "set", " padded-token "})
+	err := SystemCmd.Execute()
+	require.NoError(t, err)
+
+	after, readErr := os.ReadFile(configPath)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(after), `token: padded-token`, "trimmed-name match must be selected when exact padded name does not exist")
+}
+
+func TestTokenSetPaddedOnlyTokenSelectable(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: " padded-token "
+`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalCfgFile := utils.CfgFile
+	originalDefaultConfigPath := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.CfgFile = originalCfgFile
+		utils.DefaultConfigPath = originalDefaultConfigPath
+		viper.Reset()
+		BreakupFunc()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+
+	b := utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetOut(b)
+	SystemCmd.SetArgs([]string{"token", "set", " padded-token "})
+	err := SystemCmd.Execute()
+	require.NoError(t, err)
+
+	after, readErr := os.ReadFile(configPath)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(after), `token: " padded-token "`, "a configured padded-only token must remain selectable")
+}
+
+func TestTokenSetMissingTokenReturnsErrorAndConfigUnchanged(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalCfgFile := utils.CfgFile
+	originalDefaultConfigPath := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.CfgFile = originalCfgFile
+		utils.DefaultConfigPath = originalDefaultConfigPath
+		viper.Reset()
+		BreakupFunc()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+
+	b := utils.SetupMeshkitLoggerTesting(t, false)
+	var errBuf bytes.Buffer
+	SystemCmd.SetOut(b)
+	SystemCmd.SetErr(&errBuf)
+	SystemCmd.SetArgs([]string{"token", "set", "nonexistent-token"})
+	err := SystemCmd.Execute()
+	require.Error(t, err)
+	assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, errBuf.String(), "Short Description: Unable to assign token to context")
+	assert.Contains(t, errBuf.String(), `token "nonexistent-token" does not exist`)
+
+	after, readErr := os.ReadFile(configPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, original, string(after), "missing token must leave the meshconfig unchanged")
+}
+
 func TestTokenCreateCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
@@ -834,6 +1060,7 @@ tokens:
 					utils.Log.UpdateErrorLogOutput(os.Stderr)
 				})
 				SystemCmd.SetOut(b)
+				SystemCmd.SetErr(&errBuf)
 				SystemCmd.SetArgs(tc.args)
 				err := SystemCmd.Execute()
 				if tc.wantErr {
@@ -1071,6 +1298,7 @@ tokens:
 		var errBuf bytes.Buffer
 		utils.Log.UpdateErrorLogOutput(&errBuf)
 		SystemCmd.SetOut(b)
+		SystemCmd.SetErr(&errBuf)
 		SystemCmd.SetArgs(args)
 		err := SystemCmd.Execute()
 
