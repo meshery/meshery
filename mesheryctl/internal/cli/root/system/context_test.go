@@ -618,6 +618,20 @@ func resetDeleteContextState() {
 	}
 }
 
+func stubContextWriteError(t *testing.T, writeErr error) {
+	t.Helper()
+	if writeErr == nil {
+		return
+	}
+	origWriteConfig := writeContextConfig
+	writeContextConfig = func() error {
+		return writeErr
+	}
+	t.Cleanup(func() {
+		writeContextConfig = origWriteConfig
+	})
+}
+
 func TestContextSwitchCmd_ConfigWriteBehavior(t *testing.T) {
 	tests := []struct {
 		name               string
@@ -652,15 +666,7 @@ func TestContextSwitchCmd_ConfigWriteBehavior(t *testing.T) {
 			beforeBytes, err := os.ReadFile(configPath)
 			require.NoError(t, err)
 
-			if tt.writeErr != nil {
-				origWriteConfig := writeContextConfig
-				writeContextConfig = func() error {
-					return tt.writeErr
-				}
-				t.Cleanup(func() {
-					writeContextConfig = origWriteConfig
-				})
-			}
+			stubContextWriteError(t, tt.writeErr)
 
 			SystemCmd.SetOut(buf)
 			SystemCmd.SetErr(buf)
@@ -683,6 +689,14 @@ func TestContextSwitchCmd_ConfigWriteBehavior(t *testing.T) {
 				assert.Contains(t, err.Error(), tt.writeErr.Error())
 				assert.NotContains(t, output, "switched to context")
 				assert.Equal(t, beforeBytes, afterBytes)
+
+				require.NotNil(t, configuration)
+				assert.Equal(t, tt.wantCurrentContext, configuration.CurrentContext)
+				assert.Equal(t, tt.wantCurrentContext, viper.GetString("current-context"))
+
+				reloadedCfg, reloadErr := config.GetMesheryCtl(viper.GetViper())
+				require.NoError(t, reloadErr)
+				assert.Equal(t, tt.wantCurrentContext, reloadedCfg.CurrentContext)
 				return
 			}
 
@@ -696,6 +710,7 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 	tests := []struct {
 		name               string
 		args               []string
+		targetContext      string
 		silent             bool
 		writeErr           error
 		wantErr            bool
@@ -708,6 +723,7 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 		{
 			name:               "successful config write for non-current context logs delete message and removes context",
 			args:               []string{"context", "delete", "gke"},
+			targetContext:      "gke",
 			wantErr:            false,
 			wantCurrentContext: "local",
 			wantContexts:       []string{"local"},
@@ -717,6 +733,7 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 		{
 			name:               "successful config write for current context logs switch and delete messages",
 			args:               []string{"context", "delete", "local", "--set", "gke"},
+			targetContext:      "local",
 			silent:             true,
 			wantErr:            false,
 			wantCurrentContext: "gke",
@@ -727,6 +744,7 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 		{
 			name:               "failed config write for non-current context returns error without delete success message",
 			args:               []string{"context", "delete", "gke"},
+			targetContext:      "gke",
 			writeErr:           errors.New("permission denied"),
 			wantErr:            true,
 			wantCurrentContext: "local",
@@ -736,6 +754,7 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 		{
 			name:               "failed config write for current context returns error without switch or delete success messages",
 			args:               []string{"context", "delete", "local", "--set", "gke"},
+			targetContext:      "local",
 			silent:             true,
 			writeErr:           errors.New("permission denied"),
 			wantErr:            true,
@@ -769,15 +788,10 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 			beforeBytes, err := os.ReadFile(configPath)
 			require.NoError(t, err)
 
-			if tt.writeErr != nil {
-				origWriteConfig := writeContextConfig
-				writeContextConfig = func() error {
-					return tt.writeErr
-				}
-				t.Cleanup(func() {
-					writeContextConfig = origWriteConfig
-				})
-			}
+			beforeCfg, err := config.GetMesheryCtl(viper.GetViper())
+			require.NoError(t, err)
+
+			stubContextWriteError(t, tt.writeErr)
 
 			SystemCmd.SetOut(buf)
 			SystemCmd.SetErr(buf)
@@ -809,6 +823,19 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 					assert.NotContains(t, output, msg)
 				}
 				assert.Equal(t, beforeBytes, afterBytes)
+
+				require.NotNil(t, configuration)
+				restoredCtx, exists := configuration.Contexts[tt.targetContext]
+				assert.True(t, exists)
+				assert.Equal(t, beforeCfg.Contexts[tt.targetContext], restoredCtx)
+				assert.Equal(t, beforeCfg.Contexts, configuration.Contexts)
+				assert.Equal(t, tt.wantCurrentContext, configuration.CurrentContext)
+				assert.Equal(t, tt.wantCurrentContext, viper.GetString("current-context"))
+
+				reloadedCfg, reloadErr := config.GetMesheryCtl(viper.GetViper())
+				require.NoError(t, reloadErr)
+				assert.Equal(t, beforeCfg.Contexts, reloadedCfg.Contexts)
+				assert.Equal(t, tt.wantCurrentContext, reloadedCfg.CurrentContext)
 				return
 			}
 
