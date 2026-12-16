@@ -3,7 +3,6 @@ package core
 import (
 	"bytes"
 	"encoding/json"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -102,26 +101,58 @@ func typedNumbers(value interface{}) (interface{}, error) {
 }
 
 // wholeNumber returns the int64 or uint64 that a number written with a fraction
-// or an exponent holds, when its value is whole and fits. big.Rat expands the
-// exponent, so an exponent beyond ±400 is left to the float path rather than
-// expanded into a huge number.
+// or an exponent holds, when its value is whole and fits. It works on the digits
+// in one linear pass and never builds a number of arbitrary size: a value with
+// more than 20 integer digits cannot fit 64 bits, so it is rejected before any
+// digit is expanded.
 func wholeNumber(literal string) (interface{}, bool) {
-	if i := strings.IndexAny(literal, "eE"); i >= 0 {
-		exp, err := strconv.Atoi(literal[i+1:])
-		if err != nil || exp > 400 || exp < -400 {
+	s := literal
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+
+	exp := 0
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.Atoi(s[i+1:])
+		if err != nil {
 			return nil, false
 		}
+		exp = e
+		s = s[:i]
 	}
-	r, ok := new(big.Rat).SetString(literal)
-	if !ok || !r.IsInt() {
+	intPart, fracPart, _ := strings.Cut(s, ".")
+
+	digits := intPart + fracPart
+	point := len(intPart) + exp
+	// A leading zero does not change the value, but it moves the point left.
+	trimmed := strings.TrimLeft(digits, "0")
+	point -= len(digits) - len(trimmed)
+	digits = trimmed
+	if digits == "" {
+		return int64(0), true
+	}
+	if point < 0 || point > 20 {
 		return nil, false
 	}
-	n := r.Num()
-	if n.IsInt64() {
-		return n.Int64(), true
+	if len(digits) > point {
+		if strings.Trim(digits[point:], "0") != "" {
+			return nil, false
+		}
+		digits = digits[:point]
+	} else {
+		digits += strings.Repeat("0", point-len(digits))
 	}
-	if n.IsUint64() {
-		return n.Uint64(), true
+
+	if neg {
+		if i, err := strconv.ParseInt("-"+digits, 10, 64); err == nil {
+			return i, true
+		}
+		return nil, false
+	}
+	if i, err := strconv.ParseInt(digits, 10, 64); err == nil {
+		return i, true
+	}
+	if u, err := strconv.ParseUint(digits, 10, 64); err == nil {
+		return u, true
 	}
 	return nil, false
 }
