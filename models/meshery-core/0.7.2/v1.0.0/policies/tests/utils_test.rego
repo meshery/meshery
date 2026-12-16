@@ -156,3 +156,37 @@ test_is_direct_reference_true if {
 test_is_direct_reference_false if {
 	not core_utils.is_direct_reference(["spec", "containers", "_"])
 }
+
+# Test version_less
+test_version_less_semver_precedence if {
+	core_utils.version_less("v1.9.0", "v1.10.0")
+	core_utils.version_less("v1.38.0-rc.1", "v1.38.0")
+	core_utils.version_less("1.0.0-alpha.9", "1.0.0-alpha.10")
+	not core_utils.version_less("v1.38.0", "v1.38.0-rc.1")
+}
+
+test_version_less_equal_precedence_breaks_tie_by_string if {
+	core_utils.version_less("1.0.0", "v1.0.0")
+	not core_utils.version_less("v1.0.0", "1.0.0")
+	not core_utils.version_less("v1.0.0", "v1.0.0")
+}
+
+test_version_less_non_semver_below_semver if {
+	core_utils.version_less("datadog-3.227.1", "v0.0.1")
+	core_utils.version_less("v01.2.3", "v0.0.1")
+	core_utils.version_less("", "*")
+	not core_utils.version_less("v0.0.1", "agent")
+}
+
+test_version_less_build_metadata_breaks_tie_by_string if {
+	core_utils.version_less("1.0.0+build.1", "1.0.0+build.2")
+	not core_utils.version_less("1.0.0+build.2", "1.0.0+build.1")
+}
+
+test_version_less_numeric_identifiers_beyond_int64_are_not_semver if {
+	core_utils.is_semver("1.0.0-999999999999999999")
+	not core_utils.is_semver("1.0.0-99999999999999999999")
+	not core_utils.is_semver("100000000000000000000.0.0")
+	core_utils.version_less("1.0.0-100000000000000000000", "1.0.0-99999999999999999999")
+	core_utils.version_less("1.0.0-99999999999999999999", "0.0.1")
+}
