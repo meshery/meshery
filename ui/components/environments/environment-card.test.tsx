@@ -33,8 +33,12 @@ vi.mock('@sistent/sistent', () => {
   };
 
   return {
-    DeleteIcon: ({ fill }: any) => <svg data-testid="delete-icon" data-fill={fill} />,
-    EditIcon: ({ fill }: any) => <svg data-testid="edit-icon" data-fill={fill} />,
+    DeleteIcon: ({ fill, style }: any) => (
+      <svg data-testid="delete-icon" data-fill={fill} style={style} />
+    ),
+    EditIcon: ({ fill, style }: any) => (
+      <svg data-testid="edit-icon" data-fill={fill} style={style} />
+    ),
     Grid2: ({ children, ...props }: any) => <div {...props}>{children}</div>,
     SyncAltIcon: () => <svg data-testid="sync-icon" />,
     IconButton: ({ children, onClick, disabled, ...props }: any) => (
@@ -475,5 +479,35 @@ describe('EnvironmentCard', () => {
 
     expect(screen.getByTestId('edit-icon')).toHaveAttribute('data-fill', '#ffffff');
     expect(screen.getByTestId('delete-icon')).toHaveAttribute('data-fill', '#ffffff');
+  });
+
+  it('sets Edit and Delete icon opacity to 0.5 when selected and 1 when unselected', () => {
+    const { rerender } = render(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[baseEnvironment.id]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('edit-icon')).toHaveStyle({ opacity: '0.5' });
+    expect(screen.getByTestId('delete-icon')).toHaveStyle({ opacity: '0.5' });
+
+    rerender(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('edit-icon')).toHaveStyle({ opacity: '1' });
+    expect(screen.getByTestId('delete-icon')).toHaveStyle({ opacity: '1' });
   });
 });
