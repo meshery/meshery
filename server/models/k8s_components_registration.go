@@ -57,6 +57,9 @@ func NewErrPartialRegistration(err error) error {
 //
 // Styles is a named field because embedding component.Styles would promote its
 // generated JSON methods, which handle only the styles, to ModelTemplate.
+//
+// ModelTemplate is decode-only: the template file is read into it and it is never
+// marshaled, so it has no MarshalJSON and marshaling it does not reproduce the file.
 type ModelTemplate struct {
 	Styles       component.Styles
 	ModelName    string

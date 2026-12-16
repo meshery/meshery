@@ -653,6 +653,8 @@ func TestRegisterK8sMeshModelComponents_AppliesTemplateCapabilities(t *testing.T
 	if err := json.Unmarshal(raw, &template); err != nil {
 		t.Fatalf("failed to decode the model template: %v", err)
 	}
+	// This test replaces the package-level K8sMeshModelMetadata and changes the working
+	// directory, so no test in this package may run in parallel with it.
 	previous := models.K8sMeshModelMetadata
 	models.K8sMeshModelMetadata = template
 	t.Cleanup(func() { models.K8sMeshModelMetadata = previous })
