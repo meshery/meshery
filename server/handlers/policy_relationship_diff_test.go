@@ -88,7 +88,13 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 				req.Options = &pattern.Options{ReturnDiffOnly: &diff, EnableTrace: &yes}
 				got := evaluate(req)
 				require.Len(t, got.Design.Relationships, 1, "go=%v missingNamespace=%v diff=%v", enabled, missing, diff)
-				group := (*got.Design.Relationships[0].Selectors)[0]
+				require.NotNil(t, got.Design.Relationships[0])
+				selectors := got.Design.Relationships[0].Selectors
+				require.NotNil(t, selectors)
+				require.NotEmpty(t, *selectors)
+				group := (*selectors)[0]
+				require.NotEmpty(t, group.Allow.From)
+				require.NotNil(t, group.Allow.From[0].ID)
 				require.Equal(t, req.Design.Components[0].ID, *group.Allow.From[0].ID)
 				if missing {
 					require.Len(t, got.Trace.ComponentsAdded, 1)
@@ -102,6 +108,14 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 						return false
 					}, "hydrated namespace %s must appear in the design", namespaceID)
 				} else if !diff {
+					// Resubmit the evaluated relationship with its original endpoints.
+					// A stable relationship must not be reported as a change.
+					roundTrip := req
+					roundTrip.Design.Relationships = got.Design.Relationships
+					diffOnly := true
+					roundTrip.Options = &pattern.Options{ReturnDiffOnly: &diffOnly}
+					require.Empty(t, evaluate(roundTrip).Design.Relationships, "unchanged relationship, Go engine=%v", enabled)
+
 					existing = req
 					require.NoError(t, json.Unmarshal(raw, &existing.Design))
 					existing.Design.Components = req.Design.Components
@@ -137,22 +151,30 @@ func TestProjectEvaluationRelationshipDiff(t *testing.T) {
 	unchanged := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4())}
 	removed := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4())}
 	original := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4()), SubType: "network"}
-	updated := *original
-	updated.SubType = "mount"
+	reloadedJSON, err := json.Marshal(unchanged)
+	require.NoError(t, err)
+	var reloaded policyrelationship.RelationshipDefinition
+	require.NoError(t, json.Unmarshal(reloadedJSON, &reloaded))
+	modelID := uuid.Must(uuid.NewV4())
+	reloaded.ModelId = &modelID
 	added := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4())}
 	deleted := policyrelationship.Deleted
 	alreadyDeleted := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4()), Status: &deleted}
 	newTombstone := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4()), Status: &deleted}
 	removedTombstone := *removed
 	removedTombstone.Status = &deleted
+	snapshot, err := snapshotActiveRelationships([]*policyrelationship.RelationshipDefinition{unchanged, original, removed, alreadyDeleted})
+	require.NoError(t, err)
+	original.SubType = "mount" // Mutate the same object after taking the snapshot.
 	response := pattern.EvaluationResponse{Design: pattern.PatternFile{
-		Relationships: []*policyrelationship.RelationshipDefinition{unchanged, &updated, added, newTombstone, &removedTombstone},
+		Relationships: []*policyrelationship.RelationshipDefinition{&reloaded, original, added, newTombstone, &removedTombstone},
 	}}
 
-	projectEvaluationDiff(&response, []*policyrelationship.RelationshipDefinition{unchanged, original, removed, alreadyDeleted}, nil)
+	require.NoError(t, projectEvaluationDiff(&response, snapshot, nil))
 
 	require.Len(t, response.Design.Relationships, 3)
-	require.Equal(t, &updated, response.Design.Relationships[0])
+	require.Equal(t, original.ID, response.Design.Relationships[0].ID)
+	require.Equal(t, "mount", response.Design.Relationships[0].SubType)
 	require.Equal(t, added, response.Design.Relationships[1])
 	require.Equal(t, removed.ID, response.Design.Relationships[2].ID)
 	require.NotNil(t, response.Design.Relationships[2].Status)

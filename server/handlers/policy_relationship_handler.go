@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -461,9 +460,16 @@ func (h *Handler) EvaluateDesign(
 
 	var lastEvaluationResponse pattern.EvaluationResponse
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
-	inputRelationships := lastEvaluationResponse.Design.Relationships
 	options := relationshipPolicyEvalPayload.Options
 	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
+	var inputRelationships []relationshipSnapshot
+	if returnDiffOnly {
+		var err error
+		inputRelationships, err = snapshotActiveRelationships(lastEvaluationResponse.Design.Relationships)
+		if err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+	}
 
 	hydratedAdditionIDs := make(map[legacycoremodel.Uuid]bool)
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
@@ -546,7 +552,9 @@ func (h *Handler) EvaluateDesign(
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
 
 	if returnDiffOnly {
-		projectEvaluationDiff(&lastEvaluationResponse, inputRelationships, hydratedAdditionIDs)
+		if err := projectEvaluationDiff(&lastEvaluationResponse, inputRelationships, hydratedAdditionIDs); err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
 	}
 
 	// dehydrate the design file components to remove unnecessary details.
@@ -570,37 +578,71 @@ func (h *Handler) EvaluateDesign(
 	return lastEvaluationResponse, nil
 }
 
+type relationshipSnapshot struct {
+	id   legacycoremodel.Uuid
+	data []byte
+}
+
+func isActiveRelationship(rel *relationship.RelationshipDefinition) bool {
+	return rel != nil && (rel.Status == nil || *rel.Status != relationship.Deleted)
+}
+
+// Snapshot the public JSON values before evaluation can mutate them. Changes to
+// internal fields such as ModelId do not affect the response contract.
+func snapshotActiveRelationships(relationships []*relationship.RelationshipDefinition) ([]relationshipSnapshot, error) {
+	snapshots := make([]relationshipSnapshot, 0, len(relationships))
+	for _, rel := range relationships {
+		if !isActiveRelationship(rel) {
+			continue
+		}
+		data, err := json.Marshal(rel)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot relationship %s: %w", rel.ID, err)
+		}
+		snapshots = append(snapshots, relationshipSnapshot{id: rel.ID, data: data})
+	}
+	return snapshots, nil
+}
+
 // projectEvaluationDiff runs after the final pass. Rego does not populate the
 // relationship trace, so use the evaluated design to determine the net changes.
-func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*relationship.RelationshipDefinition, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) {
-	isActive := func(rel *relationship.RelationshipDefinition) bool {
-		return rel != nil && (rel.Status == nil || *rel.Status != relationship.Deleted)
-	}
-	before := make(map[legacycoremodel.Uuid]*relationship.RelationshipDefinition, len(original))
+func projectEvaluationDiff(response *pattern.EvaluationResponse, original []relationshipSnapshot, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) error {
+	before := make(map[legacycoremodel.Uuid][]byte, len(original))
 	for _, rel := range original {
-		if isActive(rel) {
-			before[rel.ID] = rel
-		}
+		before[rel.id] = rel.data
 	}
 	changed := []*relationship.RelationshipDefinition{}
 	for _, rel := range response.Design.Relationships {
-		if !isActive(rel) {
+		if !isActiveRelationship(rel) {
 			continue
 		}
-		if !reflect.DeepEqual(before[rel.ID], rel) {
+		if previous, ok := before[rel.ID]; ok {
+			current, err := json.Marshal(rel)
+			if err != nil {
+				return fmt.Errorf("compare relationship %s: %w", rel.ID, err)
+			}
+			if !bytes.Equal(previous, current) {
+				changed = append(changed, rel)
+			}
+			delete(before, rel.ID)
+		} else {
 			changed = append(changed, rel)
 		}
-		delete(before, rel.ID)
 	}
 	for _, rel := range original {
-		if isActive(rel) && before[rel.ID] != nil {
-			removed := *rel
-			status := relationship.Deleted
-			removed.Status = &status
-			changed = append(changed, &removed)
-			delete(before, rel.ID)
+		if before[rel.id] == nil {
+			continue
 		}
+		var removed relationship.RelationshipDefinition
+		if err := json.Unmarshal(rel.data, &removed); err != nil {
+			return fmt.Errorf("restore removed relationship %s: %w", rel.id, err)
+		}
+		status := relationship.Deleted
+		removed.Status = &status
+		changed = append(changed, &removed)
+		delete(before, rel.id)
 	}
+
 	response.Design.Relationships = changed
 
 	components := []*component.ComponentDefinition{}
@@ -610,6 +652,7 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*rel
 		}
 	}
 	response.Design.Components = components
+	return nil
 }
 
 func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
