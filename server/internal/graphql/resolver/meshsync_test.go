@@ -3,8 +3,11 @@ package resolver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -379,4 +382,207 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
 		t.Fatalf("expected only Snapshot to be persisted, got %+v", stored.Extensions.Navigator)
 	}
+}
+
+func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *testing.T) {
+	originalSkip := viper.Get(models.SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() { viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, originalSkip) })
+	viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+	originalModelsPath := models.ModelsPath
+	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
+	models.ModelsPath = t.TempDir()
+
+	tempHome := t.TempDir()
+	origWD, wdErr := os.Getwd()
+	if wdErr == nil {
+		_ = os.Chdir(tempHome)
+		t.Cleanup(func() { _ = os.Chdir(origWD) })
+	}
+	t.Setenv("HOME", tempHome)
+	configDir := tempHome + "/.meshery/config"
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatalf("failed to create config dir: %v", err)
+	}
+	if err := os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600); err != nil {
+		t.Fatalf("failed to create mock db file: %v", err)
+	}
+
+	setupEnv := func(t *testing.T) (*Resolver, *models.DefaultLocalProvider, *models.UserCapabilitiesPersister, *database.Handler) {
+		t.Helper()
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("failed to open sqlite db: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("failed to get sql.DB: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+
+		dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+		if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
+			t.Fatalf("failed to migrate system tables: %v", err)
+		}
+
+		log, err := logger.New("test", logger.Options{})
+		if err != nil {
+			t.Fatalf("failed to create logger: %v", err)
+		}
+
+		persister := &models.UserCapabilitiesPersister{DB: dbHandler}
+		lp := &models.DefaultLocalProvider{
+			UserCapabilitiesPersister: persister,
+			OrganizationPersister:     &models.OrganizationPersister{DB: dbHandler},
+			MesheryPatternPersister:   &models.MesheryPatternPersister{DB: dbHandler},
+			GenericPersister:          dbHandler,
+			Log:                       log,
+		}
+		lp.Initialize()
+		if err := lp.RestoreExtensions(); err != nil {
+			t.Fatalf("RestoreExtensions failed: %v", err)
+		}
+
+		if err := lp.WithExtensionMutation(func() error {
+			if err := lp.InstallExtension("navigator", "", map[string]interface{}{
+				"title":     "Kanvas",
+				"component": "/provider/navigator/kanvas/index.js",
+				"href":      map[string]interface{}{"uri": "/kanvas"},
+			}); err != nil {
+				return err
+			}
+			props := lp.GetProviderProperties()
+			return lp.WriteCapabilitiesForUser(models.LocalProviderUserID.String(), &props)
+		}); err != nil {
+			t.Fatalf("failed to install Kanvas: %v", err)
+		}
+
+		return &Resolver{Log: log, Config: &models.HandlerConfig{}}, lp, persister, dbHandler
+	}
+
+	t.Run("concurrent mutation waits for resyncCluster reset boundary", func(t *testing.T) {
+		r, lp, persister, dbHandler := setupEnv(t)
+
+		enteredPostMigrate := make(chan struct{})
+		releaseReset := make(chan struct{})
+		var hooked atomic.Bool
+		if err := dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:pause_graphql_reset", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "idx_events_open_correlation") && hooked.CompareAndSwap(false, true) {
+				close(enteredPostMigrate)
+				<-releaseReset
+			}
+		}); err != nil {
+			t.Fatalf("failed to register callback: %v", err)
+		}
+
+		resetErrCh := make(chan error, 1)
+		go func() {
+			actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
+			_, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), lp, actions, "")
+			resetErrCh <- err
+		}()
+
+		<-enteredPostMigrate
+
+		if props := lp.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
+			t.Fatalf("expected in-memory extensions cleared during reset, got %+v", props.Extensions.Navigator)
+		}
+
+		mutationStarted := make(chan struct{})
+		mutationErrCh := make(chan error, 1)
+		go func() {
+			close(mutationStarted)
+			mutationErrCh <- lp.WithExtensionMutation(func() error {
+				if err := lp.InstallExtension("navigator", "", map[string]interface{}{
+					"title":     "Snapshot",
+					"component": "/provider/navigator/snapshot/index.js",
+					"href":      map[string]interface{}{"uri": "/snapshot"},
+				}); err != nil {
+					return err
+				}
+				props := lp.GetProviderProperties()
+				return lp.WriteCapabilitiesForUser(models.LocalProviderUserID.String(), &props)
+			})
+		}()
+
+		<-mutationStarted
+		select {
+		case err := <-mutationErrCh:
+			t.Fatalf("extension mutation completed before resyncCluster reset finished: %v", err)
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		close(releaseReset)
+		if err := <-resetErrCh; err != nil {
+			t.Fatalf("resyncCluster hard reset failed: %v", err)
+		}
+
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			if models.TryAcquireResetLock() {
+				models.ReleaseResetLock()
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for background reset seeding to finish")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		if err := <-mutationErrCh; err != nil {
+			t.Fatalf("concurrent post-reset install failed: %v", err)
+		}
+
+		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+		if err != nil {
+			t.Fatalf("failed to read capabilities: %v", err)
+		}
+		if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
+			t.Fatalf("expected only Snapshot persisted after concurrent resyncCluster reset, got %+v", stored.Extensions.Navigator)
+		}
+	})
+
+	t.Run("mid-reset error leaves in-memory extensions cleared", func(t *testing.T) {
+		r, lp, persister, dbHandler := setupEnv(t)
+
+		var injected atomic.Bool
+		if err := dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:fail_graphql_reset", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "idx_events_open_correlation") && injected.CompareAndSwap(false, true) {
+				_ = tx.AddError(errors.New("injected graphql migration failure"))
+			}
+		}); err != nil {
+			t.Fatalf("failed to register callback: %v", err)
+		}
+
+		actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
+		if _, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), lp, actions, ""); err == nil {
+			t.Fatal("expected resyncCluster to fail on injected migration error")
+		}
+
+		if props := lp.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
+			t.Fatalf("expected in-memory extensions cleared after failed reset, got %+v", props.Extensions.Navigator)
+		}
+
+		if err := lp.WithExtensionMutation(func() error {
+			if err := lp.InstallExtension("navigator", "", map[string]interface{}{
+				"title":     "Snapshot",
+				"component": "/provider/navigator/snapshot/index.js",
+				"href":      map[string]interface{}{"uri": "/snapshot"},
+			}); err != nil {
+				return err
+			}
+			props := lp.GetProviderProperties()
+			return lp.WriteCapabilitiesForUser(models.LocalProviderUserID.String(), &props)
+		}); err != nil {
+			t.Fatalf("post-failed-reset install failed: %v", err)
+		}
+
+		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+		if err != nil {
+			t.Fatalf("failed to read capabilities: %v", err)
+		}
+		if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
+			t.Fatalf("expected only Snapshot persisted after failed reset, got %+v", stored.Extensions.Navigator)
+		}
+	})
 }

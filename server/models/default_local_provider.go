@@ -334,18 +334,7 @@ func (l *DefaultLocalProvider) Initialize() {
 	}
 }
 
-// ResetExtensions clears the in-memory extension lists and invalidates the
-// restore cache so the next extension read or mutation re-reads from the
-// database instead of retaining stale extensions across a database reset.
-// Lock ordering matches the rest of DefaultLocalProvider:
-// extensionMutationMu -> restoreMu -> mu.
-func (l *DefaultLocalProvider) ResetExtensions() {
-	if l == nil {
-		return
-	}
-	l.extensionMutationMu.Lock()
-	defer l.extensionMutationMu.Unlock()
-	l.restoreMu.Lock()
+func (l *DefaultLocalProvider) clearExtensionsLocked() {
 	l.mu.Lock()
 	l.Extensions = Extensions{
 		Navigator: NavigatorExtensions{},
@@ -353,7 +342,47 @@ func (l *DefaultLocalProvider) ResetExtensions() {
 	}
 	l.extensionsRestored = false
 	l.mu.Unlock()
-	l.restoreMu.Unlock()
+}
+
+// WithExtensionReset clears in-memory extension state and holds both
+// extensionMutationMu and restoreMu across reset so concurrent extension
+// restores or mutations cannot observe or re-persist pre-reset extensions
+// while database tables are dropped and re-migrated.
+func (l *DefaultLocalProvider) WithExtensionReset(reset func() error) error {
+	if l == nil {
+		if reset == nil {
+			return nil
+		}
+		return reset()
+	}
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
+	l.restoreMu.Lock()
+	defer l.restoreMu.Unlock()
+	l.clearExtensionsLocked()
+	if reset == nil {
+		return nil
+	}
+	return reset()
+}
+
+// WithLocalProviderExtensionReset runs reset within WithExtensionReset when
+// provider is a non-nil DefaultLocalProvider.
+func WithLocalProviderExtensionReset(provider Provider, reset func() error) error {
+	if lp, ok := provider.(*DefaultLocalProvider); ok && lp != nil {
+		return lp.WithExtensionReset(reset)
+	}
+	if reset == nil {
+		return nil
+	}
+	return reset()
+}
+
+// ResetExtensions clears the in-memory extension lists and invalidates the
+// restore cache so the next extension read or mutation re-reads from the
+// database instead of retaining stale extensions across a database reset.
+func (l *DefaultLocalProvider) ResetExtensions() {
+	_ = l.WithExtensionReset(nil)
 }
 
 // RestoreExtensions loads the extensions stored for the local user back into

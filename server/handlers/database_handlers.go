@@ -280,64 +280,63 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		dbHandler.Lock()
 		defer dbHandler.Unlock()
 
-		tables, err := dbHandler.Migrator().GetTables()
-		if err != nil {
-			writeMeshkitError(w, ErrAccessDatabaseTables(err), http.StatusInternalServerError)
-			return
-		}
-
-		for _, table := range tables {
-			// The GraphQL hard reset (resolver/meshsync.go) skips this table
-			// deliberately; this path did not, so the same reset produced
-			// different results depending on the entry point. Nothing re-seeds
-			// events, so dropping it here is unrecoverable data loss.
-			// Re-migrating it below is idempotent.
-			if table == "events" {
-				continue
-			}
-			err = dbHandler.Migrator().DropTable(table)
+		var krh *models.KeysRegistrationHelper
+		err := models.WithLocalProviderExtensionReset(provider, func() error {
+			tables, err := dbHandler.Migrator().GetTables()
 			if err != nil {
-				writeMeshkitError(w, ErrDropDatabaseTable(err), http.StatusInternalServerError)
-				return
+				return ErrAccessDatabaseTables(err)
 			}
-		}
 
-		// Re-migrate the full system-table set after dropping every table.
-		// Sharing models.SystemDatabaseModels with boot and the GraphQL hard
-		// reset is what keeps the reset from re-creating only a stale subset -
-		// previously environments/environment_connection_mappings were never
-		// recreated, so GetConnections (which LEFT JOINs
-		// environment_connection_mappings) returned 500 until a restart.
-		err = models.AutoMigrateSystemTables(dbHandler)
-
-		if err != nil {
-			writeMeshkitError(w, ErrMigrateDatabaseTables(err), http.StatusInternalServerError)
-			return
-		}
-
-		rm, err := registry.NewRegistryManager(dbHandler)
-		if err != nil {
-			writeMeshkitError(w, ErrMigrateDatabaseTables(err), http.StatusInternalServerError)
-			return
-		}
-		h.registryManager = rm
-
-		krh, err := models.NewKeysRegistrationHelper(dbHandler, h.log)
-		if err != nil {
-			writeMeshkitError(w, ErrMigrateDatabaseTables(err), http.StatusInternalServerError)
-			return
-		}
-
-		// Seeded synchronously, before the success response: organizations is
-		// dropped and re-migrated above but was only ever seeded at boot, and
-		// the UI skips its keys query without an org - resolving to no
-		// permissions until a restart.
-		if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
-			lp.ResetExtensions()
-			if err := lp.SeedDefaultOrganization(); err != nil {
-				writeMeshkitError(w, err, http.StatusInternalServerError)
-				return
+			for _, table := range tables {
+				// The GraphQL hard reset (resolver/meshsync.go) skips this table
+				// deliberately; this path did not, so the same reset produced
+				// different results depending on the entry point. Nothing re-seeds
+				// events, so dropping it here is unrecoverable data loss.
+				// Re-migrating it below is idempotent.
+				if table == "events" {
+					continue
+				}
+				if err := dbHandler.Migrator().DropTable(table); err != nil {
+					return ErrDropDatabaseTable(err)
+				}
 			}
+
+			// Re-migrate the full system-table set after dropping every table.
+			// Sharing models.SystemDatabaseModels with boot and the GraphQL hard
+			// reset is what keeps the reset from re-creating only a stale subset -
+			// previously environments/environment_connection_mappings were never
+			// recreated, so GetConnections (which LEFT JOINs
+			// environment_connection_mappings) returned 500 until a restart.
+			if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
+				return ErrMigrateDatabaseTables(err)
+			}
+
+			rm, err := registry.NewRegistryManager(dbHandler)
+			if err != nil {
+				return ErrMigrateDatabaseTables(err)
+			}
+			h.registryManager = rm
+
+			krh, err = models.NewKeysRegistrationHelper(dbHandler, h.log)
+			if err != nil {
+				return ErrMigrateDatabaseTables(err)
+			}
+
+			// Seeded synchronously, before the success response: organizations is
+			// dropped and re-migrated above but was only ever seeded at boot, and
+			// the UI skips its keys query without an org - resolving to no
+			// permissions until a restart.
+			if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
+				if err := lp.SeedDefaultOrganization(); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		})
+		if err != nil {
+			writeMeshkitError(w, err, http.StatusInternalServerError)
+			return
 		}
 
 		seedingStarted = true

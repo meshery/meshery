@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -373,4 +374,168 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 	require.Len(t, storedAfterInstall.Extensions.Navigator, 1)
 	require.Equal(t, "Snapshot", storedAfterInstall.Extensions.Navigator[0].Title)
 	require.Empty(t, storedAfterInstall.Extensions.Account)
+}
+
+func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError(t *testing.T) {
+	originalSkip := viper.Get(models.SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() { viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, originalSkip) })
+	viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+	originalModelsPath := models.ModelsPath
+	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
+	models.ModelsPath = t.TempDir()
+
+	tempHome := t.TempDir()
+	origWD, wdErr := os.Getwd()
+	if wdErr == nil {
+		_ = os.Chdir(tempHome)
+		t.Cleanup(func() { _ = os.Chdir(origWD) })
+	}
+	t.Setenv("HOME", tempHome)
+	configDir := tempHome + "/.meshery/config"
+	require.NoError(t, os.MkdirAll(configDir, 0o755))
+	require.NoError(t, os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600))
+
+	setupEnv := func(t *testing.T) (*Handler, *models.DefaultLocalProvider, *models.UserCapabilitiesPersister, *database.Handler, *models.User) {
+		t.Helper()
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		require.NoError(t, err)
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+
+		dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+		require.NoError(t, models.AutoMigrateSystemTables(dbHandler))
+
+		log, err := logger.New("test", logger.Options{})
+		require.NoError(t, err)
+
+		persister := &models.UserCapabilitiesPersister{DB: dbHandler}
+		lp := &models.DefaultLocalProvider{
+			UserCapabilitiesPersister: persister,
+			OrganizationPersister:     &models.OrganizationPersister{DB: dbHandler},
+			MesheryPatternPersister:   &models.MesheryPatternPersister{DB: dbHandler},
+			GenericPersister:          dbHandler,
+			Log:                       log,
+		}
+		lp.Initialize()
+		require.NoError(t, lp.RestoreExtensions())
+
+		h := newTestHandler(t, map[string]models.Provider{lp.Name(): lp}, "")
+		h.dbHandler = dbHandler
+		user := models.LocalProviderUser()
+
+		navBody := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"Kanvas","component":"/provider/navigator/kanvas/index.js","href":{"uri":"/kanvas"}}}`
+		navReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(navBody))
+		navRec := httptest.NewRecorder()
+		h.InstallExtensionHandler(navRec, navReq, nil, user, lp)
+		require.Equal(t, http.StatusOK, navRec.Code)
+		return h, lp, persister, dbHandler, user
+	}
+
+	t.Run("concurrent install during migrated reset does not resurrect pre-reset extensions", func(t *testing.T) {
+		h, lp, persister, dbHandler, user := setupEnv(t)
+
+		enteredPostMigrate := make(chan struct{})
+		releaseReset := make(chan struct{})
+		var hooked atomic.Bool
+		require.NoError(t, dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:pause_after_migrating_tables", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "idx_events_open_correlation") && hooked.CompareAndSwap(false, true) {
+				close(enteredPostMigrate)
+				<-releaseReset
+			}
+		}))
+
+		resetDone := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			resetReq := httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil)
+			resetRec := httptest.NewRecorder()
+			h.ResetSystemDatabase(resetRec, resetReq, nil, user, lp)
+			resetDone <- resetRec
+		}()
+
+		<-enteredPostMigrate
+
+		// Capabilities fallback during the reset window must not serve stale extensions.
+		capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+		capRec := httptest.NewRecorder()
+		h.ProviderCapabilityHandler(capRec, capReq, nil, user, lp)
+		require.Equal(t, http.StatusOK, capRec.Code)
+		var duringResetProps models.ProviderProperties
+		require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &duringResetProps))
+		require.Empty(t, duringResetProps.Extensions.Navigator)
+
+		// Concurrent install must wait until the reset finishes instead of writing stale extensions.
+		installStarted := make(chan struct{})
+		installDone := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			close(installStarted)
+			snapBody := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"Snapshot","component":"/provider/navigator/snapshot/index.js","href":{"uri":"/snapshot"}}}`
+			snapReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(snapBody))
+			snapRec := httptest.NewRecorder()
+			h.InstallExtensionHandler(snapRec, snapReq, nil, user, lp)
+			installDone <- snapRec
+		}()
+
+		<-installStarted
+		select {
+		case rec := <-installDone:
+			t.Fatalf("install completed while hard reset was still in progress (status=%d body=%s)", rec.Code, rec.Body.String())
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		close(releaseReset)
+		resetRec := <-resetDone
+		require.Equal(t, http.StatusOK, resetRec.Code, "hard reset failed: %s", resetRec.Body.String())
+		require.Eventually(t, func() bool {
+			if models.TryAcquireResetLock() {
+				models.ReleaseResetLock()
+				return true
+			}
+			return false
+		}, 20*time.Second, 25*time.Millisecond)
+
+		installRec := <-installDone
+		require.Equal(t, http.StatusOK, installRec.Code, "post-reset install failed: %s", installRec.Body.String())
+
+		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+		require.NoError(t, err)
+		require.Len(t, stored.Extensions.Navigator, 1)
+		require.Equal(t, "Snapshot", stored.Extensions.Navigator[0].Title)
+	})
+
+	t.Run("mid-reset error after table drop leaves in-memory extensions cleared", func(t *testing.T) {
+		h, lp, persister, dbHandler, user := setupEnv(t)
+
+		var injected atomic.Bool
+		require.NoError(t, dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:fail_after_migrating_tables", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "idx_events_open_correlation") && injected.CompareAndSwap(false, true) {
+				_ = tx.AddError(errors.New("injected migration error"))
+			}
+		}))
+
+		resetReq := httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil)
+		resetRec := httptest.NewRecorder()
+		h.ResetSystemDatabase(resetRec, resetReq, nil, user, lp)
+		require.Equal(t, http.StatusInternalServerError, resetRec.Code)
+
+		capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+		capRec := httptest.NewRecorder()
+		h.ProviderCapabilityHandler(capRec, capReq, nil, user, lp)
+		require.Equal(t, http.StatusOK, capRec.Code)
+		var afterFailedReset models.ProviderProperties
+		require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &afterFailedReset))
+		require.Empty(t, afterFailedReset.Extensions.Navigator)
+
+		snapBody := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"Snapshot","component":"/provider/navigator/snapshot/index.js","href":{"uri":"/snapshot"}}}`
+		snapReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(snapBody))
+		snapRec := httptest.NewRecorder()
+		h.InstallExtensionHandler(snapRec, snapReq, nil, user, lp)
+		require.Equal(t, http.StatusOK, snapRec.Code)
+
+		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+		require.NoError(t, err)
+		require.Len(t, stored.Extensions.Navigator, 1)
+		require.Equal(t, "Snapshot", stored.Extensions.Navigator[0].Title)
+	})
 }
