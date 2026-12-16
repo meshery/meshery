@@ -49,6 +49,23 @@ td {
   justify-content:flex-start;
 }
 
+.error-details-toggle {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.25rem 0.5rem;
+}
+
+.error-details-toggle[aria-expanded="true"] i {
+  transform: rotate(90deg);
+}
+
+.error-details-toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .tbl .tbl-body .tbl-hidden-row{
   visibility:hidden;
   display:none;
@@ -59,17 +76,12 @@ td {
 </style>
 
 <script type="text/javascript">
-    function toggle_visibility(id) {
-       var e = document.getElementById(id);
-       if(e.style.visibility == 'visible') {
-          e.style.display = 'none';
-          e.style.visibility = 'hidden';
-      }
-       else {
-          e.style.display = 'table-row';
-          e.style.visibility = 'visible';
-          }
-    }
+  document.addEventListener("click", function (event) {
+    const row = event.target.closest("tr[data-details-id]");
+    if (!row || event.target.closest("a")) return;
+
+    setErrorDetailsExpanded(row);
+  });
 </script>
 
 # Error Code Reference

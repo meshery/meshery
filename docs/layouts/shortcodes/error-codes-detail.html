@@ -54,12 +54,15 @@
           {{ else if eq (lower $err_code.severity) "alert" }}
             {{ $severityClass = "tbl-severity-alert" }}
           {{ end }}
-          <tr id="{{ $err_code.name }}-{{ $err_code.code }}" class="tbl-body-row hover-effect" data-details-id="{{ $detailsID }}" onclick="toggle_visibility('{{ $detailsID }}');">
+          <tr id="{{ $err_code.name }}-{{ $err_code.code }}" class="tbl-body-row hover-effect" data-details-id="{{ $detailsID }}">
             <td class="{{ $severityClass }}">{{ $err_code.severity }}</td>
             <td id="{{ $componentCodeID }}" class="error-name-code">
               {{- if and $legacyCodeID (ne $legacyCodeID $componentCodeID) -}}
                 <span id="{{ $legacyCodeID }}"></span>
               {{- end -}}
+              <button type="button" class="error-details-toggle" aria-expanded="false" aria-controls="{{ $detailsID }}" aria-label="Details for {{ $err_code.name }}-{{ $err_code.code }}">
+                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+              </button>
               <a href="{{ printf "reference/error-codes/%s/%s/" $componentSlug $errorSlug | relURL }}"><code>{{ $err_code.name }}-{{ $err_code.code }}</code></a>
             </td>
             <td>{{ $err_code.short_description }}</td>
