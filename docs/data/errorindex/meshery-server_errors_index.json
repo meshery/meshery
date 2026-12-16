@@ -8168,12 +8168,48 @@
     },
     {
       "code": "meshery-server-1525",
-      "moniker": "ErrMigrateMeshSyncIndexesCode",
+      "moniker": "ErrInvalidEventIDCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1525",
+      "severity": "alert",
+      "shortDescription": "Invalid event ID",
+      "longDescription": "An event ID must be a UUID other than the nil UUID",
+      "probableCause": [
+        "The provided event ID is not a valid UUID",
+        "The provided event ID is the nil UUID"
+      ],
+      "suggestedRemediation": [
+        "Pass the ID of an existing event"
+      ]
+    },
+    {
+      "code": "meshery-server-1526",
+      "moniker": "ErrMigrateConnectionTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1526",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not carry saved connection types into the type column",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1527",
+      "moniker": "ErrMigrateMeshSyncIndexesCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1527",
       "severity": "alert",
       "shortDescription": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
       "probableCause": [
