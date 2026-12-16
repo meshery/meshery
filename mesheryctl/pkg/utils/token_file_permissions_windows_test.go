@@ -86,11 +86,15 @@ func TestWriteTokenFileRejectsOpenReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reader.Close()
 	if err := WriteTokenFile(path, []byte("new token")); err == nil {
-		reader.Close()
 		t.Fatal("expected an open reader to block the token update")
 	}
-	reader.Close()
+	runtime.KeepAlive(reader)
+	oldData, err := io.ReadAll(reader)
+	if err != nil || string(oldData) != "old token" {
+		t.Fatalf("open reader data changed: %q, %v", oldData, err)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "old token" {
 		t.Fatalf("old token was changed: %q, %v", data, err)
@@ -1016,5 +1020,82 @@ func TestWriteTokenFileRewriteKeepsRestriction(t *testing.T) {
 			t.Fatalf("WriteTokenFile #%d: %v", i+1, err)
 		}
 		assertOnlyCurrentUser(t, path)
+	}
+}
+
+// A rewrite left the longer old token in place because the rename read memory
+// past the end of the destination name and moved the new file to
+// "auth.json<stray characters>". Filling the memory after the buffer with
+// non-NUL characters makes that overread land in the new name every time, so
+// the rename must still produce exactly the destination name.
+func TestWriteTokenFileRenameStopsAtDestinationName(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		class uint32
+		flags uint32
+	}{
+		{"FileRenameInfo", windows.FileRenameInfo, fileRenameStandardReplaceIfExists},
+		{"FileRenameInfoEx", windows.FileRenameInfoEx, fileRenameExFlags},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			source := filepath.Join(dir, "source")
+			destination := filepath.Join(dir, "auth.json")
+			if err := os.WriteFile(destination, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sourceName, err := windows.UTF16PtrFromString(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := windows.CreateFile(sourceName, windows.GENERIC_WRITE|windows.DELETE, 0, nil,
+				windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := os.NewFile(uintptr(handle), source)
+			defer file.Close()
+			if _, err := file.Write([]byte("new")); err != nil {
+				t.Fatal(err)
+			}
+
+			longPath, err := tokenFileLongPath(destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name, err := windows.UTF16FromString(longPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			buffer := newFileRenameInfo(tc.flags, name[:len(name)-1])
+			padded := make([]byte, len(buffer)+64)
+			copy(padded, buffer)
+			for i := len(buffer); i < len(padded); i += 2 {
+				padded[i] = 'X'
+			}
+			// Pass len(buffer), not len(padded): the X padding stands in for
+			// whatever memory follows the real rename buffer.
+			if err := windows.SetFileInformationByHandle(handle, tc.class, &padded[0], uint32(len(buffer))); err != nil {
+				t.Fatalf("rename: %v", err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			if len(names) != 1 || names[0] != "auth.json" {
+				t.Fatalf("directory holds %q, want only %q", names, "auth.json")
+			}
+			if got, err := os.ReadFile(destination); err != nil || string(got) != "new" {
+				t.Fatalf("destination content = %q, err = %v, want %q", got, err, "new")
+			}
+		})
 	}
 }

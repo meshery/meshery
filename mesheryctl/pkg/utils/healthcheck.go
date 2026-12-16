@@ -22,8 +22,10 @@ import (
 )
 
 var (
-	minAPIVersion     = [3]int{1, 12, 0}
-	minKubectlVersion = minAPIVersion
+	minAPIVersion        = [3]int{1, 12, 0}
+	minKubectlVersion    = minAPIVersion
+	newComposeClientFunc = NewComposeClient
+	newKubeClientFunc    = func() (*meshkitkube.Client, error) { return meshkitkube.New([]byte("")) }
 )
 
 // GetK8sVersionInfo returns version.Info for the Kubernetes cluster.
@@ -133,11 +135,27 @@ func parseKubectlShortVersion(version string) ([3]int, error) {
 
 // IsMesheryRunning checks if the meshery server of the given context is up and running
 func IsMesheryRunning(currCtx *config.Context) (bool, error) {
+	return IsMesheryRunningContext(context.Background(), currCtx)
+}
+
+// IsMesheryRunningContext is IsMesheryRunning with a caller-supplied context
+// bounding the version request, which also carries its own timeout so an
+// endpoint that accepts a connection but never answers cannot hang the check.
+func IsMesheryRunningContext(ctx context.Context, currCtx *config.Context) (bool, error) {
 	currPlatform := currCtx.GetPlatform()
 	urlTest := currCtx.GetEndpoint() + "/api/system/version"
 
 	// Checking if Meshery is running with the URL obtained
-	resp, err := http.Get(urlTest)
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, urlTest, nil)
+	var resp *http.Response
+	var err error
+	if reqErr != nil {
+		err = reqErr
+	} else {
+		client := *http.DefaultClient
+		client.Timeout = providerInfoTimeout
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		Log.Infof("Meshery endpoint from current context is not reachable using the URL: %s\n", urlTest)
 		Log.Debugf("Error while reaching Meshery endpoint: %v\n", err)
@@ -156,11 +174,11 @@ func IsMesheryRunning(currCtx *config.Context) (bool, error) {
 	case "docker":
 		{
 			// Use compose library instead of exec.Command
-			composeClient, err := NewComposeClient()
+			composeClient, err := newComposeClientFunc()
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
-			containers, err := composeClient.Ps(context.Background(), DockerComposeFile)
+			containers, err := composeClient.Ps(ctx, DockerComposeFile)
 			if err != nil {
 				return false, errors.Wrap(err, " required dependency, docker-compose, is not present or docker is not available. Please run `mesheryctl system check --preflight` to verify system readiness")
 			}
@@ -168,7 +186,7 @@ func IsMesheryRunning(currCtx *config.Context) (bool, error) {
 		}
 	case "kubernetes":
 		{
-			client, err := meshkitkube.New([]byte(""))
+			client, err := newKubeClientFunc()
 			if err != nil {
 				return false, ErrMesheryServerNotRunning(currPlatform)
 			}
@@ -176,7 +194,7 @@ func IsMesheryRunning(currCtx *config.Context) (bool, error) {
 			// podInterface := client.KubeClient.CoreV1().Pods(MesheryNamespace)
 			deploymentInterface := client.KubeClient.AppsV1().Deployments(MesheryNamespace)
 			// podList, err := podInterface.List(context.TODO(), v1.ListOptions{})
-			deploymentList, err := deploymentInterface.List(context.TODO(), metav1.ListOptions{})
+			deploymentList, err := deploymentInterface.List(ctx, metav1.ListOptions{})
 			if err != nil {
 				return false, err
 			}

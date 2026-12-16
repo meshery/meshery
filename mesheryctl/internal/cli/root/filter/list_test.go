@@ -141,6 +141,14 @@ func TestListCmdCount(t *testing.T) {
 			URL:              "/api/filter",
 			ExpectError:      false,
 		},
+		{
+			Name:             "Fetch Filter List shows the total count of filters",
+			Args:             []string{"list", "--pagesize", "2"},
+			ExpectedResponse: "list.filter.page.output.golden",
+			Fixture:          "filter.list.api.response.golden",
+			URL:              "/api/filter",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(FilterCmd)
@@ -204,12 +212,21 @@ func TestProcessFilterData(t *testing.T) {
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
+			name:       "remote non-verbose truncates id, owner, and timestamp",
+			isVerbose:  false,
+			isLocal:    false,
+			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "short-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678", "user1234", "short-filter", "1-2-2025", "1-2-2025"},
+			wantFooter: []string{"Total", "1", "", "", ""},
+		},
+		{
 			name:       "remote verbose formats full owner and timestamp",
 			isVerbose:  true,
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "full-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
