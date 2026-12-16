@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,6 +39,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"golang.org/x/net/http/httpguts"
 )
 
 var (
@@ -56,6 +58,11 @@ var (
 	additionalOptions  string
 	certPath           string
 	disableCert        bool
+	requestHeaderFlags []string
+	requestCookieFlags []string
+	requestHeaders     string
+	requestCookies     string
+	contentType        string
 )
 
 func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, error) {
@@ -230,13 +237,14 @@ mesheryctl perf apply meshery-profile --url https://192.168.1.15/productpage --m
 mesheryctl perf apply meshery-profile-new --url "https://google.com" --options [filepath|json-string]
 mesheryctl perf apply meshery-profile-new --url "https://google.com" --options path/to/options.json
 mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-generator fortio --options '{"MethodOverride": "POST"}'
+
+// Execute a Performance test with request headers, cookies and a content type
+mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "Authorization: Bearer token" --cookie "session=abc" --content-type "application/json"
 	`,
 	Annotations: linkDocPerfApply,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		userResponse := false
 		isExistingProfile := false
-		// The server reads these only from the run request, not from the saved profile.
-		var requestHeaders, requestCookies, contentType string
 
 		// setting up for error formatting
 		cmdUsed = cmd.Name()
@@ -244,6 +252,26 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
 			return err
+		}
+
+		// The server reads these only from the run request, not from the saved profile.
+		requestHeaders, err = flagValuesToJSON("header", ":", requestHeaderFlags)
+		if err != nil {
+			return err
+		}
+		requestCookies, err = flagValuesToJSON("cookie", "=", requestCookieFlags)
+		if err != nil {
+			return err
+		}
+		// A content type set by flag must be a valid media type, so it is
+		// rejected here rather than sent as given. A saved profile's value is
+		// left as the server stored it.
+		if contentType != "" {
+			// ParseMediaType accepts a bare token such as "application", so the
+			// type/subtype slash is required separately.
+			if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || !strings.Contains(mediaType, "/") {
+				return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --content-type %q: a media type needs a type and a subtype, such as application/json", contentType))
+			}
 		}
 
 		// Validate SMP configuration file early if provided
@@ -315,9 +343,16 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --load-gene
 			params.ApplyToGlobals()
 			isExistingProfile = true
 			profileName = profiles[index].Name
-			requestHeaders = profiles[index].RequestHeaders
-			requestCookies = profiles[index].RequestCookies
-			contentType = profiles[index].ContentType
+			// Flag values override the saved profile for this run only.
+			if requestHeaders == "" {
+				requestHeaders = profiles[index].RequestHeaders
+			}
+			if requestCookies == "" {
+				requestCookies = profiles[index].RequestCookies
+			}
+			if contentType == "" {
+				contentType = profiles[index].ContentType
+			}
 		}
 
 		utils.Log.Debugf("performance profile is: %s", profileName)
@@ -440,6 +475,96 @@ func init() {
 	applyCmd.Flags().StringVar(&additionalOptions, "options", "", "(optional) Additional options to be passed to the load generator. Can be a json string or a filepath containing json")
 	applyCmd.Flags().StringVar(&certPath, "cert-path", "", "(optional) Path to the certificate to be used for the load test")
 	applyCmd.Flags().BoolVar(&disableCert, "disable-cert", false, "(optional) Do not use certificate present in the profile")
+	applyCmd.Flags().StringArrayVar(&requestHeaderFlags, "header", nil, "(optional) Request header to send during the test, as \"Name: value\". Can be used more than once")
+	applyCmd.Flags().StringArrayVar(&requestCookieFlags, "cookie", nil, "(optional) Request cookie to send during the test, as \"name=value\". Can be used more than once")
+	applyCmd.Flags().StringVar(&contentType, "content-type", "", "(optional) Content type of the load test body")
+}
+
+// flagValuesToJSON encodes repeated name and value flags as the JSON object the
+// server reads. Each one is split at its first separator, so a value may contain it.
+func flagValuesToJSON(flag, separator string, flagValues []string) (string, error) {
+	if len(flagValues) == 0 {
+		return "", nil
+	}
+
+	encoded := make(map[string]string, len(flagValues))
+	seen := make(map[string]struct{}, len(flagValues))
+	for _, flagValue := range flagValues {
+		name, value, found := strings.Cut(flagValue, separator)
+		name = strings.TrimSpace(name)
+		if !found || name == "" {
+			return "", utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --%s: expected name%svalue", flag, separator))
+		}
+		if !httpguts.ValidHeaderFieldName(name) {
+			return "", utils.ErrFlagsInvalid(fmt.Errorf("invalid name for --%s: %q is not a valid token", flag, name))
+		}
+		// Header names are case-insensitive, cookie names are not.
+		key := name
+		if flag == "header" {
+			key = strings.ToLower(name)
+		}
+		if _, exists := seen[key]; exists {
+			return "", utils.ErrFlagsInvalid(fmt.Errorf("duplicate value for --%s: %q", flag, name))
+		}
+		seen[key] = struct{}{}
+
+		value = strings.TrimSpace(value)
+		if err := validateFlagValue(flag, name, value); err != nil {
+			return "", err
+		}
+		encoded[name] = value
+	}
+
+	data, err := json.Marshal(encoded)
+	if err != nil {
+		return "", ErrFailMarshal(err)
+	}
+
+	return string(data), nil
+}
+
+// validateFlagValue rejects a header or cookie value the server could not send as
+// given. A header value may not contain control characters such as CR or LF, and
+// a cookie value may not contain a space, comma, semicolon, backslash, double
+// quote or control character. An embedded separator, such as the ":" in
+// "Bearer a:b" or the "=" in "abc=def", is part of the value and kept.
+func validateFlagValue(flag, name, value string) error {
+	switch flag {
+	case "header":
+		if !httpguts.ValidHeaderFieldValue(value) {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --header %q: a header value may not contain control characters such as CR or LF", name))
+		}
+	case "cookie":
+		if !isValidCookieValue(value) {
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --cookie %q: a cookie value may not contain spaces, commas, semicolons, backslashes, double quotes or control characters", name))
+		}
+	}
+	return nil
+}
+
+// isValidCookieValue reports whether v is a valid RFC 6265 cookie value: a run of
+// cookie-octets, optionally wrapped in a single pair of double quotes. "abc=def"
+// is valid; a value with a space, comma, semicolon, backslash or control
+// character is not.
+func isValidCookieValue(v string) bool {
+	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+		v = v[1 : len(v)-1]
+	}
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		// cookie-octet = %x21 / %x23-2B / %x2D-3A / %x3C-5B / %x5D-7E
+		switch {
+		case b == 0x21,
+			b >= 0x23 && b <= 0x2B,
+			b >= 0x2D && b <= 0x3A,
+			b >= 0x3C && b <= 0x5B,
+			b >= 0x5D && b <= 0x7E:
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // createPerformanceProfile creates a new performance profile on the Meshery server
@@ -469,9 +594,9 @@ func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string,
 		"qps":               convQPS,
 		"serviceMesh":       testMesh,
 		"requestBody":       loadTestBody,
-		"requestCookies":    "",
-		"requestHeaders":    "",
-		"contentType":       "",
+		"requestCookies":    requestCookies,
+		"requestHeaders":    requestHeaders,
+		"contentType":       contentType,
 	}
 
 	metadata, err := profileMetadataFromFlags()

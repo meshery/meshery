@@ -36,7 +36,7 @@ area/lifecycle:
 kubernetes:
 - changed-files:
   - any-glob-to-any-file:
-    - "install/deployment_yamls/*"
+    - "install/deployment_yamls/**"
     - "install/kubernetes/**/*"
 framework/helm:
 - changed-files:
@@ -45,7 +45,7 @@ framework/helm:
 framework/graphql:
 - changed-files:
   - any-glob-to-any-file:
-    - "server/internal/graphql/*"
+    - "server/internal/graphql/**"
 component/database:
 - changed-files:
   - any-glob-to-any-file:
