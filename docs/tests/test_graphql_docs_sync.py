@@ -23,6 +23,42 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         errors = check_sync(self.schema_text, self.doc_text)
         self.assertEqual(errors, [])
 
+    def test_commented_out_query_is_missing(self) -> None:
+        doc = self.doc_text
+        start = doc.index("### `Query.fetchResults`")
+        end = doc.index("\n### ", start)
+        hidden = doc[:start] + "<!--\n" + doc[start:end] + "-->\n" + doc[end:]
+        errors = check_sync(self.schema_text, hidden)
+        self.assertEqual(errors, ["Queries: missing section `### `Query.fetchResults``"])
+
+    def test_ignores_retired_query_in_html_comment(self) -> None:
+        heading = "### `Query.fetchResults`"
+        self.assertIn(heading, self.doc_text)
+        doc = self.doc_text.replace(
+            heading, f"<!--\n### `Query.retired`\n-->\n\n{heading}", 1
+        )
+        self.assertEqual(check_sync(self.schema_text, doc), [])
+
+    def test_commented_return_cannot_mask_wrong_return(self) -> None:
+        ret = "**Returns** [`PatternPageResult!`](#patternpageresult)"
+        self.assertIn(ret, self.doc_text)
+        doc = self.doc_text.replace(
+            ret, f"<!-- {ret} --> **Returns** [`String`](#string)", 1
+        )
+        errors = check_sync(self.schema_text, doc)
+        self.assertIn(
+            "Query.fetchPatterns: documented return `String` != schema `PatternPageResult!`",
+            errors,
+        )
+
+    def test_literal_comment_marker_in_inline_code_keeps_query_visible(self) -> None:
+        heading = "### `Query.fetchResults`"
+        self.assertIn(heading, self.doc_text)
+        doc = self.doc_text.replace(
+            heading, f"Use `<!--` to start a comment.\n\n{heading}\n\n<!-- note -->", 1
+        )
+        self.assertEqual(check_sync(self.schema_text, doc), [])
+
     def test_detects_missing_field(self) -> None:
         drifted_doc = self.doc_text.replace(
             '| <a id="perfprofilemetadata"></a>`metadata` | [`Map`](#map) |  |\n',

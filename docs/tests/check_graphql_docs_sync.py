@@ -251,6 +251,8 @@ def _compare_field_table(
 
 def check_sync(schema_text: str, doc_text: str) -> list[str]:
     schema = parse_schema(schema_text)
+    # Ignore hidden markup, but keep inline code such as a literal `<!--`.
+    doc_text = re.sub(r"(`[^`\n]*`)|<!--.*?-->", r"\1", doc_text, flags=re.DOTALL)
     sections = _split_top_sections(doc_text)
     errors: list[str] = []
 
