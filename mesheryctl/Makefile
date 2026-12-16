@@ -154,18 +154,22 @@ system-start: build
 	./$(BINARY) system start
 
 ## Build mesheryctl and run end-to-end tests.
+# The e2e recipes keep bats's exit status, so make fails when a test fails.
 e2e: build e2e-libs
 	@echo "\n\n#### MESHERYCTL END-TO-END TESTING - START ####\n\n"; \
-	cd tests/e2e; \
+	temp_data_dir="$$(mktemp -d)"; \
+	cd tests/e2e || exit 1; \
 	BATS_LIB_PATH="$(shell pwd)/tests/e2e/$(BATS_LIB_PATH)" \
 	E2E_HELPERS_PATH=$(shell pwd)/tests/e2e/helpers \
 	E2E_TESTDATA_PATH=$(shell pwd)/tests/e2e/testdata \
-	TEMP_DATA_DIR=$(shell mktemp -d) \
+	TEMP_DATA_DIR="$$temp_data_dir" \
 	MESHERY_CONFIG_FILE_PATH="${HOME}/.meshery/config.yaml" \
 	MESHERY_AUTH_FILE="${HOME}/.meshery/auth.json" \
 	MESHERYCTL_BIN="../../$(BINARY)" bats --formatter $(BATS_FORMATTER) $(BATS_FOLDER_PATTERN)/$(BATS_FILE_PATTERN).bats; \
-	rm -rf $(TEMP_DATA_DIR) \
-	echo "\n\n#### MESHERYCTL END-TO-END TESTING - DONE ####\n\n"
+	status=$$?; \
+	rm -rf "$$temp_data_dir"; \
+	echo "\n\n#### MESHERYCTL END-TO-END TESTING - DONE ####\n\n"; \
+	exit $$status
 
 ## Unit-test the TAP-to-Allure converter (skip handling + traceability labels).
 .PHONY: test-converter
@@ -179,7 +183,7 @@ e2e-ci: e2e
 ## Run end-to-end tests using an existing mesheryctl binary.
 e2e-no-build: e2e-libs
 	@echo "\n\n#### MESHERYCTL END-TO-END TESTING - START ####\n\n"; \
-	cd tests/e2e; \
+	cd tests/e2e || exit 1; \
 	BATS_LIB_PATH="$(shell pwd)/tests/e2e/$(BATS_LIB_PATH)" \
 	E2E_HELPERS_PATH=$(shell pwd)/tests/e2e/helpers \
 	E2E_TESTDATA_PATH=$(shell pwd)/tests/e2e/testdata \
@@ -187,8 +191,13 @@ e2e-no-build: e2e-libs
 	MESHERY_CONFIG_FILE_PATH="${HOME}/.meshery/config.yaml" \
 	MESHERY_AUTH_FILE="${HOME}/.meshery/auth.json" \
 	MESHERYCTL_BIN="../../$(BINARY)" bats --formatter $(BATS_FORMATTER) $(BATS_FOLDER_PATTERN)/$(BATS_FILE_PATTERN).bats; \
-	rm -rf $(TEMP_DATA_DIR) \
-	echo "\n\n#### MESHERYCTL END-TO-END TESTING - DONE ####\n\n"
+	status=$$?; \
+	echo "\n\n#### MESHERYCTL END-TO-END TESTING - DONE ####\n\n"; \
+	exit $$status
 
 ## Run end-to-end tests and clean temporary artifacts.
-e2e-run-all: e2e-no-build e2e-clean
+## The cleanup also runs when a test fails; make still exits with the tests' status.
+e2e-run-all:
+	@$(MAKE) --no-print-directory e2e-no-build; status=$$?; \
+	$(MAKE) --no-print-directory e2e-clean; \
+	exit $$status
