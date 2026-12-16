@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import normalizeURI from '../utils/normalizeURI';
 import ExtensionPointSchemaValidator from '../utils/ExtensionPointSchemaValidator';
@@ -227,16 +227,18 @@ const ExtensionSandbox = React.memo<ExtensionSandboxProps>(
     const { providerCapabilities, isDrawerCollapsed } = useSelector((state: RootState) => state.ui);
     const dispatch = useDispatch();
 
+    const hasAutoCollapsedDrawerRef = useRef(false);
+
     // close the drawer when extension is loaded/mounted
-    useEffect(
-      () => {
-        if (type === 'navigator' && !isDrawerCollapsed) {
-          dispatch(toggleDrawer({ isDrawerCollapsed: true }));
-        }
-      },
-      // no dependencies  is intentional as this needs to only run on component mount .
-      [],
-    );
+    useEffect(() => {
+      if (hasAutoCollapsedDrawerRef.current) {
+        return;
+      }
+      hasAutoCollapsedDrawerRef.current = true;
+      if (type === 'navigator' && !isDrawerCollapsed) {
+        dispatch(toggleDrawer({ isDrawerCollapsed: true }));
+      }
+    }, [dispatch, isDrawerCollapsed, type]);
 
     useEffect(() => {
       if (providerCapabilities && providerCapabilities.extensions) {

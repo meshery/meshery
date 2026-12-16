@@ -56,7 +56,7 @@ const User = (props) => {
         details: getUserError?.data,
       });
     }
-  }, [userData, isGetUserSuccess, isGetUserError]);
+  }, [dispatch, getUserError?.data, isGetUserError, isGetUserSuccess, notify, userData, userLoaded]);
 
   useEffect(() => {
     if (!capabilitiesLoadedRef.current && providerCapabilities) {

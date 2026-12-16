@@ -121,7 +121,16 @@ function Connections({ hasViewConnections }) {
     delete nextQuery[CREATE_CONNECTION_QUERY.create];
     delete nextQuery[CREATE_CONNECTION_QUERY.kind];
     replace({ pathname, query: nextQuery }, undefined, { shallow: true });
-  }, [hasViewConnections, isReady, createFlag, kindFromQuery, openCreateConnection]);
+  }, [
+    hasViewConnections,
+    isReady,
+    createFlag,
+    kindFromQuery,
+    openCreateConnection,
+    pathname,
+    query,
+    replace,
+  ]);
 
   useEffect(() => {
     if (prevHasViewConnectionsRef.current && !hasViewConnections) {
