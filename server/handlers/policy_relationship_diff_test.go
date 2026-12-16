@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -73,7 +72,9 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 				var req pattern.EvaluationRequest
 				require.NoError(t, json.Unmarshal(raw, &req.Design))
 				req.Design.Relationships = nil
+				require.NotEmpty(t, req.Design.Components)
 				for _, c := range req.Design.Components {
+					require.NotNil(t, c)
 					c.ModelReference.Model.Version = "v1.25.0"
 					modelRaw, err := json.Marshal(c.ModelReference)
 					require.NoError(t, err)
@@ -93,7 +94,10 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 				require.NotNil(t, selectors)
 				require.NotEmpty(t, *selectors)
 				group := (*selectors)[0]
+				require.NotNil(t, group)
+				require.NotNil(t, group.Allow)
 				require.NotEmpty(t, group.Allow.From)
+				require.NotNil(t, group.Allow.From[0])
 				require.NotNil(t, group.Allow.From[0].ID)
 				require.Equal(t, req.Design.Components[0].ID, *group.Allow.From[0].ID)
 				if missing {
@@ -122,18 +126,23 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 				}
 			}
 		}
+		require.NotEmpty(t, existing.Design.Relationships)
 		rel := existing.Design.Relationships[0]
+		require.NotNil(t, rel)
 		diff := true
 		existing.Options.ReturnDiffOnly = &diff
 		identified := policyrelationship.RelationshipDefinitionStatus("identified")
 		rel.Status = &identified
 		rel.RelationshipMetadata.IsAnnotation = new(true)
 		updated := evaluate(existing)
-		index := slices.IndexFunc(updated.Design.Relationships, func(candidate *policyrelationship.RelationshipDefinition) bool {
-			return candidate.ID == rel.ID
-		})
-		require.GreaterOrEqual(t, index, 0, "go=%v", enabled)
-		approved := updated.Design.Relationships[index]
+		var approved *policyrelationship.RelationshipDefinition
+		for _, candidate := range updated.Design.Relationships {
+			require.NotNil(t, candidate, "go=%v", enabled)
+			if approved == nil && candidate.ID == rel.ID {
+				approved = candidate
+			}
+		}
+		require.NotNil(t, approved, "go=%v", enabled)
 		require.NotNil(t, approved.Status)
 		require.Equal(t, policyrelationship.Approved, *approved.Status)
 
@@ -141,6 +150,7 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 		existing.Design.Components = existing.Design.Components[1:]
 		removed := evaluate(existing)
 		require.Len(t, removed.Design.Relationships, 1, "go=%v", enabled)
+		require.NotNil(t, removed.Design.Relationships[0])
 		require.Equal(t, rel.ID, removed.Design.Relationships[0].ID)
 		require.NotNil(t, removed.Design.Relationships[0].Status)
 		require.Equal(t, policyrelationship.Deleted, *removed.Design.Relationships[0].Status)
@@ -173,11 +183,55 @@ func TestProjectEvaluationRelationshipDiff(t *testing.T) {
 	require.NoError(t, projectEvaluationDiff(&response, snapshot, nil))
 
 	require.Len(t, response.Design.Relationships, 3)
+	require.NotNil(t, response.Design.Relationships[0])
 	require.Equal(t, original.ID, response.Design.Relationships[0].ID)
 	require.Equal(t, "mount", response.Design.Relationships[0].SubType)
 	require.Equal(t, added, response.Design.Relationships[1])
+	require.NotNil(t, response.Design.Relationships[2])
 	require.Equal(t, removed.ID, response.Design.Relationships[2].ID)
 	require.NotNil(t, response.Design.Relationships[2].Status)
 	require.Equal(t, policyrelationship.Deleted, *response.Design.Relationships[2].Status)
 	require.Nil(t, removed.Status)
+}
+
+func TestProjectEvaluationRelationshipDiff_VisibleMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		patch       string
+		description string
+		color       string
+	}{
+		{name: "style", patch: `{"metadata":{"styles":{"primaryColor":"#123456"}}}`, color: "#123456"},
+		{name: "description", patch: `{"metadata":{"description":"Connects the workload"}}`, description: "Connects the workload"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rel := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4())}
+			snapshot, err := snapshotActiveRelationships([]*policyrelationship.RelationshipDefinition{rel})
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal([]byte(tc.patch), rel))
+			response := pattern.EvaluationResponse{Design: pattern.PatternFile{
+				Relationships: []*policyrelationship.RelationshipDefinition{rel},
+			}}
+
+			require.NoError(t, projectEvaluationDiff(&response, snapshot, nil))
+
+			require.Len(t, response.Design.Relationships, 1)
+			got := response.Design.Relationships[0]
+			require.NotNil(t, got)
+			require.Equal(t, rel.ID, got.ID)
+			raw, err := json.Marshal(got)
+			require.NoError(t, err)
+			var public struct {
+				Metadata struct {
+					Description string `json:"description"`
+					Styles      struct {
+						PrimaryColor string `json:"primaryColor"`
+					} `json:"styles"`
+				} `json:"metadata"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &public))
+			require.Equal(t, tc.description, public.Metadata.Description)
+			require.Equal(t, tc.color, public.Metadata.Styles.PrimaryColor)
+		})
+	}
 }
