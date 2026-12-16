@@ -174,6 +174,15 @@ describe('EnvironmentCard', () => {
     can.mockReturnValue(true);
     getEnvironmentConnectionsQuery.mockReset();
     getEnvironmentConnectionsQuery.mockReturnValue({ data: { totalCount: 7 }, isError: false });
+    useThemeMock.mockReset();
+    useThemeMock.mockReturnValue({
+      palette: {
+        mode: 'light',
+        common: { white: '#ffffff' },
+        background: { neutral: { default: 'neutral' } },
+        icon: { default: '#333333', secondary: 'secondary' },
+      },
+    });
   });
 
   it('renders the environment name, description and connections count', () => {
