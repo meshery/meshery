@@ -411,6 +411,77 @@ func TestLoadTestHandler_CertificateInvalidFile_NoPanic(t *testing.T) {
 	}
 }
 
+// TestLoadTestHandler_CertificateNameEdgeCases_NoPanic ensures LoadTestHandler does not panic
+// when ca_certificate.name lacks an extension, is empty, or contains multi-byte UTF-8 characters.
+func TestLoadTestHandler_CertificateNameEdgeCases_NoPanic(t *testing.T) {
+	testCases := []struct {
+		name     string
+		certName string
+	}{
+		{
+			name:     "filename without extension",
+			certName: "meshery-noext-test-ca",
+		},
+		{
+			name:     "empty filename",
+			certName: "",
+		},
+		{
+			name:     "UTF-8 filename with dot",
+			certName: "meshery-café-test.crt",
+		},
+		{
+			name:     "path traversal filename stripped to base name",
+			certName: "../../evil.crt",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			t.Setenv("TMP", tmp)
+			t.Setenv("TEMP", tmp)
+
+			profile := models.PerformanceProfile{
+				Name: "test-profile",
+				Metadata: map[string]interface{}{
+					"ca_certificate": map[string]interface{}{
+						"name": tc.certName,
+						"file": "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
+					},
+				},
+			}
+			profileBytes, err := json.Marshal(profile)
+			require.NoError(t, err)
+
+			provider := &mockLoadTestProvider{profileData: profileBytes}
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+
+			profileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/"+profileID+"/run?cert=true&name=test-run&url=:", nil)
+			req = mux.SetURLVars(req, map[string]string{
+				"id": profileID,
+			})
+			rec := httptest.NewRecorder()
+
+			assert.NotPanics(t, func() {
+				h.LoadTestHandler(rec, req, nil, nil, provider)
+			})
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), ErrInvalidLTURLCode)
+
+			entries, err := os.ReadDir(tmp)
+			require.NoError(t, err)
+			assert.Empty(t, entries, "expected temporary certificate file to be removed upon handler exit")
+		})
+	}
+}
+
 // TestLoadTestHandler_CertificateUnsetParam_DoesNotCreateTempFile confirms that requests
 // without the cert=true query parameter allocate zero temporary certificate files.
 func TestLoadTestHandler_CertificateUnsetParam_DoesNotCreateTempFile(t *testing.T) {
