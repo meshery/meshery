@@ -7,6 +7,7 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { formatReplicaCount } from './replica-utils';
 
 export const buildReplicationControllerColumns = ({
   switchView,
@@ -85,9 +86,7 @@ export const buildReplicationControllerColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let replicas = attribute?.replicas;
-          return <>{replicas}</>;
+          return <>{formatReplicaCount(val, 'replicas')}</>;
         },
       },
     },
@@ -100,9 +99,7 @@ export const buildReplicationControllerColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let replicas = attribute?.replicas;
-          return <>{replicas}</>;
+          return <>{formatReplicaCount(val, 'replicas')}</>;
         },
       },
     },
