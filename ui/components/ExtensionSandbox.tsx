@@ -227,14 +227,16 @@ const ExtensionSandbox = React.memo<ExtensionSandboxProps>(
     const { providerCapabilities, isDrawerCollapsed } = useSelector((state: RootState) => state.ui);
     const dispatch = useDispatch();
 
-    const hasAutoCollapsedDrawerRef = useRef(false);
+    // First-commit-only guard (matching the original mount-only effect) so manual
+    // drawer expansion is never overridden on subsequent renders.
+    const hasCheckedInitialDrawerCollapseRef = useRef(false);
 
     // close the drawer when extension is loaded/mounted
     useEffect(() => {
-      if (hasAutoCollapsedDrawerRef.current) {
+      if (hasCheckedInitialDrawerCollapseRef.current) {
         return;
       }
-      hasAutoCollapsedDrawerRef.current = true;
+      hasCheckedInitialDrawerCollapseRef.current = true;
       if (type === 'navigator' && !isDrawerCollapsed) {
         dispatch(toggleDrawer({ isDrawerCollapsed: true }));
       }
