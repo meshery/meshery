@@ -80,16 +80,16 @@ describe('buildCronJobColumns', () => {
     return render(<>{column?.options.customBodyRender(JSON.stringify(attribute))}</>);
   };
 
-  it('shows the schedule with its configured time zone', () => {
-    renderSchedule({
-      schedule: '0 9 * * *',
-      timeZone: 'Asia/Kolkata',
-    });
+  it('includes the configured timeZone next to the CronJob schedule', () => {
+    renderSchedule({ schedule: '0 9 * * *', timeZone: 'Asia/Kolkata' });
     expect(screen.getByText('0 9 * * * (Asia/Kolkata)')).toBeInTheDocument();
   });
 
-  it('shows only the schedule when time zone is omitted', () => {
-    renderSchedule({ schedule: '0 9 * * *' });
+  it('leaves CronJob schedules without an explicit timeZone unchanged', () => {
+    const { unmount } = renderSchedule({ schedule: '0 9 * * *' });
+    expect(screen.getByText('0 9 * * *')).toBeInTheDocument();
+    unmount();
+    renderSchedule({ schedule: '0 9 * * *', timeZone: '   ' });
     expect(screen.getByText('0 9 * * *')).toBeInTheDocument();
   });
 });
