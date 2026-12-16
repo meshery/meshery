@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 
@@ -130,6 +131,11 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		decoder.UseNumber()
 		if err := decoder.Decode(&environmentResponse); err != nil {
 			return utils.ErrUnmarshal(err)
+		}
+		// A single Decode stops after the first JSON value, so reject anything
+		// that follows it instead of silently printing a truncated response.
+		if _, trailingErr := decoder.Token(); trailingErr != io.EOF {
+			return utils.ErrUnmarshal(fmt.Errorf("unexpected data after the environments page object"))
 		}
 		if environmentResponse == nil {
 			err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
