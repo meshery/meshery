@@ -138,62 +138,68 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 			dbHandler.Lock()
 			defer dbHandler.Unlock()
 
-			if r.Log != nil {
-				r.Log.Info("Dropping Meshery Database")
-			}
-			tables, err := dbHandler.Migrator().GetTables()
-			if err != nil {
+			var krh *models.KeysRegistrationHelper
+			var rm *registry.RegistryManager
+			if err := models.WithLocalProviderExtensionReset(provider, func() error {
 				if r.Log != nil {
-					r.Log.Error(ErrGormDatabase(err))
+					r.Log.Info("Dropping Meshery Database")
 				}
-				return "", err
-			}
-
-			for _, table := range tables {
-				if table == "events" {
-					continue
-				}
-				if err := dbHandler.Migrator().DropTable(table); err != nil {
+				tables, err := dbHandler.Migrator().GetTables()
+				if err != nil {
 					if r.Log != nil {
 						r.Log.Error(ErrGormDatabase(err))
 					}
-					return "", err
+					return err
 				}
-			}
 
-			if r.Log != nil {
-				r.Log.Info("Migrating Meshery Database")
-			}
-			// The events table is intentionally left in place above; re-migrating
-			// it here is idempotent. Share models.SystemDatabaseModels with boot
-			// and the database reset handler so the hard reset can never
-			// re-create only a stale subset of tables.
-			err = models.AutoMigrateSystemTables(dbHandler)
-			if err != nil {
+				for _, table := range tables {
+					if table == "events" {
+						continue
+					}
+					if err := dbHandler.Migrator().DropTable(table); err != nil {
+						if r.Log != nil {
+							r.Log.Error(ErrGormDatabase(err))
+						}
+						return err
+					}
+				}
+
 				if r.Log != nil {
-					r.Log.Error(err)
+					r.Log.Info("Migrating Meshery Database")
 				}
-				return "", err
-			}
-
-			krh, err := models.NewKeysRegistrationHelper(dbHandler, r.Log)
-			if err != nil {
-				return "", err
-			}
-
-			rm, err := registry.NewRegistryManager(dbHandler)
-			if err != nil {
-				return "", err
-			}
-
-			if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
-				lp.ResetExtensions()
-				if err := lp.SeedDefaultOrganization(); err != nil {
+				// The events table is intentionally left in place above; re-migrating
+				// it here is idempotent. Share models.SystemDatabaseModels with boot
+				// and the database reset handler so the hard reset can never
+				// re-create only a stale subset of tables.
+				err = models.AutoMigrateSystemTables(dbHandler)
+				if err != nil {
 					if r.Log != nil {
 						r.Log.Error(err)
 					}
-					return "", err
+					return err
 				}
+
+				krh, err = models.NewKeysRegistrationHelper(dbHandler, r.Log)
+				if err != nil {
+					return err
+				}
+
+				rm, err = registry.NewRegistryManager(dbHandler)
+				if err != nil {
+					return err
+				}
+
+				if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
+					if err := lp.SeedDefaultOrganization(); err != nil {
+						if r.Log != nil {
+							r.Log.Error(err)
+						}
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return "", err
 			}
 
 			seedingStarted = true

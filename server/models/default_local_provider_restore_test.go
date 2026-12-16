@@ -1,10 +1,12 @@
 package models
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
@@ -244,5 +246,147 @@ func TestDefaultLocalProviderExtensions_RefuseChangesUntilStoredCopyIsRestored(t
 	// Removing it works: the restore is retried, not skipped.
 	if err := provider.RemoveExtension("navigator", "Snapshot"); err != nil {
 		t.Fatalf("expected the restore to be retried and the removal to succeed: %v", err)
+	}
+}
+
+func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnError(t *testing.T) {
+	origSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	defer viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, origSkip)
+	viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	dbHandler := &database.Handler{DB: db}
+	if err := AutoMigrateSystemTables(dbHandler); err != nil {
+		t.Fatalf("failed to migrate system tables: %v", err)
+	}
+
+	persister := &UserCapabilitiesPersister{DB: dbHandler}
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	provider := &DefaultLocalProvider{UserCapabilitiesPersister: persister, Log: log}
+	provider.Initialize()
+	if err := provider.RestoreExtensions(); err != nil {
+		t.Fatalf("RestoreExtensions failed: %v", err)
+	}
+
+	if err := provider.WithExtensionMutation(func() error {
+		if err := provider.InstallExtension("navigator", "", map[string]interface{}{
+			"title":     "Kanvas",
+			"component": "/provider/navigator/kanvas/index.js",
+			"href":      map[string]interface{}{"uri": "/kanvas"},
+		}); err != nil {
+			return err
+		}
+		props := provider.GetProviderProperties()
+		return provider.WriteCapabilitiesForUser(LocalProviderUserID.String(), &props)
+	}); err != nil {
+		t.Fatalf("failed to install Kanvas: %v", err)
+	}
+
+	insideReset := make(chan struct{})
+	releaseReset := make(chan struct{})
+	resetDone := make(chan error, 1)
+	go func() {
+		resetDone <- provider.WithExtensionReset(func() error {
+			props := provider.GetProviderProperties()
+			if len(props.Extensions.Navigator) != 0 || len(props.Extensions.Account) != 0 {
+				return errors.New("expected extensions to be cleared before reset callback runs")
+			}
+			if err := dbHandler.Migrator().DropTable(&UserCapabilities{}); err != nil {
+				return err
+			}
+			if err := dbHandler.AutoMigrate(&UserCapabilities{}); err != nil {
+				return err
+			}
+			close(insideReset)
+			<-releaseReset
+			return nil
+		})
+	}()
+
+	<-insideReset
+
+	if props := provider.GetProviderProperties(); len(props.Extensions.Navigator) != 0 || len(props.Extensions.Account) != 0 {
+		t.Fatalf("expected GetProviderProperties to observe cleared extensions during reset, got %+v", props.Extensions)
+	}
+
+	restoreStarted := make(chan struct{})
+	restoreFinished := make(chan struct{})
+	go func() {
+		defer close(restoreFinished)
+		close(restoreStarted)
+		_ = provider.RestoreExtensions()
+	}()
+	<-restoreStarted
+	select {
+	case <-restoreFinished:
+		t.Fatal("RestoreExtensions ran while WithExtensionReset held the reset boundary")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	mutationStarted := make(chan struct{})
+	mutationErr := make(chan error, 1)
+	go func() {
+		close(mutationStarted)
+		mutationErr <- provider.WithExtensionMutation(func() error {
+			if err := provider.InstallExtension("navigator", "", map[string]interface{}{
+				"title":     "Snapshot",
+				"component": "/provider/navigator/snapshot/index.js",
+				"href":      map[string]interface{}{"uri": "/snapshot"},
+			}); err != nil {
+				return err
+			}
+			props := provider.GetProviderProperties()
+			return provider.WriteCapabilitiesForUser(LocalProviderUserID.String(), &props)
+		})
+	}()
+	<-mutationStarted
+	select {
+	case err := <-mutationErr:
+		t.Fatalf("WithExtensionMutation completed before WithExtensionReset finished: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(releaseReset)
+	if err := <-resetDone; err != nil {
+		t.Fatalf("WithExtensionReset failed: %v", err)
+	}
+	<-restoreFinished
+	if err := <-mutationErr; err != nil {
+		t.Fatalf("post-reset WithExtensionMutation failed: %v", err)
+	}
+
+	stored, err := persister.ReadCapabilitiesForUser(LocalProviderUserID.String())
+	if err != nil {
+		t.Fatalf("failed to read capabilities: %v", err)
+	}
+	if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
+		t.Fatalf("expected only Snapshot after concurrent reset and install, got %+v", stored.Extensions.Navigator)
+	}
+
+	injectedErr := errors.New("mid-reset drop failure")
+	if err := provider.WithExtensionReset(func() error {
+		if err := dbHandler.Migrator().DropTable(&UserCapabilities{}); err != nil {
+			return err
+		}
+		return injectedErr
+	}); !errors.Is(err, injectedErr) {
+		t.Fatalf("expected injected error, got %v", err)
+	}
+	if props := provider.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
+		t.Fatalf("expected extensions to stay cleared after failed reset, got %+v", props.Extensions.Navigator)
+	}
+	if err := provider.RestoreExtensions(); err == nil || !strings.Contains(err.Error(), "no such table: user_capabilities") {
+		t.Fatalf("expected RestoreExtensions to retry against DB and fail after failed reset, got %v", err)
 	}
 }
