@@ -324,18 +324,7 @@ func (l *DefaultLocalProvider) Initialize() {
 	l.ProviderType = LocalProviderType
 	l.PackageVersion = viper.GetString("BUILD")
 	l.PackageURL = ""
-	// Keep the restore state and in-memory extension lists in sync when
-	// the same provider instance is initialized again. Lock in the same
-	// order used by RestoreExtensions: restoreMu before mu.
-	l.restoreMu.Lock()
-	l.mu.Lock()
-	l.Extensions = Extensions{
-		Navigator: NavigatorExtensions{},
-		Account:   AccountExtensions{},
-	}
-	l.extensionsRestored = false
-	l.mu.Unlock()
-	l.restoreMu.Unlock()
+	l.ResetExtensions()
 
 	l.Capabilities = Capabilities{
 		{Feature: PersistMesheryPatterns},
@@ -343,6 +332,73 @@ func (l *DefaultLocalProvider) Initialize() {
 		{Feature: PersistMesheryFilters},
 		{Feature: PersistCredentials},
 	}
+}
+
+// clearExtensionsUnderRestoreLock resets in-memory extension lists and marks
+// the restore cache invalid. Callers must hold l.restoreMu because
+// extensionsRestored is read under restoreMu in RestoreExtensions and updated
+// here under l.mu.
+func (l *DefaultLocalProvider) clearExtensionsUnderRestoreLock() {
+	l.mu.Lock()
+	l.Extensions = Extensions{
+		Navigator: NavigatorExtensions{},
+		Account:   AccountExtensions{},
+	}
+	l.extensionsRestored = false
+	l.mu.Unlock()
+}
+
+// WithExtensionReset clears in-memory extension state and holds both
+// extensionMutationMu and restoreMu across reset so concurrent extension
+// restores or mutations cannot observe or re-persist pre-reset extensions
+// while database tables are dropped and re-migrated.
+//
+// Because Go mutexes are not re-entrant and both locks remain held for the
+// entire duration of reset, reset (and any helper it invokes, such as
+// SeedDefaultOrganization) must never call RestoreExtensions,
+// WithExtensionMutation, ResetExtensions, or Initialize, as doing so will
+// deadlock.
+func (l *DefaultLocalProvider) WithExtensionReset(reset func() error) error {
+	if l == nil {
+		if reset == nil {
+			return nil
+		}
+		return reset()
+	}
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
+	l.restoreMu.Lock()
+	defer l.restoreMu.Unlock()
+	l.clearExtensionsUnderRestoreLock()
+	if reset == nil {
+		return nil
+	}
+	return reset()
+}
+
+// LocalProviderForReset resolves the DefaultLocalProvider whose in-memory
+// extension cache is backed by the system database being reset. When both
+// Local and Remote providers are registered against the same system database,
+// a reset initiated through a Remote session must still clear the registered
+// DefaultLocalProvider. If providers contains no DefaultLocalProvider entry,
+// it falls back to requestProvider when requestProvider itself is one.
+func LocalProviderForReset(providers map[string]Provider, requestProvider Provider) *DefaultLocalProvider {
+	for _, p := range providers {
+		if lp, ok := p.(*DefaultLocalProvider); ok && lp != nil {
+			return lp
+		}
+	}
+	if lp, ok := requestProvider.(*DefaultLocalProvider); ok && lp != nil {
+		return lp
+	}
+	return nil
+}
+
+// ResetExtensions clears the in-memory extension lists and invalidates the
+// restore cache so the next extension read or mutation re-reads from the
+// database instead of retaining stale extensions across a database reset.
+func (l *DefaultLocalProvider) ResetExtensions() {
+	_ = l.WithExtensionReset(nil)
 }
 
 // RestoreExtensions loads the extensions stored for the local user back into
