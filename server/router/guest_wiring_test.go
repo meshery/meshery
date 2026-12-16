@@ -101,3 +101,18 @@ func TestNewRouterLeavesASignedInRequestToItsRoute(t *testing.T) {
 		t.Fatalf("a request with a token was given a %s cookie", guest.CookieName)
 	}
 }
+
+// The gate is a mux middleware, so it runs only on a request that matched a
+// route. A method the route does not register gets the router's own 405, with or
+// without guest mode, and never reaches the gate.
+func TestNewRouterLeavesAMethodMismatchToTheRouter(t *testing.T) {
+	r := guestRouter(t)
+
+	rec := serve(r, http.MethodPost, "/api/user")
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), handlers.ErrGuestNotAllowedCode) {
+		t.Fatalf("the gate answered a method mismatch: %q", rec.Body.String())
+	}
+}
