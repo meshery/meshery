@@ -94,10 +94,7 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 				require.NotNil(t, selectors)
 				require.NotEmpty(t, *selectors)
 				group := (*selectors)[0]
-				require.NotNil(t, group)
-				require.NotNil(t, group.Allow)
 				require.NotEmpty(t, group.Allow.From)
-				require.NotNil(t, group.Allow.From[0])
 				require.NotNil(t, group.Allow.From[0].ID)
 				require.Equal(t, req.Design.Components[0].ID, *group.Allow.From[0].ID)
 				if missing {
