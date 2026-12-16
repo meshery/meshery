@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -53,6 +54,18 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 		})
 		s := httptest.NewServer(mux)
 		t.Cleanup(s.Close)
+		evaluate := func(req pattern.EvaluationRequest) pattern.EvaluationResponse {
+			b, e := json.Marshal(req)
+			require.NoError(t, e)
+			res, e := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(b))
+			require.NoError(t, e)
+			var got pattern.EvaluationResponse
+			require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
+			res.Body.Close()
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			return got
+		}
+		var existing pattern.EvaluationRequest
 		for _, missing := range []bool{false, true} {
 			for _, diff := range []bool{false, true} {
 				var req pattern.EvaluationRequest
@@ -71,23 +84,50 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 				}
 				yes := true
 				req.Options = &pattern.Options{ReturnDiffOnly: &diff, EnableTrace: &yes}
-				b, e := json.Marshal(req)
-				require.NoError(t, e)
-				res, e := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(b))
-				require.NoError(t, e)
-				var got pattern.EvaluationResponse
-				require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
-				res.Body.Close()
-				require.Equal(t, http.StatusOK, res.StatusCode)
+				got := evaluate(req)
 				require.Len(t, got.Design.Relationships, 1, "go=%v missingNamespace=%v diff=%v", enabled, missing, diff)
 				group := (*got.Design.Relationships[0].Selectors)[0]
 				require.Equal(t, req.Design.Components[0].ID, *group.Allow.From[0].ID)
 				if missing {
 					require.Len(t, got.Trace.ComponentsAdded, 1)
-					require.NotNil(t, got.Trace.ComponentsAdded[0].Styles)
+					namespaceID := got.Trace.ComponentsAdded[0].ID
+					require.Condition(t, func() bool {
+						for _, comp := range got.Design.Components {
+							if comp.ID == namespaceID {
+								return comp.Styles != nil
+							}
+						}
+						return false
+					}, "hydrated namespace %s must appear in the design", namespaceID)
+				} else if !diff {
+					existing = req
+					require.NoError(t, json.Unmarshal(raw, &existing.Design))
+					existing.Design.Components = req.Design.Components
 				}
 			}
 		}
+		rel := existing.Design.Relationships[0]
+		diff := true
+		existing.Options.ReturnDiffOnly = &diff
+		identified := policyrelationship.RelationshipDefinitionStatus("identified")
+		rel.Status = &identified
+		rel.RelationshipMetadata.IsAnnotation = new(true)
+		updated := evaluate(existing)
+		index := slices.IndexFunc(updated.Design.Relationships, func(candidate *policyrelationship.RelationshipDefinition) bool {
+			return candidate.ID == rel.ID
+		})
+		require.GreaterOrEqual(t, index, 0, "go=%v", enabled)
+		approved := updated.Design.Relationships[index]
+		require.NotNil(t, approved.Status)
+		require.Equal(t, policyrelationship.Approved, *approved.Status)
+
+		existing.Design.Relationships = []*policyrelationship.RelationshipDefinition{approved}
+		existing.Design.Components = existing.Design.Components[1:]
+		removed := evaluate(existing)
+		require.Len(t, removed.Design.Relationships, 1, "go=%v", enabled)
+		require.Equal(t, rel.ID, removed.Design.Relationships[0].ID)
+		require.NotNil(t, removed.Design.Relationships[0].Status)
+		require.Equal(t, policyrelationship.Deleted, *removed.Design.Relationships[0].Status)
 	}
 }
 
@@ -98,11 +138,16 @@ func TestProjectEvaluationRelationshipDiff(t *testing.T) {
 	updated := *original
 	updated.SubType = "mount"
 	added := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4())}
+	deleted := policyrelationship.Deleted
+	alreadyDeleted := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4()), Status: &deleted}
+	newTombstone := &policyrelationship.RelationshipDefinition{ID: uuid.Must(uuid.NewV4()), Status: &deleted}
+	removedTombstone := *removed
+	removedTombstone.Status = &deleted
 	response := pattern.EvaluationResponse{Design: pattern.PatternFile{
-		Relationships: []*policyrelationship.RelationshipDefinition{unchanged, &updated, added},
+		Relationships: []*policyrelationship.RelationshipDefinition{unchanged, &updated, added, newTombstone, &removedTombstone},
 	}}
 
-	projectEvaluationDiff(&response, []*policyrelationship.RelationshipDefinition{unchanged, original, removed})
+	projectEvaluationDiff(&response, []*policyrelationship.RelationshipDefinition{unchanged, original, removed, alreadyDeleted})
 
 	require.Len(t, response.Design.Relationships, 3)
 	require.Equal(t, &updated, response.Design.Relationships[0])

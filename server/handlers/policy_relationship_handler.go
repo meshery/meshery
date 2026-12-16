@@ -503,7 +503,6 @@ func (h *Handler) EvaluateDesign(
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
 		_ = processEvaluationResponse(h.registryManager, &evaluationResponse)
-		savedTrace.ComponentsAdded = evaluationResponse.Trace.ComponentsAdded
 		evaluationResponse.Trace = savedTrace
 
 		evaluatedAliases := ResolveAliasesInDesign(evaluationResponse.Design)
@@ -568,15 +567,18 @@ func (h *Handler) EvaluateDesign(
 // projectEvaluationDiff runs after the final pass. Rego does not populate the
 // relationship trace, so use the evaluated design to determine the net changes.
 func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*relationship.RelationshipDefinition) {
+	isActive := func(rel *relationship.RelationshipDefinition) bool {
+		return rel != nil && (rel.Status == nil || *rel.Status != relationship.Deleted)
+	}
 	before := make(map[legacycoremodel.Uuid]*relationship.RelationshipDefinition, len(original))
 	for _, rel := range original {
-		if rel != nil {
+		if isActive(rel) {
 			before[rel.ID] = rel
 		}
 	}
 	changed := []*relationship.RelationshipDefinition{}
 	for _, rel := range response.Design.Relationships {
-		if rel == nil {
+		if !isActive(rel) {
 			continue
 		}
 		if !reflect.DeepEqual(before[rel.ID], rel) {
@@ -585,11 +587,12 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*rel
 		delete(before, rel.ID)
 	}
 	for _, rel := range original {
-		if rel != nil && before[rel.ID] != nil {
+		if isActive(rel) && before[rel.ID] != nil {
 			removed := *rel
 			status := relationship.Deleted
 			removed.Status = &status
 			changed = append(changed, &removed)
+			delete(before, rel.ID)
 		}
 	}
 	response.Design.Relationships = changed
