@@ -75,8 +75,11 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 		// then drops all DB tables (except events) and re-migrates system tables.
 		if actions.HardReset == "true" {
 			mesherydbPath := models.UserDataFolder()
-			err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
-			if err != nil && !os.IsExist(err) {
+			archiveDir := path.Join(mesherydbPath, ".archive")
+			if err := os.MkdirAll(archiveDir, 0700); err != nil {
+				return "", err
+			}
+			if err := os.Chmod(archiveDir, 0700); err != nil {
 				return "", err
 			}
 
@@ -88,7 +91,7 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				return "", err
 			}
 
-			fout, err := os.Create(dst)
+			fout, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 			if err != nil {
 				if closeErr := fin.Close(); closeErr != nil {
 					return "", errors.Join(err, closeErr)

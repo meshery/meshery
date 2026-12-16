@@ -216,8 +216,12 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 	}
 
 	mesherydbPath := models.UserDataFolder()
-	err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
-	if err != nil && os.IsNotExist(err) {
+	archiveDir := path.Join(mesherydbPath, ".archive")
+	if err := os.MkdirAll(archiveDir, 0700); err != nil {
+		writeMeshkitError(w, ErrCreateDatabaseArchiveDir(err), http.StatusInternalServerError)
+		return
+	}
+	if err := os.Chmod(archiveDir, 0700); err != nil {
 		writeMeshkitError(w, ErrCreateDatabaseArchiveDir(err), http.StatusInternalServerError)
 		return
 	}
@@ -237,7 +241,7 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		}
 	}()
 
-	fout, err := os.Create(dst)
+	fout, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		writeMeshkitError(w, ErrCreateDatabaseArchiveFile(err), http.StatusInternalServerError)
 		return

@@ -296,6 +296,10 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 
 	insideReset := make(chan struct{})
 	releaseReset := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseReset) }) }
+	t.Cleanup(release)
+
 	resetDone := make(chan error, 1)
 	go func() {
 		resetDone <- provider.WithExtensionReset(func() error {
@@ -315,7 +319,13 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 		})
 	}()
 
-	<-insideReset
+	select {
+	case <-insideReset:
+	case err := <-resetDone:
+		t.Fatalf("WithExtensionReset exited before reaching barrier: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for WithExtensionReset to reach barrier")
+	}
 
 	if props := provider.GetProviderProperties(); len(props.Extensions.Navigator) != 0 || len(props.Extensions.Account) != 0 {
 		t.Fatalf("expected GetProviderProperties to observe cleared extensions during reset, got %+v", props.Extensions)
@@ -358,7 +368,7 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 	case <-time.After(30 * time.Millisecond):
 	}
 
-	close(releaseReset)
+	release()
 	if err := <-resetDone; err != nil {
 		t.Fatalf("WithExtensionReset failed: %v", err)
 	}
@@ -430,6 +440,10 @@ func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *
 
 	snapshotTaken := make(chan struct{})
 	allowWrite := make(chan struct{})
+	var allowWriteOnce sync.Once
+	unblockWrite := func() { allowWriteOnce.Do(func() { close(allowWrite) }) }
+	t.Cleanup(unblockWrite)
+
 	mutationDone := make(chan error, 1)
 	go func() {
 		mutationDone <- provider.WithExtensionMutation(func() error {
@@ -447,7 +461,13 @@ func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *
 		})
 	}()
 
-	<-snapshotTaken
+	select {
+	case <-snapshotTaken:
+	case err := <-mutationDone:
+		t.Fatalf("WithExtensionMutation exited before taking snapshot: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for WithExtensionMutation to take snapshot")
+	}
 
 	resetCallbackEntered := make(chan struct{})
 	resetDone := make(chan error, 1)
@@ -464,7 +484,7 @@ func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *
 	case <-time.After(30 * time.Millisecond):
 	}
 
-	close(allowWrite)
+	unblockWrite()
 	if err := <-mutationDone; err != nil {
 		t.Fatalf("WithExtensionMutation failed: %v", err)
 	}
@@ -494,5 +514,37 @@ func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *
 	}
 	if fallback := LocalProviderForReset(nil, provider); fallback != provider {
 		t.Fatalf("expected LocalProviderForReset fallback to request DefaultLocalProvider, got %v", fallback)
+	}
+
+	// Verify that when a reset fails before dropping user_capabilities, RestoreExtensions
+	// reloads the surviving rows so in-memory state stays consistent with SQLite.
+	if err := provider.WithExtensionMutation(func() error {
+		if err := provider.InstallExtension("navigator", "", map[string]interface{}{
+			"title":     "Catalog",
+			"component": "/provider/navigator/catalog/index.js",
+			"href":      map[string]interface{}{"uri": "/catalog"},
+		}); err != nil {
+			return err
+		}
+		props := provider.GetProviderProperties()
+		return provider.WriteCapabilitiesForUser(LocalProviderUserID.String(), &props)
+	}); err != nil {
+		t.Fatalf("failed to persist pre-reset extension: %v", err)
+	}
+
+	earlyErr := errors.New("pre-drop reset failure")
+	if err := provider.WithExtensionReset(func() error {
+		return earlyErr
+	}); !errors.Is(err, earlyErr) {
+		t.Fatalf("expected early reset error, got %v", err)
+	}
+	if props := provider.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
+		t.Fatalf("expected in-memory extensions to be cleared before retry, got %+v", props.Extensions.Navigator)
+	}
+	if err := provider.RestoreExtensions(); err != nil {
+		t.Fatalf("expected RestoreExtensions to reload surviving rows after early reset failure, got %v", err)
+	}
+	if props := provider.GetProviderProperties(); len(props.Extensions.Navigator) != 1 || props.Extensions.Navigator[0].Title != "Catalog" {
+		t.Fatalf("expected Catalog to be reloaded from surviving user_capabilities row, got %+v", props.Extensions.Navigator)
 	}
 }
