@@ -359,8 +359,9 @@ func decodeSignupBody[T any](op string, resp *signupResponse) (T, error) {
 	return out, nil
 }
 
-// describeUnexpectedBody returns the sentence of a MeshKit error body (the
-// 429 and 500 shape), else a short, rune-safe excerpt of the body.
+// describeUnexpectedBody prefers the decoded MeshKit error sentence.
+// Omit raw JSON excerpts for requests with secrets because JSON escapes
+// can hide an echoed secret from literal replacement.
 func describeUnexpectedBody(b []byte, contentType string, secrets ...string) string {
 	var mk core.MeshkitError
 	if json.Unmarshal(b, &mk) == nil && strings.TrimSpace(mk.Error) != "" {
@@ -380,8 +381,8 @@ func describeUnexpectedBody(b []byte, contentType string, secrets ...string) str
 	return truncateForDisplay(string(b))
 }
 
-// sanitizeForDisplay drops control and format characters from provider text
-// before it is printed, including terminal escape sequences and bidi controls.
+// sanitizeForDisplay strips Unicode control and format characters, including
+// the ESC character, bidi controls, and zero-width spaces.
 func sanitizeForDisplay(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
@@ -751,6 +752,8 @@ func sanitizeSplitStepSignupError(err error) error {
 	return toSignupError(err, true, false)
 }
 
+// redactSignupSecrets checks both sides of display filtering because stripping
+// invisible characters can change a secret or join fragments into one.
 func redactSignupSecrets(s string, secrets ...string) string {
 	for _, secret := range secrets {
 		if secret != "" {
