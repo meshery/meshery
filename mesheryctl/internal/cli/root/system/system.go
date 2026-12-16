@@ -90,6 +90,7 @@ func init() {
 		channelCmd,
 		providerCmd,
 		checkCmd,
+		doctorCmd,
 		loginCmd,
 		signupCmd,
 		logoutCmd,

@@ -157,11 +157,6 @@ func (mc *MesheryCtlConfig) SetCurrentContext(contextName string) error {
 		mc.CurrentContext = contextName
 	}
 	_, err := mc.CheckIfCurrentContextIsValid()
-	if err != nil {
-		mesheryctllogger.Log.Errorf("Error: %v", err.Error())
-
-	}
-
 	return err
 }
 
