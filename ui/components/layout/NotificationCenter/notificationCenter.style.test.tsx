@@ -2,8 +2,10 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+const capturedStyleCallbacks = vi.hoisted(() => new Map<any, (props: any) => any>());
+
 vi.mock('@sistent/sistent', () => {
-  const styled = (Component: any) => () => {
+  const styled = (Component: any) => (styleFn: any) => {
     const Styled = ({ children, ...props }: any) => {
       if (typeof Component === 'string') {
         return React.createElement(Component, props, children);
@@ -11,6 +13,7 @@ vi.mock('@sistent/sistent', () => {
       return <div {...props}>{children}</div>;
     };
     Styled.displayName = 'StyledNotificationCenterMock';
+    capturedStyleCallbacks.set(Styled, styleFn);
     return Styled;
   };
 
@@ -74,6 +77,24 @@ import {
   Root,
   Summary,
 } from './notificationCenter.style';
+
+const mockTheme = {
+  shadows: Array(10).fill('none'),
+  palette: {
+    text: { default: '#000', brand: '#00b39f' },
+    icon: { secondary: '#333' },
+    background: {
+      card: '#fff',
+      surfaces: '#f5f5f5',
+      brand: { disabled: '#eee' },
+    },
+  },
+  breakpoints: {
+    up: (bp: string) => `@media (min-width:${bp})`,
+    down: (bp: string) => `@media (max-width:${bp})`,
+  },
+  spacing: (...args: number[]) => args.map((n) => `${n * 8}px`).join(' '),
+};
 
 describe('notificationCenter styled components', () => {
   it('exports all named styled components', () => {
@@ -150,12 +171,88 @@ describe('notificationCenter styled components', () => {
     expect(screen.getByTestId('backdrop')).toBeInTheDocument();
   });
 
-  it('renders SideList component', () => {
+  it('applies overflow and mobile width bounds to SideList', () => {
     render(
       <SideList data-testid="side-list">
         <span>inside</span>
       </SideList>,
     );
     expect(screen.getByTestId('side-list')).toBeInTheDocument();
+
+    const sideListStyle = capturedStyleCallbacks.get(SideList)?.({ theme: mockTheme });
+    expect(sideListStyle).toMatchObject({
+      maxWidth: '95vw',
+      boxSizing: 'border-box',
+      overflowX: 'hidden',
+      ['@media (max-width:md)']: {
+        width: '100%',
+        maxWidth: '100vw',
+      },
+    });
+  });
+
+  it('applies responsive and open/closed styles to StyledNotificationDrawer', () => {
+    const { rerender } = render(
+      <StyledNotificationDrawer data-testid="notification-drawer" isNotificationCenterOpen={true}>
+        <div>Drawer body</div>
+      </StyledNotificationDrawer>,
+    );
+    expect(screen.getByTestId('notification-drawer')).toBeInTheDocument();
+
+    const drawerStyleFn = capturedStyleCallbacks.get(StyledNotificationDrawer);
+    const openStyles = drawerStyleFn?.({ theme: mockTheme, isNotificationCenterOpen: true });
+    expect(openStyles?.['& .MuiDrawer-paper']).toMatchObject({
+      maxWidth: '100vw',
+      boxSizing: 'border-box',
+      overflowX: 'hidden',
+      right: 0,
+      ['@media (max-width:sm)']: {
+        width: '100%',
+        maxWidth: '100%',
+        right: 0,
+      },
+    });
+
+    rerender(
+      <StyledNotificationDrawer data-testid="notification-drawer" isNotificationCenterOpen={false}>
+        <div>Drawer body</div>
+      </StyledNotificationDrawer>,
+    );
+    expect(screen.getByTestId('notification-drawer')).toBeInTheDocument();
+
+    const closedStyles = drawerStyleFn?.({ theme: mockTheme, isNotificationCenterOpen: false });
+    expect(closedStyles?.['& .MuiDrawer-paper']).toMatchObject({
+      right: '-42.8rem',
+      ['@media (max-width:sm)']: {
+        width: '100%',
+        maxWidth: '100%',
+        right: '-100%',
+      },
+    });
+  });
+
+  it('applies bounded width styles to DetailsContainer and MenuPaper', () => {
+    render(
+      <>
+        <DetailsContainer data-testid="details-container">Details</DetailsContainer>
+        <MenuPaper data-testid="menu-paper">Menu</MenuPaper>
+      </>,
+    );
+    expect(screen.getByTestId('details-container')).toBeInTheDocument();
+    expect(screen.getByTestId('menu-paper')).toBeInTheDocument();
+
+    const detailsStyles = capturedStyleCallbacks.get(DetailsContainer)?.({ theme: mockTheme });
+    expect(detailsStyles).toMatchObject({
+      width: '12.5rem',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
+    });
+
+    const menuStyles = capturedStyleCallbacks.get(MenuPaper)?.({ theme: mockTheme });
+    expect(menuStyles).toMatchObject({
+      width: '12.5rem',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
+    });
   });
 });

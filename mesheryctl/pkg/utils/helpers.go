@@ -581,7 +581,32 @@ func UpdateMesheryContainers() error {
 // AskForConfirmation asks the user for confirmation. A user must type in "yes" or "no" and then press enter. It has fuzzy matching, so "y", "Y", "yes", "YES", and "Yes" all count as confirmations. If the input is not recognized, it will ask again. The function does not return until it gets a valid response from the user.
 // A failure to read from stdin (for example EOF in a non-interactive shell) is returned as an error instead of terminating the process.
 func AskForConfirmation(s string) (bool, error) {
-	reader := bufio.NewReader(os.Stdin)
+	return askForConfirmation(os.Stdin, s)
+}
+
+// AskForConfirmationContext also returns when the caller cancels while waiting for input.
+func AskForConfirmationContext(ctx context.Context, s string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if ctx.Done() == nil {
+		return AskForConfirmation(s)
+	}
+
+	confirmed, err := askForConfirmation(confirmationInput{ctx: ctx, file: os.Stdin}, s)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, ctxErr
+	}
+	return confirmed, err
+}
+
+type confirmationInput struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func askForConfirmation(input io.Reader, s string) (bool, error) {
+	reader := bufio.NewReader(input)
 
 	for {
 		fmt.Printf("%s [y/n]? ", s)
@@ -761,7 +786,7 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 			idList = append(idList, id)
 		}
 
-		if count, ok := parseTotalCount(dat); ok {
+		if count, ok := ParseTotalCount(dat); ok {
 			totalCount, hasTotalCount = count, true
 		}
 		if hasTotalCount {
@@ -785,9 +810,9 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 	return idList, nil
 }
 
-// parseTotalCount reads the total item count from a paginated list response,
+// ParseTotalCount reads the total item count from a paginated list response,
 // accepting both the current "totalCount" field and the legacy "total_count" field.
-func parseTotalCount(dat map[string]interface{}) (int64, bool) {
+func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 	for _, key := range []string{"totalCount", "total_count"} {
 		if v, ok := dat[key]; ok && v != nil {
 			switch val := v.(type) {
@@ -992,14 +1017,23 @@ func CreateDefaultSpinner(suffix string, finalMsg string) *spinner.Spinner {
 
 // GetSessionData gets Meshery session data/details (adapters)
 func GetSessionData(mctlCfg *config.MesheryCtlConfig) (*models.Preference, error) {
+	return GetSessionDataWithContext(context.Background(), mctlCfg)
+}
+
+// GetSessionDataWithContext is GetSessionData bounded by ctx. A diagnostic such
+// as `mesheryctl system doctor`/`system check` passes a context with a deadline
+// so a server that accepts the connection but never answers /api/system/sync
+// fails instead of hanging the run. The deadline rides on the request, so the
+// shared request client honours it without changing the timeout for every other
+// caller of GetSessionData.
+func GetSessionDataWithContext(ctx context.Context, mctlCfg *config.MesheryCtlConfig) (*models.Preference, error) {
 	path := mctlCfg.GetBaseMesheryURL() + "/api/system/sync"
-	method := "GET"
-	req, err := NewRequest(method, path, nil)
+	req, err := NewRequest("GET", path, nil)
 	if err != nil {
 		return nil, ErrCreatingRequest(err)
 	}
 
-	res, err := MakeRequest(req)
+	res, err := MakeRequest(req.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1011,8 +1045,7 @@ func GetSessionData(mctlCfg *config.MesheryCtlConfig) (*models.Preference, error
 	}
 
 	prefs := &models.Preference{}
-	err = encoding.Unmarshal(body, prefs)
-	if err != nil {
+	if err := encoding.Unmarshal(body, prefs); err != nil {
 		return nil, ErrUnmarshal(err)
 	}
 
@@ -1380,11 +1413,10 @@ func CheckFileExists(name string) (bool, error) {
 }
 
 // HandlePagination handles interactive pagination and prints the content in the terminal.
-// It takes the page size, data to paginate, header for the data table, and an optional footer.
 // If no footer is provided, it will be omitted.
 // Pagination allows users to navigate through the data using Enter or ↓ to continue,
 // Esc or Ctrl+C (Ctrl+Cmd for OS users) to exit.
-func HandlePagination(pageSize int, component string, data [][]string, header []string, footer ...[]string) error {
+func HandlePagination(pageSize int, component string, totalCount int64, data [][]string, header []string, footer ...[]string) error {
 	startIndex := 0
 	endIndex := min(len(data), startIndex+pageSize)
 
@@ -1393,11 +1425,8 @@ func HandlePagination(pageSize int, component string, data [][]string, header []
 		ClearLine()
 		remaining := len(data) - endIndex
 
-		// Print number of filter files and current page number
-		_, _ = whiteBoardPrinter.Print("Total number of ", component, ":", len(data))
-		fmt.Println()
-		_, _ = whiteBoardPrinter.Print("Page: ", startIndex/pageSize+1)
-		fmt.Println()
+		DisplayCount(component, max(totalCount, int64(len(data))))
+		_, _ = whiteBoardPrinter.Fprintln(os.Stdout, "Page:", startIndex/pageSize+1)
 
 		if len(footer) > 0 {
 			PrintToTable(header, data[startIndex:endIndex], footer[0])

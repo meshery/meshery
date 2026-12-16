@@ -1,6 +1,6 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let stepperState: any = {
   activeStep: 0,
@@ -117,6 +117,13 @@ vi.mock('./FinishModelGenerateStep', () => ({
   default: () => <div data-testid="finish-step" />,
 }));
 
+const { notifySpy } = vi.hoisted(() => ({ notifySpy: vi.fn() }));
+
+vi.mock('@/utils/hooks/useNotification', () => ({
+  useNotification: () => ({ notify: notifySpy }),
+}));
+
+import { EVENT_TYPES } from 'lib/event-types';
 import CsvStepper from './CSVStepper';
 
 describe('CsvStepper', () => {
@@ -179,5 +186,85 @@ describe('CsvStepper', () => {
     stepperState.activeStep = 2;
     render(<CsvStepper handleClose={vi.fn()} />);
     expect(screen.getByTestId('next')).toBeDisabled();
+  });
+});
+
+describe('CsvStepper template download', () => {
+  const clickModelTemplate = () =>
+    fireEvent.click(
+      screen
+        .getAllByTestId('tooltip-button')
+        .find((button) => button.dataset.title === 'Download Model CSV template')!,
+    );
+
+  let createObjectURL: ReturnType<typeof vi.fn>;
+  let anchorClick: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    stepperState = {
+      activeStep: 0,
+      steps: [],
+      handleNext: vi.fn(),
+      goBack: vi.fn(),
+      canGoBack: false,
+      activeStepComponent: <div data-testid="step-content" />,
+    };
+    notifySpy.mockClear();
+    createObjectURL = vi.fn(() => 'blob:template');
+    window.URL.createObjectURL = createObjectURL as any;
+    window.URL.revokeObjectURL = vi.fn();
+    anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('saves the template when the server answers 200', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('modelDisplayName,model\n', { status: 200 })),
+    );
+    render(<CsvStepper handleClose={vi.fn()} />);
+
+    clickModelTemplate();
+
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1));
+    expect((anchorClick.mock.contexts[0] as HTMLAnchorElement).download).toBe('Models.csv');
+    expect(notifySpy).not.toHaveBeenCalled();
+  });
+
+  it('does not save an HTTP error page as a .csv and tells the user why', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('404: Not Found', { status: 404 })),
+    );
+    render(<CsvStepper handleClose={vi.fn()} />);
+
+    clickModelTemplate();
+
+    await waitFor(() => expect(notifySpy).toHaveBeenCalledTimes(1));
+    expect(notifySpy).toHaveBeenCalledWith({
+      message: expect.stringContaining('Models.csv template (HTTP 404)'),
+      event_type: EVENT_TYPES.ERROR,
+    });
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(anchorClick).not.toHaveBeenCalled();
+  });
+
+  it('reports a network failure instead of failing silently', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    render(<CsvStepper handleClose={vi.fn()} />);
+
+    clickModelTemplate();
+
+    await waitFor(() => expect(notifySpy).toHaveBeenCalledTimes(1));
+    expect(notifySpy).toHaveBeenCalledWith({
+      message: expect.stringContaining('Could not download Models.csv template'),
+      event_type: EVENT_TYPES.ERROR,
+    });
+    expect(anchorClick).not.toHaveBeenCalled();
   });
 });
