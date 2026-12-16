@@ -114,7 +114,7 @@ mesheryctl filter list 'Test Filter'
 			utils.PrintToTable(header, data, footer)
 			return nil
 		}
-		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter files", data, header, footer)
+		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter", int64(response.TotalCount), data, header, footer)
 		if err != nil {
 			return utils.ErrHandlePagination(err)
 		}

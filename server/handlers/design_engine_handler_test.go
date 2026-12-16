@@ -394,6 +394,135 @@ func TestDryRunMultiClusterWithFailingDiscovery(t *testing.T) {
 	}
 }
 
+// TestDryRunPreservesFailureCausesOverHTTP drives sap.DryRun end-to-end against a disposable
+// Kubernetes API server over localhost HTTP and verifies that parseDryRunFailure preserves
+// per-cause field descriptions (even when a cause message is empty) and handles incomplete
+// Status payloads without panicking.
+func TestDryRunPreservesFailureCausesOverHTTP(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		status     metav1.Status
+		want       []patterncore.DryRunFailureCause
+	}{
+		{
+			name:       "empty cause message preserves field name",
+			statusCode: http.StatusUnprocessableEntity,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Message:  "validation failed",
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details: &metav1.StatusDetails{
+					Causes: []metav1.StatusCause{
+						{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.a", Message: "first error"},
+						{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.b", Message: ""},
+					},
+				},
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: string(metav1.CauseTypeFieldValueInvalid), FieldPath: "web.settings.spec.a", Message: "first error"},
+				{Type: string(metav1.CauseTypeFieldValueInvalid), FieldPath: "web.settings.spec.b", Message: "Field 'spec.b': "},
+			},
+		},
+		{
+			name:       "several causes with incomplete entry",
+			statusCode: http.StatusUnprocessableEntity,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details: &metav1.StatusDetails{
+					Causes: []metav1.StatusCause{
+						{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.replicas", Message: "must be positive"},
+						{},
+						{Type: metav1.CauseTypeFieldValueRequired, Field: "metadata.labels.app", Message: "missing"},
+					},
+				},
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: string(metav1.CauseTypeFieldValueInvalid), FieldPath: "web.settings.spec.replicas", Message: "must be positive"},
+				{Type: "Failure", FieldPath: "unknown"},
+				{Type: string(metav1.CauseTypeFieldValueRequired), FieldPath: "web.labels", Message: "missing"},
+			},
+		},
+		{
+			name:       "no details",
+			statusCode: http.StatusForbidden,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Message:  "denied",
+				Reason:   metav1.StatusReasonForbidden,
+				Code:     http.StatusForbidden,
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: "Failure", FieldPath: "unknown", Message: "denied"},
+			},
+		},
+		{
+			name:       "empty causes",
+			statusCode: http.StatusUnprocessableEntity,
+			status: metav1.Status{
+				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+				Status:   metav1.StatusFailure,
+				Reason:   metav1.StatusReasonInvalid,
+				Code:     http.StatusUnprocessableEntity,
+				Details:  &metav1.StatusDetails{Causes: []metav1.StatusCause{}},
+			},
+			want: []patterncore.DryRunFailureCause{
+				{Type: "Failure", FieldPath: "unknown"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := newFakeCluster(t, false, func(_ string, _ []byte) (int, interface{}) {
+				return tt.statusCode, tt.status
+			})
+
+			web := dryRunTestComponent("web", "Ingress", "networking.k8s.io/v1", map[string]interface{}{
+				"metadata": map[string]interface{}{"namespace": "team"},
+			})
+
+			sap := newMutateActionProvider(t)
+			sap.ctxTokubeconfig = map[string]string{"ctx-a": cluster.kubeconfig()}
+
+			resp, err := sap.DryRun([]*component.ComponentDefinition{web})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			result, ok := resp["web"]["ctx-a"]
+			if !ok {
+				t.Fatalf("missing dry-run result for web/ctx-a: %+v", resp)
+			}
+			if result.Success {
+				t.Fatalf("expected dry-run failure, got success")
+			}
+
+			want := &patterncore.DryRunResponse{Status: "Failure", Causes: tt.want}
+			if diff := cmp.Diff(want, result.Error, cmpopts.IgnoreFields(patterncore.DryRunFailureCause{}, "Message")); diff != "" {
+				t.Fatalf("unexpected failure (-want +got):\n%s", diff)
+			}
+			for i, cause := range result.Error.Causes {
+				if !strings.Contains(cause.Message, tt.want[i].Message) {
+					t.Errorf("cause %d has message %q, want it to contain %q", i, cause.Message, tt.want[i].Message)
+				}
+			}
+
+			encoded, err := json.Marshal(result.Error)
+			if err != nil {
+				t.Fatalf("failed to marshal DryRunResponse: %v", err)
+			}
+			t.Logf("dry-run response JSON: %s", encoded)
+		})
+	}
+}
+
 // TestDryRunComponent_PreservesComponentOnDelete verifies that dry-run delete operations do not strip component configuration and preserve original spec.
 func TestDryRunComponent_PreservesComponentOnDelete(t *testing.T) {
 	originalConfig := map[string]interface{}{
@@ -655,6 +784,17 @@ func TestParseDryRunFailure(t *testing.T) {
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown", Message: "denied"}}},
 		{"empty causes", map[string]interface{}{"status": "Failure", "details": map[string]interface{}{"causes": []interface{}{}}},
 			[]patterncore.DryRunFailureCause{{Type: "Failure", FieldPath: "unknown"}}},
+		{"empty cause message preserves field name", map[string]interface{}{
+			"status":  "Failure",
+			"message": "validation failed",
+			"details": map[string]interface{}{"causes": []interface{}{
+				cause("FieldValueInvalid", "spec.a", "first error"),
+				cause("FieldValueInvalid", "spec.b", ""),
+			}},
+		}, []patterncore.DryRunFailureCause{
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.a", Message: "first error"},
+			{Type: "FieldValueInvalid", FieldPath: "web.settings.spec.b", Message: "Field 'spec.b': "},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
