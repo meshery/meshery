@@ -199,12 +199,8 @@ func (h *Handler) jsonToMap(headersString string) *map[string]string {
 	return &headers
 }
 
-// LoadTestHandler executes a performance load test with the provided parameters.
-// It parses query parameters and performance profile metadata, safely writes temporary
-// CA certificate files when cert=true, ensures their file descriptors are closed and
-// unlinked upon exit, and invokes the underlying load generator.
 // parseLoadTestIntParam parses an optional integer query parameter, returning
-// 0, true when absent or empty, and writing HTTP 400 if non-numeric.
+// 0, true when absent or empty, and writing HTTP 400 if invalid.
 func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, name string) (int, bool) {
 	raw := q.Get(name)
 	if raw == "" {
@@ -221,6 +217,10 @@ func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, nam
 	return val, true
 }
 
+// LoadTestHandler executes a performance load test with the provided parameters.
+// It parses and validates query parameters and performance profile metadata, safely writes
+// temporary CA certificate files when cert=true, ensures their file descriptors are closed
+// and unlinked upon exit, and invokes the underlying load generator.
 func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	cleanUpFiles := make([]string, 0)
 
