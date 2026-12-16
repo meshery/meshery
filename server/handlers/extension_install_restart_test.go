@@ -557,4 +557,44 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		require.Len(t, stored.Extensions.Navigator, 1)
 		require.Equal(t, "Snapshot", stored.Extensions.Navigator[0].Title)
 	})
+
+	t.Run("hard reset from remote admin session clears shared local provider extensions", func(t *testing.T) {
+		h, lp, persister, dbHandler, localUser := setupEnv(t)
+
+		remote := &models.RemoteProvider{RemoteProviderURL: "https://meshery.layer5.io", GenericPersister: dbHandler}
+		h.config.Providers["Meshery"] = remote
+		remoteAdmin := resetTestUser(t, `{"roleNames":["Provider Admin"]}`)
+
+		resetReq := httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil)
+		resetRec := httptest.NewRecorder()
+		h.ResetSystemDatabase(resetRec, resetReq, nil, remoteAdmin, remote)
+		require.Equal(t, http.StatusOK, resetRec.Code, "remote hard reset failed: %s", resetRec.Body.String())
+
+		require.Eventually(t, func() bool {
+			if models.TryAcquireResetLock() {
+				models.ReleaseResetLock()
+				return true
+			}
+			return false
+		}, 20*time.Second, 25*time.Millisecond)
+
+		capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+		capRec := httptest.NewRecorder()
+		h.ProviderCapabilityHandler(capRec, capReq, nil, localUser, lp)
+		require.Equal(t, http.StatusOK, capRec.Code)
+		var afterReset models.ProviderProperties
+		require.NoError(t, json.Unmarshal(capRec.Body.Bytes(), &afterReset))
+		require.Empty(t, afterReset.Extensions.Navigator)
+
+		snapBody := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"Snapshot","component":"/provider/navigator/snapshot/index.js","href":{"uri":"/snapshot"}}}`
+		snapReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(snapBody))
+		snapRec := httptest.NewRecorder()
+		h.InstallExtensionHandler(snapRec, snapReq, nil, localUser, lp)
+		require.Equal(t, http.StatusOK, snapRec.Code)
+
+		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+		require.NoError(t, err)
+		require.Len(t, stored.Extensions.Navigator, 1)
+		require.Equal(t, "Snapshot", stored.Extensions.Navigator[0].Title)
+	})
 }

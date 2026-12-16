@@ -471,7 +471,7 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 			t.Fatalf("failed to install Kanvas: %v", err)
 		}
 
-		return &Resolver{Log: log, Config: &models.HandlerConfig{}}, lp, persister, dbHandler
+		return &Resolver{Log: log, Config: &models.HandlerConfig{Providers: map[string]models.Provider{lp.Name(): lp}}}, lp, persister, dbHandler
 	}
 
 	t.Run("concurrent mutation waits for resyncCluster reset boundary", func(t *testing.T) {
@@ -601,6 +601,60 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 		}
 		if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
 			t.Fatalf("expected only Snapshot persisted after failed reset, got %+v", stored.Extensions.Navigator)
+		}
+	})
+
+	t.Run("hard reset from remote admin session clears shared local provider extensions", func(t *testing.T) {
+		r, lp, persister, dbHandler := setupEnv(t)
+
+		remote := &models.RemoteProvider{
+			RemoteProviderURL: "https://meshery.layer5.io",
+			GenericPersister:  dbHandler,
+		}
+		r.Config.Providers["Meshery"] = remote
+		remoteAdmin := resyncTestUser(t, `{"roleNames":["Provider Admin"]}`)
+
+		actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
+		if _, err := r.resyncCluster(resyncCtxWithUser(remoteAdmin), remote, actions, ""); err != nil {
+			t.Fatalf("remote resyncCluster hard reset failed: %v", err)
+		}
+
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			if models.TryAcquireResetLock() {
+				models.ReleaseResetLock()
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for background reset seeding to finish")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		if props := lp.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
+			t.Fatalf("expected local in-memory extensions cleared after remote hard reset, got %+v", props.Extensions.Navigator)
+		}
+
+		if err := lp.WithExtensionMutation(func() error {
+			if err := lp.InstallExtension("navigator", "", map[string]interface{}{
+				"title":     "Snapshot",
+				"component": "/provider/navigator/snapshot/index.js",
+				"href":      map[string]interface{}{"uri": "/snapshot"},
+			}); err != nil {
+				return err
+			}
+			props := lp.GetProviderProperties()
+			return lp.WriteCapabilitiesForUser(models.LocalProviderUserID.String(), &props)
+		}); err != nil {
+			t.Fatalf("post-remote-reset local install failed: %v", err)
+		}
+
+		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+		if err != nil {
+			t.Fatalf("failed to read capabilities: %v", err)
+		}
+		if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
+			t.Fatalf("expected only Snapshot persisted after remote hard reset, got %+v", stored.Extensions.Navigator)
 		}
 	})
 }

@@ -137,9 +137,15 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 			dbHandler.Lock()
 			defer dbHandler.Unlock()
 
+			var providers map[string]models.Provider
+			if r.Config != nil {
+				providers = r.Config.Providers
+			}
+			localProvider := models.LocalProviderForReset(providers, provider)
+
 			var krh *models.KeysRegistrationHelper
 			var rm *registry.RegistryManager
-			if err := models.WithLocalProviderExtensionReset(provider, func() error {
+			if err := localProvider.WithExtensionReset(func() error {
 				if r.Log != nil {
 					r.Log.Info("Dropping Meshery Database")
 				}
@@ -188,8 +194,8 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 					return err
 				}
 
-				if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
-					if err := lp.SeedDefaultOrganization(); err != nil {
+				if localProvider != nil {
+					if err := localProvider.SeedDefaultOrganization(); err != nil {
 						if r.Log != nil {
 							r.Log.Error(err)
 						}
@@ -208,8 +214,8 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 					krh.SeedKeys(viper.GetString("KEYS_PATH"))
 				})
 				models.RunSeedStage(r.Log, "content", func() {
-					if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-						lp.SeedContent(r.Log)
+					if localProvider != nil {
+						localProvider.SeedContent(r.Log)
 					}
 				})
 				models.RunSeedStage(r.Log, "models", func() {
