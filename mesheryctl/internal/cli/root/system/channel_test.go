@@ -76,27 +76,39 @@ func TestViewCmd(t *testing.T) {
 func TestViewChannelCmd_AllContextValidation(t *testing.T) {
 	tests := []struct {
 		name               string
+		overrideCurrentCtx bool
 		currentContext     string
 		args               []string
 		wantErr            bool
-		wantCurrentContext string
+		wantErrContains    string
+		wantOutput         string
 	}{
 		{
-			name:    "given nonexistent --context with --all when channel view then return set context error without listing contexts",
-			args:    []string{"channel", "view", "--context", "missing", "--all"},
-			wantErr: true,
+			name:            "given nonexistent --context with --all when channel view then return set context error without listing contexts",
+			args:            []string{"channel", "view", "--context", "missing", "--all"},
+			wantErr:         true,
+			wantErrContains: "current context missing does not exist",
 		},
 		{
-			name:               "given valid --context with --all when channel view then list all contexts and report focused context",
-			args:               []string{"channel", "view", "-c", "gke", "--all"},
-			wantErr:            false,
-			wantCurrentContext: "gke",
+			name:       "given valid --context with --all when channel view then list all contexts and report focused context",
+			args:       []string{"channel", "view", "-c", "gke", "--all"},
+			wantOutput: "Context: gke\nChannel: stable\nVersion: latest\n\nContext: local\nChannel: stable\nVersion: latest\n\nCurrent Context: gke\n",
 		},
 		{
-			name:           "given nonexistent configured current-context with --all alone when channel view then return set context error",
-			currentContext: "missing",
-			args:           []string{"channel", "view", "--all"},
-			wantErr:        true,
+			name:               "given nonexistent configured current-context with --all alone when channel view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "missing",
+			args:               []string{"channel", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "current context missing does not exist",
+		},
+		{
+			name:               "given empty configured current-context with --all alone when channel view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "",
+			args:               []string{"channel", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "Valid context is not available in meshconfig",
 		},
 	}
 
@@ -104,7 +116,7 @@ func TestViewChannelCmd_AllContextValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			setupContextTestEnv(t)
 			t.Cleanup(BreakupFunc)
-			if tt.currentContext != "" {
+			if tt.overrideCurrentCtx {
 				viper.Set("current-context", tt.currentContext)
 				require.NoError(t, viper.WriteConfig())
 			}
@@ -117,16 +129,14 @@ func TestViewChannelCmd_AllContextValidation(t *testing.T) {
 			if tt.wantErr {
 				require.Error(t, execErr)
 				assert.Equal(t, ErrSetCurrentContextCode, meshkiterrors.GetCode(execErr))
-				assert.Contains(t, execErr.Error(), "current context missing does not exist")
+				assert.Contains(t, execErr.Error(), tt.wantErrContains)
 				assert.NotContains(t, buf.String(), "Context: local")
-				assert.NotContains(t, buf.String(), "Current Context: missing")
+				assert.NotContains(t, buf.String(), "Current Context:")
 				return
 			}
 
 			require.NoError(t, execErr)
-			assert.Contains(t, buf.String(), PrintChannelAndVersionToStdout(mctlCfg.Contexts["local"], "local"))
-			assert.Contains(t, buf.String(), PrintChannelAndVersionToStdout(mctlCfg.Contexts["gke"], "gke"))
-			assert.Contains(t, buf.String(), "Current Context: "+tt.wantCurrentContext+"\n")
+			assert.Equal(t, tt.wantOutput, buf.String())
 		})
 	}
 }
