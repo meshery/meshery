@@ -16,10 +16,10 @@ package environments
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-
 	"github.com/spf13/cobra"
 )
 
@@ -36,11 +36,21 @@ mesheryctl environment delete [environmentId]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+			err := utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+			utils.Log.Error(err)
+			return err
 		}
+
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", deleteUsageMsg))
 		}
+
+		if strings.TrimSpace(args[0]) == "" {
+			err := utils.ErrInvalidArgument(fmt.Errorf("[ Environment ID ] isn't specified\n\n%s", deleteUsageMsg))
+			utils.Log.Error(err)
+			return err
+		}
+
 		if !utils.IsUUID(args[0]) {
 			return utils.ErrInvalidUUID(fmt.Errorf("invalid environment ID: %s", args[0]))
 		}
