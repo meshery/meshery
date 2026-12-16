@@ -287,14 +287,16 @@ func isRunningInContainer() bool {
 	return !os.IsNotExist(err)
 }
 
+// SanitizeFileName inserts a "-*" temp-file wildcard before the final file
+// extension (or appends "-*" when no extension is present) for use as an
+// os.CreateTemp pattern.
 func SanitizeFileName(fileName string) string {
 	extensionIndex := strings.LastIndex(fileName, ".")
-	tempPath := strings.Split(fileName, "")
+	if extensionIndex < 0 {
+		return fileName + "-*"
+	}
 
-	finalPath := tempPath[:extensionIndex]
-	suffixPath := strings.Join(tempPath[(extensionIndex+1):len(fileName)], "")
-	finalPath = append(finalPath, "-*.", suffixPath)
-	return strings.Join(finalPath, "")
+	return fileName[:extensionIndex] + "-*." + fileName[extensionIndex+1:]
 }
 
 func GetComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
