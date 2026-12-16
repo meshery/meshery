@@ -11,7 +11,7 @@
 
 # meshery-operator
 
-![Version: 1.0.6](https://img.shields.io/badge/Version-1.0.6-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.0.6](https://img.shields.io/badge/AppVersion-1.0.6-informational?style=flat-square)
+![Version: 1.0.7](https://img.shields.io/badge/Version-1.0.7-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.0.7](https://img.shields.io/badge/AppVersion-1.0.7-informational?style=flat-square)
 
 Meshery Operator chart. Deploys the [meshery-operator](https://github.com/meshery/meshery-operator) manager, which reconciles the `Broker` (NATS) and `MeshSync` custom resources.
 
@@ -174,12 +174,13 @@ to opt out.
 | fullnameOverride | string | `"meshery-operator"` |  |
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.repository | string | `"meshery/meshery-operator"` |  |
-| image.tag | string | `"1.0.6"` | Pinned operator release, stamped by the sync workflow. Kept explicit because server-release chart publishing re-stamps appVersion with the server tag; empty falls back to the chart appVersion |
+| image.tag | string | `"1.0.7"` | Pinned operator release, stamped by the sync workflow. Kept explicit because server-release chart publishing re-stamps appVersion with the server tag; empty falls back to the chart appVersion |
 | imagePullSecrets | list | `[]` |  |
 | ingress.annotations | object | `{}` |  |
 | ingress.enabled | bool | `false` |  |
 | ingress.hosts[0].host | string | `"chart-example.local"` |  |
-| ingress.hosts[0].paths | list | `[]` |  |
+| ingress.hosts[0].paths | list | `[]` | Path strings (for example, `/metrics`). Each path routes to the operator Service on `service.port`, using the Service name resolved by the chart. |
+| ingress.pathType | string | `"ImplementationSpecific"` | On Kubernetes 1.18 and later, sets the [path matching type](https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types) for all hosts and paths. The chart omits this field on earlier versions. |
 | ingress.tls | list | `[]` |  |
 | leaderElection.enabled | bool | `true` | Leader election (adds the leases Role/RoleBinding and `--enable-leader-election`) |
 | meshery-broker.enabled | bool | `true` |  |
