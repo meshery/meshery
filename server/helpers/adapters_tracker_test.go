@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
 	"github.com/meshery/meshery/server/models"
 )
 
@@ -220,6 +222,170 @@ func TestExtractAdapterPort(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Fatalf("extractAdapterPort(%q) = %q, want %q", tt.location, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAdaptersTrackerLocationCanonicalization(t *testing.T) {
+	ctx := context.Background()
+	tracker := NewAdaptersTracker([]string{"  meshery-istio:010000  ", "http://meshery-istio:10000"})
+
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{
+		{Location: "meshery-istio:10000"},
+	})
+
+	tracker.AddAdapter(ctx, models.Adapter{
+		Name:     "meshery-linkerd",
+		Location: " https://[::1]:010001/status ",
+	})
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{
+		{Location: "meshery-istio:10000"},
+		{Name: "meshery-linkerd", Location: "[::1]:10001"},
+	})
+
+	// Removing using a non-canonical equivalent removes the canonicalized entry.
+	tracker.RemoveAdapter(ctx, models.Adapter{
+		Location: "  [::1]:10001  ",
+	})
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{
+		{Location: "meshery-istio:10000"},
+	})
+}
+
+func TestFindAdapterContainerID(t *testing.T) {
+	unrelatedWeb := container.Summary{
+		ID:    "web-1",
+		Names: []string{"/web-proxy"},
+		Image: "nginx:latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+	}
+	otherAdapter := container.Summary{
+		ID:    "linkerd-1",
+		Names: []string{"/meshery-linkerd-1700000000"},
+		Image: "meshery/meshery-linkerd:stable-latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+	}
+	canaryAdapter := container.Summary{
+		ID:    "canary-1",
+		Names: []string{"/meshery-istio-canary-1700000000"},
+		Image: "meshery/meshery-istio-canary:stable-latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+	}
+	udpOnlyAdapter := container.Summary{
+		ID:    "istio-udp",
+		Names: []string{"/meshery-istio-1700000000"},
+		Image: "meshery/meshery-istio:stable-latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "udp"}},
+	}
+	managedIstio := container.Summary{
+		ID:    "istio-managed",
+		Names: []string{"/meshery-istio-1700000001"},
+		Image: "meshery/meshery-istio:stable-latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+		NetworkSettings: &container.NetworkSettingsSummary{
+			Networks: map[string]*network.EndpointSettings{
+				"meshery_default": {Aliases: []string{"meshery-istio"}},
+			},
+		},
+	}
+	manualByImage := container.Summary{
+		ID:    "istio-manual-img",
+		Names: []string{"/custom-istio-container"},
+		Image: "ghcr.io/meshery/meshery-istio:v0.7.0",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+	}
+	manualByAlias := container.Summary{
+		ID:    "istio-manual-alias",
+		Names: []string{"/custom-container"},
+		Image: "custom/image:latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+		NetworkSettings: &container.NetworkSettingsSummary{
+			Networks: map[string]*network.EndpointSettings{
+				"meshery_default": {Aliases: []string{"meshery-istio"}},
+			},
+		},
+	}
+	signedSuffix := container.Summary{
+		ID:    "istio-signed-suffix",
+		Names: []string{"/meshery-istio--1700000000", "/meshery-istio-+1700000000"},
+		Image: "custom/image:latest",
+		Ports: []container.Port{{PublicPort: 10000, Type: "tcp"}},
+	}
+
+	tests := []struct {
+		name       string
+		containers []container.Summary
+		adapter    models.Adapter
+		port       string
+		wantID     string
+		wantErr    bool
+	}{
+		{
+			name:       "matches managed adapter and ignores unrelated containers on same port",
+			containers: []container.Summary{unrelatedWeb, otherAdapter, canaryAdapter, managedIstio},
+			adapter:    models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"},
+			port:       "10000",
+			wantID:     "istio-managed",
+		},
+		{
+			name:       "preserves unrelated container when target adapter is absent",
+			containers: []container.Summary{unrelatedWeb, otherAdapter, canaryAdapter},
+			adapter:    models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"},
+			port:       "10000",
+			wantErr:    true,
+		},
+		{
+			name:       "requires tcp port binding",
+			containers: []container.Summary{udpOnlyAdapter},
+			adapter:    models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"},
+			port:       "10000",
+			wantErr:    true,
+		},
+		{
+			name:       "matches manually started adapter container by image",
+			containers: []container.Summary{unrelatedWeb, manualByImage},
+			adapter:    models.Adapter{Name: "meshery-istio", Location: "http://meshery-istio:10000"},
+			port:       "10000",
+			wantID:     "istio-manual-img",
+		},
+		{
+			name:       "matches container by network alias alone",
+			containers: []container.Summary{unrelatedWeb, manualByAlias},
+			adapter:    models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"},
+			port:       "10000",
+			wantID:     "istio-manual-alias",
+		},
+		{
+			name:       "rejects signed container-name timestamp suffixes",
+			containers: []container.Summary{signedSuffix},
+			adapter:    models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"},
+			port:       "10000",
+			wantErr:    true,
+		},
+		{
+			name:       "rejects empty adapter name even when port matches",
+			containers: []container.Summary{managedIstio},
+			adapter:    models.Adapter{Name: "   ", Location: "meshery-istio:10000"},
+			port:       "10000",
+			wantErr:    true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotID, err := findAdapterContainerID(tt.containers, tt.adapter, tt.port)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("findAdapterContainerID() expected error, got ID %q", gotID)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("findAdapterContainerID() unexpected error: %v", err)
+			}
+			if gotID != tt.wantID {
+				t.Fatalf("findAdapterContainerID() = %q, want %q", gotID, tt.wantID)
 			}
 		})
 	}
