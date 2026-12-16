@@ -427,7 +427,9 @@ describe('EnvironmentCard', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Edit ${baseEnvironment.name}` })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: `Delete ${baseEnvironment.name}` }),
+    ).toBeInTheDocument();
   });
 });
