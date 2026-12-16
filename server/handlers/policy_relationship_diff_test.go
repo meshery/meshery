@@ -147,7 +147,7 @@ func TestProjectEvaluationRelationshipDiff(t *testing.T) {
 		Relationships: []*policyrelationship.RelationshipDefinition{unchanged, &updated, added, newTombstone, &removedTombstone},
 	}}
 
-	projectEvaluationDiff(&response, []*policyrelationship.RelationshipDefinition{unchanged, original, removed, alreadyDeleted})
+	projectEvaluationDiff(&response, []*policyrelationship.RelationshipDefinition{unchanged, original, removed, alreadyDeleted}, nil)
 
 	require.Len(t, response.Design.Relationships, 3)
 	require.Equal(t, &updated, response.Design.Relationships[0])

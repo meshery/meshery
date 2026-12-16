@@ -465,6 +465,7 @@ func (h *Handler) EvaluateDesign(
 	options := relationshipPolicyEvalPayload.Options
 	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
 
+	hydratedAdditionIDs := make(map[legacycoremodel.Uuid]bool)
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
 	if h.registryManager != nil {
@@ -503,6 +504,11 @@ func (h *Handler) EvaluateDesign(
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
 		_ = processEvaluationResponse(h.registryManager, &evaluationResponse)
+		if returnDiffOnly {
+			for _, comp := range evaluationResponse.Trace.ComponentsAdded {
+				hydratedAdditionIDs[comp.ID] = true
+			}
+		}
 		evaluationResponse.Trace = savedTrace
 
 		evaluatedAliases := ResolveAliasesInDesign(evaluationResponse.Design)
@@ -540,7 +546,7 @@ func (h *Handler) EvaluateDesign(
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
 
 	if returnDiffOnly {
-		projectEvaluationDiff(&lastEvaluationResponse, inputRelationships)
+		projectEvaluationDiff(&lastEvaluationResponse, inputRelationships, hydratedAdditionIDs)
 	}
 
 	// dehydrate the design file components to remove unnecessary details.
@@ -566,7 +572,7 @@ func (h *Handler) EvaluateDesign(
 
 // projectEvaluationDiff runs after the final pass. Rego does not populate the
 // relationship trace, so use the evaluated design to determine the net changes.
-func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*relationship.RelationshipDefinition) {
+func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*relationship.RelationshipDefinition, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) {
 	isActive := func(rel *relationship.RelationshipDefinition) bool {
 		return rel != nil && (rel.Status == nil || *rel.Status != relationship.Deleted)
 	}
@@ -597,13 +603,9 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*rel
 	}
 	response.Design.Relationships = changed
 
-	addedIDs := make(map[legacycoremodel.Uuid]bool, len(response.Trace.ComponentsAdded))
-	for _, comp := range response.Trace.ComponentsAdded {
-		addedIDs[comp.ID] = true
-	}
 	components := []*component.ComponentDefinition{}
 	for _, comp := range response.Design.Components {
-		if comp != nil && addedIDs[comp.ID] {
+		if comp != nil && hydratedAdditionIDs[comp.ID] {
 			components = append(components, comp)
 		}
 	}
