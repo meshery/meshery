@@ -15,6 +15,7 @@
 package system
 
 import (
+	"strings"
 	"testing"
 
 	v1core "k8s.io/api/core/v1"
@@ -33,7 +34,7 @@ func podFixture(name string, phase v1core.PodPhase, ready bool) v1core.Pod {
 			Conditions: []v1core.PodCondition{{Type: v1core.PodReady, Status: status}},
 		},
 	}
-	if name == "meshery-operator-0" {
+	if strings.HasPrefix(name, "meshery-operator") {
 		controller := true
 		pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Controller: &controller}}
 		pod.Spec.Containers = []v1core.Container{{Image: "meshery/meshery-operator"}}
