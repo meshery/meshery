@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -169,26 +168,7 @@ func TestStopCmdCancelsInFlightKubernetesDelete(t *testing.T) {
 	}))
 	defer server.Close()
 
-	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
-	require.NoError(t, os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-- name: test
-  cluster:
-    server: %s
-contexts:
-- name: test
-  context:
-    cluster: test
-    user: test
-current-context: test
-users:
-- name: test
-  user: {}
-`, server.URL)), 0600))
-	t.Setenv("KUBECONFIG", kubeconfig)
-	t.Setenv("KUBERNETES_SERVICE_HOST", "")
-	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+	utils.UseFakeKubeconfig(t, server.URL)
 
 	oldCurrentContext, oldContexts := viper.Get("current-context"), viper.Get("contexts")
 	oldSilent, oldForce, oldTemp, oldLogger := utils.SilentFlag, forceDelete, tempContext, utils.Log
