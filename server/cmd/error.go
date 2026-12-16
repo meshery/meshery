@@ -19,7 +19,7 @@ const (
 	ErrClosingDatabaseInstanceCode                = "meshery-server-1011"
 	ErrInitializingRegistryManagerCode            = "meshery-server-1012"
 	ErrInitializingKeysRegistrationCode           = "meshery-server-1013"
-	ErrInvalidGuestModeConfigCode                 = "meshery-server-1526"
+	ErrInvalidGuestModeConfigCode                 = "meshery-server-1530"
 	ErrGuestModeWithLocalProviderCode             = "meshery-server-1529"
 )
 

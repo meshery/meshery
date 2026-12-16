@@ -8203,23 +8203,6 @@
       ]
     },
     {
-      "code": "meshery-server-1526",
-      "moniker": "ErrInvalidGuestModeConfigCode",
-      "component": {
-        "name": "meshery-server",
-        "type": "component"
-      },
-      "numericCode": "1526",
-      "severity": "fatal",
-      "shortDescription": "Guest mode is configured incorrectly",
-      "probableCause": [
-        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes"
-      ],
-      "suggestedRemediation": [
-        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"
-      ]
-    },
-    {
       "code": "meshery-server-1527",
       "moniker": "ErrGuestNotAllowedCode",
       "component": {
@@ -8270,6 +8253,23 @@
       ],
       "suggestedRemediation": [
         "Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"
+      ]
+    },
+    {
+      "code": "meshery-server-1530",
+      "moniker": "ErrInvalidGuestModeConfigCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1530",
+      "severity": "fatal",
+      "shortDescription": "Guest mode is configured incorrectly",
+      "probableCause": [
+        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes"
+      ],
+      "suggestedRemediation": [
+        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"
       ]
     }
   ],
