@@ -143,9 +143,13 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	}
 	order := q.Get("order")
 	search := q.Get("search")
-	// The generated client sends the canonical camelCase pageSize; keep
-	// page_size as a legacy fallback so older callers keep working.
+	// The generated client sends the canonical camelCase pageSize. The OpenAPI
+	// contract also documents pagesize as its deprecated alias, and page_size
+	// is kept as an older fallback so callers that adopted it keep working.
 	pageSizeParam, pageSizeName := q.Get("pageSize"), "pageSize"
+	if pageSizeParam == "" {
+		pageSizeParam, pageSizeName = q.Get("pagesize"), "pagesize"
+	}
 	if pageSizeParam == "" {
 		pageSizeParam, pageSizeName = q.Get("page_size"), "page_size"
 	}
@@ -154,12 +158,17 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 		writeMeshkitError(w, ErrInvalidPagingParam(pageSizeName, pageSizeParam), http.StatusBadRequest)
 		return
 	}
-	// A malformed legacy alias is still a malformed request, even when the
-	// camelCase spelling is present and takes precedence.
-	if alias := q.Get("page_size"); alias != "" && pageSizeName != "page_size" {
-		if _, aliasErr := strconv.Atoi(alias); aliasErr != nil {
-			writeMeshkitError(w, ErrInvalidPagingParam("page_size", alias), http.StatusBadRequest)
-			return
+	// A malformed alias is still a malformed request, even when a
+	// higher-precedence spelling is present and selected.
+	for _, aliasParam := range []string{"pagesize", "page_size"} {
+		if aliasParam == pageSizeName {
+			continue
+		}
+		if alias := q.Get(aliasParam); alias != "" {
+			if _, aliasErr := strconv.Atoi(alias); aliasErr != nil {
+				writeMeshkitError(w, ErrInvalidPagingParam(aliasParam, alias), http.StatusBadRequest)
+				return
+			}
 		}
 	}
 

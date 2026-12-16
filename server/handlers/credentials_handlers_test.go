@@ -728,6 +728,8 @@ func TestGetUserCredentials_RejectsNonNumericPaging(t *testing.T) {
 		{"non-numeric pageSize", "page=1&pageSize=xyz", "pageSize", "xyz"},
 		{"non-numeric page_size", "page=1&page_size=xyz", "page_size", "xyz"},
 		{"non-numeric legacy alias next to pageSize", "pageSize=20&page_size=xyz", "page_size", "xyz"},
+		{"non-numeric deprecated pagesize", "page=1&pagesize=abc", "pagesize", "abc"},
+		{"non-numeric pagesize next to pageSize", "pageSize=20&pagesize=abc", "pagesize", "abc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
@@ -772,6 +774,8 @@ func TestGetUserCredentials_PagingDefaultsAndPrecedence(t *testing.T) {
 		{"empty paging values", "page=&pageSize=", 0, 10},
 		{"valid page and pageSize", "page=2&pageSize=25", 2, 25},
 		{"pageSize wins over page_size", "pageSize=20&page_size=5", 0, 20},
+		{"deprecated pagesize is honoured", "pagesize=30", 0, 25},
+		{"pageSize wins over pagesize", "pageSize=20&pagesize=5", 0, 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
