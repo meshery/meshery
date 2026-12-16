@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -75,5 +77,44 @@ func TestSplitAndTrim(t *testing.T) {
 				t.Errorf("SplitAndTrim(%q, %q) = %#v, want %#v", tc.in, tc.sep, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestWriteSVGHelperRejectsPathTraversal(t *testing.T) {
+	root := t.TempDir()
+	workingDir := filepath.Join(root, "server", "cmd") // UI is relative to cmd/main.go
+	if err := os.MkdirAll(workingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(workingDir)
+	saved := UISVGPaths
+	UISVGPaths = nil
+	t.Cleanup(func() { UISVGPaths = saved })
+
+	outside := filepath.Join(root, "outside")
+	marker := filepath.Join(outside, "keep.txt")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A model name or file name that climbs out of the asset directory.
+	writeSVGHelper("<svg/>", "", "", "../../../../../outside", "component")
+	writeSVGHelper("<svg/>", "", "", "model", "../../../../../../../outside/keep")
+	DeleteSVGsFromFileSystem()
+
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "keep" {
+		t.Fatalf("SVG cleanup removed a directory outside the asset directory: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep-color.svg")); !os.IsNotExist(err) {
+		t.Fatalf("SVG written outside the asset directory: %v", err)
+	}
+
+	writeSVGHelper("<svg/>", "", "", "model", "component")
+	valid := filepath.Join(workingDir, "..", "..", "ui", "public", "static", "img", "meshmodels", "model", "color", "component-color.svg")
+	if _, err := os.Stat(valid); err != nil {
+		t.Fatalf("valid SVG not written inside the asset directory: %v", err)
 	}
 }
