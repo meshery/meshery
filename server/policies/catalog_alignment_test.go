@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/storage/inmem"
 )
@@ -648,7 +651,7 @@ type designResult struct {
 	opaFps []relFingerprint
 	diff   relDiff
 
-	goActions []PolicyAction
+	goActions []pattern.Action
 
 	goTime  time.Duration
 	opaTime time.Duration
@@ -757,8 +760,47 @@ func speedup(goTime, opaTime time.Duration) string {
 	return fmt.Sprintf("%.1fx", float64(opaTime)/float64(goTime))
 }
 
+// seededRelationshipDefinitions returns the relationship definitions the
+// server seeds into the registry, both as generic maps for OPA's data
+// document and as typed definitions for the Go engine.
+func seededRelationshipDefinitions(t *testing.T) ([]any, []*relationship.RelationshipDefinition) {
+	t.Helper()
+	var asMaps []any
+	var typed []*relationship.RelationshipDefinition
+	root := repoRoot(t)
+	for _, defDir := range seededModelDefDirs(t, root) {
+		paths, err := filepath.Glob(filepath.Join(defDir.dir, "relationships", "*.json"))
+		if err != nil {
+			t.Fatalf("listing relationships in %s: %v", defDir.dir, err)
+		}
+		for _, path := range paths {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading %s: %v", path, err)
+			}
+			var asMap map[string]any
+			if err := json.Unmarshal(raw, &asMap); err != nil {
+				t.Fatalf("parsing %s: %v", path, err)
+			}
+			var definition relationship.RelationshipDefinition
+			if err := json.Unmarshal(raw, &definition); err != nil {
+				t.Fatalf("parsing %s as a relationship definition: %v", path, err)
+			}
+			asMaps = append(asMaps, asMap)
+			typed = append(typed, &definition)
+		}
+	}
+	if len(typed) == 0 {
+		t.Fatalf("no seeded relationship definitions found under %s", filepath.Join(root, "models"))
+	}
+	return asMaps, typed
+}
+
 // TestCatalogAlignment evaluates catalog designs through both engines,
 // comparing internal behavior (per-relationship diff) and performance.
+// Both engines get the relationship definitions the server seeds, as they
+// do on a deployed server: the Go engine through EvaluateDesign, and OPA
+// through data.relationships.
 func TestCatalogAlignment(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping catalog alignment test in short mode")
@@ -771,6 +813,8 @@ func TestCatalogAlignment(t *testing.T) {
 	log, _ := logger.New("catalog-alignment", logger.Options{Format: logger.SyslogLogFormat})
 	goEngine := NewGoEngine(log)
 	opaModules := loadOPAModules(t)
+	registeredMaps, registeredRelationships := seededRelationshipDefinitions(t)
+	store := inmem.NewFromObject(map[string]any{"relationships": registeredMaps})
 
 	var results []designResult
 	var totalGoTime, totalOPATime time.Duration
@@ -780,29 +824,27 @@ func TestCatalogAlignment(t *testing.T) {
 		comps := countComponents(design)
 		rels := countRelationships(design)
 
-		if rels == 0 {
-			continue
-		}
-
 		// --- Go engine ---
 		// Convert the map-based design to typed structs for the Go engine.
 		typedDesign, convErr := mapToPatternFile(design)
 		if convErr != nil {
 			continue
 		}
-		relsInScope := typedDesign.Relationships
 		goStart := time.Now()
-		goTypedDesign, goActions := goEngine.evaluate(deepCopyDesign(typedDesign), relsInScope)
+		goResponse, goErr := goEngine.EvaluateDesign(*deepCopyDesign(typedDesign), registeredRelationships)
 		goTime := time.Since(goStart)
 		totalGoTime += goTime
+		if goErr != nil {
+			t.Errorf("Go engine failed on %s: %v", cd.name, goErr)
+			continue
+		}
 
-		goFps := fingerprintTypedDesignRels(goTypedDesign)
+		goFps := fingerprintTypedDesignRels(&goResponse.Design)
+		goActions := goResponse.Actions
 
 		// --- OPA engine ---
 		// Run eval in a goroutine so a hung OPA goroutine (e.g. ast.Compare
 		// infinite recursion on cyclic data) doesn't block the whole test.
-		opaData := map[string]any{"relationships": getMapSlice(design, "relationships")}
-		store := inmem.NewFromObject(opaData)
 		opts := append(opaModules,
 			rego.Query("data.relationship_evaluation_policy.evaluate"),
 			rego.Input(design),
