@@ -1,0 +1,440 @@
+{
+  "id": "303a263a-13ec-49c1-a4a7-a617cc76bc6b",
+  "name": "Gemma 7B SageMaker Inference Endpoint",
+  "schemaVersion": "designs.meshery.io/v1beta3",
+  "version": "0.0.19",
+  "components": [
+    {
+      "id": "1ab62e3d-266a-40f0-83a8-ac7492fcf012",
+      "schemaVersion": "components.meshery.io/v1beta2",
+      "version": "v1.0.0",
+      "displayName": "gemma-7b",
+      "description": "",
+      "format": "JSON",
+      "model": null,
+      "modelReference": {
+        "displayName": "AWS SageMaker",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "model": {
+          "version": "v1.12.0"
+        },
+        "name": "aws-sagemaker-controller",
+        "registrant": {
+          "kind": "github"
+        },
+        "version": "v1.0.0"
+      },
+      "styles": {
+        "background-opacity": 1,
+        "body-text": "",
+        "body-text-color": "#808080",
+        "body-text-font-family": "Qanelas Soft",
+        "body-text-font-size": 12,
+        "body-text-font-weight": "400",
+        "body-text-horizontal-align": "center",
+        "body-text-text-decoration": "none",
+        "body-text-vertical-align": "center",
+        "border-width": 0,
+        "height": 24,
+        "opacity": 1,
+        "padding": 6,
+        "position": {
+          "x": 973.9279857815658,
+          "y": 474.44661512985556
+        },
+        "primaryColor": "#01A88D",
+        "secondaryColor": "#00D3A9",
+        "shape": "rectangle",
+        "svgColor": "ui/public/static/img/meshmodels/aws-sagemaker-controller/color/model-color.svg",
+        "svgComplete": "",
+        "svgWhite": "ui/public/static/img/meshmodels/aws-sagemaker-controller/white/model-white.svg",
+        "width": 24,
+        "z-index": 4
+      },
+      "capabilities": null,
+      "status": "enabled",
+      "metadata": {
+        "configurationUISchema": "",
+        "genealogy": "",
+        "instanceDetails": null,
+        "isAnnotation": false,
+        "isNamespaced": true,
+        "published": false,
+        "source_uri": "git://github.com/aws-controllers-k8s/sagemaker-controller/main/helm"
+      },
+      "configuration": {
+        "displayName": [
+          {
+            "modelName": "gemma-7b"
+          }
+        ],
+        "metadata": {
+          "name": "gemma-7b",
+          "namespace": "default"
+        },
+        "spec": {
+          "modelName": "gemma-7b"
+        }
+      },
+      "component": {
+        "version": "sagemaker.services.k8s.aws/v1alpha1",
+        "kind": "Model",
+        "schema": ""
+      },
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z"
+    },
+    {
+      "id": "5e7382b8-30f5-48f2-a518-f223a71294f4",
+      "schemaVersion": "components.meshery.io/v1beta2",
+      "version": "v1.0.0",
+      "displayName": "gemma-7b-endpoint-config",
+      "description": "",
+      "format": "JSON",
+      "model": null,
+      "modelReference": {
+        "displayName": "AWS SageMaker",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "model": {
+          "version": "v1.12.0"
+        },
+        "name": "aws-sagemaker-controller",
+        "registrant": {
+          "kind": "github"
+        },
+        "version": "v1.0.0"
+      },
+      "styles": {
+        "background-opacity": 1,
+        "body-text": "",
+        "body-text-color": "#808080",
+        "body-text-font-family": "Qanelas Soft",
+        "body-text-font-size": 12,
+        "body-text-font-weight": "400",
+        "body-text-horizontal-align": "center",
+        "body-text-text-decoration": "none",
+        "body-text-vertical-align": "center",
+        "border-width": 0,
+        "height": 24,
+        "opacity": 1,
+        "padding": 6,
+        "position": {
+          "x": 1037.1033880436792,
+          "y": 504.4796473492272
+        },
+        "primaryColor": "#01A88D",
+        "secondaryColor": "#00D3A9",
+        "shape": "rectangle",
+        "svgColor": "ui/public/static/img/meshmodels/aws-sagemaker-controller/color/endpointconfig-color.svg",
+        "svgComplete": "",
+        "svgWhite": "ui/public/static/img/meshmodels/aws-sagemaker-controller/white/endpointconfig-white.svg",
+        "width": 24,
+        "z-index": 5
+      },
+      "capabilities": null,
+      "status": "enabled",
+      "metadata": {
+        "configurationUISchema": "",
+        "genealogy": "",
+        "instanceDetails": null,
+        "isAnnotation": false,
+        "isNamespaced": true,
+        "published": false,
+        "source_uri": "git://github.com/aws-controllers-k8s/sagemaker-controller/main/helm"
+      },
+      "configuration": {
+        "metadata": {
+          "name": "gemma-7b-endpoint-config",
+          "namespace": "default"
+        },
+        "spec": {
+          "endpointConfigName": "gemma-7b-endpoint-config",
+          "productionVariants": [
+            {
+              "modelName": "gemma-7b"
+            }
+          ]
+        }
+      },
+      "component": {
+        "version": "sagemaker.services.k8s.aws/v1alpha1",
+        "kind": "EndpointConfig",
+        "schema": ""
+      },
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z"
+    },
+    {
+      "id": "6207f550-069b-4265-9da2-48d5f7ec138a",
+      "schemaVersion": "components.meshery.io/v1beta2",
+      "version": "v1.0.0",
+      "displayName": "gemma-7b-endpoint",
+      "description": "",
+      "format": "JSON",
+      "model": null,
+      "modelReference": {
+        "displayName": "AWS SageMaker",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "model": {
+          "version": "v1.12.0"
+        },
+        "name": "aws-sagemaker-controller",
+        "registrant": {
+          "kind": "github"
+        },
+        "version": "v1.0.0"
+      },
+      "styles": {
+        "background-opacity": 1,
+        "body-text": "",
+        "body-text-color": "#808080",
+        "body-text-font-family": "Qanelas Soft",
+        "body-text-font-size": 12,
+        "body-text-font-weight": "400",
+        "body-text-horizontal-align": "center",
+        "body-text-text-decoration": "none",
+        "body-text-vertical-align": "center",
+        "border-width": 0,
+        "height": 24,
+        "opacity": 1,
+        "padding": 6,
+        "position": {
+          "x": 1135.1723502416394,
+          "y": 450.27988953032826
+        },
+        "primaryColor": "#01A88D",
+        "secondaryColor": "#00D3A9",
+        "shape": "rectangle",
+        "svgColor": "ui/public/static/img/meshmodels/aws-sagemaker-controller/color/endpoint-color.svg",
+        "svgComplete": "",
+        "svgWhite": "ui/public/static/img/meshmodels/aws-sagemaker-controller/white/endpoint-white.svg",
+        "width": 24,
+        "z-index": 6
+      },
+      "capabilities": null,
+      "status": "enabled",
+      "metadata": {
+        "configurationUISchema": "",
+        "genealogy": "",
+        "instanceDetails": null,
+        "isAnnotation": false,
+        "isNamespaced": true,
+        "published": false,
+        "source_uri": "git://github.com/aws-controllers-k8s/sagemaker-controller/main/helm"
+      },
+      "configuration": {
+        "metadata": {
+          "name": "gemma-7b-endpoint",
+          "namespace": "default"
+        },
+        "spec": {
+          "endpointConfigName": "gemma-7b-endpoint-config",
+          "endpointName": "gemma-7b-endpoint"
+        }
+      },
+      "component": {
+        "version": "sagemaker.services.k8s.aws/v1alpha1",
+        "kind": "Endpoint",
+        "schema": ""
+      },
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z"
+    }
+  ],
+  "relationships": [
+    {
+      "id": "cf53c8c5-7d74-5718-ab3a-fafe166ac5d0",
+      "evaluationQuery": "",
+      "kind": "edge",
+      "metadata": {
+        "description": "",
+        "isAnnotation": false,
+        "styles": {
+          "primaryColor": "",
+          "svgColor": "",
+          "svgWhite": ""
+        }
+      },
+      "model": {
+        "displayName": "AWS SageMaker",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "model": {
+          "version": "v1.12.0"
+        },
+        "name": "aws-sagemaker-controller",
+        "registrant": {
+          "kind": "github"
+        },
+        "version": "v1.0.0"
+      },
+      "schemaVersion": "relationships.meshery.io/v1beta2",
+      "selectors": [
+        {
+          "allow": {
+            "from": [
+              {
+                "id": "6207f550-069b-4265-9da2-48d5f7ec138a",
+                "kind": "Endpoint",
+                "match": {},
+                "matchStrategyMatrix": null,
+                "model": {
+                  "displayName": "",
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "model": {
+                    "version": ""
+                  },
+                  "name": "aws-sagemaker-controller",
+                  "registrant": {
+                    "kind": "github"
+                  },
+                  "version": ""
+                },
+                "patch": {
+                  "mutatorRef": [
+                    [
+                      "configuration",
+                      "spec",
+                      "endpointConfigName"
+                    ]
+                  ],
+                  "patchStrategy": "replace"
+                }
+              }
+            ],
+            "to": [
+              {
+                "id": "5e7382b8-30f5-48f2-a518-f223a71294f4",
+                "kind": "EndpointConfig",
+                "match": {},
+                "matchStrategyMatrix": null,
+                "model": {
+                  "displayName": "",
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "model": {
+                    "version": ""
+                  },
+                  "name": "aws-sagemaker-controller",
+                  "registrant": {
+                    "kind": "github"
+                  },
+                  "version": ""
+                },
+                "patch": {
+                  "mutatedRef": [
+                    [
+                      "displayName"
+                    ]
+                  ],
+                  "patchStrategy": "replace"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "subType": "reference",
+      "status": "approved",
+      "type": "non-binding",
+      "version": "v1.0.0"
+    },
+    {
+      "id": "c95117bf-b531-4bd3-8742-b3e530096261",
+      "evaluationQuery": null,
+      "kind": "edge",
+      "metadata": {
+        "description": "",
+        "isAnnotation": false,
+        "styles": {
+          "primaryColor": "",
+          "svgColor": "",
+          "svgWhite": ""
+        }
+      },
+      "model": {
+        "displayName": "AWS SageMaker",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "model": {
+          "version": "v1.12.0"
+        },
+        "name": "aws-sagemaker-controller",
+        "registrant": {
+          "kind": "github"
+        },
+        "version": "v1.0.0"
+      },
+      "schemaVersion": "",
+      "selectors": [
+        {
+          "allow": {
+            "from": [
+              {
+                "id": "5e7382b8-30f5-48f2-a518-f223a71294f4",
+                "kind": "EndpointConfig",
+                "match": {},
+                "matchStrategyMatrix": null,
+                "model": {
+                  "displayName": "",
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "model": {
+                    "version": ""
+                  },
+                  "name": "aws-sagemaker-controller",
+                  "registrant": {
+                    "kind": "github"
+                  },
+                  "version": ""
+                },
+                "patch": {
+                  "mutatorRef": [
+                    [
+                      "configuration",
+                      "spec",
+                      "productionVariants"
+                    ]
+                  ],
+                  "patchStrategy": "replace"
+                }
+              }
+            ],
+            "to": [
+              {
+                "id": "1ab62e3d-266a-40f0-83a8-ac7492fcf012",
+                "kind": "Model",
+                "match": {},
+                "matchStrategyMatrix": null,
+                "model": {
+                  "displayName": "",
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "model": {
+                    "version": ""
+                  },
+                  "name": "aws-sagemaker-controller",
+                  "registrant": {
+                    "kind": "github"
+                  },
+                  "version": ""
+                },
+                "patch": {
+                  "mutatedRef": [
+                    [
+                      "displayName"
+                    ]
+                  ],
+                  "patchStrategy": "replace"
+                }
+              }
+            ]
+          },
+          "deny": {
+            "from": [],
+            "to": []
+          }
+        }
+      ],
+      "subType": "reference",
+      "status": "pending",
+      "type": "non-binding",
+      "version": ""
+    }
+  ]
+}

@@ -313,7 +313,7 @@ mesheryctl system context view --all
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", contextViewUsageMsg))
 		}
 		isContextSpecified := len(args) > 0 || (cmd != nil && cmd.Flags().Changed("context"))
-		isAllSpecified := contextViewFlags.All || (cmd != nil && cmd.Flags().Changed("all"))
+		isAllSpecified := contextViewFlags.All
 		if isAllSpecified && isContextSpecified {
 			return utils.ErrInvalidArgument(fmt.Errorf("--all flag cannot be used when context name is specified\n\n%s", contextViewUsageMsg))
 		}
@@ -401,7 +401,7 @@ var linkDocContextSwitch = map[string]string{
 var switchContextCmd = &cobra.Command{
 	Use:   "switch context-name",
 	Short: "Switch context",
-	Long: `Configure mesheryctl to actively use one one context vs. another context.
+	Long: `Configure mesheryctl to actively use one context vs. another context.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/context/switch`,
 	Example: `
 // Switch to context named "sample"

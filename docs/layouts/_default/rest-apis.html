@@ -3,132 +3,15 @@
 
 {{ define "main" }}
 {{ .Content }}
-{{ $data := .Params.data }}
-{{ $spec := index site.Data $data }}
-{{ if not $spec }}
-  {{ $spec = .Params }}
-{{ end }}
-
-{{ $components := index $spec "components" | default dict }}
-{{ $securitySchemes := index $components "securitySchemes" | default dict }}
-{{ $tagGroups := index $spec "x-tagGroups" | default (slice) }}
-{{ $schemaURL := "https://raw.githubusercontent.com/meshery/meshery/master/docs/data/openapi.yml" }}
-{{ $defaultOssServer := dict
-  "url" "http://localhost:9081"
-  "description" "Meshery Server default URL"
-}}
-{{ $tagIndex := dict }}
-{{ range $spec.tags }}
-  {{ $tagIndex = merge $tagIndex (dict .name .) }}
-{{ end }}
-
-{{ $methodOrder := slice "get" "post" "put" "patch" "delete" "options" "head" }}
-{{ $operations := slice }}
-{{ $tagCounts := dict }}
-
-{{ range $path, $route := $spec.paths }}
-  {{ range $methodOrder }}
-    {{ $method := . }}
-    {{ with index $route $method }}
-      {{ $operation := . }}
-      {{ if partial "rest-apis/is-operation-included.html" $operation }}
-        {{ $servers := index $operation "servers" | default (index $route "servers") | default ($spec.servers | default (slice)) }}
-        {{ $tagName := "Ungrouped" }}
-        {{ with $operation.tags }}
-          {{ $tagName = index . 0 }}
-        {{ end }}
-        {{ $tagMeta := partial "rest-apis/tag-meta.html" (dict "name" $tagName "tags" $tagIndex) }}
-        {{ $pathSlug := replaceRE "[{}]" "" $path }}
-        {{ $pathSlug = replaceRE "[^a-zA-Z0-9]+" "-" $pathSlug }}
-        {{ $pathSlug = lower $pathSlug }}
-        {{ $pathSlug = replaceRE "^-+|-+$" "" $pathSlug }}
-        {{ if eq $pathSlug "" }}
-          {{ $pathSlug = "root" }}
-        {{ end }}
-        {{ $operationID := printf "%s-%s" $method $pathSlug }}
-        {{ $operations = $operations | append (dict
-          "id" $operationID
-          "pathId" $pathSlug
-          "path" $path
-          "method" $method
-          "summary" ($operation.summary | default $path)
-          "description" $operation.description
-          "tag" $tagName
-          "tagLabel" (index $tagMeta "label")
-          "tagDescription" (index $tagMeta "description")
-          "servers" $servers
-          "data" $operation
-        ) }}
-        {{ $count := index $tagCounts $tagName | default 0 }}
-        {{ $tagCounts = merge $tagCounts (dict $tagName (add $count 1)) }}
-      {{ end }}
-    {{ end }}
-  {{ end }}
-{{ end }}
-
-{{ $orderedTags := slice }}
-{{ range $tagGroup := $tagGroups }}
-  {{ range $tagName := ($tagGroup.tags | default (slice)) }}
-    {{ if and (gt ((index $tagCounts $tagName) | default 0) 0) (not (in $orderedTags $tagName)) }}
-      {{ $orderedTags = $orderedTags | append $tagName }}
-    {{ end }}
-  {{ end }}
-{{ end }}
-{{ range $spec.tags }}
-  {{ $tagName := .name }}
-  {{ if and (gt ((index $tagCounts $tagName) | default 0) 0) (not (in $orderedTags $tagName)) }}
-    {{ $orderedTags = $orderedTags | append $tagName }}
-  {{ end }}
-{{ end }}
-{{ range $operations }}
-  {{ if not (in $orderedTags .tag) }}
-    {{ $orderedTags = $orderedTags | append .tag }}
-  {{ end }}
-{{ end }}
-
-{{ $baseTagLabels := dict }}
-{{ $baseTagLabelCounts := dict }}
-{{ range $tagName := $orderedTags }}
-  {{ $tagMeta := partial "rest-apis/tag-meta.html" (dict "name" $tagName "tags" $tagIndex) }}
-  {{ $baseLabel := index $tagMeta "label" | default "Ungrouped" }}
-  {{ $baseTagLabels = merge $baseTagLabels (dict $tagName $baseLabel) }}
-  {{ $baseCount := index $baseTagLabelCounts $baseLabel | default 0 }}
-  {{ $baseTagLabelCounts = merge $baseTagLabelCounts (dict $baseLabel (add $baseCount 1)) }}
-{{ end }}
-
-{{ $tagLabels := dict }}
-{{ $sortedTagEntries := slice }}
-{{ range $tagName := $orderedTags }}
-  {{ $baseLabel := index $baseTagLabels $tagName | default "Ungrouped" }}
-  {{ $resolvedLabel := $baseLabel }}
-  {{ if gt (index $baseTagLabelCounts $baseLabel | default 0) 1 }}
-    {{ $parts := split $tagName "_" }}
-    {{ $suffixParts := after 1 $parts }}
-    {{ $suffixLabel := delimit $suffixParts " " }}
-    {{ if ne $suffixLabel "" }}
-      {{ $suffixLabel = $suffixLabel | title }}
-    {{ end }}
-    {{ if and (ne $suffixLabel "") (ne (lower $suffixLabel) (lower $baseLabel)) }}
-      {{ $resolvedLabel = printf "%s %s" $baseLabel $suffixLabel }}
-    {{ end }}
-  {{ end }}
-  {{ $tagLabels = merge $tagLabels (dict $tagName $resolvedLabel) }}
-  {{ $sortedTagEntries = $sortedTagEntries | append (dict
-    "name" $tagName
-    "label" $resolvedLabel
-  ) }}
-{{ end }}
-{{ $sortedTagEntries = sort $sortedTagEntries "label" }}
-{{ $orderedTags = slice }}
-{{ range $sortedTagEntries }}
-  {{ $orderedTags = $orderedTags | append .name }}
-{{ end }}
-
-{{ $normalizedOperations := slice }}
-{{ range $operations }}
-  {{ $normalizedOperations = $normalizedOperations | append (merge . (dict "tagLabel" ((index $tagLabels .tag) | default .tagLabel))) }}
-{{ end }}
-{{ $operations = $normalizedOperations }}
+{{ $api := partialCached "rest-apis/operations.html" . .RelPermalink }}
+{{ $operations := $api.operations }}
+{{ $orderedTags := $api.orderedTags }}
+{{ $tagLabels := $api.tagLabels }}
+{{ $tagCounts := $api.tagCounts }}
+{{ $tagGroups := $api.tagGroups }}
+{{ $securitySchemes := $api.securitySchemes }}
+{{ $schemaURL := $api.schemaURL }}
+{{ $defaultOssServer := $api.defaultOssServer }}
 
 {{ if gt (len $operations) 0 }}
   <div class="rest-api-page" data-rest-api-root>
@@ -416,7 +299,9 @@
                   {{ $serverDescription := index $server "description" | default "Meshery Server URL" }}
                   <div class="rest-api-try-item">
                     <p class="rest-api-try-item__label">{{ $serverDescription }}</p>
-                    <code class="rest-api-try-item__url">{{ printf "%s%s" $serverUrl $operationPath }}</code>
+                    <div class="rest-api-try-item__url-wrap">
+                      <code class="rest-api-try-item__url clipboardjs">{{ printf "%s%s" $serverUrl $operationPath }}</code>
+                    </div>
                   </div>
                 {{ end }}
               </div>

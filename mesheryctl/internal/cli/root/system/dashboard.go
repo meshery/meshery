@@ -63,12 +63,19 @@ func newDashboardOptions() *dashboardOptions {
 	}
 }
 
+var dashboardUsageMsg = "Usage: mesheryctl system dashboard [flags]\nRun 'mesheryctl system dashboard --help' to see detailed help message"
+
 var dashboardCmd = &cobra.Command{
 	Use:   "dashboard",
 	Short: "Open Meshery UI in browser.",
 	Long: `Open Meshery UI in browser.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/dashboard`,
-	Args: cobra.NoArgs,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s)\n\n%s", dashboardUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Open Meshery UI in browser
 mesheryctl system dashboard
@@ -146,7 +153,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 				defer signal.Stop(signals)
 
 				portforward, err := utils.NewPortForward(
-					cmd.Context(),
+					commandContext(cmd),
 					client,
 					utils.MesheryNamespace,
 					"meshery",
@@ -167,7 +174,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 					utils.Log.Warnf("Default port %d is already in use. Falling back to an available port...", requestedPort)
 					utils.Log.Debugf("Port-forward listener error: %v", err)
 					portforward, err = utils.NewPortForward(
-						cmd.Context(), client, utils.MesheryNamespace, "meshery",
+						commandContext(cmd), client, utils.MesheryNamespace, "meshery",
 						options.host, 0, options.podPort, false,
 					)
 					if err != nil {
@@ -204,7 +211,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 			}
 
 			var mesheryEndpoint string
-			endpoint, err := utils.GetMesheryEndpoint(context.TODO(), client)
+			endpoint, err := utils.GetMesheryEndpoint(commandContext(cmd), client)
 			if err != nil {
 				utils.Log.Debugf("Error while GetMesheryEndpoint\n- Endpoint: %v\n- Error: %v", endpoint, err)
 				return err //the func return a meshkit error
@@ -246,6 +253,16 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 
 		return nil
 	},
+}
+
+// commandContext returns cmd.Context() when available, falling back to
+// context.Background() for internal callers such as `system start` that
+// invoke RunE without a Cobra command or initialized context.
+func commandContext(cmd *cobra.Command) context.Context {
+	if cmd != nil && cmd.Context() != nil {
+		return cmd.Context()
+	}
+	return context.Background()
 }
 
 // keepConnectionAlive sends a periodic HTTP GET request to prevent port-forwarding timeouts and ensures the response body is safely closed.

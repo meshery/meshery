@@ -1,17 +1,22 @@
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MeshSyncTable from './index';
 
 const notify = vi.fn();
+const refetchResources = vi.fn();
+const refetchSummary = vi.fn();
 const getK8sClusterIdsFromCtxId = vi.fn();
 const useGetMeshSyncResourcesQuery = vi.fn();
 const useGetMeshSyncResourceKindsQuery = vi.fn();
 const getResponsiveColumnVisibility = vi.fn();
+const getColumnValue = vi.fn();
 let dataTableProps: any;
 let searchBarProps: any;
 let filterProps: any;
 let visibilityControlProps: any;
+let registerConnectionModalProps: any;
+let statusSelectProps: any;
 let windowWidth = 1200;
 
 vi.mock('@sistent/sistent', () => ({
@@ -49,8 +54,16 @@ vi.mock('@sistent/sistent', () => ({
     return StyledComponent;
   },
   accentGrey: 'gray',
-  DataTableToolbar: ({ search, filter, columnVisibility }) => (
+  IconButton: ({ children, ...props }) => (
+    <button type="button" {...props}>
+      {children}
+    </button>
+  ),
+  CachedIcon: () => <svg />,
+  CircularProgress: () => <span data-testid="refresh-spinner" />,
+  DataTableToolbar: ({ secondaryActions, search, filter, columnVisibility }) => (
     <div data-testid="datatable-toolbar">
+      {secondaryActions}
       {search}
       {filter}
       {columnVisibility}
@@ -95,9 +108,9 @@ vi.mock('../common', () => ({
 }));
 
 vi.mock('../../../utils/utils', () => ({
-  JsonParse: JSON.parse,
+  JsonParse: (item) => (typeof item === 'string' ? JSON.parse(item || '{}') : item),
   camelcaseToSnakecase: (value) => value,
-  getColumnValue: () => null,
+  getColumnValue: (...args) => getColumnValue(...args),
   getVisibilityColums: (columns) => columns.filter((col) => col.options?.display !== false),
 }));
 
@@ -106,7 +119,10 @@ vi.mock('../../../utils/responsive-column', () => ({
 }));
 
 vi.mock('../RegisterConnectionModal', () => ({
-  default: () => <div />,
+  default: (props) => {
+    registerConnectionModalProps = props;
+    return <div />;
+  },
 }));
 
 vi.mock('../ConnectionChip', () => ({
@@ -115,7 +131,10 @@ vi.mock('../ConnectionChip', () => ({
 
 vi.mock('../styles', () => ({
   ContentContainer: ({ children }) => <div>{children}</div>,
-  ConnectionStyledSelect: ({ children }) => <div>{children}</div>,
+  ConnectionStyledSelect: ({ children, ...props }) => {
+    statusSelectProps = props;
+    return <div>{children}</div>;
+  },
   InnerTableContainer: ({ children }) => <div>{children}</div>,
 }));
 
@@ -129,7 +148,13 @@ describe('MeshSyncTable', () => {
     searchBarProps = undefined;
     filterProps = undefined;
     visibilityControlProps = undefined;
+    registerConnectionModalProps = undefined;
+    statusSelectProps = undefined;
     notify.mockReset();
+    refetchResources.mockReset().mockResolvedValue({});
+    refetchSummary.mockReset().mockResolvedValue({});
+    getColumnValue.mockReset();
+    getColumnValue.mockReturnValue(null);
     getK8sClusterIdsFromCtxId.mockReset();
     useGetMeshSyncResourcesQuery.mockReset();
     useGetMeshSyncResourceKindsQuery.mockReset();
@@ -155,9 +180,11 @@ describe('MeshSyncTable', () => {
       },
       isError: false,
       error: undefined,
+      refetch: refetchResources,
     });
     useGetMeshSyncResourceKindsQuery.mockReturnValue({
       data: { kinds: [], namespaces: [] },
+      refetch: refetchSummary,
     });
     getResponsiveColumnVisibility.mockImplementation((columnNames, _colViews, width) =>
       Object.fromEntries(
@@ -333,5 +360,153 @@ describe('MeshSyncTable', () => {
     await waitFor(() => {
       expect(dataTableProps.columnVisibility.model).toBe(false);
     });
+  });
+
+  it('resolves resourceID from the id column instead of the trailing metadata column when registering', () => {
+    getColumnValue.mockImplementation((rowData, columnName, cols) => {
+      const idx = cols.findIndex((col) => col?.name === columnName);
+      return idx === -1 ? undefined : rowData[idx];
+    });
+
+    render(<MeshSyncTable />);
+
+    const statusCol = dataTableProps.columns.find((col) => col.name === 'status');
+    const rowData = dataTableProps.columns.map((col) => {
+      if (col.name === 'id') return 'resource-uuid-123';
+      if (col.name === 'metadata') return { name: 'pod-a', uid: 'k8s-uid' };
+      if (col.name === 'component_metadata') {
+        return { capabilities: { connection: true }, metadata: '{"host":"10.0.0.1"}' };
+      }
+      return null;
+    });
+
+    render(statusCol.options.customBodyRender('discovered', { rowData, rowIndex: 0 }));
+
+    act(() => {
+      statusSelectProps.onChange();
+    });
+
+    expect(registerConnectionModalProps.connectionData).toEqual({
+      capabilities: { connection: true },
+      metadata: { host: '10.0.0.1' },
+      resourceID: 'resource-uuid-123',
+    });
+  });
+
+  it('does not throw when componentMetadata is undefined during status onChange', () => {
+    getColumnValue.mockImplementation((rowData, columnName, cols) => {
+      const idx = cols.findIndex((col) => col?.name === columnName);
+      return idx === -1 ? undefined : rowData[idx];
+    });
+
+    render(<MeshSyncTable />);
+
+    const statusCol = dataTableProps.columns.find((col) => col.name === 'status');
+    const rowData = dataTableProps.columns.map((col) =>
+      col.name === 'id' ? 'resource-uuid-456' : undefined,
+    );
+
+    render(statusCol.options.customBodyRender('discovered', { rowData, rowIndex: 0 }));
+
+    expect(() => {
+      act(() => {
+        statusSelectProps.onChange();
+      });
+    }).not.toThrow();
+
+    expect(registerConnectionModalProps.connectionData).toEqual({
+      capabilities: undefined,
+      metadata: undefined,
+      resourceID: 'resource-uuid-456',
+    });
+  });
+
+  const resourcesResult = (ids, extra = {}) => ({
+    data: { resources: ids.map((id) => ({ id, metadata: { name: id } })), totalCount: ids.length },
+    isError: false,
+    isFetching: false,
+    refetch: refetchResources,
+    ...extra,
+  });
+  const refreshButton = () => screen.getByRole('button', { name: 'Refresh resources' });
+
+  it('refetches once on rapid clicks and resets the loading state', async () => {
+    let resolve;
+    refetchResources.mockReturnValue(new Promise((done) => (resolve = done)));
+    render(<MeshSyncTable />);
+
+    fireEvent.click(refreshButton());
+    fireEvent.click(refreshButton());
+
+    expect(refetchResources).toHaveBeenCalledTimes(1);
+    expect(refetchSummary).toHaveBeenCalledTimes(1);
+    expect(refreshButton()).toBeDisabled();
+    expect(screen.getByTestId('refresh-spinner')).toBeInTheDocument();
+
+    await act(async () => resolve({}));
+
+    expect(refreshButton()).toBeEnabled();
+    expect(screen.queryByTestId('refresh-spinner')).toBeNull();
+  });
+
+  it('keeps search, filters, sorting, column visibility and page across a refresh', async () => {
+    render(<MeshSyncTable />);
+    act(() => searchBarProps.onSearch('pod'));
+    act(() => filterProps.setSelectedFilters({ kind: 'Pod', model: 'All', namespace: 'All' }));
+    act(() => filterProps.handleApplyFilter());
+    act(() => {
+      const index = dataTableProps.columns.findIndex(({ name }) => name === 'kind');
+      dataTableProps.options.onTableChange('sort', {
+        activeColumn: index,
+        announceText: 'Table now sorted by Kind : ascending',
+      });
+    });
+    act(() => dataTableProps.options.onTableChange('changePage', { page: 2 }));
+    act(() => visibilityControlProps.customToolsProps.setColumnVisibility({ kind: false }));
+    const before = useGetMeshSyncResourcesQuery.mock.lastCall[0];
+
+    await act(async () => fireEvent.click(refreshButton()));
+
+    expect(useGetMeshSyncResourcesQuery.mock.lastCall[0]).toEqual(before);
+    expect(dataTableProps.columnVisibility).toEqual({ kind: false });
+  });
+
+  it('shows new data and keeps the same resource expanded when rows shift', async () => {
+    let result = resourcesResult(['a', 'b']);
+    useGetMeshSyncResourcesQuery.mockImplementation(() => result);
+    const { rerender } = render(<MeshSyncTable />);
+    act(() => dataTableProps.options.onRowExpansionChange(null, [{ index: 1 }]));
+
+    result = resourcesResult(['new', 'a', 'b']);
+    rerender(<MeshSyncTable />);
+
+    expect(dataTableProps.data.map(({ id }) => id)).toEqual(['new', 'a', 'b']);
+    expect(dataTableProps.options.rowsExpanded).toEqual([2]);
+  });
+
+  it('steps back when a delete empties the current page', () => {
+    let result = resourcesResult(['a']);
+    useGetMeshSyncResourcesQuery.mockImplementation(() => result);
+    const { rerender } = render(<MeshSyncTable />);
+    act(() => dataTableProps.options.onTableChange('changePage', { page: 1 }));
+
+    result = resourcesResult([], {
+      currentData: { resources: [], totalCount: 10 },
+    });
+    rerender(<MeshSyncTable />);
+
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 0 }),
+    );
+  });
+
+  it('notifies and re-enables the button when the summary refetch fails', async () => {
+    refetchSummary.mockResolvedValue({ isError: true, error: { data: 'boom' } });
+    render(<MeshSyncTable />);
+
+    await act(async () => fireEvent.click(refreshButton()));
+
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ details: 'boom' }));
+    expect(refreshButton()).toBeEnabled();
   });
 });

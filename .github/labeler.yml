@@ -27,7 +27,7 @@ component/extensions:
 - changed-files:
   - any-glob-to-any-file:
     - "install/docker-extension/**/*"
-    - "ui/components/ExtensionSandbox.js"
+    - "ui/components/ExtensionSandbox.tsx"
     - "ui/remote-component.config.js"
 area/lifecycle:
 - changed-files:
@@ -36,7 +36,7 @@ area/lifecycle:
 kubernetes:
 - changed-files:
   - any-glob-to-any-file:
-    - "install/deployment_yamls/*"
+    - "install/deployment_yamls/**"
     - "install/kubernetes/**/*"
 framework/helm:
 - changed-files:
@@ -45,7 +45,7 @@ framework/helm:
 framework/graphql:
 - changed-files:
   - any-glob-to-any-file:
-    - "server/internal/graphql/*"
+    - "server/internal/graphql/**"
 component/database:
 - changed-files:
   - any-glob-to-any-file:
@@ -57,7 +57,7 @@ playground:
 opa:
 - changed-files:
   - any-glob-to-any-file:
-    - "*.rego"
+    - "**/*.rego"
 area/tests:
 - changed-files:
   - any-glob-to-any-file:

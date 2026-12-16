@@ -82,6 +82,14 @@ vi.mock('../../utils/Enum', () => ({
   FILE_OPS: { DELETE: 'DELETE', UPDATE: 'UPDATE' },
 }));
 
+vi.mock('@/store/slices/mesheryUi', () => ({
+  updateProgress: vi.fn(),
+}));
+
+vi.mock('../../utils/utils', () => ({
+  getUnit8ArrayDecodedFile: vi.fn(),
+}));
+
 vi.mock('../designs/patterns/Grid.styles', () => ({
   GridAddIconStyles: () => <svg data-testid="grid-add-icon" />,
   GridNoContainerStyles: ({ children }: any) => <div>{children}</div>,
@@ -106,6 +114,7 @@ vi.mock('../../public/static/img/drawer-icons/filter_svg', () => ({
 }));
 
 import FiltersGrid from './FiltersGrid';
+import { createHandleUnpublishModal } from './Filters.fileActions';
 
 const filtersData = [
   {
@@ -227,6 +236,27 @@ describe('FiltersGrid', () => {
     renderComponent({ canPublishFilter: false });
     await user.click(screen.getByTestId('publish-one'));
     expect(setPublishModal).not.toHaveBeenCalled();
+  });
+
+  // Exercises the real createHandleUnpublishModal factory so returning undefined fails with TypeError.
+  it('invokes handleUnpublishModal safely as a callable no-op when canPublishFilter is false', async () => {
+    const user = userEvent.setup();
+    const showMock = vi.fn().mockResolvedValue('Yes');
+    const unpublishFilter = vi.fn(() => ({ unwrap: () => Promise.resolve({}) }));
+    const notify = vi.fn();
+    const handleError = vi.fn(() => vi.fn());
+    const handleUnpublishModal = createHandleUnpublishModal({
+      canPublishFilter: false,
+      modalRef: { current: { show: showMock } },
+      unpublishFilter,
+      notify,
+      handleError,
+    });
+    renderComponent({ canPublishFilter: false, handleUnpublishModal });
+    await user.click(screen.getByTestId('unpublish-one'));
+    expect(showMock).not.toHaveBeenCalled();
+    expect(unpublishFilter).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('renders the publish RJSF modal when publishModal.open is true', () => {
