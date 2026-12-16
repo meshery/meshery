@@ -135,7 +135,12 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	}
 	q := req.URL.Query()
 
-	page, _ := strconv.Atoi(q.Get("page"))
+	pageParam := q.Get("page")
+	page, err := strconv.Atoi(pageParam)
+	if pageParam != "" && err != nil {
+		writeJSONError(w, fmt.Sprintf("invalid page parameter %q: must be an integer", pageParam), http.StatusBadRequest)
+		return
+	}
 	order := q.Get("order")
 	search := q.Get("search")
 	// The generated client sends the canonical camelCase pageSize; keep
@@ -144,7 +149,11 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 	if pageSizeParam == "" {
 		pageSizeParam = q.Get("page_size")
 	}
-	pageSize, _ := strconv.Atoi(pageSizeParam)
+	pageSize, err := strconv.Atoi(pageSizeParam)
+	if pageSizeParam != "" && err != nil {
+		writeJSONError(w, fmt.Sprintf("invalid pageSize parameter %q: must be an integer", pageSizeParam), http.StatusBadRequest)
+		return
+	}
 
 	if pageSize > 25 {
 		pageSize = 25

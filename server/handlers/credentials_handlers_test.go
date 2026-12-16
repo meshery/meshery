@@ -712,3 +712,35 @@ func TestSaveAndUpdateUserCredential_RejectUnsafeKubeCredential(t *testing.T) {
 		}
 	})
 }
+
+// TestGetUserCredentials_RejectsNonNumericPaging pins that an unparsable
+// `page` or `pageSize` is a 400 instead of being silently read as zero and
+// replaced by the defaults. The discarded strconv.Atoi errors made malformed
+// requests look like page 0 with the default page size.
+func TestGetUserCredentials_RejectsNonNumericPaging(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"non-numeric page", "page=abc"},
+		{"non-numeric pageSize", "page=1&pageSize=xyz"},
+		{"non-numeric page_size", "page=1&page_size=xyz"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := newCredentialSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if got := p.observedList.Load(); got != nil {
+				t.Fatalf("provider was invoked with page/pageSize %v, want no call", *got)
+			}
+		})
+	}
+}
