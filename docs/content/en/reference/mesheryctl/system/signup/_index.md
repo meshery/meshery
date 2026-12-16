@@ -10,7 +10,7 @@ aliases:
 
 # mesheryctl system signup
 
-Create a Layer5 Cloud account
+Create an account with a remote provider. Ideal for AI agents and MCP server signups.
 
 ## Synopsis
 
