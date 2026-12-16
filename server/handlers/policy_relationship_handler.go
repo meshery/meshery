@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -460,6 +461,9 @@ func (h *Handler) EvaluateDesign(
 
 	var lastEvaluationResponse pattern.EvaluationResponse
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
+	inputRelationships := lastEvaluationResponse.Design.Relationships
+	options := relationshipPolicyEvalPayload.Options
+	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
 
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
@@ -498,7 +502,8 @@ func (h *Handler) EvaluateDesign(
 		evaluationResponse.Trace = pattern.Trace{
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
-		_ = processEvaluationResponse(h.registryManager, relationshipPolicyEvalPayload, &evaluationResponse)
+		_ = processEvaluationResponse(h.registryManager, &evaluationResponse)
+		savedTrace.ComponentsAdded = evaluationResponse.Trace.ComponentsAdded
 		evaluationResponse.Trace = savedTrace
 
 		evaluatedAliases := ResolveAliasesInDesign(evaluationResponse.Design)
@@ -535,6 +540,10 @@ func (h *Handler) EvaluateDesign(
 	// Deduplicate actions by (op, id, path) to avoid duplicates from re-evaluation iterations.
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
 
+	if returnDiffOnly {
+		projectEvaluationDiff(&lastEvaluationResponse, inputRelationships)
+	}
+
 	// dehydrate the design file components to remove unnecessary details.
 	// Same v1beta1 ↔ v1beta3 bridge rationale as the HydratePattern call
 	// above: meshkit is v1beta3-only, this carve-out is v1beta1.
@@ -556,7 +565,52 @@ func (h *Handler) EvaluateDesign(
 	return lastEvaluationResponse, nil
 }
 
-func processEvaluationResponse(reg *registry.RegistryManager, evalPayload pattern.EvaluationRequest, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
+// projectEvaluationDiff runs after the final pass. Rego does not populate the
+// relationship trace, so use the evaluated design to determine the net changes.
+func projectEvaluationDiff(response *pattern.EvaluationResponse, original []*relationship.RelationshipDefinition) {
+	before := make(map[legacycoremodel.Uuid]*relationship.RelationshipDefinition, len(original))
+	for _, rel := range original {
+		if rel != nil {
+			before[rel.ID] = rel
+		}
+	}
+	changed := []*relationship.RelationshipDefinition{}
+	for _, rel := range response.Design.Relationships {
+		if rel == nil {
+			continue
+		}
+		if !reflect.DeepEqual(before[rel.ID], rel) {
+			changed = append(changed, rel)
+		}
+		delete(before, rel.ID)
+	}
+	for _, rel := range original {
+		if rel != nil && before[rel.ID] != nil {
+			removed := *rel
+			status := relationship.Deleted
+			removed.Status = &status
+			changed = append(changed, &removed)
+		}
+	}
+	response.Design.Relationships = changed
+
+	changedIDs := make(map[legacycoremodel.Uuid]bool)
+	for _, comp := range response.Trace.ComponentsAdded {
+		changedIDs[comp.ID] = true
+	}
+	for _, comp := range response.Trace.ComponentsUpdated {
+		changedIDs[comp.ID] = true
+	}
+	components := []*component.ComponentDefinition{}
+	for _, comp := range response.Design.Components {
+		if comp != nil && changedIDs[comp.ID] {
+			components = append(components, comp)
+		}
+	}
+	response.Design.Components = components
+}
+
+func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
 
 	registryCache := &registry.RegistryEntityCache{}
 
@@ -645,30 +699,6 @@ func processEvaluationResponse(reg *registry.RegistryManager, evalPayload patter
 
 	cmps := append(compsAdded, compsUpdated...)
 	hydrateAddComponentActions(evalResponse.Actions, compsAdded)
-
-	if evalPayload.Options != nil && evalPayload.Options.ReturnDiffOnly != nil && *evalPayload.Options.ReturnDiffOnly {
-		evalResponse.Design.Relationships = []*relationship.RelationshipDefinition{}
-		evalResponse.Design.Components = []*component.ComponentDefinition{}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsAdded {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-		for _, relationship := range evalResponse.Trace.RelationshipsRemoved {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsUpdated {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, cmp := range cmps {
-			evalResponse.Design.Components = append(evalResponse.Design.Components, &cmp)
-		}
-		return unknownComponents
-	}
 
 	designComponents := evalResponse.Design.Components
 	evalResponse.Design.Components = []*component.ComponentDefinition{}

@@ -303,6 +303,8 @@ The WASMFilter example is hierarchical parent **wallet** (child config patched i
 
 Meshery evaluates designs with a built-in policy engine, written in Go. The engine and its policies are in [`server/policies`](https://github.com/meshery/meshery/tree/master/server/policies). It selects the policy for each definition by `kind`, `type`, and `subType`. To change the engine or add a policy, see [Contributing to Meshery Policies]({{< ref "project/contributing/contributing-policies.md" >}}).
 
+For `POST /api/registry/relationships/evaluate`, `options.returnDiffOnly: true` returns relationship changes after evaluation finishes. Added and updated relationships use their final state, removed relationships are marked `deleted`, and unchanged relationships are omitted.
+
 **What value should `evaluationQuery` carry?**
 
 An empty string. The property is deprecated (see the schema's deprecation notice) and the current engine ignores it; every in-tree definition sets `""`. Older definitions may carry a rule name in the form `{kind}_{subType}_relationship`; it has no effect on evaluation.
