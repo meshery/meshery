@@ -96,31 +96,21 @@ func AssignClientSetToContext(machinectx *MachineCtx, eventBuilder *events.Event
 func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *events.EventBuilder, log logger.Handler) (bool, error) {
 	cur := m.K8sContextSnapshot()
 	if k8sContextCredentialsEqual(cur, newCtx) {
-		if cur.KubernetesServerID == nil && newCtx.KubernetesServerID != nil {
-			m.setupLock.Lock()
-			// Guard against stale snapshot: re-validate under the lock that the
-			// stored context credentials still match newCtx. A concurrent refresh
-			// could have interleaved between the snapshot and the lock, so if
-			// credentials no longer match, unlock and fall through to the full
-			// refresh path below instead of dropping the incoming context.
-			if k8sContextCredentialsEqual(m.K8sContext, newCtx) {
-				if m.K8sContext.KubernetesServerID == nil {
-					prev := m.K8sContext
-					m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
-					m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
-					m.setupLock.Unlock()
-					return true, nil
-				}
-				m.setupLock.Unlock()
-			} else {
-				m.setupLock.Unlock()
-				// Fall through to full refresh below
-			}
-		} else if !k8sContextCredentialsEqual(cur, newCtx) {
-			// Credentials changed between snapshot and now: fall through to full refresh
-		} else {
+		if cur.KubernetesServerID != nil || newCtx.KubernetesServerID == nil {
 			return false, nil
 		}
+		m.setupLock.Lock()
+		if k8sContextCredentialsEqual(m.K8sContext, newCtx) {
+			defer m.setupLock.Unlock()
+			if m.K8sContext.KubernetesServerID != nil {
+				return false, nil // already filled in
+			}
+			prev := m.K8sContext
+			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
+			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
+			return true, nil
+		}
+		m.setupLock.Unlock() // credentials changed: full refresh
 	}
 	handler, err := GenerateClientSetAction(&newCtx, eventBuilder, log)
 	if err != nil {
