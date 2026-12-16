@@ -1,0 +1,501 @@
+import { describe, expect, it } from 'vitest';
+import { buildVarValues, resolveDatasourceUid, resolveExpr } from './resolve';
+import { variableReferences } from '../common/promql';
+import type { Datasource, TemplateVar, TimeWindow } from './types';
+
+const win: TimeWindow = { start: 1000, end: 4600, step: 15 };
+
+const decodePromqlString = (query: string): string => {
+  const quoted = query.match(/label=~("(?:\\.|[^"\\])*")/)?.[1];
+  if (!quoted) throw new Error('Expected a quoted PromQL label matcher');
+  return JSON.parse(quoted) as string;
+};
+
+describe('buildVarValues', () => {
+  it('resolves single, multi, all/unset, and skips datasource vars', () => {
+    const vars: TemplateVar[] = [
+      { name: 'job', type: 'query', current: ['api'] },
+      { name: 'instance', type: 'query', current: ['a', 'b'], multi: true },
+      { name: 'env', type: 'query', current: ['$__all'], includeAll: true },
+      { name: 'empty', type: 'query', current: [] },
+      { name: 'datasource', type: 'datasource', current: ['uid-1'] },
+    ];
+    expect(buildVarValues(vars)).toEqual({
+      job: 'api',
+      instance: 'a|b',
+      env: '.*',
+      empty: '.*',
+    });
+  });
+
+  it('keeps the caller’s variable order when building references', () => {
+    const names = ['a', 'alphabet'];
+    variableReferences(names);
+    expect(names).toEqual(['a', 'alphabet']);
+  });
+
+  it('resolves every saved entry through aliases in either declaration order', () => {
+    const vars = [
+      { name: 'region', current: ['us.east'] },
+      { name: 'alias', current: ['$region'] },
+      { name: 'regions', current: ['$alias', 'eu'] },
+      { name: 'single', current: ['$__all'], allValue: '$alias' },
+      { name: 'glob', current: ['$__all'], allValue: '$regions' },
+      { name: 'pattern', current: ['$__all'], allValue: '${regions:regex}' },
+    ];
+    for (const order of [vars, [...vars].reverse()]) {
+      const values = buildVarValues(order);
+      expect(resolveExpr('"$single $glob"', values, win)).toBe('"us.east {us.east,eu}"');
+      const pattern = decodePromqlString(resolveExpr('up{label=~"$pattern"}', values, win));
+      expect(
+        ['us.east', 'usXeast', 'eu'].filter((v) => new RegExp('^' + pattern + '$').test(v)),
+      ).toEqual(['us.east', 'eu']);
+    }
+  });
+
+  it.each(['=', '!='])('preserves exact text and comments around %s', (op) => {
+    const values = buildVarValues([{ name: 'service', current: ['$__all'], allValue: 'prod-.*' }]);
+    const between = ' # label comment\n ';
+    const after = ' # operator comment\n ';
+    const expr = 'up{pod' + between + op + after + '"api.v1-$service"}';
+    const query = resolveExpr(expr, values, win);
+    const regexOp = op === '=' ? '=~' : '!~';
+    expect(query).toContain('pod' + between + regexOp + after);
+    const pattern = JSON.parse(query.slice(query.indexOf('"'), -1));
+    const re = new RegExp('^(?:' + pattern + ')$');
+    expect(['api.v1-prod-worker', 'apiXv1-prod-worker'].filter((v) => re.test(v))).toEqual([
+      'api.v1-prod-worker',
+    ]);
+    const alreadyRegex = 'up{pod' + regexOp + '"api.v1-$service"}';
+    expect(resolveExpr(alreadyRegex, values, win)).toBe('up{pod' + regexOp + '"api.v1-prod-.*"}');
+  });
+
+  it('retains equality and inequality for a dotted literal Custom all value', () => {
+    const values = buildVarValues([{ name: 'workload', current: ['$__all'], allValue: 'api.v1' }]);
+    expect(resolveExpr('up{pod="$workload",old!="$workload"}', values, win)).toBe(
+      'up{pod="api.v1",old!="api.v1"}',
+    );
+  });
+
+  it.each(['=', '!='])('keeps fixed text in aliases under a templated label with %s', (op) => {
+    const values = buildVarValues([
+      { name: 'dimension', current: ['pod'] },
+      { name: 'alias', current: ['api.v1-$service'] },
+      { name: 'service', current: ['$__all'], allValue: 'prod-.*' },
+    ]);
+    for (const label of ['$dimension', '${dimension}', '[[dimension]]']) {
+      const query = resolveExpr('up{' + label + op + ' # selected\n "$alias"}', values, win);
+      const prefix = 'up{pod' + (op === '=' ? '=~' : '!~') + ' # selected\n ';
+      expect(query.startsWith(prefix)).toBe(true);
+      const re = new RegExp('^(?:' + JSON.parse(query.slice(prefix.length, -1)) + ')$');
+      expect(['api.v1-prod-0', 'apiXv1-prod-0'].filter((value) => re.test(value))).toEqual([
+        'api.v1-prod-0',
+      ]);
+    }
+  });
+
+  it.each(['=~', '!~'])('preserves an interpolated repetition in an explicit %s matcher', (op) => {
+    const values = buildVarValues([
+      { name: 'bounds', current: ['2', '4'] },
+      { name: 'scope', current: ['$__all'], allValue: '$bounds' },
+    ]);
+    expect(resolveExpr('up{pod' + op + '"api-[0-9]$scope"}', values, win)).toBe(
+      'up{pod' + op + '"api-[0-9]{2,4}"}',
+    );
+  });
+
+  it.each(['$ports', '${ports}', '[[ports]]'])('preserves the generated glob from %s', (ref) => {
+    const values = buildVarValues([
+      { name: 'ports', current: ['80', '443'] },
+      { name: 'scope', current: ['$__all'], allValue: ref },
+      { name: 'alias', current: ['$scope'] },
+      { name: 'suffix', current: ['$__all'], allValue: '-.*' },
+      { name: 'combined', current: ['$__all'], allValue: '$scope-.*' },
+    ]);
+    for (const op of ['=', '!=']) {
+      const query = (body: string) => resolveExpr('up{port' + op + '"' + body + '"}', values, win);
+      expect(query('$alias')).toBe('up{port' + op + '"{80,443}"}');
+      const prefix = 'up{port' + (op === '=' ? '=~' : '!~');
+      for (const body of ['$alias$suffix', '$combined']) {
+        const expr = query(body);
+        expect(expr.startsWith(prefix)).toBe(true);
+        const re = new RegExp('^(?:' + JSON.parse(expr.slice(prefix.length, -1)) + ')$', 'u');
+        expect(['{80,443}-tcp', '80-tcp', '443-tcp'].filter((value) => re.test(value))).toEqual([
+          '{80,443}-tcp',
+        ]);
+      }
+    }
+  });
+
+  it.each(['=', '!='])('preserves literal labels in mixed %s matchers', (op) => {
+    const values = buildVarValues([
+      { name: 'service', current: ['$__all'], allValue: 'api.v1' },
+      { name: 'dimension', current: ['$__all'], allValue: 'service.name' },
+      { name: 'env', current: [] },
+      { name: 'regions', current: ['us.east', 'eu'] },
+    ]);
+    const gap = ' # selected label\n ';
+    const regexOp = op === '=' ? '=~' : '!~';
+    const prefix = 'up{"service.name"' + gap;
+    for (const q of ['"', "'", '`']) {
+      const query = (body: string) =>
+        resolveExpr('up{"$dimension"' + gap + op + gap + q + body + q + '}', values, win);
+      expect(query('fixed')).toBe(prefix + op + gap + q + 'fixed' + q + '}');
+      expect(query('$service')).toBe(prefix + op + gap + q + 'api.v1' + q + '}');
+      const expr = query('$regions.$service-$env');
+      const start = prefix + regexOp + gap;
+      expect(expr.startsWith(start)).toBe(true);
+      const quoted = expr.slice(start.length, -1);
+      const body = quoted.slice(1, -1);
+      const pattern = q === '`' ? body : JSON.parse('"' + body + '"');
+      const re = new RegExp('^(?:' + pattern + ')$');
+      const labels = ['us.east.api.v1-prod', 'eu.api.v1-dev', 'us.east', 'euXapiXv1-dev'];
+      expect(labels.filter((label) => re.test(label))).toEqual([
+        'us.east.api.v1-prod',
+        'eu.api.v1-dev',
+      ]);
+    }
+  });
+
+  it.each(['=', '!='])('scopes embedded flags and decodes UTF-8 escapes under %s', (op) => {
+    const values = buildVarValues([{ name: 'service', current: ['$__all'], allValue: '(?i)api' }]);
+    for (const q of ['"', "'"]) {
+      for (const prefix of [String.raw`caf\xC3\xA9`, String.raw`caf\303\251`]) {
+        const expr = 'up{pod' + op + q + prefix + '-$service-prod' + q + '}';
+        const regexOp = op === '=' ? '=~' : '!~';
+        expect(resolveExpr(expr, values, win)).toBe(
+          'up{pod' + regexOp + q + 'café-((?i)api)-prod' + q + '}',
+        );
+      }
+    }
+  });
+
+  it('uses custom All only for saved All selections in a workload matcher', () => {
+    const workload = { type: 'query', includeAll: true, allValue: '()' };
+    const values = buildVarValues([
+      { ...workload, name: 'Deployment', current: ['$__all'] },
+      { ...workload, name: 'Statefulset', current: ['api'] },
+      { ...workload, name: 'Daemonset', current: ['$__all'] },
+      { ...workload, name: 'unset', current: [] },
+      { ...workload, name: 'blank', current: ['$__all'], allValue: '' },
+    ]);
+    expect(values.unset).toBe('.*');
+    expect(values.blank).toBe('.*');
+    expect(resolveExpr('up{pod=~"^$Deployment$Statefulset$Daemonset.*$"}', values, win)).toBe(
+      'up{pod=~"^()api().*$"}',
+    );
+  });
+
+  it('uses a leading All selection for direct and nested custom values', () => {
+    const mixed = { type: 'query', current: ['$__all', 'api'] };
+    const values = buildVarValues([
+      { ...mixed, name: 'workload', allValue: 'prod-.*' },
+      { ...mixed, name: 'nested', allValue: '$workload' },
+      { ...mixed, name: 'ordinary' },
+      { ...mixed, name: 'trailing', current: ['api', '$__all'], allValue: 'prod-.*' },
+    ]);
+    const expr = 'up{a="$workload",b!="$nested",c="$ordinary",d="$trailing"}';
+    expect(resolveExpr(expr, values, win)).toBe('up{a=~"prod-.*",b!~"prod-.*",c="api",d="api"}');
+  });
+
+  it.each(['$region', '${region}', '[[region]]'])(
+    'uses glob formatting for the unformatted custom All reference %s',
+    (ref) => {
+      const values = buildVarValues([
+        { name: 'region', current: ['us.east', 'eu+west'] },
+        { name: 'scope', current: ['$__all'], allValue: ref },
+      ]);
+      expect(resolveExpr('label_replace(up, "scope", "$scope", "job", ".*")', values, win)).toBe(
+        'label_replace(up, "scope", "{us.east,eu+west}", "job", ".*")',
+      );
+    },
+  );
+
+  it('resolves chained custom All references in either declaration order', () => {
+    const vars = [
+      { name: 'parent', type: 'query', current: ['api'] },
+      { name: 'service', type: 'query', current: ['$__all'], allValue: '${parent:regex}' },
+      { name: 'workload', type: 'query', current: ['$__all'], allValue: '[[service]]-.*' },
+    ];
+    for (const ordered of [vars, [...vars].reverse()]) {
+      expect(resolveExpr('up{pod=~"$workload"}', buildVarValues(ordered), win)).toBe(
+        'up{pod=~"api-.*"}',
+      );
+    }
+  });
+
+  it.each(['${parent:regex}', '[[parent:regex]]'])(
+    'applies the workload suffix to every alternative in %s',
+    (ref) => {
+      const values = buildVarValues([
+        { name: 'parent', current: ['api.v1', 'worker'] },
+        { name: 'workload', current: ['$__all'], allValue: `${ref}-.*` },
+      ]);
+      const pattern = decodePromqlString(resolveExpr('up{label=~"$workload"}', values, win));
+      const re = new RegExp(`^(?:${pattern})$`);
+      const pods = ['api.v1-0', 'worker-0', 'api.v1', 'apiXv1-0', 'worker'];
+      expect(pods.filter((pod) => re.test(pod))).toEqual(['api.v1-0', 'worker-0']);
+    },
+  );
+
+  it.each(['${parent:regex}', '[[parent:regex]]'])(
+    'matches formatted selections through %s in each PromQL string literal',
+    (ref) => {
+      const instances = ['[::1]:9090', "O'Reilly", 'tick`host'];
+      for (const current of [instances, ...instances.map((instance) => [instance])]) {
+        const values = buildVarValues([
+          { name: 'workload', current: ['$__all'], allValue: ref },
+          { name: 'parent', current },
+        ]);
+        for (const q of ['"', "'", '`']) {
+          const query = resolveExpr(`up{instance!~${q}$workload${q}}`, values, win);
+          const literal = query.match(
+            /^up\{instance!~("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)\}$/,
+          )?.[1];
+          if (!literal) throw new Error(`Invalid instance matcher: ${query}`);
+          const body = literal.slice(1, -1);
+          const pattern = q === '`' ? body : JSON.parse(`"${body.replace(/\\'/g, "'")}"`);
+          const re = new RegExp(`^(?:${pattern})$`);
+          expect([...instances, ':9090', 'OReilly'].filter((v) => re.test(v))).toEqual(current);
+        }
+      }
+    },
+  );
+
+  it('resolves ordinary aliases inside custom All and preserves literal dollars', () => {
+    const vars = [
+      { name: 'alias', current: ['$cluster'] },
+      { name: 'cluster', current: ['prod[$&]'] },
+      { name: 'workload', current: ['$__all'], allValue: '[[alias]]' },
+    ];
+    expect(resolveExpr('up{cluster=~"$workload"}', buildVarValues(vars), win)).toBe(
+      'up{cluster=~"prod[$&]"}',
+    );
+  });
+
+  it.each(['${parent:csv}', '[[parent:csv]]'])('leaves the unsupported format %s intact', (ref) => {
+    const values = buildVarValues([
+      { name: 'workload', current: ['$__all'], allValue: ref },
+      { name: 'parent', current: ['api', 'worker'] },
+    ]);
+    expect(resolveExpr('up{pod=~"$workload"}', values, win)).toBe(`up{pod=~"${ref}"}`);
+  });
+
+  it.each(['$workload', '${workload:regex}', '[[workload]]'])(
+    'preserves the unresolved reference %s in a cyclic custom All value',
+    (ref) => {
+      for (const custom of [ref, '$service']) {
+        const values = buildVarValues([
+          { name: 'workload', current: ['$__all'], allValue: custom },
+          { name: 'service', current: ['$__all'], allValue: ref },
+        ]);
+        expect(resolveExpr('up{pod="$workload"}', values, win)).toBe(`up{pod=~"${ref}"}`);
+      }
+    },
+  );
+
+  it.each(['${duration:regex}', '[[duration:regex]]'])(
+    'expands time macros before formatting saved selections with %s',
+    (ref) => {
+      for (const current of [['${__range_s}'], ['$__range_s', '${__interval}']]) {
+        const values = buildVarValues([
+          { name: 'duration', current },
+          { name: 'inner', current: ['$__all'], allValue: ref },
+          { name: 'outer', current: ['$__all'], allValue: '$inner' },
+        ]);
+        const pattern = decodePromqlString(resolveExpr('up{label=~"$outer"}', values, win));
+        const re = new RegExp(`^(?:${pattern})$`);
+        const matches = ['3600', '15s', '${__range_s}', '$__range_s'].filter((v) => re.test(v));
+        expect(matches).toEqual(current.length === 1 ? ['3600'] : ['3600', '15s']);
+      }
+    },
+  );
+
+  it.each(['$__range', '${__range}'])(
+    'expands %s in direct and nested custom All values',
+    (macro) => {
+      const values = buildVarValues([
+        { name: 'lookback', current: ['$__all'], allValue: '$duration' },
+        { name: 'duration', current: ['$__all'], allValue: macro },
+        { name: 'saved', current: [macro] },
+        { name: 'indirect', current: ['$__all'], allValue: '$saved' },
+      ]);
+      for (const ref of ['$lookback', '$duration', '$indirect']) {
+        expect(resolveExpr(`increase(requests_total[${ref}])`, values, win)).toBe(
+          'increase(requests_total[3600s])',
+        );
+      }
+    },
+  );
+
+  it.each(['"', "'", '`'])(
+    'upgrades both exact matchers with quoted label names and %s values',
+    (q) => {
+      const values = buildVarValues([{ name: 'service', current: ['$__all'], allValue: '.+' }]);
+      const expr = `up{"service.name"=${q}$service${q},"old.name"!=${q}$service${q}}`;
+      expect(resolveExpr(expr, values, win)).toBe(
+        `up{"service.name"=~${q}.+${q},"old.name"!~${q}.+${q}}`,
+      );
+    },
+  );
+
+  it('keeps ordinary substitution order and quote handling alongside custom All', () => {
+    const vars = [
+      { name: 'alias', current: ['$cluster'] },
+      { name: 'cluster', current: ['prod'] },
+      { name: 'jobs', current: ['api', 'worker'] },
+      { name: 'empty', current: [] },
+    ];
+    const expr = 'up{a="$alias",b=\'$jobs\',c!=`$empty`,d="$jobs",e!="$empty"}';
+    const expected = 'up{a="prod",b=\'api|worker\',c!=`.*`,d=~"api|worker",e!~".*"}';
+    const custom = { name: 'service', current: ['$__all'], allValue: '.+' };
+    for (const selections of [vars, [...vars, custom]]) {
+      expect(resolveExpr(expr, buildVarValues(selections), win)).toBe(expected);
+    }
+  });
+
+  it.each(['=', '!='])('preserves ordinary-only matcher interpolation under %s', (op) => {
+    const vars = [
+      { name: 'dimension', current: ['job'] },
+      { name: 'jobs', current: ['api', 'worker'] },
+    ];
+    const custom = { name: 'service', current: ['$__all'], allValue: 'prod-.*' };
+    for (const selections of [vars, [...vars, custom]]) {
+      const values = buildVarValues(selections);
+      const regexOp = op === '=' ? '=~' : '!~';
+      expect(resolveExpr(`up{job${op}"^$jobs$"}`, values, win)).toBe(
+        `up{job${regexOp}"^api|worker$"}`,
+      );
+      for (const quote of ["'", '`']) {
+        expect(resolveExpr(`up{$dimension${op}${quote}$jobs${quote}}`, values, win)).toBe(
+          `up{job${op}${quote}api|worker${quote}}`,
+        );
+      }
+    }
+  });
+
+  it.each(['$symbol', '${symbol}', '${symbol:regex}', '[[symbol]]', '[[symbol:regex]]'])(
+    'inserts the configured regex literally for %s in every matcher',
+    (ref) => {
+      const values = buildVarValues([
+        { name: 'symbol', type: 'query', current: ['$__all'], allValue: '[$&]' },
+      ]);
+      for (const [op, expected] of [
+        ['=', '=~'],
+        ['!=', '!~'],
+        ['=~', '=~'],
+        ['!~', '!~'],
+      ]) {
+        expect(resolveExpr(`up{symbol${op}"${ref}"}`, values, win)).toBe(
+          `up{symbol${expected}"[$&]"}`,
+        );
+      }
+    },
+  );
+
+  it('distinguishes custom All from an identical single selection in exact matchers', () => {
+    const variable = { type: 'query', allValue: '.+' };
+    const values = buildVarValues([
+      { ...variable, name: 'all', current: ['$__all'] },
+      { ...variable, name: 'single', current: ['.+'] },
+    ]);
+    expect(resolveExpr('up{a="$all",b!="$all",c="$single",d!="$single"}', values, win)).toBe(
+      'up{a=~".+",b!~".+",c=".+",d!=".+"}',
+    );
+  });
+
+  it('escapes regex metacharacters in multi-value selections', () => {
+    const vars: TemplateVar[] = [
+      { name: 'cluster', type: 'query', current: ['prod.eu', 'dev'], multi: true },
+      {
+        name: 'special',
+        type: 'query',
+        current: ['a+b*c?d(e)[0]{1}^$f|g\\h', 'a"b', 'plain'],
+        multi: true,
+      },
+    ];
+    expect(buildVarValues(vars)).toEqual({
+      cluster: 'prod[.]eu|dev',
+      special: String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|a\"b|plain`,
+    });
+  });
+
+  it('matches only selected values in positive and negative regex matchers', () => {
+    const varValues = buildVarValues([
+      { name: 'cluster', type: 'query', current: ['prod.eu', 'dev'], multi: true },
+      {
+        name: 'special',
+        type: 'query',
+        current: ['a+b*c?d(e)[0]{1}^$f|g\\h', 'a"b', 'plain'],
+        multi: true,
+      },
+    ]);
+
+    const positive = resolveExpr('sum(up{cluster=~"$cluster"})', varValues, win);
+    const negative = resolveExpr('sum(up{cluster!~"$cluster"})', varValues, win);
+    const upgradedPositive = resolveExpr('sum(up{cluster="$cluster"})', varValues, win);
+    const upgradedNegative = resolveExpr('sum(up{cluster!="$cluster"})', varValues, win);
+
+    expect(positive).toBe('sum(up{cluster=~"prod[.]eu|dev"})');
+    expect(negative).toBe('sum(up{cluster!~"prod[.]eu|dev"})');
+    expect(upgradedPositive).toBe('sum(up{cluster=~"prod[.]eu|dev"})');
+    expect(upgradedNegative).toBe('sum(up{cluster!~"prod[.]eu|dev"})');
+
+    const expectedSpecial = String.raw`a[+]b[*]c[?]d[(]e[)][[]0\\][{]1[}]\\^[$]f[|]g\\\\h|a\"b|plain`;
+    const specialPositive = resolveExpr('sum(up{label=~"$special"})', varValues, win);
+    expect(specialPositive).toBe(`sum(up{label=~"${expectedSpecial}"})`);
+    expect(resolveExpr('sum(up{label!~"$special"})', varValues, win)).toBe(
+      `sum(up{label!~"${expectedSpecial}"})`,
+    );
+    expect(resolveExpr('sum(up{label="$special"})', varValues, win)).toBe(
+      `sum(up{label=~"${expectedSpecial}"})`,
+    );
+    expect(resolveExpr('sum(up{label!="$special"})', varValues, win)).toBe(
+      `sum(up{label!~"${expectedSpecial}"})`,
+    );
+
+    const pattern = positive.match(/cluster=~"([^"]+)"/)![1];
+    const re = new RegExp(`^(?:${pattern})$`, 'u');
+    const available = ['prod.eu', 'dev', 'prod-eu'];
+    expect(available.filter((v) => re.test(v))).toEqual(['prod.eu', 'dev']);
+    expect(available.filter((v) => !re.test(v))).toEqual(['prod-eu']);
+
+    const specialPattern = decodePromqlString(specialPositive);
+    const specialRe = new RegExp(`^(?:${specialPattern})$`, 'u');
+    const selected = ['a+b*c?d(e)[0]{1}^$f|g\\h', 'a"b', 'plain'];
+    const nearMisses = [
+      'a+b*c?d(e)[0]{1}^$f|g/h',
+      'a+b*c?d(e)[0]{1}^$f|g\\\\h',
+      'a-b',
+      'a"c',
+      'plane',
+    ];
+    expect(selected.filter((value) => specialRe.test(value))).toEqual(selected);
+    expect(nearMisses.filter((value) => specialRe.test(value))).toEqual([]);
+  });
+});
+
+describe('resolveDatasourceUid', () => {
+  const datasources: Datasource[] = [
+    { uid: 'prom-uid', name: 'Prometheus', type: 'prometheus', isDefault: true },
+    { uid: 'loki-uid', name: 'Loki', type: 'loki' },
+  ];
+
+  it('resolves a $datasource variable to its current value (by name or uid)', () => {
+    const vars: TemplateVar[] = [
+      { name: 'datasource', type: 'datasource', current: ['Prometheus'] },
+    ];
+    expect(resolveDatasourceUid('$datasource', vars, datasources)).toBe('prom-uid');
+    expect(resolveDatasourceUid('${datasource}', vars, datasources)).toBe('prom-uid');
+  });
+
+  it('falls back to the default datasource for unset var, empty, or "default"', () => {
+    expect(resolveDatasourceUid('$datasource', [], datasources)).toBe('prom-uid');
+    expect(resolveDatasourceUid('', [], datasources)).toBe('prom-uid');
+    expect(resolveDatasourceUid('default', [], datasources)).toBe('prom-uid');
+  });
+
+  it('passes through a concrete uid', () => {
+    expect(resolveDatasourceUid('loki-uid', [], datasources)).toBe('loki-uid');
+  });
+});
