@@ -290,6 +290,24 @@
         "short_description": "Pipeline returned nil result",
         "probable_cause": "Discovery pipeline exited without producing a result",
         "suggested_remediation": "Check the discovery pipeline configuration and informer state"
+      },
+      "1032": {
+        "name": "ErrNilOutputWriterCode",
+        "code": "1032",
+        "severity": "Alert",
+        "long_description": "QueuingWriter was invoked without a non-nil downstream output.Writer",
+        "short_description": "Output writer is nil",
+        "probable_cause": "QueuingWriter was constructed or called with a nil Writer",
+        "suggested_remediation": "Construct QueuingWriter via NewQueuingWriter with a valid downstream output.Writer"
+      },
+      "1033": {
+        "name": "ErrQueueClosedCode",
+        "code": "1033",
+        "severity": "Alert",
+        "long_description": "Write was called on a QueuingWriter after Shutdown",
+        "short_description": "Output work queue is shut down",
+        "probable_cause": "Discovery event arrived while or after the output queue was shutting down",
+        "suggested_remediation": "Ensure informers stop emitting before or concurrently with queue shutdown"
       }
     }
   }

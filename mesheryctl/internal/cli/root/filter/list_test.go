@@ -141,6 +141,14 @@ func TestListCmdCount(t *testing.T) {
 			URL:              "/api/filter",
 			ExpectError:      false,
 		},
+		{
+			Name:             "Fetch Filter List shows the total count of filters",
+			Args:             []string{"list", "--pagesize", "2"},
+			ExpectedResponse: "list.filter.page.output.golden",
+			Fixture:          "filter.list.api.response.golden",
+			URL:              "/api/filter",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(FilterCmd)

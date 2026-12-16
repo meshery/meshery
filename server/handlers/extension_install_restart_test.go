@@ -1,0 +1,266 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+// extensionRestartFixture lets a test restart the server: restart returns a
+// freshly initialized local provider that shares the same database, which is
+// what happens when the Meshery process starts again with its data volume.
+type extensionRestartFixture struct {
+	t         *testing.T
+	h         *Handler
+	persister *models.UserCapabilitiesPersister
+	user      *models.User
+}
+
+func newExtensionRestartFixture(t *testing.T) *extensionRestartFixture {
+	t.Helper()
+
+	original := viper.Get(models.SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() { viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, original) })
+	viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	// An in-memory sqlite database exists per connection, so keep one.
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&models.UserCapabilities{}))
+
+	return &extensionRestartFixture{
+		t:         t,
+		h:         newTestHandler(t, map[string]models.Provider{}, ""),
+		persister: &models.UserCapabilitiesPersister{DB: &database.Handler{DB: db}},
+		// The local provider has a single system user; every request carries it.
+		user: models.LocalProviderUser(),
+	}
+}
+
+func (f *extensionRestartFixture) restart() *models.DefaultLocalProvider {
+	f.t.Helper()
+	log, err := logger.New("test", logger.Options{})
+	require.NoError(f.t, err)
+	lp := &models.DefaultLocalProvider{UserCapabilitiesPersister: f.persister, Log: log}
+	// Same two steps as server startup in cmd/main.go.
+	lp.Initialize()
+	require.NoError(f.t, lp.RestoreExtensions())
+	return lp
+}
+
+func (f *extensionRestartFixture) install(lp *models.DefaultLocalProvider, title string) *httptest.ResponseRecorder {
+	body := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"` + title +
+		`","component":"/provider/navigator/` + title + `/index.js","href":{"uri":"/` + title + `"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
+	return rec
+}
+
+func (f *extensionRestartFixture) remove(lp *models.DefaultLocalProvider, title string) *httptest.ResponseRecorder {
+	body := `{"extType":"navigator","title":"` + title + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/remove", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	f.h.RemoveExtensionHandler(rec, req, nil, f.user, lp)
+	return rec
+}
+
+// shown returns the navigator extensions the capabilities endpoint reports,
+// which is what the Extensions page uses to decide what is installed.
+func (f *extensionRestartFixture) shown(lp *models.DefaultLocalProvider) []string {
+	f.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
+	rec := httptest.NewRecorder()
+	f.h.ProviderCapabilityHandler(rec, req, nil, f.user, lp)
+	require.Equal(f.t, http.StatusOK, rec.Code)
+
+	var props models.ProviderProperties
+	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &props))
+	titles := []string{}
+	for _, e := range props.Extensions.Navigator {
+		titles = append(titles, e.Title)
+	}
+	return titles
+}
+
+func TestRemoveExtensionAfterRestartRemovesInstalledExtension(t *testing.T) {
+	f := newExtensionRestartFixture(t)
+	require.Equal(t, http.StatusOK, f.install(f.restart(), "kanvas").Code)
+
+	afterRestart := f.restart()
+	require.Equal(t, []string{"kanvas"}, f.shown(afterRestart),
+		"the installed extension is still reported after a restart")
+
+	rec := f.remove(afterRestart, "kanvas")
+	require.Equal(t, http.StatusOK, rec.Code,
+		"an extension that is reported as installed must be removable: %s", rec.Body.String())
+	require.Empty(t, f.shown(afterRestart))
+}
+
+func TestInstallExtensionAfterRestartKeepsPreviouslyInstalledExtensions(t *testing.T) {
+	f := newExtensionRestartFixture(t)
+	require.Equal(t, http.StatusOK, f.install(f.restart(), "kanvas").Code)
+
+	afterRestart := f.restart()
+	require.Equal(t, http.StatusOK, f.install(afterRestart, "snapshot").Code)
+
+	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(afterRestart))
+}
+
+func TestInstallExtensionGatesPackageDownload(t *testing.T) {
+	packageURL := "https://github.com/meshery-extensions/test-provider/releases/download/v1.0.0/provider.tar.gz"
+
+	t.Run("restore failure happens before download", func(t *testing.T) {
+		f := newExtensionRestartFixture(t)
+		viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
+
+		var downloads atomic.Int32
+		log, err := logger.New("test", logger.Options{})
+		require.NoError(t, err)
+
+		require.NoError(t, f.persister.DB.DB.Exec("DROP TABLE user_capabilities").Error)
+		lp := &models.DefaultLocalProvider{UserCapabilitiesPersister: f.persister, Log: log}
+		lp.Initialize()
+		lp.SetProviderPackageArchiveFetcher(func(string, string, logger.Handler) error {
+			downloads.Add(1)
+			return nil
+		})
+
+		body := `{"extType":"navigator","packageUrl":"` + packageURL +
+			`","extensionMetadata":{"title":"Kanvas","component":"/index.js","href":{"uri":"/kanvas"}}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
+
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Contains(t, rec.Body.String(), "restore stored extensions:")
+		require.Contains(t, rec.Body.String(), "no such table: user_capabilities")
+		require.Zero(t, downloads.Load(), "archive fetcher called before stored capabilities could be restored")
+	})
+
+	t.Run("metadata failure happens before download", func(t *testing.T) {
+		f := newExtensionRestartFixture(t)
+		viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
+
+		lp := f.restart()
+		lp.ProviderName = "test-handler-metadata-validation"
+		_, statErr := os.Stat(lp.PackageLocation())
+		require.True(t, os.IsNotExist(statErr), "expected package location to be absent, stat error: %v", statErr)
+		var downloads atomic.Int32
+		lp.SetProviderPackageArchiveFetcher(func(string, string, logger.Handler) error {
+			downloads.Add(1)
+			return nil
+		})
+
+		body := `{"extType":"navigator","packageUrl":"` + packageURL +
+			`","extensionMetadata":{"component":"/index.js","href":{"uri":"/kanvas"}}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		f.h.InstallExtensionHandler(rec, req, nil, f.user, lp)
+
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Contains(t, rec.Body.String(), "InstallExtension: navigator extension title is required")
+		require.Zero(t, downloads.Load(), "archive fetcher called before navigator metadata was validated")
+	})
+}
+
+func TestExtensionMutationPersistenceFailureRestoresInMemoryState(t *testing.T) {
+	f := newExtensionRestartFixture(t)
+	require.Equal(t, http.StatusOK, f.install(f.restart(), "kanvas").Code)
+	provider := f.restart()
+	db := f.persister.DB.DB
+	require.NoError(t, db.Exec(`
+		CREATE TRIGGER reject_capabilities_update
+		BEFORE UPDATE ON user_capabilities
+		BEGIN
+			SELECT RAISE(FAIL, 'capabilities write rejected');
+		END
+	`).Error)
+
+	installResponse := f.install(provider, "snapshot")
+	require.Equal(t, http.StatusInternalServerError, installResponse.Code)
+	require.Equal(t, []string{"kanvas"}, f.shown(provider),
+		"a failed install must leave the restored extension list unchanged")
+
+	removeResponse := f.remove(provider, "kanvas")
+	require.Equal(t, http.StatusInternalServerError, removeResponse.Code)
+	require.Equal(t, []string{"kanvas"}, f.shown(provider),
+		"a failed removal must leave the restored extension list unchanged")
+
+	require.NoError(t, db.Exec("DROP TRIGGER reject_capabilities_update").Error)
+	require.Equal(t, http.StatusOK, f.install(provider, "snapshot").Code)
+	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(provider))
+}
+
+func TestExtensionMutationAndPersistenceAreSerialized(t *testing.T) {
+	provider := &models.DefaultLocalProvider{}
+	provider.Initialize()
+
+	firstMutated := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondStarted := make(chan struct{})
+	secondMutated := make(chan struct{})
+	var stored models.ProviderProperties
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		require.NoError(t, provider.WithExtensionMutation(func() error {
+			if err := provider.InstallExtension("account", "", map[string]interface{}{"title": "first"}); err != nil {
+				return err
+			}
+			snapshot := provider.GetProviderProperties()
+			close(firstMutated)
+			<-releaseFirst
+			stored = snapshot
+			return nil
+		}))
+	}()
+
+	<-firstMutated
+	go func() {
+		defer wg.Done()
+		close(secondStarted)
+		require.NoError(t, provider.WithExtensionMutation(func() error {
+			if err := provider.InstallExtension("account", "", map[string]interface{}{"title": "second"}); err != nil {
+				return err
+			}
+			stored = provider.GetProviderProperties()
+			close(secondMutated)
+			return nil
+		}))
+	}()
+
+	<-secondStarted
+	select {
+	case <-secondMutated:
+		t.Fatal("second mutation entered before the first snapshot was persisted")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(releaseFirst)
+	wg.Wait()
+
+	titles := make([]string, 0, len(stored.Extensions.Account))
+	for _, extension := range stored.Extensions.Account {
+		titles = append(titles, extension.Title)
+	}
+	require.ElementsMatch(t, []string{"first", "second"}, titles)
+}

@@ -50,6 +50,26 @@ class GraphQLDocsSyncTests(unittest.TestCase):
             any("PerfProfile.owner: documented type `String` != schema `String!`" in e for e in errors)
         )
 
+    def test_detects_duplicate_fields_in_either_order(self) -> None:
+        row = '| <a id="perfprofileowner"></a>`owner` | [`String!`](#string) |  |'
+        stale = row.replace("String!", "String")
+        self.assertIn(row, self.doc_text)
+        for first, second in ((row, row), (stale, row), (row, stale)):
+            with self.subTest(first=first, second=second):
+                doc = self.doc_text.replace(row, f"{first}\n{second}", 1)
+                errors = check_sync(self.schema_text, doc)
+                expected = ["PerfProfile: duplicate row for `owner`"]
+                if first == stale:
+                    expected.append("PerfProfile.owner: documented type `String` != schema `String!`")
+                self.assertCountEqual(errors, expected)
+
+    def test_detects_duplicate_enum_values(self) -> None:
+        row = '| <a id="meshsynceventtypedeleted"></a>`DELETED` |  |'
+        self.assertIn(row, self.doc_text)
+        doc = self.doc_text.replace(row, f"{row}\n{row}", 1)
+        errors = check_sync(self.schema_text, doc)
+        self.assertIn("Enum MeshSyncEventType: duplicate row for `DELETED`", errors)
+
     def test_detects_stale_removed_object_type(self) -> None:
         stale_section = (
             "\n### `Resource`\n\n#### **Fields**\n\n"
@@ -191,6 +211,19 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         self.assertNotEqual(doc_with_scalar_field, self.doc_text)
         self.assertEqual(
             check_sync(schema_with_scalar_field, doc_with_scalar_field), []
+        )
+
+    def test_detects_undocumented_mutation_argument(self) -> None:
+        schema_with_extra_arg = self.schema_text.replace(
+            "changeAdapterStatus(input: AdapterStatusInput)",
+            "changeAdapterStatus(input: AdapterStatusInput, dryRun: Boolean!)",
+            1,
+        )
+        self.assertNotEqual(schema_with_extra_arg, self.schema_text)
+        errors = check_sync(schema_with_extra_arg, self.doc_text)
+        self.assertIn(
+            "Mutation.changeAdapterStatus: undocumented argument `dryRun` (`Boolean!`)",
+            errors,
         )
 
     def test_resolves_non_null_mutation_input(self) -> None:
