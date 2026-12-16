@@ -152,6 +152,26 @@ File mode also honors flags to bound the capture: `--outputNamespaces` and `--ou
 
 **Check MeshSync health:**
 
+Run the built-in operator check:
+
+```bash
+mesheryctl system check --operator
+```
+
+Example output:
+
+```text
+Meshery Operators
+--------------
+✓ Meshery Operator is running
+✓ Meshsync is running
+✓ Meshery Broker is running
+✓ Meshery Broker CR contains Status.Endpoint (External: <public-endpoint>, Internal: <cluster-endpoint>)
+```
+
+Lines prefixed with `!!` indicate a failed check: a component is not running, a required Broker CR
+status or endpoint field is missing, or the Broker CR could not be retrieved or parsed.
+
 ```bash
 kubectl -n meshery get meshsync meshery-meshsync -o jsonpath='{.status.conditions}{"\n"}'
 kubectl -n meshery rollout status deploy/meshery-meshsync
