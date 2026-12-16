@@ -8230,6 +8230,7 @@
       "numericCode": "1528",
       "severity": "alert",
       "shortDescription": "Could not start a guest session",
+      "longDescription": "Meshery Server could not create a signed guest session for this request",
       "probableCause": [
         "The server could not read from the system's secure random source"
       ],
@@ -8265,11 +8266,14 @@
       "numericCode": "1530",
       "severity": "fatal",
       "shortDescription": "Guest mode is configured incorrectly",
+      "longDescription": "Meshery Server could not set up guest mode, so it stopped at start",
       "probableCause": [
-        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes"
+        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes",
+        "A rule in the guest allowlist built into the server is malformed"
       ],
       "suggestedRemediation": [
-        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"
+        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)",
+        "A malformed allowlist rule is a defect in the server build: report it, and turn GUEST_MODE off until a fixed build is available"
       ]
     }
   ],

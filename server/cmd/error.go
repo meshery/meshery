@@ -80,9 +80,9 @@ func ErrInvalidGuestModeConfig(err error) error {
 		ErrInvalidGuestModeConfigCode,
 		errors.Fatal,
 		[]string{"Guest mode is configured incorrectly"},
-		[]string{err.Error()},
-		[]string{"GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes"},
-		[]string{"Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)"},
+		[]string{"Meshery Server could not set up guest mode, so it stopped at start", " " + err.Error()},
+		[]string{"GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes", "A rule in the guest allowlist built into the server is malformed"},
+		[]string{"Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)", "A malformed allowlist rule is a defect in the server build: report it, and turn GUEST_MODE off until a fixed build is available"},
 	)
 }
 
