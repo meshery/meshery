@@ -430,6 +430,10 @@ func TestLoadTestHandler_CertificateNameEdgeCases_NoPanic(t *testing.T) {
 			name:     "UTF-8 filename with dot",
 			certName: "meshery-café-test.crt",
 		},
+		{
+			name:     "path traversal filename stripped to base name",
+			certName: "../../evil.crt",
+		},
 	}
 
 	for _, tc := range testCases {

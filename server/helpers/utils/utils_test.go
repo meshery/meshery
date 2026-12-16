@@ -124,6 +124,31 @@ func TestSanitizeFileName(t *testing.T) {
 			fileName: "cert.пем",
 			want:     "cert-*.пем",
 		},
+		{
+			name:     "path traversal strips directory components",
+			fileName: "../../evil.crt",
+			want:     "evil-*.crt",
+		},
+		{
+			name:     "subdirectory path strips directory components",
+			fileName: "a/b.crt",
+			want:     "b-*.crt",
+		},
+		{
+			name:     "dot-only basename normalizes to wildcard",
+			fileName: ".",
+			want:     "-*",
+		},
+		{
+			name:     "parent-dir basename normalizes to wildcard",
+			fileName: "..",
+			want:     "-*",
+		},
+		{
+			name:     "root separator normalizes to wildcard",
+			fileName: "/",
+			want:     "-*",
+		},
 	}
 
 	for _, tc := range tests {
