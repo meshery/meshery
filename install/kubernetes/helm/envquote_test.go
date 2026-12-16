@@ -102,11 +102,13 @@ func TestChartEnvValuesRenderAsQuotedStrings(t *testing.T) {
 		"NM_BOOL":  true,
 		"NM_INT":   123,
 		"NM_COLON": "a: b # c",
+		"NM_ZERO":  "0123",
 	}
 	want := map[string]string{
 		"NM_BOOL":  "true",
 		"NM_INT":   "123",
 		"NM_COLON": "a: b # c",
+		"NM_ZERO":  "0123",
 	}
 
 	charts := []struct {
