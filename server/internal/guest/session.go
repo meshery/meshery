@@ -1,7 +1,7 @@
 // Package guest holds the pieces of Meshery's guest mode that need no HTTP or
-// provider knowledge: the signed guest cookie and, in later changes, the route
-// allowlist. Keeping them free of the handlers and models packages keeps them
-// small and lets each be tested alone.
+// provider knowledge: the signed guest cookie and the route allowlist. Keeping
+// them free of the handlers and models packages keeps them small and lets each
+// be tested alone.
 package guest
 
 import (
