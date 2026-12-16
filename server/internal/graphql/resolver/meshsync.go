@@ -14,7 +14,6 @@ import (
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
-	"github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
 )
 
@@ -75,7 +74,7 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 		// copies the contents .meshery/config/mesherydb.sql to .meshery/config/.archive/mesherydb.sql
 		// then drops all the DB table and then migrate/create tables, missing foreign keys, constraints, columns and indexes.
 		if actions.HardReset == "true" {
-			mesherydbPath := path.Join(utils.GetHome(), ".meshery/config")
+			mesherydbPath := models.UserDataFolder()
 			err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
 			if err != nil && !os.IsExist(err) {
 				return "", err

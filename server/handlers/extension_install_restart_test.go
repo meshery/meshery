@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -274,6 +275,10 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
 	models.ModelsPath = t.TempDir()
 
+	originalUserDataFolder := viper.Get("USER_DATA_FOLDER")
+	t.Cleanup(func() { viper.Set("USER_DATA_FOLDER", originalUserDataFolder) })
+	viper.Set("USER_DATA_FOLDER", "")
+
 	tempHome := t.TempDir()
 	origWD, wdErr := os.Getwd()
 	if wdErr == nil {
@@ -281,9 +286,10 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origWD) })
 	}
 	t.Setenv("HOME", tempHome)
-	configDir := tempHome + "/.meshery/config"
+	t.Setenv("USERPROFILE", tempHome)
+	configDir := filepath.Join(tempHome, ".meshery", "config")
 	require.NoError(t, os.MkdirAll(configDir, 0o755))
-	require.NoError(t, os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("sqlite-backup"), 0o600))
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -339,6 +345,10 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 	h.ResetSystemDatabase(resetRec, resetReq, nil, user, lp)
 	require.Equal(t, http.StatusOK, resetRec.Code, "hard reset failed: %s", resetRec.Body.String())
 
+	archiveEntries, err := os.ReadDir(filepath.Join(configDir, ".archive"))
+	require.NoError(t, err)
+	require.NotEmpty(t, archiveEntries)
+
 	// Wait for the asynchronous post-reset seeding goroutine to finish.
 	require.Eventually(t, func() bool {
 		if models.TryAcquireResetLock() {
@@ -384,6 +394,10 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
 	models.ModelsPath = t.TempDir()
 
+	originalUserDataFolder := viper.Get("USER_DATA_FOLDER")
+	t.Cleanup(func() { viper.Set("USER_DATA_FOLDER", originalUserDataFolder) })
+	viper.Set("USER_DATA_FOLDER", "")
+
 	tempHome := t.TempDir()
 	origWD, wdErr := os.Getwd()
 	if wdErr == nil {
@@ -391,9 +405,10 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		t.Cleanup(func() { _ = os.Chdir(origWD) })
 	}
 	t.Setenv("HOME", tempHome)
-	configDir := tempHome + "/.meshery/config"
+	t.Setenv("USERPROFILE", tempHome)
+	configDir := filepath.Join(tempHome, ".meshery", "config")
 	require.NoError(t, os.MkdirAll(configDir, 0o755))
-	require.NoError(t, os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("sqlite-backup"), 0o600))
 
 	setupEnv := func(t *testing.T) (*Handler, *models.DefaultLocalProvider, *models.UserCapabilitiesPersister, *database.Handler, *models.User) {
 		t.Helper()
@@ -454,7 +469,11 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 			resetDone <- resetRec
 		}()
 
-		<-enteredPostMigrate
+		select {
+		case <-enteredPostMigrate:
+		case resetRec := <-resetDone:
+			t.Fatalf("hard reset returned before reaching migration boundary (status=%d body=%s)", resetRec.Code, resetRec.Body.String())
+		}
 
 		// Capabilities fallback during the reset window must not serve stale extensions.
 		capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)

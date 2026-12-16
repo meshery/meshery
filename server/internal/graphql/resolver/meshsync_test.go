@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -267,6 +268,10 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
 	models.ModelsPath = t.TempDir()
 
+	originalUserDataFolder := viper.Get("USER_DATA_FOLDER")
+	t.Cleanup(func() { viper.Set("USER_DATA_FOLDER", originalUserDataFolder) })
+	viper.Set("USER_DATA_FOLDER", "")
+
 	tempHome := t.TempDir()
 	origWD, wdErr := os.Getwd()
 	if wdErr == nil {
@@ -274,11 +279,12 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origWD) })
 	}
 	t.Setenv("HOME", tempHome)
-	configDir := tempHome + "/.meshery/config"
+	t.Setenv("USERPROFILE", tempHome)
+	configDir := filepath.Join(tempHome, ".meshery", "config")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		t.Fatalf("failed to create config dir: %v", err)
 	}
-	if err := os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("sqlite-backup"), 0o600); err != nil {
 		t.Fatalf("failed to create mock db file: %v", err)
 	}
 
@@ -341,6 +347,9 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	if status != model.StatusProcessing {
 		t.Fatalf("expected StatusProcessing, got %v", status)
 	}
+	if _, err := os.Stat(filepath.Join(configDir, ".archive", "mesherydb.sql")); err != nil {
+		t.Fatalf("expected archived database backup in temp config dir, got %v", err)
+	}
 
 	deadline := time.Now().Add(20 * time.Second)
 	for {
@@ -392,6 +401,10 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
 	models.ModelsPath = t.TempDir()
 
+	originalUserDataFolder := viper.Get("USER_DATA_FOLDER")
+	t.Cleanup(func() { viper.Set("USER_DATA_FOLDER", originalUserDataFolder) })
+	viper.Set("USER_DATA_FOLDER", "")
+
 	tempHome := t.TempDir()
 	origWD, wdErr := os.Getwd()
 	if wdErr == nil {
@@ -399,11 +412,12 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 		t.Cleanup(func() { _ = os.Chdir(origWD) })
 	}
 	t.Setenv("HOME", tempHome)
-	configDir := tempHome + "/.meshery/config"
+	t.Setenv("USERPROFILE", tempHome)
+	configDir := filepath.Join(tempHome, ".meshery", "config")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		t.Fatalf("failed to create config dir: %v", err)
 	}
-	if err := os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("sqlite-backup"), 0o600); err != nil {
 		t.Fatalf("failed to create mock db file: %v", err)
 	}
 
@@ -482,7 +496,11 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 			resetErrCh <- err
 		}()
 
-		<-enteredPostMigrate
+		select {
+		case <-enteredPostMigrate:
+		case err := <-resetErrCh:
+			t.Fatalf("resyncCluster returned before reaching migration boundary: %v", err)
+		}
 
 		if props := lp.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
 			t.Fatalf("expected in-memory extensions cleared during reset, got %+v", props.Extensions.Navigator)
