@@ -66,6 +66,30 @@ func TestRegisterRemoteProviders(t *testing.T) {
 			},
 		},
 		{
+			name: "non-consecutive duplicate URL after same-host collision is deduplicated",
+			urls: []string{
+				"https://cloud.example.com/team-a",
+				"https://cloud.example.com/team-b",
+				"https://cloud.example.com/team-a",
+			},
+			wantKeysURLs: map[string]string{
+				"https://cloud.example.com/team-a": "https://cloud.example.com/team-a",
+				"cloud.example.com":                "https://cloud.example.com/team-b",
+			},
+		},
+		{
+			name: "non-consecutive duplicate URL with trailing slash is deduplicated",
+			urls: []string{
+				"https://cloud.example.com/team-a",
+				"https://cloud.example.com/team-b",
+				"https://cloud.example.com/team-a/",
+			},
+			wantKeysURLs: map[string]string{
+				"https://cloud.example.com/team-a": "https://cloud.example.com/team-a",
+				"cloud.example.com":                "https://cloud.example.com/team-b",
+			},
+		},
+		{
 			name: "invalid URL is skipped while valid neighbors still register",
 			urls: []string{
 				"http://[::1]:namedport",
@@ -143,5 +167,75 @@ func TestRegisterRemoteProviders_EnforcedProviderResolution(t *testing.T) {
 	models.RestrictToEnforcedProvider(provs, resolvedKey)
 	if len(provs) != 1 || provs["https://cloud.example.com/team-a"] == nil {
 		t.Fatalf("RestrictToEnforcedProvider left unexpected map: %v", provs)
+	}
+}
+
+func TestRegisterRemoteProviders_NonConsecutiveDuplicateEnforcedResolution(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	provs := map[string]models.Provider{}
+	registerRemoteProviders(
+		provs,
+		[]string{
+			"https://cloud.example.com/team-a",
+			"https://cloud.example.com/team-b",
+			"https://cloud.example.com/team-a",
+		},
+		nil,
+		log,
+		"test-version",
+		connections.MeshsyncDeploymentModeDefault,
+	)
+
+	for _, tc := range []struct {
+		enforced string
+		wantKey  string
+	}{
+		{enforced: "https://cloud.example.com/team-a", wantKey: "https://cloud.example.com/team-a"},
+		{enforced: "https://cloud.example.com/team-a/", wantKey: "https://cloud.example.com/team-a"},
+		{enforced: "https://cloud.example.com/team-b", wantKey: "cloud.example.com"},
+	} {
+		resolvedKey, err := models.ResolveProviderKeyWithProbe(context.Background(), tc.enforced, provs)
+		if err != nil {
+			t.Fatalf("ResolveProviderKeyWithProbe(%q) failed: %v", tc.enforced, err)
+		}
+		if resolvedKey != tc.wantKey {
+			t.Fatalf("ResolveProviderKeyWithProbe(%q) = %q, want %q", tc.enforced, resolvedKey, tc.wantKey)
+		}
+	}
+}
+
+func TestRegisterRemoteProviders_DoesNotDeduplicateAgainstLocalProviderURL(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	local := &models.DefaultLocalProvider{ProviderBaseURL: "https://cloud.meshery.io"}
+	local.Initialize()
+	provs := map[string]models.Provider{
+		local.Name(): local,
+	}
+
+	registerRemoteProviders(
+		provs,
+		[]string{"https://cloud.meshery.io"},
+		nil,
+		log,
+		"test-version",
+		connections.MeshsyncDeploymentModeDefault,
+	)
+
+	if len(provs) != 2 {
+		t.Fatalf("registered provider count = %d, want 2 (provs=%v)", len(provs), provs)
+	}
+	if provs[local.Name()] != local {
+		t.Fatalf("Local provider was overwritten or removed: %v", provs)
+	}
+	if got := provs["cloud.meshery.io"]; got == nil || got.GetProviderURL() != "https://cloud.meshery.io" {
+		t.Fatalf("remote provider for cloud.meshery.io missing or unexpected: %v", got)
 	}
 }

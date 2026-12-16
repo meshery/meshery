@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshery/server/models"
@@ -9,6 +10,34 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 )
+
+func normalizeRemoteProviderURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u, err := url.Parse(trimmed); err == nil && u.Host != "" {
+		u.Scheme = strings.ToLower(u.Scheme)
+		u.Host = strings.ToLower(u.Host)
+		return u.String()
+	}
+	return trimmed
+}
+
+func findRegisteredRemoteByURL(provs map[string]models.Provider, targetURL string) (string, bool) {
+	normalizedTarget := normalizeRemoteProviderURL(targetURL)
+	for key, p := range provs {
+		rp, ok := p.(*models.RemoteProvider)
+		if !ok || rp == nil {
+			continue
+		}
+		configuredURL := rp.RemoteProviderURL
+		if configuredURL == "" {
+			configuredURL = rp.GetProviderURL()
+		}
+		if normalizeRemoteProviderURL(configuredURL) == normalizedTarget {
+			return key, true
+		}
+	}
+	return "", false
+}
 
 // registerRemoteProviders initializes and registers every valid remote
 // provider URL in remoteProviderURLs into provs.
@@ -32,6 +61,9 @@ func registerRemoteProviders(
 		parsedURL, err := url.Parse(providerurl)
 		if err != nil {
 			log.Error(ErrInvalidURLSkippingProvider(providerurl))
+			continue
+		}
+		if _, exists := findRegisteredRemoteByURL(provs, parsedURL.String()); exists {
 			continue
 		}
 		cp := &models.RemoteProvider{
