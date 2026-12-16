@@ -100,7 +100,7 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 				members = append(members, &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0],
-					Version:   strings.Split(version, "@")[0],
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
@@ -236,7 +236,6 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 				version = imageVersion(objspec.Containers[0].Image)
 			}
 			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]
-			trimmedVersion := strings.Split(version, "@")[0]
 			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
 				if len(controlPlaneImageOrgs[meshType]) != 0 && !haveCommonElements(controlPlaneImageOrgs[meshType], imageOrgs) {
 					continue
@@ -244,7 +243,7 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 				clusterBuckets[meshType] = append(clusterBuckets[meshType], &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: component,
-					Version:   trimmedVersion,
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
@@ -287,7 +286,7 @@ func imageVersion(image string) string {
 	}
 	lastSlash := strings.LastIndex(image, "/")
 	lastColon := strings.LastIndex(image, ":")
-	if lastColon <= lastSlash {
+	if lastColon <= lastSlash || lastColon == len(image)-1 {
 		return "unknown"
 	}
 	return image[lastColon+1:]
