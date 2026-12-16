@@ -502,6 +502,47 @@ func TestPerformConnectionAction_FlushMeshsync_DisconnectedDoesNotDeleteCache(t 
 	}
 }
 
+func TestPerformConnectionAction_FlushMeshsync_MissingServerIDReturnsError(t *testing.T) {
+	baseProvider := newControllersConfigFakeProvider()
+	connectionID := seedKubernetesConnection(baseProvider, nil)
+	provider := &connectionActionFlushTestProvider{
+		controllersConfigFakeProvider: baseProvider,
+	}
+
+	h := newConnectionActionTestHandler(t)
+	machine, err := k8smachine.New(connectionID.String(), uuid.Must(uuid.NewV4()), h.log)
+	if err != nil {
+		t.Fatalf("failed to create Kubernetes state machine: %v", err)
+	}
+	machine.Context = &k8smachine.MachineCtx{
+		K8sContext: models.K8sContext{
+			ID: "test-context",
+		},
+	}
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h.ConnectionToStateMachineInstanceTracker.Add(connectionID, machine)
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/integrations/connections/"+connectionID.String()+"/actions",
+		strings.NewReader(`{"action":"flushMeshsync"}`),
+	)
+	req = withToken(mux.SetURLVars(req, map[string]string{"connectionId": connectionID.String()}))
+	rec := httptest.NewRecorder()
+
+	user := resetTestUser(t, `{"roleNames":["workspace admin"]}`)
+	h.PerformConnectionAction(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 for missing Kubernetes server ID; body: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Kubernetes server ID is missing") {
+		t.Fatalf("expected missing server ID error, got: %s", rec.Body.String())
+	}
+}
+
 func TestPerformConnectionAction_FlushMeshsync_NilHandlerPreservesCache(t *testing.T) {
 	gdb, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
