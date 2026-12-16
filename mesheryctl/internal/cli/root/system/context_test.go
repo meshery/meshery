@@ -10,6 +10,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"gopkg.in/yaml.v3"
@@ -600,6 +601,39 @@ func TestContextSwitchCmd(t *testing.T) {
 		})
 		t.Log("SwitchContextCmd test passed")
 	}
+}
+
+func TestContextSwitchCmdDoesNotReportSuccessWhenSaveFails(t *testing.T) {
+	resetVariables()
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("Not able to get current working directory")
+	}
+	currDir := filepath.Dir(filename)
+
+	source, err := os.ReadFile(filepath.Join(currDir, "testdata/context/ExpectedSwitch.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	utils.SetupCustomContextEnv(t, configPath)
+	// Writes are rejected by the filesystem wrapper itself, so the failure does
+	// not depend on the process lacking permission to override a read-only file.
+	viper.SetFs(afero.NewReadOnlyFs(afero.NewOsFs()))
+	t.Cleanup(viper.Reset)
+
+	buf := utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetOut(buf)
+	SystemCmd.SetErr(buf)
+	SystemCmd.SetArgs([]string{"context", "switch", "local2"})
+	err = SystemCmd.Execute()
+
+	assert.Error(t, err)
+	assert.NotContains(t, buf.String(), "switched to context")
 }
 
 func resetVariables() {
