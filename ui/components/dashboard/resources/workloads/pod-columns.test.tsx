@@ -42,4 +42,28 @@ describe('buildPodColumns', () => {
     expect(cfg.name).toBe('Pod');
     expect(cfg.columns.length).toBeGreaterThan(0);
   });
+
+  it('counts regular containers and native sidecar initContainers (restartPolicy: Always), excluding one-shot initContainers', () => {
+    const cfg = buildPodColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'Pod',
+      ping: () => {},
+    });
+    const containersCol = cfg.columns.find((col) => col.label === 'Containers');
+    expect(containersCol).toBeDefined();
+
+    const specWithSidecar = JSON.stringify({
+      containers: [{ name: 'app' }],
+      initContainers: [{ name: 'setup' }, { name: 'logs', restartPolicy: 'Always' }],
+    });
+    const rendered = containersCol!.options.customBodyRender!(specWithSidecar, {} as any, () => {});
+    expect(rendered.props.children).toBe(2);
+
+    const specEmpty = JSON.stringify({});
+    const renderedEmpty = containersCol!.options.customBodyRender!(specEmpty, {} as any, () => {});
+    expect(renderedEmpty.props.children).toBe(0);
+  });
 });

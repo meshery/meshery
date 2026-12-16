@@ -144,7 +144,11 @@ export const buildPodColumns = ({
         },
         customBodyRender: function CustomBody(value) {
           const parsedSpec = JSON.parse(value);
-          return <>{parsedSpec?.containers?.length ?? 0}</>;
+          const containerCount = parsedSpec?.containers?.length ?? 0;
+          const sidecarCount = Array.isArray(parsedSpec?.initContainers)
+            ? parsedSpec.initContainers.filter((c) => c?.restartPolicy === 'Always').length
+            : 0;
+          return <>{containerCount + sidecarCount}</>;
         },
       },
     },
