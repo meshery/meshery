@@ -1379,9 +1379,10 @@ func ErrRequestTooLarge(maxSize int) error {
 	)
 }
 
-// ErrInvalidPagingParam is returned when the page or pageSize query parameter
-// is present but is not an integer. The parameter name and the rejected value
-// are reported so the caller can tell which query parameter was malformed.
+// ErrInvalidPagingParam is returned when the page, pageSize or legacy
+// page_size query parameter is present but is not an integer. The parameter
+// name and the rejected value are reported so the caller can tell which query
+// parameter was malformed.
 func ErrInvalidPagingParam(param, value string) error {
 	if len(value) > 32 {
 		value = value[:32] + "..."
