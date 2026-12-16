@@ -13,7 +13,7 @@ tooling, evaluation, and reports follow as later staged PRs.
 Keep `registry-retrieval-benchmark/` at the repository root, beside `models/`.
 It describes Registry definitions; it is not a Meshery Model. Keeping it
 outside `models/` prevents Model discovery and registration from treating
-benchmark files as Model definitions.
+benchmark files as Model definitions. This root placement was agreed with the maintainer ([#20995](https://github.com/meshery/meshery/issues/20995#issuecomment-7723873811)).
 
 ## Pinned snapshot and Model versions
 
@@ -126,7 +126,7 @@ registry-retrieval-benchmark/
 └── reports/
 ```
 
-The maintainer-approved sequence is: (1) documentation/layout;
+The maintainer-approved sequence ([agreed on #20995](https://github.com/meshery/meshery/issues/20995#issuecomment-7740952118)) is: (1) documentation/layout;
 (2) configuration and snapshot; (3) generated benchmark data;
 (4) extraction and audit; (5) evaluation and regression tests; and
 (6) reproducible reports. A future re-pin must coordinate the source

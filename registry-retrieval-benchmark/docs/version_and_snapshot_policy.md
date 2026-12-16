@@ -20,7 +20,7 @@ Select the **highest semantic version, excluding prereleases**:
 
 - Read the version from `model.json` → `model.version`; do not infer it
   from a directory name.
-- Exclude `-alpha`, `-beta`, and `-rc` prereleases.
+- Exclude any version carrying a prerelease identifier (for example `-alpha`, `-beta`, `-rc`, `-dev`, `-preview`, or `-next.1`).
 - Use one selected version per Model throughout the benchmark.
 - A higher prerelease may be recorded for context but does not replace the
   highest stable version.

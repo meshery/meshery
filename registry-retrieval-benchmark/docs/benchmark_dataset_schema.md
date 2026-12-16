@@ -23,7 +23,7 @@ File: `data/benchmark.jsonl`
 Each record describes one natural-language retrieval intent and its
 expected Registry entities.
 
-There are 15 records, identified by unique `benchmark_id` values.
+The planned dataset will contain 15 records, identified by unique `benchmark_id` values. `data/benchmark.jsonl` ships in the later staged data PR and is not part of this documentation PR.
 
 ### Top-level fields
 
@@ -184,7 +184,7 @@ It contains:
 - `manual_review`: reviewer, review timestamp and notes.
 - `registry_ids`: Registry identity metadata.
 
-The current dataset contains:
+The planned dataset will contain:
 
 - 12 `pending_review` records.
 - 3 `draft` records.
@@ -249,7 +249,7 @@ The original Relationship definition remains traceable through
 
 The `scoring_group` field distinguishes three kinds of benchmark records:
 
-| Group | Count | Purpose |
+| Group | Planned count | Purpose |
 |---|---:|---|
 | `primary` | 13 | Ordinary positive retrieval intents. |
 | `diagnostic_known_broken` | 1 | Diagnostic handling of a known-broken Relationship. |
@@ -272,6 +272,6 @@ The dataset follows the minimal-sufficient-set policy:
   expected entities.
 - Keep all records provisional until manually reviewed.
 
-The schema documents the current dataset representation. It does not
+The schema documents the planned dataset representation. It does not
 independently establish that an intent or its expected ground truth is
 semantically correct.
