@@ -15,8 +15,8 @@ import (
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/connection"
-	"github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta2/component"
+	"github.com/meshery/schemas/models/v1beta2/model"
 	componentv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
