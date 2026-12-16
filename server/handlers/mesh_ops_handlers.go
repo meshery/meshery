@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/spf13/viper"
@@ -124,12 +125,18 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 
 	switch req.Method {
 	case http.MethodPost:
-		meshLocationURL := req.FormValue("meshLocationURL")
+		rawMeshLocationURL := req.FormValue("meshLocationURL")
 
-		h.log.Debug("meshLocationURL: ", meshLocationURL)
-		if strings.TrimSpace(meshLocationURL) == "" {
+		h.log.Debug("meshLocationURL: ", rawMeshLocationURL)
+		if strings.TrimSpace(rawMeshLocationURL) == "" {
 			h.log.Error(ErrAddAdapter)
 			writeMeshkitError(w, ErrAddAdapter, http.StatusBadRequest)
+			return
+		}
+		meshLocationURL, err := helpers.CanonicalizeAdapterLocation(rawMeshLocationURL)
+		if err != nil {
+			h.log.Error(ErrValidAdapter)
+			writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
 			return
 		}
 		meshAdapters, adapterToAdd, err = h.resolveAndAppendAdapter(req.Context(), meshAdapters, meshLocationURL)
@@ -139,9 +146,9 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 			return // error is handled appropriately in the relevant method
 		}
 	case http.MethodDelete:
-		adapterLoc := req.URL.Query().Get("adapter")
+		adapterLoc := helpers.NormalizeAdapterLocation(req.URL.Query().Get("adapter"))
 		for _, adapter := range meshAdapters {
-			if adapter.Location == adapterLoc {
+			if helpers.NormalizeAdapterLocation(adapter.Location) == adapterLoc {
 				adapterToRemove = adapter
 				break
 			}
@@ -219,9 +226,10 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 }
 
 func (h *Handler) resolveAndAppendAdapter(ctx context.Context, meshAdapters []*models.Adapter, meshLocationURL string) ([]*models.Adapter, *models.Adapter, error) {
+	canonicalTarget := helpers.NormalizeAdapterLocation(meshLocationURL)
 	alreadyConfigured := false
 	for _, adapter := range meshAdapters {
-		if adapter.Location == meshLocationURL {
+		if helpers.NormalizeAdapterLocation(adapter.Location) == canonicalTarget {
 			alreadyConfigured = true
 			break
 		}
@@ -276,14 +284,14 @@ func (h *Handler) resolveAndAppendAdapter(ctx context.Context, meshAdapters []*m
 }
 
 func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseWriter, req *http.Request) ([]*models.Adapter, error) {
-	adapterLoc := req.URL.Query().Get("adapter")
+	adapterLoc := helpers.NormalizeAdapterLocation(req.URL.Query().Get("adapter"))
 	h.log.Debug("URL of adapter to be removed: ", adapterLoc)
 
 	adaptersLen := len(meshAdapters)
 
 	aID := -1
 	for i, ad := range meshAdapters {
-		if adapterLoc == ad.Location {
+		if adapterLoc == helpers.NormalizeAdapterLocation(ad.Location) {
 			aID = i
 		}
 	}
