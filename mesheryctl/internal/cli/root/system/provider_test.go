@@ -12,6 +12,7 @@ import (
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -87,6 +88,64 @@ func TestViewProviderCmd(t *testing.T) {
 		}
 		BreakupFunc()
 	})
+}
+
+func TestViewProviderCmd_AllContextValidation(t *testing.T) {
+	tests := []struct {
+		name               string
+		currentContext     string
+		args               []string
+		wantErr            bool
+		wantCurrentContext string
+	}{
+		{
+			name:    "given nonexistent --context with --all when provider view then return set context error without listing contexts",
+			args:    []string{"provider", "view", "--context", "missing", "--all"},
+			wantErr: true,
+		},
+		{
+			name:               "given valid --context with --all when provider view then list all contexts and report focused context",
+			args:               []string{"provider", "view", "-c", "gke", "--all"},
+			wantErr:            false,
+			wantCurrentContext: "gke",
+		},
+		{
+			name:               "given nonexistent configured current-context with --all alone when provider view then return set context error",
+			currentContext:     "missing",
+			args:               []string{"provider", "view", "--all"},
+			wantErr:            true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Cleanup(BreakupFunc)
+			if tt.currentContext != "" {
+				viper.Set("current-context", tt.currentContext)
+				require.NoError(t, viper.WriteConfig())
+			}
+
+			buf := setupSystemOutCmdTest(t)
+			defer buf.Reset()
+			SystemCmd.SetArgs(tt.args)
+			execErr := SystemCmd.Execute()
+
+			if tt.wantErr {
+				require.Error(t, execErr)
+				assert.Equal(t, ErrSetCurrentContextCode, meshkiterrors.GetCode(execErr))
+				assert.Contains(t, execErr.Error(), "current context missing does not exist")
+				assert.NotContains(t, buf.String(), "Context: local")
+				assert.NotContains(t, buf.String(), "Current Context: missing")
+				return
+			}
+
+			require.NoError(t, execErr)
+			assert.Contains(t, buf.String(), PrintProviderToStdout(mctlCfg.Contexts["local"], "local"))
+			assert.Contains(t, buf.String(), PrintProviderToStdout(mctlCfg.Contexts["gke"], "gke"))
+			assert.Contains(t, buf.String(), "Current Context: "+tt.wantCurrentContext+"\n")
+		})
+	}
 }
 func TestRunProviderWithNoCmdOrFlag(t *testing.T) {
 	setupSystemOutCmdTest(t)
