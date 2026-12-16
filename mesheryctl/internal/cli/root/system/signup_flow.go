@@ -299,7 +299,7 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 			}
 			detail := "unexpected response body omitted in non-interactive mode"
 			if !a.noRateLimitWait {
-				detail = redactSignupSecrets(describeUnexpectedBody(resp.Body, resp.Header.Get("Content-Type")), requestSecrets(payload)...)
+				detail = describeUnexpectedBody(resp.Body, resp.Header.Get("Content-Type"), requestSecrets(payload)...)
 			}
 			return nil, ErrSignupUnexpectedResponse(op, resp.Status, detail)
 		}
@@ -309,6 +309,13 @@ func (a *signupAPI) call(ctx context.Context, op, path string, payload any, mode
 			}
 			backoff *= 2
 			continue
+		}
+		secrets := requestSecrets(payload)
+		apiErr.Message = redactSignupSecrets(apiErr.Message, secrets...)
+		if apiErr.Reasons != nil {
+			for i, reason := range *apiErr.Reasons {
+				(*apiErr.Reasons)[i] = redactSignupSecrets(reason, secrets...)
+			}
 		}
 		return nil, &signupAPIError{Status: resp.Status, AccountSignupError: apiErr}
 	}
@@ -354,10 +361,10 @@ func decodeSignupBody[T any](op string, resp *signupResponse) (T, error) {
 
 // describeUnexpectedBody returns the sentence of a MeshKit error body (the
 // 429 and 500 shape), else a short, rune-safe excerpt of the body.
-func describeUnexpectedBody(b []byte, contentType string) string {
+func describeUnexpectedBody(b []byte, contentType string, secrets ...string) string {
 	var mk core.MeshkitError
 	if json.Unmarshal(b, &mk) == nil && strings.TrimSpace(mk.Error) != "" {
-		return truncateForDisplay(mk.Error)
+		return truncateForDisplay(redactSignupSecrets(mk.Error, secrets...))
 	}
 	trimmed := bytes.TrimSpace(b)
 	if len(trimmed) == 0 {
@@ -367,7 +374,7 @@ func describeUnexpectedBody(b []byte, contentType string) string {
 	if !strings.Contains(strings.ToLower(contentType), "json") || trimmed[0] == '<' {
 		return "a non-JSON body (not shown), possibly a firewall or proxy block page"
 	}
-	return truncateForDisplay(string(b))
+	return truncateForDisplay(redactSignupSecrets(string(b), secrets...))
 }
 
 // sanitizeForDisplay drops control and format characters from provider text
@@ -694,9 +701,8 @@ func (f *signupFlow) createAccount(ctx context.Context, in signupInput) (signupm
 			f.say("If the sign-up was accepted before this failure, the account exists: look for the verification email and finish through its link, then run `mesheryctl system login`.")
 		}
 		var apiErr *signupAPIError
-		if errors.As(err, &apiErr) {
-			dropFreeform := f.prompt == nil && apiErr.Code == signupmodel.AccountSignupErrorCodePasswordRejected
-			err = sanitizeSignupRefusal(apiErr, dropFreeform, in.Password)
+		if errors.As(err, &apiErr) && f.prompt == nil && apiErr.Code == signupmodel.AccountSignupErrorCodePasswordRejected {
+			err = omitSignupRefusalText(apiErr)
 		}
 		mapped := toSignupError(err, false, f.api.createMaybeApplied)
 		if f.api.createMaybeApplied && apiErr == nil {
@@ -727,30 +733,17 @@ func wrapUncertainCreateError(err error) error {
 	return wrapMeshkitError(ErrSignupRequest(opCreateSignup, err), err)
 }
 
-func sanitizeSignupRefusal(e *signupAPIError, dropFreeform bool, secrets ...string) *signupAPIError {
+func omitSignupRefusalText(e *signupAPIError) *signupAPIError {
 	clean := *e
-	if dropFreeform {
-		// Never surface provider free-form refusal text on non-interactive
-		// password, verify, or resend failures where secrets could be echoed.
-		clean.Message = ""
-		clean.Reasons = nil
-		return &clean
-	}
-	clean.Message = redactSignupSecrets(clean.Message, secrets...)
-	if clean.Reasons != nil {
-		redacted := make([]string, len(*clean.Reasons))
-		for i, r := range *clean.Reasons {
-			redacted[i] = redactSignupSecrets(r, secrets...)
-		}
-		clean.Reasons = &redacted
-	}
+	clean.Message = ""
+	clean.Reasons = nil
 	return &clean
 }
 
-func sanitizeSplitStepSignupError(err error, secrets ...string) error {
+func sanitizeSplitStepSignupError(err error) error {
 	var apiErr *signupAPIError
 	if errors.As(err, &apiErr) {
-		err = sanitizeSignupRefusal(apiErr, true, secrets...)
+		err = omitSignupRefusalText(apiErr)
 	}
 	return toSignupError(err, true, false)
 }

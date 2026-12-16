@@ -17,3 +17,16 @@ func TestSanitizeForDisplayStripsFormatRunes(t *testing.T) {
 		}
 	}
 }
+
+func TestUnexpectedBodyRedactsBeforeDisplay(t *testing.T) {
+	const password = "pass\u200Bword"
+	for _, tc := range []struct{ body, want string }{
+		{`{"error":"invalid pass\u200Bword"}`, "invalid [redacted]"},
+		{`{"detail":"invalid ` + password + `"}`, `{"detail":"invalid [redacted]"}`},
+		{strings.Repeat("x", 196) + password, strings.Repeat("x", 196) + "[red..."},
+	} {
+		if got := describeUnexpectedBody([]byte(tc.body), "application/json", password); got != tc.want {
+			t.Errorf("unexpected response detail = %q, want %q", got, tc.want)
+		}
+	}
+}
