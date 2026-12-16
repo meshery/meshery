@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
@@ -146,6 +147,11 @@ func TestPerformConnectionAction_FlushMeshsync_Authorization(t *testing.T) {
 			user:          resetTestUser(t, `{"roleNames":["workspace admin"]}`),
 			wantForbidden: false,
 		},
+		{
+			name:          "workspace admin in one organization",
+			user:          resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["workspace admin"]}]}}`),
+			wantForbidden: false,
+		},
 	}
 
 	for _, tc := range tests {
@@ -175,6 +181,15 @@ func TestPerformConnectionAction_FlushMeshsync_Authorization(t *testing.T) {
 			if tc.wantForbidden {
 				if rec.Code != http.StatusForbidden {
 					t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
+				}
+				var response struct {
+					Code string `json:"code"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+					t.Fatalf("unmarshal forbidden response: %v; body: %s", err, rec.Body.String())
+				}
+				if response.Code != ErrFlushMeshSyncForbiddenCode {
+					t.Fatalf("error code = %q, want %q", response.Code, ErrFlushMeshSyncForbiddenCode)
 				}
 				if provider.lookupCalls != 0 {
 					t.Fatalf("connection lookup calls = %d, want 0 before 403", provider.lookupCalls)
