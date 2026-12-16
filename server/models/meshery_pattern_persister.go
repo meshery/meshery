@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"gorm.io/gorm"
@@ -24,8 +25,7 @@ import (
 	"github.com/meshery/meshkit/models/patterns"
 )
 
-// MesheryPatternPersister is the persister for persisting
-// performance profiles on the database
+// MesheryPatternPersister stores and retrieves local designs.
 type MesheryPatternPersister struct {
 	DB *database.Handler
 }
@@ -52,7 +52,7 @@ func stampLocalProviderOwner(p *MesheryPattern) {
 	p.User = LocalProviderContentUser()
 }
 
-// MesheryPatternPage represents a page of performance profiles
+// MesheryPatternPage represents a page of designs.
 type MesheryPatternPage struct {
 	Page       uint64            `json:"page"`
 	PageSize   uint64            `json:"pageSize"`
@@ -60,8 +60,45 @@ type MesheryPatternPage struct {
 	Patterns   []*MesheryPattern `json:"patterns"`
 }
 
-// GetMesheryPatterns returns all of the 'private' patterns. Though private has no meaning here since there is only
-// one local user. We make this distinction to be consistent with the remote provider
+// designsUpdatedAfter applies the same cutoff to the count and the paginated read.
+func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
+	if after == "" {
+		return query
+	}
+	after = strings.Replace(strings.TrimSpace(after), " ", "T", 1)
+	var cutoff time.Time
+	var err error
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04Z07:00",
+		"2006-01-02T15:04",
+		time.DateOnly,
+	} {
+		cutoff, err = time.Parse(layout, after)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return query.Where("1 = 0")
+	}
+	if query.Name() != "sqlite" {
+		return query.Where("updated_at > ?", cutoff)
+	}
+	// Apply the stored offset numerically: Go can persist offsets outside the
+	// range SQLite accepts in a date literal. Normalize only the whole minute.
+	// Seconds within a minute retain all nine Go fractional digits in a REAL.
+	cutoff = cutoff.UTC()
+	return query.Where(`(
+   unixepoch(substr(updated_at, 1, 16)) -
+     (CASE substr(updated_at, -6, 1) WHEN '+' THEN 1 WHEN '-' THEN -1 ELSE 0 END) *
+     (CAST(substr(updated_at, -5, 2) AS INTEGER) * 3600 + CAST(substr(updated_at, -2) AS INTEGER) * 60),
+   CASE WHEN substr(updated_at, 17, 1) = ':' THEN CAST(substr(updated_at, 18) AS REAL) ELSE 0 END
+ ) > (?, CAST(? AS REAL))`, cutoff.Truncate(time.Minute).Unix(), cutoff.Format("05.000000000"))
+}
+
+// GetMesheryPatterns returns a page of local designs matching the supplied filters.
 func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, page, pageSize uint64, updatedAfter string, visibility []string) ([]byte, error) {
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
@@ -78,7 +115,7 @@ func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, pag
 		query = query.Where("visibility in (?)", visibility)
 	}
 
-	query = query.Where("updated_at > ?", updatedAfter).Order(order)
+	query = designsUpdatedAfter(query, updatedAfter).Order(order)
 
 	if search != "" {
 		like := "%" + strings.ToLower(search) + "%"

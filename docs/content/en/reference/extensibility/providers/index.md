@@ -137,9 +137,36 @@ Name: **"Local"** (legacy alias: **"None"**)
 - Immediate login - users are redirected directly to the dashboard without authentication prompts.
 - Performance results are stored in the container-local database, including when
   remote shipping cannot proceed; local storage is ephemeral.
+- Locally installed navigator and account extensions are restored at startup
+  from the local capabilities database. Install and removal operations retry
+  restoration before changing extension state and fail if persisted capabilities
+  cannot be read. A system database hard reset (`DELETE /api/system/database/reset`
+  or GraphQL `resyncCluster` with `clearDB` and `hardReset`), including when
+  initiated from a Remote provider admin session while the Local provider is
+  registered, clears the live in-memory extension list and resets restore state
+  while serializing against concurrent extension restores and mutations, so
+  `/api/provider/capabilities` reports empty extensions immediately and
+  subsequent installs do not resurrect pre-reset extensions.
 - Environment setup not saved.
 - Server events are stored locally in database. [Read more about server events]({{< ref "project/contributing/contributing-server-events/index.md" >}})
 - Free to use.
+
+#### Filtering local designs by update time
+
+Use `updated_after` to list designs updated strictly after the cutoff. For
+example, a design with a stored update time of `2025-01-02 03:04+05:30` has
+zero seconds. A cutoff of `2025-01-01T21:34:00Z` excludes it because both
+represent the same instant. An update one nanosecond later qualifies. The
+response field `totalCount` includes all matching designs before pagination.
+
+The Local Provider treats a cutoff without a time zone as UTC. Separate the
+date and time with a space or `T`. Seconds are optional and can include a
+fraction. Place `Z` or the numeric offset immediately after the time, as in
+`03:04:00+05:30`. A date alone means midnight UTC.
+
+The Local Provider ignores leading and trailing whitespace around a valid
+timestamp. An empty cutoff leaves the list unfiltered by time. A whitespace-only
+or otherwise invalid cutoff returns an empty list with `totalCount` set to zero.
 
 #### Login Behavior
 

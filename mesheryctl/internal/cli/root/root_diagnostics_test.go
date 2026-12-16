@@ -18,12 +18,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
@@ -81,6 +83,96 @@ func runVerboseConnectionDiagnostics(t *testing.T) {
 	}
 
 	RootCmd.SetArgs([]string{"connection", "view", id, "--diagnostics", "--verbose", "--config", utils.DefaultConfigPath})
+	if err := Execute(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerboseSignupJSON(t *testing.T) {
+	const child = "MESHERYCTL_SIGNUP_JSON_VERBOSE_TEST_CHILD"
+	if os.Getenv(child) == "1" {
+		if !t.Run("execute", runVerboseSignupJSON) {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestVerboseSignupJSON$")
+	cmd.Env = append(os.Environ(), child+"=1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("signup start -o json --verbose failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr.Bytes())
+	}
+
+	var got struct {
+		Status   string `json:"status"`
+		SignupID string `json:"signupId"`
+		Email    string `json:"email"`
+	}
+	if err := json.Unmarshal(stdout, &got); err != nil || got.Status != "code_sent" || got.Email != "jane@example.com" {
+		t.Fatalf("expected clean JSON stdout with status=code_sent, got %q (err=%v)", stdout, err)
+	}
+	if !strings.Contains(stderr.String(), "Using config file:") {
+		t.Fatalf("expected verbose configuration log on stderr, got %q", stderr.String())
+	}
+}
+
+func runVerboseSignupJSON(t *testing.T) {
+	utils.IsolateMesheryHome(t)
+	signupID := uuid.Must(uuid.NewV4()).String()
+
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/identity/signup-challenges":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"challenge":"asc1.AAAAAAAAAAAAAAAAAAAAAA.8.1700000000.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","algorithm":"sha256-leading-zero-bits","difficulty":8,"expiresAt":"2099-01-01T00:00:00Z"}`))
+		case "/api/identity/signups":
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"id":"` + signupID + `","status":"pending_verification","email":"jane@example.com","clientName":"mesheryctl","verification":{"method":"code","channel":"email","attemptsRemaining":5,"resendsRemaining":3,"resendAvailableAt":"2099-01-01T00:00:00Z"},"expiresAt":"2099-01-01T01:00:00Z"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cloudSrv.Close()
+
+	mesherySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/system/version":
+			w.WriteHeader(http.StatusOK)
+		case "/api/providers":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"cloud-key":{"providerName":"Meshery Cloud","providerUrl":"` + cloudSrv.URL + `"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mesherySrv.Close()
+
+	dir := t.TempDir()
+	pwPath := filepath.Join(dir, "pw.txt")
+	if err := os.WriteFile(pwPath, []byte("correct horse battery"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfgYAML := "contexts:\n  local:\n    endpoint: " + mesherySrv.URL + "\n    token: default\n    platform: docker\n    components: []\n    channel: stable\n    version: latest\ncurrent-context: local\ntokens:\n  - location: " + filepath.Join(dir, "auth.json") + "\n    name: default\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	RootCmd.SetArgs([]string{
+		"system", "signup", "start",
+		"-p", "cloud-key",
+		"--email", "jane@example.com",
+		"--first-name", "Jane",
+		"--last-name", "Doe",
+		"--password-file", pwPath,
+		"-o", "json",
+		"--verbose",
+		"--config", cfgPath,
+	})
 	if err := Execute(); err != nil {
 		t.Fatal(err)
 	}

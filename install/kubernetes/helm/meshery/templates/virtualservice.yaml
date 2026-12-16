@@ -14,7 +14,7 @@ spec:
         prefix: /
     route:
     - destination:
-        host: meshery
+        host: {{ include "meshery.name" . | quote }}
         port:
-          number: 9081
+          number: {{ .Values.service.port }}
 {{- end }}
