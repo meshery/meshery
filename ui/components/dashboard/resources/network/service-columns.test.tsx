@@ -104,6 +104,34 @@ describe('buildServiceColumns', () => {
     expect(renderExternalIP('{', '{').container).toBeEmptyDOMElement();
   });
 
+  it('shows dual-stack Cluster IPs once each and preserves headless None', () => {
+    const clusterIpCol = buildServiceColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      ping: () => {},
+    }).columns.find((c: { label: string }) => c.label === 'Cluster IP');
+
+    const { container: dual } = render(
+      <>
+        {clusterIpCol?.options.customBodyRender(
+          JSON.stringify({ clusterIP: '10.96.0.1', clusterIPs: ['10.96.0.1', 'fd00::1'] }),
+        )}
+      </>,
+    );
+    expect(dual.textContent).toBe('10.96.0.1, fd00::1');
+
+    const { container: headless } = render(
+      <>
+        {clusterIpCol?.options.customBodyRender(
+          JSON.stringify({ clusterIP: 'None', clusterIPs: ['None'] }),
+        )}
+      </>,
+    );
+    expect(headless.textContent).toBe('None');
+  });
+
   it('keeps the external address with its Service after a server-side sort', () => {
     const service = (name: string, spec: object) => ({
       metadata: { name },
