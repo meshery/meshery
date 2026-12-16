@@ -12,7 +12,6 @@ import (
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
-	"github.com/meshery/meshkit/utils"
 	system "github.com/meshery/schemas/models/v1beta1/system"
 	"github.com/spf13/viper"
 )
@@ -216,7 +215,7 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
-	mesherydbPath := path.Join(utils.GetHome(), ".meshery/config")
+	mesherydbPath := models.UserDataFolder()
 	err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
 	if err != nil && os.IsNotExist(err) {
 		writeMeshkitError(w, ErrCreateDatabaseArchiveDir(err), http.StatusInternalServerError)
