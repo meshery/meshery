@@ -1,4 +1,4 @@
-# Meshery Registry retrieval benchmark — foundation
+# Meshery Registry retrieval benchmark - foundation
 
 This directory defines a reproducible benchmark specification for
 natural-language intents over Meshery Models, Components, and Relationships
