@@ -85,14 +85,14 @@ jobs:
           # Ensure that failures in any part of a pipeline are detected
           set -o pipefail
           
-          # Run OPA tests and capture output, handle tee failures separately
+          # Preserve the OPA status while collecting results for the summary.
           OPA_EXIT_CODE=0
           opa test "$POLICIES_DIR" -v > opa-test-results.txt 2>&1 || OPA_EXIT_CODE=$?
           if [ "$OPA_EXIT_CODE" -ne 0 ]; then
             echo "OPA tests reported failures (exit code: $OPA_EXIT_CODE), continuing to collect results."
           fi
           
-          # Display results (tee failure here is non-critical)
+          # Display failures are non-critical because the results are already saved.
           cat opa-test-results.txt || echo "Warning: Could not display OPA test results"
           
           echo "opa-exit-code=$OPA_EXIT_CODE" >> $GITHUB_OUTPUT
@@ -272,8 +272,7 @@ jobs:
             exit 1
           fi
 
-          # A non-zero opa exit with no counted failures means a tool-level failure
-          # (opa missing, parse error, no tests discovered), which must not pass.
+          # OPA can fail before emitting any FAIL lines, for example on a parse error.
           OPA_EXIT="${{ steps.opa-test.outputs.opa-exit-code }}"
           if [ "${OPA_EXIT:-0}" -ne 0 ]; then
             echo "::error::opa test exited with code $OPA_EXIT but no failed tests were counted"
