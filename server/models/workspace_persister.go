@@ -664,6 +664,12 @@ func resolvedAliasesV1beta2ToV1beta1(src *map[string]corev1beta2.ResolvedAlias) 
 	return &dst
 }
 
+// schemaMesheryPatternFile converts a stored design's raw YAML/JSON patternFile
+// into the v1beta1 PatternFile wire shape. Malformed or unconvertible non-empty
+// payloads are intentionally non-fatal: a warning is logged and nil is returned
+// so one corrupted design does not fail the entire workspace design listing
+// (empty inputs return nil quietly). If corrupted rows should instead fail the
+// listing, propagate the error from here.
 func schemaMesheryPatternFile(p *MesheryPattern) *patternv1beta1.PatternFile {
 	if p == nil || p.PatternFile == "" {
 		return nil
