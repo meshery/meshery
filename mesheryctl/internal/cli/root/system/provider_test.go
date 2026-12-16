@@ -93,27 +93,39 @@ func TestViewProviderCmd(t *testing.T) {
 func TestViewProviderCmd_AllContextValidation(t *testing.T) {
 	tests := []struct {
 		name               string
+		overrideCurrentCtx bool
 		currentContext     string
 		args               []string
 		wantErr            bool
-		wantCurrentContext string
+		wantErrContains    string
+		wantOutput         string
 	}{
 		{
-			name:    "given nonexistent --context with --all when provider view then return set context error without listing contexts",
-			args:    []string{"provider", "view", "--context", "missing", "--all"},
-			wantErr: true,
+			name:            "given nonexistent --context with --all when provider view then return set context error without listing contexts",
+			args:            []string{"provider", "view", "--context", "missing", "--all"},
+			wantErr:         true,
+			wantErrContains: "current context missing does not exist",
 		},
 		{
-			name:               "given valid --context with --all when provider view then list all contexts and report focused context",
-			args:               []string{"provider", "view", "-c", "gke", "--all"},
-			wantErr:            false,
-			wantCurrentContext: "gke",
+			name:       "given valid --context with --all when provider view then list all contexts and report focused context",
+			args:       []string{"provider", "view", "-c", "gke", "--all"},
+			wantOutput: "Context: gke\nProvider: \n\nContext: local\nProvider: \n\nCurrent Context: gke\n",
 		},
 		{
 			name:               "given nonexistent configured current-context with --all alone when provider view then return set context error",
+			overrideCurrentCtx: true,
 			currentContext:     "missing",
 			args:               []string{"provider", "view", "--all"},
 			wantErr:            true,
+			wantErrContains:    "current context missing does not exist",
+		},
+		{
+			name:               "given empty configured current-context with --all alone when provider view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "",
+			args:               []string{"provider", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "Valid context is not available in meshconfig",
 		},
 	}
 
@@ -121,7 +133,7 @@ func TestViewProviderCmd_AllContextValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			setupContextTestEnv(t)
 			t.Cleanup(BreakupFunc)
-			if tt.currentContext != "" {
+			if tt.overrideCurrentCtx {
 				viper.Set("current-context", tt.currentContext)
 				require.NoError(t, viper.WriteConfig())
 			}
@@ -134,16 +146,14 @@ func TestViewProviderCmd_AllContextValidation(t *testing.T) {
 			if tt.wantErr {
 				require.Error(t, execErr)
 				assert.Equal(t, ErrSetCurrentContextCode, meshkiterrors.GetCode(execErr))
-				assert.Contains(t, execErr.Error(), "current context missing does not exist")
+				assert.Contains(t, execErr.Error(), tt.wantErrContains)
 				assert.NotContains(t, buf.String(), "Context: local")
-				assert.NotContains(t, buf.String(), "Current Context: missing")
+				assert.NotContains(t, buf.String(), "Current Context:")
 				return
 			}
 
 			require.NoError(t, execErr)
-			assert.Contains(t, buf.String(), PrintProviderToStdout(mctlCfg.Contexts["local"], "local"))
-			assert.Contains(t, buf.String(), PrintProviderToStdout(mctlCfg.Contexts["gke"], "gke"))
-			assert.Contains(t, buf.String(), "Current Context: "+tt.wantCurrentContext+"\n")
+			assert.Equal(t, tt.wantOutput, buf.String())
 		})
 	}
 }
