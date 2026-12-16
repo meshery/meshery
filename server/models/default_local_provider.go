@@ -394,18 +394,6 @@ func LocalProviderForReset(providers map[string]Provider, requestProvider Provid
 	return nil
 }
 
-// WithLocalProviderExtensionReset runs reset within WithExtensionReset when
-// provider is a non-nil DefaultLocalProvider.
-func WithLocalProviderExtensionReset(provider Provider, reset func() error) error {
-	if lp, ok := provider.(*DefaultLocalProvider); ok && lp != nil {
-		return lp.WithExtensionReset(reset)
-	}
-	if reset == nil {
-		return nil
-	}
-	return reset()
-}
-
 // ResetExtensions clears the in-memory extension lists and invalidates the
 // restore cache so the next extension read or mutation re-reads from the
 // database instead of retaining stale extensions across a database reset.
