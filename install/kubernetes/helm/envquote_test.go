@@ -85,7 +85,7 @@ func renderDeploymentEnv(t *testing.T, chartDir, renderedKey string, env map[str
 }
 
 // TestChartEnvValuesRenderAsQuotedStrings verifies that container env values in
-// the meshery chart and an adapter subchart are rendered as quoted strings, so a
+// the meshery chart and every adapter subchart are rendered as quoted strings, so a
 // user-supplied value that YAML would otherwise type as a bool or int, or that
 // contains a colon-space or a hash, still produces a valid string env entry that
 // the Kubernetes API accepts (env[].value must be a string). This guards the
@@ -126,6 +126,14 @@ func TestChartEnvValuesRenderAsQuotedStrings(t *testing.T) {
 			dir:        filepath.Join(helmDir, "meshery", "charts", "meshery-cilium"),
 			renderedAt: "meshery-cilium/templates/deployment.yaml",
 		},
+	}
+
+	for _, adapter := range []string{"consul", "istio", "kuma", "linkerd", "nsm", "traefik-mesh"} {
+		c := charts[1]
+		c.name = "meshery-" + adapter
+		c.dir = filepath.Join(helmDir, "meshery", "charts", c.name)
+		c.renderedAt = c.name + "/templates/deployment.yaml"
+		charts = append(charts, c)
 	}
 
 	for _, c := range charts {
