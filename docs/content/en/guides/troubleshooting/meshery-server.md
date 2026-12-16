@@ -6,6 +6,22 @@ aliases:
 categories: [troubleshooting]
 ---
 
+## Start by finding the startup error
+
+The right place to look depends on how you started Meshery Server:
+
+- **Started from source with `make server`:** Read the output in the terminal where you ran the command. Look for the first specific error; the final `make: ***` line usually only reports that the command failed.
+- **Started with `mesheryctl system start`:** Run `mesheryctl system logs` to inspect Meshery's logs.
+- **Running in Kubernetes:** Run `kubectl get pods -n meshery` to find the Meshery pod, then inspect its logs:
+
+    ```bash
+    kubectl logs -n meshery <pod-name> --all-containers=true
+    ```
+
+    Replace `<pod-name>` with a name from `kubectl get pods`. If the pod has restarted, add `--previous` to read the logs from its previous container.
+
+If a Kubernetes installation fails before Meshery starts, check whether `mesheryctl` can reach the cluster with `mesheryctl system check --preflight`. See [mesheryctl preflight checks]({{< ref "guides/troubleshooting/installation/index.md#mesheryctl-preflight-checks" >}}). For configuration-related errors, compare the settings you supplied with the [Meshery Server environment variables]({{< ref "installation/advanced/environment-variables.md" >}}).
+
 ## mesheryctl system start
 
 ### Resources already exist and cannot be imported into the Helm release
