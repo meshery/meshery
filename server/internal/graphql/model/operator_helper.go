@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -83,7 +82,7 @@ func GetOperator(kubeclient *mesherykube.Client) (string, string, error) {
 	if err == nil {
 		for _, container := range dep.Spec.Template.Spec.Containers {
 			if container.Name == "manager" {
-				version = strings.Split(container.Image, ":")[1]
+				version = imageVersion(container.Image)
 			}
 		}
 	}
