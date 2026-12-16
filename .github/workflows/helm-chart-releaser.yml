@@ -51,6 +51,8 @@ jobs:
       run: |
         ./install/scripts/check-operator-chart-appversions.sh --self-test
         ./install/scripts/check-operator-chart-appversions.sh install/kubernetes/helm/meshery-operator
+    - name: Validate Meshery probe ports
+      run: /usr/bin/python3 install/scripts/test_meshery_probe_port.py
     - name: Validate operator Ingress backends
       run: /usr/bin/python3 install/scripts/test_operator_ingress.py
     - name: validate meshery-operator
