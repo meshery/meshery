@@ -38,12 +38,17 @@ func TestValidURIRejectsRelativeReferences(t *testing.T) {
 }
 
 // A scheme can't start with a digit, "-", "+" or ":", and can't contain an
-// underscore. url.Parse already refuses these, so they are rejected as malformed
-// rather than as "missing scheme"; the cases guard the regex character class too.
+// underscore. url.Parse also refuses these, so the scheme check has to run first
+// for them to be reported as "missing scheme".
 func TestValidURIRejectsInvalidSchemeStart(t *testing.T) {
 	for _, uri := range []string{"1http://x", "-http://x", ":foo", "my_scheme://x", "+http://x"} {
-		if err := validURI(uri); err == nil {
+		err := validURI(uri)
+		if err == nil {
 			t.Errorf("validURI accepted a value with an invalid scheme: %q", uri)
+			continue
+		}
+		if want := "not a valid URI: missing scheme"; err.Error() != want {
+			t.Errorf("validURI(%q) = %q, want %q", uri, err, want)
 		}
 	}
 }

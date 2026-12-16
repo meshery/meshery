@@ -88,11 +88,11 @@ func validTime(s string) error {
 var schemePrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
 func validURI(s string) error {
-	if _, err := url.Parse(s); err != nil {
-		return errors.New("not a valid URI")
-	}
 	if !schemePrefix.MatchString(s) {
 		return errors.New("not a valid URI: missing scheme")
+	}
+	if _, err := url.Parse(s); err != nil {
+		return errors.New("not a valid URI")
 	}
 	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
