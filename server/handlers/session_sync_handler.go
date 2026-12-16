@@ -86,7 +86,9 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	if _, err = w.Write(body); err != nil {
-		h.log.Error(models.ErrMarshal(err, "user config data"))
+	// The status line is sent once Write is called, so a write error is a
+	// transport failure that can only be logged, not answered.
+	if _, writeErr := w.Write(body); writeErr != nil && h.log != nil {
+		h.log.Error(ErrWriteResponse(writeErr))
 	}
 }
