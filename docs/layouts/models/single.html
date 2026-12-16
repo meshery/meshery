@@ -1,0 +1,114 @@
+{{ define "main" }}
+<article>
+    {{ with .Params.subtitle }}<p>{{ . }}</p>{{ end }}
+    {{ .Content }}
+    <!-- components -->
+    <div>
+        <section class="Compheading">
+            {{ if and .Params.components (gt (len .Params.components) 0) }}
+            <h3>
+                Components ({{ len .Params.components }})
+            </h3>
+            <p>The Meshery model for {{ .Title }} supports the following components.</p>
+            {{ end }}
+        </section>
+
+        <section class="componentsSection">
+            {{ range .Params.components }}
+            {{ if .name }}
+            <div class="maincontainer">
+                <div class="componentimg">
+                    <img class="logo-dark-light"
+                        src="{{ strings.TrimPrefix "/" .colorIcon | relURL }}"
+                        alt="{{ .name }}"
+                        onerror="handleImageError(this)"
+                        data-logo-for-dark="{{ strings.TrimPrefix "/" .whiteIcon | relURL }}"
+                        data-logo-for-light="{{ strings.TrimPrefix "/" .colorIcon | relURL }}" />
+                </div>
+                <p class="Compitems">{{ .name }}</p>
+            </div>
+            {{ end }}
+            {{ end }}
+        </section>
+    </div>
+    <!-- components end -->
+
+    <!-- model custom data -->
+    {{ $modelKey := lower (replace .Title " " "-") }}
+    {{ with index site.Data.modelscustominfo $modelKey }}
+    <div>
+        {{ .content | safeHTML }}
+    </div>
+    {{ end }}
+
+    {{ partialCached "integration/models-components.html" . }}
+    {{ partialCached "integration/meshery-registry.html" . }}
+
+    {{ $related := partialCached "models/related.html" . .RelPermalink }}
+
+    <section>
+        <h3 id="related-designs-header">Designs containing {{ .Title }}</h3>
+        <ul>
+        {{ range $related.designs }}
+            <li class="design-link">
+                <a href="{{ .url }}" target="_blank">
+                    {{ .name }}
+                </a>
+            </li>
+        {{ end }}
+        </ul>
+    </section>
+
+    <!-- Related Tutorials -->
+    <section>
+        <h3 id="related-tutorials-header">
+            Related Tutorials for {{ .Title }}
+        </h3>
+
+        <ul>
+        {{ range $related.tutorials }}
+            <li class="tutorial-link">
+                <a href="{{ .RelPermalink }}">
+                    {{ .Title }}
+                </a>
+            </li>
+        {{ end }}
+        </ul>
+    </section>
+
+    <!-- Suggested Reading -->
+    {{ if ne .Params.suggested_reading false }}
+        {{ partialCached "suggested-reading.html" (dict
+            "reading" $related.models
+            "h2_text" "Related Models"
+            "type" .FirstSection.Section
+            "category" (index .Params "integrations-category")
+            "url" .RelPermalink
+            "language" .Lang
+            "section_title" true
+            "display_suggested_reading" true
+            "currentPage" .
+        ) .RelPermalink }}
+    {{ end }}
+
+
+    
+</article>
+
+<script>
+    function handleImageError(image) {
+        const fallbackSrc = '{{ strings.TrimPrefix "/" .Params.image | relURL }}';
+        if (image.getAttribute('src') === fallbackSrc) return;
+        image.src = fallbackSrc;
+    }
+    const designLinks = document.querySelectorAll('.design-link');
+    if (designLinks.length === 0) {
+        document.getElementById('related-designs-header').style.display = 'none';
+    }
+
+    const relatedTutorials = document.querySelectorAll(".tutorial-link");
+    if (relatedTutorials.length === 0) {
+        document.getElementById("related-tutorials-header").style.display = "none";
+    }
+</script>
+{{ end }}
