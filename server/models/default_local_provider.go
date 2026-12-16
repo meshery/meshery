@@ -24,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
@@ -39,6 +40,9 @@ import (
 	"gopkg.in/yaml.v2"
 	"gorm.io/gorm"
 )
+
+// ProviderPackageArchiveFetcher downloads and extracts a provider package archive.
+type ProviderPackageArchiveFetcher func(srcURL, destination string, log logger.Handler) error
 
 // DefaultLocalProvider - represents a local provider
 type DefaultLocalProvider struct {
@@ -73,7 +77,17 @@ type DefaultLocalProvider struct {
 	mu sync.RWMutex
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
-	downloadMu sync.Mutex
+	downloadMu            sync.Mutex
+	packageArchiveFetcher ProviderPackageArchiveFetcher
+	// extensionMutationMu keeps an extension mutation and its persistence in
+	// the same order as other extension mutations.
+	extensionMutationMu sync.Mutex
+	// restoreMu serializes restoring the stored extensions, so a retry can never
+	// replace changes made after an earlier restore succeeded.
+	restoreMu sync.Mutex
+	// extensionsRestored is true once the stored extensions were loaded, or
+	// there was nothing to load. Guarded by restoreMu.
+	extensionsRestored bool
 }
 
 // LocalProviderName is the canonical name of the built-in local provider.
@@ -86,9 +100,18 @@ const (
 	LocalProviderLegacyAlias = "None"
 )
 
-func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl string, extensionMetadata map[string]interface{}) error {
+type PreparedExtensionInstall struct {
+	extType   string
+	navigator *NavigatorExtension
+	account   *AccountExtension
+}
+
+func (l *DefaultLocalProvider) PrepareExtensionInstall(extType string, packageUrl string, extensionMetadata map[string]interface{}) (*PreparedExtensionInstall, error) {
 	if extensionMetadata == nil {
-		return fmt.Errorf("InstallExtension called with nil extensionMetadata")
+		return nil, fmt.Errorf("InstallExtension called with nil extensionMetadata")
+	}
+	if err := l.RestoreExtensions(); err != nil {
+		return nil, err
 	}
 
 	extType = strings.ToLower(strings.TrimSpace(extType))
@@ -96,9 +119,10 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 	// marshal incoming map to JSON then unmarshal into the concrete struct
 	metaBytes, err := json.Marshal(extensionMetadata)
 	if err != nil {
-		return ErrMarshal(err, "extension metadata")
+		return nil, ErrMarshal(err, "extension metadata")
 	}
 
+	prepared := &PreparedExtensionInstall{extType: extType}
 	// Only the navigator and account extension points carry a Title, which is
 	// the identity used to upsert (on install) and locate (on remove) an
 	// extension. The other extension types have no stable identity here and
@@ -108,7 +132,7 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 	case "navigator":
 		var parsed NavigatorExtension
 		if err := json.Unmarshal(metaBytes, &parsed); err != nil {
-			return ErrUnmarshal(err, "navigator extension metadata")
+			return nil, ErrUnmarshal(err, "navigator extension metadata")
 		}
 
 		// ensure Title is present (fallback to map value if needed)
@@ -118,21 +142,18 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 			}
 		}
 		if strings.TrimSpace(parsed.Title) == "" {
-			return fmt.Errorf("InstallExtension: navigator extension title is required")
+			return nil, fmt.Errorf("InstallExtension: navigator extension title is required")
 		}
 
 		if err := l.DownloadProviderExtensionPackageFromURL(packageUrl, l.Log); err != nil {
-			return err
+			return nil, err
 		}
-
-		l.mu.Lock()
-		l.Extensions.Navigator = upsertNavigatorExtension(l.Extensions.Navigator, parsed)
-		l.mu.Unlock()
+		prepared.navigator = &parsed
 
 	case "account":
 		var parsed AccountExtension
 		if err := json.Unmarshal(metaBytes, &parsed); err != nil {
-			return ErrUnmarshal(err, "account extension metadata")
+			return nil, ErrUnmarshal(err, "account extension metadata")
 		}
 
 		if parsed.Title == "" {
@@ -141,17 +162,47 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 			}
 		}
 		if strings.TrimSpace(parsed.Title) == "" {
-			return fmt.Errorf("InstallExtension: account extension title is required")
+			return nil, fmt.Errorf("InstallExtension: account extension title is required")
 		}
-
-		l.mu.Lock()
-		l.Extensions.Account = upsertAccountExtension(l.Extensions.Account, parsed)
-		l.mu.Unlock()
+		prepared.account = &parsed
 
 	default:
-		return fmt.Errorf("InstallExtension: unsupported extension type %q (supported types: navigator, account)", extType)
+		return nil, fmt.Errorf("InstallExtension: unsupported extension type %q (supported types: navigator, account)", extType)
+	}
+	return prepared, nil
+}
+
+func (l *DefaultLocalProvider) InstallPreparedExtension(prepared *PreparedExtensionInstall) error {
+	if prepared == nil {
+		return fmt.Errorf("InstallPreparedExtension called with nil prepared extension")
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	switch prepared.extType {
+	case "navigator":
+		if prepared.navigator == nil {
+			return fmt.Errorf("InstallPreparedExtension called without navigator metadata")
+		}
+		l.Extensions.Navigator = upsertNavigatorExtension(l.Extensions.Navigator, *prepared.navigator)
+	case "account":
+		if prepared.account == nil {
+			return fmt.Errorf("InstallPreparedExtension called without account metadata")
+		}
+		l.Extensions.Account = upsertAccountExtension(l.Extensions.Account, *prepared.account)
+	default:
+		return fmt.Errorf("InstallPreparedExtension called with unsupported extension type %q", prepared.extType)
 	}
 	return nil
+}
+
+func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl string, extensionMetadata map[string]interface{}) error {
+	prepared, err := l.PrepareExtensionInstall(extType, packageUrl, extensionMetadata)
+	if err != nil {
+		return err
+	}
+	return l.InstallPreparedExtension(prepared)
 }
 
 // upsertNavigatorExtension replaces the navigator extension that has a matching
@@ -194,6 +245,9 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 	if title == "" {
 		return fmt.Errorf("RemoveExtension called with empty title")
 	}
+	if err := l.RestoreExtensions(); err != nil {
+		return err
+	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -234,6 +288,30 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 	return nil
 }
 
+// WithExtensionMutation serializes a local extension mutation with its
+// persistence so concurrent updates cannot overwrite a newer stored snapshot.
+func (l *DefaultLocalProvider) WithExtensionMutation(update func() error) error {
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
+	if err := l.RestoreExtensions(); err != nil {
+		return err
+	}
+
+	l.mu.RLock()
+	navigator := append(NavigatorExtensions(nil), l.Extensions.Navigator...)
+	account := append(AccountExtensions(nil), l.Extensions.Account...)
+	l.mu.RUnlock()
+
+	if err := update(); err != nil {
+		l.mu.Lock()
+		l.Extensions.Navigator = navigator
+		l.Extensions.Account = account
+		l.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
 // Initialize will initialize the local provider
 func (l *DefaultLocalProvider) Initialize() {
 	l.ProviderName = LocalProviderName
@@ -246,13 +324,66 @@ func (l *DefaultLocalProvider) Initialize() {
 	l.ProviderType = LocalProviderType
 	l.PackageVersion = viper.GetString("BUILD")
 	l.PackageURL = ""
-	l.Extensions = Extensions{Navigator: NavigatorExtensions{}}
+	// Keep the restore state and in-memory extension lists in sync when
+	// the same provider instance is initialized again. Lock in the same
+	// order used by RestoreExtensions: restoreMu before mu.
+	l.restoreMu.Lock()
+	l.mu.Lock()
+	l.Extensions = Extensions{
+		Navigator: NavigatorExtensions{},
+		Account:   AccountExtensions{},
+	}
+	l.extensionsRestored = false
+	l.mu.Unlock()
+	l.restoreMu.Unlock()
+
 	l.Capabilities = Capabilities{
 		{Feature: PersistMesheryPatterns},
 		{Feature: PersistMesheryApplications},
 		{Feature: PersistMesheryFilters},
 		{Feature: PersistCredentials},
 	}
+}
+
+// RestoreExtensions loads the extensions stored for the local user back into
+// the provider. Initialize starts every process with an empty extension list,
+// while the capabilities endpoint serves the stored copy. Without this the two
+// disagree after a restart: an extension that is shown as installed cannot be
+// removed, and the next install overwrites the stored copy without it.
+//
+// It returns an error if the stored copy exists but cannot be read. In that
+// case InstallExtension and RemoveExtension retry it and refuse to run until it
+// succeeds, so they never work from a list that is missing what is stored. Once
+// it has succeeded, further calls do nothing.
+func (l *DefaultLocalProvider) RestoreExtensions() error {
+	l.restoreMu.Lock()
+	defer l.restoreMu.Unlock()
+	if l.extensionsRestored {
+		return nil
+	}
+
+	// Without a database nothing is stored, so there is nothing to restore.
+	if l.UserCapabilitiesPersister == nil || l.UserCapabilitiesPersister.DB == nil {
+		l.extensionsRestored = true
+		return nil
+	}
+
+	stored, err := l.ReadCapabilitiesForUser(LocalProviderUserID.String())
+	if err != nil {
+		if meshkiterrors.GetCode(err) != ErrResultNotFoundCode {
+			return fmt.Errorf("restore stored extensions: %w", err)
+		}
+		// First run, or nothing was installed yet.
+		l.extensionsRestored = true
+		return nil
+	}
+
+	l.mu.Lock()
+	l.Extensions.Navigator = append(NavigatorExtensions{}, stored.Extensions.Navigator...)
+	l.Extensions.Account = append(AccountExtensions{}, stored.Extensions.Account...)
+	l.mu.Unlock()
+	l.extensionsRestored = true
+	return nil
 }
 
 // Name - Returns Provider's friendly name
@@ -275,6 +406,12 @@ func (l *DefaultLocalProvider) GetProviderType() ProviderType {
 }
 
 func (l *DefaultLocalProvider) DownloadProviderExtensionPackage() {
+}
+
+// SetProviderPackageArchiveFetcher sets an optional archive fetcher. When unset,
+// provider packages are downloaded with TarXZF as usual.
+func (l *DefaultLocalProvider) SetProviderPackageArchiveFetcher(fetcher ProviderPackageArchiveFetcher) {
+	l.packageArchiveFetcher = fetcher
 }
 
 // DownloadProviderExtensionPackageFromURL will download the remote provider extensions
@@ -310,7 +447,11 @@ func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUr
 	}
 
 	log.Info(fmt.Sprintf("[Initialize]: Package not found at %s proceeding to download", loc))
-	if err := TarXZF(packageUrl, loc, log); err != nil {
+	fetcher := l.packageArchiveFetcher
+	if fetcher == nil {
+		fetcher = TarXZF
+	}
+	if err := fetcher(packageUrl, loc, log); err != nil {
 		return ErrDownloadPackage(err, "provider package")
 	}
 
