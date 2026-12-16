@@ -202,8 +202,9 @@ every command package reaches it through `utils.InitTestEnvironment`. Because
 them at once, that one file is mutable state shared across concurrent
 processes.
 
-Any command that persists configuration - `system channel set`, `system context
-create`, `system token create` - calls `viper.WriteConfig`, which truncates the
+Any command that persists configuration - including `system channel set`,
+`system context create/delete/switch`, `system provider set/reset`, and
+`system token create/reset` - calls `viper.WriteConfig`, which truncates the
 active config file before rewriting it. Point viper at the shared fixture and a
 sibling package reading it inside that window parses an empty document and gets
 no error for it, leaving an empty `current-context`. The next request made with
