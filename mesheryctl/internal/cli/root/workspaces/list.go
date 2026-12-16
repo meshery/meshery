@@ -104,6 +104,10 @@ func processDataToDisplay(workspaceResponse *workspace.WorkspacePage) ([][]strin
 	rows := [][]string{}
 
 	for _, workspace := range workspaceResponse.Workspaces {
+		organizationID := "N/A"
+		if workspace.OrganizationID != nil {
+			organizationID = workspace.OrganizationID.String()
+		}
 		description := "N/A"
 		if workspace.Description != "" {
 			description = workspace.Description
@@ -111,7 +115,7 @@ func processDataToDisplay(workspaceResponse *workspace.WorkspacePage) ([][]strin
 		rows = append(rows, []string{
 			workspace.ID.String(),
 			workspace.Name,
-			workspace.OrganizationID.String(),
+			organizationID,
 			description,
 			utils.FormatTime(&workspace.CreatedAt, "2006-01-02 15:04:05", "N/A"),
 			utils.FormatTime(&workspace.UpdatedAt, "2006-01-02 15:04:05", "N/A"),
