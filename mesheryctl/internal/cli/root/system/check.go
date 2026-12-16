@@ -693,9 +693,8 @@ func isMesheryOperatorPod(pod *corev1.Pod, owner *v1.OwnerReference, cleanName s
 		return false
 	}
 
-	const operatorName = "meshery-operator"
 	const operatorRepository = "meshery/meshery-operator"
-	hasOperatorName := cleanName == operatorName || pod.Labels["app.kubernetes.io/name"] == operatorName
+	hasOperatorName := cleanName == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod
 
 	return slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
 		repository, _, _ := strings.Cut(container.Image, "@")
