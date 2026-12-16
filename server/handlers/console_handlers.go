@@ -131,6 +131,11 @@ type runConsole func(ctx context.Context, driver console.Driver, target console.
 // is handed to the driver, and reported through rejectConsole, so the client
 // receives the same coded error whether it failed then or mid-stream.
 func (h *Handler) serveConsole(w http.ResponseWriter, req *http.Request, user *models.User, provider models.Provider, kind console.Kind, run runConsole) {
+	if user == nil {
+		h.rejectConsole(w, req, ErrGetUserDetails(errors.New("user unauthorized")), http.StatusUnauthorized)
+		return
+	}
+
 	driver, target, status, err := h.resolveConsoleDriver(req, provider)
 	if err != nil {
 		h.rejectConsole(w, req, err, status)
@@ -157,7 +162,9 @@ func (h *Handler) serveConsole(w http.ResponseWriter, req *http.Request, user *m
 	socket, err := console.Upgrade(w, req, h.log)
 	if err != nil {
 		// The upgrader has already written an HTTP error response.
-		h.log.Error(err)
+		if h.log != nil {
+			h.log.Error(err)
+		}
 		return
 	}
 
@@ -169,7 +176,9 @@ func (h *Handler) serveConsole(w http.ResponseWriter, req *http.Request, user *m
 		Type:         console.ControlReady,
 		Capabilities: &caps,
 	}); err != nil {
-		h.log.Debug("console client vanished before it was ready: " + err.Error())
+		if h.log != nil {
+			h.log.Debug("console client vanished before it was ready: " + err.Error())
+		}
 		socket.Close(console.CloseConsoleFailed, "client went away")
 		return
 	}
@@ -232,6 +241,9 @@ func (h *Handler) rejectConsole(w http.ResponseWriter, req *http.Request, err er
 // request the client got wrong, or a resource it may not touch, is not a server
 // fault.
 func (h *Handler) logConsoleError(err error, status int) {
+	if h.log == nil {
+		return
+	}
 	if status < http.StatusInternalServerError {
 		h.log.Warn(err)
 		return
