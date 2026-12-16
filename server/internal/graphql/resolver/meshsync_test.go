@@ -3,13 +3,20 @@ package resolver
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/logger"
+	"github.com/spf13/viper"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // resyncAuthProvider is a remote provider for the resyncCluster
@@ -242,5 +249,134 @@ func TestResyncCluster_PanickingProviderFailsClosed(t *testing.T) {
 		if status != model.StatusUnknown {
 			t.Fatalf("expected StatusUnknown, got %v", status)
 		}
+	}
+}
+
+// TestResyncCluster_HardResetClearsLocalProviderExtensions verifies that a
+// GraphQL hard reset (clearDB + hardReset) clears the in-memory extension
+// state and restore cache on the live DefaultLocalProvider instance so stale
+// extensions are neither reported nor resurrected on subsequent installs.
+func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
+	originalSkip := viper.Get(models.SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() { viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, originalSkip) })
+	viper.Set(models.SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+	originalModelsPath := models.ModelsPath
+	t.Cleanup(func() { models.ModelsPath = originalModelsPath })
+	models.ModelsPath = t.TempDir()
+
+	tempHome := t.TempDir()
+	origWD, wdErr := os.Getwd()
+	if wdErr == nil {
+		_ = os.Chdir(tempHome)
+		t.Cleanup(func() { _ = os.Chdir(origWD) })
+	}
+	t.Setenv("HOME", tempHome)
+	configDir := tempHome + "/.meshery/config"
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatalf("failed to create config dir: %v", err)
+	}
+	if err := os.WriteFile(configDir+"/mesherydb.sql", []byte("sqlite-backup"), 0o600); err != nil {
+		t.Fatalf("failed to create mock db file: %v", err)
+	}
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open sqlite db: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+	if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
+		t.Fatalf("failed to migrate system tables: %v", err)
+	}
+
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	persister := &models.UserCapabilitiesPersister{DB: dbHandler}
+	lp := &models.DefaultLocalProvider{
+		UserCapabilitiesPersister: persister,
+		OrganizationPersister:     &models.OrganizationPersister{DB: dbHandler},
+		MesheryPatternPersister:   &models.MesheryPatternPersister{DB: dbHandler},
+		GenericPersister:          dbHandler,
+		Log:                       log,
+	}
+	lp.Initialize()
+	if err := lp.RestoreExtensions(); err != nil {
+		t.Fatalf("RestoreExtensions failed: %v", err)
+	}
+
+	// Install and persist Kanvas before the hard reset.
+	err = lp.WithExtensionMutation(func() error {
+		if err := lp.InstallExtension("navigator", "", map[string]interface{}{
+			"title":     "Kanvas",
+			"component": "/provider/navigator/kanvas/index.js",
+			"href":      map[string]interface{}{"uri": "/kanvas"},
+		}); err != nil {
+			return err
+		}
+		props := lp.GetProviderProperties()
+		return lp.WriteCapabilitiesForUser(models.LocalProviderUserID.String(), &props)
+	})
+	if err != nil {
+		t.Fatalf("failed to install Kanvas: %v", err)
+	}
+
+	r := &Resolver{Log: log, Config: &models.HandlerConfig{}}
+	actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
+	status, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), lp, actions, "")
+	if err != nil {
+		t.Fatalf("resyncCluster hard reset failed: %v", err)
+	}
+	if status != model.StatusProcessing {
+		t.Fatalf("expected StatusProcessing, got %v", status)
+	}
+
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if models.TryAcquireResetLock() {
+			models.ReleaseResetLock()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for background reset seeding to finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	propsAfterReset := lp.GetProviderProperties()
+	if len(propsAfterReset.Extensions.Navigator) != 0 || len(propsAfterReset.Extensions.Account) != 0 {
+		t.Fatalf("expected in-memory extensions to be cleared after hard reset, got %+v", propsAfterReset.Extensions)
+	}
+
+	// Subsequent install must persist only the newly installed extension.
+	err = lp.WithExtensionMutation(func() error {
+		if err := lp.InstallExtension("navigator", "", map[string]interface{}{
+			"title":     "Snapshot",
+			"component": "/provider/navigator/snapshot/index.js",
+			"href":      map[string]interface{}{"uri": "/snapshot"},
+		}); err != nil {
+			return err
+		}
+		props := lp.GetProviderProperties()
+		return lp.WriteCapabilitiesForUser(models.LocalProviderUserID.String(), &props)
+	})
+	if err != nil {
+		t.Fatalf("failed to install Snapshot after hard reset: %v", err)
+	}
+
+	stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
+	if err != nil {
+		t.Fatalf("failed to read capabilities after post-reset install: %v", err)
+	}
+	if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
+		t.Fatalf("expected only Snapshot to be persisted, got %+v", stored.Extensions.Navigator)
 	}
 }

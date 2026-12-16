@@ -186,7 +186,8 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				return "", err
 			}
 
-			if lp, ok := provider.(*models.DefaultLocalProvider); ok {
+			if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
+				lp.ResetExtensions()
 				if err := lp.SeedDefaultOrganization(); err != nil {
 					if r.Log != nil {
 						r.Log.Error(err)

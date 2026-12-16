@@ -324,9 +324,27 @@ func (l *DefaultLocalProvider) Initialize() {
 	l.ProviderType = LocalProviderType
 	l.PackageVersion = viper.GetString("BUILD")
 	l.PackageURL = ""
-	// Keep the restore state and in-memory extension lists in sync when
-	// the same provider instance is initialized again. Lock in the same
-	// order used by RestoreExtensions: restoreMu before mu.
+	l.ResetExtensions()
+
+	l.Capabilities = Capabilities{
+		{Feature: PersistMesheryPatterns},
+		{Feature: PersistMesheryApplications},
+		{Feature: PersistMesheryFilters},
+		{Feature: PersistCredentials},
+	}
+}
+
+// ResetExtensions clears the in-memory extension lists and invalidates the
+// restore cache so the next extension read or mutation re-reads from the
+// database instead of retaining stale extensions across a database reset.
+// Lock ordering matches the rest of DefaultLocalProvider:
+// extensionMutationMu -> restoreMu -> mu.
+func (l *DefaultLocalProvider) ResetExtensions() {
+	if l == nil {
+		return
+	}
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
 	l.restoreMu.Lock()
 	l.mu.Lock()
 	l.Extensions = Extensions{
@@ -336,13 +354,6 @@ func (l *DefaultLocalProvider) Initialize() {
 	l.extensionsRestored = false
 	l.mu.Unlock()
 	l.restoreMu.Unlock()
-
-	l.Capabilities = Capabilities{
-		{Feature: PersistMesheryPatterns},
-		{Feature: PersistMesheryApplications},
-		{Feature: PersistMesheryFilters},
-		{Feature: PersistCredentials},
-	}
 }
 
 // RestoreExtensions loads the extensions stored for the local user back into
