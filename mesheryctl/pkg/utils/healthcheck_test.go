@@ -258,37 +258,72 @@ const (
 	namespacesPath         = "/api/v1/namespaces"
 )
 
-// Verify isolation even when the caller has a usable kubeconfig.
+// Verify all healthcheck scenarios are isolated even with a working ambient
+// kubeconfig. The ambient fixture is independent of UseFakeKubeconfig.
 func TestUseFakeKubeconfigIsolatesAmbientConfig(t *testing.T) {
 	var ambientRequests atomic.Int32
 	ambient := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ambientRequests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"status":{"phase":"Pending"}}]}`)
+		switch r.URL.Path {
+		case mesheryPodsPath:
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"status":{"phase":"Running"}}]}`)
+		case mesheryDeploymentsPath:
+			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery-operator"}}]}`)
+		case namespacesPath:
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"NamespaceList","items":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(ambient.Close)
-	ambientConfig := UseFakeKubeconfig(t, ambient.URL)
+
+	ambientConfig := filepath.Join(t.TempDir(), "ambient-kubeconfig")
+	if err := os.WriteFile(ambientConfig, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: ambient
+  cluster:
+    server: `+ambient.URL+`
+contexts:
+- name: ambient
+  context:
+    cluster: ambient
+    user: ambient
+current-context: ambient
+users:
+- name: ambient
+  user: {}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", ambientConfig)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	// Positive control: the ambient cluster is usable and really receives a request.
+	if running, err := AreAllPodsRunning(); err != nil || !running || ambientRequests.Load() == 0 {
+		t.Fatalf("ambient control did not reach the running cluster: running=%v, err=%v, requests=%d", running, err, ambientRequests.Load())
+	}
+	ambientRequests.Store(0)
 	t.Setenv("KUBERNETES_SERVICE_HOST", "127.0.0.1")
 	t.Setenv("KUBERNETES_SERVICE_PORT", "1")
 
-	t.Run("isolated client", func(t *testing.T) {
-		startFakeKubeAPI(t, map[string]string{
-			mesheryPodsPath: `{"apiVersion":"v1","kind":"PodList","items":[{"status":{"phase":"Running"}}]}`,
-		})
-		if os.Getenv("KUBECONFIG") == ambientConfig || os.Getenv("KUBERNETES_SERVICE_HOST") != "" || os.Getenv("KUBERNETES_SERVICE_PORT") != "" {
-			t.Fatal("fake kubeconfig did not override ambient configuration")
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"pods", TestAreAllPodsRunning},
+		{"components", TestAreMesheryComponentsRunning},
+		{"namespace", TestCheckMesheryNsDelete},
+	} {
+		t.Run(tc.name, tc.run)
+		if got := ambientRequests.Load(); got != 0 {
+			t.Fatalf("%s: ambient API received %d requests, want zero", tc.name, got)
 		}
-		running, err := AreAllPodsRunning()
-		if err != nil || !running {
-			t.Fatalf("got (%v, %v), want running and no error", running, err)
+		if os.Getenv("KUBECONFIG") != ambientConfig || os.Getenv("KUBERNETES_SERVICE_HOST") != "127.0.0.1" || os.Getenv("KUBERNETES_SERVICE_PORT") != "1" {
+			t.Fatalf("%s: ambient configuration was not restored after the subtest", tc.name)
 		}
-	})
-
-	if got := ambientRequests.Load(); got != 0 {
-		t.Errorf("ambient API received %d requests, want zero", got)
-	}
-	if os.Getenv("KUBECONFIG") != ambientConfig || os.Getenv("KUBERNETES_SERVICE_HOST") != "127.0.0.1" || os.Getenv("KUBERNETES_SERVICE_PORT") != "1" {
-		t.Error("ambient configuration was not restored after the subtest")
 	}
 }
 
