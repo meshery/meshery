@@ -377,10 +377,17 @@ const MesheryPerformanceComponent_ = (props) => {
   }
   useEffect(() => {
     if (!hasPermission) return;
-    scanForMeshes();
     getLoadTestPrefs();
     if (props.runTestOnMount) handleSubmit();
   }, [userData, isUserDataFetched, hasPermission]);
+
+  useEffect(() => {
+    if (!hasPermission) return;
+    const subscription = scanForMeshes();
+    return () => {
+      subscription?.unsubscribe?.();
+    };
+  }, [hasPermission, k8sConfig, selectedK8sContexts]);
 
   const getLoadTestPrefs = () => {
     if (!isUserDataFetched || !userData) return;
@@ -412,7 +419,7 @@ const MesheryPerformanceComponent_ = (props) => {
       k8sClusterIDs: getK8sClusterIds(),
     };
 
-    fetchControlPlanes(ALL_MESH).subscribe({
+    return fetchControlPlanes(ALL_MESH).subscribe({
       next: (res) => {
         let result = res?.controlPlanesState;
         if (typeof result !== 'undefined' && Object.keys(result).length > 0) {
