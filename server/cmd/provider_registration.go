@@ -1,0 +1,82 @@
+package main
+
+import (
+	"net/url"
+	"time"
+
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
+)
+
+// registerRemoteProviders initializes and registers every valid remote
+// provider URL in remoteProviderURLs into provs.
+//
+// When two configured URLs produce the same registration key (either because
+// both share the same host fallback from Initialize, or because both advertise
+// the same canonical providerName), the earlier entry is re-keyed to an
+// unused fallback key (its URL host when distinct and untaken, otherwise its
+// normalized URL) before the new entry claims key. That preserves "last URL
+// wins the canonical key" routing without deleting or overwriting earlier
+// entries when existingHost == key.
+func registerRemoteProviders(
+	provs map[string]models.Provider,
+	remoteProviderURLs []string,
+	dbHandler *database.Handler,
+	log logger.Handler,
+	providerVersion string,
+	meshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode,
+) {
+	for _, providerurl := range remoteProviderURLs {
+		parsedURL, err := url.Parse(providerurl)
+		if err != nil {
+			log.Error(ErrInvalidURLSkippingProvider(providerurl))
+			continue
+		}
+		cp := &models.RemoteProvider{
+			RemoteProviderURL:             parsedURL.String(),
+			RefCookieName:                 parsedURL.Host + "_ref",
+			SessionName:                   parsedURL.Host,
+			TokenStore:                    make(map[string]string),
+			LoginCookieDuration:           1 * time.Hour,
+			SessionPreferencePersister:    &models.SessionPreferencePersister{DB: dbHandler},
+			UserCapabilitiesPersister:     &models.UserCapabilitiesPersister{DB: dbHandler},
+			ProviderVersion:               providerVersion,
+			SmiResultPersister:            &models.SMIResultsPersister{DB: dbHandler},
+			GenericPersister:              dbHandler,
+			EventsPersister:               &models.EventsPersister{DB: dbHandler, Log: log},
+			Log:                           log,
+			CookieDuration:                24 * time.Hour,
+			MeshsyncDefaultDeploymentMode: meshsyncDefaultDeploymentMode,
+		}
+
+		// Initialize stamps the minimum addressable metadata
+		// (ProviderType, ProviderURL, fallback ProviderName=host) so the
+		// provider is renderable in /api/providers immediately. The
+		// capabilities HTTP probe runs later, concurrently, via
+		// ProviderTracker.VerifyAll - a single unreachable remote can no
+		// longer block server startup or the provider chooser.
+		cp.Initialize()
+
+		key := cp.Name()
+		if key == "" {
+			key = parsedURL.Host
+			log.Warnf("remote provider at %q produced an empty Name() after Initialize; registering it under host %q so it remains addressable.", providerurl, key)
+		}
+		if existing, ok := provs[key]; ok && existing.GetProviderURL() != parsedURL.String() {
+			rekey := existing.GetProviderURL()
+			if u, err := url.Parse(rekey); err == nil && u.Host != "" && u.Host != key {
+				if _, taken := provs[u.Host]; !taken {
+					rekey = u.Host
+				}
+			}
+			log.Warnf("provider name collision: %q is already registered for %q; re-keying the earlier entry as %q so both remain addressable, and giving the canonical name %q to %q. Ensure each remote provider's /capabilities returns a unique providerName.", key, existing.GetProviderURL(), rekey, key, providerurl)
+			delete(provs, key)
+			if rekey != key {
+				provs[rekey] = existing
+			}
+		}
+		provs[key] = cp
+	}
+}
