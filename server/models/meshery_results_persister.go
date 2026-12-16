@@ -2,11 +2,13 @@ package models
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
 )
 
 type MesheryResultsPersister struct {
@@ -35,15 +37,42 @@ type localMesheryResultDBRepresentation struct {
 	PerformanceProfileInfo PerformanceProfile `json:"-" gorm:"constraint:OnDelete:SET NULL;foreignKey:PerformanceProfile"`
 }
 
-func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID string, log logger.Handler) ([]byte, error) {
+func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, order, profileID string, log logger.Handler) ([]byte, error) {
 	var res []*localMesheryResultDBRepresentation
 	var count int64
-	query := mrp.DB.Where("performance_profile = ?", profileID)
 
-	err := query.Table("meshery_results").Count(&count).Error
+	buildQuery := func() *gorm.DB {
+		query := mrp.DB.Table("meshery_results").Where("performance_profile = ?", profileID)
+		if search != "" {
+			query = query.Where("lower(name) like ?", "%"+strings.ToLower(search)+"%")
+		}
+		return query
+	}
+
+	err := buildQuery().Count(&count).Error
 	if err != nil {
 		return nil, err
 	}
+
+	query := buildQuery()
+	switch SanitizeOrderInput(order, []string{"name", "mesh", "test_start_time"}) {
+	case "name asc":
+		query = query.Order("name asc")
+	case "name desc":
+		query = query.Order("name desc")
+	case "mesh asc":
+		query = query.Order("mesh asc")
+	case "mesh desc":
+		query = query.Order("mesh desc")
+	case "test_start_time asc":
+		query = query.Order("test_start_time asc nulls last")
+	case "test_start_time desc":
+		query = query.Order("test_start_time desc nulls last")
+	default:
+		query = query.Order("test_start_time desc nulls last")
+	}
+	query = query.Order("id asc")
+
 	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
 
 	resultPage := &MesheryResultPage{
