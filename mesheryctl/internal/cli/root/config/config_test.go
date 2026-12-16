@@ -578,6 +578,58 @@ func TestContextMutationsRollbackWriteFailure(t *testing.T) {
 	})
 }
 
+func TestContextMutationRollbackPreservesLegacyProvider(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(`contexts:
+  local:
+    endpoint: http://localhost:9081
+    platform: docker
+    provider: None
+current-context: local
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.Reset()
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(viper.Reset)
+
+	cfg, err := GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Contexts["local"].Provider; got != "Local" {
+		t.Fatalf("GetMesheryCtl() provider = %q, want migrated value %q", got, "Local")
+	}
+
+	originalWriteConfig := writeMeshConfig
+	writeMeshConfig = func() error { return errors.New("permission denied") }
+	t.Cleanup(func() { writeMeshConfig = originalWriteConfig })
+
+	err = WriteConfigWithContextRollback(cfg, func() {
+		context := cfg.Contexts["local"]
+		context.Provider = "Meshery"
+		cfg.Contexts["local"] = context
+		viper.Set("contexts", cfg.Contexts)
+	})
+	if err == nil {
+		t.Fatal("WriteConfigWithContextRollback() succeeded, want write failure")
+	}
+	if got := cfg.Contexts["local"].Provider; got != "None" {
+		t.Errorf("config provider after failed write = %q, want original value %q", got, "None")
+	}
+	var restored map[string]Context
+	if err := viper.UnmarshalKey("contexts", &restored); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored["local"].Provider; got != "None" {
+		t.Errorf("Viper provider after failed write = %q, want original value %q", got, "None")
+	}
+}
+
 const tokenRefsConfig = `contexts:
   local:
     endpoint: http://localhost:9081

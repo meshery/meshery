@@ -25,9 +25,9 @@ var writeMeshConfig = viper.WriteConfig
 
 func WriteConfigWithContextRollback(cfg *MesheryCtlConfig, mutate func()) error {
 	configCurrentContext := viper.Get("current-context")
-	contexts := make(map[string]Context, len(cfg.Contexts))
-	for name, context := range cfg.Contexts {
-		contexts[name] = context
+	var contexts map[string]Context
+	if err := viper.UnmarshalKey("contexts", &contexts); err != nil {
+		return err
 	}
 	currentContext := cfg.CurrentContext
 
