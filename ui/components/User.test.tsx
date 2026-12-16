@@ -319,11 +319,12 @@ describe('User component', () => {
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
 
     // A distinct new error object reference notifies again.
+    const secondError = { data: 'second-failure' };
     mockGetUserQuery = {
       data: undefined,
       isSuccess: false,
       isError: true,
-      error: { data: 'second-failure' },
+      error: secondError,
     };
     rerender(<UserProvider color="secondary" />);
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
@@ -344,11 +345,11 @@ describe('User component', () => {
       data: undefined,
       isSuccess: false,
       isError: true,
-      error: firstError,
+      error: secondError,
     };
     rerender(<UserProvider color="secondary" />);
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(3));
-    expect(notify.mock.calls[2][0].details).toBe('transient-failure');
+    expect(notify.mock.calls[2][0].details).toBe('second-failure');
   });
 
   it('opens profile URL in a new tab when avatar is clicked', async () => {
