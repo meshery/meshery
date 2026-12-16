@@ -94,9 +94,7 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 				}
 
 				if len(objspec.Containers) > 0 {
-					if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
-						version = imgParts[1]
-					}
+					version = imageVersion(objspec.Containers[0].Image)
 				}
 
 				members = append(members, &ControlPlaneMember{
@@ -235,9 +233,7 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			version := "unknown"
 			if len(objspec.Containers) > 0 {
-				if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
-					version = imgParts[1]
-				}
+				version = imageVersion(objspec.Containers[0].Image)
 			}
 			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]
 			trimmedVersion := strings.Split(version, "@")[0]
@@ -279,4 +275,20 @@ func haveCommonElements(a []string, b map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// imageVersion returns the tag of a container image, or "unknown" when it has
+// none. A registry with an explicit port puts a colon before the tag, and an
+// image referenced by digest has a colon in the digest and no tag, so the tag
+// is the text after the last colon of the last path segment.
+func imageVersion(image string) string {
+	if at := strings.Index(image, "@"); at >= 0 {
+		image = image[:at]
+	}
+	lastSlash := strings.LastIndex(image, "/")
+	lastColon := strings.LastIndex(image, ":")
+	if lastColon <= lastSlash {
+		return "unknown"
+	}
+	return image[lastColon+1:]
 }
