@@ -50,6 +50,9 @@ jobs:
   build-meshery:
     uses: ./.github/workflows/build-meshery-image.yml
   tests-e2e:
+    # Forks do not have the org secrets, so a push to a fork's master always
+    # fails on the remote-provider token check. Pull requests still run here.
+    if: ${{ github.repository == 'meshery/meshery' }}
     needs: [build-meshery]
     uses: ./.github/workflows/test-e2e.yml
     with:
