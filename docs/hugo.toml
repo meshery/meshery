@@ -141,11 +141,15 @@ As a self-service engineering platform, Meshery enables collaborative design and
   generate_llms_full_txt = true
   include = []
 
+  # /search/ and /tags/ are site machinery with no documentation of their
+  # own (no page sets `tags`, so /tags/ lists nothing).
   exclude = [
     "v0.9/",
     "v0.9/*",
     "v0.8/",
-    "v0.8/*"
+    "v0.8/*",
+    "/search/",
+    "/tags/"
   ]
   # Keep only the newest N pages of a section in llms.txt.
   # This is supported by the Layer5 docs module's index.llms layout.
@@ -280,6 +284,9 @@ enable = false
     [[module.imports.mounts]]
       source = "layouts/partials/page-markdown-link.html"
       target = "layouts/partials/page-markdown-link.html"
+    [[module.imports.mounts]]
+      source = "layouts/_default/sitemap.xml"
+      target = "layouts/_default/sitemap.xml"
 
   [[module.mounts]]
     source = "static"
