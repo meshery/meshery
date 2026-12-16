@@ -251,6 +251,10 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 			h.log.Error(err)
 		}
 	}()
+	if err := fout.Chmod(0600); err != nil {
+		writeMeshkitError(w, ErrCreateDatabaseArchiveFile(err), http.StatusInternalServerError)
+		return
+	}
 
 	_, err = io.Copy(fout, fin)
 	if err != nil {

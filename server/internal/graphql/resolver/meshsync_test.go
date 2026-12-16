@@ -256,6 +256,34 @@ func TestResyncCluster_PanickingProviderFailsClosed(t *testing.T) {
 	}
 }
 
+func waitForResetLock() bool {
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if models.TryAcquireResetLock() {
+			models.ReleaseResetLock()
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitGroupWithTimeout(t *testing.T, wg *sync.WaitGroup, timeout time.Duration, label string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		t.Errorf("timed out waiting for %s", label)
+	}
+}
+
 // TestResyncCluster_HardResetClearsLocalProviderExtensions verifies that a
 // GraphQL hard reset (clearDB + hardReset) clears the in-memory extension
 // state and restore cache on the live DefaultLocalProvider instance so stale
@@ -281,8 +309,19 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	t.Setenv("HOME", tempHome)
 	t.Setenv("USERPROFILE", tempHome)
 	configDir := filepath.Join(tempHome, ".meshery", "config")
-	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatalf("failed to create config dir: %v", err)
+	archiveDir := filepath.Join(configDir, ".archive")
+	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
+		t.Fatalf("failed to create archive dir: %v", err)
+	}
+	if err := os.Chmod(archiveDir, 0o755); err != nil {
+		t.Fatalf("failed to set archive dir permissions: %v", err)
+	}
+	snapshotPath := filepath.Join(archiveDir, "mesherydb.sql")
+	if err := os.WriteFile(snapshotPath, []byte("stale-backup"), 0o644); err != nil {
+		t.Fatalf("failed to create stale snapshot file: %v", err)
+	}
+	if err := os.Chmod(snapshotPath, 0o644); err != nil {
+		t.Fatalf("failed to set stale snapshot permissions: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("sqlite-backup"), 0o600); err != nil {
 		t.Fatalf("failed to create mock db file: %v", err)
@@ -298,6 +337,11 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	t.Cleanup(func() {
+		if !waitForResetLock() {
+			t.Error("timed out waiting for background reset seeding to finish")
+		}
+	})
 
 	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
 	if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
@@ -347,20 +391,30 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	if status != model.StatusProcessing {
 		t.Fatalf("expected StatusProcessing, got %v", status)
 	}
-	if _, err := os.Stat(filepath.Join(configDir, ".archive", "mesherydb.sql")); err != nil {
+	archiveInfo, err := os.Stat(archiveDir)
+	if err != nil {
+		t.Fatalf("expected archived dir in temp config dir, got %v", err)
+	}
+	if perm := archiveInfo.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("expected archive dir permissions 0700, got %04o", perm)
+	}
+	snapshotInfo, err := os.Stat(snapshotPath)
+	if err != nil {
 		t.Fatalf("expected archived database backup in temp config dir, got %v", err)
 	}
+	if perm := snapshotInfo.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("expected archived snapshot permissions 0600, got %04o", perm)
+	}
+	snapshotBytes, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		t.Fatalf("failed to read archived snapshot: %v", err)
+	}
+	if string(snapshotBytes) != "sqlite-backup" {
+		t.Fatalf("expected archived snapshot contents %q, got %q", "sqlite-backup", string(snapshotBytes))
+	}
 
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if models.TryAcquireResetLock() {
-			models.ReleaseResetLock()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for background reset seeding to finish")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !waitForResetLock() {
+		t.Fatal("timed out waiting for background reset seeding to finish")
 	}
 
 	propsAfterReset := lp.GetProviderProperties()
@@ -433,6 +487,11 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 		}
 		sqlDB.SetMaxOpenConns(1)
 		t.Cleanup(func() { _ = sqlDB.Close() })
+		t.Cleanup(func() {
+			if !waitForResetLock() {
+				t.Error("timed out waiting for background reset seeding to finish")
+			}
+		})
 
 		dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
 		if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
@@ -479,6 +538,13 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 
 		enteredPostMigrate := make(chan struct{})
 		releaseReset := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseReset) }) }
+		var goroutines sync.WaitGroup
+		t.Cleanup(func() {
+			release()
+			waitGroupWithTimeout(t, &goroutines, 5*time.Second, "resyncCluster reset and mutation goroutines")
+		})
 		var hooked atomic.Bool
 		if err := dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:pause_graphql_reset", func(tx *gorm.DB) {
 			if strings.Contains(tx.Statement.SQL.String(), "idx_events_open_correlation") && hooked.CompareAndSwap(false, true) {
@@ -490,7 +556,9 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 		}
 
 		resetErrCh := make(chan error, 1)
+		goroutines.Add(1)
 		go func() {
+			defer goroutines.Done()
 			actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
 			_, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), lp, actions, "")
 			resetErrCh <- err
@@ -500,6 +568,8 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 		case <-enteredPostMigrate:
 		case err := <-resetErrCh:
 			t.Fatalf("resyncCluster returned before reaching migration boundary: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for resyncCluster to reach migration boundary")
 		}
 
 		if props := lp.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
@@ -508,7 +578,9 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 
 		mutationStarted := make(chan struct{})
 		mutationErrCh := make(chan error, 1)
+		goroutines.Add(1)
 		go func() {
+			defer goroutines.Done()
 			close(mutationStarted)
 			mutationErrCh <- lp.WithExtensionMutation(func() error {
 				if err := lp.InstallExtension("navigator", "", map[string]interface{}{
@@ -523,32 +595,38 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 			})
 		}()
 
-		<-mutationStarted
+		select {
+		case <-mutationStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent mutation goroutine to start")
+		}
 		select {
 		case err := <-mutationErrCh:
 			t.Fatalf("extension mutation completed before resyncCluster reset finished: %v", err)
 		case <-time.After(40 * time.Millisecond):
 		}
 
-		close(releaseReset)
-		if err := <-resetErrCh; err != nil {
-			t.Fatalf("resyncCluster hard reset failed: %v", err)
+		release()
+		select {
+		case err := <-resetErrCh:
+			if err != nil {
+				t.Fatalf("resyncCluster hard reset failed: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for resyncCluster hard reset to finish")
 		}
 
-		deadline := time.Now().Add(20 * time.Second)
-		for {
-			if models.TryAcquireResetLock() {
-				models.ReleaseResetLock()
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("timed out waiting for background reset seeding to finish")
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !waitForResetLock() {
+			t.Fatal("timed out waiting for background reset seeding to finish")
 		}
 
-		if err := <-mutationErrCh; err != nil {
-			t.Fatalf("concurrent post-reset install failed: %v", err)
+		select {
+		case err := <-mutationErrCh:
+			if err != nil {
+				t.Fatalf("concurrent post-reset install failed: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent post-reset install to finish")
 		}
 
 		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
@@ -619,16 +697,8 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 			t.Fatalf("remote resyncCluster hard reset failed: %v", err)
 		}
 
-		deadline := time.Now().Add(20 * time.Second)
-		for {
-			if models.TryAcquireResetLock() {
-				models.ReleaseResetLock()
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("timed out waiting for background reset seeding to finish")
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !waitForResetLock() {
+			t.Fatal("timed out waiting for background reset seeding to finish")
 		}
 
 		if props := lp.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
