@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -519,6 +520,62 @@ func TestAddContextRejectsDotBeforeWriting(t *testing.T) {
 	if string(got) != string(original) {
 		t.Fatalf("config changed: %s", got)
 	}
+}
+
+func TestContextMutationsRollbackWriteFailure(t *testing.T) {
+	configPath := writeTokenRefsConfig(t)
+
+	viper.Reset()
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	originalCurrent := viper.GetString("current-context")
+
+	originalWriteConfig := writeMeshConfig
+	writeErr := errors.New("permission denied")
+	writeMeshConfig = func() error {
+		return writeErr
+	}
+	t.Cleanup(func() {
+		writeMeshConfig = originalWriteConfig
+		viper.Reset()
+	})
+
+	t.Run("create with set", func(t *testing.T) {
+		err := AddContextToConfig("new", Context{Endpoint: "http://new.example:9081"}, configPath, true, false)
+		if err == nil || !strings.Contains(err.Error(), writeErr.Error()) {
+			t.Fatalf("AddContextToConfig() error = %v, want write failure", err)
+		}
+		if _, exists := viper.GetStringMap("contexts")["new"]; exists {
+			t.Fatal("failed create retained new context in Viper")
+		}
+		if got := viper.GetString("current-context"); got != originalCurrent {
+			t.Fatalf("failed create current context = %q, want %q", got, originalCurrent)
+		}
+		cfg, err := GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := cfg.Contexts["new"]; exists {
+			t.Fatal("failed create retained new context in meshconfig")
+		}
+	})
+
+	t.Run("update context", func(t *testing.T) {
+		updated := Context{Endpoint: "http://changed.example:9081"}
+		err := UpdateContextInConfig(&updated, "prod")
+		if err == nil || !strings.Contains(err.Error(), writeErr.Error()) {
+			t.Fatalf("UpdateContextInConfig() error = %v, want write failure", err)
+		}
+		cfg, err := GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Contexts["prod"].Endpoint; got != "http://localhost:9082" {
+			t.Fatalf("failed update endpoint = %q, want original", got)
+		}
+	})
 }
 
 const tokenRefsConfig = `contexts:

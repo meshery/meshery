@@ -21,6 +21,26 @@ import (
 // legacyProviderConfigWarnOnce gates the one-shot deprecation warning emitted
 // when GetMesheryCtl rewrites a legacy "None" provider entry to "Local".
 var legacyProviderConfigWarnOnce sync.Once
+var writeMeshConfig = viper.WriteConfig
+
+func WriteConfigWithContextRollback(cfg *MesheryCtlConfig, mutate func()) error {
+	configCurrentContext := viper.Get("current-context")
+	contexts := make(map[string]Context, len(cfg.Contexts))
+	for name, context := range cfg.Contexts {
+		contexts[name] = context
+	}
+	currentContext := cfg.CurrentContext
+
+	mutate()
+	if err := writeMeshConfig(); err != nil {
+		cfg.Contexts = contexts
+		cfg.CurrentContext = currentContext
+		viper.Set("contexts", contexts)
+		viper.Set("current-context", configCurrentContext)
+		return err
+	}
+	return nil
+}
 
 // Version unmarshals the json response from the server's version api
 type Version struct {
@@ -86,9 +106,13 @@ func GetMesheryCtl(v *viper.Viper) (*MesheryCtlConfig, error) {
 
 // UpdateContextInConfig write the given context in meshconfig
 func UpdateContextInConfig(context *Context, name string) error {
-	viper.Set("contexts."+name, context)
-	err := viper.WriteConfig()
+	cfg, err := GetMesheryCtl(viper.GetViper())
 	if err != nil {
+		return ErrUpdateConfig(err)
+	}
+	if err := WriteConfigWithContextRollback(cfg, func() {
+		viper.Set("contexts."+name, context)
+	}); err != nil {
 		return ErrUpdateConfig(err)
 	}
 
@@ -515,16 +539,15 @@ func AddContextToConfig(contextName string, context Context, configPath string, 
 		return ErrDuplicateContext(errors.New("error adding context: a context with same name already exists"))
 	}
 
-	mctlCfg.Contexts[contextName] = context
-	if set {
-		mctlCfg.CurrentContext = contextName
-	}
-
-	viper.Set("contexts", mctlCfg.Contexts)
-	viper.Set("current-context", mctlCfg.CurrentContext)
-	viper.Set("tokens", mctlCfg.Tokens)
-
-	err = viper.WriteConfig()
+	err = WriteConfigWithContextRollback(mctlCfg, func() {
+		mctlCfg.Contexts[contextName] = context
+		if set {
+			mctlCfg.CurrentContext = contextName
+		}
+		viper.Set("contexts", mctlCfg.Contexts)
+		viper.Set("current-context", mctlCfg.CurrentContext)
+		viper.Set("tokens", mctlCfg.Tokens)
+	})
 	if err != nil {
 		return ErrWriteMeshConfig(err)
 	}
