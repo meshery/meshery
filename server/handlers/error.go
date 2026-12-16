@@ -253,7 +253,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
-	ErrInvalidPagingParamCode     = "meshery-server-1526"
+	ErrInvalidPagingParamCode     = "meshery-server-1527"
 )
 
 var (
@@ -1379,8 +1379,6 @@ func ErrRequestTooLarge(maxSize int) error {
 	)
 }
 
-// ErrInvalidBoolQueryParam is returned when a boolean query parameter is present
-// but its value is not a valid boolean.
 // ErrInvalidPagingParam is returned when the page or pageSize query parameter
 // is present but is not an integer. The parameter name and the rejected value
 // are reported so the caller can tell which query parameter was malformed.
@@ -1398,6 +1396,8 @@ func ErrInvalidPagingParam(param, value string) error {
 	)
 }
 
+// ErrInvalidBoolQueryParam is returned when a boolean query parameter is present
+// but its value is not a valid boolean.
 func ErrInvalidBoolQueryParam(param, value string) error {
 	return errors.New(
 		ErrInvalidBoolQueryParamCode,
