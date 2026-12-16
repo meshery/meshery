@@ -374,7 +374,10 @@ func describeUnexpectedBody(b []byte, contentType string, secrets ...string) str
 	if !strings.Contains(strings.ToLower(contentType), "json") || trimmed[0] == '<' {
 		return "a non-JSON body (not shown), possibly a firewall or proxy block page"
 	}
-	return truncateForDisplay(redactSignupSecrets(string(b), secrets...))
+	if len(secrets) != 0 {
+		return "unexpected JSON body omitted"
+	}
+	return truncateForDisplay(string(b))
 }
 
 // sanitizeForDisplay drops control and format characters from provider text
@@ -750,6 +753,13 @@ func sanitizeSplitStepSignupError(err error) error {
 
 func redactSignupSecrets(s string, secrets ...string) string {
 	for _, secret := range secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "[redacted]")
+		}
+	}
+	s = sanitizeForDisplay(s)
+	for _, secret := range secrets {
+		secret = sanitizeForDisplay(secret)
 		if secret != "" {
 			s = strings.ReplaceAll(s, secret, "[redacted]")
 		}
