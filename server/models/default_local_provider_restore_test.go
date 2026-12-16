@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -388,5 +389,110 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 	}
 	if err := provider.RestoreExtensions(); err == nil || !strings.Contains(err.Error(), "no such table: user_capabilities") {
 		t.Fatalf("expected RestoreExtensions to retry against DB and fail after failed reset, got %v", err)
+	}
+}
+
+func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *testing.T) {
+	origSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	defer viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, origSkip)
+	viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, true)
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory sqlite: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+	if err := dbHandler.AutoMigrate(&UserCapabilities{}); err != nil {
+		t.Fatalf("failed to migrate UserCapabilities: %v", err)
+	}
+
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	persister := &UserCapabilitiesPersister{DB: dbHandler}
+	provider := &DefaultLocalProvider{
+		UserCapabilitiesPersister: persister,
+		Log:                       log,
+	}
+	provider.Initialize()
+	if err := provider.RestoreExtensions(); err != nil {
+		t.Fatalf("initial RestoreExtensions failed: %v", err)
+	}
+
+	snapshotTaken := make(chan struct{})
+	allowWrite := make(chan struct{})
+	mutationDone := make(chan error, 1)
+	go func() {
+		mutationDone <- provider.WithExtensionMutation(func() error {
+			if err := provider.InstallExtension("navigator", "", map[string]interface{}{
+				"title":     "Kanvas",
+				"component": "/provider/navigator/kanvas/index.js",
+				"href":      map[string]interface{}{"uri": "/kanvas"},
+			}); err != nil {
+				return err
+			}
+			props := provider.GetProviderProperties()
+			close(snapshotTaken)
+			<-allowWrite
+			return provider.WriteCapabilitiesForUser(LocalProviderUserID.String(), &props)
+		})
+	}()
+
+	<-snapshotTaken
+
+	resetCallbackEntered := make(chan struct{})
+	resetDone := make(chan error, 1)
+	go func() {
+		resetDone <- provider.WithExtensionReset(func() error {
+			close(resetCallbackEntered)
+			return dbHandler.Where("1 = 1").Delete(&UserCapabilities{}).Error
+		})
+	}()
+
+	select {
+	case <-resetCallbackEntered:
+		t.Fatal("WithExtensionReset entered callback before in-flight WithExtensionMutation finished writing")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(allowWrite)
+	if err := <-mutationDone; err != nil {
+		t.Fatalf("WithExtensionMutation failed: %v", err)
+	}
+	if err := <-resetDone; err != nil {
+		t.Fatalf("WithExtensionReset failed: %v", err)
+	}
+
+	if props := provider.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
+		t.Fatalf("expected WithExtensionReset to clear in-memory extensions after mutation write, got %+v", props.Extensions.Navigator)
+	}
+	stored, err := persister.ReadCapabilitiesForUser(LocalProviderUserID.String())
+	if err == nil {
+		if stored != nil && len(stored.Extensions.Navigator) != 0 {
+			t.Fatalf("expected reset callback to remove row written by prior mutation, got %+v", stored.Extensions.Navigator)
+		}
+	} else if !strings.Contains(err.Error(), "record not found") {
+		t.Fatalf("unexpected error reading capabilities after reset: %v", err)
+	}
+
+	remote := &RemoteProvider{RemoteProviderURL: "https://meshery.layer5.io"}
+	resolved := LocalProviderForReset(map[string]Provider{
+		"Meshery": remote,
+		"None":    provider,
+	}, remote)
+	if resolved != provider {
+		t.Fatalf("expected LocalProviderForReset to return registered DefaultLocalProvider, got %v", resolved)
+	}
+	if fallback := LocalProviderForReset(nil, provider); fallback != provider {
+		t.Fatalf("expected LocalProviderForReset fallback to request DefaultLocalProvider, got %v", fallback)
 	}
 }

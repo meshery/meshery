@@ -279,8 +279,14 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		dbHandler.Lock()
 		defer dbHandler.Unlock()
 
+		var providers map[string]models.Provider
+		if h.config != nil {
+			providers = h.config.Providers
+		}
+		localProvider := models.LocalProviderForReset(providers, provider)
+
 		var krh *models.KeysRegistrationHelper
-		err := models.WithLocalProviderExtensionReset(provider, func() error {
+		err := localProvider.WithExtensionReset(func() error {
 			tables, err := dbHandler.Migrator().GetTables()
 			if err != nil {
 				return ErrAccessDatabaseTables(err)
@@ -325,8 +331,8 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 			// dropped and re-migrated above but was only ever seeded at boot, and
 			// the UI skips its keys query without an org - resolving to no
 			// permissions until a restart.
-			if lp, ok := provider.(*models.DefaultLocalProvider); ok && lp != nil {
-				if err := lp.SeedDefaultOrganization(); err != nil {
+			if localProvider != nil {
+				if err := localProvider.SeedDefaultOrganization(); err != nil {
 					return err
 				}
 			}
@@ -345,8 +351,8 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 				krh.SeedKeys(viper.GetString("KEYS_PATH"))
 			})
 			models.RunSeedStage(h.log, "content", func() {
-				if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-					lp.SeedContent(h.log)
+				if localProvider != nil {
+					localProvider.SeedContent(h.log)
 				}
 			})
 			models.RunSeedStage(h.log, "models", func() {
