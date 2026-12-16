@@ -39,8 +39,8 @@ import (
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1alpha2"
-	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta2/component"
+	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	design "github.com/meshery/schemas/models/v1beta3/design"
 	"gopkg.in/yaml.v3"
 )
@@ -2419,7 +2419,7 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 
 		comp.Model = wc.Model
 		if wc.Model.Registrant.Status == "" {
-			comp.Model.Registrant.Status = connection.ConnectionStatusRegistered
+			comp.Model.Registrant.Status = connectionv1beta3.ConnectionStatusRegistered
 		}
 		comp.Format = wc.Format
 		comp.Version = wc.Version

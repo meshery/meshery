@@ -24,6 +24,7 @@ interface BoardLibraryProps {
   connectionID: string;
   baseURL?: string;
   pinned: PinnedBoard[];
+  canEdit: boolean;
   onTogglePin: (board: PinnedBoard, shouldPin: boolean) => void;
 }
 
@@ -53,6 +54,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
   connectionID,
   baseURL,
   pinned,
+  canEdit,
   onTogglePin,
 }) => {
   const theme = useTheme();
@@ -65,11 +67,11 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
     return () => clearTimeout(t);
   }, [input]);
 
-  const { data, isFetching, isError, error } = useSearchGrafanaBoardsQuery(
+  const { currentData, isFetching, isError, error } = useSearchGrafanaBoardsQuery(
     { connectionID, search },
     { skip: !connectionID },
   );
-  const boards = (data as BoardSummary[] | undefined) ?? [];
+  const boards = (currentData as BoardSummary[] | undefined) ?? [];
   const pinnedUIDs = useMemo(() => new Set(pinned.map((b) => b.uid)), [pinned]);
 
   return (
@@ -136,6 +138,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
                 <Tooltip title={isPinned ? 'Remove from telemetry' : 'Add to telemetry'}>
                   <IconButton
                     size="small"
+                    disabled={!canEdit || isFetching}
                     color={isPinned ? 'primary' : 'default'}
                     onClick={() => onTogglePin({ uid: board.uid, title: board.title }, !isPinned)}
                   >

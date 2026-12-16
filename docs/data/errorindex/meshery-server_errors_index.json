@@ -8129,6 +8129,78 @@
       "suggestedRemediation": [
         "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
       ]
+    },
+    {
+      "code": "meshery-server-1523",
+      "moniker": "ErrResetForbiddenCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1523",
+      "severity": "alert",
+      "shortDescription": "Database reset is restricted to administrators",
+      "longDescription": "Resetting the system database drops its tables and re-seeds it, so only a Provider Admin or an Org Admin may request it",
+      "probableCause": [
+        "The signed-in account does not hold a Provider Admin or Org Admin role in any organization"
+      ],
+      "suggestedRemediation": [
+        "Ask a Provider Admin or Org Admin to reset the database, or sign in with an account that holds one of those roles"
+      ]
+    },
+    {
+      "code": "meshery-server-1524",
+      "moniker": "ErrFlushMeshSyncForbiddenCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1524",
+      "severity": "alert",
+      "shortDescription": "Flushing MeshSync data is restricted to administrators",
+      "longDescription": "Flushing deletes the MeshSync resources recorded for a cluster, so only a Workspace Admin, an Org Admin, or a Provider Admin may request it",
+      "probableCause": [
+        "The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization"
+      ],
+      "suggestedRemediation": [
+        "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
+      ]
+    },
+    {
+      "code": "meshery-server-1525",
+      "moniker": "ErrInvalidEventIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1525",
+      "severity": "alert",
+      "shortDescription": "Invalid event ID",
+      "longDescription": "An event ID must be a UUID other than the nil UUID",
+      "probableCause": [
+        "The provided event ID is not a valid UUID",
+        "The provided event ID is the nil UUID"
+      ],
+      "suggestedRemediation": [
+        "Pass the ID of an existing event"
+      ]
+    },
+    {
+      "code": "meshery-server-1526",
+      "moniker": "ErrMigrateConnectionTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1526",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not carry saved connection types into the type column",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2
