@@ -123,7 +123,7 @@ jobs:
               '| A pipeline step (review, test, document) didn\'t complete | Run `no-mistakes axi status`, address what it reports, and re-run. |',
               '',
               `Failed run: ${run.html_url}`,
-              'Full setup and usage: [Running the pre-landing Quality Gate](https://docs.meshery.io/project/contributing#no-mistakes-quality-gate)',
+              'Full setup and usage: [No-mistakes merge gate](https://docs.meshery.io/project/contributing/build-and-release/#no-mistakes-merge-gate)',
             ].join('\n');
 
             if (existing) {
