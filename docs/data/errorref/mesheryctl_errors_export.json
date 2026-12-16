@@ -1089,7 +1089,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "",
-        "probable_cause": "provided sheet id for %s might be incorrect",
+        "probable_cause": "The provided sheet id might be incorrect",
         "suggested_remediation": "ensure the sheet id is correct"
       },
       "1129": {

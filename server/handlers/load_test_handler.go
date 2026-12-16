@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -198,10 +199,28 @@ func (h *Handler) jsonToMap(headersString string) *map[string]string {
 	return &headers
 }
 
+// parseLoadTestIntParam parses an optional integer query parameter, returning
+// 0, true when absent or empty, and writing HTTP 400 if invalid.
+func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, name string) (int, bool) {
+	raw := q.Get(name)
+	if raw == "" {
+		return 0, true
+	}
+	val, err := strconv.Atoi(raw)
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, name))
+		}
+		writeMeshkitError(w, ErrParseBool(err, name), http.StatusBadRequest)
+		return 0, false
+	}
+	return val, true
+}
+
 // LoadTestHandler executes a performance load test with the provided parameters.
-// It parses query parameters and performance profile metadata, safely writes temporary
-// CA certificate files when cert=true, ensures their file descriptors are closed and
-// unlinked upon exit, and invokes the underlying load generator.
+// It parses and validates query parameters and performance profile metadata, safely writes
+// temporary CA certificate files when cert=true, ensures their file descriptors are closed
+// and unlinked upon exit, and invokes the underlying load generator.
 func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	cleanUpFiles := make([]string, 0)
 
@@ -396,7 +415,10 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	loadTestOptions.Body = body
 	loadTestOptions.ContentType = contentType
 
-	tt, _ := strconv.Atoi(q.Get("t"))
+	tt, ok := h.parseLoadTestIntParam(w, q, "t")
+	if !ok {
+		return
+	}
 	if tt < 1 {
 		tt = 1
 	}
@@ -416,11 +438,14 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 		if h != nil && h.log != nil {
 			h.log.Error(ErrParseBool(err, obj))
 		}
-		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusForbidden)
+		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
 		return
 	}
 
-	cc, _ := strconv.Atoi(q.Get("c"))
+	cc, ok := h.parseLoadTestIntParam(w, q, "c")
+	if !ok {
+		return
+	}
 	if cc < 1 {
 		cc = 1
 	}
@@ -443,7 +468,19 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	loadTestOptions.Name = testName
 	loadTestOptions.AllowInitialErrors = true
 
-	qps, _ := strconv.ParseFloat(q.Get("qps"), 64)
+	qps := 0.0
+	if qpsStr := q.Get("qps"); qpsStr != "" {
+		parsedQPS, err := strconv.ParseFloat(qpsStr, 64)
+		if err != nil || math.IsNaN(parsedQPS) || math.IsInf(parsedQPS, 0) {
+			obj := "qps"
+			if h != nil && h.log != nil {
+				h.log.Error(ErrParseBool(err, obj))
+			}
+			writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
+			return
+		}
+		qps = parsedQPS
+	}
 	if qps < 0 {
 		qps = 0
 	}
