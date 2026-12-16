@@ -211,18 +211,52 @@ func TestExtensionMutationPersistenceFailureRestoresInMemoryState(t *testing.T) 
 	require.ElementsMatch(t, []string{"kanvas", "snapshot"}, f.shown(provider))
 }
 
+func waitForResetLock() bool {
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if models.TryAcquireResetLock() {
+			models.ReleaseResetLock()
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func waitGroupWithTimeout(t *testing.T, wg *sync.WaitGroup, timeout time.Duration, label string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		t.Errorf("timed out waiting for %s", label)
+	}
+}
+
 func TestExtensionMutationAndPersistenceAreSerialized(t *testing.T) {
 	provider := &models.DefaultLocalProvider{}
 	provider.Initialize()
 
 	firstMutated := make(chan struct{})
 	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
 	secondStarted := make(chan struct{})
 	secondMutated := make(chan struct{})
 	var stored models.ProviderProperties
 	var wg sync.WaitGroup
-	wg.Add(2)
+	t.Cleanup(func() {
+		release()
+		waitGroupWithTimeout(t, &wg, 5*time.Second, "extension mutation goroutines")
+	})
 
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		require.NoError(t, provider.WithExtensionMutation(func() error {
@@ -237,7 +271,12 @@ func TestExtensionMutationAndPersistenceAreSerialized(t *testing.T) {
 		}))
 	}()
 
-	<-firstMutated
+	select {
+	case <-firstMutated:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first mutation")
+	}
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		close(secondStarted)
@@ -251,13 +290,17 @@ func TestExtensionMutationAndPersistenceAreSerialized(t *testing.T) {
 		}))
 	}()
 
-	<-secondStarted
+	select {
+	case <-secondStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for second mutation to start")
+	}
 	select {
 	case <-secondMutated:
 		t.Fatal("second mutation entered before the first snapshot was persisted")
 	case <-time.After(20 * time.Millisecond):
 	}
-	close(releaseFirst)
+	release()
 	wg.Wait()
 
 	titles := make([]string, 0, len(stored.Extensions.Account))
@@ -288,7 +331,9 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 	t.Setenv("HOME", tempHome)
 	t.Setenv("USERPROFILE", tempHome)
 	configDir := filepath.Join(tempHome, ".meshery", "config")
-	require.NoError(t, os.MkdirAll(configDir, 0o755))
+	archiveDir := filepath.Join(configDir, ".archive")
+	require.NoError(t, os.MkdirAll(archiveDir, 0o755))
+	require.NoError(t, os.Chmod(archiveDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("sqlite-backup"), 0o600))
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -297,6 +342,11 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	t.Cleanup(func() {
+		if !waitForResetLock() {
+			t.Error("timed out waiting for background reset seeding to finish")
+		}
+	})
 
 	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
 	require.NoError(t, models.AutoMigrateSystemTables(dbHandler))
@@ -345,18 +395,18 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 	h.ResetSystemDatabase(resetRec, resetReq, nil, user, lp)
 	require.Equal(t, http.StatusOK, resetRec.Code, "hard reset failed: %s", resetRec.Body.String())
 
-	archiveEntries, err := os.ReadDir(filepath.Join(configDir, ".archive"))
+	archiveInfo, err := os.Stat(archiveDir)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o700), archiveInfo.Mode().Perm())
+	archiveEntries, err := os.ReadDir(archiveDir)
 	require.NoError(t, err)
 	require.NotEmpty(t, archiveEntries)
+	entryInfo, err := archiveEntries[0].Info()
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), entryInfo.Mode().Perm())
 
 	// Wait for the asynchronous post-reset seeding goroutine to finish.
-	require.Eventually(t, func() bool {
-		if models.TryAcquireResetLock() {
-			models.ReleaseResetLock()
-			return true
-		}
-		return false
-	}, 20*time.Second, 25*time.Millisecond)
+	require.True(t, waitForResetLock(), "timed out waiting for background reset seeding to finish")
 
 	// Database capabilities were wiped by the hard reset.
 	_, err = persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
@@ -418,6 +468,11 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		require.NoError(t, err)
 		sqlDB.SetMaxOpenConns(1)
 		t.Cleanup(func() { _ = sqlDB.Close() })
+		t.Cleanup(func() {
+			if !waitForResetLock() {
+				t.Error("timed out waiting for background reset seeding to finish")
+			}
+		})
 
 		dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
 		require.NoError(t, models.AutoMigrateSystemTables(dbHandler))
@@ -453,6 +508,13 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 
 		enteredPostMigrate := make(chan struct{})
 		releaseReset := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseReset) }) }
+		var goroutines sync.WaitGroup
+		t.Cleanup(func() {
+			release()
+			waitGroupWithTimeout(t, &goroutines, 5*time.Second, "reset and install goroutines")
+		})
 		var hooked atomic.Bool
 		require.NoError(t, dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:pause_after_migrating_tables", func(tx *gorm.DB) {
 			if strings.Contains(tx.Statement.SQL.String(), "idx_events_open_correlation") && hooked.CompareAndSwap(false, true) {
@@ -462,7 +524,9 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		}))
 
 		resetDone := make(chan *httptest.ResponseRecorder, 1)
+		goroutines.Add(1)
 		go func() {
+			defer goroutines.Done()
 			resetReq := httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil)
 			resetRec := httptest.NewRecorder()
 			h.ResetSystemDatabase(resetRec, resetReq, nil, user, lp)
@@ -473,6 +537,8 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		case <-enteredPostMigrate:
 		case resetRec := <-resetDone:
 			t.Fatalf("hard reset returned before reaching migration boundary (status=%d body=%s)", resetRec.Code, resetRec.Body.String())
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for hard reset to reach migration boundary")
 		}
 
 		// Capabilities fallback during the reset window must not serve stale extensions.
@@ -487,7 +553,9 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		// Concurrent install must wait until the reset finishes instead of writing stale extensions.
 		installStarted := make(chan struct{})
 		installDone := make(chan *httptest.ResponseRecorder, 1)
+		goroutines.Add(1)
 		go func() {
+			defer goroutines.Done()
 			close(installStarted)
 			snapBody := `{"extType":"navigator","packageUrl":"","extensionMetadata":{"title":"Snapshot","component":"/provider/navigator/snapshot/index.js","href":{"uri":"/snapshot"}}}`
 			snapReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(snapBody))
@@ -496,25 +564,33 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 			installDone <- snapRec
 		}()
 
-		<-installStarted
+		select {
+		case <-installStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent install goroutine to start")
+		}
 		select {
 		case rec := <-installDone:
 			t.Fatalf("install completed while hard reset was still in progress (status=%d body=%s)", rec.Code, rec.Body.String())
 		case <-time.After(40 * time.Millisecond):
 		}
 
-		close(releaseReset)
-		resetRec := <-resetDone
+		release()
+		var resetRec *httptest.ResponseRecorder
+		select {
+		case resetRec = <-resetDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for hard reset to finish")
+		}
 		require.Equal(t, http.StatusOK, resetRec.Code, "hard reset failed: %s", resetRec.Body.String())
-		require.Eventually(t, func() bool {
-			if models.TryAcquireResetLock() {
-				models.ReleaseResetLock()
-				return true
-			}
-			return false
-		}, 20*time.Second, 25*time.Millisecond)
+		require.True(t, waitForResetLock(), "timed out waiting for background reset seeding to finish")
 
-		installRec := <-installDone
+		var installRec *httptest.ResponseRecorder
+		select {
+		case installRec = <-installDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent install to finish")
+		}
 		require.Equal(t, http.StatusOK, installRec.Code, "post-reset install failed: %s", installRec.Body.String())
 
 		stored, err := persister.ReadCapabilitiesForUser(models.LocalProviderUserID.String())
@@ -570,13 +646,7 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		h.ResetSystemDatabase(resetRec, resetReq, nil, remoteAdmin, remote)
 		require.Equal(t, http.StatusOK, resetRec.Code, "remote hard reset failed: %s", resetRec.Body.String())
 
-		require.Eventually(t, func() bool {
-			if models.TryAcquireResetLock() {
-				models.ReleaseResetLock()
-				return true
-			}
-			return false
-		}, 20*time.Second, 25*time.Millisecond)
+		require.True(t, waitForResetLock(), "timed out waiting for background reset seeding to finish")
 
 		capReq := httptest.NewRequest(http.MethodGet, "/api/provider/capabilities", nil)
 		capRec := httptest.NewRecorder()

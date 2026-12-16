@@ -98,6 +98,12 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				}
 				return "", err
 			}
+			if err := fout.Chmod(0600); err != nil {
+				if closeErr := errors.Join(fin.Close(), fout.Close()); closeErr != nil {
+					return "", errors.Join(err, closeErr)
+				}
+				return "", err
+			}
 
 			_, err = io.Copy(fout, fin)
 			if err != nil {

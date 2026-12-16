@@ -250,6 +250,20 @@ func TestDefaultLocalProviderExtensions_RefuseChangesUntilStoredCopyIsRestored(t
 	}
 }
 
+func waitGroupWithTimeout(t *testing.T, wg *sync.WaitGroup, timeout time.Duration, label string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		t.Errorf("timed out waiting for %s", label)
+	}
+}
+
 func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnError(t *testing.T) {
 	origSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
 	defer viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, origSkip)
@@ -264,6 +278,7 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 		t.Fatalf("failed to inspect sqlite handle: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	dbHandler := &database.Handler{DB: db}
 	if err := AutoMigrateSystemTables(dbHandler); err != nil {
 		t.Fatalf("failed to migrate system tables: %v", err)
@@ -298,10 +313,16 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 	releaseReset := make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(releaseReset) }) }
-	t.Cleanup(release)
+	var goroutines sync.WaitGroup
+	t.Cleanup(func() {
+		release()
+		waitGroupWithTimeout(t, &goroutines, 5*time.Second, "extension reset, restore, and mutation goroutines")
+	})
 
 	resetDone := make(chan error, 1)
+	goroutines.Add(1)
 	go func() {
+		defer goroutines.Done()
 		resetDone <- provider.WithExtensionReset(func() error {
 			props := provider.GetProviderProperties()
 			if len(props.Extensions.Navigator) != 0 || len(props.Extensions.Account) != 0 {
@@ -333,12 +354,18 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 
 	restoreStarted := make(chan struct{})
 	restoreFinished := make(chan struct{})
+	goroutines.Add(1)
 	go func() {
+		defer goroutines.Done()
 		defer close(restoreFinished)
 		close(restoreStarted)
 		_ = provider.RestoreExtensions()
 	}()
-	<-restoreStarted
+	select {
+	case <-restoreStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for RestoreExtensions goroutine to start")
+	}
 	select {
 	case <-restoreFinished:
 		t.Fatal("RestoreExtensions ran while WithExtensionReset held the reset boundary")
@@ -347,7 +374,9 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 
 	mutationStarted := make(chan struct{})
 	mutationErr := make(chan error, 1)
+	goroutines.Add(1)
 	go func() {
+		defer goroutines.Done()
 		close(mutationStarted)
 		mutationErr <- provider.WithExtensionMutation(func() error {
 			if err := provider.InstallExtension("navigator", "", map[string]interface{}{
@@ -361,7 +390,11 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 			return provider.WriteCapabilitiesForUser(LocalProviderUserID.String(), &props)
 		})
 	}()
-	<-mutationStarted
+	select {
+	case <-mutationStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for WithExtensionMutation goroutine to start")
+	}
 	select {
 	case err := <-mutationErr:
 		t.Fatalf("WithExtensionMutation completed before WithExtensionReset finished: %v", err)
@@ -369,12 +402,26 @@ func TestDefaultLocalProviderWithExtensionReset_SerializesMutationsAndClearsOnEr
 	}
 
 	release()
-	if err := <-resetDone; err != nil {
-		t.Fatalf("WithExtensionReset failed: %v", err)
+	select {
+	case err := <-resetDone:
+		if err != nil {
+			t.Fatalf("WithExtensionReset failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for WithExtensionReset to finish")
 	}
-	<-restoreFinished
-	if err := <-mutationErr; err != nil {
-		t.Fatalf("post-reset WithExtensionMutation failed: %v", err)
+	select {
+	case <-restoreFinished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for RestoreExtensions to finish")
+	}
+	select {
+	case err := <-mutationErr:
+		if err != nil {
+			t.Fatalf("post-reset WithExtensionMutation failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for post-reset WithExtensionMutation to finish")
 	}
 
 	stored, err := persister.ReadCapabilitiesForUser(LocalProviderUserID.String())
@@ -442,10 +489,16 @@ func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *
 	allowWrite := make(chan struct{})
 	var allowWriteOnce sync.Once
 	unblockWrite := func() { allowWriteOnce.Do(func() { close(allowWrite) }) }
-	t.Cleanup(unblockWrite)
+	var goroutines sync.WaitGroup
+	t.Cleanup(func() {
+		unblockWrite()
+		waitGroupWithTimeout(t, &goroutines, 5*time.Second, "extension mutation and reset goroutines")
+	})
 
 	mutationDone := make(chan error, 1)
+	goroutines.Add(1)
 	go func() {
+		defer goroutines.Done()
 		mutationDone <- provider.WithExtensionMutation(func() error {
 			if err := provider.InstallExtension("navigator", "", map[string]interface{}{
 				"title":     "Kanvas",
@@ -471,7 +524,9 @@ func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *
 
 	resetCallbackEntered := make(chan struct{})
 	resetDone := make(chan error, 1)
+	goroutines.Add(1)
 	go func() {
+		defer goroutines.Done()
 		resetDone <- provider.WithExtensionReset(func() error {
 			close(resetCallbackEntered)
 			return dbHandler.Where("1 = 1").Delete(&UserCapabilities{}).Error
@@ -485,11 +540,21 @@ func TestWithExtensionReset_WaitsForInFlightMutationAndResolvesLocalProvider(t *
 	}
 
 	unblockWrite()
-	if err := <-mutationDone; err != nil {
-		t.Fatalf("WithExtensionMutation failed: %v", err)
+	select {
+	case err := <-mutationDone:
+		if err != nil {
+			t.Fatalf("WithExtensionMutation failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for WithExtensionMutation to finish")
 	}
-	if err := <-resetDone; err != nil {
-		t.Fatalf("WithExtensionReset failed: %v", err)
+	select {
+	case err := <-resetDone:
+		if err != nil {
+			t.Fatalf("WithExtensionReset failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for WithExtensionReset to finish")
 	}
 
 	if props := provider.GetProviderProperties(); len(props.Extensions.Navigator) != 0 {
