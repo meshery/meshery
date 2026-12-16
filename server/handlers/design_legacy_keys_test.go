@@ -189,16 +189,16 @@ func requireModelReferenceKept(t *testing.T, designFile string) {
 // TestDownloadMesheryPatternHandler_OCIExportKeepsLegacyRegistrant reads
 // design.yml back out of an OCI export of a stored legacy design.
 func TestDownloadMesheryPatternHandler_OCIExportKeepsLegacyRegistrant(t *testing.T) {
-	requireLegacyValuesKept(t, fileFromImageTarball(t, legacyOCIExport(t), "design.yml"))
+	requireLegacyValuesKept(t, fileFromImageTarball(t, exportAsOCI(t, legacyDesignJSON), "design.yml"))
 }
 
-// legacyOCIExport exports the stored legacy design as an OCI image and
-// returns the image tarball.
-func legacyOCIExport(t *testing.T) []byte {
+// exportAsOCI stores designFile, exports it as an OCI image and returns the
+// image tarball.
+func exportAsOCI(t *testing.T, designFile string) []byte {
 	t.Helper()
 	log, err := logger.New("test", logger.Options{})
 	require.NoError(t, err)
-	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "legacy-oci.db")})
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "oci-export.db")})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(events.Event{}, models.MesheryPattern{}))
 	rm, err := registry.NewRegistryManager(&db)
@@ -220,9 +220,9 @@ func legacyOCIExport(t *testing.T) []byte {
 		patterns: map[string]*models.MesheryPattern{
 			patID.String(): {
 				ID:            &patID,
-				Name:          "legacy-design",
-				PatternFile:   legacyDesignJSON,
-				SourceContent: []byte(legacyDesignJSON),
+				Name:          "stored-design",
+				PatternFile:   designFile,
+				SourceContent: []byte(designFile),
 				Type:          sql.NullString{String: "design", Valid: true},
 			},
 		},
@@ -246,7 +246,7 @@ func TestConvertFileToDesign_LegacyDesignKeepsRegistrant(t *testing.T) {
 	yamlBytes, err := encoding.Marshal(asYAML)
 	require.NoError(t, err)
 
-	archive := legacyOCIExport(t)
+	archive := exportAsOCI(t, legacyDesignJSON)
 
 	tests := []struct {
 		name     string
