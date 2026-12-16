@@ -74,12 +74,19 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 		K8sConfigs: s,
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(data)
+	// Marshal before touching the response so an encoding failure can still be
+	// reported as a structured error instead of a committed 200 JSON header
+	// followed by a truncated body and an error payload.
+	body, err := json.Marshal(data)
 	if err != nil {
 		obj := "user config data"
 		h.log.Error(models.ErrMarshal(err, obj))
 		writeMeshkitError(w, models.ErrMarshal(err, obj), http.StatusInternalServerError)
 		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if _, err = w.Write(body); err != nil {
+		h.log.Error(models.ErrMarshal(err, "user config data"))
 	}
 }
