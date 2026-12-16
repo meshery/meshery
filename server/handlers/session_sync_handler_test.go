@@ -27,10 +27,12 @@ func TestSessionSyncHandlerSetsJSONContentType(t *testing.T) {
 	}
 	provider := &userSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
 
+	pref := &models.Preference{SelectedOrganizationID: "session-sync-test-org"}
+
 	req := httptest.NewRequest(http.MethodGet, "/api/system/sync", nil)
 	rec := httptest.NewRecorder()
 
-	h.SessionSyncHandler(rec, req, &models.Preference{}, &models.User{}, provider)
+	h.SessionSyncHandler(rec, req, pref, &models.User{}, provider)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
@@ -46,6 +48,20 @@ func TestSessionSyncHandlerSetsJSONContentType(t *testing.T) {
 	var got map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("session sync body is not a JSON object: %v", err)
+	}
+	// An empty object or a null payload also decodes, so pin that the session
+	// payload carries the preference it was handed: the preferences object is
+	// inlined, so the value must appear at the top level.
+	raw, ok := got["selectedOrganizationId"]
+	if !ok {
+		t.Fatalf("session sync body has no selectedOrganizationId; body: %s", rec.Body.String())
+	}
+	var orgID string
+	if err := json.Unmarshal(raw, &orgID); err != nil {
+		t.Fatalf("selectedOrganizationId is not a string: %v", err)
+	}
+	if orgID != pref.SelectedOrganizationID {
+		t.Fatalf("selectedOrganizationId = %q, want %q", orgID, pref.SelectedOrganizationID)
 	}
 }
 
