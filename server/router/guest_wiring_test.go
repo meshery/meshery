@@ -37,7 +37,11 @@ func guestRouter(t *testing.T) http.Handler {
 	viper.Set("INSTANCE_ID", &id)
 	t.Cleanup(func() { viper.Set("INSTANCE_ID", prev) })
 
-	h := handlers.NewHandlerInstance(&models.HandlerConfig{GuestSigner: signer}, nil, log, nil, nil, nil, nil, nil, nil, "", nil, nil, "")
+	allow, err := handlers.NewGuestAllowlist()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := handlers.NewHandlerInstance(&models.HandlerConfig{GuestSigner: signer, GuestAllowlist: allow}, nil, log, nil, nil, nil, nil, nil, nil, "", nil, nil, "")
 	return NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler()).S
 }
 
