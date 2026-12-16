@@ -1,17 +1,35 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dispatch = vi.fn();
+const listeners = new Set<() => void>();
 let mockUiState: {
   providerCapabilities: any;
   isDrawerCollapsed: boolean;
 };
 
-vi.mock('react-redux', () => ({
-  useDispatch: () => dispatch,
-  useSelector: (selector: any) => selector({ ui: mockUiState }),
-}));
+const setMockUiState = (next: typeof mockUiState) => {
+  mockUiState = next;
+  listeners.forEach((listener) => listener());
+};
+
+vi.mock('react-redux', async () => {
+  const react = await import('react');
+  return {
+    useDispatch: () => dispatch,
+    useSelector: (selector: any) => {
+      const [, forceRender] = react.useReducer((x) => x + 1, 0);
+      react.useEffect(() => {
+        listeners.add(forceRender);
+        return () => {
+          listeners.delete(forceRender);
+        };
+      }, []);
+      return selector({ ui: mockUiState });
+    },
+  };
+});
 
 vi.mock('../utils/ExtensionPointSchemaValidator', () => ({
   default: (type: string) => (input: any) => {
@@ -47,6 +65,7 @@ const MockExtension = ({ url }: { url: string }) => (
 describe('ExtensionSandbox', () => {
   beforeEach(() => {
     dispatch.mockClear();
+    listeners.clear();
     mockUiState = {
       providerCapabilities: {
         extensions: {
@@ -60,7 +79,7 @@ describe('ExtensionSandbox', () => {
   });
 
   it('auto-collapses the drawer on initial mount for navigator extensions and preserves subsequent manual expansion', async () => {
-    const { rerender } = render(<ExtensionSandbox type="navigator" Extension={MockExtension} />);
+    render(<ExtensionSandbox type="navigator" Extension={MockExtension} />);
 
     await waitFor(() =>
       expect(dispatch).toHaveBeenCalledWith({
@@ -74,13 +93,20 @@ describe('ExtensionSandbox', () => {
       '/api/provider/extension/meshmap/index.js',
     );
 
-    // Simulate user manually expanding the drawer (isDrawerCollapsed becomes false)
-    // and triggering subsequent renders while ExtensionSandbox remains mounted.
-    mockUiState = {
-      ...mockUiState,
-      isDrawerCollapsed: false,
-    };
-    rerender(<ExtensionSandbox type="navigator" Extension={MockExtension} />);
+    // Simulate the store applying the collapse and then the user manually
+    // expanding the drawer (isDrawerCollapsed: false -> true -> false).
+    act(() => {
+      setMockUiState({
+        ...mockUiState,
+        isDrawerCollapsed: true,
+      });
+    });
+    act(() => {
+      setMockUiState({
+        ...mockUiState,
+        isDrawerCollapsed: false,
+      });
+    });
 
     // First-commit-only guard must never re-collapse after manual expansion.
     expect(dispatch).toHaveBeenCalledTimes(1);
@@ -92,15 +118,16 @@ describe('ExtensionSandbox', () => {
       isDrawerCollapsed: true,
     };
 
-    const { rerender } = render(<ExtensionSandbox type="navigator" Extension={MockExtension} />);
+    render(<ExtensionSandbox type="navigator" Extension={MockExtension} />);
     expect(dispatch).not.toHaveBeenCalled();
 
     // User expands the drawer after mount; first-commit-only ref must still prevent auto-collapse.
-    mockUiState = {
-      ...mockUiState,
-      isDrawerCollapsed: false,
-    };
-    rerender(<ExtensionSandbox type="navigator" Extension={MockExtension} />);
+    act(() => {
+      setMockUiState({
+        ...mockUiState,
+        isDrawerCollapsed: false,
+      });
+    });
     expect(dispatch).not.toHaveBeenCalled();
   });
 
