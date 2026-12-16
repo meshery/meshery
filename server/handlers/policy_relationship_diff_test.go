@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,8 +63,7 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 			var got pattern.EvaluationResponse
 			decodeErr := json.NewDecoder(res.Body).Decode(&got)
 			closeErr := res.Body.Close()
-			require.NoError(t, decodeErr)
-			require.NoError(t, closeErr)
+			require.NoError(t, errors.Join(decodeErr, closeErr))
 			require.Equal(t, http.StatusOK, res.StatusCode)
 			return got
 		}
