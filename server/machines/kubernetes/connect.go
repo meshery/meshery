@@ -13,7 +13,11 @@ import (
 	"github.com/spf13/viper"
 )
 
-type ConnectAction struct{}
+type ConnectAction struct {
+	// applyControllersConfigFn allows tests to control the Kubernetes apply
+	// phase without bypassing production configuration resolution.
+	applyControllersConfigFn func(context.Context, models.K8sContext) error
+}
 
 // ExecuteOnEntry is a no-op; ConnectAction performs all of its work in Execute.
 //
@@ -85,6 +89,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
+	if machinectx.disconnected {
+		machinectx.lifecycleGeneration++
+	}
 	machinectx.disconnected = false
 	if machinectx.lifecycleCtx == nil || machinectx.lifecycleCtx.Err() != nil {
 		machinectx.resetLifecycleLocked()
@@ -141,15 +148,10 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 			controllersConfigResolved := errResolve == nil
 
-			if errResolve != nil && machinectx.applyControllersConfigFn == nil {
-				machinectx.log.Error(errResolve)
-				mergedControllersConfig = nil
-			}
-
-			// When the test apply hook is injected, configuration resolution is
-			// outside this test's scope. The hook replaces the Kubernetes apply.
-			if machinectx.applyControllersConfigFn != nil {
-				controllersConfigResolved = true
+			if errResolve != nil {
+				if machinectx.log != nil {
+					machinectx.log.Error(errResolve)
+				}
 				mergedControllersConfig = nil
 			}
 
@@ -202,14 +204,18 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 				applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
 
-				if machinectx.applyControllersConfigFn != nil {
-					if err := machinectx.applyControllersConfigFn(applyCtx, k8sCtx); err != nil {
-						machinectx.log.Error(err)
+				if ca.applyControllersConfigFn != nil {
+					if err := ca.applyControllersConfigFn(applyCtx, k8sCtx); err != nil {
+						if machinectx.log != nil {
+							machinectx.log.Error(err)
+						}
 					}
 				} else {
 					kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 					if errClient != nil {
-						machinectx.log.Error(ErrConnectAction(errClient))
+						if machinectx.log != nil {
+							machinectx.log.Error(ErrConnectAction(errClient))
+						}
 					} else if lifecycleCtx.Err() == nil {
 						if _, errApply := models.ApplyControllersConfigToCluster(
 							applyCtx,
@@ -217,7 +223,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 							kubeClient,
 							mergedControllersConfig,
 						); errApply != nil {
-							machinectx.log.Error(errApply)
+							if machinectx.log != nil {
+								machinectx.log.Error(errApply)
+							}
 						}
 					}
 				}

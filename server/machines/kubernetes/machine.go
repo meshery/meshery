@@ -124,17 +124,16 @@ type MachineCtx struct {
 	lifecycleLock      sync.Mutex
 	// setupOperationLock serializes complete connection setup operations,
 	// including the operator configuration apply, against mode teardown.
-	setupOperationLock  sync.Mutex
-	setupInProgress     bool
-	retryPending        bool
-	disconnected        bool
-	lifecycleCtx        context.Context
-	lifecycleCancel     context.CancelFunc
-	detachFromClusterFn func(context.Context, models.K8sContext)
-
-	// applyControllersConfigFn allows tests to control the configuration-apply
-	// phase without requiring a live Kubernetes client.
-	applyControllersConfigFn func(context.Context, models.K8sContext) error
+	setupOperationLock        sync.Mutex
+	setupInProgress           bool
+	retryPending              bool
+	disconnected              bool
+	lifecycleCtx              context.Context
+	lifecycleCancel           context.CancelFunc
+	lifecycleGeneration       uint64
+	detachFromClusterFn       func(context.Context, models.K8sContext)
+	beforeDetachFromClusterFn func()
+	afterDetachFromClusterFn  func()
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -170,10 +169,29 @@ func (m *MachineCtx) LifecycleContext() context.Context {
 	return m.lifecycleContextLocked()
 }
 
-func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K8sContext) {
+func (m *MachineCtx) detachFromClusterAsyncForGeneration(
+	ctx context.Context,
+	k8sCtx models.K8sContext,
+	generation uint64,
+) {
 	detachBaseCtx := context.WithoutCancel(ctx)
 	go func() {
+		if m.beforeDetachFromClusterFn != nil {
+			m.beforeDetachFromClusterFn()
+		}
 		m.setupLock.Lock()
+
+		defer func() {
+			if m.afterDetachFromClusterFn != nil {
+				m.afterDetachFromClusterFn()
+			}
+		}()
+
+		if m.lifecycleGeneration != generation {
+			m.setupLock.Unlock()
+			return
+		}
+
 		defer m.setupLock.Unlock()
 		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
 		defer cancelDetach()
@@ -214,11 +232,19 @@ func (m *MachineCtx) IsDisconnected() bool {
 // SetDisconnected updates the connection lifecycle state while serializing
 // against cache flushes. Always acquire lifecycleLock before setupLock.
 func (m *MachineCtx) SetDisconnected(disconnected bool) {
+	m.setDisconnectedAndGetGeneration(disconnected)
+}
+
+func (m *MachineCtx) setDisconnectedAndGetGeneration(disconnected bool) uint64 {
 	m.lifecycleLock.Lock()
 	defer m.lifecycleLock.Unlock()
 
 	m.setupLock.Lock()
+	if m.disconnected != disconnected {
+		m.lifecycleGeneration++
+	}
 	m.disconnected = disconnected
+
 	if disconnected {
 		m.retryPending = false
 		if m.lifecycleCancel != nil {
@@ -232,7 +258,11 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 	} else if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
 		m.resetLifecycleLocked()
 	}
+
+	generation := m.lifecycleGeneration
 	m.setupLock.Unlock()
+
+	return generation
 }
 
 // WithConnectedK8sContext runs fn with a consistent Kubernetes context snapshot

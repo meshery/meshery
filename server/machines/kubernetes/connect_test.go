@@ -10,9 +10,12 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 type mockConnectProvider struct {
@@ -596,6 +599,157 @@ func TestConnectAction_UsesLatestPersistedDeploymentMode(t *testing.T) {
 		)
 	}
 }
+
+func TestConnectAction_SkipsStaleDisconnectCleanup(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	cleanupFinished := make(chan struct{})
+
+	cleanupPaused := make(chan struct{})
+	releaseCleanup := make(chan struct{})
+	staleCleanupCalled := make(chan struct{}, 1)
+	setupReachedApply := make(chan struct{})
+
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			close(releaseCleanup)
+		})
+	}
+	defer release()
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system settings: %v", err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get underlying database: %v", err)
+	}
+	defer sqlDB.Close()
+
+	dbHandler := &database.Handler{
+		DB:    db,
+		Mutex: &sync.Mutex{},
+	}
+
+	provider := &mockConnectProvider{
+		connection: &connections.Connection{
+			ID:     connID,
+			Kind:   "kubernetes",
+			Status: connections.CONNECTED,
+			Metadata: core.Map{
+				connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeOperator),
+			},
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		dbHandler,
+		nil,
+		provider,
+		nil,
+	)
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-stale-cleanup",
+			Name:         "test-stale-cleanup",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+	// Pause old cleanup before it acquires setupLock.
+	machinectx.beforeDetachFromClusterFn = func() {
+		close(cleanupPaused)
+		<-releaseCleanup
+	}
+
+	// Detect whether stale cleanup actually detaches the cluster.
+	machinectx.detachFromClusterFn = func(ctx context.Context, k8sCtx models.K8sContext) {
+		staleCleanupCalled <- struct{}{}
+	}
+
+	// Signal when asynchronous cleanup finishes.
+	machinectx.afterDetachFromClusterFn = func() {
+		close(cleanupFinished)
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	// Start disconnect.
+	da := &DisconnectAction{}
+	_, _, err = da.Execute(ctx, machinectx, nil)
+	if err != nil {
+		t.Fatalf("disconnect failed: %v", err)
+	}
+
+	// Wait until old cleanup is paused.
+	select {
+	case <-cleanupPaused:
+	case <-time.After(5 * time.Second):
+		t.Fatal("disconnect cleanup did not pause")
+	}
+
+	// Reconnect while old cleanup is paused.
+	ca := &ConnectAction{}
+	ca.applyControllersConfigFn = func(ctx context.Context, k8sCtx models.K8sContext) error {
+		close(setupReachedApply)
+		return nil
+	}
+
+	_, _, err = ca.Execute(ctx, machinectx, nil)
+	if err != nil {
+		release()
+		t.Fatalf("reconnect failed: %v", err)
+	}
+
+	select {
+	case <-setupReachedApply:
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatal("reconnect setup did not reach controller configuration")
+	}
+
+	// Resume old cleanup after reconnect.
+	release()
+
+	select {
+	case <-cleanupFinished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("disconnect cleanup goroutine did not finish")
+	}
+
+	// Old cleanup must not detach the reconnected cluster.
+	select {
+	case <-staleCleanupCalled:
+		t.Fatal("stale disconnect cleanup ran after reconnect")
+	default:
+	}
+
+	if machinectx.IsDisconnected() {
+		t.Fatal("machine remained disconnected after reconnect")
+	}
+}
+
 func TestConnectAction_HoldsOperationLockThroughControllerApply(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
@@ -604,6 +758,25 @@ func TestConnectAction_HoldsOperationLockThroughControllerApply(t *testing.T) {
 
 	connID := uuid.Must(uuid.NewV4())
 	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system settings: %v", err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get underlying database: %v", err)
+	}
+	defer sqlDB.Close()
+
+	dbHandler := &database.Handler{
+		DB:    db,
+		Mutex: &sync.Mutex{},
+	}
 
 	applyStarted := make(chan struct{})
 	releaseApply := make(chan struct{})
@@ -631,7 +804,7 @@ func TestConnectAction_HoldsOperationLockThroughControllerApply(t *testing.T) {
 	mch := models.NewMesheryControllersHelper(
 		log,
 		controllers.OperatorDeploymentConfig{},
-		nil,
+		dbHandler,
 		nil,
 		provider,
 		nil,
@@ -648,7 +821,8 @@ func TestConnectAction_HoldsOperationLockThroughControllerApply(t *testing.T) {
 		OperatorTracker:    models.NewOperatorTracker(true),
 	}
 
-	machinectx.applyControllersConfigFn = func(ctx context.Context, k8sCtx models.K8sContext) error {
+	ca := &ConnectAction{}
+	ca.applyControllersConfigFn = func(ctx context.Context, k8sCtx models.K8sContext) error {
 		close(applyStarted)
 		<-releaseApply
 		close(applyFinished)
@@ -659,8 +833,6 @@ func TestConnectAction_HoldsOperationLockThroughControllerApply(t *testing.T) {
 	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
 	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
 	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
-
-	ca := &ConnectAction{}
 
 	_, _, err = ca.Execute(ctx, machinectx, nil)
 	if err != nil {

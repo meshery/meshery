@@ -46,7 +46,7 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	machinectx.SetDisconnected(true)
+	generation := machinectx.setDisconnectedAndGetGeneration(true)
 
 	k8sCtx := machinectx.K8sContextSnapshot()
 
@@ -65,7 +65,7 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
-	machinectx.detachFromClusterAsync(ctx, k8sCtx)
+	machinectx.detachFromClusterAsyncForGeneration(ctx, k8sCtx, generation)
 
 	flushBaseCtx := context.WithoutCancel(ctx)
 	go func() {

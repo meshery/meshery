@@ -1080,20 +1080,13 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 func (h *Handler) handleMeshSyncDeploymentModeChange(
 	ctx context.Context,
 	connectionID core.Uuid,
-	newConnection *connections.ConnectionPayload,
+	override *controllersconfig.MesheryControllersConfig,
 	token string,
 	userID core.Uuid,
 	provider models.Provider,
-	persist func() error,
+	persist func(*connections.ConnectionPayload) error,
 	afterPersist func() error,
 ) (connections.MeshsyncDeploymentMode, connections.MeshsyncDeploymentMode, bool, error) {
-	if newConnection == nil {
-		return connections.MeshsyncDeploymentModeUndefined,
-			connections.MeshsyncDeploymentModeUndefined,
-			false,
-			fmt.Errorf("new connection is nil, cannot compare meshsync deployment modes")
-	}
-
 	if h.SystemID == nil {
 		return connections.MeshsyncDeploymentModeUndefined,
 			connections.MeshsyncDeploymentModeUndefined,
@@ -1108,15 +1101,12 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 			fmt.Errorf("persistence callback is nil")
 	}
 
-	mesheryInstanceID := *h.SystemID
-
 	var (
 		finalExistingMode connections.MeshsyncDeploymentMode
 		finalNewMode      connections.MeshsyncDeploymentMode
 		reconciled        bool
 	)
 
-	// Serialize this operation against state-machine initialization.
 	operationErr := helpers.WithMachineInitializationLock(connectionID, func() error {
 		var machineCtx *kubernetes.MachineCtx
 		var machineCtxErr error
@@ -1126,7 +1116,10 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 		if tracker != nil {
 			machine, ok := tracker.Get(connectionID)
 			if ok && machine != nil {
-				machineCtx, machineCtxErr = kubernetes.GetMachineCtx(machine.GetContext(), nil)
+				machineCtx, machineCtxErr = kubernetes.GetMachineCtx(
+					machine.GetContext(),
+					nil,
+				)
 				if machineCtxErr != nil {
 					machineCtx = nil
 				}
@@ -1134,9 +1127,12 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 		}
 
 		reconcileAndPersist := func() error {
-			// Read the latest persisted connection while holding the relevant
-			// synchronization locks.
-			existingConnection, statusCode, err := provider.GetConnectionByID(token, connectionID)
+			// Fetch the latest persisted connection while holding the
+			// initialization and setup-operation locks.
+			existingConnection, statusCode, err := provider.GetConnectionByID(
+				token,
+				connectionID,
+			)
 			if err != nil {
 				return fmt.Errorf(
 					"failed to retrieve existing connection (status %d): %w",
@@ -1146,59 +1142,65 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 			}
 
 			if existingConnection == nil || existingConnection.Kind != "kubernetes" {
-				return fmt.Errorf("existing connection is nil or is not of kind kubernetes")
+				return fmt.Errorf(
+					"existing connection is nil or is not of kind kubernetes",
+				)
 			}
 
-			finalExistingMode = connections.MeshsyncDeploymentModeFromMetadata(existingConnection.Metadata)
-			finalNewMode = connections.MeshsyncDeploymentModeFromMetadata(newConnection.MetaData)
+			finalExistingMode = connections.MeshsyncDeploymentModeFromMetadata(
+				existingConnection.Metadata,
+			)
 
-			if finalNewMode == connections.MeshsyncDeploymentModeUndefined {
-				finalNewMode = h.MeshsyncDefaultDeploymentMode
+			// Work with a separate metadata map so that the fresh
+			// connection snapshot is not mutated.
+			metadata := make(core.Map, len(existingConnection.Metadata))
+			for key, value := range existingConnection.Metadata {
+				metadata[key] = value
 			}
 
+			if err := connections.SetControllersConfigToMetadata(
+				metadata,
+				override,
+			); err != nil {
+				return fmt.Errorf("failed to update controllers configuration metadata: %w", err)
+			}
+
+			serverDefaults, err := models.GetControllersConfigDefaults(h.dbHandler)
+			if err != nil {
+				return fmt.Errorf("failed to retrieve controllers configuration defaults: %w", err)
+			}
+
+			merged, _ := connections.ResolveControllersConfig(
+				override,
+				serverDefaults,
+			)
+
+			desired := connections.ResolveDeploymentMode(
+				merged,
+				metadata,
+				h.MeshsyncDefaultDeploymentMode,
+			)
+
+			finalNewMode = desired.Mode
 			modeChanged := finalExistingMode != finalNewMode
 
-			var ctrlHelper *models.MesheryControllersHelper
-			var merged *controllersconfig.MesheryControllersConfig
+			connections.MaterializeMeshsyncDeploymentMode(metadata, finalNewMode)
 
-			if modeChanged {
-				if machineCtxErr != nil {
-					return fmt.Errorf(
-						"failed to get machine context for connection %s: %w",
-						connectionID,
-						machineCtxErr,
-					)
-				}
-
-				if machineCtx == nil {
-					return fmt.Errorf(
-						"machine context unavailable for deployment-mode transition on connection %s",
-						connectionID,
-					)
-				}
-
-				ctrlHelper = machineCtx.MesheryCtrlsHelper
-				if ctrlHelper == nil {
-					return fmt.Errorf(
-						"machine context does not contain MesheryCtrlsHelper for connection %s",
-						connectionID,
-					)
-				}
-
-				// Resolve before persistence or teardown. Invalid configuration
-				// must leave the previous deployment untouched.
-				var resolveErr error
-				merged, _, resolveErr = ctrlHelper.ResolveControllersConfigForConnection(newConnection.MetaData)
-				if resolveErr != nil {
-					if h.log != nil {
-						h.log.Error(resolveErr)
-					}
-					return resolveErr
-				}
+			// Build the update from the fresh connection, preserving its
+			// latest status, identity, credentials reference and metadata.
+			payload := &connections.ConnectionPayload{
+				ID:           existingConnection.ID,
+				Kind:         existingConnection.Kind,
+				SubType:      existingConnection.SubType,
+				Type:         existingConnection.ConnectionType,
+				Name:         existingConnection.Name,
+				MetaData:     metadata,
+				Status:       existingConnection.Status,
+				CredentialID: existingConnection.CredentialID,
 			}
 
-			// Persist desired state before performing any teardown.
-			if err := persist(); err != nil {
+			// Persist desired state before attempting any live transition.
+			if err := persist(payload); err != nil {
 				return fmt.Errorf("failed to persist connection configuration: %w", err)
 			}
 
@@ -1209,39 +1211,53 @@ func (h *Handler) handleMeshSyncDeploymentModeChange(
 				return nil
 			}
 
-			// Reconcile under setupLock while setupOperationLock is held.
-			connected, lockErr := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
-				ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
-
-				ctrlHelper.SetControllersConfig(merged)
-
-				ctrlHelper.
-					SetMeshsyncDeploymentMode(finalNewMode).
-					AddCtxControllerHandlers(k8sCtx).
-					UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
-					DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-					AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
-
-				return nil
-			})
-
-			if lockErr != nil {
-				return lockErr
+			if machineCtxErr != nil {
+				return fmt.Errorf(
+					"failed to get machine context for connection %s: %w",
+					connectionID,
+					machineCtxErr,
+				)
 			}
 
-			reconciled = connected
+			if machineCtx == nil {
+				return fmt.Errorf(
+					"machine context unavailable for deployment-mode transition on connection %s",
+					connectionID,
+				)
+			}
+
+			// The caller holds setupOperationLock. The locked helper uses
+			// the connected-context guard and avoids holding setupLock
+			// across long-running cluster operations.
+			var reconcileErr error
+			reconciled, reconcileErr = h.reconcileMeshsyncDeploymentModeLocked(
+				ctx,
+				connectionID,
+				machineCtx,
+				finalNewMode,
+				merged,
+				userID,
+				provider,
+			)
+			if reconcileErr != nil {
+				return reconcileErr
+			}
+
+			// Desired state is already persisted. A disconnected machine
+			// will apply it when it connects again. Do not run live apply.
+			if !reconciled {
+				return nil
+			}
 
 			if afterPersist != nil {
-				if err := afterPersist(); err != nil {
-					return err
-				}
+				return afterPersist()
 			}
 
 			return nil
 		}
 
-		// When a machine exists, serialize persistence and reconciliation
-		// against its background setup worker as well.
+		// Serialize persistence and reconciliation against the machine's
+		// background setup worker.
 		if machineCtx != nil {
 			return machineCtx.WithSetupOperationLock(reconcileAndPersist)
 		}
