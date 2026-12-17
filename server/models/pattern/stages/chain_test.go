@@ -3,6 +3,7 @@ package stages
 import (
 	"encoding/json"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -583,5 +584,45 @@ func TestChainRejectsAnIgnoredDependency(t *testing.T) {
 	runChain(t, act, chainComponent("api", "worker"), worker)
 	if act.terminated == nil || len(act.order()) != 0 {
 		t.Errorf("expected an unresolved dependency, got %v and dispatched %v", act.terminated, act.order())
+	}
+}
+
+// Undeploy dispatches only active components. An ignored component may never
+// have been deployed by Meshery, and this path records no prior deployment, so
+// switching a component to ignored does not remove an already running resource.
+func TestUndeploySkipsIgnoredComponents(t *testing.T) {
+	log, err := logger.New("chain-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+	for _, tt := range []struct {
+		status string
+		want   []string
+	}{
+		{"ignored", []string{"api"}},
+		{"enabled", []string{"api", "worker"}},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			worker := chainComponent("worker")
+			worker["status"] = tt.status
+			data := &Data{
+				Pattern:                       decodeDesign(t, chainComponent("api"), worker),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+				Other:                         map[string]interface{}{},
+			}
+			undeploy := &stubInfoProvider{isDelete: true}
+			CreateChain().
+				Add(Format()).
+				Add(Filler(true)).
+				Add(Validator(undeploy, act, false)).
+				Add(Provision(undeploy, act, log)).
+				Process(data)
+			got := act.order()
+			sort.Strings(got)
+			if act.terminated != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("undeployed %v, want %v, error %v", got, tt.want, act.terminated)
+			}
+		})
 	}
 }
