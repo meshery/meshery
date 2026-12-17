@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	meshErrors "github.com/meshery/meshkit/errors"
 	"golang.org/x/sys/windows"
 )
 
@@ -1097,5 +1098,37 @@ func TestWriteTokenFileRenameStopsAtDestinationName(t *testing.T) {
 				t.Fatalf("destination content = %q, err = %v, want %q", got, err, "new")
 			}
 		})
+	}
+}
+
+func TestVerifyTokenFileACLReturnsMeshKitError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "insecure_auth.json")
+	if err := os.WriteFile(path, []byte("token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	grantEveryoneRead(t, path)
+
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	err = verifyTokenFileACL(f, mustCurrentUserSID(t))
+	if err == nil {
+		t.Fatal("expected verifyTokenFileACL to fail for insecure file")
+	}
+	if code := meshErrors.GetCode(err); code != ErrVerifyTokenFileACLCode {
+		t.Fatalf("expected error code %s, got %s", ErrVerifyTokenFileACLCode, code)
+	}
+}
+
+func TestVerifyTokenFileACLNilFileReturnsError(t *testing.T) {
+	err := verifyTokenFileACL(nil, mustCurrentUserSID(t))
+	if err == nil {
+		t.Fatal("expected verifyTokenFileACL(nil, ...) to return error")
+	}
+	if code := meshErrors.GetCode(err); code != ErrVerifyTokenFileACLCode {
+		t.Fatalf("expected error code %s, got %s", ErrVerifyTokenFileACLCode, code)
 	}
 }
