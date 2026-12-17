@@ -17,6 +17,7 @@ package system
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/manifoldco/promptui"
@@ -75,10 +76,7 @@ mesheryctl system token create my-token -f [token-path] --set
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
-		resolvedTokenPath := tokenPath
-		if resolvedTokenPath == "" {
-			resolvedTokenPath = "auth.json"
-		}
+		resolvedTokenPath := resolveCreateTokenLocation(tokenPath)
 
 		token := config.Token{
 			Name:     tokenName,
@@ -295,6 +293,26 @@ func resolveTokenTargetContext(cmd *cobra.Command, configPath string) string {
 		}
 	}
 	return viper.GetString("current-context")
+}
+
+// resolveCreateTokenLocation normalizes the -f path for `system token create`.
+// Relative paths pointing to an existing file in the current working directory
+// are converted to absolute paths so later commands do not resolve them under
+// ~/.meshery, while default, tilde, absolute, and non-existing names retain
+// existing GetTokenLocation semantics.
+func resolveCreateTokenLocation(rawPath string) string {
+	if rawPath == "" {
+		return "auth.json"
+	}
+	if filepath.IsAbs(rawPath) || strings.HasPrefix(rawPath, "~/") {
+		return rawPath
+	}
+	if info, err := os.Stat(rawPath); err == nil && !info.IsDir() {
+		if absPath, err := filepath.Abs(rawPath); err == nil {
+			return absPath
+		}
+	}
+	return rawPath
 }
 
 func init() {
