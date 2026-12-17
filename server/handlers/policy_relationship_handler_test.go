@@ -2346,3 +2346,102 @@ func TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// TestEvaluateDesignStopsWhenPatchCannotApply drives the Go policy engine with a
+// mutatedRef of ["configuration"], which leaves an empty path inside the
+// configuration that meshkit's patching rejects. The patch cannot be applied, yet
+// the engine still reports the update_component_configuration action, so only
+// the unchanged-design check stops the loop before MAX_RE_EVALUATION_DEPTH.
+func TestEvaluateDesignStopsWhenPatchCannotApply(t *testing.T) {
+	ruleID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e1")
+	require.NoError(t, err)
+	secretID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e2")
+	require.NoError(t, err)
+	relID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e3")
+	require.NoError(t, err)
+
+	rule := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Rule"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "rule-1",
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"eventBusName": "bus-alpha"},
+		},
+	}
+	rule.ID = ruleID
+	secret := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Secret"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "secret-1",
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"x": "scalar"},
+		},
+	}
+	secret.ID = secretID
+
+	mRef := relationship.MutatorRef{[]string{"configuration", "spec", "eventBusName"}}
+	tRef := relationship.MutatedRef{[]string{"configuration"}}
+	status := relationship.RelationshipDefinitionStatus("approved")
+	fromKind, toKind := "Rule", "Secret"
+	selectors := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{{
+					ID:   &ruleID,
+					Kind: &fromKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatorRef: &mRef,
+					},
+				}},
+				To: []relationship.SelectorItem{{
+					ID:   &secretID,
+					Kind: &toKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatedRef: &tRef,
+					},
+				}},
+			},
+		},
+	}
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Edge,
+		RelationshipType: "non-binding",
+		SubType:          "network",
+		Status:           &status,
+		Model:            model.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectors,
+	}
+	rel.ID = relID
+
+	design := pattern.PatternFile{
+		Version:       "0.0.1",
+		Components:    []*component.ComponentDefinition{rule, secret},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	rm, _ := newTestRegistryManager(t)
+	var buf bytes.Buffer
+	log, err := logger.New("policy-eval-patch-fails-test", logger.Options{Output: &buf, LogLevel: int(logrus.InfoLevel)})
+	require.NoError(t, err)
+	h := &Handler{log: log, registryManager: rm, GoEngine: gopolicies.NewGoEngine(log)}
+
+	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
+	require.NoError(t, err)
+
+	reported := false
+	for _, a := range resp.Actions {
+		if a.Op == "update_component_configuration" {
+			reported = true
+		}
+	}
+	require.True(t, reported, "the engine reports the update even though its patch cannot apply")
+
+	assert.Contains(t, buf.String(), "Evaluation completed in iteration 1",
+		"a pass that changes nothing must end the loop rather than repeat until the iteration limit")
+
+	for _, c := range resp.Design.Components {
+		if c.ID == secretID {
+			assert.Equal(t, map[string]interface{}{"spec": map[string]interface{}{"x": "scalar"}}, c.Configuration)
+		}
+	}
+}
