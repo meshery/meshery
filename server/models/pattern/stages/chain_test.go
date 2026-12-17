@@ -547,3 +547,41 @@ func TestHydrateComponentWithOriginalTypeRejectsANonObjectSpec(t *testing.T) {
 		}
 	}
 }
+
+func TestChainSkipsIgnoredComponents(t *testing.T) {
+	for _, tt := range []struct {
+		name, status string
+		dependsOn    any
+		want         []string
+	}{
+		{"ignored", "ignored", []string{"api"}, []string{"api"}},
+		{"enabled", "enabled", []string{"api"}, []string{"api", "worker"}},
+		{"invalid reference on an ignored component", "ignored", "not-a-list", []string{"api"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			api := chainComponent("api")
+			worker := chainComponentWithRawDependsOn("worker", tt.dependsOn)
+			worker["status"] = tt.status
+			runChain(t, act, api, worker)
+			if got := act.order(); act.terminated != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("deployed %v, want %v, error %v", got, tt.want, act.terminated)
+			}
+			data := &Data{Pattern: decodeDesign(t, api, worker)}
+			CreateChain().Add(Format()).Add(DryRun(&stubInfoProvider{}, act)).Process(data)
+			if !reflect.DeepEqual(act.dryRun, tt.want) {
+				t.Errorf("dry run included %v, want %v", act.dryRun, tt.want)
+			}
+		})
+	}
+}
+
+func TestChainRejectsAnIgnoredDependency(t *testing.T) {
+	act := newChainActionProvider(t)
+	worker := chainComponent("worker")
+	worker["status"] = "ignored"
+	runChain(t, act, chainComponent("api", "worker"), worker)
+	if act.terminated == nil || len(act.order()) != 0 {
+		t.Errorf("expected an unresolved dependency, got %v and dispatched %v", act.terminated, act.order())
+	}
+}
