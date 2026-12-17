@@ -311,7 +311,10 @@ func writeTokenFile(path string, data []byte) error {
 			_ = destFile.Close()
 			_ = windows.DeleteFile(to)
 			if meshErrors.GetCode(verifyErr) == ErrVerifyTokenFileACLCode {
-				return verifyErr
+				return errors.Join(
+					fmt.Errorf("primary token-file replacement failed: %w", err),
+					verifyErr,
+				)
 			}
 			return replacementFallbackError(err, "verify destination file", verifyErr)
 		}
@@ -368,6 +371,7 @@ func verifyDestinationTokenFile(destFile *os.File, expectedInfo windows.ByHandle
 		return fmt.Errorf("verify destination owner: %w", err)
 	}
 	if err := verifyTokenFileACL(destFile, user.User.Sid); err != nil {
+		// Return the structured ACL error directly so its MeshKit code remains discoverable.
 		return err
 	}
 	if len(expectedData) > 0 {
@@ -650,8 +654,13 @@ func isTrustedTokenOwner(owner, user, defaultOwner, administrators *windows.SID)
 		windows.EqualSid(owner, defaultOwner) && windows.EqualSid(owner, administrators))
 }
 
+func tokenFileErrorPath(path string) string {
+	const ntPathPrefix = `\??\`
+	return strings.TrimPrefix(path, ntPathPrefix)
+}
+
 func verifyTokenFileACL(file *os.File, sid *windows.SID) error {
-	path := file.Name()
+	path := tokenFileErrorPath(file.Name())
 	actual, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file ACL: %w", err))
@@ -676,7 +685,16 @@ func verifyTokenFileACL(file *os.File, sid *windows.SID) error {
 	}
 	const fileAllAccess = 0x001f01ff
 	if ace.Mask != windows.GENERIC_ALL && ace.Mask != fileAllAccess {
-		return ErrVerifyTokenFileACL(path, uint32(ace.Mask), fileAllAccess, errors.New("token file ACL does not grant the current user full access"))
+		return ErrVerifyTokenFileACL(
+			path,
+			uint32(ace.Mask),
+			fileAllAccess,
+			fmt.Errorf(
+				"token file ACL does not grant the current user full access; accepted masks are FILE_ALL_ACCESS (%#x) or GENERIC_ALL (%#x)",
+				fileAllAccess,
+				uint32(windows.GENERIC_ALL),
+			),
+		)
 	}
 	return nil
 }
