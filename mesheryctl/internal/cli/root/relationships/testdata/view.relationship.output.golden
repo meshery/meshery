@@ -1,0 +1,19 @@
+evaluationQuery: null
+id: 00000000-0000-0000-0000-000000000000
+kind: edge
+metadata:
+  description: A relationship that defines network edges between components.
+model:
+  displayName: ""
+  id: 00000000-0000-0000-0000-000000000000
+  model:
+    version: ""
+  name: ""
+  registrant:
+    kind: ""
+  version: ""
+schemaVersion: ""
+status: null
+subType: Mount
+type: network
+version: v1.0.0
