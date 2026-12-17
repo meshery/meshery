@@ -111,7 +111,7 @@ func processDataToDisplay(workspaceResponse *workspace.WorkspacePage) ([][]strin
 		rows = append(rows, []string{
 			workspace.ID.String(),
 			workspace.Name,
-			workspace.OrganizationID.String(),
+			utils.FormatUUID(workspace.OrganizationID, "N/A"),
 			description,
 			utils.FormatTime(&workspace.CreatedAt, "2006-01-02 15:04:05", "N/A"),
 			utils.FormatTime(&workspace.UpdatedAt, "2006-01-02 15:04:05", "N/A"),

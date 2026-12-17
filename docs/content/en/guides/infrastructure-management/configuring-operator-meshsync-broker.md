@@ -381,7 +381,7 @@ On large or busy clusters, tune in this order:
 After any configuration change, confirm the components are healthy and data is flowing:
 
 ```bash
-# All three components at once
+# Check the Operator first, then MeshSync and the Broker
 mesheryctl system check --operator
 
 # Custom resource health
