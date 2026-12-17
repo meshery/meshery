@@ -20,10 +20,10 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	policyv1beta1 "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/schemas/models/core"
+	relationshipv1alpha3 "github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/connection"
@@ -1343,9 +1343,6 @@ func TestEvaluateDesignConvergesEnvelopeChain(t *testing.T) {
 		GoEngine:        gopolicies.NewGoEngine(log),
 	}
 
-	viper.Set("USE_GO_POLICY_ENGINE", true)
-	t.Cleanup(func() { viper.Set("USE_GO_POLICY_ENGINE", false) })
-
 	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
 	require.NoError(t, err)
 
@@ -1512,11 +1509,6 @@ func assertSuccessResponseKeys(t *testing.T, body []byte) {
 }
 
 func TestEvaluateRelationshipPolicy_PersistEventPanicRecovered(t *testing.T) {
-	viper.Set("USE_GO_POLICY_ENGINE", true)
-	t.Cleanup(func() {
-		viper.Set("USE_GO_POLICY_ENGINE", false)
-	})
-
 	logger := newTestLogger(t)
 	h := &Handler{
 		log:         logger,
@@ -1557,11 +1549,6 @@ func TestEvaluateRelationshipPolicy_PersistEventPanicRecovered(t *testing.T) {
 }
 
 func TestEvaluateRelationshipPolicy_Success_ResponsePayloadStructure(t *testing.T) {
-	viper.Set("USE_GO_POLICY_ENGINE", true)
-	t.Cleanup(func() {
-		viper.Set("USE_GO_POLICY_ENGINE", false)
-	})
-
 	logger := newTestLogger(t)
 	h := &Handler{
 		log:         logger,
@@ -1591,6 +1578,60 @@ func TestEvaluateRelationshipPolicy_Success_ResponsePayloadStructure(t *testing.
 	assertSuccessResponseKeys(t, rec.Body.Bytes())
 }
 
+// A relationship registered while the server is running must apply to the next
+// evaluation, without restarting the server or reloading the engine.
+func TestEvaluateDesign_UsesRelationshipsRegisteredAtRuntime(t *testing.T) {
+	logger := newTestLogger(t)
+	rm, db := newTestRegistryManager(t)
+	h := &Handler{log: logger, registryManager: rm, GoEngine: gopolicies.NewGoEngine(logger)}
+
+	namespaceNames := func() []string {
+		var req pattern.EvaluationRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"design":{
+			"id":"11111111-1111-1111-1111-111111111111","name":"runtime","version":"0.0.1",
+			"components":[{
+				"id":"22222222-2222-2222-2222-222222222222","displayName":"web",
+				"component":{"kind":"Pod","version":"v1"},
+				"modelReference":{"name":"kubernetes","version":"v1.25.0","model":{"version":"v1.25.0"}},
+				"configuration":{"metadata":{"namespace":"prod"}}
+			}]}}`), &req))
+		res, err := h.EvaluateDesign(context.Background(), req, MAX_RE_EVALUATION_DEPTH)
+		require.NoError(t, err)
+		names := []string{}
+		for _, c := range res.Design.Components {
+			if c.Component.Kind == "Namespace" {
+				names = append(names, c.DisplayName)
+			}
+		}
+		return names
+	}
+
+	require.Empty(t, namespaceNames(), "no relationship is registered yet")
+
+	var rel relationshipv1alpha3.RelationshipDefinition
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"schemaVersion":"relationships.meshery.io/v1alpha3","version":"v1.0.0",
+		"kind":"hierarchical","type":"parent","subType":"inventory","status":"enabled",
+		"model":{"name":"kubernetes","version":"v1.0.0","model":{"version":"v1.0.0"}},
+		"selectors":[{"allow":{
+			"from":[{"kind":"Pod","model":{"name":"kubernetes","model":{"version":""}},
+				"patch":{"patchStrategy":"replace","mutatedRef":[["configuration","metadata","namespace"]]}}],
+			"to":[{"kind":"Namespace","model":{"name":"kubernetes","model":{"version":""}},
+				"patch":{"patchStrategy":"replace","mutatorRef":[["displayName"]]}}]
+		}}]}`), &rel))
+	seedTestExportModel(t, rm, "kubernetes")
+	var kubernetes model.ModelDefinition
+	require.NoError(t, db.Table("model_dbs").Select("id").Where("name = ?", "kubernetes").Take(&kubernetes).Error)
+	rel.ModelId = &kubernetes.ID
+	_, _, err := rm.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
+		Name: "test-registrant", Kind: "kubernetes", Type: "platform", SubType: "orchestration",
+		Status: connection.ConnectionStatusConnected,
+	}), &rel)
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"prod"}, namespaceNames())
+}
+
 type gatedLogger struct {
 	logger.Handler
 	entered chan struct{}
@@ -1616,8 +1657,6 @@ func setViperForTest(t *testing.T, key string, value interface{}) {
 
 func newGatedEvalHandler(t *testing.T) (*Handler, *gatedLogger) {
 	t.Helper()
-	setViperForTest(t, "USE_GO_POLICY_ENGINE", true)
-
 	base := newTestLogger(t)
 	gate := &gatedLogger{
 		Handler: base,
@@ -2212,12 +2251,12 @@ func TestPolicyEvalTimeout_WarnsOncePerHandler(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(otherBuf.String(), "ignoring POLICY_EVAL_TIMEOUT"))
 }
 
-// TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged drives the default Rego
+// TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged drives the Go policy
 // engine with a mutatedRef of ["name"], a top-level key ComponentDefinition does
-// not model (shipped aws-secretsmanager-controller relationships use it). Rego
-// emits update_component for it on every pass, but decoding its design drops
-// the key, so a pass changes nothing and running another cannot help. The loop
-// must stop after the first pass instead of running to the depth limit.
+// not model (shipped aws-secretsmanager-controller relationships use it).
+// Decoding the design drops that key, so an update to it could never take
+// effect: the engine must not report one, and the loop must stop after the
+// first pass instead of running to the depth limit.
 func TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged(t *testing.T) {
 	ruleID, err := uuid.FromString("00000000-0000-0000-0000-0000000000f1")
 	require.NoError(t, err)
@@ -2284,26 +2323,18 @@ func TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged(t *testing.T) {
 	}
 
 	rm, _ := newTestRegistryManager(t)
-	rego, err := policies.NewRegoInstance(models.PoliciesPath, rm)
-	require.NoError(t, err)
-
 	var buf bytes.Buffer
 	log, err := logger.New("policy-eval-unchanged-test", logger.Options{Output: &buf, LogLevel: int(logrus.InfoLevel)})
 	require.NoError(t, err)
-	h := &Handler{log: log, registryManager: rm, Rego: rego}
-
-	viper.Set("USE_GO_POLICY_ENGINE", false)
+	h := &Handler{log: log, registryManager: rm, GoEngine: gopolicies.NewGoEngine(log)}
 
 	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
 	require.NoError(t, err)
 
-	phantom := false
 	for _, a := range resp.Actions {
-		if a.Op == "update_component" {
-			phantom = true
-		}
+		assert.NotEqual(t, "update_component", a.Op,
+			"an update to a key the envelope cannot hold must not be reported")
 	}
-	require.True(t, phantom, "precondition: the engine must emit update_component for the unholdable key")
 
 	assert.Contains(t, buf.String(), "Evaluation completed in iteration 1",
 		"a pass that changes nothing must end the loop rather than repeat until the iteration limit")
