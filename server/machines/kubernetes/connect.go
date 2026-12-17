@@ -122,11 +122,32 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			}
 		}()
 
+		lookupRetried := false
 		for {
 
 			// Fetch the latest connection state for every setup pass.
 			latestConn, _, errConn := provider.GetConnectionByID(token, connectionID)
-			if errConn != nil || !isConnectionMeantToBeConnected(latestConn) {
+			if errConn != nil {
+				machinectx.setupLock.Lock()
+				disconnected := machinectx.disconnected
+				if !disconnected && !lookupRetried {
+					lookupRetried = true
+					machinectx.setupLock.Unlock()
+					if machinectx.log != nil {
+						machinectx.log.Warnf("Kubernetes connection lookup failed during setup for %s; retrying: %v", connectionID, errConn)
+					}
+					continue
+				}
+				machinectx.setupInProgress = false
+				workerExitedCleanly = true
+				machinectx.setupLock.Unlock()
+				if machinectx.log != nil {
+					machinectx.log.Error(ErrConnectAction(errConn))
+				}
+				return
+			}
+			lookupRetried = false
+			if !isConnectionMeantToBeConnected(latestConn) {
 				if machinectx.log != nil {
 					machinectx.log.Infof(
 						"Skipping Kubernetes connection setup for %s: connection is no longer connected",

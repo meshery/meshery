@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -20,13 +21,19 @@ import (
 
 type mockConnectProvider struct {
 	models.Provider
-	connection *connections.Connection
-	onLookup   func()
+	connection  *connections.Connection
+	onLookup    func()
+	lookupError func() error
 }
 
 func (m *mockConnectProvider) GetConnectionByID(token string, id core.Uuid) (*connections.Connection, int, error) {
 	if m.onLookup != nil {
 		m.onLookup()
+	}
+	if m.lookupError != nil {
+		if err := m.lookupError(); err != nil {
+			return nil, 500, err
+		}
 	}
 	return m.connection, 1, nil
 }
@@ -597,6 +604,97 @@ func TestConnectAction_UsesLatestPersistedDeploymentMode(t *testing.T) {
 			connections.MeshsyncDeploymentModeEmbedded,
 			got,
 		)
+	}
+}
+
+func TestConnectAction_RetriesTransientSetupLookupFailure(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system settings: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get underlying database: %v", err)
+	}
+	defer sqlDB.Close()
+	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+	var lookupMu sync.Mutex
+	lookupCount := 0
+	provider := &mockConnectProvider{
+		connection: &connections.Connection{
+			ID:     connID,
+			Kind:   "kubernetes",
+			Status: connections.CONNECTED,
+			Metadata: core.Map{
+				connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeOperator),
+			},
+		},
+	}
+	provider.lookupError = func() error {
+		lookupMu.Lock()
+		defer lookupMu.Unlock()
+		lookupCount++
+		if lookupCount == 2 {
+			return fmt.Errorf("temporary provider failure")
+		}
+		return nil
+	}
+
+	applyStarted := make(chan struct{})
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		dbHandler,
+		nil,
+		provider,
+		nil,
+	)
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-transient-lookup",
+			Name:         "test-transient-lookup",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{applyControllersConfigFn: func(context.Context, models.K8sContext) error {
+		close(applyStarted)
+		return nil
+	}}
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("connect failed: %v", err)
+	}
+
+	select {
+	case <-applyStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("setup did not recover from the transient connection lookup failure")
+	}
+	lookupMu.Lock()
+	defer lookupMu.Unlock()
+	if lookupCount < 3 {
+		t.Fatalf("connection lookups = %d, want initial lookup, failed worker lookup, and successful retry", lookupCount)
+	}
+	if machinectx.IsDisconnected() {
+		t.Fatal("transient provider failure marked the connection disconnected")
 	}
 }
 
