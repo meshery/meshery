@@ -14,7 +14,15 @@ List registered environments
 
 ## Synopsis
 
-List detailed information of all registered environments
+List detailed information about registered environments.
+
+JSON and YAML output show one page at a time. An empty page is valid.
+A top-level null or extra data after the page produces an error on stderr
+and leaves stdout empty.
+
+JSON preserves numbers exactly as the server sends them. YAML preserves
+64-bit integers but may round larger values. Use JSON for large numeric IDs.
+
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
