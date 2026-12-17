@@ -378,8 +378,8 @@ func checkEnvelopeHolds(design *pattern.PatternFile, a PolicyAction) error {
 // patchComponentEnvelope applies envelope-targeted patches and removals through
 // the same JSON projection of the component that
 // configurationForComponentAtPath reads through, then folds the result back onto
-// the component. Mirrors the Rego engine, which applies update_component by
-// json.patch-ing the component object at the raw reference path.
+// the component, so update_component patches the component object at the raw
+// reference path.
 func patchComponentEnvelope(comp *component.ComponentDefinition, patches []patching.Patch, removes []PolicyAction) error {
 	envelope, err := toGenericMap(comp)
 	if err != nil {
