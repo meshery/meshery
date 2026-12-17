@@ -528,9 +528,10 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 	return all, nil
 }
 
-// sortConnections orders rows the way ConnectionPersister would for the same
-// order parameter, falling back to its updated_at desc default and breaking
-// ties on id.
+// sortConnections orders rows in memory for created_at, updated_at and name,
+// matching ConnectionPersister for those keys. Any other order, including the
+// kind, type, sub_type, status and id keys ConnectionPersister accepts, falls
+// back to its updated_at desc default. Ties break on id.
 func sortConnections(conns []*connections.Connection, order string) {
 	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
