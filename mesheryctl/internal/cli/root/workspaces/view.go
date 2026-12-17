@@ -51,6 +51,7 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json
 mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --save
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		workspaceViewFlagsProvided.OrgID = strings.TrimSpace(workspaceViewFlagsProvided.OrgID)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &workspaceViewFlagsProvided)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {

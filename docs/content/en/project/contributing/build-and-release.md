@@ -57,6 +57,29 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 
 The Docker Hub user, `mesheryci`, belongs to the "ciusers" team in Docker Hub and acts as the service account under which these automated builds are being pushed. Every time a new Docker Hub repository is created we have to grant “Admin” (in order to update the README in the Docker Hub repository) permissions to the ciusers team.
 
+## Workflows Triggered by `pull_request_target`
+
+GitHub blocks the `pull_request_target` event in public repositories unless a repository, organization or enterprise Actions policy allows it. GitHub began enforcing this default in December 2026. A blocked run ends in `startup_failure` with no jobs, and its only annotation reads "GitHub restricts `pull_request_target` on public repositories by default."
+
+In `meshery/meshery`, the repository Actions policy **Allow pull_request_target for triage workflows** (Settings, Actions, Policies) allows the `pull_request_target`, `issues` and `workflow_dispatch` events for these workflows only:
+
+| Workflow | Why it needs `pull_request_target` |
+| -------- | ---------------------------------- |
+| `labeler.yml` | Adds area labels to pull requests from forks |
+| `welcome-first-time-contributors.yml` | Comments on a contributor's first pull request |
+| `label-commenter.yml` | Comments when a label is added to a pull request |
+| `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
+
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. A manual `workflow_dispatch` run, which only people with write access can start, checks out and runs the validator from whichever branch it is dispatched on, so dispatch it from `master`.
+
+The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
+
+1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow needs neither a write token nor any secret on fork pull requests: a `pull_request` run from a fork gets a read-only token and no secrets, read-only ones included.
+2. The administrator updates the policy before the workflow merges, or right after it.
+3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
+
+A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
+
 ## Checks and Tests
 
 Meshery’s CI workflow incorporates several checks (partial list below) during merges and/or commits to any branches and pull requests to master branch to prevent broken code from being merged into master.
@@ -298,6 +321,11 @@ Every PR which includes changes to the files under `install/kubernetes/` directo
 
 The same job additionally runs `install/scripts/check-operator-chart-appversions.sh`, which fails the PR when the `meshery-operator` chart and its `meshery-broker` and `meshery-meshsync` subcharts advertise different `appVersion` values. `helm lint` does not compare a parent chart's `appVersion` with its subcharts', so a subchart left behind on an older operator release passes lint while advertising an application it was never published alongside. Run the same check locally with `make helm-operator-lint`; the script's header explains what it accepts and why.
 
+The job also checks operator Ingress routing for both supported Ingress API
+versions. To run that check locally, use
+`python3 install/scripts/test_operator_ingress.py` with Helm on your path and
+PyYAML installed.
+
 ### Release Helm Charts to Github and Artifact Hub
 
 New Meshery Helm charts are published upon trigger of a release event in the `meshery/meshery` repo. New versions of Meshery's Helm charts are published to [Meshery's Helm charts release page](https://github.com/meshery/meshery.io/tree/master/charts). [Artifact Hub](https://artifacthub.io/packages/helm/meshery/meshery) syncs with these updated Meshery Helm charts.
@@ -449,6 +477,8 @@ The sending of release notes is now automated as a step in the stable release ch
 #### Automated Pull Request Labeler
 
 A GitHub Issue labeler bot is configured to automatically assign labels to issues based on which files have changed in which directories. For example, a pull request with changes to files in the “/docs/\*\*” folder will receive the “area/docs” label. Presence of the “area/docs” label is used to trigger documentation builds and Netlify builds of the Meshery Docs. Similar labels are assigned and used to trigger workflows or used as conditional flags in workflows to determine which workflows or which steps in a workflows to run.
+
+The labeler runs on `pull_request_target`, which GitHub allows here only through a repository Actions policy. See [Workflows Triggered by `pull_request_target`](#workflows-triggered-by-pull_request_target).
 
 ## Release Channels
 
