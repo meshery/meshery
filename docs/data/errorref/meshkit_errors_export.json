@@ -431,7 +431,7 @@
         "code": "11165",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Marshal error, Description: %s",
+        "short_description": "Marshal error",
         "probable_cause": "Invalid object format",
         "suggested_remediation": "Make sure to input a valid JSON object"
       },
@@ -440,7 +440,7 @@
         "code": "11166",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error while getting Boolean value for key: %s, error: %s",
+        "short_description": "",
         "probable_cause": "Not a valid boolean",
         "suggested_remediation": "Make sure it is a boolean"
       },
@@ -818,7 +818,7 @@
         "code": "11208",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "resource type %s cannot be exposed: ",
+        "short_description": "",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -1727,7 +1727,7 @@
         "code": "11309",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "error generating comp %s of model %s",
+        "short_description": "",
         "probable_cause": "",
         "suggested_remediation": ""
       },

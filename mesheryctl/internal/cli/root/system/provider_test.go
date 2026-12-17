@@ -12,6 +12,7 @@ import (
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -87,6 +88,74 @@ func TestViewProviderCmd(t *testing.T) {
 		}
 		BreakupFunc()
 	})
+}
+
+func TestViewProviderCmd_AllContextValidation(t *testing.T) {
+	tests := []struct {
+		name               string
+		overrideCurrentCtx bool
+		currentContext     string
+		args               []string
+		wantErr            bool
+		wantErrContains    string
+		wantOutput         string
+	}{
+		{
+			name:            "given nonexistent --context with --all when provider view then return set context error without listing contexts",
+			args:            []string{"provider", "view", "--context", "missing", "--all"},
+			wantErr:         true,
+			wantErrContains: "current context missing does not exist",
+		},
+		{
+			name:       "given valid --context with --all when provider view then list all contexts and report focused context",
+			args:       []string{"provider", "view", "-c", "gke", "--all"},
+			wantOutput: "Context: gke\nProvider: \n\nContext: local\nProvider: \n\nCurrent Context: gke\n",
+		},
+		{
+			name:               "given nonexistent configured current-context with --all alone when provider view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "missing",
+			args:               []string{"provider", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "current context missing does not exist",
+		},
+		{
+			name:               "given empty configured current-context with --all alone when provider view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "",
+			args:               []string{"provider", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "Valid context is not available in meshconfig",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Cleanup(BreakupFunc)
+			if tt.overrideCurrentCtx {
+				viper.Set("current-context", tt.currentContext)
+				require.NoError(t, viper.WriteConfig())
+			}
+
+			buf := setupSystemOutCmdTest(t)
+			defer buf.Reset()
+			SystemCmd.SetArgs(tt.args)
+			execErr := SystemCmd.Execute()
+
+			if tt.wantErr {
+				require.Error(t, execErr)
+				assert.Equal(t, ErrSetCurrentContextCode, meshkiterrors.GetCode(execErr))
+				assert.Contains(t, execErr.Error(), tt.wantErrContains)
+				assert.NotContains(t, buf.String(), "Context: local")
+				assert.NotContains(t, buf.String(), "Current Context:")
+				return
+			}
+
+			require.NoError(t, execErr)
+			assert.Equal(t, tt.wantOutput, buf.String())
+		})
+	}
 }
 func TestRunProviderWithNoCmdOrFlag(t *testing.T) {
 	setupSystemOutCmdTest(t)
