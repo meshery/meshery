@@ -63,7 +63,7 @@ in either client interface:
 
 ### How are conflicts resolved?
 
-The engine applies the actions of its policies in a fixed order. If two relationships write different values to the same configuration field of a component, the value written last is kept.
+The engine does not choose between relationships that write different values to the same configuration field of a component. Each evaluation pass can replace the value set by the previous one, so the final value is not guaranteed. Avoid definitions that patch the same field with different values.
 
 {{% alert color="warning" title="Conflict Resolution" %}}
 It may happen that certain eval decisions contain results such that two different components create a conflicting relationship with the same component. While this is semantically correct, the visual representation of the relationship in such cases may be undesirable, and you may see relationships and components being redrawn depending upon how the client / Meshery UI visualizes the relationships.
