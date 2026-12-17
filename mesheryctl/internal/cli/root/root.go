@@ -238,7 +238,12 @@ func initConfig() {
 
 	viper.SetConfigFile(cfgFile)
 
-	viper.AutomaticEnv() // read in environment variables that match
+	// Read matching environment variables, except for the meshconfig's own
+	// top-level keys: CONTEXTS and TOKENS are common names, and either would
+	// replace the whole section. The added dot makes the name one that a shell
+	// cannot export.
+	viper.SetEnvKeyReplacer(strings.NewReplacer("CONTEXTS", "CONTEXTS.", "TOKENS", "TOKENS."))
+	viper.AutomaticEnv()
 
 	if err := viper.ReadInConfig(); err != nil {
 		utils.Log.Debugf("unable to read config file: %v", err)
