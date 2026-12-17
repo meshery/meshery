@@ -15,7 +15,12 @@ Deploy design
 ## Synopsis
 
 Command will trigger deploy of design.
-	
+
+The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+its value is ignored and the source type is detected automatically. It will be removed in
+a future release.
+
+
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -31,7 +36,7 @@ Deploy design by providing file path
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design deploy -f [filepath] -s [source type]
+mesheryctl design deploy -f [filepath]
 
 </div>
 </div>
@@ -51,10 +56,9 @@ mesheryctl design deploy [design-name]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string          Path to design file
-  -h, --help                 help for deploy
-      --skip-save            Skip saving a design
-  -s, --source-type string   Type of source file (ex. manifest / compose / helm)
+  -f, --file string   Path to design file
+  -h, --help          help for deploy
+      --skip-save     Skip saving a design
 
 </div>
 </pre>
