@@ -90,7 +90,7 @@ Meshery Server running in the cluster connects to it automatically. If the conne
 
 {{< code code="mesheryctl connection create --type minikube" >}}
 
-`mesheryctl connection create --type minikube` flattens your kubeconfig (the file `KUBECONFIG` names, or `~/.kube/config` when it is not set), writes it to `~/.meshery/kubeconfig.yaml`, and uploads it to Meshery Server. It replaces the deprecated `mesheryctl system config minikube`.
+`mesheryctl connection create --type minikube` flattens your kubeconfig (the file `KUBECONFIG` names, or `~/.kube/config` when it is not set; if `KUBECONFIG` lists several files, only the first one that exists is used), writes it to `~/.meshery/kubeconfig.yaml`, and uploads it to Meshery Server. It replaces the deprecated `mesheryctl system config minikube`.
 
 <a href="images/minikube-upload.png"><img alt="Minikube KubeConfig Upload" style="width:500px;height:auto;" src="images/minikube-upload.png" /></a>
 
@@ -137,7 +137,7 @@ Because both Meshery and Minikube run in containers, the Meshery container canno
 
 To get the Minikube IP, run `minikube ip`. The API server listens on port `8443` inside the Minikube container by default.
 
-Open your kubeconfig (`~/.kube/config`) in an editor and change the `server` field of the `minikube` cluster entry:
+Open your kubeconfig (the file `KUBECONFIG` names, or `~/.kube/config` when it is not set) in an editor and change the `server` field of the `minikube` cluster entry:
 
 {{< code code=`server: https://{minikubeIP}:8443` >}}
 
