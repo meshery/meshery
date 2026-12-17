@@ -184,4 +184,29 @@ describe('PerformanceCard', () => {
     expect(screen.getByText('"example"')).toBeInTheDocument();
     expect(screen.queryByText('example')).not.toBeInTheDocument();
   });
+
+  it('renders plain string metadata.additional_options in full (mesheryctl shape)', () => {
+    const { unmount } = render(
+      <PerformanceCard
+        {...baseProps}
+        profile={{
+          ...baseProps.profile,
+          metadata: { additional_options: '--header=x' },
+        }}
+      />,
+    );
+    expect(screen.getByText('--header=x')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <PerformanceCard
+        {...baseProps}
+        profile={{
+          ...baseProps.profile,
+          metadata: { additional_options: '{"concurrency":4}' },
+        }}
+      />,
+    );
+    expect(screen.getByText('{"concurrency":4}')).toBeInTheDocument();
+  });
 });
