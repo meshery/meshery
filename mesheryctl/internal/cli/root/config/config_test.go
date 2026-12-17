@@ -578,6 +578,7 @@ func TestContextMutationsRollbackWriteFailure(t *testing.T) {
 	})
 }
 
+// TestContextMutationRollbackPreservesLegacyProvider verifies that failed writes preserve legacy "None" provider values and persisted context selection.
 func TestContextMutationRollbackPreservesLegacyProvider(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(`contexts:
