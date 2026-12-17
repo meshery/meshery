@@ -206,6 +206,51 @@ func TestPerformConnectionAction_FlushMeshsync_Authorization(t *testing.T) {
 		})
 	}
 }
+
+func TestPerformConnectionAction_FlushMeshsync_LocalProviderExempt(t *testing.T) {
+	tests := []struct {
+		name string
+		user *models.User
+	}{
+		{
+			name: "nil caller",
+			user: nil,
+		},
+		{
+			name: "non-admin caller",
+			user: resetTestUser(t, `{"roleNames":["user"]}`),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newConnectionActionTestHandler(t)
+			provider := newControllersConfigFakeProvider()
+
+			connID := uuid.Must(uuid.NewV4())
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/integrations/connections/"+connID.String()+"/actions",
+				strings.NewReader(`{"action":"flushMeshsync"}`),
+			)
+			req = mux.SetURLVars(req, map[string]string{
+				"connectionId": connID.String(),
+			})
+
+			rec := httptest.NewRecorder()
+			h.PerformConnectionAction(rec, req, nil, tc.user, provider)
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf(
+					"status = %d, want 404 after local-provider authorization; body: %s",
+					rec.Code,
+					rec.Body.String(),
+				)
+			}
+		})
+	}
+}
+
 func TestPerformConnectionAction_UnsupportedAction(t *testing.T) {
 	h := newConnectionActionTestHandler(t)
 
