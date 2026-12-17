@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_graphql_docs_sync import check_sync, get_repo_root  # noqa: E402
+from check_graphql_docs_sync import _strip_html_comments, check_sync, get_repo_root  # noqa: E402
 
 
 class GraphQLDocsSyncTests(unittest.TestCase):
@@ -31,6 +31,14 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         errors = check_sync(self.schema_text, hidden)
         self.assertEqual(errors, ["Queries: missing section `### `Query.fetchResults``"])
 
+    def test_unclosed_comment_hides_the_rest_of_the_reference(self) -> None:
+        heading = "### `Query.fetchResults`"
+        start = self.doc_text.index(heading)
+        hidden = self.doc_text[:start] + "<!--\n" + self.doc_text[start:]
+        errors = check_sync(self.schema_text, hidden)
+        self.assertIn("Queries: missing section `### `Query.fetchResults``", errors)
+        self.assertIn("Object types: missing section `### `PerfProfile``", errors)
+
     def test_ignores_retired_query_in_html_comment(self) -> None:
         heading = "### `Query.fetchResults`"
         self.assertIn(heading, self.doc_text)
@@ -54,10 +62,27 @@ class GraphQLDocsSyncTests(unittest.TestCase):
     def test_literal_comment_marker_in_inline_code_keeps_query_visible(self) -> None:
         heading = "### `Query.fetchResults`"
         self.assertIn(heading, self.doc_text)
-        doc = self.doc_text.replace(
-            heading, f"Use `<!--` to start a comment.\n\n{heading}\n\n<!-- note -->", 1
-        )
-        self.assertEqual(check_sync(self.schema_text, doc), [])
+        for span in ("`<!--`", "``<!--``", "`<!--\nexample`", "``a ` <!-- b``"):
+            with self.subTest(span=span):
+                doc = self.doc_text.replace(
+                    heading, f"Example: {span}\n\n{heading}\n\n<!-- note -->", 1
+                )
+                self.assertEqual(check_sync(self.schema_text, doc), [])
+
+    def test_comment_markers_in_fenced_code_do_not_hide_queries(self) -> None:
+        heading = "### `Query.fetchResults`"
+        self.assertIn(heading, self.doc_text)
+        for fence in ("```", "~~~"):
+            with self.subTest(fence=fence):
+                example = f"{fence}html\n<!--\n{fence}\n"
+                doc = self.doc_text.replace(
+                    heading, f"{example}\n{heading}\n\n<!-- note -->", 1
+                )
+                self.assertEqual(check_sync(self.schema_text, doc), [])
+
+    def test_preserves_literal_comments_until_the_matching_fence(self) -> None:
+        example = "  ````html\n```\n<!-- literal -->\n  `````\n"
+        self.assertEqual(_strip_html_comments(example + "<!-- hidden -->"), example)
 
     def test_detects_missing_field(self) -> None:
         drifted_doc = self.doc_text.replace(
