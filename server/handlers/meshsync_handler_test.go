@@ -583,3 +583,158 @@ func TestDeleteMeshSyncResource_RemovesChildRows(t *testing.T) {
 		}
 	}
 }
+
+// TestGetMeshSyncResources_BoolQueryParams verifies that invalid, conflicting,
+// or malformed boolean query flags return HTTP 400 with ErrInvalidBoolQueryParamCode
+// before any database access, while absent, empty, or valid booleans succeed.
+func TestGetMeshSyncResources_BoolQueryParams(t *testing.T) {
+	invalidCases := []struct {
+		name      string
+		query     string
+		nilLogger bool
+	}{
+		{name: "invalid spec", query: "spec=maybe"},
+		{name: "invalid status", query: "status=yes"},
+		{name: "invalid annotations", query: "annotations=2"},
+		{name: "invalid labels", query: "labels=invalid"},
+		{name: "invalid asDesign", query: "asDesign=bad"},
+		{name: "conflicting repeated flag", query: "asDesign=true&asDesign=false"},
+		{name: "malformed percent encoding", query: "spec=%zz"},
+		{name: "nil logger rejects invalid flag without panic", query: "asDesign=bad", nilLogger: true},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *Handler
+			if tc.nilLogger {
+				h = &Handler{}
+			} else {
+				h = newMockHandler(t)
+			}
+			// GenericPersister is nil: before validation existed, the request fell
+			// through to persister == nil and answered 500 instead of 400.
+			provider := &models.DefaultLocalProvider{}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			var resp struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v; body: %s", err, rec.Body.String())
+			}
+			if resp.Code != ErrInvalidBoolQueryParamCode {
+				t.Errorf("error code = %q, want %q", resp.Code, ErrInvalidBoolQueryParamCode)
+			}
+		})
+	}
+
+	validCases := []struct {
+		name            string
+		query           string
+		wantSpec        bool
+		wantStatus      bool
+		wantAnnotations bool
+		wantLabels      bool
+	}{
+		{name: "omitted boolean flags", query: ""},
+		{name: "empty boolean flags default to false", query: "spec=&status=&annotations=&labels=&asDesign="},
+		{name: "valid false boolean literals", query: "spec=false&status=0&annotations=false&labels=0&asDesign=false"},
+		{
+			name:            "valid true boolean literals include spec, status, annotations, and labels",
+			query:           "spec=true&status=1&annotations=true&labels=1&asDesign=false",
+			wantSpec:        true,
+			wantStatus:      true,
+			wantAnnotations: true,
+			wantLabels:      true,
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider, db := newMeshSyncTestFixture(t)
+
+			resID := base64.StdEncoding.EncodeToString([]byte("test-cluster.Pod.v1.default.web"))
+			seedRows := []interface{}{
+				&model.KubernetesResourceObjectMeta{ID: resID, Name: "web", Namespace: "default", UID: resID, ClusterID: "test-cluster"},
+				&model.KubernetesResourceSpec{ID: resID, Attribute: `{"containers":[]}`},
+				&model.KubernetesResourceStatus{ID: resID, Attribute: `{"phase":"Running"}`},
+				&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-label", Kind: model.KindLabel, Key: "app", Value: "web"},
+				&model.KubernetesKeyValue{ID: resID, UniqueID: resID + "-annotation", Kind: model.KindAnnotation, Key: "owner", Value: "team-a"},
+			}
+			for _, row := range seedRows {
+				if err := db.Create(row).Error; err != nil {
+					t.Fatalf("failed to seed %T: %v", row, err)
+				}
+			}
+			if err := db.Table("kubernetes_resources").Create(&model.KubernetesResource{
+				ID:         resID,
+				APIVersion: "v1",
+				Kind:       "Pod",
+				Model:      "kubernetes",
+				ClusterID:  "test-cluster",
+			}).Error; err != nil {
+				t.Fatalf("failed to seed resource: %v", err)
+			}
+
+			q := url.Values{"clusterIds": {`["test-cluster"]`}}
+			target := "/api/system/meshsync/resources?" + q.Encode()
+			if tc.query != "" {
+				target += "&" + tc.query
+			}
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			var apiResp models.MeshSyncResourcesAPIResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &apiResp); err != nil {
+				t.Fatalf("decode response: %v; body: %s", err, rec.Body.String())
+			}
+			if len(apiResp.Resources) != 1 {
+				t.Fatalf("resources len = %d, want 1", len(apiResp.Resources))
+			}
+			got := apiResp.Resources[0]
+			if tc.wantSpec {
+				if got.Spec == nil || got.Spec.Attribute != `{"containers":[]}` {
+					t.Fatalf("Spec = %+v, want seeded Attribute", got.Spec)
+				}
+			} else if got.Spec != nil {
+				t.Fatalf("Spec = %+v, want nil when spec=false", got.Spec)
+			}
+			if tc.wantStatus {
+				if got.Status == nil || got.Status.Attribute != `{"phase":"Running"}` {
+					t.Fatalf("Status = %+v, want seeded Attribute", got.Status)
+				}
+			} else if got.Status != nil {
+				t.Fatalf("Status = %+v, want nil when status=false", got.Status)
+			}
+			if got.KubernetesResourceMeta == nil {
+				t.Fatalf("KubernetesResourceMeta is nil, want metadata")
+			}
+			if tc.wantLabels {
+				if len(got.KubernetesResourceMeta.Labels) != 1 || got.KubernetesResourceMeta.Labels[0].Key != "app" || got.KubernetesResourceMeta.Labels[0].Value != "web" {
+					t.Fatalf("Labels = %+v, want [app=web]", got.KubernetesResourceMeta.Labels)
+				}
+			} else if len(got.KubernetesResourceMeta.Labels) != 0 {
+				t.Fatalf("Labels = %+v, want empty when labels=false", got.KubernetesResourceMeta.Labels)
+			}
+			if tc.wantAnnotations {
+				if len(got.KubernetesResourceMeta.Annotations) != 1 || got.KubernetesResourceMeta.Annotations[0].Key != "owner" || got.KubernetesResourceMeta.Annotations[0].Value != "team-a" {
+					t.Fatalf("Annotations = %+v, want [owner=team-a]", got.KubernetesResourceMeta.Annotations)
+				}
+			} else if len(got.KubernetesResourceMeta.Annotations) != 0 {
+				t.Fatalf("Annotations = %+v, want empty when annotations=false", got.KubernetesResourceMeta.Annotations)
+			}
+		})
+	}
+}

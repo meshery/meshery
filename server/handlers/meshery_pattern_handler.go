@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/gofrs/uuid"
@@ -980,8 +979,12 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}
 	}
 
-	ociFormat, _ := strconv.ParseBool(r.URL.Query().Get("oci"))
-	ahpkg, _ := strconv.ParseBool(r.URL.Query().Get("pkg"))
+	boolParams, ok := h.requireBoolQueryParams(rw, r, "oci", "pkg")
+	if !ok {
+		return
+	}
+	ociFormat := boolParams["oci"]
+	ahpkg := boolParams["pkg"]
 
 	resp, err := provider.GetMesheryPattern(r, patternID, "false")
 	if err != nil {

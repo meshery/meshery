@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/meshery/schemas/models/core"
@@ -246,11 +245,15 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 	var totalCount int64
 
 	apiVersion := r.URL.Query().Get("apiVersion")
-	spec, _ := strconv.ParseBool(r.URL.Query().Get("spec"))
-	status, _ := strconv.ParseBool(r.URL.Query().Get("status"))
-	isAnnotaion, _ := strconv.ParseBool(r.URL.Query().Get("annotations"))
-	isLabels, _ := strconv.ParseBool(r.URL.Query().Get("labels"))
-	asDesign, _ := strconv.ParseBool(r.URL.Query().Get("asDesign"))
+	boolParams, ok := h.requireBoolQueryParams(rw, r, "spec", "status", "annotations", "labels", "asDesign")
+	if !ok {
+		return
+	}
+	spec := boolParams["spec"]
+	status := boolParams["status"]
+	isAnnotaion := boolParams["annotations"]
+	isLabels := boolParams["labels"]
+	asDesign := boolParams["asDesign"]
 	patternIds := r.URL.Query()["patternId"]
 
 	namespaces := r.URL.Query()["namespace"] // namespace is an array of strings to scope the resources
