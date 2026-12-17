@@ -19,6 +19,14 @@ The following is a list of top-level frameworks, libraries, design system used i
 - [BillboardJS](https://naver.github.io/billboard.js/) - Charting library, used for exposing Grafana and Prometheus-collected metrics
 - [CytoscapeJS](https://js.cytoscape.org/) - a visualization tool for canvas-based, visual topology (networks)
 
+### Where to find UI code
+
+Start a feature or bug fix by finding the affected route in [`ui/pages/`](https://github.com/meshery/meshery/tree/master/ui/pages). Next.js maps these files to URLs. [`ui/pages/_app.tsx`](https://github.com/meshery/meshery/blob/master/ui/pages/_app.tsx) sets up the shared application shell and providers for those pages.
+
+- **Page behavior and reusable components** live in [`ui/components/`](https://github.com/meshery/meshery/tree/master/ui/components). Follow the page's imports to find the component responsible for the behavior you want to change. See the [Sistent guide]({{< ref "project/contributing/ui/sistent" >}}) for shared controls and theme tokens.
+- **Server data and application state** live in different parts of the UI. [`ui/rtk-query/`](https://github.com/meshery/meshery/tree/master/ui/rtk-query) defines API calls and their cached results. [`ui/store/`](https://github.com/meshery/meshery/tree/master/ui/store) configures Redux and contains slices for shared client state.
+- **Tests** cover individual components and complete user flows. Look for nearby `.test.ts` or `.test.tsx` files for Vitest examples. Playwright scenarios that exercise the running application live in [`ui/tests/e2e/`](https://github.com/meshery/meshery/tree/master/ui/tests/e2e). See the [UI testing guide]({{< ref "project/contributing/ui/tests" >}}) for the Playwright setup.
+
 ### Build System
 
 Meshery UI and Provider UI use [Next.js](https://nextjs.org/) with [SWC](https://swc.rs/) (Speedy Web Compiler) for fast builds and optimal performance.
