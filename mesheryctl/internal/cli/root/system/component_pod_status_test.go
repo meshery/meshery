@@ -47,6 +47,7 @@ func TestComponentPodStatus(t *testing.T) {
 		name                   string
 		pods                   []v1core.Pod
 		wantOp, wantBr, wantMs bool
+		wantOpPresent          bool
 	}{
 		{
 			name: "all running and ready",
@@ -58,9 +59,10 @@ func TestComponentPodStatus(t *testing.T) {
 			wantOp: true, wantBr: true, wantMs: true,
 		},
 		{
-			name:   "pending operator is not healthy",
-			pods:   []v1core.Pod{podFixture("meshery-operator-0", v1core.PodPending, true)},
-			wantOp: false,
+			name:          "pending operator is not healthy",
+			pods:          []v1core.Pod{podFixture("meshery-operator-0", v1core.PodPending, true)},
+			wantOp:        false,
+			wantOpPresent: true,
 		},
 		{
 			name:   "failed broker is not healthy",
@@ -76,7 +78,11 @@ func TestComponentPodStatus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ready := componentPodStatus(tt.pods)
-			op, br, ms := ready["meshery-operator"], ready["meshery-broker"], ready["meshery-meshsync"]
+			op, opPresent := ready["meshery-operator"]
+			br, ms := ready["meshery-broker"], ready["meshery-meshsync"]
+			if tt.wantOpPresent && !opPresent {
+				t.Fatal("expected meshery-operator key to be present")
+			}
 			if op != tt.wantOp || br != tt.wantBr || ms != tt.wantMs {
 				t.Fatalf("got op=%v br=%v ms=%v; want op=%v br=%v ms=%v", op, br, ms, tt.wantOp, tt.wantBr, tt.wantMs)
 			}

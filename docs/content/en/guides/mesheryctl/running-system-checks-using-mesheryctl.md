@@ -84,7 +84,10 @@ repository (`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`),
 or keep the `meshery/meshery-operator` repository path in the mirror and use
 the standard `manager` container running `/manager`. For a custom mirror
 path, keep the `meshery-operator-` pod name prefix or the `meshery-operator`
-value for `app.kubernetes.io/name`, along with the `/manager` command.
+value for `app.kubernetes.io/name`. The container's `command` must be
+exactly `["/manager"]`, with any additional flags specified in `args`.
+For example, `command: ["/manager", "--enable-leader-election"]`
+does not match the Operator detection check.
 
 After the Operator passes, the check counts a failure for each dependency with
 no ready pods. A ready Broker pod also triggers a check of the Broker custom
