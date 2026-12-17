@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -178,6 +179,8 @@ func cellToString(val interface{}) string {
 	switch v := val.(type) {
 	case string:
 		return v
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
 	case fmt.Stringer:
 		return v.String()
 	default:
@@ -186,6 +189,10 @@ func cellToString(val interface{}) string {
 }
 
 func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
+	if resp == nil || len(resp.Values) <= 2 {
+		return ErrEmptySheetData(fmt.Errorf("no relationship data found in sheet"))
+	}
+
 	var customResp []CustomValueRange
 
 	for _, row := range resp.Values[2:] {
