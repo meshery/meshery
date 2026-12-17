@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -84,43 +85,56 @@ mesheryctl design apply [design-name]
 		// pattern name has been passed
 		if len(args) > 0 {
 			// Merge args to get pattern-name
-			patternName := strings.Join(args, "%20")
+			patternName := strings.TrimSpace(strings.Join(args, " "))
 
 			// search and fetch patterns with pattern-name
 			utils.Log.Debug("Fetching designs")
 
-			req, err = utils.NewRequest("GET", patternURL+"?populate=pattern_file&search="+patternName, nil)
-			if err != nil {
-				return err
+			fetchPage := func(page uint) (*models.PatternsAPIResponse, error) {
+				pageParams := url.Values{}
+				pageParams.Set("populate", "pattern_file")
+				pageParams.Set("search", patternName)
+				if page > 0 {
+					pageParams.Set("page", strconv.FormatUint(uint64(page), 10))
+				}
+				pageURL := patternURL + "?" + pageParams.Encode()
+				pageReq, err := utils.NewRequest("GET", pageURL, nil)
+				if err != nil {
+					return nil, err
+				}
+				resp, err := utils.MakeRequest(pageReq)
+				if err != nil {
+					return nil, err
+				}
+				defer func() { _ = resp.Body.Close() }()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					return nil, utils.ErrReadFromBody(err)
+				}
+				// Decode into a value, not a pointer: a null response body
+				// leaves a value as an empty list, where a pointer would be nil.
+				var response models.PatternsAPIResponse
+				if err := json.Unmarshal(body, &response); err != nil {
+					return nil, utils.ErrInvalidAPIResponse(err)
+				}
+				return &response, nil
 			}
 
-			resp, err := utils.MakeRequest(req)
+			allPatterns, err := fetchAllPatternPages(fetchPage)
 			if err != nil {
 				return err
-			}
-
-			// Decode into a value, not a pointer: a response body of null leaves a value as
-			// an empty list, but would leave a pointer nil for the lines below to crash on.
-			var response models.PatternsAPIResponse
-			defer func() { _ = resp.Body.Close() }()
-			body, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return utils.ErrReadFromBody(err)
-			}
-			err = json.Unmarshal(body, &response)
-			if err != nil {
-				return utils.ErrInvalidAPIResponse(err)
 			}
 
 			index := 0
-			if len(response.Patterns) == 0 {
+			matches := exactNameMatches(allPatterns, patternName)
+			if len(matches) == 0 {
 				return ErrDesignNotFound(patternName)
-			} else if len(response.Patterns) == 1 {
-				designFile = response.Patterns[0].PatternFile
+			} else if len(matches) == 1 {
+				designFile = matches[0].PatternFile
 			} else {
 				// Multiple patterns with same name
-				index = multiplePatternsConfirmation(response.Patterns)
-				designFile = response.Patterns[index].PatternFile
+				index = multiplePatternsConfirmation(matches)
+				designFile = matches[index].PatternFile
 			}
 		} else {
 			var content []byte

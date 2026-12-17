@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path"
@@ -90,6 +89,13 @@ func main() {
 		logrus.Error(err)
 		os.Exit(1)
 	}
+
+	exitCode := 0
+	defer func() {
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+	}()
 
 	viper.OnConfigChange(func(event fsnotify.Event) {
 		log.Info("received change for", event.Name)
@@ -283,6 +289,13 @@ func main() {
 
 	// Local remote provider is initalized here.
 	lProv.Initialize()
+	// Initialize leaves the extension list empty; bring back what was installed
+	// before the last restart so it matches the stored capabilities. A failure
+	// is not fatal: installing and removing extensions retry the restore and
+	// refuse to run until it succeeds.
+	if err := lProv.RestoreExtensions(); err != nil {
+		log.Warn(err)
+	}
 
 	hc := &models.HandlerConfig{
 		Providers:              provs,
@@ -356,91 +369,26 @@ func main() {
 	// provider - an enforced deployment pinned to nothing, which redirects in a
 	// loop rather than failing closed.
 	providerEnvVar := strings.TrimSpace(viper.GetString(constants.ProviderENV))
-	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString("PROVIDER_BASE_URLS"), ", \t\n\r")
-	for _, providerurl := range RemoteProviderURLs {
-		parsedURL, err := url.Parse(providerurl)
-		if err != nil {
-			log.Error(ErrInvalidURLSkippingProvider(providerurl))
-			continue
-		}
-		cp := &models.RemoteProvider{
-			RemoteProviderURL:             parsedURL.String(),
-			RefCookieName:                 parsedURL.Host + "_ref",
-			SessionName:                   parsedURL.Host,
-			TokenStore:                    make(map[string]string),
-			LoginCookieDuration:           1 * time.Hour,
-			SessionPreferencePersister:    &models.SessionPreferencePersister{DB: dbHandler},
-			UserCapabilitiesPersister:     &models.UserCapabilitiesPersister{DB: dbHandler},
-			ProviderVersion:               version,
-			SmiResultPersister:            &models.SMIResultsPersister{DB: dbHandler},
-			GenericPersister:              dbHandler,
-			EventsPersister:               &models.EventsPersister{DB: dbHandler, Log: log},
-			Log:                           log,
-			CookieDuration:                24 * time.Hour,
-			MeshsyncDefaultDeploymentMode: meshsyncDefaultDeploymentMode,
-		}
-
-		// Initialize stamps the minimum addressable metadata
-		// (ProviderType, ProviderURL, fallback ProviderName=host) so the
-		// provider is renderable in /api/providers immediately. The
-		// capabilities HTTP probe runs later, concurrently, via
-		// ProviderTracker.VerifyAll - a single unreachable remote can no
-		// longer block server startup or the provider chooser.
-		cp.Initialize()
-
-		// Pick a registration key that survives two failure modes:
-		//   1. /capabilities has not been probed yet (or will fail at
-		//      probe time), so cp.Name() is the URL host fallback that
-		//      Initialize stamps. Two remotes sharing the same host
-		//      would collide - the parsed URL keeps each addressable.
-		//   2. Two configured URLs report the SAME canonical name from
-		//      /capabilities once the probe lands (for example, both
-		//      cloud.meshery.io and cloud.acme.io currently return
-		//      "Meshery"). Since we now key by the host-fallback name
-		//      before the probe, the name collision shows up later, in
-		//      VerifyAll; but at registration time we already disambiguate
-		//      by URL host so both entries reach the tracker.
-		// On collision (same host or same fallback name) we re-key the
-		// earlier entry by its URL host and let the new entry claim the
-		// canonical name. This preserves the historical "last URL wins
-		// the canonical name" routing that integrations rely on (e.g.
-		// tokens minted against cloud.acme.io expect the cookie value
-		// "Meshery" to resolve to cloud.acme.io regardless of the
-		// iteration order of PROVIDER_BASE_URLS), while still giving the
-		// re-keyed provider an addressable home in /api/providers.
-		key := cp.Name()
-		if key == "" {
-			key = parsedURL.Host
-			log.Warnf("remote provider at %q produced an empty Name() after Initialize; registering it under host %q so it remains addressable.", providerurl, key)
-		}
-		if existing, ok := provs[key]; ok {
-			existingHost := existing.GetProviderURL()
-			if u, err := url.Parse(existingHost); err == nil && u.Host != "" {
-				existingHost = u.Host
-			}
-			log.Warnf("provider name collision: %q is already registered for %q; re-keying the earlier entry as %q so both remain addressable, and giving the canonical name %q to %q. Ensure each remote provider's /capabilities returns a unique providerName.", key, existing.GetProviderURL(), existingHost, key, providerurl)
-			provs[existingHost] = existing
-			delete(provs, key)
-		}
-		provs[key] = cp
-	}
+	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString(constants.ProviderURLsENV), ", \t\n\r")
+	registerRemoteProviders(provs, RemoteProviderURLs, dbHandler, log, version, meshsyncDefaultDeploymentMode)
 
 	// Resolve PROVIDER before the tracker is built so an enforced remote
 	// can drop Local (and any other remotes) from the registration map.
 	// The tracker holds a reference to this map and snapshots statuses at
 	// construction; callers must finish populating it first.
-	resolveStart := time.Now()
-	resolvedProviderKey, providerResolved := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
-	if probeElapsed := time.Since(resolveStart); providerEnvVar != "" && probeElapsed > time.Second {
-		log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
-	}
-	if providerResolved {
+	if providerEnvVar != "" {
+		resolveStart := time.Now()
+		resolvedProviderKey, err := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
+		if probeElapsed := time.Since(resolveStart); probeElapsed > time.Second {
+			log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
+		}
+		if err != nil {
+			log.Error(err)
+			os.Exit(1)
+		}
 		providerEnvVar = resolvedProviderKey
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
-	} else if providerEnvVar != "" {
-		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). Set PROVIDER to a registered name, or unset it to keep the chooser", providerEnvVar))
-		os.Exit(1)
 	}
 
 	// Remaining providers are registered. Build the tracker now and kick off
@@ -524,6 +472,7 @@ func main() {
 	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
 	shutdown, stopShutdownNotify := notifyShutdown()
 
+	listenErr := make(chan error, 1)
 	go func() {
 		log.Info("Meshery Server listening on: ", port)
 		if err := r.Run(); err != nil {
@@ -533,15 +482,32 @@ func main() {
 				log.Info("Meshery Server HTTP listener closed")
 				return
 			}
-			log.Error(ErrListenAndServe(err))
-			os.Exit(1)
+			listenErr <- err
 		}
 	}()
-	sig := <-shutdown
-	// Restore default handling, so a second signal during cleanup terminates
-	// the process instead of being swallowed.
-	stopShutdownNotify()
-	log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	listenFailed := false
+	select {
+	case sig := <-shutdown:
+		// Restore default handling, so a second signal during cleanup terminates
+		// the process instead of being swallowed.
+		stopShutdownNotify()
+		log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	case err := <-listenErr:
+		stopShutdownNotify()
+		log.Error(ErrListenAndServe(err))
+		listenFailed = true
+		exitCode = 1
+	}
+	drainListenErr := func() {
+		if !listenFailed {
+			select {
+			case err := <-listenErr:
+				log.Error(ErrListenAndServe(err))
+				exitCode = 1
+			default:
+			}
+		}
+	}
 	// Drain the HTTP listener before cleanup closes the resources in-flight
 	// requests use, so no request runs against a closed provider session or
 	// database. Shutdown ends open SSE streams at once, waits up to
@@ -573,34 +539,39 @@ func main() {
 			if joinErr != nil {
 				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
 				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+				drainListenErr()
 				return
 			}
 		}
 	}
-	regManager.Cleanup()
-	log.Info("Doing seeded content cleanup...")
+	if !listenFailed {
+		regManager.Cleanup()
+		log.Info("Doing seeded content cleanup...")
 
-	for _, p := range hc.Providers {
-		// Skip the local provider: it does not register a remote session, so
-		// there is nothing to de-register or log out on shutdown.
-		if p.Name() != models.LocalProviderName {
-			log.Info("De-registering Meshery server.")
-			if err = p.DeleteMesheryConnection(); err != nil {
-				log.Error(err)
-				continue
-			}
-			// Logout follows deregistration so the session that authorized
-			// the delete is revoked only after the connection is removed.
-			log.Info("Logging out Meshery server session.")
-			if err = p.LogoutMesheryServer(); err != nil {
-				log.Error(err)
+		for _, p := range hc.Providers {
+			// Skip the local provider: it does not register a remote session, so
+			// there is nothing to de-register or log out on shutdown.
+			if p.Name() != models.LocalProviderName {
+				log.Info("De-registering Meshery server.")
+				if err = p.DeleteMesheryConnection(); err != nil {
+					log.Error(err)
+					continue
+				}
+				// Logout follows deregistration so the session that authorized
+				// the delete is revoked only after the connection is removed.
+				log.Info("Logging out Meshery server session.")
+				if err = p.LogoutMesheryServer(); err != nil {
+					log.Error(err)
+				}
 			}
 		}
-	}
 
-	err = lProv.Cleanup()
-	if err != nil {
-		log.Error(ErrCleaningUpLocalProvider(err))
+		err = lProv.Cleanup()
+		if err != nil {
+			log.Error(ErrCleaningUpLocalProvider(err))
+		}
+	} else {
+		log.Info("Skipping registry and provider cleanup after HTTP listener failure")
 	}
 	utils.DeleteSVGsFromFileSystem()
 	log.Info("Closing database instance...")
@@ -608,6 +579,8 @@ func main() {
 	if err != nil {
 		log.Error(ErrClosingDatabaseInstance(err))
 	}
+
+	drainListenErr()
 
 	log.Info("Shutting down Meshery Server...")
 }
