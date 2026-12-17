@@ -310,6 +310,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 		name          string
 		args          []string
 		extraContext  bool
+		onlyContext   bool
 		wantErr       string
 		wantCurrent   string
 		wantRemaining []string
@@ -327,6 +328,14 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			wantErr:       "--set <context> is required with --yes when deleting the current context (available: local2, local3)",
 			wantCurrent:   "local",
 			wantRemaining: []string{"local", "local2", "local3"},
+		},
+		{
+			name:          "--yes on the only context fails without deleting it",
+			args:          []string{"context", "delete", "local", "-y"},
+			onlyContext:   true,
+			wantErr:       "cannot delete the only context; create another context first",
+			wantCurrent:   "local",
+			wantRemaining: []string{"local"},
 		},
 		{
 			name:          "--set naming no context fails when deleting a non-current context",
@@ -363,6 +372,14 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			utils.SetupCustomContextEnv(t, cfgPath)
 			if tt.extraContext {
 				viper.Set("contexts.local3", map[string]any{"endpoint": "http://localhost:9081", "platform": "docker"})
+				if err := viper.WriteConfig(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.onlyContext {
+				contexts := viper.GetStringMap("contexts")
+				delete(contexts, "local2")
+				viper.Set("contexts", contexts)
 				if err := viper.WriteConfig(); err != nil {
 					t.Fatal(err)
 				}
