@@ -17,7 +17,8 @@ func TestResetCmd(t *testing.T) {
 		t.Fatal("Not able to get current working directory")
 	}
 	currDir := filepath.Dir(filename)
-	utils.SetupCustomContextEnv(t, currDir+"/testdata/reset/TestResetContexts.yaml")
+	configPath := utils.CopyMeshconfigFixture(t, filepath.Join(currDir, "testdata", "reset", "TestResetContexts.yaml"))
+	utils.SetupCustomContextEnv(t, configPath)
 	// `-c local2` and `-y` are bound to package-level variables that cobra
 	// never resets, so clear them or later tests run against local2 with
 	// confirmation prompts skipped.
