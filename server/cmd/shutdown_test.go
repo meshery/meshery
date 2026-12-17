@@ -3,10 +3,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/meshery/meshkit/logger"
 )
 
 // TestSIGTERMStartsGracefulShutdown sends the process the signal Kubernetes
@@ -30,5 +33,25 @@ func TestSIGTERMStartsGracefulShutdown(t *testing.T) {
 				t.Fatalf("%v did not start a graceful shutdown", sig)
 			}
 		})
+	}
+}
+
+func TestListenErrorTriggersGracefulCleanup(t *testing.T) {
+	log, err := logger.New("meshery-test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+	shutdown := make(chan os.Signal, 1)
+	listenErrCh := make(chan error, 1)
+	stopped := false
+	wantErr := errors.New("listen tcp :9081: bind: address already in use")
+	listenErrCh <- wantErr
+
+	gotErr := waitForShutdownOrListenError(shutdown, listenErrCh, func() { stopped = true }, log)
+	if !errors.Is(gotErr, wantErr) {
+		t.Fatalf("got error %v, want %v", gotErr, wantErr)
+	}
+	if !stopped {
+		t.Fatalf("expected stopShutdownNotify to be called on listener error")
 	}
 }
