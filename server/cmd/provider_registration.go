@@ -23,6 +23,8 @@ func normalizeRemoteProviderURL(raw string) string {
 		}
 		if port != "" {
 			u.Host = net.JoinHostPort(host, port)
+		} else if strings.Contains(host, ":") {
+			u.Host = "[" + host + "]"
 		} else {
 			u.Host = host
 		}
@@ -130,15 +132,22 @@ func registerRemoteProviders(
 		// SessionName and RefCookieName derived from their normalized URL so
 		// same-host logins do not overwrite each other's session/ref cookies.
 		newNorm := normalizeRemoteProviderURL(parsedURL.String())
+		newURL, newErr := url.Parse(newNorm)
 		hostCollides := false
 		for _, p := range provs {
 			rp, ok := p.(*models.RemoteProvider)
 			if !ok || rp == nil {
 				continue
 			}
-			if u, err := url.Parse(rp.RemoteProviderURL); err == nil && strings.EqualFold(u.Host, parsedURL.Host) {
+			otherRaw := rp.RemoteProviderURL
+			if otherRaw == "" {
+				otherRaw = rp.GetProviderURL()
+			}
+			otherNorm := normalizeRemoteProviderURL(otherRaw)
+			if otherURL, err := url.Parse(otherNorm); err == nil && newErr == nil &&
+				otherURL.Hostname() != "" && strings.EqualFold(otherURL.Hostname(), newURL.Hostname()) {
 				hostCollides = true
-				otherBase := isolatedCookieBase(normalizeRemoteProviderURL(rp.RemoteProviderURL))
+				otherBase := isolatedCookieBase(otherNorm)
 				rp.SessionName = otherBase
 				rp.RefCookieName = otherBase + "_ref"
 			}

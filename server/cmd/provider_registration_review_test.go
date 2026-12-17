@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/meshery/meshery/server/models"
@@ -45,25 +47,71 @@ func TestRegisterRemoteProviders_SameHostSessionIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("logger.New: %v", err)
 	}
-	provs := map[string]models.Provider{}
-	registerRemoteProviders(provs, []string{
-		"https://cloud.example.com/team-a",
-		"https://cloud.example.com/team-b",
-	}, nil, log, "v1.0.0", "")
-	if len(provs) != 2 {
-		t.Fatalf("expected 2 providers, got %d", len(provs))
+	cases := []struct {
+		name string
+		urls []string
+	}{
+		{
+			name: "same host different paths",
+			urls: []string{
+				"https://cloud.example.com/team-a",
+				"https://cloud.example.com/team-b",
+			},
+		},
+		{
+			name: "explicit default https port and implicit port",
+			urls: []string{
+				"https://cloud.example.com:443/team-a",
+				"https://cloud.example.com/team-b",
+			},
+		},
+		{
+			name: "non-default port and default port on same hostname",
+			urls: []string{
+				"https://cloud.example.com:8443/team-a",
+				"https://cloud.example.com/team-b",
+			},
+		},
+		{
+			name: "explicit default http port and case-differing host",
+			urls: []string{
+				"http://Cloud.Example.COM:80/team-a",
+				"http://cloud.example.com/team-b",
+			},
+		},
 	}
-	sessions := map[string]bool{}
-	refs := map[string]bool{}
-	for _, p := range provs {
-		rp := p.(*models.RemoteProvider)
-		if sessions[rp.SessionName] {
-			t.Fatalf("duplicate SessionName %q", rp.SessionName)
-		}
-		if refs[rp.RefCookieName] {
-			t.Fatalf("duplicate RefCookieName %q", rp.RefCookieName)
-		}
-		sessions[rp.SessionName] = true
-		refs[rp.RefCookieName] = true
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			provs := map[string]models.Provider{}
+			registerRemoteProviders(provs, tc.urls, nil, log, "v1.0.0", "")
+			if len(provs) != len(tc.urls) {
+				t.Fatalf("expected %d providers, got %d", len(tc.urls), len(provs))
+			}
+			sessions := map[string]bool{}
+			refs := map[string]bool{}
+			for _, p := range provs {
+				rp := p.(*models.RemoteProvider)
+				if sessions[rp.SessionName] {
+					t.Fatalf("duplicate SessionName %q", rp.SessionName)
+				}
+				if refs[rp.RefCookieName] {
+					t.Fatalf("duplicate RefCookieName %q", rp.RefCookieName)
+				}
+				sessions[rp.SessionName] = true
+				refs[rp.RefCookieName] = true
+
+				rec := httptest.NewRecorder()
+				http.SetCookie(rec, &http.Cookie{
+					Name:  rp.RefCookieName,
+					Value: "refval",
+					Path:  "/",
+				})
+				resp := rec.Result()
+				_ = resp.Body.Close()
+				if len(resp.Cookies()) != 1 || resp.Cookies()[0].Name != rp.RefCookieName {
+					t.Fatalf("net/http.SetCookie rejected RefCookieName %q: got cookies %v", rp.RefCookieName, resp.Cookies())
+				}
+			}
+		})
 	}
 }

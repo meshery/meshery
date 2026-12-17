@@ -1,25 +1,83 @@
 package models
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestEncodeDecodeProviderCookieValue(t *testing.T) {
-	semicolonURL := "https://cloud.example.com/team;a"
-	encoded := EncodeProviderCookieValue(semicolonURL)
-	if encoded == semicolonURL {
-		t.Fatalf("expected URL with semicolon to be encoded, got %q", encoded)
-	}
-	if got := DecodeProviderCookieValue(encoded); got != semicolonURL {
-		t.Fatalf("DecodeProviderCookieValue(%q) = %q, want %q", encoded, got, semicolonURL)
+	cases := []struct {
+		name        string
+		in          string
+		wantEncoded string
+	}{
+		{
+			name:        "url with semicolon",
+			in:          "https://cloud.example.com/team;a",
+			wantEncoded: "https%3A%2F%2Fcloud.example.com%2Fteam%3Ba",
+		},
+		{
+			name:        "url with semicolon quote and backslash",
+			in:          `https://cloud.example.com/team;a"b\c`,
+			wantEncoded: "https%3A%2F%2Fcloud.example.com%2Fteam%3Ba%22b%5Cc",
+		},
+		{
+			name:        "host-only key unchanged",
+			in:          "cloud.example.com",
+			wantEncoded: "cloud.example.com",
+		},
 	}
 
-	hostOnly := "cloud.example.com"
-	if got := EncodeProviderCookieValue(hostOnly); got != hostOnly {
-		t.Fatalf("expected host-only key to remain unencoded, got %q", got)
-	}
-	if got := DecodeProviderCookieValue(hostOnly); got != hostOnly {
-		t.Fatalf("expected host-only key to decode unchanged, got %q", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded := EncodeProviderCookieValue(tc.in)
+			if encoded != tc.wantEncoded {
+				t.Fatalf("EncodeProviderCookieValue(%q) = %q, want %q", tc.in, encoded, tc.wantEncoded)
+			}
+
+			rec := httptest.NewRecorder()
+			http.SetCookie(rec, &http.Cookie{
+				Name:     ProviderCookieName,
+				Value:    encoded,
+				Path:     "/",
+				HttpOnly: true,
+			})
+			resp := rec.Result()
+			t.Cleanup(func() { _ = resp.Body.Close() })
+
+			cookies := resp.Cookies()
+			if len(cookies) != 1 || cookies[0].Name != ProviderCookieName {
+				t.Fatalf("expected single %s cookie from http.SetCookie, got %v", ProviderCookieName, cookies)
+			}
+			if cookies[0].Value != tc.wantEncoded {
+				t.Fatalf("Set-Cookie value = %q, want %q", cookies[0].Value, tc.wantEncoded)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.AddCookie(cookies[0])
+			roundTripped, err := req.Cookie(ProviderCookieName)
+			if err != nil {
+				t.Fatalf("req.Cookie(%q): %v", ProviderCookieName, err)
+			}
+			if got := DecodeProviderCookieValue(roundTripped.Value); got != tc.in {
+				t.Fatalf("DecodeProviderCookieValue(%q) = %q, want %q", roundTripped.Value, got, tc.in)
+			}
+
+			rp := &RemoteProvider{CookieDuration: time.Hour}
+			rpRec := httptest.NewRecorder()
+			rp.SetProviderCookie(rpRec, tc.in)
+			rpResp := rpRec.Result()
+			t.Cleanup(func() { _ = rpResp.Body.Close() })
+			rpCookies := rpResp.Cookies()
+			if len(rpCookies) != 1 || rpCookies[0].Value != tc.wantEncoded {
+				t.Fatalf("RemoteProvider.SetProviderCookie emitted %v, want value %q", rpCookies, tc.wantEncoded)
+			}
+			if got := DecodeProviderCookieValue(rpCookies[0].Value); got != tc.in {
+				t.Fatalf("DecodeProviderCookieValue(%q) = %q, want %q", rpCookies[0].Value, got, tc.in)
+			}
+		})
 	}
 }
 
