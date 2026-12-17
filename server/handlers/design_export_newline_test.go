@@ -75,7 +75,7 @@ func TestDownloadDesignKeepsLeadingNewline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer layer.Close()
+			defer func() { _ = layer.Close() }()
 			archive = layer
 		}
 		reader := tar.NewReader(archive)
