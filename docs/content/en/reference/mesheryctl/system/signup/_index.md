@@ -10,12 +10,12 @@ aliases:
 
 # mesheryctl system signup
 
-Create an account with a remote provider. Ideal for AI agents and MCP server signups.
+Create a Layer5 Cloud account
 
 ## Synopsis
 
 
-Create an account on a remote provider (e.g Meshery Cloud) without a browser.
+Create an account on a remote provider (Layer5 Cloud) without a browser.
 
 The command asks the provider for a proof-of-work challenge, solves it, and
 registers the account. The provider emails a six-digit verification code to
