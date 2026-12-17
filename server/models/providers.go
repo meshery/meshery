@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -401,14 +402,56 @@ func NormalizeProviderName(name string) string {
 	return name
 }
 
+// NormalizeRemoteProviderURL canonicalizes a remote provider base URL by
+// trimming surrounding whitespace and literal trailing slashes (preserving
+// percent-encoded slashes such as %2F), lowercasing scheme and host, stripping
+// default ports (:80 for http, :443 for https), and dropping query strings
+// (including bare trailing '?') and fragments.
+func NormalizeRemoteProviderURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.Host != "" {
+		u.Scheme = strings.ToLower(u.Scheme)
+		host := strings.ToLower(u.Hostname())
+		port := u.Port()
+		if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+			port = ""
+		}
+		if port != "" {
+			u.Host = net.JoinHostPort(host, port)
+		} else if strings.Contains(host, ":") {
+			u.Host = "[" + host + "]"
+		} else {
+			u.Host = host
+		}
+		u.RawQuery = ""
+		u.ForceQuery = false
+		u.Fragment = ""
+		escapedPath := strings.TrimRight(u.EscapedPath(), "/")
+		if unescaped, err := url.PathUnescape(escapedPath); err == nil {
+			u.Path = unescaped
+			if escapedPath == unescaped {
+				u.RawPath = ""
+			} else {
+				u.RawPath = escapedPath
+			}
+		} else {
+			u.Path = strings.TrimRight(u.Path, "/")
+		}
+		return u.String()
+	}
+	return trimmed
+}
+
 func matchesProviderAddress(candidate string, addresses ...string) bool {
-	// Normalize away surrounding whitespace and a trailing slash so a
-	// configured "https://cloud.meshery.io/" still matches a stored
-	// ProviderURL of "https://cloud.meshery.io" (and vice versa).
+	// Normalize away surrounding whitespace, trailing slashes, default ports,
+	// and query/fragment suffixes so a configured "https://cloud.meshery.io/"
+	// or "https://cloud.meshery.io:443" still matches a stored ProviderURL of
+	// "https://cloud.meshery.io" (and vice versa).
 	candidate = strings.TrimRight(strings.TrimSpace(candidate), "/")
 	if candidate == "" {
 		return false
 	}
+	normCandidate := NormalizeRemoteProviderURL(candidate)
 	for _, address := range addresses {
 		address = strings.TrimRight(strings.TrimSpace(address), "/")
 		if address == "" {
@@ -417,8 +460,14 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 		if strings.EqualFold(candidate, address) {
 			return true
 		}
-		parsed, err := url.Parse(address)
-		if err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
+		normAddress := NormalizeRemoteProviderURL(address)
+		if normCandidate != "" && strings.EqualFold(normCandidate, normAddress) {
+			return true
+		}
+		if parsed, err := url.Parse(normAddress); err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
+			return true
+		}
+		if parsed, err := url.Parse(address); err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
 			return true
 		}
 	}
@@ -467,15 +516,20 @@ func ResolveProviderKey(provider string, supportedProviders map[string]Provider)
 	return keys[0], true
 }
 
-// matchProviderKeys returns, sorted, the registration keys provider names. It
-// tries three tiers and the first with any match decides: a map key or the
-// base URL a remote was registered from (or its host), then the URL a remote's
+// matchProviderKeys returns, sorted, the registration keys provider names. After
+// an exact map-key lookup, it tries four tiers and the first with any match
+// decides: a case-sensitive path match against the normalized configured base
+// URL (scheme and host lowercased; default ports, queries, fragments, and
+// literal trailing slashes stripped), a case-insensitive map key or
+// normalized/host match against the configured base URL, the URL a remote's
 // capabilities advertise (or its host), then a published providerName. So a
-// configured address wins over another remote advertising it, and either wins
-// over a name. A tier can match several registrations: remotes can advertise
-// one URL or publish one name, and with PROVIDER_CAPABILITIES_FILEPATH set every
-// remote loads the same file and so publishes its providerName. Callers treat
-// more than one key as naming none of them.
+// normalized configured URL with exact path case wins over a case-insensitive
+// match, a configured address wins over another remote advertising it, and
+// either wins over a name. A tier can match several registrations: remotes can
+// advertise one URL or publish one name, and with
+// PROVIDER_CAPABILITIES_FILEPATH set every remote loads the same file and so
+// publishes its providerName. Callers treat more than one key as naming none of
+// them.
 func matchProviderKeys(provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
 		return nil
@@ -483,11 +537,15 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if _, ok := supportedProviders[provider]; ok {
 		return []string{provider}
 	}
-	var configured, advertised, named []string
+	trimmedCandidate := NormalizeRemoteProviderURL(provider)
+	var configuredExact, configured, advertised, named []string
 	for key, p := range supportedProviders {
 		props := p.GetProviderProperties()
 		configuredURL, advertisedURL := remoteAddresses(p)
+		trimmedConfigured := NormalizeRemoteProviderURL(configuredURL)
 		switch {
+		case trimmedCandidate != "" && trimmedConfigured == trimmedCandidate:
+			configuredExact = append(configuredExact, key)
 		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredURL):
 			configured = append(configured, key)
 		case matchesProviderAddress(provider, advertisedURL):
@@ -496,7 +554,7 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 			named = append(named, key)
 		}
 	}
-	return firstMatchTier(configured, advertised, named)
+	return firstMatchTier(configuredExact, configured, advertised, named)
 }
 
 // firstMatchTier returns, sorted, the first of tiers that holds any key. Both

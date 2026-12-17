@@ -213,7 +213,7 @@ func resolveProviderName(req *http.Request, cookieName, enforcedProvider string)
 	}
 	var name string
 	if ck, err := req.Cookie(cookieName); err == nil && ck.Value != "" {
-		name = ck.Value
+		name = models.DecodeProviderCookieValue(ck.Value)
 	} else if hdr := req.Header.Get(cookieName); hdr != "" {
 		name = hdr
 	} else if q := req.URL.Query().Get(providerQParamName); q != "" {
