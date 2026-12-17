@@ -305,12 +305,12 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 	}
 	fixture := filepath.Join(filepath.Dir(filename), "fixtures/.meshery/TestContext.yaml")
 
-	// fixture contexts: local (current), local2
+	// fixture contexts: local (current), local2; extraContext adds local3
 	tests := []struct {
 		name          string
 		args          []string
 		extraContext  bool
-		wantErr       bool
+		wantErr       string
 		wantCurrent   string
 		wantRemaining []string
 	}{
@@ -324,22 +324,23 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			name:          "--yes on current context without --set fails when several contexts remain",
 			args:          []string{"context", "delete", "local", "-y"},
 			extraContext:  true,
-			wantErr:       true,
+			wantErr:       "--set <context> is required with --yes when deleting the current context (available: local2, local3)",
 			wantCurrent:   "local",
-			wantRemaining: []string{"local", "local2"},
+			wantRemaining: []string{"local", "local2", "local3"},
 		},
 		{
 			name:          "--set naming no context fails when deleting a non-current context",
 			args:          []string{"context", "delete", "local2", "--set", "nonexistent", "-y"},
-			wantErr:       true,
+			wantErr:       "new context wrongly set",
 			wantCurrent:   "local",
 			wantRemaining: []string{"local", "local2"},
 		},
 		{
 			name:          "--set on a non-current context switches to it",
-			args:          []string{"context", "delete", "local2", "--set", "local", "-y"},
-			wantCurrent:   "local",
-			wantRemaining: []string{"local"},
+			args:          []string{"context", "delete", "local2", "--set", "local3", "-y"},
+			extraContext:  true,
+			wantCurrent:   "local3",
+			wantRemaining: []string{"local", "local3"},
 		},
 	}
 
@@ -372,8 +373,9 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			SystemCmd.SetErr(buf)
 			SystemCmd.SetArgs(tt.args)
 			err := SystemCmd.Execute()
-			if tt.wantErr {
+			if tt.wantErr != "" {
 				assert.Error(t, err)
+				assert.Equal(t, tt.wantErr, meshkiterrors.GetLDescription(err))
 			} else {
 				assert.NoError(t, err)
 			}
@@ -387,9 +389,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			for _, name := range tt.wantRemaining {
 				assert.True(t, saved.IsSet("contexts."+name), "context %q should remain", name)
 			}
-			if !tt.extraContext {
-				assert.Len(t, saved.GetStringMap("contexts"), len(tt.wantRemaining))
-			}
+			assert.Len(t, saved.GetStringMap("contexts"), len(tt.wantRemaining))
 		})
 	}
 }
