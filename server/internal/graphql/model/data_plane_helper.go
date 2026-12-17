@@ -32,13 +32,22 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 	}
 
 	var proxies []*Container
-	containers := objspec.Containers
-	statuses := objstatus.ContainerStatuses
-	// check if the length of containers and its statuses is the same
-	if len(containers) != len(statuses) {
-		return proxies, nil
+	podName := obj.KubernetesResourceMeta.Name
+	if len(objspec.Containers) == len(objstatus.ContainerStatuses) {
+		proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses)
 	}
 
+	// Native sidecars report status alongside one-shot init containers, even before app containers start.
+	for _, container := range objspec.InitContainers {
+		if container.Name == "linkerd-proxy" && container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses)
+			break
+		}
+	}
+	return proxies, nil
+}
+
+func appendProxyContainers(proxies []*Container, podName string, containers []corev1.Container, statuses []corev1.ContainerStatus) []*Container {
 	for i := range statuses {
 		var container corev1.Container
 		status := statuses[i]
@@ -84,15 +93,31 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 			Image:                  container.Image,
 			Ports:                  proxyPorts,
 			Status:                 proxyStatus,
-			ControlPlaneMemberName: obj.KubernetesResourceMeta.Name,
+			ControlPlaneMemberName: podName,
 			Resources:              container.Resources,
 		})
 	}
-	return proxies, nil
+	return proxies
 }
 
+// GetDataPlaneState fetches data-plane proxy containers for the given mesh
+// selectors (deduplicated, preserving order) and cluster IDs. It emits at
+// most one entry per selector, and only when at least one pod matched the
+// mesh namespace and cluster filter; such an entry may have no proxies when
+// matched pods yield no extracted proxy containers.
 func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*DataPlane, error) {
-	object := []meshsyncmodel.KubernetesResource{}
+	if len(selectors) > 0 {
+		seenSel := make(map[MeshType]struct{}, len(selectors))
+		uniqSel := make([]MeshType, 0, len(selectors))
+		for _, s := range selectors {
+			if _, ok := seenSel[s]; !ok {
+				seenSel[s] = struct{}{}
+				uniqSel = append(uniqSel, s)
+			}
+		}
+		selectors = uniqSel
+	}
+
 	dataPlaneList := make([]*DataPlane, 0)
 	cidMap := make(map[string]bool)
 
@@ -105,6 +130,7 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 	}
 
 	for _, selector := range selectors {
+		object := []meshsyncmodel.KubernetesResource{}
 		result := provider.GetGenericPersister().Model(&meshsyncmodel.KubernetesResource{}).
 			Preload("KubernetesResourceMeta", "namespace IN ?", controlPlaneNamespace[MeshType(selector)]).
 			Preload("Status").
@@ -118,17 +144,25 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 			return nil, ErrQuery(result.Error)
 		}
 		proxies := make([]*Container, 0)
+		hasMatchingPod := false
 		for _, obj := range object {
 			if !cidMap[obj.ClusterID] {
 				continue
 			}
 			if meshsyncmodel.IsObject(obj) {
+				hasMatchingPod = true
 				podProxies, err := extractProxyContainers(obj)
 				if err != nil {
 					return nil, err
 				}
 				proxies = append(proxies, podProxies...)
 			}
+		}
+		// Emit one DataPlane entry per selector whenever at least one pod matched
+		// the mesh namespace and cluster filter, even if no proxy containers were
+		// extracted (e.g. mismatched container/status slices), matching the
+		// existing contract pinned by TestGetDataPlaneState_ContainerStartedStates.
+		if hasMatchingPod {
 			dataPlaneList = append(dataPlaneList, &DataPlane{
 				Name:    strings.ToLower(selector.String()),
 				Proxies: proxies,

@@ -54,8 +54,14 @@ func (h *Handler) ServerVersionHandler(w http.ResponseWriter, _ *http.Request) {
 // CheckLatestVersion takes in the current server version compares it with the target
 // and returns the (isOutdated, latestVersion, error)
 func CheckLatestVersion(serverVersion string) (*bool, string, error) {
+	return CheckLatestVersionWith(serverVersion, utils.GetLatestReleaseTagsSorted)
+}
+
+// CheckLatestVersionWith is CheckLatestVersion with the release lookup supplied
+// by the caller, so a diagnostic can bound the GitHub request with a deadline.
+func CheckLatestVersionWith(serverVersion string, lookup func(org, repo string) ([]string, error)) (*bool, string, error) {
 	// Inform user of the latest release version
-	latestVersions, err := utils.GetLatestReleaseTagsSorted(constants.GetMesheryGitHubOrg(), constants.GetMesheryGitHubRepo())
+	latestVersions, err := lookup(constants.GetMesheryGitHubOrg(), constants.GetMesheryGitHubRepo())
 	isOutdated := false
 	if err != nil {
 		return nil, "", ErrGetLatestVersion(err)

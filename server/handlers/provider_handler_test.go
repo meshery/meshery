@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshsync/pkg/model"
+	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -349,6 +352,83 @@ func TestProviderUIHandler_LoopGuards(t *testing.T) {
 				t.Fatalf("ProviderUIHandler must not redirect on fallthrough (got 302 to %q) — this is the loop trigger", resp.Header.Get("Location"))
 			}
 			assertNoProviderCookieSet(t, resp, "meshery-provider")
+		})
+	}
+}
+
+// TestUnregisteredEnforcedProviderLogNamesRealVariables pins the operator fix
+// logged when PROVIDER names a provider that is not registered. Operators act on
+// this line, so it must name PROVIDER_BASE_URLS, the only source of remote
+// registrations, and never PROVIDERS, a variable Meshery does not read.
+func TestUnregisteredEnforcedProviderLogNamesRealVariables(t *testing.T) {
+	local := &models.DefaultLocalProvider{}
+	local.Initialize()
+	// A remote pinned by PROVIDER whose URL is missing from PROVIDER_BASE_URLS
+	// leaves only Local registered.
+	registered := map[string]models.Provider{local.Name(): local}
+
+	// TestProviderUIHandler_LoopGuards owns the UI handler's no-redirect,
+	// no-cookie fallthrough for this case; the middleware's pass-through with
+	// no provider in the context has no other owner, so it is asserted here.
+	entryPoints := []struct {
+		name  string
+		serve func(t *testing.T, h *Handler, w http.ResponseWriter)
+	}{
+		{
+			name: "ProviderUIHandler",
+			serve: func(_ *testing.T, h *Handler, w http.ResponseWriter) {
+				h.ProviderUIHandler(w, httptest.NewRequest(http.MethodGet, "/provider", nil))
+			},
+		},
+		{
+			name: "ProviderMiddleware",
+			serve: func(t *testing.T, h *Handler, w http.ResponseWriter) {
+				reached := false
+				var ctxProvider any
+				next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					reached = true
+					ctxProvider = r.Context().Value(models.ProviderCtxKey)
+				})
+				h.ProviderMiddleware(next).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/user", nil))
+				if !reached {
+					t.Fatal("ProviderMiddleware did not pass the request to the next handler")
+				}
+				if ctxProvider != nil {
+					t.Errorf("ProviderMiddleware put provider %v in the request context; want none for an unregistered PROVIDER", ctxProvider)
+				}
+			},
+		},
+	}
+
+	for _, ep := range entryPoints {
+		t.Run(ep.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			log, err := logger.New("test", logger.Options{Output: &out, ErrorOutput: &out, LogLevel: int(logrus.ErrorLevel)})
+			if err != nil {
+				t.Fatalf("failed to create logger: %v", err)
+			}
+			h := &Handler{
+				config: &models.HandlerConfig{
+					Providers:          registered,
+					ProviderCookieName: "meshery-provider",
+				},
+				Provider: "Meshery",
+				log:      log,
+			}
+
+			ep.serve(t, h, httptest.NewRecorder())
+
+			logged := out.String()
+			if !strings.Contains(logged, "is not registered") {
+				t.Fatalf("%s logged no unregistered-enforced-provider line; got %q", ep.name, logged)
+			}
+			if !strings.Contains(logged, "PROVIDER_BASE_URLS") {
+				t.Errorf("%s must tell the operator to add the remote's URL to PROVIDER_BASE_URLS; got %q", ep.name, logged)
+			}
+			if regexp.MustCompile(`\bPROVIDERS\b`).MatchString(logged) {
+				t.Errorf("%s names PROVIDERS, which Meshery never reads; got %q", ep.name, logged)
+			}
 		})
 	}
 }
@@ -697,6 +777,44 @@ func TestProvidersHandler_EnforcedRemoteOmitsLocal(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Fatalf("len = %d, want 1", len(got))
+	}
+}
+
+func TestProviderHandler_RekeyedURLProviderSelection(t *testing.T) {
+	teamA := &models.RemoteProvider{RemoteProviderURL: "https://cloud.example.com/team-a"}
+	teamA.Initialize()
+	teamB := &models.RemoteProvider{RemoteProviderURL: "https://cloud.example.com/team-b"}
+	teamB.Initialize()
+
+	providers := map[string]models.Provider{
+		"https://cloud.example.com/team-a": teamA,
+		"cloud.example.com":                teamB,
+	}
+	h := newTestHandler(t, providers, "")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider?provider=https%3A%2F%2Fcloud.example.com%2Fteam-a", nil)
+	rec := httptest.NewRecorder()
+	h.ProviderHandler(rec, req)
+
+	resp := rec.Result()
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("expected 302 Found, got %d", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/user/login?provider=https%3A%2F%2Fcloud.example.com%2Fteam-a" {
+		t.Fatalf("expected redirect to /user/login with encoded provider query, got %q", loc)
+	}
+
+	var cookieVal string
+	for _, c := range resp.Cookies() {
+		if c.Name == "meshery-provider" {
+			cookieVal = c.Value
+			break
+		}
+	}
+	if cookieVal != "https%3A%2F%2Fcloud.example.com%2Fteam-a" {
+		t.Fatalf("meshery-provider cookie = %q, want %q", cookieVal, "https%3A%2F%2Fcloud.example.com%2Fteam-a")
 	}
 }
 
