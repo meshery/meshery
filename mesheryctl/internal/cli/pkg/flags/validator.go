@@ -206,6 +206,9 @@ func GetFlagValidator() *FlagValidator {
 }
 
 func InitValidators(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
 	flagValidator := GetFlagValidator()
 	// Derive from the command context so a caller's cancellation and values still reach the command.
 	parent := cmd.Context()

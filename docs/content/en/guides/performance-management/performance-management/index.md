@@ -63,7 +63,9 @@ mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage 
   --concurrent-requests 2 --qps 10 --duration 15s --mesh istio
 ```
 
-Override any setting of an existing profile with the same flags. Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, and a CA certificate with `--cert-path`.
+For an existing profile, flags override saved settings for the current run only. Supplying `--header` replaces all saved headers, and supplying `--cookie` replaces all saved cookies. Repeat each flag for every entry you want to send. Omit either flag to keep its saved set.
+
+Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, its media type with `--content-type`, and a CA certificate with `--cert-path`.
 
 ### Use a test configuration file
 

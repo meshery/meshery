@@ -283,3 +283,13 @@ func Test_Given_YAML_Unsafe_Runes_When_YAML_Display_Then_Values_Round_Trip(t *te
 	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
 	assert.Equal(t, input, got)
 }
+
+func Test_JSONOutputFormatter_VerboseLoggerDoesNotCorruptOutput(t *testing.T) {
+	buf := utils.SetupMeshkitLoggerTesting(t, true)
+	err := NewJSONOutputFormatter(data).WithOutput(buf).Display()
+	assert.NoError(t, err)
+
+	var got testStruct
+	assert.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, data, got)
+}
