@@ -75,6 +75,19 @@ describe('timeAgo / formatDuration', () => {
     delete process.env.UNDER_TEST;
   });
 
+  it('returns a placeholder for missing timestamps', () => {
+    expect(timeAgo(null)).toBe('-');
+    expect(timeAgo(undefined)).toBe('-');
+    expect(timeAgo('')).toBe('-');
+    expect(timeAgo('   ')).toBe('-');
+  });
+
+  it('returns a placeholder for invalid timestamps', () => {
+    expect(timeAgo('not-a-date')).toBe('-');
+    expect(timeAgo(new Date('invalid'))).toBe('-');
+    expect(timeAgo(Number.NaN)).toBe('-');
+  });
+
   it('formatDuration handles brief output for ms input', () => {
     expect(formatDuration(120_000, { format: 'brief' })).toMatch(/minute/);
   });
