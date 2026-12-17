@@ -1,5 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Tooltip, Grid2, FormControl, MenuItem, Table, FormattedTime } from '@sistent/sistent';
+import {
+  Tooltip,
+  Grid2,
+  FormControl,
+  MenuItem,
+  Table,
+  FormattedTime,
+  IconButton,
+  CachedIcon,
+  CircularProgress,
+} from '@sistent/sistent';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import {
@@ -82,8 +92,11 @@ export default function MeshSyncTable(props) {
 
   const {
     data: meshSyncData,
+    currentData: currentMeshSyncData,
     isError: isError,
     error: meshSyncError,
+    isFetching: isFetchingResources,
+    refetch: refetchResources,
   } = useGetMeshSyncResourcesQuery({
     page: pageForQuery,
     pagesize: pageSize,
@@ -107,13 +120,52 @@ export default function MeshSyncTable(props) {
     });
   }, [isError, meshSyncError?.data, notify]);
 
-  const { data: clusterSummary } = useGetMeshSyncResourceKindsQuery({
+  const {
+    data: clusterSummary,
+    isFetching: isFetchingSummary,
+    refetch: refetchSummary,
+  } = useGetMeshSyncResourceKindsQuery({
     page: page,
     pagesize: 'all',
     search: search,
     order: sortOrder,
     clusterIds: clusterIds,
   });
+
+  // The ref blocks a second click before React has re-rendered the disabled button.
+  const refreshInFlightRef = useRef(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setIsRefreshing(true);
+    try {
+      const [, summaryResult] = await Promise.all([refetchResources(), refetchSummary()]);
+      // A failed resources request is already reported by the `isError` effect above.
+      if (summaryResult?.isError) {
+        notify({
+          message: 'Error refreshing MeshSync resource filters',
+          event_type: EVENT_TYPES.ERROR,
+          details: summaryResult.error?.data,
+        });
+      }
+    } finally {
+      refreshInFlightRef.current = false;
+      setIsRefreshing(false);
+    }
+  };
+
+  // Deletes can leave the current page past the end, and the empty state has no
+  // pagination to get back. `page` only ever decreases here, so it cannot loop.
+  useEffect(() => {
+    if (isFetchingResources || !currentMeshSyncData) return;
+    if (Number(page) > 0 && currentMeshSyncData.resources.length === 0) {
+      const lastPage = Math.ceil(currentMeshSyncData.totalCount / Number(pageSize)) - 1;
+      setPage(Math.max(0, Math.min(lastPage, Number(page) - 1)));
+    }
+  }, [isFetchingResources, currentMeshSyncData, page, pageSize]);
+
   const availableKinds = (clusterSummary?.kinds || []).map((kind) => kind.kind);
   const availableModels = [
     ...new Set((clusterSummary?.kinds || []).map((kind) => kind.model).filter(Boolean)),
@@ -493,6 +545,7 @@ export default function MeshSyncTable(props) {
 
       expansionFlags.current.isHandlingExpansion = true;
       const expandedRows = allRowsExpanded.slice(-1);
+      expandedResourceIdRef.current = meshSyncResources[expandedRows[0]?.index]?.id ?? null;
       // Bail out on a value-equal write — see ConnectionTable.options.tsx
       // for the rationale.
       const nextExpandedRows = expandedRows.map((item) => item.index);
@@ -567,6 +620,9 @@ export default function MeshSyncTable(props) {
     lastProcessedId: null,
   });
 
+  // The datatable tracks expansion by row index; this remembers which resource it was.
+  const expandedResourceIdRef = useRef<string | null>(null);
+
   // Mirror of the ConnectionTable fix: `meshSyncResources` is accessed via a
   // ref so RTK Query's identity churn on cache hits doesn't re-fire this
   // effect, while `meshSyncResourcesKey` (a primitive snapshot of the visible
@@ -606,9 +662,21 @@ export default function MeshSyncTable(props) {
     expansionFlags.current.isUrlExpansion = true;
     expansionFlags.current.lastProcessedId = selectedResourceId;
     setRowsExpanded([index]);
+    expandedResourceIdRef.current = selectedResourceId;
     expansionFlags.current.isUrlExpansion = false;
     expansionFlags.current.isInitialLoad = false;
   }, [selectedResourceId, meshSyncResourcesKey]);
+
+  // New or deleted resources shift rows, so move the expansion with its resource.
+  useEffect(() => {
+    const expandedId = expandedResourceIdRef.current;
+    if (!expandedId) return;
+    const index = meshSyncResourcesRef.current.findIndex((resource) => resource.id === expandedId);
+    const next = index === -1 ? [] : [index];
+    setRowsExpanded((previous) =>
+      previous.length === next.length && previous[0] === next[0] ? previous : next,
+    );
+  }, [meshSyncResourcesKey]);
 
   const filters = {
     kind: {
@@ -680,6 +748,20 @@ export default function MeshSyncTable(props) {
       {tabs}
 
       <DataTableToolbar
+        secondaryActions={
+          <Tooltip title="Refresh resources">
+            {/* The span keeps the tooltip working while the button is disabled. */}
+            <span>
+              <IconButton
+                aria-label="Refresh resources"
+                onClick={handleRefresh}
+                disabled={isRefreshing || isFetchingResources || isFetchingSummary}
+              >
+                {isRefreshing ? <CircularProgress size={20} /> : <CachedIcon fill="currentColor" />}
+              </IconButton>
+            </span>
+          </Tooltip>
+        }
         search={
           <div data-testid="MeshSyncTable-search">
             <SearchBar
