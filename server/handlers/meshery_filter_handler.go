@@ -16,6 +16,7 @@ import (
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
+	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
@@ -222,8 +223,11 @@ func (h *Handler) handleFilterPOST(
 		if parsedBody.FilterData.Name == "" {
 			parsedBody.FilterData.Name = "meshery-filter-" + utils.GetRandomAlphabetsOfDigit(5)
 		}
-		// Assign a location if no location is specified
-		if len(parsedBody.FilterData.Location) == 0 {
+		// Assign a location if no location is specified. The local default
+		// describes a genuinely new upload; an update of an existing filter
+		// keeps the location it was saved with, so a config-only save cannot
+		// move a GitHub-sourced filter to local and drop its source.
+		if len(parsedBody.FilterData.Location) == 0 && !filterAlreadySaved(r, provider, parsedBody.FilterData.ID) {
 			parsedBody.FilterData.Location = map[string]interface{}{
 				"host":   "",
 				"path":   "",
@@ -872,6 +876,16 @@ func savesExistingLocalFilter(r *http.Request, provider models.Provider, body *m
 
 // wasmFilterModelName is the model that ships the WASMFilter component.
 const wasmFilterModelName = "meshery-core"
+
+// filterAlreadySaved reports whether the provider already holds a filter with
+// this id. A save that carries no id is always a new filter.
+func filterAlreadySaved(r *http.Request, provider models.Provider, id *core.Uuid) bool {
+	if id == nil {
+		return false
+	}
+	_, err := provider.GetMesheryFilter(r, id.String())
+	return err == nil
+}
 
 // generateFilterComponent wraps a filter's configuration in a WASMFilter
 // component, which is what a filter save persists as its filterResource.
