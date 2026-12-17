@@ -1,0 +1,60 @@
+{{- /*
+  Returns the integration test runs (pages under project/compatibility/) for
+  the compatibility matrix page given as context, matched on its
+  `service-mesh` param, in the order the matrix lists them:
+
+    edge    edge-channel runs, per component, newest first
+    stable  stable-channel runs, per component, highest version first
+
+  Shared by compatibility-matrix/single.html and single.md.
+*/ -}}
+{{- $test_results := slice -}}
+{{- range site.AllPages -}}
+  {{- if and (strings.Contains .Path "project/compatibility") (ne .Kind "section") -}}
+    {{- $test_results = $test_results | append . -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* Filter by service-mesh from frontmatter */ -}}
+{{- $service_mesh := .Params.serviceMesh | default (index .Params "service-mesh") | default "" -}}
+{{- $filtered := slice -}}
+{{- range $test_results -}}
+  {{- $mesh := index .Params "service-mesh" | lower -}}
+  {{- if eq $mesh ($service_mesh | lower) -}}
+    {{- $filtered = $filtered | append . -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* Group by meshery-component */ -}}
+{{- $grouped := dict -}}
+{{- range $filtered -}}
+  {{- $comp := index .Params "meshery-component" -}}
+  {{- if $comp -}}
+    {{- $items := index $grouped $comp | default slice -}}
+    {{- $grouped = merge $grouped (dict $comp ($items | append .)) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- $edge := slice -}}
+{{- range $comp, $items := $grouped -}}
+  {{- range sort $items "Params.timestamp" "desc" -}}
+    {{- if eq (index .Params "meshery-component-version") "edge" -}}
+      {{- $edge = $edge | append . -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- $stable := slice -}}
+{{- range $comp, $items := $grouped -}}
+  {{- $stable_items := slice -}}
+  {{- range $items -}}
+    {{- if ne (index .Params "meshery-component-version") "edge" -}}
+      {{- $stable_items = $stable_items | append . -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range sort $stable_items "Params.meshery-component-version" "desc" -}}
+    {{- $stable = $stable | append . -}}
+  {{- end -}}
+{{- end -}}
+
+{{- return (dict "edge" $edge "stable" $stable) -}}
