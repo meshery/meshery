@@ -8,16 +8,10 @@ import (
 )
 
 // TestGetConnectionsFiltersByConnectionType checks that the `type` query
-// filter matches connections saved through SaveConnection. Those rows only
-// carry the type in `connection_type`; the legacy `type` column that meshkit's
-// registry migration adds stays empty for them.
+// filter matches connections saved through SaveConnection, which store the type
+// in the `type` column that schemas v1.3.152 maps ConnectionType onto.
 func TestGetConnectionsFiltersByConnectionType(t *testing.T) {
 	db := newMigratedDB(t)
-	// On a real server meshkit's registry manager also migrates the v1beta1
-	// Connection, which adds a legacy `type` column next to `connection_type`.
-	if err := db.Exec("ALTER TABLE connections ADD COLUMN type text").Error; err != nil {
-		t.Fatalf("add legacy type column: %v", err)
-	}
 	cp := &ConnectionPersister{DB: db}
 
 	for _, c := range []struct{ name, kind, connType, subType string }{

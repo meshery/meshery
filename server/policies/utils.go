@@ -182,7 +182,6 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	return results
 }
 
-
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
 	return reflect.DeepEqual(a, b)
@@ -309,5 +308,3 @@ func toGenericMap(v interface{}) (map[string]interface{}, error) {
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-
-

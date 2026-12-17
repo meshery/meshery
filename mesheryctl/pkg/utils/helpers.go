@@ -786,7 +786,7 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 			idList = append(idList, id)
 		}
 
-		if count, ok := parseTotalCount(dat); ok {
+		if count, ok := ParseTotalCount(dat); ok {
 			totalCount, hasTotalCount = count, true
 		}
 		if hasTotalCount {
@@ -810,9 +810,9 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 	return idList, nil
 }
 
-// parseTotalCount reads the total item count from a paginated list response,
+// ParseTotalCount reads the total item count from a paginated list response,
 // accepting both the current "totalCount" field and the legacy "total_count" field.
-func parseTotalCount(dat map[string]interface{}) (int64, bool) {
+func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 	for _, key := range []string{"totalCount", "total_count"} {
 		if v, ok := dat[key]; ok && v != nil {
 			switch val := v.(type) {
@@ -1017,14 +1017,23 @@ func CreateDefaultSpinner(suffix string, finalMsg string) *spinner.Spinner {
 
 // GetSessionData gets Meshery session data/details (adapters)
 func GetSessionData(mctlCfg *config.MesheryCtlConfig) (*models.Preference, error) {
+	return GetSessionDataWithContext(context.Background(), mctlCfg)
+}
+
+// GetSessionDataWithContext is GetSessionData bounded by ctx. A diagnostic such
+// as `mesheryctl system doctor`/`system check` passes a context with a deadline
+// so a server that accepts the connection but never answers /api/system/sync
+// fails instead of hanging the run. The deadline rides on the request, so the
+// shared request client honours it without changing the timeout for every other
+// caller of GetSessionData.
+func GetSessionDataWithContext(ctx context.Context, mctlCfg *config.MesheryCtlConfig) (*models.Preference, error) {
 	path := mctlCfg.GetBaseMesheryURL() + "/api/system/sync"
-	method := "GET"
-	req, err := NewRequest(method, path, nil)
+	req, err := NewRequest("GET", path, nil)
 	if err != nil {
 		return nil, ErrCreatingRequest(err)
 	}
 
-	res, err := MakeRequest(req)
+	res, err := MakeRequest(req.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1036,8 +1045,7 @@ func GetSessionData(mctlCfg *config.MesheryCtlConfig) (*models.Preference, error
 	}
 
 	prefs := &models.Preference{}
-	err = encoding.Unmarshal(body, prefs)
-	if err != nil {
+	if err := encoding.Unmarshal(body, prefs); err != nil {
 		return nil, ErrUnmarshal(err)
 	}
 
