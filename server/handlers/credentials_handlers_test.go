@@ -776,6 +776,9 @@ func TestGetUserCredentials_PagingDefaultsAndPrecedence(t *testing.T) {
 		{"pageSize wins over page_size", "pageSize=20&page_size=5", 0, 20},
 		{"deprecated pagesize is honoured", "pagesize=30", 0, 25},
 		{"pageSize wins over pagesize", "pageSize=20&pagesize=5", 0, 20},
+		{"zero pageSize falls back to default", "pageSize=0", 0, 10},
+		{"negative pageSize falls back to default", "pageSize=-5", 0, 10},
+		{"negative page is clamped to zero", "page=-1&pageSize=5", 0, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
@@ -797,5 +800,29 @@ func TestGetUserCredentials_PagingDefaultsAndPrecedence(t *testing.T) {
 				t.Fatalf("page/pageSize = %v, want [%d %d]", *got, tc.wantPage, tc.wantPageSize)
 			}
 		})
+	}
+}
+
+// TestGetUserCredentials_TruncatesEchoedPagingValue pins that a hostile long
+// value is not reflected back in full in the 400 response.
+func TestGetUserCredentials_TruncatesEchoedPagingValue(t *testing.T) {
+	long := strings.Repeat("a", 200)
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	p := newCredentialSpyProvider()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?pageSize="+long, nil)
+	rec := httptest.NewRecorder()
+
+	h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+	raw := rec.Body.String()
+	if strings.Contains(raw, strings.Repeat("a", 33)) {
+		t.Fatalf("error body reflects more than 32 bytes of the input: %q", raw)
+	}
+	if !strings.Contains(raw, strings.Repeat("a", 32)+"...") {
+		t.Fatalf("error body does not carry the truncated value: %q", raw)
 	}
 }
