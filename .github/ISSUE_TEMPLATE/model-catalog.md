@@ -20,9 +20,12 @@ assignees: ''
 <!-- Add your model publishing instructions -->
 - Fork the meshery/meshery repository.
 - Run `mesheryctl system start`
-- Head to [meshmodel](https://github.com/meshery/meshery/tree/master/models) in your local meshery repository
-- Import model definition file (JSON file) by using `mesheryctl model import [model-name/model-version]`
-- Use `meshery model build [model-name/model-version]`, this build the model OCI image.
+- Head to [models](https://github.com/meshery/meshery/tree/master/models) in your local meshery repository
+- Inside the `models` directory, scaffold your model with `mesheryctl model init <name>`
+- Edit the generated component and relationship definitions before importing. The scaffold uses `v1beta3` component and relationship schemas, which the Meshery Server import path with MeshKit v1.0.29 does not accept as-is. Use `components.meshery.io/v1beta1` or `components.meshery.io/v1beta2` for components, and `relationships.meshery.io/v1beta2` or `relationships.meshery.io/v1alpha3` for relationships. See the [Creating models guide](https://docs.meshery.io/guides/configuration-management/creating-models) for details.
+- Keep at least one valid component or relationship definition before importing. Do not remove both sample definitions and import only `model.json`; a model without a valid component or relationship cannot be imported.
+- Edit the model definition, then from the repository root import it with `mesheryctl model import --file models/<name>/<version>`
+- From the repository root, build the model OCI image with `mesheryctl model build <name>/<version> -p models`
 
 Now to publish your model to catalog:
 - Fork the meshery/meshery.io repository.

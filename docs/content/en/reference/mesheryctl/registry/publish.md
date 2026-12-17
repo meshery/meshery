@@ -10,16 +10,16 @@ aliases:
 
 # mesheryctl registry publish
 
-Publish Meshery Models to Websites or Remote Provider
+Publish registry data to a website or remote provider
 
 ## Synopsis
 
-Publishes metadata about Meshery Models to Websites or Remote Provider, including model and component icons by reading from a Google Spreadsheet and outputting to markdown or json format.
+Publishes registry data from a Google Spreadsheet to a website or remote provider. The target must be `meshery`, `remote-provider`, or `website`; direct publishing to Meshery is recognized but currently unsupported. For website publishing, `-o` is required and selects `md`, `mdx`, or `js` output. Website `md` and `js` output includes model, component, and relationship metadata; `mdx` output includes model and component data. Remote-provider publishing writes each model definition to `<model-name>/model.json` and writes model and component icons to the supplied output paths. For remote-provider and website `md` or `mdx` publishing, relative model and icon paths resolve from the parent of the current working directory. For website `js` publishing, image paths use that parent-relative base, while `data.js` and collection Markdown paths derive from the models output path relative to the current working directory.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] [flags]
+mesheryctl registry publish [meshery|remote-provider|website] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] [flags]
 
 </div>
 </div>
@@ -27,21 +27,21 @@ mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [model
 
 ## Examples
 
-Publish To System
+Publish To Remote Provider
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [output-format]
+mesheryctl registry publish remote-provider [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path]
 
 </div>
 </div>
 </pre> 
 
-Publish To Remote Provider
+From `/home/alice/project`, these paths keep both output roots under that project: model definitions in `/home/alice/project/models` and icons in `/home/alice/project/assets/images`.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID [repo]/meshmodels/models [repo]/ui/public/img/meshmodels
+mesheryctl registry publish remote-provider GoogleCredential GoogleSheetID project/models project/assets/images
 
 </div>
 </div>
@@ -51,7 +51,7 @@ Publish To Website
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl registry publish website GoogleCredential GoogleSheetID [repo]/integrations [repo]/ui/public/img/meshmodels
+mesheryctl registry publish website GoogleCredential GoogleSheetID [models-output-path] [imgs-output-path] -o [md|mdx|js]
 
 </div>
 </div>
@@ -101,7 +101,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 <pre class='codeblock-pre'>
 <div class='codeblock'>
   -h, --help                   help for publish
-  -o, --output-format string   output format [md | mdx | js]
+  -o, --output-format string   website output format [md | mdx | js] (required for website publishing)
 
 </div>
 </pre>
