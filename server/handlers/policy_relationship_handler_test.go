@@ -23,6 +23,7 @@ import (
 	policyv1beta1 "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/schemas/models/core"
+	relationshipv1alpha3 "github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/connection"
@@ -1294,11 +1295,6 @@ func assertSuccessResponseKeys(t *testing.T, body []byte) {
 }
 
 func TestEvaluateRelationshipPolicy_PersistEventPanicRecovered(t *testing.T) {
-	viper.Set("USE_GO_POLICY_ENGINE", true)
-	t.Cleanup(func() {
-		viper.Set("USE_GO_POLICY_ENGINE", false)
-	})
-
 	logger := newTestLogger(t)
 	h := &Handler{
 		log:         logger,
@@ -1339,11 +1335,6 @@ func TestEvaluateRelationshipPolicy_PersistEventPanicRecovered(t *testing.T) {
 }
 
 func TestEvaluateRelationshipPolicy_Success_ResponsePayloadStructure(t *testing.T) {
-	viper.Set("USE_GO_POLICY_ENGINE", true)
-	t.Cleanup(func() {
-		viper.Set("USE_GO_POLICY_ENGINE", false)
-	})
-
 	logger := newTestLogger(t)
 	h := &Handler{
 		log:         logger,
@@ -1373,6 +1364,60 @@ func TestEvaluateRelationshipPolicy_Success_ResponsePayloadStructure(t *testing.
 	assertSuccessResponseKeys(t, rec.Body.Bytes())
 }
 
+// A relationship registered while the server is running must apply to the next
+// evaluation, without restarting the server or reloading the engine.
+func TestEvaluateDesign_UsesRelationshipsRegisteredAtRuntime(t *testing.T) {
+	logger := newTestLogger(t)
+	rm, db := newTestRegistryManager(t)
+	h := &Handler{log: logger, registryManager: rm, GoEngine: gopolicies.NewGoEngine(logger)}
+
+	namespaceNames := func() []string {
+		var req pattern.EvaluationRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"design":{
+			"id":"11111111-1111-1111-1111-111111111111","name":"runtime","version":"0.0.1",
+			"components":[{
+				"id":"22222222-2222-2222-2222-222222222222","displayName":"web",
+				"component":{"kind":"Pod","version":"v1"},
+				"modelReference":{"name":"kubernetes","version":"v1.25.0","model":{"version":"v1.25.0"}},
+				"configuration":{"metadata":{"namespace":"prod"}}
+			}]}}`), &req))
+		res, err := h.EvaluateDesign(context.Background(), req, MAX_RE_EVALUATION_DEPTH)
+		require.NoError(t, err)
+		names := []string{}
+		for _, c := range res.Design.Components {
+			if c.Component.Kind == "Namespace" {
+				names = append(names, c.DisplayName)
+			}
+		}
+		return names
+	}
+
+	require.Empty(t, namespaceNames(), "no relationship is registered yet")
+
+	var rel relationshipv1alpha3.RelationshipDefinition
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"schemaVersion":"relationships.meshery.io/v1alpha3","version":"v1.0.0",
+		"kind":"hierarchical","type":"parent","subType":"inventory","status":"enabled",
+		"model":{"name":"kubernetes","version":"v1.0.0","model":{"version":"v1.0.0"}},
+		"selectors":[{"allow":{
+			"from":[{"kind":"Pod","model":{"name":"kubernetes","model":{"version":""}},
+				"patch":{"patchStrategy":"replace","mutatedRef":[["configuration","metadata","namespace"]]}}],
+			"to":[{"kind":"Namespace","model":{"name":"kubernetes","model":{"version":""}},
+				"patch":{"patchStrategy":"replace","mutatorRef":[["displayName"]]}}]
+		}}]}`), &rel))
+	seedTestExportModel(t, rm, "kubernetes")
+	var kubernetes model.ModelDefinition
+	require.NoError(t, db.Table("model_dbs").Select("id").Where("name = ?", "kubernetes").Take(&kubernetes).Error)
+	rel.ModelId = &kubernetes.ID
+	_, _, err := rm.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
+		Name: "test-registrant", Kind: "kubernetes", Type: "platform", SubType: "orchestration",
+		Status: connection.ConnectionStatusConnected,
+	}), &rel)
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"prod"}, namespaceNames())
+}
+
 type gatedLogger struct {
 	logger.Handler
 	entered chan struct{}
@@ -1398,8 +1443,6 @@ func setViperForTest(t *testing.T, key string, value interface{}) {
 
 func newGatedEvalHandler(t *testing.T) (*Handler, *gatedLogger) {
 	t.Helper()
-	setViperForTest(t, "USE_GO_POLICY_ENGINE", true)
-
 	base := newTestLogger(t)
 	gate := &gatedLogger{
 		Handler: base,
