@@ -231,8 +231,8 @@ Functions such as `utils.AreAllPodsRunning` build their client with MeshKit's
 pod, then `$KUBECONFIG`, then `~/.kube/config` from the account's home folder
 (not `$HOME`). A test that calls one without isolation queries whatever cluster
 the developer's current context names, so its result depends on the machine,
-and it sends requests to that cluster. CI runners have no cluster, which hides
-the problem there.
+and it sends requests to that cluster. CI runners often lack the developer's
+ambient cluster, which can hide the problem there.
 
 Before calling such a function, point it at a fake API server with
 `utils.UseFakeKubeconfig(t, server.URL)`. It writes a kubeconfig to a temporary
