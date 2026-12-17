@@ -148,7 +148,9 @@ func stopContext(ctx context.Context) error {
 	// if --force passed possibly no deployments running but other stale resource present
 	if !ok && !forceDelete {
 		utils.Log.Info("Meshery resources are not running. Nothing to stop.")
-		return nil
+		// --reset only rewrites the meshconfig, so it applies even when
+		// nothing is running.
+		return resetMeshconfigIfRequested()
 	}
 
 	switch currCtx.GetPlatform() {
@@ -280,12 +282,17 @@ func stopContext(ctx context.Context) error {
 		}
 	}
 
-	// Reset Meshery config file to default settings
-	if utils.ResetFlag {
-		err := resetMesheryConfig()
-		if err != nil {
-			return ErrResetMeshconfig(err)
-		}
+	return resetMeshconfigIfRequested()
+}
+
+// resetMeshconfigIfRequested resets the meshconfig to default settings when
+// --reset is set.
+func resetMeshconfigIfRequested() error {
+	if !utils.ResetFlag {
+		return nil
+	}
+	if err := resetMesheryConfig(); err != nil {
+		return ErrResetMeshconfig(err)
 	}
 	return nil
 }
