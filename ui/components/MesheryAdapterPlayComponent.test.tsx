@@ -1,0 +1,189 @@
+import React from 'react';
+import { render, screen, act } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import MesheryAdapterPlayComponent from './MesheryAdapterPlayComponent';
+
+interface AddonRequest {
+  variables: any;
+  next: (res: any) => void;
+  error: (err: unknown) => void;
+  unsubscribe: ReturnType<typeof vi.fn>;
+}
+
+const addonRequests: AddonRequest[] = [];
+
+let mockUi: any = {};
+
+const baseK8sConfig = [
+  { id: 'ctx-a', kubernetesServerId: 'cluster-a' },
+  { id: 'ctx-b', kubernetesServerId: 'cluster-b' },
+];
+
+vi.mock('react-redux', () => ({
+  useSelector: (selector: any) => selector({ ui: mockUi }),
+}));
+
+vi.mock('next/router', () => ({
+  useRouter: () => ({ push: vi.fn(), query: {}, events: { on: vi.fn(), off: vi.fn() } }),
+}));
+
+vi.mock('@sistent/sistent', async () => {
+  const actual: any = await vi.importActual('@sistent/sistent');
+  return {
+    ...actual,
+    NoSsr: ({ children }: any) => <>{children}</>,
+  };
+});
+
+vi.mock('@/graphql/queries/AddonsStatusQuery', () => ({
+  default: (variables: any) => ({
+    subscribe: (observer: any) => {
+      const unsubscribe = vi.fn();
+      addonRequests.push({ variables, next: observer.next, error: observer.error, unsubscribe });
+      return { unsubscribe };
+    },
+  }),
+}));
+
+vi.mock('@/graphql/queries/NamespaceQuery', () => ({
+  default: () => ({ subscribe: () => ({ unsubscribe: vi.fn() }) }),
+}));
+
+vi.mock('../rtk-query/system', () => ({
+  useAdapterOperationMutation: () => [vi.fn()],
+  useLazyPingAdapterQuery: () => [vi.fn()],
+  useLazyGetSmiResultsQuery: () => [vi.fn()],
+}));
+
+vi.mock('../api/meshmodel', () => ({
+  getModelByName: () => Promise.resolve({ models: [] }),
+}));
+
+vi.mock('../utils/hooks/useNotification', () => ({
+  useNotification: () => ({ notify: vi.fn() }),
+}));
+
+vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
+
+vi.mock('./adapter-play-styled', () => {
+  const Box = ({ children }: any) => <div>{children}</div>;
+  return {
+    AdapterChip: Box,
+    AdapterSmWrapper: Box,
+    ChipNamespaceContainer: Box,
+    InputWrapper: Box,
+    PaneSection: Box,
+  };
+});
+
+vi.mock('./MesheryResultDialog', () => ({ default: () => null }));
+vi.mock('./general/ReactSelectWrapper', () => ({ default: () => null }));
+vi.mock('@/components/designs/lifecycle/DeployConfirmationModal', () => ({ default: () => null }));
+vi.mock('./adapter-play-yaml-dialog', () => ({ default: () => null }));
+vi.mock('./adapter-play-smi-results', () => ({ default: () => null }));
+vi.mock('./adapter-play-category-card', () => ({ default: () => null }));
+vi.mock('./adapter-play-addon-switches', () => ({
+  default: ({ addonSwitchGroup }: any) => (
+    <div data-testid="addon-switches">{JSON.stringify(addonSwitchGroup)}</div>
+  ),
+}));
+
+const adapter = { name: 'Istio', adapterLocation: 'meshery-istio:10000', ops: [] };
+
+const addonsFor = (...names: string[]) => ({
+  addonsState: names.map((name) => ({ name, owner: 'Istio' })),
+});
+
+describe('MesheryAdapterPlayComponent addon availability', () => {
+  beforeEach(() => {
+    addonRequests.length = 0;
+    mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
+  });
+
+  it('fetches addons for the selected cluster on mount', () => {
+    render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(addonRequests).toHaveLength(1);
+    expect(addonRequests[0].variables).toEqual({
+      type: 'ISTIO',
+      k8sClusterIDs: ['cluster-a'],
+    });
+  });
+
+  it('fetches addons again when the selected context changes', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(addonRequests).toHaveLength(2);
+    expect(addonRequests[1].variables.k8sClusterIDs).toEqual(['cluster-b']);
+  });
+
+  it('cancels the earlier request so a late response cannot overwrite the new selection', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(addonRequests[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(addonRequests[1].unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('shows the addon state of the newly selected cluster', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    act(() => addonRequests[0].next(addonsFor('prometheus')));
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{"prometheus-addon":true}');
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+    act(() => addonRequests[1].next(addonsFor('grafana')));
+
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{"grafana-addon":true}');
+  });
+
+  it('clears the previous switches while the new request is in flight', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    act(() => addonRequests[0].next(addonsFor('prometheus')));
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{"prometheus-addon":true}');
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{}');
+  });
+
+  it('leaves the switches cleared when the new request fails', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    act(() => addonRequests[0].next(addonsFor('prometheus')));
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+    act(() => addonRequests[1].error(new Error('boom')));
+
+    expect(screen.getByTestId('addon-switches').textContent).toBe('{}');
+    logSpy.mockRestore();
+  });
+
+  it('does not fetch again when k8sConfig is replaced with the same clusters', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    mockUi = { ...mockUi, k8sConfig: baseK8sConfig.map((cfg) => ({ ...cfg })) };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(addonRequests).toHaveLength(1);
+  });
+
+  it('fetches addons again when the adapter changes', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    rerender(<MesheryAdapterPlayComponent adapter={{ ...adapter, name: 'Linkerd' }} />);
+
+    expect(addonRequests).toHaveLength(2);
+    expect(addonRequests[1].variables.type).toBe('ALL');
+  });
+});
