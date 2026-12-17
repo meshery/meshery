@@ -69,7 +69,8 @@ function PerformanceCard({
     {
       name: 'Additional Option',
       value: (() => {
-        const raw = metadata?.additional_options?.[0];
+        const saved = metadata?.additional_options;
+        const raw = typeof saved === 'string' ? saved : saved?.[0];
         if (!raw) return '';
         // Serialize successfully parsed values so a parsed string keeps its
         // JSON quotes and escapes; fall back to the raw string as-is.
