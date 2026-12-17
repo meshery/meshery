@@ -139,6 +139,7 @@ type MachineCtx struct {
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
 	detachWG            sync.WaitGroup
+	beforeFastPathLock  func()
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.

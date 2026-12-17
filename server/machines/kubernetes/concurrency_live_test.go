@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -197,8 +197,6 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prevProcs := runtime.GOMAXPROCS(4)
-	defer runtime.GOMAXPROCS(prevProcs)
 
 	clusterID := core.Uuid(uuid.Must(uuid.NewV4()))
 	otherClusterID := core.Uuid(uuid.Must(uuid.NewV4()))
@@ -216,130 +214,101 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 	ctxOtherCluster := buildCtx("conn-1", otherURL, "token-other", otherClusterID)
 
 	cases := []struct {
-		name             string
-		concurrentCtx    models.K8sContext
+		name              string
+		concurrentCtx     models.K8sContext
 		expectFallThrough bool
-		wantServer       string
-		wantToken        string
-		wantNilServerID  bool
-		wantServerID     core.Uuid
-		requiredRaceHits int
 	}{
 		{
 			name:              "concurrent credential rotation with nil server ID avoids double unlock",
 			concurrentCtx:     ctxRotatedNilID,
 			expectFallThrough: true,
-			wantServer:        clusterURL,
-			wantToken:         "token-2",
-			wantNilServerID:   true,
-			requiredRaceHits:  5,
 		},
 		{
 			name:              "concurrent cluster switch with non-nil server ID avoids double unlock",
 			concurrentCtx:     ctxOtherCluster,
 			expectFallThrough: true,
-			wantServer:        otherURL,
-			wantToken:         "token-other",
-			wantNilServerID:   false,
-			wantServerID:      otherClusterID,
-			requiredRaceHits:  5,
 		},
 		{
 			name:              "concurrent server ID enrichment on same credentials unlocks cleanly",
 			concurrentCtx:     ctxWithID,
 			expectFallThrough: false,
-			wantServer:        clusterURL,
-			wantToken:         "token-1",
-			wantNilServerID:   false,
-			wantServerID:      clusterID,
-			requiredRaceHits:  5,
 		},
 	}
 
-	assertSnap := func(t *testing.T, attempt int, snap models.K8sContext, wantServer, wantToken string, wantNilID bool, wantID core.Uuid) {
+	assertSnap := func(t *testing.T, snap models.K8sContext, wantServer, wantToken string, wantID core.Uuid) {
 		t.Helper()
 		if snap.Server != wantServer {
-			t.Fatalf("attempt %d: snapshot Server = %q, want %q", attempt, snap.Server, wantServer)
+			t.Fatalf("snapshot Server = %q, want %q", snap.Server, wantServer)
 		}
 		if userMap, _ := snap.Auth["user"].(map[string]interface{}); userMap["token"] != wantToken {
-			t.Fatalf("attempt %d: snapshot token = %v, want %q", attempt, userMap["token"], wantToken)
+			t.Fatalf("snapshot token = %v, want %q", userMap["token"], wantToken)
 		}
-		if wantNilID {
-			if snap.KubernetesServerID != nil {
-				t.Fatalf("attempt %d: snapshot KubernetesServerID = %v, want nil", attempt, snap.KubernetesServerID)
-			}
-		} else if snap.KubernetesServerID == nil || *snap.KubernetesServerID != wantID {
-			t.Fatalf("attempt %d: snapshot KubernetesServerID = %v, want %s", attempt, snap.KubernetesServerID, wantID)
+		if snap.KubernetesServerID == nil || *snap.KubernetesServerID != wantID {
+			t.Fatalf("snapshot KubernetesServerID = %v, want %s", snap.KubernetesServerID, wantID)
 		}
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ot := models.NewOperatorTracker(false)
+			enteredFastPath := make(chan struct{})
+			proceedToLock := make(chan struct{})
 			m := &MachineCtx{
 				K8sContext:      ctxInitial,
 				OperatorTracker: ot,
 				log:             log,
+				beforeFastPathLock: func() {
+					close(enteredFastPath)
+					<-proceedToLock
+				},
 			}
 
-			raceHits := 0
-			const maxAttempts = 5000
-			for attempt := 0; attempt < maxAttempts && raceHits < tc.requiredRaceHits; attempt++ {
-				m.setupLock.Lock()
-				m.K8sContext = ctxInitial
-				m.clientset = nil
-				m.setupLock.Unlock()
-
-				parked := make(chan struct{})
-				start := make(chan struct{})
-				done := make(chan struct{})
-				spinTarget := attempt % 256
-				go func() {
-					defer close(done)
-					close(parked)
-					<-start
-					for s := 0; s < spinTarget; s++ {
-					}
+			done := make(chan struct{})
+			timedOut := false
+			go func() {
+				defer close(done)
+				defer close(proceedToLock)
+				select {
+				case <-enteredFastPath:
 					m.setupLock.Lock()
 					m.K8sContext = tc.concurrentCtx
 					m.setupLock.Unlock()
-				}()
-
-				<-parked
-				close(start)
-				changed, refreshErr := m.RefreshK8sContext(ctxWithID, events.NewEvent(), log)
-				<-done
-
-				if refreshErr != nil {
-					t.Fatalf("attempt %d: unexpected error from RefreshK8sContext: %v", attempt, refreshErr)
+				case <-time.After(5 * time.Second):
+					timedOut = true
 				}
-				if tc.expectFallThrough {
-					if !changed {
-						t.Fatalf("attempt %d: expected changed == true on fall-through refresh, got false", attempt)
-					}
-					snap := m.K8sContextSnapshot()
-					m.setupLock.Lock()
-					cs := m.clientset
-					m.setupLock.Unlock()
-					if snap.Server == clusterURL && cs != nil {
-						raceHits++
-						assertSnap(t, attempt, snap, clusterURL, "token-1", false, clusterID)
-					} else {
-						assertSnap(t, attempt, snap, tc.wantServer, tc.wantToken, tc.wantNilServerID, tc.wantServerID)
-					}
-					continue
-				}
+			}()
+
+			changed, refreshErr := m.RefreshK8sContext(ctxWithID, events.NewEvent(), log)
+			<-done
+
+			if timedOut {
+				t.Fatal("timed out waiting for RefreshK8sContext to enter fast path")
+			}
+			if refreshErr != nil {
+				t.Fatalf("unexpected error from RefreshK8sContext: %v", refreshErr)
+			}
+			snap := m.K8sContextSnapshot()
+			m.setupLock.Lock()
+			cs := m.clientset
+			m.setupLock.Unlock()
+
+			if tc.expectFallThrough {
 				if !changed {
-					raceHits++
-					assertSnap(t, attempt, m.K8sContextSnapshot(), tc.wantServer, tc.wantToken, tc.wantNilServerID, tc.wantServerID)
+					t.Fatal("expected changed == true on fall-through refresh, got false")
+				}
+				if cs == nil {
+					t.Fatal("expected non-nil clientset after fall-through refresh")
+				}
+			} else {
+				if changed {
+					t.Fatal("expected changed == false when server ID was already populated, got true")
+				}
+				if cs != nil {
+					t.Fatal("expected nil clientset on fast-path no-op return")
 				}
 			}
-
-			if raceHits < tc.requiredRaceHits {
-				t.Fatalf("observed %d stale-snapshot fast-path races in %d attempts, want at least %d", raceHits, maxAttempts, tc.requiredRaceHits)
-			}
-			// Verify setupLock remains usable after the race.
-			if snap := m.K8sContextSnapshot(); snap.ConnectionID != "conn-1" {
+			assertSnap(t, snap, clusterURL, "token-1", clusterID)
+			if snap.ConnectionID != "conn-1" {
 				t.Fatalf("unexpected ConnectionID after race: %q", snap.ConnectionID)
 			}
 		})

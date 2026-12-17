@@ -99,6 +99,9 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 		if cur.KubernetesServerID != nil || newCtx.KubernetesServerID == nil {
 			return false, nil
 		}
+		if m.beforeFastPathLock != nil {
+			m.beforeFastPathLock()
+		}
 		m.setupLock.Lock()
 		if k8sContextCredentialsEqual(m.K8sContext, newCtx) {
 			defer m.setupLock.Unlock()
