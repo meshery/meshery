@@ -90,6 +90,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	exitCode := 0
+	defer func() {
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+	}()
+
 	viper.OnConfigChange(func(event fsnotify.Event) {
 		log.Info("received change for", event.Name)
 		log.SetLevel(logrus.Level(viper.GetInt("LOG_LEVEL")))
@@ -465,6 +472,7 @@ func main() {
 	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
 	shutdown, stopShutdownNotify := notifyShutdown()
 
+	listenErr := make(chan error, 1)
 	go func() {
 		log.Info("Meshery Server listening on: ", port)
 		if err := r.Run(); err != nil {
@@ -474,15 +482,20 @@ func main() {
 				log.Info("Meshery Server HTTP listener closed")
 				return
 			}
-			log.Error(ErrListenAndServe(err))
-			os.Exit(1)
+			listenErr <- err
 		}
 	}()
-	sig := <-shutdown
-	// Restore default handling, so a second signal during cleanup terminates
-	// the process instead of being swallowed.
-	stopShutdownNotify()
-	log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	select {
+	case sig := <-shutdown:
+		// Restore default handling, so a second signal during cleanup terminates
+		// the process instead of being swallowed.
+		stopShutdownNotify()
+		log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	case err := <-listenErr:
+		stopShutdownNotify()
+		log.Error(ErrListenAndServe(err))
+		exitCode = 1
+	}
 	// Drain the HTTP listener before cleanup closes the resources in-flight
 	// requests use, so no request runs against a closed provider session or
 	// database. Shutdown ends open SSE streams at once, waits up to
