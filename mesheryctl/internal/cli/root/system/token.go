@@ -62,27 +62,10 @@ func checkTokenName(n int) cobra.PositionalArgs {
 	}
 }
 
-// resolveTokenPath returns the location to store for a token file. Stored
-// relative locations are read from ~/.meshery, so a path that names a file
-// relative to the current directory is made absolute.
-func resolveTokenPath(path string) (string, error) {
-	if path == "" {
-		return "auth.json", nil
-	}
-	if info, err := os.Stat(path); err != nil || info.IsDir() {
-		return path, nil
-	}
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return "", errors.Wrapf(err, "could not resolve token path %q", path)
-	}
-	return absPath, nil
-}
-
 var createTokenCmd = &cobra.Command{
 	Use:   "create <token-name>",
 	Short: "Create a token in your meshconfig",
-	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is stored exactly as typed, so surrounding spaces become part of the name.
+	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is stored exactly as typed, so surrounding spaces become part of the name. When -f specifies a relative path to an existing file in the current working directory, it is stored as an absolute path; a bare filename with no matching file in the current directory still resolves under ~/.meshery (so a same-named file in the current working directory takes precedence over ~/.meshery).
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/token/create`,
 	Example: `
 mesheryctl system token create my-token -f [token-path]
@@ -93,10 +76,7 @@ mesheryctl system token create my-token -f [token-path] --set
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
-		resolvedTokenPath, err := resolveTokenPath(tokenPath)
-		if err != nil {
-			return err
-		}
+		resolvedTokenPath := resolveCreateTokenLocation(tokenPath)
 
 		token := config.Token{
 			Name:     tokenName,
@@ -313,6 +293,30 @@ func resolveTokenTargetContext(cmd *cobra.Command, configPath string) string {
 		}
 	}
 	return viper.GetString("current-context")
+}
+
+// resolveCreateTokenLocation normalizes the -f path for `system token create`.
+// Relative paths pointing to an existing file in the current working directory
+// are converted to absolute paths so later commands do not resolve them under
+// ~/.meshery, while default, tilde, absolute, and non-existing names retain
+// existing GetTokenLocation semantics.
+func resolveCreateTokenLocation(rawPath string) string {
+	if rawPath == "" {
+		return "auth.json"
+	}
+	if filepath.IsAbs(rawPath) || strings.HasPrefix(rawPath, "~/") {
+		return rawPath
+	}
+	if info, err := os.Stat(rawPath); err == nil && !info.IsDir() {
+		resolvedPath := rawPath
+		if evalPath, err := filepath.EvalSymlinks(rawPath); err == nil {
+			resolvedPath = evalPath
+		}
+		if absPath, err := filepath.Abs(resolvedPath); err == nil {
+			return absPath
+		}
+	}
+	return rawPath
 }
 
 func init() {
