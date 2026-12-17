@@ -79,15 +79,23 @@ Job pods (including Helm hooks) and Meshery Server pods, even when their
 names resemble a component's name.
 
 The check fails if no ready Meshery Operator pod is controlled by a
-ReplicaSet. With both Helm names overridden, use the stock Operator image
-repository (`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`),
-or keep the `meshery/meshery-operator` repository path in the mirror and use
-the standard `manager` container running `/manager`. For a custom mirror
-path, keep the `meshery-operator-` pod name prefix or the `meshery-operator`
-value for `app.kubernetes.io/name`. The container's `command` must be
-exactly `["/manager"]`, with any additional flags specified in `args`.
-For example, `command: ["/manager", "--enable-leader-election"]`
-does not match the Operator detection check.
+ReplicaSet. The check looks for the standard pod name (`meshery-operator`
+after removing generated suffixes) or the label
+`app.kubernetes.io/name=meshery-operator`. The image repository determines
+when the check requires one of these identifiers.
+
+- Stock images (`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`)
+  match with any command, even without either identifier.
+- Mirrors whose repository ends in `/meshery/meshery-operator` match with any
+  command if either identifier is present. If neither identifier is present, the
+  container must be named `manager` and its `command` must be exactly `["/manager"]`.
+- Other custom mirror paths, such as `registry.example.com/platform/operator`,
+  require at least one identifier and a container `command` of exactly
+  `["/manager"]`. The container name alone cannot identify the Operator.
+
+When the exact command is required, put additional flags in `args`. For example,
+use `command: ["/manager"]` and `args: ["--enable-leader-election"]`.
+Using `command: ["/manager", "--enable-leader-election"]` fails this check.
 
 After the Operator passes, the check counts a failure for each dependency with
 no ready pods. A ready Broker pod also triggers a check of the Broker custom
