@@ -485,6 +485,7 @@ func main() {
 			listenErr <- err
 		}
 	}()
+	listenFailed := false
 	select {
 	case sig := <-shutdown:
 		// Restore default handling, so a second signal during cleanup terminates
@@ -494,6 +495,7 @@ func main() {
 	case err := <-listenErr:
 		stopShutdownNotify()
 		log.Error(ErrListenAndServe(err))
+		listenFailed = true
 		exitCode = 1
 	}
 	// Drain the HTTP listener before cleanup closes the resources in-flight
@@ -552,15 +554,28 @@ func main() {
 		}
 	}
 
-	err = lProv.Cleanup()
-	if err != nil {
-		log.Error(ErrCleaningUpLocalProvider(err))
+	if !listenFailed {
+		err = lProv.Cleanup()
+		if err != nil {
+			log.Error(ErrCleaningUpLocalProvider(err))
+		}
+	} else {
+		log.Info("Skipping local provider cleanup after HTTP listener failure")
 	}
 	utils.DeleteSVGsFromFileSystem()
 	log.Info("Closing database instance...")
 	err = dbHandler.DBClose()
 	if err != nil {
 		log.Error(ErrClosingDatabaseInstance(err))
+	}
+
+	if !listenFailed {
+		select {
+		case err := <-listenErr:
+			log.Error(ErrListenAndServe(err))
+			exitCode = 1
+		default:
+		}
 	}
 
 	log.Info("Shutting down Meshery Server...")
