@@ -1397,10 +1397,10 @@ func TestDeleteConnection_LookupFails_DoesNotEvictConcurrentlyReimportedMachine(
 	}
 }
 
-// TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransitionAndNilTracker
+// TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransition
 // verifies that NotifySmOfConnectionStatusChange evicts the machine from the tracker
-// via CompareAndDelete even when the DELETED transition fails, and handles a nil tracker safely.
-func TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransitionAndNilTracker(t *testing.T) {
+// via CompareAndDelete even when the DELETED transition fails.
+func TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransition(t *testing.T) {
 	t.Run("evicts broken machine even when SendEvent fails on DELETED", func(t *testing.T) {
 		h, provider := newDeleteConnectionFixture(t)
 		user := &models.User{ID: uuid.Must(uuid.NewV4())}
@@ -1461,49 +1461,4 @@ func TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransitionAndNilTr
 		}
 	})
 
-	t.Run("nil tracker does not panic on DELETED transition", func(t *testing.T) {
-		h, provider := newDeleteConnectionFixture(t)
-		h.ConnectionToStateMachineInstanceTracker = nil
-		user := &models.User{ID: uuid.Must(uuid.NewV4())}
-
-		saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
-			Name:           "nil-tracker-conn",
-			Kind:           "kubernetes",
-			ConnectionType: "platform",
-			Status:         connections.DELETED,
-		})
-		if err != nil {
-			t.Fatalf("save connection: %v", err)
-		}
-		if err := provider.MesheryK8sContextPersister.DB.Create(&models.K8sContext{
-			ID:                saved.ID.String(),
-			Name:              "nil-tracker-ctx",
-			ConnectionID:      saved.ID.String(),
-			MesheryInstanceID: h.SystemID,
-			Cluster:           isql.Map{"name": "test-cluster", "cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"}},
-			Auth:              isql.Map{"name": "test-user", "user": map[string]interface{}{"token": "fake-token"}},
-		}).Error; err != nil {
-			t.Fatalf("save k8s context: %v", err)
-		}
-
-		payload := &connections.ConnectionPayload{ID: saved.ID, Status: connections.DELETED}
-		_, notifyErr := h.NotifySmOfConnectionStatusChange(context.Background(), user.ID, provider, "", payload, "kubernetes")
-		if notifyErr != nil {
-			t.Fatalf("NotifySmOfConnectionStatusChange: %v", notifyErr)
-		}
-
-		// Wait for the async DELETED transition outcome event so we prove the
-		// goroutine ran SendEvent and reportMachineOutcome without panicking on nil tracker.
-		deadline := time.Now().Add(2 * time.Second)
-		var eventCount int64
-		for time.Now().Before(deadline) {
-			if err := provider.EventsPersister.DB.Model(&events.Event{}).Where("acted_upon = ?", saved.ID).Count(&eventCount).Error; err == nil && eventCount > 0 {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if eventCount == 0 {
-			t.Fatal("expected async DELETED transition to emit an outcome event with nil tracker")
-		}
-	})
 }

@@ -911,7 +911,7 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		// after a SendEvent that cannot succeed without a Context.
 		usable := err == nil && helpers.HasMachineContext(inst)
 		if !usable && connection.Status == connections.DELETED {
-			if smInstanceTracker != nil && inst != nil {
+			if inst != nil {
 				smInstanceTracker.CompareAndDelete(connectionID, inst)
 			}
 		}
@@ -936,13 +936,8 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFSMTransitionTimeout)
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
-			if status == connections.DELETED && smInstanceTracker != nil {
-				// Backstop in case SendEvent panics; explicit CompareAndDelete below
-				// still evicts before reportMachineOutcome on normal return paths.
-				defer smInstanceTracker.CompareAndDelete(connectionID, inst)
-			}
 			event, err := inst.SendEvent(detachedCtx, machines.EventType(helpers.StatusToEvent(status)), nil)
-			if status == connections.DELETED && smInstanceTracker != nil {
+			if status == connections.DELETED {
 				smInstanceTracker.CompareAndDelete(connectionID, inst)
 			}
 			if err != nil {
