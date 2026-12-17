@@ -25,6 +25,7 @@ import (
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
+	"helm.sh/helm/v3/pkg/chart"
 )
 
 // FileToImport is the internal tuple of bytes + filename that the
@@ -56,7 +57,7 @@ var designImportHTTPClient = serverutils.NewSafeHTTPClient(60 * time.Second)
 // before returning. On error, the returned importVariant carries any
 // context we could extract (the caller's supplied Name plus, for the
 // URL variant, the URL echoed in FileName) so that the downstream
-// ImportErrorEvent does not emit `Failed to import design '' from ''`
+// ImportErrorEvent can name the design and its source
 // for unhappy-path requests.
 func resolveImportVariant(body pattern.MesheryPatternImportRequestBody) (importVariant, error) {
 	filePayload, fileErr := body.AsMesheryPatternImportFilePayload()
@@ -242,6 +243,18 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	now = time.Now()
 	design, err := pCore.NewPatternFileFromK8sManifest(manifest, fileToImport.FileName, true, registry)
 	trackTime(logger, now, "ConvertManifestToDesign")
+
+	if ch, ok := identifiedFile.ParsedFile.(*chart.Chart); ok && (err == nil || manifest == "") {
+		now = time.Now()
+		disabled := disabledHelmComponents(ch, manifest, registry, logger)
+		trackTime(logger, now, "FindDisabledHelmResources")
+
+		// A chart can have every resource disabled and still be worth importing.
+		if len(disabled) > 0 && manifest == "" {
+			err = nil
+		}
+		design.Components = append(design.Components, disabled...)
+	}
 
 	if err != nil {
 		return emptyDesign, "", err

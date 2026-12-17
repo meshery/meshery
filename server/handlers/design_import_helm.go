@@ -9,13 +9,20 @@ import (
 	"sync"
 	"time"
 
+	pCore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshkit/files"
+	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta2/component"
 	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 )
+
+// Check the budget between renders. The normal import is always kept.
+const disabledHelmSearchLimit = 20 * time.Second
 
 type helmResourceID struct {
 	APIVersion string `yaml:"apiVersion"`
@@ -24,6 +31,30 @@ type helmResourceID struct {
 		Name      string `yaml:"name"`
 		Namespace string `yaml:"namespace"`
 	} `yaml:"metadata"`
+}
+
+// Mark optional resources ignored so that export and deploy leave them out.
+func disabledHelmComponents(ch *chart.Chart, manifest string, reg *registry.RegistryManager, log logger.Handler) []*component.ComponentDefinition {
+	warn := func(err error) {
+		if err != nil && log != nil {
+			log.Warn(fmt.Errorf("some disabled resources of the Helm chart were not imported: %w", err))
+		}
+	}
+
+	disabled, err := disabledHelmResources(ch, manifest, disabledHelmSearchLimit)
+	warn(err)
+	if disabled == "" {
+		return nil
+	}
+
+	design, err := pCore.NewPatternFileFromK8sManifest(disabled, "", true, reg)
+	warn(err)
+	for _, comp := range design.Components {
+		status := component.Ignored
+		comp.Status = &status
+	}
+
+	return design.Components
 }
 
 // Try each setting on its own. A switch that replaces or reconfigures an
