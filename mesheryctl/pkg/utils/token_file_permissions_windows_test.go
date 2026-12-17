@@ -491,8 +491,8 @@ func TestWriteTokenFileFallbackPreservesACLError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected fallback ACL verification to fail")
 	}
-	if code := meshErrors.GetCode(err); code != ErrVerifyTokenFileACLCode {
-		t.Fatalf("expected error code %s, got %s", ErrVerifyTokenFileACLCode, code)
+	if code := meshErrors.GetCode(err); code != "mesheryctl-1282" {
+		t.Fatalf("expected error code mesheryctl-1282, got %s", code)
 	}
 	if !strings.Contains(err.Error(), path) {
 		t.Fatalf("expected error to preserve token path %q: %v", path, err)
@@ -1142,7 +1142,7 @@ func TestVerifyTokenFileACLReturnsMeshKitError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected verifyTokenFileACL to fail for insecure file")
 	}
-	if code := meshErrors.GetCode(err); code != ErrVerifyTokenFileACLCode {
-		t.Fatalf("expected error code %s, got %s", ErrVerifyTokenFileACLCode, code)
+	if code := meshErrors.GetCode(err); code != "mesheryctl-1282" {
+		t.Fatalf("expected error code mesheryctl-1282, got %s", code)
 	}
 }
