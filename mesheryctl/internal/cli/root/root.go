@@ -43,7 +43,6 @@ import (
 	logrus "github.com/sirupsen/logrus"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -248,109 +247,19 @@ func initConfig() {
 	}
 }
 
-// structuredOutputRequested reports whether the command line asks for machine
-// readable output, in which case diagnostics must go to stderr so stdout stays
-// parseable.
-//
-// It reads os.Args rather than the parsed flags because -o belongs to the leaf
-// command and this runs before RunE. That means it has to follow pflag's own
-// rules: the last occurrence wins, `--` ends flag parsing, and a shorthand
-// value may be attached (-ojson) or part of a cluster (-vo json).
+// Cobra parses flags before running OnInitialize. Look up the selected
+// command so -o is interpreted according to its own flags (it can also
+// mean a file path or organization ID).
 func structuredOutputRequested(args []string) bool {
-	var format string
-	for i := 0; i < len(args); i++ {
-		// Everything after `--` is positional, even when it looks like a flag,
-		// so `mesheryctl ... -- -o json` must not route diagnostics to stderr.
-		if args[i] == "--" {
-			break
-		}
-		if value, ok := outputFormatValue(args, &i, args[i]); ok {
-			format = value
-		}
+	cmd, _, err := RootCmd.Find(args)
+	if err != nil {
+		return false
 	}
-	return isStructuredFormat(format)
-}
-
-// outputFormatValue reports whether arg selects the output format flag and
-// returns its value, advancing i past a value written as the next argument.
-func outputFormatValue(args []string, i *int, arg string) (string, bool) {
-	const long, short = "--output-format", "o"
-
-	switch {
-	case arg == long:
-		return followingValue(args, i)
-	case strings.HasPrefix(arg, long+"="):
-		return strings.TrimPrefix(arg, long+"="), true
-	case strings.HasPrefix(arg, "--"), !strings.HasPrefix(arg, "-"), len(arg) < 2:
-		// Not a shorthand flag, so it cannot carry the value.
-		return "", false
+	output := cmd.Flags().Lookup("output-format")
+	if output == nil || !output.Changed {
+		return false
 	}
-
-	// A shorthand cluster. pflag gives the rest of the cluster to the first
-	// shorthand that takes a value, so only shorthands before that one are flags
-	// of their own: `-vo json` is -v then -o, while `-ttoken.json` is -t with the
-	// value `token.json` and carries no -o at all. Scanning for any `o` in the
-	// cluster would read a value such as `token.json` as a flag and lose a real
-	// -o written earlier on the command line.
-	cluster := strings.TrimPrefix(arg, "-")
-	for index := 0; index < len(cluster); index++ {
-		if cluster[index] != short[0] {
-			if !isBoolShorthand(cluster[index]) {
-				return "", false
-			}
-			continue
-		}
-
-		rest := cluster[index+1:]
-		if strings.HasPrefix(rest, "=") {
-			// `-o=` is an explicitly empty value, not an invitation to consume
-			// the next argument.
-			return strings.TrimPrefix(rest, "="), true
-		}
-		if rest != "" {
-			return rest, true
-		}
-		return followingValue(args, i)
-	}
-
-	return "", false
-}
-
-// isBoolShorthand reports whether ch names a shorthand flag that takes no value,
-// and so can be followed by another shorthand in the same cluster. It looks the
-// shorthand up across the command tree (cobra adds -h lazily, so it is listed
-// explicitly); any other shorthand consumes the remainder of the cluster.
-func isBoolShorthand(ch byte) bool {
-	if ch == 'h' {
-		return true
-	}
-	found := false
-	var walk func(*cobra.Command)
-	walk = func(cmd *cobra.Command) {
-		visit := func(f *pflag.Flag) {
-			if f.Shorthand == string(ch) && f.NoOptDefVal != "" {
-				found = true
-			}
-		}
-		cmd.Flags().VisitAll(visit)
-		cmd.PersistentFlags().VisitAll(visit)
-		for _, c := range cmd.Commands() {
-			walk(c)
-		}
-	}
-	walk(RootCmd)
-	return found
-}
-
-func followingValue(args []string, i *int) (string, bool) {
-	if *i+1 >= len(args) || args[*i+1] == "--" {
-		return "", false
-	}
-	*i++
-	return args[*i], true
-}
-
-func isStructuredFormat(format string) bool {
+	format := output.Value.String()
 	return strings.EqualFold(format, "json") || strings.EqualFold(format, "yaml")
 }
 
@@ -364,7 +273,7 @@ func setupLogger() {
 	}
 
 	utils.Log = mesheryctllogger.GetMeshkitLogger(logLevel)
-	if structuredOutputRequested(os.Args) || connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
+	if structuredOutputRequested(os.Args[1:]) || connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
 		utils.Log.UpdateLogOutput(os.Stderr)
 	}
 }
