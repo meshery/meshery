@@ -2,6 +2,8 @@ import type { TimeWindow } from './types';
 
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const timeMacroReference = /\$\{(__\w+)\}|\$(__\w+)/g;
+
 function timeMacros(window: TimeWindow): Record<string, string> {
   const step = Math.max(1, window.step);
   const rangeSec = Math.max(1, window.end - window.start);
@@ -120,7 +122,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
   if (!/\$\{?__/.test(expr)) return expr;
   const macros = timeMacros(window);
   const expand = (token: string) =>
-    token.replace(/\$\{(__\w+)\}|\$(__\w+)/g, (ref, braced, bare, offset) => {
+    token.replace(timeMacroReference, (ref, braced, bare, offset) => {
       let start = offset;
       while (token[start - 1] === '\\') start--;
       if (token[0] !== '`' && (offset - start) % 2 === 1) return ref;
@@ -159,7 +161,7 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
     } else {
       tokens[i] = expand(token);
       if (call?.arg === 5 && call.replacement !== undefined && isString) {
-        const replacement = tokens[call.replacement];
+        const replacement = tokens[call.replacement]!;
         tokens[call.replacement] = expandReplacement(replacement, expand, captureNames(tokens[i]));
       }
     }
@@ -168,47 +170,175 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
   return tokens.join('');
 }
 
+export type RenderCustomAll = (
+  quote: string,
+  withWindow: (source: string) => string,
+) => { value: string; regex: string; pattern: boolean };
+export type VariableValues = Record<string, string | RenderCustomAll>;
+
+export function interpolate<T>(
+  source: string,
+  references: RegExp,
+  replacement: (match: RegExpExecArray) => (string | T)[],
+): (string | T)[] {
+  const parts: (string | T)[] = [];
+  let offset = 0;
+  for (const match of source.matchAll(references)) {
+    if (match.index > offset) parts.push(source.slice(offset, match.index));
+    parts.push(...replacement(match));
+    offset = match.index + match[0].length;
+  }
+  if (offset < source.length) parts.push(source.slice(offset));
+  return parts;
+}
+
+export function variableReferences(names: readonly string[], nested = false): RegExp {
+  const known =
+    [...names]
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRegExp)
+      .join('|') || '(?!)';
+  const bracedFormat = nested ? 'regex' : '[^}]+';
+  const bracketFormat = nested ? 'regex' : '[^\\]]+';
+  return new RegExp(
+    `\\$\\{(${known})(?::(${bracedFormat}))?\\}|\\[\\[(${known})(?::(${bracketFormat}))?\\]\\]|\\$(${known})\\b`,
+    'g',
+  );
+}
+
+function quoteRegexPattern(regex: string, quote: string): string {
+  const pattern = regex.replace(
+    /["'`\p{Cc}]/gu,
+    (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`,
+  );
+  return quote === '"' || quote === "'" ? pattern.replaceAll('\\', '\\\\') : pattern;
+}
+
+export function quotedRegexValue(value: string, quote: string): string {
+  return quoteRegexPattern(escapeRegExp(value), quote);
+}
+
 /** Resolve time macros and template variables in a Grafana dashboard query. */
-export function resolveExpr(
-  expr: string,
-  varValues: Record<string, string>,
-  window: TimeWindow,
-): string {
+export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
+  if (!expr.includes('$') && !expr.includes('[[')) return expr;
+  const known = variableReferences(Object.keys(varValues));
+  const unknown = /\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g;
+  const references = new RegExp(known.source + '|' + unknown.source, 'g');
+  if (expr.search(references) === -1 && expr.search(timeMacroReference) === -1) return expr;
+  const macros = timeMacros(window);
   let out = expr;
-  for (const [macro, value] of Object.entries(timeMacros(window))) {
+  for (const [macro, value] of Object.entries(macros)) {
     out = out
       .split(macro)
       .join(value)
       .split(`\${${macro.slice(1)}}`)
       .join(value);
   }
-
-  // A variable that resolves to a regex — the match-all `.*` (unset / "All") or a
-  // multi-value alternation `a|b` — is only meaningful inside a regex matcher.
-  // Dashboards frequently use an exact matcher (e.g. `cluster="$cluster"`), which
-  // would become `cluster=".*"` and match the literal string `.*` (returning no
-  // data). Upgrade `=`/`!=` to `=~`/`!~` for matchers referencing such variables
-  // before substituting, so the query returns data as Grafana would.
+  const ordinary: { ref: RegExp; value: string; pattern: boolean }[] = [];
+  const custom = new Map<string, RenderCustomAll>();
   for (const [name, value] of Object.entries(varValues)) {
-    if (value !== '.*' && !value.includes('|')) continue; // concrete single value: leave `=` as-is
-    const n = escapeRegExp(name);
-    const ref = `(?:\\$\\{${n}(?::[^}]+)?\\}|\\[\\[${n}(?::[^\\]]+)?\\]\\]|\\$${n}\\b)`;
-    const exactMatcher = new RegExp(`([a-zA-Z_]\\w*)\\s*(!?=)(?!~)\\s*("[^"]*${ref}[^"]*")`, 'g');
-    out = out.replace(
-      exactMatcher,
-      (_m, label, op, quoted) => `${label}${op === '=' ? '=~' : '!~'}${quoted}`,
+    if (typeof value === 'string') {
+      const pattern = value === '.*' || value.includes('|');
+      ordinary.push({ ref: variableReferences([name]), value, pattern });
+    } else {
+      custom.set(name, value);
+    }
+  }
+  const customRefs = variableReferences([...custom.keys()]);
+  const remaining = new RegExp(customRefs.source + '|' + unknown.source, 'g');
+  const withWindow = (source: string) =>
+    source.replace(
+      timeMacroReference,
+      (ref, braced, bare) => macros['$' + (braced ?? bare)] ?? ref,
     );
+
+  function customParts(source: string, quote: string) {
+    return interpolate(source, remaining, (match) => {
+      const render = custom.get(match[1] ?? match[3] ?? match[5]!);
+      return [render ? render(quote, withWindow) : { value: '.*', regex: '.*', pattern: true }];
+    });
   }
 
-  // Known template variables: ${name}, $name, [[name]] / [[name:format]].
-  for (const [name, value] of Object.entries(varValues)) {
-    const n = escapeRegExp(name);
-    const re = new RegExp(`\\$\\{${n}(?::[^}]+)?\\}|\\[\\[${n}(?::[^\\]]+)?\\]\\]|\\$${n}\\b`, 'g');
-    out = out.replace(re, value);
-  }
+  const textOf = (part: string | { value: string }) =>
+    typeof part === 'string' ? part : part.value;
+  const regexOf = (part: string | { regex: string }) =>
+    typeof part === 'string' ? part : part.regex;
+  const braceCustomRefs = (source: string) =>
+    source.replace(
+      customRefs,
+      (_, braced, _format, bracketed, _bracketFormat, bare) =>
+        '${' + (braced ?? bracketed ?? bare) + '}',
+    );
+  const substituteOrdinary = (source: string) => {
+    let text = braceCustomRefs(source);
+    for (const { ref, value } of ordinary) text = text.replace(ref, () => braceCustomRefs(value));
+    return text;
+  };
 
-  // Any leftover non-macro variable -> match-all, so the query still runs.
-  out = out.replace(/\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g, '.*');
+  const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
+  const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';
+  const gap = '\\s*(?:#[^\\r\\n]*[\\r\\n]\\s*)*';
+  // Always consume the whole label, even when no exact matcher follows it.
+  const matcher = `(?<name>${label})(?:(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral}))?`;
+  const fragments = new RegExp([matcher, '#[^\\r\\n]*', unknown.source].join('|'), 'g');
+  return interpolate(out, fragments, (match) => {
+    const { name = '', before, op, after, quoted = '' } = match.groups!;
+    const source = match[0];
+    if (!op) {
+      if (source.startsWith('#') || source.search(references) === -1) return [source];
+      const quote = /^["'\x60]/.test(source) ? source[0]! : '';
+      const expand = (text: string) =>
+        customParts(substituteOrdinary(text), quote).map(textOf).join('');
+      return [quote ? expand(source) : source.replace(references, expand)];
+    }
+    const ordinaryName = substituteOrdinary(name);
+    const resolvedName = customParts(ordinaryName, name[0]!).map(textOf).join('');
+    const quote = quoted[0]!;
+    const body = quoted.slice(1, -1);
+    const prefix = resolvedName + before;
+    const regexOp = op === '=' ? '=~' : '!~';
+    const ordinaryBody = substituteOrdinary(body);
+    if (ordinaryName.search(customRefs) === -1 && ordinaryBody.search(customRefs) === -1) {
+      const bareLabel = /[a-zA-Z_]\d*$/.test(name) && !before?.trim() && !after?.trim();
+      const operand = bareLabel ? /^"([^"]*)"/.exec(quoted)?.[1] : undefined;
+      const upgrade =
+        operand !== undefined &&
+        ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
+      const value = ordinaryBody.replace(unknown, '.*');
+      return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
+    }
 
-  return out;
+    let saved: (string | { value: string })[] = [body];
+    for (const { ref, value, pattern } of ordinary) {
+      saved = saved.flatMap((part) =>
+        typeof part === 'string'
+          ? interpolate(part, ref, () => [pattern ? { value } : value])
+          : [{ value: part.value.replace(ref, () => value) }],
+      );
+    }
+    const parts = saved.flatMap((part) => {
+      if (typeof part === 'string') return customParts(part, quote);
+      const nested = customParts(part.value, '"');
+      const value = nested.map(textOf).join('');
+      const pattern = nested.map(regexOf).join('');
+      const regex =
+        quote === '"' ? pattern : quoteRegexPattern(stringValue('"' + pattern + '"'), quote);
+      return [{ value, regex, pattern: true }];
+    });
+    const upgrade = parts.some((part) => typeof part !== 'string' && part.pattern);
+    if (!upgrade) return [prefix + op + after + quote + parts.map(textOf).join('') + quote];
+
+    let fixed = '';
+    let result = '';
+    const literal = () => quotedRegexValue(stringValue(quote + fixed + quote), quote);
+    for (const part of parts) {
+      if (typeof part === 'string' || !part.pattern) {
+        fixed += textOf(part);
+      } else {
+        result += literal() + (parts.length === 1 ? part.regex : '(' + part.regex + ')');
+        fixed = '';
+      }
+    }
+    return [prefix + regexOp + after + quote + result + literal() + quote];
+  }).join('');
 }
