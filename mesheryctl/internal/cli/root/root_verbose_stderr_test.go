@@ -37,6 +37,17 @@ func TestStructuredOutputRequested(t *testing.T) {
 		{"short equals form", []string{"mesheryctl", "environment", "list", "-o=yaml"}, true},
 		{"human format", []string{"mesheryctl", "environment", "list", "-o", "table"}, false},
 		{"dangling flag", []string{"mesheryctl", "environment", "list", "-o"}, false},
+		{"attached shorthand json", []string{"mesheryctl", "environment", "list", "-ojson"}, true},
+		{"attached shorthand yaml", []string{"mesheryctl", "environment", "list", "-oyaml"}, true},
+		{"attached shorthand human format", []string{"mesheryctl", "environment", "list", "-otable"}, false},
+		{"shorthand cluster with verbose", []string{"mesheryctl", "environment", "list", "-vo", "json"}, true},
+		{"attached shorthand cluster", []string{"mesheryctl", "environment", "list", "-vojson"}, true},
+		{"uppercase format", []string{"mesheryctl", "environment", "list", "-o", "JSON"}, true},
+		{"uppercase equals form", []string{"mesheryctl", "environment", "list", "--output-format=YAML"}, true},
+		{"mixed case attached shorthand", []string{"mesheryctl", "environment", "list", "-oYaMl"}, true},
+		{"last occurrence wins", []string{"mesheryctl", "environment", "list", "-o", "json", "-o", "table"}, false},
+		{"flags after the terminator are positional", []string{"mesheryctl", "environment", "list", "--", "-o", "json"}, false},
+		{"no short flag letter", []string{"mesheryctl", "environment", "list", "-v"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -50,25 +61,37 @@ func TestStructuredOutputRequested(t *testing.T) {
 func TestVerboseLogsGoToStderrWithStructuredOutput(t *testing.T) {
 	const child = "MESHERYCTL_VERBOSE_STDERR_TEST_CHILD"
 	if os.Getenv(child) == "1" {
-		os.Args = []string{"mesheryctl", "environment", "list", "-o", "json", "--verbose"}
+		os.Args = append([]string{"mesheryctl", "environment", "list"}, strings.Fields(os.Getenv(child+"_ARGS"))...)
 		verbose = true
 		setupLogger()
 		utils.Log.Debug("verbose diagnostic on stderr")
 		os.Exit(0)
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestVerboseLogsGoToStderrWithStructuredOutput$")
-	cmd.Env = append(os.Environ(), child+"=1")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("verbose logging child failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr.Bytes())
-	}
-	if strings.Contains(string(stdout), "verbose diagnostic on stderr") {
-		t.Fatalf("expected verbose diagnostics on stderr, got them on stdout: %q", stdout)
-	}
-	if !strings.Contains(stderr.String(), "verbose diagnostic on stderr") {
-		t.Fatalf("expected verbose diagnostics on stderr, got %q", stderr.String())
+	for _, tt := range []struct {
+		name string
+		args string
+	}{
+		{"separate value", "-o json --verbose"},
+		{"attached shorthand value", "-ojson --verbose"},
+		{"uppercase value", "-o JSON --verbose"},
+		{"long flag", "--output-format=json --verbose"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestVerboseLogsGoToStderrWithStructuredOutput$")
+			cmd.Env = append(os.Environ(), child+"=1", child+"_ARGS="+tt.args)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("verbose logging child failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr.Bytes())
+			}
+			if strings.Contains(string(stdout), "verbose diagnostic on stderr") {
+				t.Fatalf("expected verbose diagnostics on stderr, got them on stdout: %q", stdout)
+			}
+			if !strings.Contains(stderr.String(), "verbose diagnostic on stderr") {
+				t.Fatalf("expected verbose diagnostics on stderr, got %q", stderr.String())
+			}
+		})
 	}
 }

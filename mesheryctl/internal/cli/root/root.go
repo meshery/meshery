@@ -250,26 +250,66 @@ func initConfig() {
 // structuredOutputRequested reports whether the command line asks for machine
 // readable output, in which case diagnostics must go to stderr so stdout stays
 // parseable.
+//
+// It reads os.Args rather than the parsed flags because -o belongs to the leaf
+// command and this runs before RunE. That means it has to follow pflag's own
+// rules: the last occurrence wins, `--` ends flag parsing, and a shorthand
+// value may be attached (-ojson) or part of a cluster (-vo json).
 func structuredOutputRequested(args []string) bool {
-	for i, arg := range args {
-		switch arg {
-		case "--output-format", "-o":
-			if i+1 < len(args) && isStructuredFormat(args[i+1]) {
-				return true
-			}
-		default:
-			for _, prefix := range []string{"--output-format=", "-o="} {
-				if strings.HasPrefix(arg, prefix) && isStructuredFormat(strings.TrimPrefix(arg, prefix)) {
-					return true
-				}
-			}
+	var format string
+	for i := 0; i < len(args); i++ {
+		// Everything after `--` is positional, even when it looks like a flag,
+		// so `mesheryctl ... -- -o json` must not route diagnostics to stderr.
+		if args[i] == "--" {
+			break
+		}
+		if value, ok := outputFormatValue(args, &i, args[i]); ok {
+			format = value
 		}
 	}
-	return false
+	return isStructuredFormat(format)
+}
+
+// outputFormatValue reports whether arg selects the output format flag and
+// returns its value, advancing i past a value written as the next argument.
+func outputFormatValue(args []string, i *int, arg string) (string, bool) {
+	const long, short = "--output-format", "o"
+
+	switch {
+	case arg == long:
+		return followingValue(args, i)
+	case strings.HasPrefix(arg, long+"="):
+		return strings.TrimPrefix(arg, long+"="), true
+	case strings.HasPrefix(arg, "--"), !strings.HasPrefix(arg, "-"), len(arg) < 2:
+		// Not a shorthand flag, so it cannot carry the value.
+		return "", false
+	}
+
+	// A shorthand cluster. pflag consumes the rest of the cluster as the value
+	// of the first shorthand that takes one, which is -o here; `-vo json`
+	// therefore reaches this point as `-vo` followed by `json`.
+	cluster := strings.TrimPrefix(arg, "-")
+	index := strings.IndexByte(cluster, short[0])
+	if index < 0 {
+		return "", false
+	}
+	rest := strings.TrimPrefix(cluster[index+len(short):], "=")
+	if rest != "" {
+		return rest, true
+	}
+	return followingValue(args, i)
+}
+
+func followingValue(args []string, i *int) (string, bool) {
+	if *i+1 >= len(args) || args[*i+1] == "--" {
+		return "", false
+	}
+	*i++
+	return args[*i], true
 }
 
 func isStructuredFormat(format string) bool {
-	return format == "json" || format == "yaml"
+	return strings.EqualFold(format, "json") || strings.EqualFold(format, "yaml")
 }
 
 func setupLogger() {
