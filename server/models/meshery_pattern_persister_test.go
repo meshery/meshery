@@ -836,42 +836,84 @@ func TestCloneMesheryPattern_InsertsNewRow(t *testing.T) {
 }
 
 func TestCloneMesheryPattern_PreservesCustomMetadata(t *testing.T) {
-	db, mpp := newPatternPersisterTestDB(t)
+	tests := []struct {
+		name        string
+		patternFile string
+		parse       func([]byte, interface{}) error
+	}{
+		{
+			name:        "JSON",
+			patternFile: `{"name":"original","schemaVersion":"designs.meshery.io/v1beta1","components":[],"metadata":{"owner":"x","buildId":42},"customTopLevel":{"enabled":true}}`,
+			parse:       json.Unmarshal,
+		},
+		{
+			name: "YAML",
+			patternFile: `name: original
+schemaVersion: designs.meshery.io/v1beta1
+components: []
+metadata:
+  owner: x
+  buildId: 42
+customTopLevel:
+  enabled: true
+`,
+			parse: encoding.Unmarshal,
+		},
+	}
 
-	id := uuid.Must(uuid.NewV4())
-	source := &MesheryPattern{
-		ID:          &id,
-		Name:        "original",
-		CreatedAt:   &persisterTestCreatedAt,
-		PatternFile: `{"name":"original","schemaVersion":"designs.meshery.io/v1beta1","components":[],"metadata":{"owner":"x","buildId":42}}`,
-		Visibility:  Private,
-	}
-	if err := db.Create(source).Error; err != nil {
-		t.Fatalf("seed source: %v", err)
-	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
 
-	if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "copy"}); err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+			id := uuid.Must(uuid.NewV4())
+			source := &MesheryPattern{
+				ID:          &id,
+				Name:        "original",
+				CreatedAt:   &persisterTestCreatedAt,
+				PatternFile: tc.patternFile,
+				Visibility:  Private,
+			}
+			if err := db.Create(source).Error; err != nil {
+				t.Fatalf("seed source: %v", err)
+			}
 
-	var clone MesheryPattern
-	if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
-		t.Fatalf("load clone: %v", err)
-	}
+			if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "copy"}); err != nil {
+				t.Fatalf("clone: %v", err)
+			}
 
-	var doc map[string]interface{}
-	if err := json.Unmarshal([]byte(clone.PatternFile), &doc); err != nil {
-		t.Fatalf("parse clone pattern file: %v", err)
-	}
-	metadata, ok := doc["metadata"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("clone metadata = %v, want map", doc["metadata"])
-	}
-	if metadata["owner"] != "x" {
-		t.Errorf("clone metadata.owner = %v, want %q", metadata["owner"], "x")
-	}
-	if metadata["buildId"] != float64(42) {
-		t.Errorf("clone metadata.buildId = %v, want 42", metadata["buildId"])
+			var clone MesheryPattern
+			if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
+				t.Fatalf("load clone: %v", err)
+			}
+
+			var doc map[string]interface{}
+			if err := tc.parse([]byte(clone.PatternFile), &doc); err != nil {
+				t.Fatalf("parse clone pattern file: %v", err)
+			}
+			metadata, ok := doc["metadata"].(map[string]interface{})
+			if !ok {
+				t.Fatalf("clone metadata = %v, want map", doc["metadata"])
+			}
+			if metadata["owner"] != "x" {
+				t.Errorf("clone metadata.owner = %v, want %q", metadata["owner"], "x")
+			}
+			if buildID, ok := metadata["buildId"].(float64); ok {
+				if buildID != 42 {
+					t.Errorf("clone metadata.buildId = %v, want 42", metadata["buildId"])
+				}
+			} else if metadata["buildId"] != 42 {
+				t.Errorf("clone metadata.buildId = %v, want 42", metadata["buildId"])
+			}
+			if _, ok := doc["customTopLevel"].(map[string]interface{}); !ok {
+				t.Errorf("clone customTopLevel = %v, want map", doc["customTopLevel"])
+			}
+			if doc["name"] != "copy" {
+				t.Errorf("clone design name = %v, want copy", doc["name"])
+			}
+			if doc["id"] != clone.ID.String() {
+				t.Errorf("clone design id = %v, want %s", doc["id"], clone.ID)
+			}
+		})
 	}
 }
 
