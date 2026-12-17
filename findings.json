@@ -1,0 +1,4 @@
+{
+	"findings": [],
+	"summary": "Change from workspace.OrganizationID.String() to utils.FormatUUID(workspace.OrganizationID, \"N/A\") is complete; tests pass; no stale documentation or lint issues remain"
+}
