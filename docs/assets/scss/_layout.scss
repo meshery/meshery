@@ -104,17 +104,6 @@ ol {
   }
 }
 
-// Hide the span initially
-.social__link .footer-icons-text {
-  display: none;
-}
-
-/* Show the span when hovering over the link */
-.social__link:hover .footer-icons-text {
-  display: block;
-}
-
-
 .main-container {
   padding: var(--navbar-height) 4.4rem 3.5rem;
   overflow-x: auto;

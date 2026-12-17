@@ -10,6 +10,7 @@ import { Keys } from '@meshery/schemas/permissions';
 import { DefaultTableCell, SortableTableCell } from '../connections/common/index';
 import TooltipIcon from './TooltipIcon';
 import { ActionsBox } from './Filters.styled';
+import { getFilterCatalogAction } from './filterConfig';
 
 type BuildFiltersColumnsArgs = {
   filters: any[];
@@ -127,6 +128,7 @@ export function buildFiltersColumns({
         customBodyRender: function CustomBody(_, tableMeta) {
           const rowData = filters[tableMeta.rowIndex];
           const visibility = filters[tableMeta.rowIndex]?.visibility;
+          const catalogAction = getFilterCatalogAction({ canPublishFilter, visibility });
           return (
             <ActionsBox
               sx={{
@@ -171,24 +173,24 @@ export function buildFiltersColumns({
               >
                 <InfoOutlinedIcon data-cy="information-button" />
               </TooltipIcon>
-              {canPublishFilter &&
-                (visibility !== VISIBILITY.PUBLISHED ? (
-                  <TooltipIcon
-                    title="Publish"
-                    onClick={(ev) => handlePublishModal(ev, rowData)}
-                    permissionKey={Keys.CatalogManagementPublishWasmFilter}
-                  >
-                    <PublicIcon fill="#F91313" data-cy="publish-button" />
-                  </TooltipIcon>
-                ) : (
-                  <TooltipIcon
-                    title="Unpublish"
-                    onClick={(ev) => handleUnpublishModal(ev, rowData)?.()}
-                    permissionKey={Keys.CatalogManagementUnpublishWasmFilter}
-                  >
-                    <PublicIcon fill="#F91313" data-cy="unpublish-button" />
-                  </TooltipIcon>
-                ))}
+              {catalogAction === 'publish' && (
+                <TooltipIcon
+                  title="Publish"
+                  onClick={(ev) => handlePublishModal(ev, rowData)}
+                  permissionKey={Keys.CatalogManagementPublishWasmFilter}
+                >
+                  <PublicIcon fill="#F91313" data-cy="publish-button" />
+                </TooltipIcon>
+              )}
+              {catalogAction === 'unpublish' && (
+                <TooltipIcon
+                  title="Unpublish"
+                  onClick={(ev) => handleUnpublishModal(ev, rowData)()}
+                  permissionKey={Keys.CatalogManagementUnpublishWasmFilter}
+                >
+                  <PublicIcon fill="#F91313" data-cy="unpublish-button" />
+                </TooltipIcon>
+              )}
             </ActionsBox>
           );
         },

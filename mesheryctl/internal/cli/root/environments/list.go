@@ -69,6 +69,7 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		environmentListFlagsProvided.OrgID = strings.TrimSpace(environmentListFlagsProvided.OrgID)
 		if environmentListFlagsProvided.OrgID == "" {
 			errMsg := "[ orgId ] isn't specified\n\n" + listUsageMsg
 			return utils.ErrInvalidArgument(errors.New(errMsg))
