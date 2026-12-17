@@ -42,7 +42,6 @@ categories: [%s]
 
 `
 
-
 // longFooterMarker starts the trailing "Find more information at ..." line that
 // some commands append to their Long description. It is matched without the
 // colon because some commands (e.g. model/delete.go) omit it.
@@ -229,7 +228,7 @@ func GenMarkdownCustom(cmd *cobra.Command, w io.Writer, manuallyAddedContent map
 
 	buf.WriteString("# " + name + "\n\n")
 	buf.WriteString(cmd.Short + "\n\n")
-	
+
 	if len(cmd.Long) > 0 {
 		buf.WriteString("## Synopsis\n\n")
 		// The long description doubles as the synopsis, so drop the
