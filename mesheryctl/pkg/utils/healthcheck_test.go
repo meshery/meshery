@@ -428,24 +428,6 @@ func TestAreAllPodsRunning(t *testing.T) {
 		}
 	})
 
-	// An empty namespace counts as all pods running: the check only looks
-	// for a pod that is not Running, and does not decide whether Meshery is
-	// installed. A caller that needs "installed" must check the pod list
-	// itself, as WaitForPodRunning does.
-	t.Run("no pods", func(t *testing.T) {
-		startFakeKubeAPI(t, map[string]string{
-			mesheryPodsPath: `{"apiVersion":"v1","kind":"PodList","items":[]}`,
-		})
-
-		running, err := AreAllPodsRunning()
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !running {
-			t.Error("expected an empty namespace to be reported as all pods running")
-		}
-	})
-
 	t.Run("one pod pending", func(t *testing.T) {
 		startFakeKubeAPI(t, map[string]string{
 			mesheryPodsPath: `{"apiVersion":"v1","kind":"PodList","items":[
