@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path"
@@ -283,6 +282,13 @@ func main() {
 
 	// Local remote provider is initalized here.
 	lProv.Initialize()
+	// Initialize leaves the extension list empty; bring back what was installed
+	// before the last restart so it matches the stored capabilities. A failure
+	// is not fatal: installing and removing extensions retry the restore and
+	// refuse to run until it succeeds.
+	if err := lProv.RestoreExtensions(); err != nil {
+		log.Warn(err)
+	}
 
 	hc := &models.HandlerConfig{
 		Providers:              provs,
@@ -356,91 +362,26 @@ func main() {
 	// provider - an enforced deployment pinned to nothing, which redirects in a
 	// loop rather than failing closed.
 	providerEnvVar := strings.TrimSpace(viper.GetString(constants.ProviderENV))
-	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString("PROVIDER_BASE_URLS"), ", \t\n\r")
-	for _, providerurl := range RemoteProviderURLs {
-		parsedURL, err := url.Parse(providerurl)
-		if err != nil {
-			log.Error(ErrInvalidURLSkippingProvider(providerurl))
-			continue
-		}
-		cp := &models.RemoteProvider{
-			RemoteProviderURL:             parsedURL.String(),
-			RefCookieName:                 parsedURL.Host + "_ref",
-			SessionName:                   parsedURL.Host,
-			TokenStore:                    make(map[string]string),
-			LoginCookieDuration:           1 * time.Hour,
-			SessionPreferencePersister:    &models.SessionPreferencePersister{DB: dbHandler},
-			UserCapabilitiesPersister:     &models.UserCapabilitiesPersister{DB: dbHandler},
-			ProviderVersion:               version,
-			SmiResultPersister:            &models.SMIResultsPersister{DB: dbHandler},
-			GenericPersister:              dbHandler,
-			EventsPersister:               &models.EventsPersister{DB: dbHandler, Log: log},
-			Log:                           log,
-			CookieDuration:                24 * time.Hour,
-			MeshsyncDefaultDeploymentMode: meshsyncDefaultDeploymentMode,
-		}
-
-		// Initialize stamps the minimum addressable metadata
-		// (ProviderType, ProviderURL, fallback ProviderName=host) so the
-		// provider is renderable in /api/providers immediately. The
-		// capabilities HTTP probe runs later, concurrently, via
-		// ProviderTracker.VerifyAll - a single unreachable remote can no
-		// longer block server startup or the provider chooser.
-		cp.Initialize()
-
-		// Pick a registration key that survives two failure modes:
-		//   1. /capabilities has not been probed yet (or will fail at
-		//      probe time), so cp.Name() is the URL host fallback that
-		//      Initialize stamps. Two remotes sharing the same host
-		//      would collide - the parsed URL keeps each addressable.
-		//   2. Two configured URLs report the SAME canonical name from
-		//      /capabilities once the probe lands (for example, both
-		//      cloud.meshery.io and cloud.acme.io currently return
-		//      "Meshery"). Since we now key by the host-fallback name
-		//      before the probe, the name collision shows up later, in
-		//      VerifyAll; but at registration time we already disambiguate
-		//      by URL host so both entries reach the tracker.
-		// On collision (same host or same fallback name) we re-key the
-		// earlier entry by its URL host and let the new entry claim the
-		// canonical name. This preserves the historical "last URL wins
-		// the canonical name" routing that integrations rely on (e.g.
-		// tokens minted against cloud.acme.io expect the cookie value
-		// "Meshery" to resolve to cloud.acme.io regardless of the
-		// iteration order of PROVIDER_BASE_URLS), while still giving the
-		// re-keyed provider an addressable home in /api/providers.
-		key := cp.Name()
-		if key == "" {
-			key = parsedURL.Host
-			log.Warnf("remote provider at %q produced an empty Name() after Initialize; registering it under host %q so it remains addressable.", providerurl, key)
-		}
-		if existing, ok := provs[key]; ok {
-			existingHost := existing.GetProviderURL()
-			if u, err := url.Parse(existingHost); err == nil && u.Host != "" {
-				existingHost = u.Host
-			}
-			log.Warnf("provider name collision: %q is already registered for %q; re-keying the earlier entry as %q so both remain addressable, and giving the canonical name %q to %q. Ensure each remote provider's /capabilities returns a unique providerName.", key, existing.GetProviderURL(), existingHost, key, providerurl)
-			provs[existingHost] = existing
-			delete(provs, key)
-		}
-		provs[key] = cp
-	}
+	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString(constants.ProviderURLsENV), ", \t\n\r")
+	registerRemoteProviders(provs, RemoteProviderURLs, dbHandler, log, version, meshsyncDefaultDeploymentMode)
 
 	// Resolve PROVIDER before the tracker is built so an enforced remote
 	// can drop Local (and any other remotes) from the registration map.
 	// The tracker holds a reference to this map and snapshots statuses at
 	// construction; callers must finish populating it first.
-	resolveStart := time.Now()
-	resolvedProviderKey, providerResolved := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
-	if probeElapsed := time.Since(resolveStart); providerEnvVar != "" && probeElapsed > time.Second {
-		log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
-	}
-	if providerResolved {
+	if providerEnvVar != "" {
+		resolveStart := time.Now()
+		resolvedProviderKey, err := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
+		if probeElapsed := time.Since(resolveStart); probeElapsed > time.Second {
+			log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
+		}
+		if err != nil {
+			log.Error(err)
+			os.Exit(1)
+		}
 		providerEnvVar = resolvedProviderKey
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
-	} else if providerEnvVar != "" {
-		log.Error(fmt.Errorf("configured PROVIDER %q could not be resolved to any registered provider; refusing to start with the provider chooser (which would include the unauthenticated Local Provider). Set PROVIDER to a registered name, or unset it to keep the chooser", providerEnvVar))
-		os.Exit(1)
 	}
 
 	// Remaining providers are registered. Build the tracker now and kick off

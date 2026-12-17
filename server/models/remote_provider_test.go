@@ -218,16 +218,20 @@ func TestRemoteProviderMarkAllEventsReadCancelsWhileRefreshInFlight(t *testing.T
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for first token refresh")
 	}
-	refreshCall := activeTokenRefreshCall(t, provider, token)
+	_ = activeTokenRefreshCall(t, provider, token)
 
-	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	secondBaseCtx, cancelSecond := context.WithCancel(context.Background())
 	defer cancelSecond()
+	secondCtx := &doneObservedContext{
+		Context:  secondBaseCtx,
+		observed: make(chan struct{}),
+	}
 	secondDone := make(chan error, 1)
 	go func() {
 		secondDone <- provider.MarkAllEventsRead(secondCtx, token, uuid.Nil)
 	}()
 	select {
-	case <-refreshCall.waiterJoined:
+	case <-secondCtx.observed:
 		cancelSecond()
 	case <-time.After(time.Second):
 		cancelSecond()
@@ -257,8 +261,9 @@ func TestRemoteProviderMarkAllEventsReadCancelsWhileRefreshInFlight(t *testing.T
 	}
 }
 
-func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t *testing.T) {
+func TestRemoteProviderMarkAllEventsReadWaiterSucceedsAfterLeaderCancellation(t *testing.T) {
 	firstRefreshStarted := make(chan struct{})
+	releaseRefresh := make(chan struct{})
 	cleanup := make(chan struct{})
 	var refreshCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -273,10 +278,12 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 			if refreshCalls.Add(1) == 1 {
 				close(firstRefreshStarted)
 				select {
+				case <-releaseRefresh:
 				case <-r.Context().Done():
+					return
 				case <-cleanup:
+					return
 				}
-				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"token":"fresh-token"}`))
@@ -293,8 +300,12 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
 	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
 
-	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderBaseCtx, cancelLeader := context.WithCancel(context.Background())
 	defer cancelLeader()
+	leaderCtx := &doneObservedContext{
+		Context:  leaderBaseCtx,
+		observed: make(chan struct{}),
+	}
 	leaderDone := make(chan error, 1)
 	go func() {
 		leaderDone <- provider.MarkAllEventsRead(leaderCtx, token, uuid.Nil)
@@ -305,14 +316,23 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for leader token refresh")
 	}
-	refreshCall := activeTokenRefreshCall(t, provider, token)
+	select {
+	case <-leaderCtx.observed:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for leader to start waiting on refresh")
+	}
+	_ = activeTokenRefreshCall(t, provider, token)
 
+	waiterCtx := &doneObservedContext{
+		Context:  context.Background(),
+		observed: make(chan struct{}),
+	}
 	waiterDone := make(chan error, 1)
 	go func() {
-		waiterDone <- provider.MarkAllEventsRead(context.Background(), token, uuid.Nil)
+		waiterDone <- provider.MarkAllEventsRead(waiterCtx, token, uuid.Nil)
 	}()
 	select {
-	case <-refreshCall.waiterJoined:
+	case <-waiterCtx.observed:
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for second caller to join the in-flight refresh")
 	}
@@ -327,25 +347,27 @@ func TestRemoteProviderMarkAllEventsReadRetriesAfterRefreshLeaderCancellation(t 
 		t.Fatal("leader MarkAllEventsRead did not return after cancellation")
 	}
 
+	close(releaseRefresh)
 	select {
 	case err := <-waiterDone:
 		if err != nil {
 			t.Fatalf("waiter MarkAllEventsRead returned error: %v", err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("waiter MarkAllEventsRead did not retry after leader cancellation")
+		t.Fatal("waiter MarkAllEventsRead did not complete after shared refresh finished")
 	}
-	if got := refreshCalls.Load(); got != 2 {
-		t.Fatalf("refresh calls = %d, want 2", got)
+	if got := refreshCalls.Load(); got != 1 {
+		t.Fatalf("refresh calls = %d, want 1", got)
 	}
 }
 
 func activeTokenRefreshCall(t *testing.T, provider *RemoteProvider, token string) *tokenRefreshCall {
 	t.Helper()
 
+	refreshKey := tokenRefreshKey(token)
 	provider.TokenStoreMut.Lock()
 	defer provider.TokenStoreMut.Unlock()
-	call := provider.tokenRefreshes[token]
+	call := provider.refreshCalls[refreshKey]
 	if call == nil {
 		t.Fatal("expected an in-flight token refresh")
 	}
@@ -368,16 +390,21 @@ func TestRefreshTokenWaiterPreservesProviderRejectionAfterLeaderCancellation(t *
 	leaderErr := httputil.WithProviderStatus(context.Canceled, http.StatusTooManyRequests)
 	leaderErr = httputil.WithProviderRetryAfter(leaderErr, "17")
 	call := &tokenRefreshCall{
-		done:         make(chan struct{}),
-		waiterJoined: make(chan struct{}, 1),
+		done: make(chan struct{}),
 	}
 
+	refreshKey := tokenRefreshKey(token)
 	provider := newTestRemoteProvider(t, server.URL)
-	provider.tokenRefreshes = map[string]*tokenRefreshCall{
-		token: call,
+	provider.refreshCalls = map[[32]byte]*tokenRefreshCall{
+		refreshKey: call,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
+
+	waiterCtx := &doneObservedContext{
+		Context:  ctx,
+		observed: make(chan struct{}),
+	}
 
 	type refreshResult struct {
 		token string
@@ -385,19 +412,19 @@ func TestRefreshTokenWaiterPreservesProviderRejectionAfterLeaderCancellation(t *
 	}
 	result := make(chan refreshResult, 1)
 	go func() {
-		refreshedToken, err := provider.refreshToken(ctx, token)
+		refreshedToken, err := provider.refreshToken(waiterCtx, token)
 		result <- refreshResult{token: refreshedToken, err: err}
 	}()
 
 	select {
-	case <-call.waiterJoined:
+	case <-waiterCtx.observed:
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for caller to join the in-flight refresh")
 	}
 
 	provider.TokenStoreMut.Lock()
 	call.err = leaderErr
-	delete(provider.tokenRefreshes, token)
+	delete(provider.refreshCalls, refreshKey)
 	close(call.done)
 	provider.TokenStoreMut.Unlock()
 
