@@ -314,7 +314,7 @@ func firstString[S ~[]string](values S) string {
 func joinStrings(values []string) string {
 	parts := make([]string, 0, len(values))
 	for _, value := range values {
-		if value == "" {
+		if strings.TrimSpace(value) == "" {
 			continue
 		}
 		parts = append(parts, value)
