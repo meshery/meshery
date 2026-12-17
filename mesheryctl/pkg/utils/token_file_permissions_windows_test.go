@@ -293,6 +293,31 @@ func TestTokenFileLongPathProducesNTNamespace(t *testing.T) {
 	}
 }
 
+func TestTokenFileErrorPath(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "NT drive path",
+			input: `\??\C:\Users\test\.meshery\token.json`,
+			want:  `C:\Users\test\.meshery\token.json`,
+		},
+		{
+			name:  "NT UNC path",
+			input: `\??\UNC\server\share\token.json`,
+			want:  `\\server\share\token.json`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tokenFileErrorPath(tc.input); got != tc.want {
+				t.Fatalf("tokenFileErrorPath(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTokenFileWin32PathPreservesShortPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

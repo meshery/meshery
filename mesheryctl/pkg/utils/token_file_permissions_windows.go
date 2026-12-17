@@ -655,6 +655,11 @@ func isTrustedTokenOwner(owner, user, defaultOwner, administrators *windows.SID)
 }
 
 func tokenFileErrorPath(path string) string {
+	const ntUNCPathPrefix = `\??\UNC\`
+	if strings.HasPrefix(path, ntUNCPathPrefix) {
+		return `\\` + strings.TrimPrefix(path, ntUNCPathPrefix)
+	}
+
 	const ntPathPrefix = `\??\`
 	return strings.TrimPrefix(path, ntPathPrefix)
 }
