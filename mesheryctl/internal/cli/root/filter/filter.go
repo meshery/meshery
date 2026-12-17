@@ -63,7 +63,6 @@ mesheryctl filter import [filepath | URI]
 			}
 			response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), "", filterListFlagsProvided.PageSize, 0)
 			if err != nil {
-				utils.Log.Error(err)
 				return ErrFetchFilter(err)
 			}
 			utils.DisplayCount("filter", int64(response.TotalCount))

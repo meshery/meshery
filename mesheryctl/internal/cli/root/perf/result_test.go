@@ -424,8 +424,11 @@ func TestResultCmdReportsIncompleteProfileLookup(t *testing.T) {
 	if requests != 2 {
 		t.Errorf("expected two profile requests, got %d", requests)
 	}
-	if !strings.Contains(buf.String(), ErrProfileTraversalCode) || !strings.Contains(buf.String(), "Rerun the command") {
-		t.Errorf("expected structured error code and retry guidance in output, got %q", buf.String())
+	if !strings.Contains(buf.String(), "Rerun the command") || strings.Count(buf.String(), "Rerun the command") != 1 {
+		t.Errorf("expected retry guidance exactly once in output, got %q", buf.String())
+	}
+	if strings.Contains(buf.String(), `"level":"error"`) {
+		t.Errorf("expected RunE to return the error without duplicate logger output, got %q", buf.String())
 	}
 }
 

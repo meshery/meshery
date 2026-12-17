@@ -2,6 +2,7 @@ package model
 
 import (
 	archiveTar "archive/tar"
+	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -1283,4 +1285,45 @@ func TestBuildModelCmd_ModelNameWithSpaces(t *testing.T) {
 			assert.Contains(t, string(extractedModelJSON), fmt.Sprintf(`"name":%q`, tc.modelName))
 		})
 	}
+}
+
+func TestModelBuildErrorsNotDoubleLogged(t *testing.T) {
+	utils.SetupContextEnv(t)
+
+	freshBuildCmd := &cobra.Command{
+		Use:     buildModelCmd.Use,
+		Short:   buildModelCmd.Short,
+		Long:    buildModelCmd.Long,
+		Example: buildModelCmd.Example,
+		Args:    buildModelCmd.Args,
+		PreRunE: buildModelCmd.PreRunE,
+		RunE:    buildModelCmd.RunE,
+	}
+	buildModelCmd.Flags().VisitAll(func(flag *pflag.Flag) {
+		freshBuildCmd.Flags().AddFlag(flag)
+	})
+	mesheryctlflags.InitValidators(freshBuildCmd)
+
+	cmd := &cobra.Command{
+		Use:   ModelCmd.Use,
+		Short: ModelCmd.Short,
+		Long:  ModelCmd.Long,
+	}
+	cmd.AddCommand(freshBuildCmd)
+
+	previousLog := utils.Log
+	utils.SetupMeshkitLoggerTesting(t, false)
+	var logErr bytes.Buffer
+	utils.Log.UpdateErrorLogOutput(&logErr)
+	t.Cleanup(func() {
+		utils.Log.UpdateErrorLogOutput(os.Stderr)
+		utils.Log = previousLog
+	})
+
+	var cobraErr bytes.Buffer
+	cmd.SetErr(&cobraErr)
+	cmd.SetArgs([]string{"build", "nonexistent-model/v0.1.0", "--path", t.TempDir()})
+	err := cmd.Execute()
+	assert.Equal(t, ErrModelBuildCode, meshkiterrors.GetCode(err))
+	assert.Empty(t, logErr.String(), "expected RunE not to log error before returning")
 }

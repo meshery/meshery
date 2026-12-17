@@ -122,9 +122,7 @@ mesheryctl environment list --orgId [orgId] --output-format json
 			return err
 		}
 		if *environmentResponse == nil {
-			err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
-			utils.Log.Error(err)
-			return err
+			return utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
 		}
 
 		outputFormatterFactory := display.OutputFormatterFactory[map[string]any]{}

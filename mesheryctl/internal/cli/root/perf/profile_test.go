@@ -1,15 +1,20 @@
 package perf
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	"github.com/stretchr/testify/assert"
 )
@@ -262,6 +267,54 @@ func TestFormatAdditionalOptions(t *testing.T) {
 				assert.NoError(t, err)
 				assert.Equal(t, tt.expected, result)
 			}
+		})
+	}
+}
+
+func TestPerfErrorsNotDoubleLogged(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() { utils.StopMockery(t) })
+
+	const profileID = "a947dff3-1415-4ca6-8922-e35b3232bd78"
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+
+	for _, tc := range []struct {
+		name string
+		url  string
+		args []string
+	}{
+		{name: "perf profile", url: profileURL, args: []string{"profile"}},
+		{name: "perf delete by name", url: profileURL, args: []string{"delete", "istio-test", "--yes"}},
+		{name: "perf delete by uuid", url: profileURL + "/" + profileID, args: []string{"delete", profileID, "--yes"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpmock.Reset()
+			httpmock.RegisterResponder(http.MethodGet, tc.url,
+				httpmock.NewStringResponder(http.StatusInternalServerError, `{"error":"boom"}`))
+
+			previousToken := utils.TokenFlag
+			utils.TokenFlag = utils.GetToken(t)
+			previousLog := utils.Log
+			utils.SetupMeshkitLoggerTesting(t, false)
+			var logErr bytes.Buffer
+			utils.Log.UpdateErrorLogOutput(&logErr)
+			t.Cleanup(func() {
+				utils.Log.UpdateErrorLogOutput(os.Stderr)
+				utils.Log = previousLog
+				utils.ResetCommandFlags(PerfCmd, t)
+				resetVariables()
+				utils.TokenFlag = previousToken
+			})
+
+			var cobraErr bytes.Buffer
+			prevErr := PerfCmd.ErrOrStderr()
+			PerfCmd.SetErr(&cobraErr)
+			t.Cleanup(func() { PerfCmd.SetErr(prevErr) })
+
+			PerfCmd.SetArgs(tc.args)
+			err := PerfCmd.Execute()
+			assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
+			assert.Empty(t, logErr.String(), "expected RunE not to log error before returning")
 		})
 	}
 }

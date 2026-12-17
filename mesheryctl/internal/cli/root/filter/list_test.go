@@ -1,7 +1,9 @@
 package filter
 
 import (
+	"bytes"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -254,6 +257,54 @@ func TestProcessFilterData(t *testing.T) {
 			}
 			if !reflect.DeepEqual(gotFooter, tt.wantFooter) {
 				t.Errorf("gotFooter = %#v, want %#v", gotFooter, tt.wantFooter)
+			}
+		})
+	}
+}
+
+func TestFilterErrorsNotDoubleLogged(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() { utils.StopMockery(t) })
+
+	previousToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = previousToken })
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "filter list", args: []string{"list"}},
+		{name: "filter count", args: []string{"--count"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpmock.Reset()
+			httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/filter",
+				httpmock.NewStringResponder(http.StatusInternalServerError, `{"error":"boom"}`))
+
+			previousLog := utils.Log
+			utils.SetupMeshkitLoggerTesting(t, false)
+			var logErr bytes.Buffer
+			utils.Log.UpdateErrorLogOutput(&logErr)
+			t.Cleanup(func() {
+				utils.Log.UpdateErrorLogOutput(os.Stderr)
+				utils.Log = previousLog
+				utils.ResetCommandFlags(FilterCmd, t)
+			})
+
+			var cobraErr bytes.Buffer
+			prevErr := FilterCmd.ErrOrStderr()
+			FilterCmd.SetErr(&cobraErr)
+			t.Cleanup(func() { FilterCmd.SetErr(prevErr) })
+
+			mesheryctlflags.InitValidators(FilterCmd)
+			FilterCmd.SetArgs(tc.args)
+			err := FilterCmd.Execute()
+			if meshkiterrors.GetCode(err) != ErrFetchFilterCode {
+				t.Fatalf("expected error code %s, got %v (%s)", ErrFetchFilterCode, err, meshkiterrors.GetCode(err))
+			}
+			if logErr.Len() != 0 {
+				t.Fatalf("expected RunE not to log error before returning, got %q", logErr.String())
 			}
 		})
 	}
