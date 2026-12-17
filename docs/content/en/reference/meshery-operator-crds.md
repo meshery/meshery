@@ -37,7 +37,7 @@ spec:
 
 The following section outlines the fields and their descriptions
 
-- **apiVersion** – API version being used. Both **v1alpha1** and **v1alpha2** are supported, with **v1alpha2** as the storage version and **v1alpha1** available for compatibility.
+- **apiVersion** – API version being used. Both **v1alpha1** and **v1alpha2** are supported, with **v1alpha2** as the storage version and **v1alpha1** still served for compatibility.
 - **kind** – Resource type. Must be set to **Broker**, also helps in querying for custom resources in the cluster using its plural form **brokers**
 - **metadata** - The metadata section allows us to pass data that uniquely identifies a specific custom resource. For Broker, the following metadata is required
   - **name** : The name of this custom resource
@@ -112,7 +112,7 @@ spec:
 
 The following section outlines the fields and their descriptions
 
-- **apiVersion** – API version being used. Both **v1alpha1** and **v1alpha2** are supported, with **v1alpha2** as the storage version and **v1alpha1** available for compatibility.
+- **apiVersion** – API version being used. Both **v1alpha1** and **v1alpha2** are supported, with **v1alpha2** as the storage version and **v1alpha1** still served for compatibility.
 
 - **kind** – Resource type. Must be set to **MeshSync**, also helps in querying for custom resources in the cluster using its plural form **meshsyncs**
 
