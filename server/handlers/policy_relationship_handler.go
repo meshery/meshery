@@ -367,9 +367,6 @@ func (h *Handler) EvaluateDesign(
 	if err := ctx.Err(); err != nil {
 		return pattern.EvaluationResponse{}, err
 	}
-	if h.GoEngine == nil {
-		return pattern.EvaluationResponse{}, errors.New("relationship evaluation engine is not initialized")
-	}
 
 	// hydrate the design file components from the registry if needed.
 	// meshkit's patternHelpers.HydratePattern is typed against

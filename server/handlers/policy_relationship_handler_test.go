@@ -1364,12 +1364,6 @@ func TestEvaluateRelationshipPolicy_Success_ResponsePayloadStructure(t *testing.
 	assertSuccessResponseKeys(t, rec.Body.Bytes())
 }
 
-func TestEvaluateDesign_ReturnsErrorWithoutEngine(t *testing.T) {
-	h := &Handler{log: newTestLogger(t)}
-	_, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{}, 1)
-	require.Error(t, err)
-}
-
 // A relationship registered while the server is running must apply to the next
 // evaluation, without restarting the server or reloading the engine.
 func TestEvaluateDesign_UsesRelationshipsRegisteredAtRuntime(t *testing.T) {
