@@ -58,6 +58,12 @@ const (
 )
 
 func main() {
+	if code := runServer(); code != 0 {
+		os.Exit(code)
+	}
+}
+
+func runServer() int {
 	if globalTokenForAnonymousResults != "" {
 		models.GlobalTokenForAnonymousResults = globalTokenForAnonymousResults
 	}
@@ -464,6 +470,7 @@ func main() {
 	port := viper.GetInt("PORT")
 	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
 	shutdown, stopShutdownNotify := notifyShutdown()
+	listenErrCh := make(chan error, 1)
 
 	go func() {
 		log.Info("Meshery Server listening on: ", port)
@@ -474,15 +481,10 @@ func main() {
 				log.Info("Meshery Server HTTP listener closed")
 				return
 			}
-			log.Error(ErrListenAndServe(err))
-			os.Exit(1)
+			listenErrCh <- err
 		}
 	}()
-	sig := <-shutdown
-	// Restore default handling, so a second signal during cleanup terminates
-	// the process instead of being swallowed.
-	stopShutdownNotify()
-	log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	listenErr := waitForShutdownOrListenError(shutdown, listenErrCh, stopShutdownNotify, log)
 	// Drain the HTTP listener before cleanup closes the resources in-flight
 	// requests use, so no request runs against a closed provider session or
 	// database. Shutdown ends open SSE streams at once, waits up to
@@ -514,7 +516,10 @@ func main() {
 			if joinErr != nil {
 				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
 				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
-				return
+				if listenErr != nil {
+					return 1
+				}
+				return 0
 			}
 		}
 	}
@@ -551,6 +556,33 @@ func main() {
 	}
 
 	log.Info("Shutting down Meshery Server...")
+	if listenErr != nil {
+		return 1
+	}
+	return 0
+}
+
+// waitForShutdownOrListenError blocks until either a shutdown signal arrives or the HTTP
+// listener exits with an unexpected error, returning that error so the caller can run full
+// cleanup and defers before exiting non-zero.
+func waitForShutdownOrListenError(
+	shutdown <-chan os.Signal,
+	listenErrCh <-chan error,
+	stopShutdownNotify func(),
+	log logger.Handler,
+) error {
+	select {
+	case sig := <-shutdown:
+		// Restore default handling, so a second signal during cleanup terminates
+		// the process instead of being swallowed.
+		stopShutdownNotify()
+		log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+		return nil
+	case err := <-listenErrCh:
+		stopShutdownNotify()
+		log.Error(ErrListenAndServe(err))
+		return err
+	}
 }
 
 // httpShutdownTimeout bounds how long the HTTP listener drains in-flight
