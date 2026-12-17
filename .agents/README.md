@@ -82,7 +82,7 @@ Scripts in `.agents/hooks/`:
 |------|--------|---------|---------|
 | Format Frontend | `.agents/hooks/format-frontend.sh` | Post-edit | Auto-format JS/TS with Prettier |
 | Block Lock Files | `.agents/hooks/block-lockfiles.sh` | Pre-edit | Prevent direct edits to lock files |
-| No AI Attribution | `.agents/hooks/no-ai-attribution.sh` | Pre-tool (Bash, Write, Edit, MultiEdit, `mcp__*`) | Deny commits, files, PRs and GitHub MCP calls that carry AI attribution |
+| No AI Attribution | `.agents/hooks/no-ai-attribution.sh` | Pre-tool (Bash, GitHub MCP) | Deny commits, PRs, issues and comments that carry AI attribution |
 
 `block-lockfiles.sh` enforces the no-hand-editing rule by basename, so it covers lock files
 that `AGENTS.md` does not enumerate.
@@ -92,4 +92,4 @@ that `AGENTS.md` does not enumerate.
 Code from adding trailers at all. Both are committed because cloud Claude Code sessions read
 only the repository's own `.claude/` settings. The hook also reads message and body files a
 command references (`git commit -F`, `gh pr create --body-file`) and needs `jq`; without it
-the hook exits non-zero with a warning rather than passing silently.
+the hook exits non-zero with a warning rather than passing silently. File contents are never checked.

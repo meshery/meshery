@@ -10,7 +10,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit|MultiEdit|mcp__.*",
+        "matcher": "Bash|mcp__.*[Gg]it.*",
         "hooks": [
           {
             "type": "command",
