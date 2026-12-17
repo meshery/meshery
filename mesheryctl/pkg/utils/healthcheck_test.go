@@ -375,9 +375,12 @@ func TestAreMesheryComponentsRunning(t *testing.T) {
 			mesheryDeploymentsPath: `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery-operator","namespace":"meshery"}}]}`,
 		})
 
-		_, err := AreMesheryComponentsRunning("kubernetes")
+		running, err := AreMesheryComponentsRunning("kubernetes")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if !running {
+			t.Error("expected a deployment named meshery-operator to be reported running")
 		}
 		if requests.Load() == 0 {
 			t.Error("expected a request to reach the cluster selected by KUBECONFIG")
