@@ -167,3 +167,25 @@ func TestMatchProviderKeys_DefaultPortAndQueryNormalization(t *testing.T) {
 		t.Fatalf("matchProviderKeys returned %v, want [cloud.example.com]", keys)
 	}
 }
+
+func TestMatchProviderKeys_NormalizesConfiguredAndCandidateURLs(t *testing.T) {
+	provs := map[string]Provider{
+		"upper": &RemoteProvider{RemoteProviderURL: "https://Cloud.Example.COM:443/Team-A/"},
+		"lower": &RemoteProvider{RemoteProviderURL: "https://cloud.example.com:443/team-a?"},
+		"http":  &RemoteProvider{RemoteProviderURL: "http://legacy.example.com:80/Team-B/"},
+	}
+	cases := []struct {
+		candidate string
+		wantKey   string
+	}{
+		{candidate: "https://cloud.example.com/team-a", wantKey: "lower"},
+		{candidate: "https://cloud.example.com:443/Team-A?", wantKey: "upper"},
+		{candidate: "http://legacy.example.com/Team-B", wantKey: "http"},
+	}
+	for _, tc := range cases {
+		keys := matchProviderKeys(tc.candidate, provs)
+		if len(keys) != 1 || keys[0] != tc.wantKey {
+			t.Fatalf("matchProviderKeys(%q) returned %v, want [%s]", tc.candidate, keys, tc.wantKey)
+		}
+	}
+}
