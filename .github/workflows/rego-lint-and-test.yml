@@ -36,8 +36,10 @@ jobs:
         with:
           # Same-repository pull requests check out their head branch; the
           # default merge commit leaves HEAD detached, and git-auto-commit-action
-          # cannot push the formatted Rego files from that state.
-          ref: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.head.ref || '' }}
+          # cannot push the formatted Rego files from that state. Every other run
+          # (fork PRs, push, workflow_dispatch, workflow_call) passes github.ref,
+          # the ref actions/checkout selects when ref is omitted.
+          ref: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.head.ref || github.ref }}
           fetch-depth: 0
 
       - name: Setup Go
