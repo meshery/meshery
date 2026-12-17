@@ -626,7 +626,7 @@ func TestConnectAction_RetriesTransientSetupLookupFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get underlying database: %v", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	dbHandler := &database.Handler{DB: db, Mutex: &sync.Mutex{}}
 	var lookupMu sync.Mutex
 	lookupCount := 0
@@ -735,7 +735,7 @@ func TestConnectAction_SkipsStaleDisconnectCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get underlying database: %v", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	dbHandler := &database.Handler{
 		DB:    db,
@@ -869,7 +869,7 @@ func TestConnectAction_HoldsOperationLockThroughControllerApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get underlying database: %v", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	dbHandler := &database.Handler{
 		DB:    db,
