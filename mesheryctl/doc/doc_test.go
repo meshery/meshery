@@ -353,3 +353,92 @@ func TestCodeBlockCopyButton(t *testing.T) {
 		assert.NotContains(t, output, "<div class='clipboardjs'>\n\n\n")
 	})
 }
+
+func TestSynopsisFromLong(t *testing.T) {
+	tests := []struct {
+		name string
+		long string
+		want string
+	}{
+		{
+			name: "Find at the start of ordinary text is kept",
+			long: "Find and list all models registered in Meshery.",
+			want: "Find and list all models registered in Meshery.",
+		},
+		{
+			name: "Finding mid-sentence is not cut",
+			long: "Finding the right model is easy.\nUse the flags below.",
+			want: "Finding the right model is easy.\nUse the flags below.",
+		},
+		{
+			name: "Footer with colon is removed",
+			long: "Delete a model.\n\nFind more information at: https://docs.meshery.io",
+			want: "Delete a model.\n\n",
+		},
+		{
+			name: "Footer without colon is removed",
+			long: "Delete a model.\n\nFind more information at https://docs.meshery.io",
+			want: "Delete a model.\n\n",
+		},
+		{
+			name: "Ordinary Find text survives while only the footer is removed",
+			long: "Find and list all models.\n\nFind more information at https://docs.meshery.io",
+			want: "Find and list all models.\n\n",
+		},
+		{
+			name: "Full text is kept when there is no footer",
+			long: "Some description with no footer.",
+			want: "Some description with no footer.",
+		},
+		{
+			name: "Empty string",
+			long: "",
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, synopsisFromLong(tt.long))
+		})
+	}
+}
+
+// TestGenMarkdownCustomSynopsis checks the rendered Synopsis section end to end,
+// which the older "Find test_long" test never asserted on.
+func TestGenMarkdownCustomSynopsis(t *testing.T) {
+	render := func(t *testing.T, long string) string {
+		t.Helper()
+		cmd := &cobra.Command{
+			Use:               "test",
+			Short:             "short",
+			Long:              long,
+			DisableAutoGenTag: true,
+		}
+		buf := &bytes.Buffer{}
+		assert.NoError(t, GenMarkdownCustom(cmd, buf, nil))
+		return buf.String()
+	}
+
+	t.Run("Ordinary Find text stays in the Synopsis", func(t *testing.T) {
+		output := render(t, "Find and list all models.")
+		assert.Contains(t, output, "## Synopsis\n\nFind and list all models.")
+	})
+
+	t.Run("Only the footer is removed", func(t *testing.T) {
+		for _, footer := range []string{
+			"Find more information at: https://docs.meshery.io",
+			"Find more information at https://docs.meshery.io",
+		} {
+			output := render(t, "Find and list all models.\n\n"+footer)
+			assert.Contains(t, output, "Find and list all models.")
+			assert.NotContains(t, output, "Find more information at")
+			assert.NotContains(t, output, "https://docs.meshery.io")
+		}
+	})
+
+	t.Run("Full text is kept when there is no footer", func(t *testing.T) {
+		output := render(t, "No footer here.")
+		assert.Contains(t, output, "## Synopsis\n\nNo footer here.")
+	})
+}
