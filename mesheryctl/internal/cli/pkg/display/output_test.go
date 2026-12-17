@@ -315,3 +315,13 @@ func TestSaveJSONHonorsEncoderSettings(t *testing.T) {
 		})
 	}
 }
+
+func Test_JSONOutputFormatter_VerboseLoggerDoesNotCorruptOutput(t *testing.T) {
+	buf := utils.SetupMeshkitLoggerTesting(t, true)
+	err := NewJSONOutputFormatter(data).WithOutput(buf).Display()
+	assert.NoError(t, err)
+
+	var got testStruct
+	assert.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, data, got)
+}
