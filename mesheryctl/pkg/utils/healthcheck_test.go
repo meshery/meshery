@@ -473,24 +473,32 @@ func TestCheckMesheryNsDelete(t *testing.T) {
 		}
 	})
 
-	// Calls the single check rather than CheckMesheryNsDelete, which polls for
-	// five minutes while the namespace exists and then returns a timeout error.
-	t.Run("meshery namespace still present", func(t *testing.T) {
-		startFakeKubeAPI(t, map[string]string{
-			namespacesPath: `{"apiVersion":"v1","kind":"NamespaceList","items":[
-				{"metadata":{"name":"default"}},{"metadata":{"name":"meshery"}}]}`,
-		})
-		client, err := meshkitkube.New([]byte(""))
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Run("namespace is deleted while the public check waits", func(t *testing.T) {
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != namespacesPath {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if requests.Add(1) == 1 {
+				_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"NamespaceList","items":[{"metadata":{"name":"meshery"}}]}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"NamespaceList","items":[]}`)
+		}))
+		t.Cleanup(server.Close)
+		UseFakeKubeconfig(t, server.URL)
 
-		deleted, err := isNamespaceDeleted(client, MesheryNamespace)()
+		deleted, err := CheckMesheryNsDelete()
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if deleted {
-			t.Error("expected an existing namespace not to be reported deleted")
+		if !deleted {
+			t.Error("expected the public check to report the deleted namespace")
+		}
+		if got := requests.Load(); got != 2 {
+			t.Errorf("expected one request while present and one after deletion, got %d", got)
 		}
 	})
 }
