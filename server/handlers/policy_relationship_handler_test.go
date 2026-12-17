@@ -208,14 +208,14 @@ func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 			Version: "batch/v1",
 			Schema:  `{"properties":{}}`, // non-empty required by Create
 		},
-		Model: &model.ModelDefinition{
+		Model: &modelv1beta2.ModelDefinition{
 			Name:          "kubernetes",
 			DisplayName:   "Kubernetes",
 			SchemaVersion: "models.meshery.io/v1beta1",
 			Version:       "v1.25.0",
-			Model:         model.Model{Version: "v1.25.0"},
+			Model:         modelv1beta2.Model{Version: "v1.25.0"},
 			Category:      category.CategoryDefinition{Name: "Orchestration"},
-			Status:        model.Enabled,
+			Status:        modelv1beta2.Enabled,
 		},
 		Styles: &core.ComponentStyles{
 			BackgroundColor: &bgColor,
@@ -437,14 +437,14 @@ func seedKubernetesComponent(t *testing.T, rm *registry.RegistryManager, kind st
 			Version: "v1",
 			Schema:  `{"properties":{}}`,
 		},
-		Model: &model.ModelDefinition{
+		Model: &modelv1beta2.ModelDefinition{
 			Name:          "kubernetes",
 			DisplayName:   "Kubernetes",
 			SchemaVersion: "models.meshery.io/v1beta1",
 			Version:       "v1.25.0",
-			Model:         model.Model{Version: "v1.25.0"},
+			Model:         modelv1beta2.Model{Version: "v1.25.0"},
 			Category:      category.CategoryDefinition{Name: "Orchestration"},
-			Status:        model.Enabled,
+			Status:        modelv1beta2.Enabled,
 		},
 		Styles: &core.ComponentStyles{
 			BackgroundColor: &bgColor,
@@ -944,14 +944,14 @@ func seedAnnotationComponent(t *testing.T, rm *registry.RegistryManager) {
 			Version: "v1.0.0",
 			Schema:  `{"properties":{}}`,
 		},
-		Model: &model.ModelDefinition{
+		Model: &modelv1beta2.ModelDefinition{
 			Name:          "meshery-core",
 			DisplayName:   "Meshery Core",
 			SchemaVersion: "models.meshery.io/v1beta1",
 			Version:       "v1.0.0",
-			Model:         model.Model{Version: "v1.0.0"},
+			Model:         modelv1beta2.Model{Version: "v1.0.0"},
 			Category:      category.CategoryDefinition{Name: "Core"},
-			Status:        model.Enabled,
+			Status:        modelv1beta2.Enabled,
 		},
 		Metadata: v1beta3comp.ComponentDefinition_Metadata{
 			IsAnnotation: true,

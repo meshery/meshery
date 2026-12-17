@@ -30,6 +30,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	compv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 	connv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/stretchr/testify/assert"
@@ -217,10 +218,10 @@ func TestRegisterMeshmodelComponents_VersionTraversal(t *testing.T) {
 			}
 
 			comp := compv1beta3.ComponentDefinition{
-				Model: &model.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "traversal-model",
 					Version: tt.version,
-					Model:   model.Model{Version: tt.innerVersion},
+					Model:   modelv1beta2.Model{Version: tt.innerVersion},
 				},
 			}
 			entityBytes, err := json.Marshal(comp)

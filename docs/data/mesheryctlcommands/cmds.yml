@@ -246,6 +246,14 @@ system:
       description: Invalidate current session with your Meshery Provider.
       usage: mesheryctl system logout
 
+    doctor:
+      name: doctor
+      description: Report whether the system health checks passed and how many issues were found.
+      flags:
+        platform:
+          name: --platform, -p
+          description: Select Docker or Kubernetes checks for this run.
+
     check:
       name: check
       description: Run system checks for both pre and post mesh deployment scenarios on Meshery
@@ -523,6 +531,24 @@ perf:
           description: (required/optional) URL of the endpoint send load to during testing.
           usage: mesheryctl perf apply [profile-name] --url [URL]
           example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage
+        header:
+          name: --header
+          arg: apply
+          description: 'Request header to send during the test, as "Name: value". Can be used more than once.'
+          usage: 'mesheryctl perf apply [profile-name] --url [URL] --header "Name: value"'
+          example: 'mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --header "Authorization: Bearer token"'
+        cookie:
+          name: --cookie
+          arg: apply
+          description: 'Request cookie to send during the test, as "name=value". Can be used more than once.'
+          usage: mesheryctl perf apply [profile-name] --url [URL] --cookie "name=value"
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --cookie "session=abc"
+        content-type:
+          name: --content-type
+          arg: apply
+          description: Content type of the load test body.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --content-type [type]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --content-type application/json
         cert-path:
           name: --cert-path
           arg: apply
@@ -686,11 +712,6 @@ design:
           description: Skip saving an application
           usage: mesheryctl design deploy --file [filepath] --skip-save
           example: mesheryctl design deploy -f "bookInfo.yaml" --skip-save
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design deploy --file [filepath] --source-type [manifest/compose/helm]
-          example: mesheryctl design deploy -f "bookInfo.yaml" --source-type manifest
     evaluate:
       name: evaluate
       description: Evaluate a design by running relationship evaluation policies
@@ -738,11 +759,6 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design import -f [file/URL] --source-type [manifest/compose/helm]
-          example: mesheryctl design import -f "bookInfo.yaml" --source-type manifest
     list:
       name: list
       description: Displays a list of available design files
