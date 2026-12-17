@@ -20,6 +20,14 @@ Any toolchain at or above the version in `go.mod` works - `go 1.26.4` there does
 
 Stage explicit paths rather than `git add -A`, and run `git checkout -- ui/tsconfig.tsbuildinfo` before committing.
 
+## `next build` exports every page, then exits 1 with `SecurityFatalError`
+
+A production build of `ui/` or `provider-ui/` that compiles and exports all its pages, then ends in `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability`, has not failed on the code. Next.js looks up its own version in the npm advisory database after the build, and stops the command when it detects that a coding agent is running it. A person's terminal shows an upgrade prompt instead, and CI is not stopped, so the same commit can be green there.
+
+Running the same build again within five minutes passes, because Next.js shows the stop once per retry window. That is not a fix. Upgrade `next` in both `ui/` and `provider-ui/` to a release that `npm audit` no longer lists.
+
+Regenerate the two lock files with npm 11, such as `npx npm@11 install next@<version>`. npm 10 silently drops the `libc` fields from every platform-specific package.
+
 ## A locally built sibling package makes a green run meaningless
 
 When a change depends on an unreleased `@sistent/sistent` (or any sibling-repo package), `ui/node_modules/@sistent/sistent` is often overwritten in place with a locally built dist. A local test run is then green against code that is not published, and CI fails on the same commit.
