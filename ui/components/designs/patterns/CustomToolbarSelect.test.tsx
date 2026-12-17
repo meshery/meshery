@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@sistent/sistent', () => ({
   CustomTooltip: ({ children }: any) => <div data-testid="tooltip">{children}</div>,
   DeleteIcon: () => <svg data-testid="delete-icon" />,
-  IconButton: ({ children, onClick, disabled }: any) => (
-    <button type="button" onClick={onClick} disabled={disabled}>
+  IconButton: ({ children, onClick, disabled, 'aria-label': ariaLabel }: any) => (
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={ariaLabel}>
       {children}
     </button>
   ),
@@ -158,5 +158,26 @@ describe('CustomToolbarSelect', () => {
     await deletePromise;
     await Promise.resolve();
     expect(setSelectedRows).not.toHaveBeenCalled();
+  });
+  it('exposes the delete button by accessible name "Delete" and triggers delete flow', async () => {
+    const showModal = vi.fn().mockResolvedValue('CANCEL');
+    const deletePatterns = vi.fn();
+    const setSelectedRows = vi.fn();
+
+    render(
+      <CustomToolbarSelect
+        selectedRows={{ data: [{ index: 0 }] }}
+        patterns={[{ id: 'a', name: 'Design A' }]}
+        showModal={showModal}
+        deletePatterns={deletePatterns}
+        setSelectedRows={setSelectedRows}
+      />,
+    );
+
+    const deleteButton = screen.getByRole('button', { name: 'Delete' });
+    expect(deleteButton).toBeInTheDocument();
+
+    fireEvent.click(deleteButton);
+    await waitFor(() => expect(showModal).toHaveBeenCalled());
   });
 });
