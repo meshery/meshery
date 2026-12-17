@@ -94,6 +94,7 @@ func TestModelBuild(t *testing.T) {
 		}
 		// Copy all flags from the original build command
 		buildModelCmd.Flags().VisitAll(func(flag *pflag.Flag) {
+			_ = flag.Value.Set(flag.DefValue)
 			freshBuildCmd.Flags().AddFlag(flag)
 		})
 
@@ -1158,4 +1159,126 @@ func TestModelBuild_Staging_ReadOnlySourceDirectory(t *testing.T) {
 	}
 	assert.True(t, foundReadonlyDir, "readonly-components directory not found in tar layer")
 	assert.True(t, foundStandardDir, "standard-components directory not found in tar layer")
+}
+
+func TestModelBuildDoubleDotFilenameWithGitDir(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	tmpDir := t.TempDir()
+	origWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = os.Chdir(origWd)
+	}()
+
+	createFreshModelCmd := func() *cobra.Command {
+		return &cobra.Command{
+			Use:   ModelCmd.Use,
+			Short: ModelCmd.Short,
+			Long:  ModelCmd.Long,
+		}
+	}
+	createFreshBuildCmd := func() *cobra.Command {
+		freshBuildCmd := &cobra.Command{
+			Use:     buildModelCmd.Use,
+			Short:   buildModelCmd.Short,
+			Long:    buildModelCmd.Long,
+			Example: buildModelCmd.Example,
+			PreRunE: buildModelCmd.PreRunE,
+			RunE:    buildModelCmd.RunE,
+		}
+		buildModelCmd.Flags().VisitAll(func(flag *pflag.Flag) {
+			freshBuildCmd.Flags().AddFlag(flag)
+		})
+		cmd := createFreshModelCmd()
+		mesheryctlflags.InitValidators(freshBuildCmd)
+		cmd.AddCommand(freshBuildCmd)
+		return cmd
+	}
+
+	modelName := "test-double-dot-model"
+	version := "v1.0.0"
+	tarName := fmt.Sprintf("%s-%s.tar", modelName, strings.ReplaceAll(version, ".", "-"))
+
+	setupCmd := createFreshModelCmd()
+	setupCmd.AddCommand(initModelCmd)
+	mesheryctlflags.InitValidators(initModelCmd)
+	setupCmd.SetArgs([]string{"init", modelName, "--version", version})
+	buffInit := utils.SetupMeshkitLoggerTesting(t, false)
+	setupCmd.SetOut(buffInit)
+	if err := setupCmd.Execute(); err != nil {
+		t.Fatalf("failed to init test model: %v", err)
+	}
+
+	versionDir := filepath.Join(modelName, version)
+	gitDir := filepath.Join(versionDir, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("sample git config"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	doubleDotContent := "notes starting with double dot"
+	if err := os.WriteFile(filepath.Join(versionDir, "..notes"), []byte(doubleDotContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := createFreshBuildCmd()
+	cmd.SetArgs([]string{"build", modelName + "/" + version})
+	buff := utils.SetupMeshkitLoggerTesting(t, false)
+	cmd.SetOut(buff)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("model build failed for ..notes with .git present: %v", err)
+	}
+
+	extractDir := t.TempDir()
+	err = meshkitOci.UnCompressOCIArtifact(tarName, extractDir)
+	assert.NoError(t, err)
+
+	_, err = os.Stat(filepath.Join(extractDir, ".git"))
+	assert.True(t, os.IsNotExist(err), ".git directory must not exist in extracted artifact")
+
+	got, err := os.ReadFile(filepath.Join(extractDir, "..notes"))
+	assert.NoError(t, err)
+	assert.Equal(t, doubleDotContent, string(got))
+}
+
+func TestCopyModelExcludingGitLocalPathCheck(t *testing.T) {
+	cases := []struct {
+		name    string
+		relPath string
+		want    bool
+	}{
+		{name: "double-dot filename", relPath: "..notes", want: true},
+		{name: "nested double-dot filename", relPath: filepath.Join("sub", "..hidden"), want: true},
+		{name: "parent directory", relPath: "..", want: false},
+		{name: "parent traversal", relPath: filepath.Join("..", "outside"), want: false},
+		{name: "absolute path", relPath: filepath.Join(string(filepath.Separator), "abs", "path"), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, filepath.IsLocal(tc.relPath))
+		})
+	}
+
+	src := t.TempDir()
+	dst := t.TempDir()
+	assert.NoError(t, os.MkdirAll(filepath.Join(src, ".git"), 0o755))
+	assert.NoError(t, os.WriteFile(filepath.Join(src, ".git", "config"), []byte("git"), 0o600))
+	assert.NoError(t, os.WriteFile(filepath.Join(src, "..notes"), []byte("ok"), 0o644))
+
+	assert.NoError(t, copyModelExcludingGit(src, dst))
+	_, err := os.Stat(filepath.Join(dst, ".git"))
+	assert.True(t, os.IsNotExist(err), ".git directory must be excluded")
+	got, err := os.ReadFile(filepath.Join(dst, "..notes"))
+	assert.NoError(t, err)
+	assert.Equal(t, "ok", string(got))
 }
