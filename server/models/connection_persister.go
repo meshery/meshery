@@ -33,6 +33,9 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	}
 
 	query := cp.DB.Model(&connections.Connection{})
+	if filter != "deleted_at Deleted" {
+		query = query.Where("connections.deleted_at IS NULL")
+	}
 
 	if search != "" {
 		like := "%" + strings.ToLower(search) + "%"
@@ -151,6 +154,7 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 	}
 
 	err := cp.DB.Model(&connections.Connection{}).
+		Where("connections.deleted_at IS NULL").
 		Select("status, COUNT(*) as count").
 		Group("status").
 		Scan(&statusCounts).Error

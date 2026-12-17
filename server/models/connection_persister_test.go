@@ -144,10 +144,18 @@ func TestGetConnectionsExcludesSoftDeletedAndMissingEnvironments(t *testing.T) {
 		}
 	}
 
-	// Simulate an environment soft-deleted while its mapping row remains, plus
+	// Simulate an environment soft-deleted while its mapping row remains (Environment.DeletedAt
+	// uses core.NullTime, so GORM Delete removes the row instead of setting deleted_at), plus
 	// an orphaned mapping pointing to a non-existent environment row.
-	if err := db.Delete(deletedEnv).Error; err != nil {
+	if err := db.Table("environments").Where("id = ?", deletedEnv.ID).Update("deleted_at", time.Now()).Error; err != nil {
 		t.Fatalf("soft-delete environment: %v", err)
+	}
+	var deletedEnvRowCount int64
+	if err := db.Table("environments").Where("id = ?", deletedEnv.ID).Count(&deletedEnvRowCount).Error; err != nil {
+		t.Fatalf("count soft-deleted environment row: %v", err)
+	}
+	if deletedEnvRowCount != 1 {
+		t.Fatalf("expected soft-deleted environment row to remain stored, got count %d", deletedEnvRowCount)
 	}
 	orphanEnvID := mustUUID(t)
 	if err := db.Exec(
@@ -171,5 +179,80 @@ func TestGetConnectionsExcludesSoftDeletedAndMissingEnvironments(t *testing.T) {
 	}
 	if gotEnvs[0].ID != activeEnv.ID {
 		t.Fatalf("got environment ID %s, want %s", gotEnvs[0].ID, activeEnv.ID)
+	}
+}
+
+// TestGetConnectionsExcludesSoftDeletedConnections verifies that connections
+// with deleted_at set are excluded from results, TotalCount, and StatusSummary
+// while the underlying row remains stored (Connection.DeletedAt uses core.NullTime).
+func TestGetConnectionsExcludesSoftDeletedConnections(t *testing.T) {
+	db := newWorkspaceMappingDB(t)
+	cp := &ConnectionPersister{DB: db}
+
+	now := time.Now()
+	activeConn, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "active-conn",
+		Kind:           "kubernetes",
+		ConnectionType: "platform",
+		SubType:        "orchestration",
+		Status:         connections.CONNECTED,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	})
+	if err != nil {
+		t.Fatalf("save active connection: %v", err)
+	}
+
+	deletedConn, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "soft-deleted-conn",
+		Kind:           "kubernetes",
+		ConnectionType: "platform",
+		SubType:        "orchestration",
+		Status:         connections.DISCONNECTED,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	})
+	if err != nil {
+		t.Fatalf("save soft-deleted connection: %v", err)
+	}
+
+	if err := db.Table("connections").Where("id = ?", deletedConn.ID).Update("deleted_at", now).Error; err != nil {
+		t.Fatalf("soft-delete connection: %v", err)
+	}
+	var deletedRowCount int64
+	if err := db.Table("connections").Where("id = ? AND deleted_at IS NOT NULL", deletedConn.ID).Count(&deletedRowCount).Error; err != nil {
+		t.Fatalf("count soft-deleted connection row: %v", err)
+	}
+	if deletedRowCount != 1 {
+		t.Fatalf("expected soft-deleted connection row to remain stored, got count %d", deletedRowCount)
+	}
+
+	page, err := cp.GetConnections("", "", 0, 10, "", nil, nil, nil, "")
+	if err != nil {
+		t.Fatalf("GetConnections: %v", err)
+	}
+	if page.TotalCount != 1 {
+		t.Fatalf("got TotalCount %d, want 1", page.TotalCount)
+	}
+	if len(page.Connections) != 1 {
+		t.Fatalf("got %d connections, want 1", len(page.Connections))
+	}
+	if page.Connections[0].ID != activeConn.ID {
+		t.Fatalf("got connection ID %s, want %s", page.Connections[0].ID, activeConn.ID)
+	}
+	if page.StatusSummary == nil {
+		t.Fatal("expected non-nil StatusSummary")
+	}
+	totalSummary := 0
+	for status, n := range *page.StatusSummary {
+		totalSummary += n
+		if string(status) == string(connections.DISCONNECTED) && n != 0 {
+			t.Fatalf("expected soft-deleted status %q to have count 0, got %d", status, n)
+		}
+	}
+	if totalSummary != 1 {
+		t.Fatalf("got StatusSummary total %d (%v), want 1", totalSummary, *page.StatusSummary)
 	}
 }
