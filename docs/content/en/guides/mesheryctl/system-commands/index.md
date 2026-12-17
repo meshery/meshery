@@ -143,7 +143,7 @@ platform-appropriate health checks.
 | `mesheryctl system context list` | Lists your contexts and marks the current one. |
 | `mesheryctl system context view [name]` | Shows a context's settings. Add `--all` for every context. |
 | `mesheryctl system context switch <name>` | Makes another context current. |
-| `mesheryctl system context delete <name>` | Deletes a context. Add `-s <name>` to choose the new current context. |
+| `mesheryctl system context delete <name>` | Deletes a context. Add `-s <name>` to choose the new current context. With `-y`, deleting the current context needs `-s` when more than one other context remains. |
 
 `context create` accepts these flags:
 
