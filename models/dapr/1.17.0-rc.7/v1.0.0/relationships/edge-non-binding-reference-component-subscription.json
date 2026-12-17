@@ -43,7 +43,13 @@
               "version": ""
             },
             "patch": {
-              "mutatorRef": [["configuration", "metadata", "name"]],
+              "mutatorRef": [
+                [
+                  "configuration",
+                  "metadata",
+                  "name"
+                ]
+              ],
               "patchStrategy": "replace"
             }
           }
@@ -64,7 +70,13 @@
               "version": ""
             },
             "patch": {
-              "mutatedRef": [["configuration", "spec", "pubsubname"]],
+              "mutatedRef": [
+                [
+                  "configuration",
+                  "spec",
+                  "pubsubname"
+                ]
+              ],
               "patchStrategy": "replace"
             }
           }
