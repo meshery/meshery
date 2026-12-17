@@ -193,7 +193,10 @@ mesheryctl system context delete [context name]
 				sort.Strings(listContexts)
 
 				if utils.SilentFlag {
-					if len(listContexts) != 1 {
+					if len(listContexts) == 0 {
+						return ErrSetCurrentContext(fmt.Errorf("cannot delete the only context; create another context first"))
+					}
+					if len(listContexts) > 1 {
 						return ErrSetCurrentContext(fmt.Errorf("--set <context> is required with --yes when deleting the current context (available: %s)", strings.Join(listContexts, ", ")))
 					}
 					newContext = listContexts[0]
