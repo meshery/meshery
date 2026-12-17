@@ -42,6 +42,12 @@ categories: [%s]
 
 `
 
+
+// longFooterMarker starts the trailing "Find more information at ..." line that
+// some commands append to their Long description. It is matched without the
+// colon because some commands (e.g. model/delete.go) omit it.
+const longFooterMarker = "Find more information at"
+
 // legacyReferencePath is the URL prefix the CLI reference used before it moved
 // from /reference/references/mesheryctl/ to /reference/mesheryctl/. Every
 // generated page carries an alias under this prefix so old links keep working.
@@ -200,6 +206,16 @@ func printOptions(buf *bytes.Buffer, cmd *cobra.Command) error {
 	return nil
 }
 
+// synopsisFromLong returns the Long description with the trailing footer removed.
+// Only the full footer phrase is matched, so ordinary text such as "Find and list
+// all models" or "Finding ..." is preserved.
+func synopsisFromLong(long string) string {
+	if i := strings.Index(long, longFooterMarker); i != -1 {
+		return long[:i]
+	}
+	return long
+}
+
 // GenMarkdownCustom creates custom markdown output.
 func GenMarkdownCustom(cmd *cobra.Command, w io.Writer, manuallyAddedContent map[int]string) error {
 	// InitDefaultHelpCmd add the help command to the command tree.
@@ -213,16 +229,12 @@ func GenMarkdownCustom(cmd *cobra.Command, w io.Writer, manuallyAddedContent map
 
 	buf.WriteString("# " + name + "\n\n")
 	buf.WriteString(cmd.Short + "\n\n")
+	
 	if len(cmd.Long) > 0 {
 		buf.WriteString("## Synopsis\n\n")
-		longContent := cmd.Long
-		// Since the long description is used for synopsis, we need to remove the "Find more information at:" line
-		findIndex := strings.Index(longContent, "Find")
-		if findIndex != -1 {
-			buf.WriteString(longContent[:findIndex])
-		} else {
-			buf.WriteString(longContent)
-		}
+		// The long description doubles as the synopsis, so drop the
+		// "Find more information at" footer line.
+		buf.WriteString(synopsisFromLong(cmd.Long))
 		buf.WriteString("\n")
 	}
 
