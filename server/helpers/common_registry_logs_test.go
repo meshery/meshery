@@ -207,3 +207,104 @@ func TestHandleErrorConcurrentRegistration(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteLogsToFilesIncludesModelFailures(t *testing.T) {
+	resetLogHandler(t)
+
+	logFile := filepath.Join(t.TempDir(), "registry.log")
+	viper.Set("REGISTRY_LOG_FILE", logFile)
+	t.Cleanup(func() {
+		viper.Set("REGISTRY_LOG_FILE", "")
+	})
+
+	registryLogMu.Lock()
+	LogHandler.RegisterAttempts = map[string]*EntityTypeCountWithErrors{
+		"registry.example": {
+			Model: map[string]EntityErrorCount{
+				"bad-model": {Attempt: 1, Error: errors.New("model rejected")},
+			},
+		},
+	}
+	registryLogMu.Unlock()
+
+	if err := WriteLogsToFiles(); err != nil {
+		t.Fatalf("WriteLogsToFiles: %v", err)
+	}
+
+	logContent, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	log := string(logContent)
+	if !strings.Contains(log, "registry.example failed to register") {
+		t.Fatalf("log missing host header, got:\n%s", log)
+	}
+	if !strings.Contains(log, "  Models:\n") {
+		t.Fatalf("log missing Models header, got:\n%s", log)
+	}
+	if !strings.Contains(log, "bad-model (Attempt 1): model rejected") {
+		t.Fatalf("log dropped the model failure, got:\n%s", log)
+	}
+	for _, header := range []string{"Components", "Relationships", "Policies", "Registry"} {
+		if strings.Contains(log, "  "+header+":\n") {
+			t.Fatalf("log has an empty %s header for a host that only failed on models, got:\n%s", header, log)
+		}
+	}
+}
+
+func TestWriteLogsToFilesWritesEveryEntityType(t *testing.T) {
+	resetLogHandler(t)
+
+	logFile := filepath.Join(t.TempDir(), "registry.log")
+	viper.Set("REGISTRY_LOG_FILE", logFile)
+	t.Cleanup(func() {
+		viper.Set("REGISTRY_LOG_FILE", "")
+	})
+
+	relationshipID := uuid.Must(uuid.NewV4())
+	registryLogMu.Lock()
+	LogHandler.RegisterAttempts = map[string]*EntityTypeCountWithErrors{
+		"registry.example": {
+			Model: map[string]EntityErrorCount{
+				"bad-model": {Attempt: 2, Error: errors.New("model rejected")},
+			},
+			Component: map[string]EntityErrorCount{
+				"bad-component": {Attempt: 1, Error: errors.New("component rejected")},
+			},
+			Relationship: map[uuid.UUID]EntityErrorCount{
+				relationshipID: {Attempt: 1, Error: errors.New("relationship rejected")},
+			},
+			Registry: map[string]EntityErrorCount{
+				"registry.example": {Attempt: 1},
+			},
+		},
+	}
+	registryLogMu.Unlock()
+
+	if err := WriteLogsToFiles(); err != nil {
+		t.Fatalf("WriteLogsToFiles: %v", err)
+	}
+
+	logContent, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	log := string(logContent)
+	for _, want := range []string{
+		"  Components:\n",
+		"bad-component (Attempt 1): component rejected",
+		"  Models:\n",
+		"bad-model (Attempt 2): model rejected",
+		"  Relationships:\n",
+		relationshipID.String() + " (Attempt 1): relationship rejected",
+		"  Registry:\n",
+		"registry.example (Attempt 1): no error recorded",
+	} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("log is missing %q, got:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "  Policies:\n") {
+		t.Fatalf("log has a Policies header for an entity type that did not fail, got:\n%s", log)
+	}
+}
