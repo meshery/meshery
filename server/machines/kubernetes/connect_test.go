@@ -644,7 +644,7 @@ func TestConnectAction_RetriesTransientSetupLookupFailure(t *testing.T) {
 		lookupMu.Lock()
 		defer lookupMu.Unlock()
 		lookupCount++
-		if lookupCount == 2 {
+		if lookupCount == 2 || lookupCount == 3 {
 			return fmt.Errorf("temporary provider failure")
 		}
 		return nil
@@ -690,8 +690,8 @@ func TestConnectAction_RetriesTransientSetupLookupFailure(t *testing.T) {
 	}
 	lookupMu.Lock()
 	defer lookupMu.Unlock()
-	if lookupCount < 3 {
-		t.Fatalf("connection lookups = %d, want initial lookup, failed worker lookup, and successful retry", lookupCount)
+	if lookupCount < 4 {
+		t.Fatalf("connection lookups = %d, want initial lookup, two failed worker lookups, and successful retry", lookupCount)
 	}
 	if machinectx.IsDisconnected() {
 		t.Fatal("transient provider failure marked the connection disconnected")

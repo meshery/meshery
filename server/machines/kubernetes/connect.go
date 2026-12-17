@@ -111,10 +111,12 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	machinectx.lifecycleLock.Unlock()
 
 	go func() {
-		machinectx.setupOperationLock.Lock()
-		defer machinectx.setupOperationLock.Unlock()
 		workerExitedCleanly := false
+		operationLocked := false
 		defer func() {
+			if operationLocked {
+				machinectx.setupOperationLock.Unlock()
+			}
 			if !workerExitedCleanly {
 				machinectx.setupLock.Lock()
 				machinectx.setupInProgress = false
@@ -122,31 +124,56 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			}
 		}()
 
-		lookupRetried := false
 		for {
+			machinectx.setupOperationLock.Lock()
+			operationLocked = true
+			machinectx.setupLock.Lock()
+			if machinectx.disconnected {
+				machinectx.setupInProgress = false
+				workerExitedCleanly = true
+				machinectx.setupLock.Unlock()
+				machinectx.setupOperationLock.Unlock()
+				operationLocked = false
+				return
+			}
+			machinectx.setupLock.Unlock()
 
 			// Fetch the latest connection state for every setup pass.
 			latestConn, _, errConn := provider.GetConnectionByID(token, connectionID)
 			if errConn != nil {
 				machinectx.setupLock.Lock()
 				disconnected := machinectx.disconnected
-				if !disconnected && !lookupRetried {
-					lookupRetried = true
+				retryCtx := machinectx.lifecycleContextLocked()
+				machinectx.setupLock.Unlock()
+				machinectx.setupOperationLock.Unlock()
+				operationLocked = false
+				if disconnected {
+					machinectx.setupLock.Lock()
+					machinectx.setupInProgress = false
+					workerExitedCleanly = true
 					machinectx.setupLock.Unlock()
-					if machinectx.log != nil {
-						machinectx.log.Warnf("Kubernetes connection lookup failed during setup for %s; retrying: %v", connectionID, errConn)
-					}
+					return
+				}
+				if machinectx.log != nil {
+					machinectx.log.Warnf("Kubernetes connection lookup failed during setup for %s; retrying: %v", connectionID, errConn)
+				}
+				if waitForSetupLookupRetry(retryCtx) {
 					continue
 				}
-				machinectx.setupInProgress = false
-				workerExitedCleanly = true
+				machinectx.setupLock.Lock()
+				restart := !machinectx.disconnected && machinectx.retryPending
+				if restart {
+					machinectx.retryPending = false
+				} else {
+					machinectx.setupInProgress = false
+					workerExitedCleanly = true
+				}
 				machinectx.setupLock.Unlock()
-				if machinectx.log != nil {
-					machinectx.log.Error(ErrConnectAction(errConn))
+				if restart {
+					continue
 				}
 				return
 			}
-			lookupRetried = false
 			if !isConnectionMeantToBeConnected(latestConn) {
 				if machinectx.log != nil {
 					machinectx.log.Infof(
@@ -160,6 +187,8 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				machinectx.setupInProgress = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
+				machinectx.setupOperationLock.Unlock()
+				operationLocked = false
 				return
 			}
 
@@ -190,6 +219,8 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				machinectx.setupInProgress = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
+				machinectx.setupOperationLock.Unlock()
+				operationLocked = false
 				return
 			}
 
@@ -262,15 +293,30 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				machinectx.setupInProgress = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
+				machinectx.setupOperationLock.Unlock()
+				operationLocked = false
 				return
 			}
 
 			machinectx.retryPending = false
 			machinectx.setupLock.Unlock()
+			machinectx.setupOperationLock.Unlock()
+			operationLocked = false
 
 		}
 	}()
 	return machines.NoOp, nil, nil
+}
+
+func waitForSetupLookupRetry(ctx context.Context) bool {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
