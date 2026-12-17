@@ -30,6 +30,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	compv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 	connv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/stretchr/testify/assert"
@@ -51,6 +52,38 @@ func newTestRegistryDB(t *testing.T) (*registry.RegistryManager, *database.Handl
 	rm, err := registry.NewRegistryManager(&db)
 	require.NoError(t, err, "failed to create registry manager")
 	return rm, &db
+}
+
+func TestGetAllMeshmodelComponentsDistinguishesEmptyRegistryFromReadFailure(t *testing.T) {
+	rm, db := newTestRegistryDB(t)
+	log, err := logger.New("registry-components-test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+	server := httptest.NewServer(http.HandlerFunc(h.GetAllMeshmodelComponents))
+	t.Cleanup(server.Close)
+	getComponents := func() (int, []byte) {
+		t.Helper()
+		resp, err := server.Client().Get(server.URL + "/api/registry/components")
+		require.NoError(t, err)
+		defer func() {
+			assert.NoError(t, resp.Body.Close())
+		}()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, body
+	}
+
+	emptyStatus, emptyBody := getComponents()
+	require.Equal(t, http.StatusOK, emptyStatus)
+	var emptyResponse models.MeshmodelComponentsDuplicateAPIResponse
+	require.NoError(t, json.Unmarshal(emptyBody, &emptyResponse))
+	assert.Zero(t, emptyResponse.TotalCount)
+	assert.Empty(t, emptyResponse.Components)
+
+	require.NoError(t, db.DBClose())
+	failedStatus, failedBody := getComponents()
+	assert.Equal(t, http.StatusInternalServerError, failedStatus)
+	assert.Contains(t, string(failedBody), ErrGetMeshModelsCode)
 }
 
 func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName string) {
@@ -185,10 +218,10 @@ func TestRegisterMeshmodelComponents_VersionTraversal(t *testing.T) {
 			}
 
 			comp := compv1beta3.ComponentDefinition{
-				Model: &model.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "traversal-model",
 					Version: tt.version,
-					Model:   model.Model{Version: tt.innerVersion},
+					Model:   modelv1beta2.Model{Version: tt.innerVersion},
 				},
 			}
 			entityBytes, err := json.Marshal(comp)

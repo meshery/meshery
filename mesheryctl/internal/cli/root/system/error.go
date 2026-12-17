@@ -87,6 +87,9 @@ const (
 	ErrSignupTimeoutCode                  = "mesheryctl-1274"
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
+	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
+	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
+	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 )
 
 var (
@@ -213,6 +216,24 @@ func ErrUnmarshalDockerCompose(err error, obj string) error {
 		[]string{err.Error()},
 		[]string{"Either the JSON response is invalid or the Response is distorted"},
 		[]string{"Ensure Meshery Server is running and you have a strong network connection"})
+}
+
+// ErrPrerequisitesNotMet is returned by `mesheryctl system check --preflight`
+// when one or more prerequisites for the current context's platform fail, so
+// the command exits non-zero.
+func ErrPrerequisitesNotMet(failed int) error {
+	e := errors.New(
+		ErrPrerequisitesNotMetCode,
+		errors.Alert,
+		[]string{"Meshery prerequisites not met"},
+		[]string{"One or more preflight checks failed for the platform of the current context"},
+		[]string{"Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version."},
+		[]string{"Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."})
+	// Instance text is appended after New returns: errorutil extracts only
+	// string literals from the description lists. MeshKit joins the entries
+	// with ".", so the appended text starts with a space.
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf(" Failed checks: %d.", failed))
+	return e
 }
 
 func ErrUnsupportedPlatform(platform string, config string) error {
@@ -725,4 +746,20 @@ func ErrSignupUnexpectedResponse(operation string, status int, body string) erro
 		[]string{fmt.Sprintf("The provider answered sign-up request %q with HTTP %d: %s", operation, status, body)},
 		[]string{"The provider does not implement the account sign-up API", "The provider is misconfigured or temporarily unavailable"},
 		[]string{"Verify the provider supports sign-up and try again later"})
+}
+
+func ErrOperatorPodsMissing() error {
+	return errors.New(ErrOperatorPodsMissingCode, errors.Alert,
+		[]string{"Meshery Operator is not running"},
+		[]string{"Meshery Operator is not running. No matching pods were found in the meshery namespace."},
+		[]string{"The Operator may be missing or its Deployment may not have created pods yet."},
+		[]string{"Check the Meshery Operator Deployment and pod events in the meshery namespace."})
+}
+
+func ErrOperatorPodsUnready() error {
+	return errors.New(ErrOperatorPodsUnreadyCode, errors.Alert,
+		[]string{"Meshery Operator has no ready pods"},
+		[]string{"Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating."},
+		[]string{"The Operator pods may be starting, restarting, or terminating."},
+		[]string{"Check the Operator pod events and logs, then rerun mesheryctl system check --operator."})
 }
