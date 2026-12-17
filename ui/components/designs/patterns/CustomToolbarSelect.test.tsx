@@ -179,5 +179,8 @@ describe('CustomToolbarSelect', () => {
 
     fireEvent.click(deleteButton);
     await waitFor(() => expect(showModal).toHaveBeenCalled());
+    await waitFor(() => expect(showModal).toHaveBeenCalledWith(1, [' Design A']));
+    expect(deletePatterns).not.toHaveBeenCalled();
+    expect(setSelectedRows).not.toHaveBeenCalled();
   });
 });
