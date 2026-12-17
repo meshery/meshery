@@ -43,7 +43,7 @@
               "version": ""
             },
             "patch": {
-              "mutatorRef": [["displayName"]],
+              "mutatorRef": [["configuration", "metadata", "name"]],
               "patchStrategy": "replace"
             }
           }
