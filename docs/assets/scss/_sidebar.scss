@@ -13,6 +13,7 @@
   transform: translateX(calc(-1 * var(--sidebar-wrapper-width)));
   transition: transform 0.5s ease-in-out, margin-right 0.5s ease-in-out;
 
+  // Sidebar active state
   &--active {
       transform: translateX(0);
       margin-right: 0;
@@ -23,6 +24,8 @@
     
   }
 
+
+  //Tablet and smaller desktop screens
   @media (max-width: 75em) {
     position: fixed;
 
@@ -38,11 +41,13 @@
   }
 
     
-
+  // Mobile view
   @media (max-width: 37.5em) {
     top: calc(var(--navbar-height) - 10);
     height: 100vh;
   }
+
+  
 
 
 
@@ -87,6 +92,13 @@
     background-color: var(--brand-color);
     & svg { fill: #fff; }
   }
+}
+
+// Toggle button rotation
+.nav-toggle-btn--document svg {
+  transform: rotate(0deg);
+  transform-origin: center;
+  transition: transform 0.3s ease-in-out;
 }
 #document-nav-toggle-btn {
   width: 2.2rem;
