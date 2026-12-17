@@ -2,6 +2,8 @@
 #TODO: Make the cleanup smarter than basic namespace deletion
 #Script is placed in /root directory in VM.
 
+# Namespaces preserved by the nightly reset. ci-runners, arc-systems, and dev-pods
+# host CI runners and dev pods, not playground workloads - do not remove them.
 valid_namespaces=("kube-system" "default" "monitoring" "kube-flannel" "kube-node-lease" "kube-public" "meshery" "metallb-system" "projectcontour" "ingress-nginx" "cloud" "postgres" "staging-fullstack" "cnpg" "cnpg-system" "cnpg-postgres" "local-path-storage" "cert-manager" "dev" "discourse" "playground-sandbox" "staging" "ci-runners" "arc-systems" "dev-pods")
 
 for ns in $(kubectl get ns -o jsonpath="{.items[*].metadata.name}"); 
