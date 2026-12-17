@@ -179,7 +179,7 @@ export default function DesignConfigurator() {
           {/* Action Toolbar */}
           <TextField
             label="Design Name"
-            value={designJson.name}
+            value={designJson.name ?? ''}
             onChange={(e) => updateDesignName(e.target.value)}
             variant="standard"
           />
