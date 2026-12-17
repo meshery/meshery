@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -409,13 +411,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	filter := q.Get("filter")
 	name := q.Get("name")
 
-	var pageSize int
-	if pageSizeStr == "all" {
-		pageSize = 100
-	} else {
-		pageSize, _ = strconv.Atoi(pageSizeStr)
-	}
-
+	pageSize, _ := strconv.Atoi(pageSizeStr)
 	if pageSize > 100 {
 		pageSize = 100
 	}
@@ -438,21 +434,28 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 
 	// Filters are passed as repeated query params — the standard convention
 	// across the API (e.g. ?kind=kubernetes&kind=meshery&status=connected). No
-	// per-param JSON decoding.
+	// per-param JSON decoding. An empty or whitespace-only value (`?status=`)
+	// means no filter, not a filter for that literal string.
 	queryParam := struct {
 		Status []string
 		Kind   []string
 		Type   []string
 	}{
-		Status: q["status"],
-		Kind:   q["kind"],
-		Type:   q["type"],
+		Status: nonEmptyValues(q["status"]),
+		Kind:   nonEmptyValues(q["kind"]),
+		Type:   nonEmptyValues(q["type"]),
 	}
 
-	connectionsPage, err := provider.GetConnections(req, user.ID.String(), page, pageSize, search, order, filter, queryParam.Status, queryParam.Kind, queryParam.Type, name)
+	var connectionsPage *connections.ConnectionPage
+	if pageSizeStr == "all" {
+		connectionsPage, err = getAllConnections(req, provider, user.ID.String(), search, order, filter, queryParam.Status, queryParam.Kind, queryParam.Type, name)
+	} else {
+		connectionsPage, err = provider.GetConnections(req, user.ID.String(), page, pageSize, search, order, filter, queryParam.Status, queryParam.Kind, queryParam.Type, name)
+	}
 	obj := "connections"
 
 	if err != nil {
+		h.log.Error(err)
 		h.log.Error(ErrQueryGet(obj))
 		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
 		return
@@ -463,6 +466,108 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
+}
+
+// nonEmptyValues drops empty and whitespace-only entries from a repeated query
+// param. The slice comes from a fresh req.URL.Query() parse, so filtering it in
+// place is safe.
+func nonEmptyValues(values []string) []string {
+	return slices.DeleteFunc(values, func(v string) bool { return strings.TrimSpace(v) == "" })
+}
+
+// getAllConnections serves pageSize=all by walking the provider in pages of
+// the per-request maximum until totalCount rows have been read, so callers
+// that ask for every connection get every connection while each provider
+// request stays capped. The walk always orders by created_at, which status
+// updates never change, and leaves the status filter out of the provider
+// query, applying it here instead: a connection whose status changes
+// mid-walk can then neither move across a page boundary nor shift the
+// offsets of the rows after it. The result is sorted into the requested
+// order. Rows are de-duplicated by ID. The walk ends once it holds the
+// totalCount the latest page reports, so a connection deleted mid-walk lowers
+// the target instead of failing the request. A page that is short, or that
+// adds no new rows, before that count is reached fails the request, so a
+// provider that ignores the page number or caps its page size can neither
+// keep it looping nor pass off a partial list as complete. Deleting a row
+// the walk has already read can still shift one later row past a boundary
+// and drop it from the result.
+func getAllConnections(req *http.Request, provider models.Provider, userID, search, order, filter string, status, kind, connType []string, name string) (*connections.ConnectionPage, error) {
+	const pageSize = 100
+	wantStatus := make(map[string]bool, len(status))
+	for _, st := range status {
+		wantStatus[st] = true
+	}
+	var all *connections.ConnectionPage
+	seen := map[core.Uuid]bool{}
+	for page := 0; ; page++ {
+		p, err := provider.GetConnections(req, userID, page, pageSize, search, "created_at asc", filter, nil, kind, connType, name)
+		if err != nil {
+			return nil, err
+		}
+		if p == nil {
+			return nil, ErrGetConnections(fmt.Errorf("provider returned no connections page"))
+		}
+		if all == nil {
+			first := *p
+			first.Connections = []*connections.Connection{}
+			all = &first
+		}
+		added := 0
+		for _, c := range p.Connections {
+			if c == nil || seen[c.ID] {
+				continue
+			}
+			seen[c.ID] = true
+			added++
+			if len(status) == 0 || wantStatus[string(c.Status)] {
+				all.Connections = append(all.Connections, c)
+			}
+		}
+		if len(seen) >= p.TotalCount {
+			break
+		}
+		if len(p.Connections) < pageSize || added == 0 {
+			return nil, ErrGetConnections(fmt.Errorf("provider stopped after %d of %d connections: page %d returned %d rows, %d new", len(seen), p.TotalCount, page, len(p.Connections), added))
+		}
+	}
+	sortConnections(all.Connections, order)
+	all.TotalCount = len(all.Connections)
+	all.Page = 0
+	all.PageSize = len(all.Connections)
+	return all, nil
+}
+
+// sortConnections orders rows the way ConnectionPersister would for the same
+// order parameter, falling back to its updated_at desc default and breaking
+// ties on id.
+func sortConnections(conns []*connections.Connection, order string) {
+	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	if order == "" {
+		order = "updated_at desc"
+	}
+	col, dir, _ := strings.Cut(order, " ")
+	sort.SliceStable(conns, func(i, j int) bool {
+		a, b := conns[i], conns[j]
+		if dir == "desc" {
+			a, b = b, a
+		}
+		switch col {
+		case "name":
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
+		case "created_at":
+			if !a.CreatedAt.Equal(b.CreatedAt) {
+				return a.CreatedAt.Before(b.CreatedAt)
+			}
+		default:
+			if !a.UpdatedAt.Equal(b.UpdatedAt) {
+				return a.UpdatedAt.Before(b.UpdatedAt)
+			}
+		}
+		// Ties fall back to id asc, as ConnectionPersister orders them.
+		return conns[i].ID.String() < conns[j].ID.String()
+	})
 }
 
 // GetConnectionsByKind is an internal handler that fetches connections filtered by kind.
