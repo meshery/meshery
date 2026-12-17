@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -339,6 +340,13 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
 		return
 	}
+	if err := models.RejectUnsafeKubeCredential(connection.CredentialSecret); err != nil {
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(w, err, http.StatusBadRequest)
+		return
+	}
 
 	systemID := uuid.Nil
 	if h.SystemID != nil {
@@ -402,12 +410,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	filter := q.Get("filter")
 	name := q.Get("name")
 
-	var pageSize int
-	if pageSizeStr == "all" {
-		pageSize = 100
-	} else {
-		pageSize, _ = strconv.Atoi(pageSizeStr)
-	}
+	pageSize, _ := strconv.Atoi(pageSizeStr)
 
 	if pageSize > 100 {
 		pageSize = 100
@@ -442,7 +445,12 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		Type:   q["type"],
 	}
 
-	connectionsPage, err := provider.GetConnections(req, user.ID.String(), page, pageSize, search, order, filter, queryParam.Status, queryParam.Kind, queryParam.Type, name)
+	var connectionsPage *connections.ConnectionPage
+	if pageSizeStr == "all" {
+		connectionsPage, err = getAllConnections(req, provider, user.ID.String(), search, order, filter, queryParam.Status, queryParam.Kind, queryParam.Type, name)
+	} else {
+		connectionsPage, err = provider.GetConnections(req, user.ID.String(), page, pageSize, search, order, filter, queryParam.Status, queryParam.Kind, queryParam.Type, name)
+	}
 	obj := "connections"
 
 	if err != nil {
@@ -456,6 +464,81 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
+}
+
+func getAllConnections(req *http.Request, provider models.Provider, userID, search, order, filter string, status, kind, connType []string, name string) (*connections.ConnectionPage, error) {
+	const pageSize = 100
+	wantStatus := make(map[string]bool, len(status))
+	for _, st := range status {
+		wantStatus[st] = true
+	}
+	var all *connections.ConnectionPage
+	seen := map[core.Uuid]bool{}
+	for page := 0; ; page++ {
+		p, err := provider.GetConnections(req, userID, page, pageSize, search, "created_at asc", filter, nil, kind, connType, name)
+		if err != nil {
+			return nil, err
+		}
+		if p == nil {
+			return nil, ErrGetConnections(fmt.Errorf("provider returned no connections page"))
+		}
+		if all == nil {
+			first := *p
+			first.Connections = []*connections.Connection{}
+			all = &first
+		}
+		added := 0
+		for _, c := range p.Connections {
+			if c == nil || seen[c.ID] {
+				continue
+			}
+			seen[c.ID] = true
+			added++
+			if len(status) == 0 || wantStatus[string(c.Status)] {
+				all.Connections = append(all.Connections, c)
+			}
+		}
+		if len(seen) >= p.TotalCount {
+			break
+		}
+		if len(p.Connections) < pageSize || added == 0 {
+			return nil, ErrGetConnections(fmt.Errorf("provider stopped after %d of %d connections: page %d returned %d rows, %d new", len(seen), p.TotalCount, page, len(p.Connections), added))
+		}
+	}
+	sortConnections(all.Connections, order)
+	all.TotalCount = len(all.Connections)
+	all.Page = 0
+	all.PageSize = len(all.Connections)
+	return all, nil
+}
+
+func sortConnections(conns []*connections.Connection, order string) {
+	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	if order == "" {
+		order = "updated_at desc"
+	}
+	col, dir, _ := strings.Cut(order, " ")
+	sort.SliceStable(conns, func(i, j int) bool {
+		a, b := conns[i], conns[j]
+		if dir == "desc" {
+			a, b = b, a
+		}
+		switch col {
+		case "name":
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
+		case "created_at":
+			if !a.CreatedAt.Equal(b.CreatedAt) {
+				return a.CreatedAt.Before(b.CreatedAt)
+			}
+		default:
+			if !a.UpdatedAt.Equal(b.UpdatedAt) {
+				return a.UpdatedAt.Before(b.UpdatedAt)
+			}
+		}
+		return conns[i].ID.String() < conns[j].ID.String()
+	})
 }
 
 // GetConnectionsByKind is an internal handler that fetches connections filtered by kind.
@@ -615,6 +698,13 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	if err != nil {
 		h.log.Error(models.ErrUnmarshal(err, obj))
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
+		return
+	}
+	if err := models.RejectUnsafeKubeCredential(connection.CredentialSecret); err != nil {
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(w, err, http.StatusBadRequest)
 		return
 	}
 

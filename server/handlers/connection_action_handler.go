@@ -119,15 +119,11 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	}
 
 	// Existing connection is the source of truth for identity + metadata.
-	existing, statusCode, err := provider.GetConnectionByID(token, connectionID)
-	if err != nil || existing == nil {
-		_err := ErrFailToSave(err, "connection")
-		h.log.Error(_err)
-		writeMeshkitError(w, _err, statusCode)
-		return
-	}
-	if existing.Kind != "kubernetes" {
-		writeJSONError(w, "meshsync deployment mode is only applicable to kubernetes connections", http.StatusBadRequest)
+	existing, ok := h.fetchKubernetesConnectionForAction(
+		w, provider, token, connectionID,
+		"meshsync deployment mode is only applicable to kubernetes connections",
+	)
+	if !ok {
 		return
 	}
 
@@ -213,23 +209,27 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	// keeps the operation's OperationID.
 	failureBuilder := *eventBuilder
 	go func() {
-		if rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider); rerr != nil {
+		reconciled, rerr := h.reconcileMeshsyncDeploymentMode(detachedCtx, connectionID, newMode, merged, userID, provider)
+		if rerr != nil {
 			h.log.Error(rerr)
 			event := failureBuilder.WithSeverity(events.Error).
 				WithDescription(fmt.Sprintf("MeshSync mode saved as '%s' but redeploy failed for connection %s", newMode, updated.Name)).
 				WithMetadata(map[string]any{"error": rerr, "connectionId": connectionID}).Build()
 			h.persistAndPublish(provider, token, userID, event)
+			return
 		}
+		if !reconciled {
+			return
+		}
+		description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
+		event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
+			"meshsyncDeploymentModeOld": oldMode,
+			"meshsyncDeploymentModeNew": newMode,
+			"connectionId":              connectionID,
+		}).Build()
+		h.persistAndPublish(provider, token, userID, event)
+		h.log.Info(description)
 	}()
-
-	description := fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' for connection %s", oldMode, newMode, updated.Name)
-	event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(map[string]any{
-		"meshsyncDeploymentModeOld": oldMode,
-		"meshsyncDeploymentModeNew": newMode,
-		"connectionId":              connectionID,
-	}).Build()
-	h.persistAndPublish(provider, token, userID, event)
-	h.log.Info(description)
 
 	writeJSONMessage(w, updated, http.StatusOK)
 }
@@ -258,15 +258,11 @@ func (h *Handler) flushMeshsyncAction(
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	eventBuilder := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("update")
 
-	existing, statusCode, err := provider.GetConnectionByID(token, connectionID)
-	if err != nil || existing == nil {
-		_err := ErrFailToSave(err, "connection")
-		h.log.Error(_err)
-		writeMeshkitError(w, _err, statusCode)
-		return
-	}
-	if existing.Kind != "kubernetes" {
-		writeJSONError(w, "flushing MeshSync data is only applicable to kubernetes connections", http.StatusBadRequest)
+	existing, ok := h.fetchKubernetesConnectionForAction(
+		w, provider, token, connectionID,
+		"flushing MeshSync data is only applicable to kubernetes connections",
+	)
+	if !ok {
 		return
 	}
 
@@ -351,32 +347,69 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(
 	merged *controllersconfig.MesheryControllersConfig,
 	userID core.Uuid,
 	provider models.Provider,
-) error {
+) (bool, error) {
 	if h.SystemID == nil {
-		return ErrMeshsyncReconcile("system id is not configured")
+		return false, ErrMeshsyncReconcile("system id is not configured")
 	}
 
 	tracker := h.ConnectionToStateMachineInstanceTracker
 	if tracker == nil {
-		return ErrMeshsyncReconcile("state machine instance tracker is nil")
+		return false, ErrMeshsyncReconcile("state machine instance tracker is nil")
 	}
 
 	machine, ok := tracker.Get(connectionID)
 	if !ok || machine == nil {
-		return ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
+		return false, ErrMeshsyncReconcile(fmt.Sprintf("no state machine for connection %s", connectionID))
 	}
 
 	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
 	if err != nil {
-		return ErrMeshsyncReconcile(err.Error())
+		return false, ErrMeshsyncReconcile(err.Error())
 	}
 
-	return machineCtx.WithSetupOperationLock(func() error {
-		_, err := h.reconcileMeshsyncDeploymentModeLocked(
+	var reconciled bool
+	err = machineCtx.WithSetupOperationLock(func() error {
+		var err error
+		reconciled, err = h.reconcileMeshsyncDeploymentModeLocked(
 			ctx, connectionID, machineCtx, newMode, merged, userID, provider,
 		)
 		return err
 	})
+	return reconciled, err
+}
+
+func (h *Handler) fetchKubernetesConnectionForAction(
+	w http.ResponseWriter,
+	provider models.Provider,
+	token string,
+	connectionID core.Uuid,
+	nonKubeMsg string,
+) (*connections.Connection, bool) {
+	existing, statusCode, err := provider.GetConnectionByID(token, connectionID)
+	if err != nil || existing == nil {
+		missing := err == nil
+		if missing {
+			err = fmt.Errorf("connection %s not found", connectionID)
+		}
+		if statusCode < http.StatusBadRequest {
+			if missing {
+				statusCode = http.StatusNotFound
+			} else {
+				statusCode = providerStatusOrInternal(err)
+			}
+		}
+		lookupErr := ErrFailToSave(err, "connection")
+		if h.log != nil {
+			h.log.Error(lookupErr)
+		}
+		writeMeshkitError(w, lookupErr, statusCode)
+		return nil, false
+	}
+	if existing.Kind != "kubernetes" {
+		writeJSONError(w, nonKubeMsg, http.StatusBadRequest)
+		return nil, false
+	}
+	return existing, true
 }
 
 // reconcileMeshsyncDeploymentModeLocked performs the actual mode transition.

@@ -140,7 +140,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 		return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
 	}
 
-	oldMode, newMode, _, err := h.handleMeshSyncDeploymentModeChange(
+	oldMode, newMode, reconciled, err := h.handleMeshSyncDeploymentModeChange(
 		req.Context(),
 		connectionID,
 		override,
@@ -190,7 +190,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
-	} else if oldMode != newMode {
+	} else if oldMode != newMode && reconciled {
 		event := newEvent().
 			WithSeverity(events.Informational).
 			WithDescription("MeshSync deployment mode changed as part of the controllers configuration update.").
@@ -333,40 +333,48 @@ func (h *Handler) applyControllersConfigToConnection(
 	// it (see connections.ResolveDeploymentMode).
 	resolvedMode := connections.ResolveDeploymentMode(merged, metadata, h.MeshsyncDefaultDeploymentMode)
 
-	switch resolvedMode.Mode {
-	case connections.MeshsyncDeploymentModeEmbedded:
-		// Restart the in-process run so libmeshsync options (output
-		// filters) and, when the target cluster carries a MeshSync CR, the
-		// watch-list are re-read.
-		contextID := machineCtx.K8sContext.ID
-		ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
-		ctrlHelper.AddMeshsyncDataHandlers(ctx, machineCtx.K8sContext, userID, *h.SystemID, provider)
-		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
-	case connections.MeshsyncDeploymentModeOperator:
-		// operator.version fixes the Helm chart version the operator is
-		// deployed at, and the controller handler captures it at construction,
-		// so a changed version has to be redeployed here rather than waiting
-		// for the connection to reconnect.
-		if chartVersion, redeployed, verr := ctrlHelper.ReconcileOperatorChartVersion(machineCtx.K8sContext, machineCtx.OperatorTracker); verr != nil {
-			h.log.Error(verr)
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
-		} else if redeployed {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
-		}
+	connected, applyErr := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
+		switch resolvedMode.Mode {
+		case connections.MeshsyncDeploymentModeEmbedded:
+			// Restart the in-process run so libmeshsync options (output
+			// filters) and, when the target cluster carries a MeshSync CR, the
+			// watch-list are re-read.
+			contextID := k8sCtx.ID
+			ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
+			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, *h.SystemID, provider)
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
+		case connections.MeshsyncDeploymentModeOperator:
+			// operator.version fixes the Helm chart version the operator is
+			// deployed at, and the controller handler captures it at construction,
+			// so a changed version has to be redeployed here rather than waiting
+			// for the connection to reconnect.
+			if chartVersion, redeployed, verr := ctrlHelper.ReconcileOperatorChartVersion(k8sCtx, machineCtx.OperatorTracker); verr != nil {
+				h.log.Error(verr)
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
+			} else if redeployed {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
+			}
 
-		kubeClient, err := machineCtx.K8sContext.GenerateKubeHandler()
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
-			return
+			kubeClient, err := k8sCtx.GenerateKubeHandler()
+			if err != nil {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
+				return nil
+			}
+			applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			result, err := models.ApplyControllersConfigToCluster(applyCtx, h.log, kubeClient, merged)
+			if err != nil {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
+				return nil
+			}
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
 		}
-		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		result, err := models.ApplyControllersConfigToCluster(applyCtx, h.log, kubeClient, merged)
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
-			return
-		}
-		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+		return nil
+	})
+	if applyErr != nil {
+		h.log.Warnf("controllers config: apply failed for connection %s: %v", connectionID, applyErr)
+	} else if !connected {
+		h.log.Debugf("controllers config: skipped live apply for disconnected connection %s; configuration applies on next connect", connectionID)
 	}
 }
 
@@ -511,7 +519,7 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 		return err
 	}
 
-	if _, err := h.reconcileMeshsyncDeploymentModeLocked(
+	reconciled, err := h.reconcileMeshsyncDeploymentModeLocked(
 		context.Background(),
 		connection.ID,
 		machineCtx,
@@ -519,7 +527,8 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 		merged,
 		userID,
 		provider,
-	); err != nil {
+	)
+	if err != nil {
 		h.log.Error(err)
 		h.emitControllersConfigApplyEvent(
 			newEvent,
@@ -531,6 +540,9 @@ func (h *Handler) reconcileInheritedDeploymentMode(
 			map[string]interface{}{"error": err, "connectionId": connection.ID},
 		)
 		return err
+	}
+	if !reconciled {
+		return nil
 	}
 
 	h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("MeshSync deployment mode changed from '%s' to '%s' following the server-wide default.", previous, desired.Mode), map[string]interface{}{

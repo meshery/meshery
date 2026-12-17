@@ -29,13 +29,14 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestRestartEmbeddedMeshSyncIfConnectedSkipsDisconnectedMachine(t *testing.T) {
+func TestWithSetupLockSkipsDisconnectedMachine(t *testing.T) {
 	machineCtx := &kubernetes.MachineCtx{}
 	machineCtx.SetDisconnected(true)
 
 	called := false
-	restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(models.K8sContext) {
+	restarted, err := machineCtx.WithSetupLock(func(models.K8sContext) error {
 		called = true
+		return nil
 	})
 
 	if restarted {
@@ -44,18 +45,22 @@ func TestRestartEmbeddedMeshSyncIfConnectedSkipsDisconnectedMachine(t *testing.T
 	if called {
 		t.Fatal("restart callback ran for a disconnected machine")
 	}
+	if err != nil {
+		t.Fatalf("unexpected setup lock error: %v", err)
+	}
 }
 
-func TestRestartEmbeddedMeshSyncIfConnectedUsesContextSnapshot(t *testing.T) {
+func TestWithSetupLockUsesContextSnapshot(t *testing.T) {
 	machineCtx := &kubernetes.MachineCtx{}
 	machineCtx.K8sContext.Name = "test-context"
 
 	called := false
-	restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
+	restarted, err := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
 		called = true
 		if k8sCtx.Name != "test-context" {
 			t.Errorf("callback received context name %q, want %q", k8sCtx.Name, "test-context")
 		}
+		return nil
 	})
 
 	if !restarted {
@@ -63,6 +68,9 @@ func TestRestartEmbeddedMeshSyncIfConnectedUsesContextSnapshot(t *testing.T) {
 	}
 	if !called {
 		t.Fatal("restart callback was not invoked")
+	}
+	if err != nil {
+		t.Fatalf("unexpected setup lock error: %v", err)
 	}
 }
 
@@ -739,7 +747,9 @@ func TestReconcileInheritedDeploymentMode_SkipsConnectionWithUnparseableOverride
 	newEvent := func() *events.EventBuilder {
 		return events.NewEvent().FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
 	}
-	h.reconcileInheritedDeploymentMode(connection, serverDefaults, "token", uuid.Must(uuid.NewV4()), provider, newEvent)
+	if err := h.reconcileInheritedDeploymentMode(nil, connection, serverDefaults, "token", uuid.Must(uuid.NewV4()), provider, newEvent); err == nil {
+		t.Fatal("expected malformed override to fail reconciliation")
+	}
 
 	persisted := connections.MeshsyncDeploymentModeFromMetadata(provider.stored[id].Metadata)
 	if persisted != connections.MeshsyncDeploymentModeEmbedded {
