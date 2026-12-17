@@ -16,85 +16,80 @@ package root
 
 import (
 	"bytes"
+	"flag"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/cobra"
 )
 
 func TestStructuredOutputRequested(t *testing.T) {
+	// Run each case in a fresh process because the logger is a singleton.
+	const child = "MESHERYCTL_VERBOSE_STDERR_TEST_CHILD"
+	const marker = "verbose output routing probe"
+	if os.Getenv(child) == "1" {
+		os.Args = append([]string{"mesheryctl", "--verbose", "--config", os.Getenv(child + "_CONFIG")}, flag.Args()...)
+		// Run after setupLogger and initConfig, before any command can issue a request.
+		cobra.OnInitialize(func() {
+			utils.Log.Debug(marker)
+			os.Exit(0)
+		})
+		t.Fatalf("command did not reach initialization: %v", RootCmd.Execute())
+	}
+
 	tests := []struct {
-		name string
-		args []string
-		want bool
+		name       string
+		args       []string
+		wantStderr bool
 	}{
-		{"no output flag", []string{"mesheryctl", "environment", "list"}, false},
-		{"json format", []string{"mesheryctl", "perf", "profile", "-o", "json"}, true},
-		{"yaml format", []string{"mesheryctl", "environment", "list", "--output-format", "yaml"}, true},
-		{"equals form", []string{"mesheryctl", "environment", "list", "--output-format=json"}, true},
-		{"short equals form", []string{"mesheryctl", "environment", "list", "-o=yaml"}, true},
-		{"human format", []string{"mesheryctl", "environment", "list", "-o", "table"}, false},
-		{"dangling flag", []string{"mesheryctl", "environment", "list", "-o"}, false},
-		{"attached shorthand json", []string{"mesheryctl", "environment", "list", "-ojson"}, true},
-		{"attached shorthand yaml", []string{"mesheryctl", "environment", "list", "-oyaml"}, true},
-		{"attached shorthand human format", []string{"mesheryctl", "environment", "list", "-otable"}, false},
-		{"shorthand cluster with verbose", []string{"mesheryctl", "environment", "list", "-vo", "json"}, true},
-		{"cluster with non-verbose bool shorthand", []string{"mesheryctl", "environment", "list", "-yo", "json"}, true},
-		{"attached shorthand cluster", []string{"mesheryctl", "environment", "list", "-vojson"}, true},
-		{"uppercase format", []string{"mesheryctl", "environment", "list", "-o", "JSON"}, true},
-		{"uppercase equals form", []string{"mesheryctl", "environment", "list", "--output-format=YAML"}, true},
-		{"mixed case attached shorthand", []string{"mesheryctl", "environment", "list", "-oYaMl"}, true},
-		{"last occurrence wins", []string{"mesheryctl", "environment", "list", "-o", "json", "-o", "table"}, false},
-		{"value-taking shorthand does not hide the format flag", []string{"mesheryctl", "perf", "profile", "-o", "json", "-ttoken.json"}, true},
-		{"empty equals value does not consume the next flag", []string{"mesheryctl", "perf", "profile", "-o=", "--output-format=json"}, true},
-		{"empty equals value alone", []string{"mesheryctl", "perf", "profile", "-o="}, false},
-		{"flags after the terminator are positional", []string{"mesheryctl", "environment", "list", "--", "-o", "json"}, false},
-		{"no short flag letter", []string{"mesheryctl", "environment", "list", "-v"}, false},
+		{"no output flag", []string{"environment", "list"}, false},
+		{"json format", []string{"perf", "profile", "-o", "json"}, true},
+		{"yaml format", []string{"environment", "list", "--output-format", "yaml"}, true},
+		{"equals form", []string{"environment", "list", "--output-format=json"}, true},
+		{"short equals form", []string{"environment", "list", "-o=yaml"}, true},
+		{"human format", []string{"environment", "list", "-o", "table"}, false},
+		{"output path is not a format", []string{"relationship", "generate", "-o", "json"}, false},
+		{"file shorthand takes a value", []string{"perf", "apply", "-o", "json", "-foo.yaml"}, true},
+		{"token value resembles a flag", []string{"perf", "profile", "-o", "json", "--token", "-otable"}, true},
+		{"attached shorthand json", []string{"environment", "list", "-ojson"}, true},
+		{"attached shorthand yaml", []string{"environment", "list", "-oyaml"}, true},
+		{"attached shorthand human format", []string{"environment", "list", "-otable"}, false},
+		{"shorthand cluster with verbose", []string{"environment", "list", "-vo", "json"}, true},
+		{"cluster with non-verbose bool shorthand", []string{"perf", "profile", "-yo", "json"}, true},
+		{"attached shorthand cluster", []string{"environment", "list", "-vojson"}, true},
+		{"uppercase format", []string{"environment", "list", "-o", "JSON"}, true},
+		{"uppercase equals form", []string{"environment", "list", "--output-format=YAML"}, true},
+		{"mixed case attached shorthand", []string{"environment", "list", "-oYaMl"}, true},
+		{"last occurrence wins", []string{"environment", "list", "-o", "json", "-o", "table"}, false},
+		{"value-taking shorthand does not hide the format flag", []string{"perf", "profile", "-o", "json", "-ttoken.json"}, true},
+		{"empty equals value does not consume the next flag", []string{"perf", "profile", "-o=", "--output-format=yaml"}, true},
+		{"empty equals value alone", []string{"perf", "profile", "-o="}, false},
+		{"flags after the terminator are positional", []string{"environment", "list", "--", "-o", "json"}, false},
+		{"no short flag letter", []string{"environment", "list", "-v"}, false},
+	}
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(config, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := structuredOutputRequested(tt.args); got != tt.want {
-				t.Fatalf("structuredOutputRequested(%v) = %v, want %v", tt.args, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestVerboseLogsGoToStderrWithStructuredOutput(t *testing.T) {
-	const child = "MESHERYCTL_VERBOSE_STDERR_TEST_CHILD"
-	if os.Getenv(child) == "1" {
-		os.Args = append([]string{"mesheryctl", "environment", "list"}, strings.Fields(os.Getenv(child+"_ARGS"))...)
-		verbose = true
-		setupLogger()
-		utils.Log.Debug("verbose diagnostic on stderr")
-		os.Exit(0)
-	}
-
-	for _, tt := range []struct {
-		name string
-		args string
-	}{
-		{"separate value", "-o json --verbose"},
-		{"attached shorthand value", "-ojson --verbose"},
-		{"uppercase value", "-o JSON --verbose"},
-		{"long flag", "--output-format=json --verbose"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestVerboseLogsGoToStderrWithStructuredOutput$")
-			cmd.Env = append(os.Environ(), child+"=1", child+"_ARGS="+tt.args)
+			args := append([]string{"-test.run=^TestStructuredOutputRequested$", "--"}, tt.args...)
+			cmd := exec.Command(os.Args[0], args...)
+			cmd.Env = append(os.Environ(), child+"=1", child+"_CONFIG="+config)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			stdout, err := cmd.Output()
 			if err != nil {
-				t.Fatalf("verbose logging child failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr.Bytes())
+				t.Fatalf("command failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr.Bytes())
 			}
-			if strings.Contains(string(stdout), "verbose diagnostic on stderr") {
-				t.Fatalf("expected verbose diagnostics on stderr, got them on stdout: %q", stdout)
-			}
-			if !strings.Contains(stderr.String(), "verbose diagnostic on stderr") {
-				t.Fatalf("expected verbose diagnostics on stderr, got %q", stderr.String())
+			onStdout := bytes.Contains(stdout, []byte(marker))
+			onStderr := strings.Contains(stderr.String(), marker)
+			if onStdout == onStderr || onStderr != tt.wantStderr {
+				t.Fatalf("expected diagnostic on stderr=%v, got stdout=%q stderr=%q", tt.wantStderr, stdout, stderr.String())
 			}
 		})
 	}
