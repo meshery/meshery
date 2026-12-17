@@ -59,3 +59,19 @@ func TestCompletionWritesToCommandOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestCompletionWritesToConfiguredWriter(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			var out strings.Builder
+			completionCmd.SetOut(&out)
+			t.Cleanup(func() { completionCmd.SetOut(nil) })
+			if err := completionCmd.RunE(completionCmd, []string{shell}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !strings.Contains(out.String(), "mesheryctl") {
+				t.Fatalf("expected %s completion script on the configured writer, got %d bytes", shell, out.Len())
+			}
+		})
+	}
+}
