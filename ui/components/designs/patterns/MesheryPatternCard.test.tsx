@@ -285,6 +285,14 @@ describe('MesheryPatternCard', () => {
     });
   });
 
+  it('gives the icon-only fullscreen, save and delete buttons accessible names', () => {
+    render(<MesheryPatternCard {...defaultProps} isReadOnly={false} />);
+
+    expect(screen.getAllByRole('button', { name: 'Enter Fullscreen' })).toHaveLength(1);
+    expect(screen.getByTestId('pattern-btn-save')).toHaveAccessibleName('Save');
+    expect(screen.getByTestId('pattern-btn-delete')).toHaveAccessibleName('Delete');
+  });
+
   it.each([null, undefined, 'plain text', ['item'], 42])(
     'renders fallback YAML editor without crashing when description is %p',
     (invalidDescription) => {
