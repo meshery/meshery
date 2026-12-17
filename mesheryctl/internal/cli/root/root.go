@@ -43,6 +43,7 @@ import (
 	logrus "github.com/sirupsen/logrus"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -316,11 +317,29 @@ func outputFormatValue(args []string, i *int, arg string) (string, bool) {
 }
 
 // isBoolShorthand reports whether ch names a shorthand flag that takes no value,
-// and so can be followed by another shorthand in the same cluster. The command
-// tree defines -v (verbose) and cobra adds -h (help); every other shorthand
-// consumes the remainder of the cluster as its value.
+// and so can be followed by another shorthand in the same cluster. It looks the
+// shorthand up across the command tree (cobra adds -h lazily, so it is listed
+// explicitly); any other shorthand consumes the remainder of the cluster.
 func isBoolShorthand(ch byte) bool {
-	return ch == 'v' || ch == 'h'
+	if ch == 'h' {
+		return true
+	}
+	found := false
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		visit := func(f *pflag.Flag) {
+			if f.Shorthand == string(ch) && f.NoOptDefVal != "" {
+				found = true
+			}
+		}
+		cmd.Flags().VisitAll(visit)
+		cmd.PersistentFlags().VisitAll(visit)
+		for _, c := range cmd.Commands() {
+			walk(c)
+		}
+	}
+	walk(RootCmd)
+	return found
 }
 
 func followingValue(args []string, i *int) (string, bool) {
