@@ -107,10 +107,8 @@ func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relation
 	combinedActions := append(allActions, identifyActions...)
 	designWithIdentified := applyActionsToDesign(design, combinedActions)
 
-	// Phase 2.5: Identify inventory parents the design is missing. Mirrors
-	// identify_additions.rego — without this the Go engine silently skips
-	// auto-creating Namespaces for namespaced resources, diverging from the
-	// Rego engine's behavior.
+	// Phase 2.5: Identify inventory parents the design is missing,
+	// such as the Namespace of a namespaced resource.
 	inventoryActions := identifyInventoryAdditions(designWithIdentified, relsInScope)
 	if len(inventoryActions) > 0 {
 		combinedActions = append(combinedActions, inventoryActions...)

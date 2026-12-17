@@ -151,7 +151,7 @@ Include:
 - `type`: The augmentative category (`parent`, `binding`, `non-binding`, `sibling`, …).
 - `subType`: The specific visual paradigm (`inventory`, `mount`, `network`, `wallet`, `reference`, `matchlabels`, …).
 - `selectors`: The scope of the relationship. One selector-set item is an OR. Inside an item, every `from` entry relates to every `to` entry - a cross-product (AND).
-- `evaluationQuery`: Deprecated. Set it to `""` as every in-tree definition does; the evaluation engine enters through the fixed `data.relationship_evaluation_policy` package and dispatches on `kind`/`type`/`subType`.
+- `evaluationQuery`: Deprecated. Set it to `""` as every in-tree definition does; the evaluation engine ignores it and selects a policy by `kind`/`type`/`subType`.
 - `metadata.description`: A characterization of the relationship, its purpose, and constraints.
 
 You can create the JSON file in Meshery UI.
@@ -301,11 +301,11 @@ The WASMFilter example is hierarchical parent **wallet** (child config patched i
 
 #### Understanding Relationship Policies and their Evaluation
 
-Meshery evaluates designs with Open Policy Agent. The engine enters through the fixed policy package `data.relationship_evaluation_policy` and dispatches on each definition's `kind`, `type`, and `subType`. The policies live under `models/meshery-core/<version>/<definition-version>/policies/`.
+Meshery evaluates designs with a built-in policy engine, written in Go. The engine and its policies are in [`server/policies`](https://github.com/meshery/meshery/tree/master/server/policies). It selects the policy for each definition by `kind`, `type`, and `subType`. To change the engine or add a policy, see [Contributing to Meshery Policies]({{< ref "project/contributing/contributing-policies.md" >}}).
 
 **What value should `evaluationQuery` carry?**
 
-An empty string. The property is deprecated (see the schema's deprecation notice) and the current engine ignores it; every in-tree definition sets `""`. The historical per-relationship rule name was `{kind}_{subType}_relationship` — no `{type}` segment — and any value you do set must be a valid Rego identifier (letters, digits, underscores), so a hyphenated type such as `non-binding` can never appear in one.
+An empty string. The property is deprecated (see the schema's deprecation notice) and the current engine ignores it; every in-tree definition sets `""`. Older definitions may carry a rule name in the form `{kind}_{subType}_relationship`; it has no effect on evaluation.
 
 ## Postwork
 
