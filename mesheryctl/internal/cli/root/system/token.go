@@ -17,6 +17,7 @@ package system
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/manifoldco/promptui"
@@ -61,6 +62,23 @@ func checkTokenName(n int) cobra.PositionalArgs {
 	}
 }
 
+// resolveTokenPath returns the location to store for a token file. Stored
+// relative locations are read from ~/.meshery, so a path that names a file
+// relative to the current directory is made absolute.
+func resolveTokenPath(path string) (string, error) {
+	if path == "" {
+		return "auth.json", nil
+	}
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return path, nil
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", errors.Wrapf(err, "could not resolve token path %q", path)
+	}
+	return absPath, nil
+}
+
 var createTokenCmd = &cobra.Command{
 	Use:   "create <token-name>",
 	Short: "Create a token in your meshconfig",
@@ -75,9 +93,9 @@ mesheryctl system token create my-token -f [token-path] --set
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
-		resolvedTokenPath := tokenPath
-		if resolvedTokenPath == "" {
-			resolvedTokenPath = "auth.json"
+		resolvedTokenPath, err := resolveTokenPath(tokenPath)
+		if err != nil {
+			return err
 		}
 
 		token := config.Token{
@@ -299,7 +317,7 @@ func resolveTokenTargetContext(cmd *cobra.Command, configPath string) string {
 
 func init() {
 	tokenCmd.AddCommand(createTokenCmd, deleteTokenCmd, setTokenCmd, listTokenCmd, viewTokenCmd)
-	createTokenCmd.Flags().StringVarP(&tokenPath, "filepath", "f", "", "Add the token location")
+	createTokenCmd.Flags().StringVarP(&tokenPath, "filepath", "f", "", "Path to the token file. A relative path is looked up in the current directory first, then in ~/.meshery (default auth.json in ~/.meshery)")
 	createTokenCmd.Flags().BoolVarP(&set, "set", "s", false, "Set as current token")
 	viewTokenCmd.Flags().BoolVar(&viewAllTokens, "all", false, "set the flag to view all the tokens.")
 }

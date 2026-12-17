@@ -561,6 +561,52 @@ func TestTokenCreateUsesActiveConfigPath(t *testing.T) {
 	assert.NotContains(t, string(defaultUpdated), "name: regression-token", "expected default config %s to remain unchanged", defaultConfigPath)
 }
 
+func TestTokenCreateStoresUsableFilePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	workDir, err := os.Getwd()
+	require.NoError(t, err)
+	for _, name := range []string{"mytoken.json", "auth.json"} {
+		require.NoError(t, os.WriteFile(name, []byte("{}"), 0o600))
+	}
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "relative path to an existing file", args: []string{"-f", "mytoken.json"}, want: filepath.Join(workDir, "mytoken.json")},
+		{name: "bare name not in the current directory", args: []string{"-f", "other.json"}, want: "other.json"},
+		{name: "default location", want: "auth.json"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configPath, []byte("contexts: {}\ntokens: []\n"), 0o600))
+			originalCfgFile, originalDefaultConfigPath := utils.CfgFile, utils.DefaultConfigPath
+			t.Cleanup(func() {
+				utils.CfgFile, utils.DefaultConfigPath = originalCfgFile, originalDefaultConfigPath
+				tokenPath = ""
+				viper.Reset()
+				BreakupFunc()
+			})
+			utils.SetupCustomContextEnv(t, configPath)
+			tokenPath, set = "", false
+
+			SystemCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+			SystemCmd.SetArgs(append([]string{"token", "create", "my-token"}, tt.args...))
+			require.NoError(t, SystemCmd.Execute())
+
+			v := viper.New()
+			v.SetConfigFile(configPath)
+			require.NoError(t, v.ReadInConfig())
+			var tokens []config.Token
+			require.NoError(t, v.UnmarshalKey("tokens", &tokens))
+			assert.Equal(t, []config.Token{{Name: "my-token", Location: tt.want}}, tokens)
+		})
+	}
+}
+
 func TestTokenListAndViewReturnErrors(t *testing.T) {
 	missingTokenConfig := `contexts:
   local:
