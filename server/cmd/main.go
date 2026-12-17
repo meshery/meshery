@@ -498,6 +498,16 @@ func main() {
 		listenFailed = true
 		exitCode = 1
 	}
+	drainListenErr := func() {
+		if !listenFailed {
+			select {
+			case err := <-listenErr:
+				log.Error(ErrListenAndServe(err))
+				exitCode = 1
+			default:
+			}
+		}
+	}
 	// Drain the HTTP listener before cleanup closes the resources in-flight
 	// requests use, so no request runs against a closed provider session or
 	// database. Shutdown ends open SSE streams at once, waits up to
@@ -529,11 +539,16 @@ func main() {
 			if joinErr != nil {
 				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
 				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+				drainListenErr()
 				return
 			}
 		}
 	}
-	regManager.Cleanup()
+	if !listenFailed {
+		regManager.Cleanup()
+	} else {
+		log.Info("Skipping registry manager cleanup after HTTP listener failure")
+	}
 	log.Info("Doing seeded content cleanup...")
 
 	for _, p := range hc.Providers {
@@ -569,14 +584,7 @@ func main() {
 		log.Error(ErrClosingDatabaseInstance(err))
 	}
 
-	if !listenFailed {
-		select {
-		case err := <-listenErr:
-			log.Error(ErrListenAndServe(err))
-			exitCode = 1
-		default:
-		}
-	}
+	drainListenErr()
 
 	log.Info("Shutting down Meshery Server...")
 }
