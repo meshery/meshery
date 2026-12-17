@@ -1140,6 +1140,7 @@ func TestApplyControllersConfigToConnection_OperatorUsesSnapshotUnderConcurrentR
 
 func TestApplyControllersConfigToConnection_OperatorSuppressesSuccessAfterDisconnect(t *testing.T) {
 	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+	s.machineCtx.OperatorTracker = models.NewOperatorTracker(true)
 
 	applyStarted := make(chan struct{})
 	resumeApply := make(chan struct{})

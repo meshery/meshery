@@ -333,48 +333,74 @@ func (h *Handler) applyControllersConfigToConnection(
 	// it (see connections.ResolveDeploymentMode).
 	resolvedMode := connections.ResolveDeploymentMode(merged, metadata, h.MeshsyncDefaultDeploymentMode)
 
-	connected, applyErr := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
-		switch resolvedMode.Mode {
-		case connections.MeshsyncDeploymentModeEmbedded:
+	switch resolvedMode.Mode {
+	case connections.MeshsyncDeploymentModeEmbedded:
+		connected, applyErr := machineCtx.WithSetupLock(func(k8sCtx models.K8sContext) error {
 			// Restart the in-process run so libmeshsync options (output
 			// filters) and, when the target cluster carries a MeshSync CR, the
 			// watch-list are re-read.
-			contextID := k8sCtx.ID
-			ctrlHelper.RemoveMeshSyncDataHandler(ctx, contextID)
+			ctrlHelper.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, *h.SystemID, provider)
+			return nil
+		})
+		if applyErr != nil {
+			h.log.Warnf("controllers config: embedded apply failed for connection %s: %v", connectionID, applyErr)
+		} else if !connected {
+			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
+		} else {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
-		case connections.MeshsyncDeploymentModeOperator:
-			// operator.version fixes the Helm chart version the operator is
-			// deployed at, and the controller handler captures it at construction,
-			// so a changed version has to be redeployed here rather than waiting
-			// for the connection to reconnect.
-			if chartVersion, redeployed, verr := ctrlHelper.ReconcileOperatorChartVersion(k8sCtx, machineCtx.OperatorTracker); verr != nil {
-				h.log.Error(verr)
-				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
-			} else if redeployed {
-				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
-			}
-
-			kubeClient, err := k8sCtx.GenerateKubeHandler()
-			if err != nil {
-				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
-				return nil
-			}
-			applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			result, err := models.ApplyControllersConfigToCluster(applyCtx, h.log, kubeClient, merged)
-			if err != nil {
-				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
-				return nil
-			}
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
 		}
-		return nil
-	})
-	if applyErr != nil {
-		h.log.Warnf("controllers config: apply failed for connection %s: %v", connectionID, applyErr)
-	} else if !connected {
-		h.log.Debugf("controllers config: skipped live apply for disconnected connection %s; configuration applies on next connect", connectionID)
+	case connections.MeshsyncDeploymentModeOperator:
+		var (
+			k8sCtx       models.K8sContext
+			chartVersion string
+			redeployed   bool
+		)
+		connected, applyErr := machineCtx.WithConnectedK8sContext(func(snapshot models.K8sContext) error {
+			k8sCtx = snapshot
+			chartVersion, redeployed, err = ctrlHelper.ReconcileOperatorChartVersion(snapshot, machineCtx.OperatorTracker)
+			return err
+		})
+		if applyErr != nil {
+			h.log.Error(applyErr)
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": applyErr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
+			return
+		}
+		if !connected {
+			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
+			return
+		}
+		if redeployed {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
+		}
+
+		kubeClient, applyErr := k8sCtx.GenerateKubeHandler()
+		if applyErr != nil {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": applyErr, "connectionId": connectionID})
+			return
+		}
+		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		apply := h.applyControllersConfigToCluster
+		if apply == nil {
+			apply = models.ApplyControllersConfigToCluster
+		}
+		result, applyErr := apply(applyCtx, h.log, kubeClient, merged)
+		if applyErr != nil {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": applyErr, "connectionId": connectionID, "result": result})
+			return
+		}
+		// The cluster apply runs outside the lifecycle lock. Suppress a
+		// completion event if disconnect happened while it was in flight.
+		stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+			return nil
+		})
+		if guardErr != nil {
+			h.log.Errorf("controllers config: failed to publish cluster apply success event for connection %s: %v", connectionID, guardErr)
+		} else if !stillConnected {
+			h.log.Debugf("controllers config: cluster apply completed after disconnect for connection %s; configuration will be reconciled on next connect", connectionID)
+		}
 	}
 }
 
