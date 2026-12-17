@@ -386,8 +386,8 @@ describe('EnvironmentCard', () => {
       />,
     );
 
-    const editButton = screen.getByRole('button', { name: 'Edit' });
-    const deleteButton = screen.getByRole('button', { name: 'Delete' });
+    const editButton = screen.getByRole('button', { name: 'Edit dev' });
+    const deleteButton = screen.getByRole('button', { name: 'Delete dev' });
 
     await user.click(editButton);
     await user.click(deleteButton);
