@@ -1,0 +1,144 @@
+name: Notify Email
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: 'recipient'
+        type: string
+        required: true
+      release-tag:
+        description: 'Release tag to send notes for (e.g. v1.0.86)'
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      to:
+        description: 'recipient'
+        type: string
+        required: true
+      release-tag:
+        type: string
+        required: true
+    secrets:
+      token:
+        description: 'A token passed from the caller workflow'
+        required: true
+      MAIL_PASSWORD:
+        required: true
+      MAIL_USERNAME:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  email:
+    name: Prepare email
+    runs-on: "ubuntu-24.04"
+    timeout-minutes: 10
+    steps:
+      - name: grab release notes
+        id: prepare_email
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          RECIPIENT: ${{ inputs.to }}
+          MAIL_USER: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASS: ${{ secrets.MAIL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="${RELEASE_TAG#"${RELEASE_TAG%%[![:space:]]*}"}"
+          RELEASE_TAG="${RELEASE_TAG%"${RELEASE_TAG##*[![:space:]]}"}"
+          RECIPIENT="${RECIPIENT#"${RECIPIENT%%[![:space:]]*}"}"
+          RECIPIENT="${RECIPIENT%"${RECIPIENT##*[![:space:]]}"}"
+          if [ -z "$RECIPIENT" ]; then
+            echo "::error::to recipient input is required"
+            exit 1
+          fi
+          if [[ "$RECIPIENT" == *$'\n'* || "$RECIPIENT" == *$'\r'* ]]; then
+            echo "::error::to recipient input must not contain newlines"
+            exit 1
+          fi
+          recipient_regex='^[A-Za-z0-9!#$%&'\''*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'\''*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$'
+          if ! [[ "$RECIPIENT" =~ $recipient_regex ]]; then
+            echo "::error::to recipient input must be a single email address, got: ${RECIPIENT}"
+            exit 1
+          fi
+          if [ -z "$MAIL_USER" ] || [ -z "$MAIL_PASS" ]; then
+            echo "::error::MAIL_USERNAME and MAIL_PASSWORD secrets must be configured"
+            exit 1
+          fi
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "::error::release-tag input is required"
+            exit 1
+          fi
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release-tag must be a stable release tag such as v1.0.86, got: ${RELEASE_TAG}"
+            exit 1
+          fi
+          tmp_notes="$(mktemp)"
+          trap 'rm -f "$tmp_notes"' EXIT
+          curl -fsSL "https://raw.githubusercontent.com/meshery/meshery/master/docs/content/en/project/releases/${RELEASE_TAG}.md" -o "$tmp_notes"
+          awk '
+            NR == 1 && /^---[[:space:]]*$/ { in_fm = 1; next }
+            in_fm && /^---[[:space:]]*$/ { in_fm = 0; skip_blank = 1; next }
+            in_fm { next }
+            skip_blank && /^[[:space:]]*$/ { next }
+            { skip_blank = 0; print }
+            END {
+              if (in_fm) {
+                print "::error::release notes front matter is never closed" > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' "$tmp_notes" > meshery-release-notification.html
+          if ! grep -q '[^[:space:]]' meshery-release-notification.html; then
+            echo "::error::release notes for ${RELEASE_TAG} are empty after stripping front matter"
+            exit 1
+          fi
+          printf '\n## 🛝 Access %s in the [Meshery Playground](https://playground.meshery.io)\n' "$RELEASE_TAG" >> meshery-release-notification.html
+          {
+            echo "release_tag<<EOF_RELEASE_TAG"
+            printf '%s\n' "$RELEASE_TAG"
+            echo "EOF_RELEASE_TAG"
+            echo "recipient<<EOF_RECIPIENT"
+            printf '%s\n' "$RECIPIENT"
+            echo "EOF_RECIPIENT"
+          } >> "$GITHUB_OUTPUT"
+      - name: Send email
+        uses: dawidd6/action-send-mail@v6
+        with:
+          # Required mail server address:
+          server_address: smtp.gmail.com
+          # Required mail server port:
+          server_port: 465
+          # Optional (recommended): mail server username:
+          username: ${{secrets.MAIL_USERNAME}}
+          # Optional (recommended) mail server password:
+          password: ${{secrets.MAIL_PASSWORD}}
+          # Required mail subject:
+          subject: Meshery ${{ steps.prepare_email.outputs.release_tag }} Release Notes
+          # Required recipients' addresses:
+          to: ${{ steps.prepare_email.outputs.recipient }}
+          # Required sender full name (address can be skipped):
+          from: |
+            "Meshery Releaser" <no-reply@meshery.io>
+          # Optional whether this connection use TLS (default is true if server_port is 465)
+          secure: true
+          # Optional plain body:
+          body: |
+            New Release: Meshery ${{ steps.prepare_email.outputs.release_tag }}. Find details at https://docs.meshery.io/project/releases/${{ steps.prepare_email.outputs.release_tag }}
+          # Optional HTML body read from file:
+          html_body: file://meshery-release-notification.html
+          # Optional carbon copy recipients:
+          # cc:
+          # Optional blind carbon copy  recipients:
+          # bcc: r2d2@example.com,hansolo@example.com
+          # Optional recipient of the email response:
+          reply_to: no-reply@meshery.io
+          # Require TLS certificate verification for smtp.gmail.com:465:
+          ignore_cert: false
+          # Optional converting Markdown to HTML (set content_type to text/html too):
+          convert_markdown: false
+          # Optional priority: 'high', 'normal' (default) or 'low'
+          priority: low
