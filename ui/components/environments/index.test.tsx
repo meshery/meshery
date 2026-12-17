@@ -403,6 +403,45 @@ describe('Environments create flow notifications', () => {
 });
 
 describe('Environments search paging', () => {
+  it.each([
+    [20, 1],
+    [7, 0],
+  ])(
+    'requests the last page directly when deletion leaves %i items',
+    async (remaining, expectedPage) => {
+      const original = ENVIRONMENTS_QUERY_RESULT.currentData;
+      try {
+        ENVIRONMENTS_QUERY_RESULT.currentData = {
+          environments: [{ id: 'last', name: 'last' }],
+          totalCount: 21,
+        } as any;
+        const user = userEvent.setup();
+        const { rerender } = render(<Environments />);
+        await user.click(screen.getByTestId('go-to-page-3'));
+        await waitFor(() =>
+          expect(getEnvironmentsQuery.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2 }),
+        );
+        getEnvironmentsQuery.mockClear();
+        ENVIRONMENTS_QUERY_RESULT.currentData = { environments: [], totalCount: remaining };
+        rerender(<Environments />);
+        const requestedPages = getEnvironmentsQuery.mock.calls.map(([args]) => args.page);
+        expect(requestedPages.at(-1)).toBe(expectedPage);
+        if (expectedPage === 0) expect(requestedPages).not.toContain(1);
+      } finally {
+        ENVIRONMENTS_QUERY_RESULT.currentData = original;
+      }
+    },
+  );
+
+  it('keeps the empty first page at zero', () => {
+    getEnvironmentsQuery.mockClear();
+    render(<Environments />);
+    expect(getEnvironmentsQuery.mock.calls.map(([args]) => args.page)).toEqual(
+      expect.arrayContaining([0]),
+    );
+    expect(getEnvironmentsQuery.mock.calls.every(([args]) => args.page === 0)).toBe(true);
+  });
+
   const lastQueryArgs = () => getEnvironmentsQuery.mock.calls.at(-1)?.[0];
 
   it('goes back to the first page when the search changes', async () => {
