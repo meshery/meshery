@@ -35,8 +35,9 @@ tokens:
 	utils.SetupMeshkitLoggerTesting(t, false)
 	cfgFile = configPath
 
-	t.Setenv("CONTEXTS", "unrelated")
-	t.Setenv("TOKENS", "unrelated")
+	for _, name := range []string{"CONTEXTS", "CONTEXTS.", "CONTEXTS.LOCAL.ENDPOINT", "TOKENS", "TOKENS."} {
+		t.Setenv(name, "unrelated")
+	}
 	t.Setenv("MESHERY_SERVER_CALLBACK_URL", "https://example.com/api/user/token")
 	initConfig()
 
