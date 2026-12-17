@@ -816,7 +816,7 @@ func unsetCookie(w http.ResponseWriter, name string) {
 // ';' are not dropped by net/http when writing the meshery-provider cookie.
 // Plain host-only keys are left untouched for backwards compatibility.
 func EncodeProviderCookieValue(provider string) string {
-	if strings.Contains(provider, "://") || strings.Contains(provider, ";") {
+	if strings.Contains(provider, "://") || strings.Contains(provider, ";") || strings.Contains(provider, "%") {
 		return url.QueryEscape(provider)
 	}
 	return provider

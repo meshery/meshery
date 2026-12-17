@@ -422,6 +422,7 @@ func NormalizeRemoteProviderURL(raw string) string {
 			u.Host = host
 		}
 		u.RawQuery = ""
+		u.ForceQuery = false
 		u.Fragment = ""
 		u.Path = strings.TrimRight(u.Path, "/")
 		return u.String()

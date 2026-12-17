@@ -28,6 +28,11 @@ func TestEncodeDecodeProviderCookieValue(t *testing.T) {
 			in:          "cloud.example.com",
 			wantEncoded: "cloud.example.com",
 		},
+		{
+			name:        "plain key with percent escape",
+			in:          "Foo%20Bar",
+			wantEncoded: "Foo%2520Bar",
+		},
 	}
 
 	for _, tc := range cases {
