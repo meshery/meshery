@@ -403,8 +403,10 @@ func NormalizeProviderName(name string) string {
 }
 
 // NormalizeRemoteProviderURL canonicalizes a remote provider base URL by
-// lowercasing scheme and host, stripping default ports (:80 for http, :443 for
-// https), dropping query strings and fragments, and trimming trailing slashes.
+// trimming surrounding whitespace and literal trailing slashes (preserving
+// percent-encoded slashes such as %2F), lowercasing scheme and host, stripping
+// default ports (:80 for http, :443 for https), and dropping query strings
+// (including bare trailing '?') and fragments.
 func NormalizeRemoteProviderURL(raw string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.Host != "" {
@@ -516,13 +518,15 @@ func ResolveProviderKey(provider string, supportedProviders map[string]Provider)
 
 // matchProviderKeys returns, sorted, the registration keys provider names. After
 // an exact map-key lookup, it tries four tiers and the first with any match
-// decides: an exact trimmed match against the configured base URL, a
-// case-insensitive map key or normalized/host match against the configured base
-// URL, the URL a remote's capabilities advertise (or its host), then a
-// published providerName. So an exact configured URL wins over a
-// case-insensitive match, a configured address wins over another remote
-// advertising it, and either wins over a name. A tier can match several
-// registrations: remotes can advertise one URL or publish one name, and with
+// decides: a case-sensitive path match against the normalized configured base
+// URL (scheme and host lowercased; default ports, queries, fragments, and
+// literal trailing slashes stripped), a case-insensitive map key or
+// normalized/host match against the configured base URL, the URL a remote's
+// capabilities advertise (or its host), then a published providerName. So a
+// normalized configured URL with exact path case wins over a case-insensitive
+// match, a configured address wins over another remote advertising it, and
+// either wins over a name. A tier can match several registrations: remotes can
+// advertise one URL or publish one name, and with
 // PROVIDER_CAPABILITIES_FILEPATH set every remote loads the same file and so
 // publishes its providerName. Callers treat more than one key as naming none of
 // them.
