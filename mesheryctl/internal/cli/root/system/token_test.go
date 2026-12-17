@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -1110,4 +1111,52 @@ tokens:
 		assert.Contains(t, out, "Token token-spare deleted.")
 		assert.Len(t, cfg.Tokens, 2)
 	})
+}
+
+func TestCheckNewTokenNameRejectsBlankNames(t *testing.T) {
+	validate := checkNewTokenName(1)
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{name: "valid token name", args: []string{"my-token"}, wantErr: false},
+		{name: "missing token name", args: []string{}, wantErr: true},
+		{name: "empty token name", args: []string{""}, wantErr: true},
+		{name: "whitespace-only token name", args: []string{"   "}, wantErr: true},
+		{name: "tab and newline token name", args: []string{"\t\n"}, wantErr: true},
+		{name: "too many arguments", args: []string{"a", "b"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validate(createTokenCmd, tt.args)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("checkNewTokenName(1)(%q) error = %v, wantErr %v", tt.args, err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), "token name is required") {
+				t.Errorf("checkNewTokenName(1)(%q) error = %q, want it to say the token name is required", tt.args, err)
+			}
+		})
+	}
+}
+
+// TestTokenCommandsValidateBlankNames pins which validator each command uses:
+// create must reject a whitespace-only name, while delete must still accept one
+// so a blank-named token left by an earlier version can be removed.
+func TestTokenCommandsValidateBlankNames(t *testing.T) {
+	blank := []string{"   "}
+
+	if err := createTokenCmd.Args(createTokenCmd, blank); err == nil {
+		t.Error("token create accepted a whitespace-only name")
+	} else if !strings.Contains(err.Error(), "blank name") {
+		t.Errorf("token create error for a whitespace-only name = %q, want it to mention a blank name", err)
+	}
+	if err := deleteTokenCmd.Args(deleteTokenCmd, blank); err != nil {
+		t.Errorf("token delete rejected a whitespace-only name, so an existing blank-named token cannot be removed: %v", err)
+	}
+	if err := deleteTokenCmd.Args(deleteTokenCmd, []string{""}); err == nil {
+		t.Error("token delete accepted an empty name")
+	}
 }
