@@ -503,15 +503,18 @@ func ResolveProviderKey(provider string, supportedProviders map[string]Provider)
 	return keys[0], true
 }
 
-// matchProviderKeys returns, sorted, the registration keys provider names. It
-// tries three tiers and the first with any match decides: a map key or the
-// base URL a remote was registered from (or its host), then the URL a remote's
-// capabilities advertise (or its host), then a published providerName. So a
-// configured address wins over another remote advertising it, and either wins
-// over a name. A tier can match several registrations: remotes can advertise
-// one URL or publish one name, and with PROVIDER_CAPABILITIES_FILEPATH set every
-// remote loads the same file and so publishes its providerName. Callers treat
-// more than one key as naming none of them.
+// matchProviderKeys returns, sorted, the registration keys provider names. After
+// an exact map-key lookup, it tries four tiers and the first with any match
+// decides: an exact trimmed match against the configured base URL, a
+// case-insensitive map key or normalized/host match against the configured base
+// URL, the URL a remote's capabilities advertise (or its host), then a
+// published providerName. So an exact configured URL wins over a
+// case-insensitive match, a configured address wins over another remote
+// advertising it, and either wins over a name. A tier can match several
+// registrations: remotes can advertise one URL or publish one name, and with
+// PROVIDER_CAPABILITIES_FILEPATH set every remote loads the same file and so
+// publishes its providerName. Callers treat more than one key as naming none of
+// them.
 func matchProviderKeys(provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
 		return nil

@@ -38,15 +38,20 @@ func findRegisteredRemoteByURL(provs map[string]models.Provider, targetURL strin
 }
 
 // registerRemoteProviders initializes and registers every valid remote
-// provider URL in remoteProviderURLs into provs.
+// provider URL in remoteProviderURLs into provs. Entries without a scheme and
+// host (such as relative URLs) are logged and skipped; valid URLs are
+// normalized via normalizeRemoteProviderURL, and duplicate normalized URLs are
+// skipped.
 //
-// When two configured URLs produce the same registration key (either because
-// both share the same host fallback from Initialize, or because both advertise
-// the same canonical providerName), the earlier entry is re-keyed to an
-// unused fallback key (its URL host when distinct and untaken, otherwise its
-// normalized URL) before the new entry claims key. That preserves "last URL
+// When two distinct configured URLs produce the same registration key (either
+// because both share the same host fallback from Initialize, or because both
+// advertise the same canonical providerName), the earlier entry is re-keyed to
+// an unused fallback key (its URL host when distinct and untaken, otherwise
+// its normalized URL) before the new entry claims key. That preserves "last URL
 // wins the canonical key" routing without deleting or overwriting earlier
-// entries when existingHost == key.
+// entries when the host key is already taken. Registered remotes that share a
+// normalized hostname also receive isolated SessionName and RefCookieName
+// values derived from their normalized URLs.
 func registerRemoteProviders(
 	provs map[string]models.Provider,
 	remoteProviderURLs []string,
