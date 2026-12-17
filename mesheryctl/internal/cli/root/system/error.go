@@ -88,6 +88,8 @@ const (
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
 	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
+	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
+	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 )
 
 var (
@@ -744,4 +746,20 @@ func ErrSignupUnexpectedResponse(operation string, status int, body string) erro
 		[]string{fmt.Sprintf("The provider answered sign-up request %q with HTTP %d: %s", operation, status, body)},
 		[]string{"The provider does not implement the account sign-up API", "The provider is misconfigured or temporarily unavailable"},
 		[]string{"Verify the provider supports sign-up and try again later"})
+}
+
+func ErrOperatorPodsMissing() error {
+	return errors.New(ErrOperatorPodsMissingCode, errors.Alert,
+		[]string{"Meshery Operator is not running"},
+		[]string{"Meshery Operator is not running. No matching pods were found in the meshery namespace."},
+		[]string{"The Operator may be missing or its Deployment may not have created pods yet."},
+		[]string{"Check the Meshery Operator Deployment and pod events in the meshery namespace."})
+}
+
+func ErrOperatorPodsUnready() error {
+	return errors.New(ErrOperatorPodsUnreadyCode, errors.Alert,
+		[]string{"Meshery Operator has no ready pods"},
+		[]string{"Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating."},
+		[]string{"The Operator pods may be starting, restarting, or terminating."},
+		[]string{"Check the Operator pod events and logs, then rerun mesheryctl system check --operator."})
 }
