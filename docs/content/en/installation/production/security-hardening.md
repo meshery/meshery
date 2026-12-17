@@ -36,10 +36,7 @@ Grant only what is needed.
   ServiceAccount. Bind it to the narrowest roles that still allow your intended
   use. A read-only/discovery deployment needs far less than one performing
   lifecycle management (create/update/delete) of workloads.
-- **Enable node watching only where required.** The chart's `rbac.nodes`
-  defaults to `false`. Some managed platforms (AKS, AWS, GCP) require permission
-  to watch nodes for full discovery; enable `rbac.nodes: true` **only** on the
-  clusters that need it rather than globally.
+- **Node discovery.** See [Node access](#node-access) before upgrading.
 - **Know the operator-mode identities.** On clusters running Meshery
   Operator, the operator's `meshery-operator` ServiceAccount manages the
   Broker and MeshSync workloads (and the configmaps, secrets, and services
@@ -57,6 +54,36 @@ Grant only what is needed.
   ServiceAccount's permissions. If you deploy adapters, consider distinct,
   scoped ServiceAccounts (`serviceAccountNameOverride`) so an adapter does not
   inherit broader rights than it needs.
+
+### Node access
+
+| `rbac.nodes` | Direct permissions on `nodes` | Node subresources |
+| --- | --- | --- |
+| `false` (default) | None | None |
+| `true` | `get`, `list`, `watch` | None |
+
+**I have `rbac.nodes` set to `false`. Shouldn't that keep me from seeing any of
+the nodes in my cluster?**
+
+Which account are you using to watch the nodes? Is it the server's service
+account, your own kubeconfig or the service account that the Operator set up
+for MeshSync? Only the first of the three gets its permissions from this
+role, and it may well have more than one role.
+
+**What if it's the other way round? I used to see the nodes and now I don't.**
+
+Did you leave `rbac.nodes` out of your values file? Up until now it made no
+difference whether you had it in there or not. If embedded MeshSync is using
+the server's account, you'll need `rbac.nodes: true` or it'll keep waiting for
+the list of nodes.
+
+### API groups in the server role
+
+| API group | Helm command |
+| --- | --- |
+| Present at install time | `helm install` |
+| Added after installation | `helm upgrade` |
+| Custom group offline | `helm template --api-versions <group/version>` |
 
 ## Pod and container security context
 
