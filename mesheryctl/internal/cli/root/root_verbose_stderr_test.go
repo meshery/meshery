@@ -41,6 +41,7 @@ func TestStructuredOutputRequested(t *testing.T) {
 		{"attached shorthand yaml", []string{"mesheryctl", "environment", "list", "-oyaml"}, true},
 		{"attached shorthand human format", []string{"mesheryctl", "environment", "list", "-otable"}, false},
 		{"shorthand cluster with verbose", []string{"mesheryctl", "environment", "list", "-vo", "json"}, true},
+		{"cluster with non-verbose bool shorthand", []string{"mesheryctl", "environment", "list", "-yo", "json"}, true},
 		{"attached shorthand cluster", []string{"mesheryctl", "environment", "list", "-vojson"}, true},
 		{"uppercase format", []string{"mesheryctl", "environment", "list", "-o", "JSON"}, true},
 		{"uppercase equals form", []string{"mesheryctl", "environment", "list", "--output-format=YAML"}, true},
