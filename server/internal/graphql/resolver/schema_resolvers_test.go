@@ -236,6 +236,12 @@ func TestResyncCluster_EdgeCases(t *testing.T) {
 	r := &Resolver{}
 	prov := &stubTestProvider{}
 	ctx := context.Background()
+	// The ClearDb cases below run as an org admin on a remote provider, so
+	// they pass the flush authorization gate and keep testing what they
+	// always tested: cluster-context validation. Denied callers are covered
+	// in meshsync_test.go.
+	flushProv := &resyncAuthProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	flushCtx := resyncCtxWithUser(resyncTestUser(t, `{"organizations":{"organizationsWithRoles":[{"roleNames":["organization admin"]}]}}`))
 
 	t.Run("nil actions returns ErrInvalidRequest", func(t *testing.T) {
 		status, err := r.resyncCluster(ctx, prov, nil, "ctx-1")
@@ -251,7 +257,7 @@ func TestResyncCluster_EdgeCases(t *testing.T) {
 		actions := &model.ReSyncActions{
 			ClearDb: "true",
 		}
-		status, err := r.resyncCluster(ctx, prov, actions, "unmatched-id")
+		status, err := r.resyncCluster(flushCtx, flushProv, actions, "unmatched-id")
 		if err == nil {
 			t.Fatalf("expected error when context has no clusters, got nil")
 		}
@@ -280,10 +286,10 @@ func TestResyncCluster_EdgeCases(t *testing.T) {
 		actions := &model.ReSyncActions{
 			ClearDb: "true",
 		}
-		clusterCtx := context.WithValue(ctx, models.AllKubeClusterKey, []*models.K8sContext{
+		clusterCtx := context.WithValue(flushCtx, models.AllKubeClusterKey, []*models.K8sContext{
 			{ID: "connected-ctx-1"},
 		})
-		status, err := r.resyncCluster(clusterCtx, prov, actions, "different-ctx-id")
+		status, err := r.resyncCluster(clusterCtx, flushProv, actions, "different-ctx-id")
 		if err == nil {
 			t.Fatalf("expected error for unmatched context ID, got nil")
 		}

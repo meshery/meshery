@@ -33,12 +33,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-type designViewFlags struct {
-	OutputFormat string
-	All          bool
-}
-
-var designViewFlagsProvided designViewFlags
+const designViewPageSize = 10000
 
 // designSearchPageSize is the page size the name search asks for. Without a
 // total in the response it is also the end marker: a page holding fewer
@@ -49,6 +44,13 @@ const designSearchPageSize = 10000
 // the cap utils.GetID uses for the same risk: a total the returned designs
 // never reach must not keep the loop requesting pages forever.
 const designSearchMaxPages = 50
+
+type designViewFlags struct {
+	OutputFormat string
+	All          bool
+}
+
+var designViewFlagsProvided designViewFlags
 
 var linkDocPatternView = map[string]string{
 	"link":    "![pattern-view-usage](../../../images/patternView.png)",
@@ -62,6 +64,8 @@ var viewCmd = &cobra.Command{
 	Use:   "view [design-name | ID]",
 	Short: "Display design content",
 	Long: `Display the content of a specific design based on name or id.
+	For a single design, component and relationship counts go to stderr when available.
+	Redirect stdout to save the original JSON or YAML output.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/view`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) > 1 {
@@ -108,14 +112,21 @@ mesheryctl design view [design-name | ID]
 		var designData interface{}
 
 		if isID || designViewFlagsProvided.All {
-			apiResponse, err := api.Fetch[map[string]interface{}](getDesignViewUrlPath(design, isID))
+			urlPath := getDesignViewUrlPath(design, isID, designViewFlagsProvided.All)
+
+			apiResponse, err := api.Fetch[map[string]interface{}](urlPath)
 			if err != nil {
 				return err
 			}
+
 			if isID { // Only one design will be returned when searching by ID
-				designData = apiResponse
-			} else { // all designs will be returned when --all flag is provided
-				designData = map[string]interface{}{"patterns": (*apiResponse)["patterns"]}
+				designData = *apiResponse
+			} else {
+				designs, err := collectDesignViewPages(urlPath, *apiResponse)
+				if err != nil {
+					return err
+				}
+				designData = map[string]any{"patterns": designs}
 			}
 		} else {
 			patterns, err := fetchDesignSearch(design, api.Fetch[map[string]interface{}])
@@ -135,11 +146,71 @@ mesheryctl design view [design-name | ID]
 		}
 		outputFormatter = outputFormatter.WithOutput(cmd.OutOrStdout())
 
-		return outputFormatter.Display()
+		if err := outputFormatter.Display(); err != nil {
+			return err
+		}
+		if !designViewFlagsProvided.All {
+			design, _ := designData.(map[string]interface{})
+			file, _ := design["patternFile"].(string)
+			if summary := designSummary(file); summary != "" {
+				cmd.PrintErrln(summary)
+			}
+		}
+		return nil
 	},
 }
 
-func getDesignViewUrlPath(design string, isID bool) string {
+// collectDesignViewPages keeps provider-specific fields intact for JSON and YAML.
+// Collect the full list before writing anything to stdout.
+func collectDesignViewPages(path string, first map[string]any) ([]any, error) {
+	var total, initialTotal int64
+	designs := make([]any, 0)
+	positions := make(map[string]int)
+	page := first
+	for n := 1; ; n++ {
+		reported, ok := utils.ParseTotalCount(page)
+		if !ok || reported < 0 {
+			return nil, ErrDesignInvalidApiResponse("'totalCount' field is missing or invalid")
+		}
+		if n == 1 {
+			initialTotal = reported
+		}
+		total = max(total, reported)
+		rows, ok := page["patterns"].([]any)
+		if !ok && (page["patterns"] != nil || total != 0) {
+			return nil, ErrDesignInvalidApiResponse("'patterns' field is not of expected type")
+		}
+		before := len(designs)
+		for _, row := range rows {
+			pattern, _ := row.(map[string]any)
+			id, _ := pattern["id"].(string)
+			if id == "" {
+				return nil, ErrDesignInvalidApiResponse("invalid design in 'patterns'")
+			}
+			if i, seen := positions[id]; seen {
+				designs[i] = row
+				continue
+			}
+			positions[id] = len(designs)
+			designs = append(designs, row)
+		}
+		collected := int64(len(designs))
+		if collected == total {
+			return designs, nil
+		}
+		// Bound the scan even if new designs keep arriving between requests.
+		if len(designs) == before || collected > total || int64(n) > initialTotal {
+			return nil, ErrDesignInvalidApiResponse(fmt.Sprintf("incomplete design list: received %d designs, but the server reported %d", collected, total))
+		}
+		next, err := api.Fetch[map[string]any](fmt.Sprintf("%s&page=%d", path, n))
+		if err != nil {
+			return nil, err
+		}
+		page = *next
+	}
+}
+
+func getDesignViewUrlPath(design string, isID bool, viewAll bool) string {
 	baseApiPath := "api/pattern"
 	if isID {
 		return fmt.Sprintf("%s/%s", baseApiPath, url.PathEscape(design))
@@ -147,7 +218,14 @@ func getDesignViewUrlPath(design string, isID bool) string {
 
 	queryParams := url.Values{}
 	queryParams.Add("populate", "pattern_file")
-	queryParams.Add("pagesize", "10000")
+
+	if viewAll {
+		queryParams.Add("pagesize", fmt.Sprint(designViewPageSize))
+	}
+
+	if !viewAll {
+		queryParams.Add("search", design)
+	}
 
 	return fmt.Sprintf("%s?%s", baseApiPath, queryParams.Encode())
 }

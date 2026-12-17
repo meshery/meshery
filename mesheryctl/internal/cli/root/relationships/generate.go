@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -37,6 +38,17 @@ var fetchSheetValues = func(id, cred string) (*sheets.ValueRange, error) {
 }
 
 var relationshipsOutputPath = "../docs/data/RelationshipsData.json"
+
+// defaultRelationshipsOutputPath returns the path used when --output is not
+// given. It supports running from the repository root and from a directory next
+// to docs/, such as mesheryctl/.
+func defaultRelationshipsOutputPath() string {
+	rootPath := filepath.Join("docs", "data", "RelationshipsData.json")
+	if info, err := os.Stat(filepath.Dir(rootPath)); err == nil && info.IsDir() {
+		return rootPath
+	}
+	return relationshipsOutputPath
+}
 
 type CustomValueRange struct {
 	Model                string `json:"Model"`
@@ -77,7 +89,7 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 	RunE: func(cmd *cobra.Command, args []string) error {
 		outputPath := relationshipGenerateFlag.Output
 		if outputPath == "" {
-			outputPath = relationshipsOutputPath
+			outputPath = defaultRelationshipsOutputPath()
 		}
 
 		if relationshipGenerateFlag.File != "" {
@@ -113,7 +125,7 @@ func init() {
 	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.File, "file", "f", "", "path to the relationships CSV file")
 	generateCmd.Flags().StringVar(&relationshipGenerateFlag.SpreadsheetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	generateCmd.Flags().StringVar(&relationshipGenerateFlag.SpreadsheetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
-	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.Output, "output", "o", "", "path to the output JSON file")
+	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.Output, "output", "o", "", "path to the output JSON file (default: docs/data/RelationshipsData.json in the repository root)")
 
 	generateCmd.MarkFlagsOneRequired("spreadsheet-id", "file")
 	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-id", "file")

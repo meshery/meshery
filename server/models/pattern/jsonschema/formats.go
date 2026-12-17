@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/getkin/kin-openapi/openapi3"
 )
@@ -42,7 +43,7 @@ var formatValidators = map[string]openapi3.StringFormatValidator{
 }
 
 func validIPv4(s string) error {
-	if !strings.Contains(s, ".") || net.ParseIP(s) == nil {
+	if strings.Contains(s, ":") || !strings.Contains(s, ".") || net.ParseIP(s) == nil {
 		return errors.New("not a valid IPv4 address")
 	}
 	return nil
@@ -88,6 +89,11 @@ func validURI(s string) error {
 	}
 	if !schemePrefix.MatchString(s) {
 		return errors.New("not a valid URI: missing scheme")
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return errors.New("not a valid URI: contains a space or control character")
+		}
 	}
 	return nil
 }
