@@ -29,6 +29,11 @@ func TestViewCmd(t *testing.T) {
 			ExpectedResponse: PrintChannelAndVersionToStdout(mctlCfg.Contexts["gke"], "gke") + "\n\n",
 		},
 		{
+			Name:             "given context override in upper case when view then display specified context channel and version",
+			Args:             []string{"channel", "view", "-c", "GKE"},
+			ExpectedResponse: PrintChannelAndVersionToStdout(mctlCfg.Contexts["gke"], "gke") + "\n\n",
+		},
+		{
 			Name: "given --all flag when view then display all contexts channel and version",
 			Args: []string{"channel", "view", "--all"},
 			ExpectedResponse: func() string {
