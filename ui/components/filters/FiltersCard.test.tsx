@@ -305,6 +305,7 @@ describe('FiltersCard', () => {
     expect(exitFullscreenBtn).toBeInTheDocument();
     await user.click(exitFullscreenBtn);
     expect(screen.getByRole('button', { name: 'Enter Fullscreen' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exit Fullscreen' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(updateHandler).toHaveBeenCalledTimes(1);
