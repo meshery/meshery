@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/meshery/schemas/models/core"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 
 	"github.com/gofrs/uuid"
@@ -339,7 +340,6 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
 		return
 	}
-
 	if err := models.RejectUnsafeKubeCredential(connection.CredentialSecret); err != nil {
 		if h.log != nil {
 			h.log.Error(err)
@@ -411,6 +411,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	name := q.Get("name")
 
 	pageSize, _ := strconv.Atoi(pageSizeStr)
+
 	if pageSize > 100 {
 		pageSize = 100
 	}
@@ -453,7 +454,6 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	obj := "connections"
 
 	if err != nil {
-		h.log.Error(err)
 		h.log.Error(ErrQueryGet(obj))
 		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
 		return
@@ -466,22 +466,6 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	}
 }
 
-// getAllConnections serves pageSize=all by walking the provider in pages of
-// the per-request maximum until totalCount rows have been read, so callers
-// that ask for every connection get every connection while each provider
-// request stays capped. The walk always orders by created_at, which status
-// updates never change, and leaves the status filter out of the provider
-// query, applying it here instead: a connection whose status changes
-// mid-walk can then neither move across a page boundary nor shift the
-// offsets of the rows after it. The result is sorted into the requested
-// order. Rows are de-duplicated by ID. The walk ends once it holds the
-// totalCount the latest page reports, so a connection deleted mid-walk lowers
-// the target instead of failing the request. A page that is short, or that
-// adds no new rows, before that count is reached fails the request, so a
-// provider that ignores the page number or caps its page size can neither
-// keep it looping nor pass off a partial list as complete. Deleting a row
-// the walk has already read can still shift one later row past a boundary
-// and drop it from the result.
 func getAllConnections(req *http.Request, provider models.Provider, userID, search, order, filter string, status, kind, connType []string, name string) (*connections.ConnectionPage, error) {
 	const pageSize = 100
 	wantStatus := make(map[string]bool, len(status))
@@ -528,9 +512,6 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 	return all, nil
 }
 
-// sortConnections orders rows the way ConnectionPersister would for the same
-// order parameter, falling back to its updated_at desc default and breaking
-// ties on id.
 func sortConnections(conns []*connections.Connection, order string) {
 	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
@@ -556,7 +537,6 @@ func sortConnections(conns []*connections.Connection, order string) {
 				return a.UpdatedAt.Before(b.UpdatedAt)
 			}
 		}
-		// Ties fall back to id asc, as ConnectionPersister orders them.
 		return conns[i].ID.String() < conns[j].ID.String()
 	})
 }
@@ -720,7 +700,6 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		writeMeshkitError(w, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
 		return
 	}
-
 	if err := models.RejectUnsafeKubeCredential(connection.CredentialSecret); err != nil {
 		if h.log != nil {
 			h.log.Error(err)
@@ -1183,4 +1162,203 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 
 	h.log.Info("connection deleted.")
 	w.WriteHeader(http.StatusOK)
+}
+
+// handleMeshSyncDeploymentModeChange retrieves existing connection, compares meshsync deployment modes
+// between existing and new connections, and performs necessary actions when they differ
+// Returns: oldMode, newMode, changed, error
+func (h *Handler) handleMeshSyncDeploymentModeChange(
+	ctx context.Context,
+	connectionID core.Uuid,
+	override *controllersconfig.MesheryControllersConfig,
+	token string,
+	userID core.Uuid,
+	provider models.Provider,
+	persist func(*connections.ConnectionPayload) error,
+	afterPersist func() error,
+) (connections.MeshsyncDeploymentMode, connections.MeshsyncDeploymentMode, bool, error) {
+	if h.SystemID == nil {
+		return connections.MeshsyncDeploymentModeUndefined,
+			connections.MeshsyncDeploymentModeUndefined,
+			false,
+			fmt.Errorf("system ID is not configured in handler")
+	}
+
+	if persist == nil {
+		return connections.MeshsyncDeploymentModeUndefined,
+			connections.MeshsyncDeploymentModeUndefined,
+			false,
+			fmt.Errorf("persistence callback is nil")
+	}
+
+	var (
+		finalExistingMode connections.MeshsyncDeploymentMode
+		finalNewMode      connections.MeshsyncDeploymentMode
+		reconciled        bool
+	)
+
+	operationErr := helpers.WithMachineInitializationLock(connectionID, func() error {
+		var machineCtx *kubernetes.MachineCtx
+		var machineCtxErr error
+
+		// Look up the machine only after acquiring the initialization lock.
+		tracker := h.ConnectionToStateMachineInstanceTracker
+		if tracker != nil {
+			machine, ok := tracker.Get(connectionID)
+			if ok && machine != nil {
+				machineCtx, machineCtxErr = kubernetes.GetMachineCtx(
+					machine.GetContext(),
+					nil,
+				)
+				if machineCtxErr != nil {
+					machineCtx = nil
+				}
+			}
+		}
+
+		reconcileAndPersist := func() error {
+			// Fetch the latest persisted connection while holding the
+			// initialization and setup-operation locks.
+			existingConnection, statusCode, err := provider.GetConnectionByID(
+				token,
+				connectionID,
+			)
+			if err != nil {
+				return fmt.Errorf(
+					"failed to retrieve existing connection (status %d): %w",
+					statusCode,
+					err,
+				)
+			}
+
+			if existingConnection == nil || existingConnection.Kind != "kubernetes" {
+				return fmt.Errorf(
+					"existing connection is nil or is not of kind kubernetes",
+				)
+			}
+
+			finalExistingMode = connections.MeshsyncDeploymentModeFromMetadata(
+				existingConnection.Metadata,
+			)
+
+			// Work with a separate metadata map so that the fresh
+			// connection snapshot is not mutated.
+			metadata := make(core.Map, len(existingConnection.Metadata))
+			for key, value := range existingConnection.Metadata {
+				metadata[key] = value
+			}
+
+			if err := connections.SetControllersConfigToMetadata(
+				metadata,
+				override,
+			); err != nil {
+				return fmt.Errorf("failed to update controllers configuration metadata: %w", err)
+			}
+
+			serverDefaults, err := models.GetControllersConfigDefaults(h.dbHandler)
+			if err != nil {
+				return fmt.Errorf("failed to retrieve controllers configuration defaults: %w", err)
+			}
+
+			merged, _ := connections.ResolveControllersConfig(
+				override,
+				serverDefaults,
+			)
+
+			desired := connections.ResolveDeploymentMode(
+				merged,
+				metadata,
+				h.MeshsyncDefaultDeploymentMode,
+			)
+
+			finalNewMode = desired.Mode
+			modeChanged := finalExistingMode != finalNewMode
+
+			connections.MaterializeMeshsyncDeploymentMode(metadata, finalNewMode)
+
+			// Build the update from the fresh connection, preserving its
+			// latest status, identity, credentials reference and metadata.
+			payload := &connections.ConnectionPayload{
+				ID:           existingConnection.ID,
+				Kind:         existingConnection.Kind,
+				SubType:      existingConnection.SubType,
+				Type:         existingConnection.ConnectionType,
+				Name:         existingConnection.Name,
+				MetaData:     metadata,
+				Status:       existingConnection.Status,
+				CredentialID: existingConnection.CredentialID,
+			}
+
+			// Persist desired state before attempting any live transition.
+			if err := persist(payload); err != nil {
+				return fmt.Errorf("failed to persist connection configuration: %w", err)
+			}
+
+			if !modeChanged {
+				if afterPersist != nil {
+					return afterPersist()
+				}
+				return nil
+			}
+
+			if machineCtxErr != nil {
+				return fmt.Errorf(
+					"failed to get machine context for connection %s: %w",
+					connectionID,
+					machineCtxErr,
+				)
+			}
+
+			if machineCtx == nil {
+				return fmt.Errorf(
+					"machine context unavailable for deployment-mode transition on connection %s",
+					connectionID,
+				)
+			}
+
+			// The caller holds setupOperationLock. The locked helper uses
+			// the connected-context guard and avoids holding setupLock
+			// across long-running cluster operations.
+			var reconcileErr error
+			reconciled, reconcileErr = h.reconcileMeshsyncDeploymentModeLocked(
+				ctx,
+				connectionID,
+				machineCtx,
+				finalNewMode,
+				merged,
+				userID,
+				provider,
+			)
+			if reconcileErr != nil {
+				return reconcileErr
+			}
+
+			// Desired state is already persisted. A disconnected machine
+			// will apply it when it connects again. Do not run live apply.
+			if !reconciled {
+				return nil
+			}
+
+			if afterPersist != nil {
+				return afterPersist()
+			}
+
+			return nil
+		}
+
+		// Serialize persistence and reconciliation against the machine's
+		// background setup worker.
+		if machineCtx != nil {
+			return machineCtx.WithSetupOperationLock(reconcileAndPersist)
+		}
+
+		// The initialization lock still protects the untracked-machine path.
+		return reconcileAndPersist()
+	})
+
+	if operationErr != nil {
+		return finalExistingMode, finalNewMode, false, operationErr
+	}
+
+	return finalExistingMode, finalNewMode, reconciled, nil
 }

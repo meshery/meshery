@@ -111,23 +111,29 @@ func Initial() machines.State {
 }
 
 type MachineCtx struct {
-	K8sContext          models.K8sContext
-	MesheryCtrlsHelper  *models.MesheryControllersHelper
-	K8sCompRegHelper    *models.ComponentsRegistrationHelper
-	EventBroadcaster    *models.Broadcast
-	clientset           *kubernetes.Client
-	log                 logger.Handler
-	OperatorTracker     *models.OperatorTracker
-	K8scontextChannel   *models.K8scontextChan
-	RegistryManager     *meshmodel.RegistryManager
-	setupLock           sync.Mutex
-	lifecycleLock       sync.Mutex
-	setupInProgress     bool
-	retryPending        bool
-	disconnected        bool
-	lifecycleCtx        context.Context
-	lifecycleCancel     context.CancelFunc
-	detachFromClusterFn func(context.Context, models.K8sContext)
+	K8sContext         models.K8sContext
+	MesheryCtrlsHelper *models.MesheryControllersHelper
+	K8sCompRegHelper   *models.ComponentsRegistrationHelper
+	EventBroadcaster   *models.Broadcast
+	clientset          *kubernetes.Client
+	log                logger.Handler
+	OperatorTracker    *models.OperatorTracker
+	K8scontextChannel  *models.K8scontextChan
+	RegistryManager    *meshmodel.RegistryManager
+	setupLock          sync.Mutex
+	lifecycleLock      sync.Mutex
+	// setupOperationLock serializes complete connection setup operations,
+	// including the operator configuration apply, against mode teardown.
+	setupOperationLock        sync.Mutex
+	setupInProgress           bool
+	retryPending              bool
+	disconnected              bool
+	lifecycleCtx              context.Context
+	lifecycleCancel           context.CancelFunc
+	lifecycleGeneration       uint64
+	detachFromClusterFn       func(context.Context, models.K8sContext)
+	beforeDetachFromClusterFn func()
+	afterDetachFromClusterFn  func()
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -163,10 +169,29 @@ func (m *MachineCtx) LifecycleContext() context.Context {
 	return m.lifecycleContextLocked()
 }
 
-func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K8sContext) {
+func (m *MachineCtx) detachFromClusterAsyncForGeneration(
+	ctx context.Context,
+	k8sCtx models.K8sContext,
+	generation uint64,
+) {
 	detachBaseCtx := context.WithoutCancel(ctx)
 	go func() {
+		if m.beforeDetachFromClusterFn != nil {
+			m.beforeDetachFromClusterFn()
+		}
 		m.setupLock.Lock()
+
+		defer func() {
+			if m.afterDetachFromClusterFn != nil {
+				m.afterDetachFromClusterFn()
+			}
+		}()
+
+		if m.lifecycleGeneration != generation {
+			m.setupLock.Unlock()
+			return
+		}
+
 		defer m.setupLock.Unlock()
 		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
 		defer cancelDetach()
@@ -207,11 +232,19 @@ func (m *MachineCtx) IsDisconnected() bool {
 // SetDisconnected updates the connection lifecycle state while serializing
 // against cache flushes. Always acquire lifecycleLock before setupLock.
 func (m *MachineCtx) SetDisconnected(disconnected bool) {
+	m.setDisconnectedAndGetGeneration(disconnected)
+}
+
+func (m *MachineCtx) setDisconnectedAndGetGeneration(disconnected bool) uint64 {
 	m.lifecycleLock.Lock()
 	defer m.lifecycleLock.Unlock()
 
 	m.setupLock.Lock()
+	if m.disconnected != disconnected {
+		m.lifecycleGeneration++
+	}
 	m.disconnected = disconnected
+
 	if disconnected {
 		m.retryPending = false
 		if m.lifecycleCancel != nil {
@@ -225,7 +258,11 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 	} else if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
 		m.resetLifecycleLocked()
 	}
+
+	generation := m.lifecycleGeneration
 	m.setupLock.Unlock()
+
+	return generation
 }
 
 // WithConnectedK8sContext runs fn with a consistent Kubernetes context snapshot
@@ -249,6 +286,39 @@ func (m *MachineCtx) WithConnectedK8sContext(fn func(models.K8sContext) error) (
 			return true, err
 		}
 	}
+	return true, nil
+}
+
+// WithSetupOperationLock serializes a complete setup or mode-transition
+// operation against the background Kubernetes connection setup worker.
+func (m *MachineCtx) WithSetupOperationLock(fn func() error) error {
+	m.setupOperationLock.Lock()
+	defer m.setupOperationLock.Unlock()
+
+	if fn != nil {
+		return fn()
+	}
+
+	return nil
+}
+
+// WithSetupLock protects the Kubernetes context while the callback executes.
+// Callers coordinating a mode transition with connection setup should hold
+// WithSetupOperationLock around the larger operation.
+func (m *MachineCtx) WithSetupLock(fn func(models.K8sContext) error) (bool, error) {
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+
+	if m.disconnected {
+		return false, nil
+	}
+
+	if fn != nil {
+		if err := fn(m.K8sContext); err != nil {
+			return true, err
+		}
+	}
+
 	return true, nil
 }
 
