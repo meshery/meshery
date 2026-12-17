@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -113,5 +114,37 @@ func TestRegisterRemoteProviders_SameHostSessionIsolation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRegisterRemoteProviders_NormalizesStoredURLAndEnforcedResolution(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New: %v", err)
+	}
+	provs := map[string]models.Provider{}
+	registerRemoteProviders(provs, []string{
+		"https://Cloud.Example.COM:443/team-a?foo=bar#frag",
+		"https://cloud.example.com/team-b",
+		"https://cloud.example.com/team-a/",
+	}, nil, log, "v1.0.0", "")
+
+	if len(provs) != 2 {
+		t.Fatalf("expected 2 deduplicated providers, got %d: %v", len(provs), provs)
+	}
+	rekeyed, ok := provs["https://cloud.example.com/team-a"].(*models.RemoteProvider)
+	if !ok {
+		t.Fatalf("expected normalized re-keyed provider at https://cloud.example.com/team-a, got %v", provs)
+	}
+	if rekeyed.RemoteProviderURL != "https://cloud.example.com/team-a" {
+		t.Fatalf("RemoteProviderURL = %q, want %q", rekeyed.RemoteProviderURL, "https://cloud.example.com/team-a")
+	}
+
+	resolvedKey, err := models.ResolveProviderKeyWithProbe(context.Background(), "https://cloud.example.com:443/team-a/", provs)
+	if err != nil {
+		t.Fatalf("ResolveProviderKeyWithProbe failed: %v", err)
+	}
+	if resolvedKey != "https://cloud.example.com/team-a" {
+		t.Fatalf("resolvedKey = %q, want %q", resolvedKey, "https://cloud.example.com/team-a")
 	}
 }

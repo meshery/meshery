@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -401,14 +402,43 @@ func NormalizeProviderName(name string) string {
 	return name
 }
 
+// NormalizeRemoteProviderURL canonicalizes a remote provider base URL by
+// lowercasing scheme and host, stripping default ports (:80 for http, :443 for
+// https), dropping query strings and fragments, and trimming trailing slashes.
+func NormalizeRemoteProviderURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.Host != "" {
+		u.Scheme = strings.ToLower(u.Scheme)
+		host := strings.ToLower(u.Hostname())
+		port := u.Port()
+		if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+			port = ""
+		}
+		if port != "" {
+			u.Host = net.JoinHostPort(host, port)
+		} else if strings.Contains(host, ":") {
+			u.Host = "[" + host + "]"
+		} else {
+			u.Host = host
+		}
+		u.RawQuery = ""
+		u.Fragment = ""
+		u.Path = strings.TrimRight(u.Path, "/")
+		return u.String()
+	}
+	return trimmed
+}
+
 func matchesProviderAddress(candidate string, addresses ...string) bool {
-	// Normalize away surrounding whitespace and a trailing slash so a
-	// configured "https://cloud.meshery.io/" still matches a stored
-	// ProviderURL of "https://cloud.meshery.io" (and vice versa).
+	// Normalize away surrounding whitespace, trailing slashes, default ports,
+	// and query/fragment suffixes so a configured "https://cloud.meshery.io/"
+	// or "https://cloud.meshery.io:443" still matches a stored ProviderURL of
+	// "https://cloud.meshery.io" (and vice versa).
 	candidate = strings.TrimRight(strings.TrimSpace(candidate), "/")
 	if candidate == "" {
 		return false
 	}
+	normCandidate := NormalizeRemoteProviderURL(candidate)
 	for _, address := range addresses {
 		address = strings.TrimRight(strings.TrimSpace(address), "/")
 		if address == "" {
@@ -417,8 +447,14 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 		if strings.EqualFold(candidate, address) {
 			return true
 		}
-		parsed, err := url.Parse(address)
-		if err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
+		normAddress := NormalizeRemoteProviderURL(address)
+		if normCandidate != "" && strings.EqualFold(normCandidate, normAddress) {
+			return true
+		}
+		if parsed, err := url.Parse(normAddress); err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
+			return true
+		}
+		if parsed, err := url.Parse(address); err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
 			return true
 		}
 	}

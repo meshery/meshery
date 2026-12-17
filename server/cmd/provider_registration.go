@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -13,27 +12,7 @@ import (
 )
 
 func normalizeRemoteProviderURL(raw string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.Host != "" {
-		u.Scheme = strings.ToLower(u.Scheme)
-		host := strings.ToLower(u.Hostname())
-		port := u.Port()
-		if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
-			port = ""
-		}
-		if port != "" {
-			u.Host = net.JoinHostPort(host, port)
-		} else if strings.Contains(host, ":") {
-			u.Host = "[" + host + "]"
-		} else {
-			u.Host = host
-		}
-		u.RawQuery = ""
-		u.Fragment = ""
-		u.Path = strings.TrimRight(u.Path, "/")
-		return u.String()
-	}
-	return trimmed
+	return models.NormalizeRemoteProviderURL(raw)
 }
 
 func isolatedCookieBase(normalizedURL string) string {
@@ -81,6 +60,10 @@ func registerRemoteProviders(
 		if err != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
 			log.Error(ErrInvalidURLSkippingProvider(providerurl))
 			continue
+		}
+		normalizedURL := normalizeRemoteProviderURL(parsedURL.String())
+		if normParsed, normErr := url.Parse(normalizedURL); normErr == nil && normParsed.Scheme != "" && normParsed.Host != "" {
+			parsedURL = normParsed
 		}
 		if _, exists := findRegisteredRemoteByURL(provs, parsedURL.String()); exists {
 			continue

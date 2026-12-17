@@ -91,3 +91,13 @@ func TestMatchProviderKeys_ExactConfiguredURLPrecedence(t *testing.T) {
 		t.Fatalf("matchProviderKeys returned %v, want [cloud.example.com]", keys)
 	}
 }
+
+func TestMatchProviderKeys_DefaultPortAndQueryNormalization(t *testing.T) {
+	provs := map[string]Provider{
+		"cloud.example.com": &RemoteProvider{RemoteProviderURL: "https://cloud.example.com/team-a"},
+	}
+	keys := matchProviderKeys("https://cloud.example.com:443/team-a?foo=bar#frag", provs)
+	if len(keys) != 1 || keys[0] != "cloud.example.com" {
+		t.Fatalf("matchProviderKeys returned %v, want [cloud.example.com]", keys)
+	}
+}
