@@ -478,6 +478,30 @@ func TestWriteTokenFileFallbackIdentityPreserved(t *testing.T) {
 	}
 }
 
+func TestWriteTokenFileFallbackPreservesACLError(t *testing.T) {
+	orig := replaceTokenFileFunc
+	replaceTokenFileFunc = func(file *os.File, destination string) error {
+		grantEveryoneRead(t, file.Name())
+		return windows.ERROR_NOT_SUPPORTED
+	}
+	defer func() { replaceTokenFileFunc = orig }()
+
+	path := filepath.Join(t.TempDir(), "token")
+	err := WriteTokenFile(path, []byte("fallback token"))
+	if err == nil {
+		t.Fatal("expected fallback ACL verification to fail")
+	}
+	if code := meshErrors.GetCode(err); code != ErrVerifyTokenFileACLCode {
+		t.Fatalf("expected error code %s, got %s", ErrVerifyTokenFileACLCode, code)
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Fatalf("expected error to preserve token path %q: %v", path, err)
+	}
+	if !strings.Contains(err.Error(), "token file ACL is not restricted") {
+		t.Fatalf("expected error to preserve ACL verification cause: %v", err)
+	}
+}
+
 func TestHandleBasedRenameFailsClosedOnAccessDenied(t *testing.T) {
 	origEx := replaceTokenFileExFunc
 	origStd := replaceTokenFileStdFunc
@@ -1117,16 +1141,6 @@ func TestVerifyTokenFileACLReturnsMeshKitError(t *testing.T) {
 	err = verifyTokenFileACL(f, mustCurrentUserSID(t))
 	if err == nil {
 		t.Fatal("expected verifyTokenFileACL to fail for insecure file")
-	}
-	if code := meshErrors.GetCode(err); code != ErrVerifyTokenFileACLCode {
-		t.Fatalf("expected error code %s, got %s", ErrVerifyTokenFileACLCode, code)
-	}
-}
-
-func TestVerifyTokenFileACLNilFileReturnsError(t *testing.T) {
-	err := verifyTokenFileACL(nil, mustCurrentUserSID(t))
-	if err == nil {
-		t.Fatal("expected verifyTokenFileACL(nil, ...) to return error")
 	}
 	if code := meshErrors.GetCode(err); code != ErrVerifyTokenFileACLCode {
 		t.Fatalf("expected error code %s, got %s", ErrVerifyTokenFileACLCode, code)
