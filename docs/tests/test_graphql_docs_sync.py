@@ -47,6 +47,30 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         )
         self.assertEqual(check_sync(self.schema_text, doc), [])
 
+    def test_unmatched_backtick_cannot_span_a_comment_block(self) -> None:
+        heading = "### `Query.fetchResults`"
+        self.assertIn(heading, self.doc_text)
+        for indent in ("", "   "):
+            with self.subTest(indent=indent):
+                example = f"Example: `\n{indent}<!--\n### `Query.retired`\n-->\n\n"
+                doc = self.doc_text.replace(heading, example + heading, 1)
+                self.assertEqual(check_sync(self.schema_text, doc), [])
+
+    def test_escaped_comment_opener_keeps_the_reference_visible(self) -> None:
+        heading = "### `Query.fetchResults`"
+        self.assertIn(heading, self.doc_text)
+        for count in (1, 3):
+            with self.subTest(count=count):
+                example = "Example: " + "\\" * count + "<!--\n\n"
+                doc = self.doc_text.replace(heading, example + heading, 1)
+                self.assertEqual(check_sync(self.schema_text, doc), [])
+
+    def test_paired_backslashes_do_not_escape_comments(self) -> None:
+        for count in (2, 4):
+            with self.subTest(count=count):
+                prefix = "Example: " + "\\" * count
+                self.assertEqual(_strip_html_comments(prefix + "<!-- hidden -->"), prefix)
+
     def test_commented_return_cannot_mask_wrong_return(self) -> None:
         ret = "**Returns** [`PatternPageResult!`](#patternpageresult)"
         self.assertIn(ret, self.doc_text)
@@ -62,7 +86,9 @@ class GraphQLDocsSyncTests(unittest.TestCase):
     def test_literal_comment_marker_in_inline_code_keeps_query_visible(self) -> None:
         heading = "### `Query.fetchResults`"
         self.assertIn(heading, self.doc_text)
-        for span in ("`<!--`", "``<!--``", "`<!--\nexample`", "``a ` <!-- b``"):
+        for span in (
+            "`<!--`", "``<!--``", "`<!--\nexample`", "`example\ntext <!--`", "``a ` <!-- b``"
+        ):
             with self.subTest(span=span):
                 doc = self.doc_text.replace(
                     heading, f"Example: {span}\n\n{heading}\n\n<!-- note -->", 1

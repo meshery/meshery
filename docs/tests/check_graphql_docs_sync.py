@@ -191,9 +191,18 @@ _CODE_OR_COMMENT = re.compile(
     ^[ ]{0,3}(?P<tildes>~{3,})(?!~)[^\n]*\n
     .*?(?:^[ ]{0,3}(?P=tildes)~*[ \t]*$|\Z)
     |
-    # Inline spans need equal backtick runs and may cross a soft line break.
+    # Consume escape pairs first. Only an odd backslash run escapes '<'.
+    \\[\\<`]
+    |
+    # Inline spans can cross soft breaks, but not a new Markdown block.
     (?<!`)(?P<ticks>`+)(?!`)
-    (?:[^\n]|\n(?![ \t]*\n))*?
+    (?:
+        [^\n]
+        | \n (?!
+            [ \t]*\n
+            | [ ]{0,3}(?:<!--|`{3,}|~{3,}|>|[#]{1,6}(?:[ \t]|$)|(?:[-+*]|1[.)])[ \t])
+        )
+    )*?
     (?<!`)(?P=ticks)(?!`)
     |
     (?P<comment><!--.*?(?:-->|\Z))
