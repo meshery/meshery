@@ -285,19 +285,42 @@ func outputFormatValue(args []string, i *int, arg string) (string, bool) {
 		return "", false
 	}
 
-	// A shorthand cluster. pflag consumes the rest of the cluster as the value
-	// of the first shorthand that takes one, which is -o here; `-vo json`
-	// therefore reaches this point as `-vo` followed by `json`.
+	// A shorthand cluster. pflag gives the rest of the cluster to the first
+	// shorthand that takes a value, so only shorthands before that one are flags
+	// of their own: `-vo json` is -v then -o, while `-ttoken.json` is -t with the
+	// value `token.json` and carries no -o at all. Scanning for any `o` in the
+	// cluster would read a value such as `token.json` as a flag and lose a real
+	// -o written earlier on the command line.
 	cluster := strings.TrimPrefix(arg, "-")
-	index := strings.IndexByte(cluster, short[0])
-	if index < 0 {
-		return "", false
+	for index := 0; index < len(cluster); index++ {
+		if cluster[index] != short[0] {
+			if !isBoolShorthand(cluster[index]) {
+				return "", false
+			}
+			continue
+		}
+
+		rest := cluster[index+1:]
+		if strings.HasPrefix(rest, "=") {
+			// `-o=` is an explicitly empty value, not an invitation to consume
+			// the next argument.
+			return strings.TrimPrefix(rest, "="), true
+		}
+		if rest != "" {
+			return rest, true
+		}
+		return followingValue(args, i)
 	}
-	rest := strings.TrimPrefix(cluster[index+len(short):], "=")
-	if rest != "" {
-		return rest, true
-	}
-	return followingValue(args, i)
+
+	return "", false
+}
+
+// isBoolShorthand reports whether ch names a shorthand flag that takes no value,
+// and so can be followed by another shorthand in the same cluster. The command
+// tree defines -v (verbose) and cobra adds -h (help); every other shorthand
+// consumes the remainder of the cluster as its value.
+func isBoolShorthand(ch byte) bool {
+	return ch == 'v' || ch == 'h'
 }
 
 func followingValue(args []string, i *int) (string, bool) {

@@ -46,6 +46,9 @@ func TestStructuredOutputRequested(t *testing.T) {
 		{"uppercase equals form", []string{"mesheryctl", "environment", "list", "--output-format=YAML"}, true},
 		{"mixed case attached shorthand", []string{"mesheryctl", "environment", "list", "-oYaMl"}, true},
 		{"last occurrence wins", []string{"mesheryctl", "environment", "list", "-o", "json", "-o", "table"}, false},
+		{"value-taking shorthand does not hide the format flag", []string{"mesheryctl", "perf", "profile", "-o", "json", "-ttoken.json"}, true},
+		{"empty equals value does not consume the next flag", []string{"mesheryctl", "perf", "profile", "-o=", "--output-format=json"}, true},
+		{"empty equals value alone", []string{"mesheryctl", "perf", "profile", "-o="}, false},
 		{"flags after the terminator are positional", []string{"mesheryctl", "environment", "list", "--", "-o", "json"}, false},
 		{"no short flag letter", []string{"mesheryctl", "environment", "list", "-v"}, false},
 	}
