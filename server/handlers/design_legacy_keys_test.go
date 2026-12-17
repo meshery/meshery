@@ -28,7 +28,6 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	pattern "github.com/meshery/schemas/models/v1beta1/pattern"
-	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -312,9 +311,6 @@ func fileInTar(data []byte, name string) (string, bool) {
 // through relationship evaluation, which decodes the request body into a design
 // and returns the whole design.
 func TestEvaluateDesign_LegacyDesignKeepsRegistrant(t *testing.T) {
-	viper.Set("USE_GO_POLICY_ENGINE", true)
-	t.Cleanup(func() { viper.Set("USE_GO_POLICY_ENGINE", false) })
-
 	var req pattern.EvaluationRequest
 	body := `{"design":` + legacyDesignJSON + `}`
 	require.NoError(t, json.Unmarshal([]byte(body), &req))
