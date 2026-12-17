@@ -301,7 +301,7 @@ function PerformanceProfile() {
                       ev.stopPropagation();
                       setProfileForModal({ ...testProfiles[tableMeta.rowIndex] });
                     }}
-                    aria-label="edit"
+                    aria-label="Edit"
                     permissionKey={Keys.PerformanceManagementEditPerformanceTest}
                   >
                     <EditIcon
@@ -321,7 +321,7 @@ function PerformanceProfile() {
                       ev.stopPropagation();
                       setSelectedProfile({ ...testProfiles[tableMeta.rowIndex], runTest: true });
                     }}
-                    aria-label="run"
+                    aria-label="Run Test"
                     permissionKey={Keys.PerformanceManagementRunTest}
                   >
                     <PlayArrowIcon
@@ -437,6 +437,7 @@ function PerformanceProfile() {
             <div>
               <IconButton
                 onClick={handleBulkDelete}
+                aria-label="Delete"
                 permissionKey={Keys.PerformanceManagementDeletePerformanceTest}
               >
                 <DeleteIcon />
