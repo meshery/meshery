@@ -1290,6 +1290,24 @@ func TestBuildModelCmd_ModelNameWithSpaces(t *testing.T) {
 func TestModelBuildErrorsNotDoubleLogged(t *testing.T) {
 	utils.SetupContextEnv(t)
 
+	baseDir := t.TempDir()
+	modelDir := filepath.Join(baseDir, "broken-model", "v0.1.0")
+	if err := os.MkdirAll(filepath.Join(modelDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Make os.MkdirTemp inside prepareModelBuildSource fail deterministically
+	// across platforms after PreRunE's folder-existence check succeeds.
+	missingTmp := filepath.Join(baseDir, "nonexistent-tmp")
+	t.Setenv("TMPDIR", missingTmp)
+	t.Setenv("TMP", missingTmp)
+	t.Setenv("TEMP", missingTmp)
+
+	prevFlags := cmdModelBuildFlagsProvided
+	t.Cleanup(func() {
+		cmdModelBuildFlagsProvided = prevFlags
+		utils.ResetCommandFlags(buildModelCmd, t)
+	})
+
 	freshBuildCmd := &cobra.Command{
 		Use:     buildModelCmd.Use,
 		Short:   buildModelCmd.Short,
@@ -1299,9 +1317,7 @@ func TestModelBuildErrorsNotDoubleLogged(t *testing.T) {
 		PreRunE: buildModelCmd.PreRunE,
 		RunE:    buildModelCmd.RunE,
 	}
-	buildModelCmd.Flags().VisitAll(func(flag *pflag.Flag) {
-		freshBuildCmd.Flags().AddFlag(flag)
-	})
+	freshBuildCmd.Flags().StringVarP(&cmdModelBuildFlagsProvided.Path, "path", "p", ".", "(optional) target directory to get model from (default: current dir)")
 	mesheryctlflags.InitValidators(freshBuildCmd)
 
 	cmd := &cobra.Command{
@@ -1322,8 +1338,11 @@ func TestModelBuildErrorsNotDoubleLogged(t *testing.T) {
 
 	var cobraErr bytes.Buffer
 	cmd.SetErr(&cobraErr)
-	cmd.SetArgs([]string{"build", "nonexistent-model/v0.1.0", "--path", t.TempDir()})
+	cmd.SetArgs([]string{"build", "broken-model/v0.1.0", "--path", baseDir})
 	err := cmd.Execute()
 	assert.Equal(t, ErrModelBuildCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "nonexistent-tmp", "expected failure from prepareModelBuildSource")
+	assert.Contains(t, cobraErr.String(), "Error: "+err.Error())
+	assert.Equal(t, 1, strings.Count(cobraErr.String(), err.Error()), "expected Cobra stderr to render error once")
 	assert.Empty(t, logErr.String(), "expected RunE not to log error before returning")
 }

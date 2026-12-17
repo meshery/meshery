@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -314,6 +315,8 @@ func TestPerfErrorsNotDoubleLogged(t *testing.T) {
 			PerfCmd.SetArgs(tc.args)
 			err := PerfCmd.Execute()
 			assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, cobraErr.String(), "Error: "+err.Error())
+			assert.Equal(t, 1, strings.Count(cobraErr.String(), err.Error()), "expected Cobra stderr to render error once")
 			assert.Empty(t, logErr.String(), "expected RunE not to log error before returning")
 		})
 	}

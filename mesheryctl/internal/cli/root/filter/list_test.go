@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,6 +303,9 @@ func TestFilterErrorsNotDoubleLogged(t *testing.T) {
 			err := FilterCmd.Execute()
 			if meshkiterrors.GetCode(err) != ErrFetchFilterCode {
 				t.Fatalf("expected error code %s, got %v (%s)", ErrFetchFilterCode, err, meshkiterrors.GetCode(err))
+			}
+			if !strings.Contains(cobraErr.String(), "Error: "+err.Error()) || strings.Count(cobraErr.String(), err.Error()) != 1 {
+				t.Fatalf("expected Cobra stderr to render error once, got %q", cobraErr.String())
 			}
 			if logErr.Len() != 0 {
 				t.Fatalf("expected RunE not to log error before returning, got %q", logErr.String())
