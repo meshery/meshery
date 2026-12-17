@@ -1346,7 +1346,7 @@ func TestEvaluateDesignConvergesEnvelopeChain(t *testing.T) {
 	viper.Set("USE_GO_POLICY_ENGINE", true)
 	t.Cleanup(func() { viper.Set("USE_GO_POLICY_ENGINE", false) })
 
-	resp, err := h.EvaluateDesign(pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
+	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
 	require.NoError(t, err)
 
 	byID := map[uuid.UUID]string{}
@@ -2294,7 +2294,7 @@ func TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged(t *testing.T) {
 
 	viper.Set("USE_GO_POLICY_ENGINE", false)
 
-	resp, err := h.EvaluateDesign(pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
+	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
 	require.NoError(t, err)
 
 	phantom := false
