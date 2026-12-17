@@ -1,14 +1,50 @@
 package utils
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/spf13/viper"
 	"k8s.io/apimachinery/pkg/version"
 )
+
+// useFakeKubeconfig isolates Kubernetes client discovery to a temporary kubeconfig
+// pointing at serverURL (or a closed local endpoint if serverURL is empty).
+func useFakeKubeconfig(t *testing.T, serverURL string) {
+	t.Helper()
+	if serverURL == "" {
+		serverURL = "http://127.0.0.1:1"
+	}
+	kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: %s
+  name: fake-cluster
+contexts:
+- context:
+    cluster: fake-cluster
+    user: fake-user
+  name: fake-context
+current-context: fake-context
+users:
+- name: fake-user
+  user:
+    token: fake-token
+`, serverURL)
+
+	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kubeconfigPath, []byte(kubeconfig), 0o600); err != nil {
+		t.Fatalf("failed to write fake kubeconfig: %v", err)
+	}
+	t.Setenv("KUBECONFIG", kubeconfigPath)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+}
 
 var versionCheck = []struct {
 	version  string // input
@@ -166,6 +202,9 @@ func TestIsCompatibleVersion(t *testing.T) {
 }
 
 func TestAreMesheryComponentsRunning(t *testing.T) {
+	useFakeKubeconfig(t, "")
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
+
 	tests := []struct {
 		platform string
 		expected bool
@@ -190,6 +229,8 @@ func TestAreMesheryComponentsRunning(t *testing.T) {
 }
 
 func TestAreAllPodsRunning(t *testing.T) {
+	useFakeKubeconfig(t, "")
+
 	tests := []struct {
 		expected bool
 	}{
@@ -207,6 +248,8 @@ func TestAreAllPodsRunning(t *testing.T) {
 }
 
 func TestCheckMesheryNsDelete(t *testing.T) {
+	useFakeKubeconfig(t, "")
+
 	expected := false
 	t.Run("Test Existing Meshery Namespace", func(t *testing.T) {
 		if got, _ := CheckMesheryNsDelete(); got != expected {
