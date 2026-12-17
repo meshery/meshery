@@ -33,6 +33,41 @@ func TestEncodeDecodeProviderCookieValue(t *testing.T) {
 			in:          "Foo%20Bar",
 			wantEncoded: "Foo%2520Bar",
 		},
+		{
+			name:        "ipv6 zone host-only key unchanged",
+			in:          "[fe80::1%eth0]",
+			wantEncoded: "[fe80::1%eth0]",
+		},
+		{
+			name:        "ipv6 zone host and port key unchanged",
+			in:          "[fe80::1%eth0]:8443",
+			wantEncoded: "[fe80::1%eth0]:8443",
+		},
+		{
+			name:        "ipv6 hex-prefixed zone key unchanged",
+			in:          "[fe80::1%ab0]",
+			wantEncoded: "[fe80::1%ab0]",
+		},
+		{
+			name:        "ipv6 rfc6874 percent-25 zone key unchanged",
+			in:          "[fe80::1%25eth0]",
+			wantEncoded: "[fe80::1%25eth0]",
+		},
+		{
+			name:        "ipv6 zone url still percent-encoded",
+			in:          "https://[fe80::1%25eth0]/team-a",
+			wantEncoded: "https%3A%2F%2F%5Bfe80%3A%3A1%2525eth0%5D%2Fteam-a",
+		},
+		{
+			name:        "bracketed non-ipv6 key with percent still encoded",
+			in:          "[not-ipv6%20host]",
+			wantEncoded: "%5Bnot-ipv6%2520host%5D",
+		},
+		{
+			name:        "ipv6 zone key with semicolon still encoded",
+			in:          "[fe80::1%eth0];bad",
+			wantEncoded: "%5Bfe80%3A%3A1%25eth0%5D%3Bbad",
+		},
 	}
 
 	for _, tc := range cases {
@@ -81,6 +116,28 @@ func TestEncodeDecodeProviderCookieValue(t *testing.T) {
 			}
 			if got := DecodeProviderCookieValue(rpCookies[0].Value); got != tc.in {
 				t.Fatalf("DecodeProviderCookieValue(%q) = %q, want %q", rpCookies[0].Value, got, tc.in)
+			}
+		})
+	}
+}
+
+func TestDecodeProviderCookieValue_IPv6ZoneAndLegacy(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "unencoded ipv6 zone", raw: "[fe80::1%eth0]", want: "[fe80::1%eth0]"},
+		{name: "unencoded ipv6 hex zone", raw: "[fe80::1%ab0]", want: "[fe80::1%ab0]"},
+		{name: "unencoded ipv6 rfc6874 zone", raw: "[fe80::1%25eth0]", want: "[fe80::1%25eth0]"},
+		{name: "unencoded ipv6 zone with port", raw: "[fe80::1%ab0]:8443", want: "[fe80::1%ab0]:8443"},
+		{name: "legacy percent-encoded ipv6 zone", raw: "%5Bfe80%3A%3A1%25eth0%5D", want: "[fe80::1%eth0]"},
+		{name: "percent-encoded plain key", raw: "Foo%2520Bar", want: "Foo%20Bar"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DecodeProviderCookieValue(tc.raw); got != tc.want {
+				t.Fatalf("DecodeProviderCookieValue(%q) = %q, want %q", tc.raw, got, tc.want)
 			}
 		})
 	}
