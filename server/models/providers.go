@@ -424,7 +424,17 @@ func NormalizeRemoteProviderURL(raw string) string {
 		u.RawQuery = ""
 		u.ForceQuery = false
 		u.Fragment = ""
-		u.Path = strings.TrimRight(u.Path, "/")
+		escapedPath := strings.TrimRight(u.EscapedPath(), "/")
+		if unescaped, err := url.PathUnescape(escapedPath); err == nil {
+			u.Path = unescaped
+			if escapedPath == unescaped {
+				u.RawPath = ""
+			} else {
+				u.RawPath = escapedPath
+			}
+		} else {
+			u.Path = strings.TrimRight(u.Path, "/")
+		}
 		return u.String()
 	}
 	return trimmed
@@ -523,12 +533,12 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if _, ok := supportedProviders[provider]; ok {
 		return []string{provider}
 	}
-	trimmedCandidate := strings.TrimRight(strings.TrimSpace(provider), "/")
+	trimmedCandidate := NormalizeRemoteProviderURL(provider)
 	var configuredExact, configured, advertised, named []string
 	for key, p := range supportedProviders {
 		props := p.GetProviderProperties()
 		configuredURL, advertisedURL := remoteAddresses(p)
-		trimmedConfigured := strings.TrimRight(strings.TrimSpace(configuredURL), "/")
+		trimmedConfigured := NormalizeRemoteProviderURL(configuredURL)
 		switch {
 		case trimmedCandidate != "" && trimmedConfigured == trimmedCandidate:
 			configuredExact = append(configuredExact, key)

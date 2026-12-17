@@ -20,6 +20,8 @@ func TestNormalizeRemoteProviderURL_DefaultsAndStripping(t *testing.T) {
 		{name: "http default port", in: "http://Cloud.Example.COM:80/team-a/", want: "http://cloud.example.com/team-a"},
 		{name: "query stripped", in: "https://cloud.example.com/team-a?foo=bar", want: "https://cloud.example.com/team-a"},
 		{name: "bare trailing query", in: "https://cloud.example.com/team-a?", want: "https://cloud.example.com/team-a"},
+		{name: "escaped trailing slash preserved", in: "https://cloud.example.com/team%2Fa%2F", want: "https://cloud.example.com/team%2Fa%2F"},
+		{name: "literal trailing slash trimmed with escaped slash", in: "https://cloud.example.com/team%2Fa/", want: "https://cloud.example.com/team%2Fa"},
 		{name: "fragment stripped", in: "https://cloud.example.com/team-a#section", want: "https://cloud.example.com/team-a"},
 		{name: "non-default port kept", in: "https://cloud.example.com:8443/team-a/", want: "https://cloud.example.com:8443/team-a"},
 	}

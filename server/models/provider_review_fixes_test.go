@@ -95,6 +95,10 @@ func TestMatchProviderKeys_ExactConfiguredURLPrecedence(t *testing.T) {
 	if len(keys) != 1 || keys[0] != "cloud.example.com" {
 		t.Fatalf("matchProviderKeys returned %v, want [cloud.example.com]", keys)
 	}
+	keys = matchProviderKeys("https://cloud.example.com:443/team-a", provs)
+	if len(keys) != 1 || keys[0] != "cloud.example.com" {
+		t.Fatalf("matchProviderKeys with default port returned %v, want [cloud.example.com]", keys)
+	}
 }
 
 func TestMatchProviderKeys_DefaultPortAndQueryNormalization(t *testing.T) {
