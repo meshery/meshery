@@ -23,16 +23,29 @@ function RJSFWrapper(props) {
   } = props;
   const errorHandler = HandleError();
 
-  const [data, setData] = React.useState((prev) => ({ ...formData, ...prev }));
+  const [data, setData] = React.useState(() => ({ ...(formData ?? {}) }));
   const [schema, setSchema] = React.useState({ rjsfSchema: {}, uiSchema: {} });
   const [isLoading, setIsLoading] = React.useState(true);
+  const prevFormDataRef = React.useRef(formData);
+  const onChangeRef = React.useRef(onChange);
+
+  React.useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  React.useEffect(() => {
+    if (!_.isEqual(prevFormDataRef.current, formData)) {
+      prevFormDataRef.current = formData;
+      setData({ ...(formData ?? {}) });
+    }
+  }, [formData]);
 
   React.useEffect(() => {
     if (!debounceChanges) return;
     // Apply debouncing mechanism for the state propagation
     const timer = setTimeout(() => {
       // callback fired, that triggers save operations, and other related side-effects
-      onChange?.(data);
+      onChangeRef.current?.(data);
     }, 400);
 
     return () => clearTimeout(timer);
@@ -47,10 +60,13 @@ function RJSFWrapper(props) {
 
   React.useEffect(() => {
     if (!_.isEqual(schema, { rjsfSchema: {}, uiSchema: {} })) {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         setIsLoading(false);
       }, 300); // for showing circular progress
+
+      return () => clearTimeout(timer);
     }
+    return undefined;
   }, [schema]);
 
   return (
