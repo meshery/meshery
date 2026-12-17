@@ -102,6 +102,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 ### check
 
 `mesheryctl system check` runs health checks on your environment and your Meshery deployment. See [Running system checks]({{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md" >}}) for what each check covers.
+Use `mesheryctl system doctor` for a consolidated diagnostic across the same
+platform-appropriate health checks.
 
 <a href="images/system check.png"><img class="content-image" alt="mesheryctl system check" src="images/system check.png" /></a>
 
