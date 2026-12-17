@@ -102,6 +102,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 ### check
 
 `mesheryctl system check` runs health checks on your environment and your Meshery deployment. See [Running system checks]({{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md" >}}) for what each check covers.
+Use `mesheryctl system doctor` for a consolidated diagnostic across the same
+platform-appropriate health checks.
 
 <a href="images/system check.png"><img class="content-image" alt="mesheryctl system check" src="images/system check.png" /></a>
 
@@ -170,6 +172,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 | `mesheryctl system provider set <provider>` | Enforces a provider for the current context. Add `-f` (`--force`) to skip the check that the provider exists. |
 | `mesheryctl system provider switch <provider>` | Enforces a provider and redeploys Meshery. |
 | `mesheryctl system provider reset` | Clears the enforced provider so that Meshery UI asks you to choose one on its next start. |
+
+Both `set` and `switch` require exactly one nonblank provider name and trim surrounding whitespace.
 
 <a href="images/pro list.png"><img class="content-image" alt="mesheryctl system provider list" src="images/pro list.png" /></a>
 
