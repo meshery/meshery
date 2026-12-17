@@ -1,0 +1,350 @@
+package system
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
+)
+
+// trackingBody wraps an io.ReadCloser to track when Close is called.
+type trackingBody struct {
+	io.ReadCloser
+	closed *bool
+}
+
+// Close records that the body was closed and closes the underlying ReadCloser.
+func (b *trackingBody) Close() error {
+	*b.closed = true
+	return b.ReadCloser.Close()
+}
+
+// trackingTransport wraps an http.RoundTripper to intercept responses and wrap their bodies with trackingBody.
+type trackingTransport struct {
+	base   http.RoundTripper
+	closed *bool
+}
+
+// RoundTrip executes the HTTP request and wraps the response body with trackingBody.
+func (t trackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &trackingBody{ReadCloser: resp.Body, closed: t.closed}
+	return resp, nil
+}
+
+func TestKeepConnectionAlive_Success(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	bodyClosed := false
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = trackingTransport{
+		base:   originalTransport,
+		closed: &bodyClosed,
+	}
+	defer func() {
+		http.DefaultTransport = originalTransport
+	}()
+
+	var requestReceived atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestReceived.Store(true)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	keepConnectionAlive(server.URL)
+
+	if !requestReceived.Load() {
+		t.Fatalf("expected request to be received by server, but it was not")
+	}
+	if !bodyClosed {
+		t.Fatal("expected response body to be closed")
+	}
+}
+
+func TestKeepConnectionAlive_Failure(t *testing.T) {
+	buf := utils.SetupMeshkitLoggerTesting(t, true)
+
+	// Point to a closed server URL that immediately refuses connection
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := server.URL
+	server.Close() // close immediately so connection fails
+
+	// keepConnectionAlive should log error and return without panicking or succeeding
+	keepConnectionAlive(url)
+
+	output := buf.String()
+	if !strings.Contains(output, "connection request failed") {
+		t.Fatal("expected connection failure to be logged")
+	}
+	if strings.Contains(output, "connection request success") {
+		t.Fatal("did not expect success to be logged after connection failure")
+	}
+}
+
+// TestOpenMesheryUI verifies that --skip-browser keeps the browser closed, and
+// that the user is always pointed to the given URL.
+func TestOpenMesheryUI(t *testing.T) {
+	const mesheryURL = "http://localhost:9081"
+
+	tests := []struct {
+		name        string
+		skipBrowser bool
+		browserErr  error
+		wantOpened  bool
+		wantLog     string
+	}{
+		{name: "opens the browser", wantOpened: true, wantLog: "Opening Meshery UI in browser at " + mesheryURL},
+		{name: "skip-browser leaves it closed", skipBrowser: true, wantLog: "Meshery UI available at: " + mesheryURL},
+		{name: "browser fails to open", browserErr: errors.New("no browser"), wantOpened: true, wantLog: "please point your browser to " + mesheryURL},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := utils.SetupMeshkitLoggerTesting(t, true)
+
+			originalNavigate, originalSkip := navigateToBrowser, dashboardCmdFlags.SkipBrowser
+			t.Cleanup(func() { navigateToBrowser, dashboardCmdFlags.SkipBrowser = originalNavigate, originalSkip })
+
+			var opened []string
+			navigateToBrowser = func(url string) error {
+				opened = append(opened, url)
+				return tt.browserErr
+			}
+			dashboardCmdFlags.SkipBrowser = tt.skipBrowser
+
+			openMesheryUI(mesheryURL, "")
+
+			if tt.wantOpened && (len(opened) != 1 || opened[0] != mesheryURL) {
+				t.Errorf("expected the browser to open %s, got %v", mesheryURL, opened)
+			}
+			if !tt.wantOpened && len(opened) != 0 {
+				t.Errorf("expected the browser to stay closed, got %v", opened)
+			}
+			if !strings.Contains(buf.String(), tt.wantLog) {
+				t.Errorf("expected output to contain %q, got %q", tt.wantLog, buf.String())
+			}
+		})
+	}
+}
+
+func TestDashboardCmdArgs(t *testing.T) {
+	expectedUsage := "Usage: mesheryctl system dashboard [flags]\nRun 'mesheryctl system dashboard --help' to see detailed help message"
+	expectedErr := utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s)\n\n%s", expectedUsage))
+
+	tests := []struct {
+		Name          string
+		Args          []string
+		ExpectError   bool
+		ExpectedError error
+	}{
+		{
+			Name:        "valid with no positional arguments",
+			Args:        []string{},
+			ExpectError: false,
+		},
+		{
+			Name:          "invalid with unexpected positional argument",
+			Args:          []string{"unexpected-arg"},
+			ExpectError:   true,
+			ExpectedError: expectedErr,
+		},
+		{
+			Name:          "invalid with multiple unexpected positional arguments",
+			Args:          []string{"arg1", "arg2"},
+			ExpectError:   true,
+			ExpectedError: expectedErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			err := dashboardCmd.Args(dashboardCmd, tt.Args)
+			if tt.ExpectError {
+				assert.Error(t, err)
+				utils.AssertMeshkitErrorsEqual(t, err, tt.ExpectedError)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func setupK8sDashboardTestEnv(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	utils.IsolateMesheryHome(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	viper.Reset()
+
+	srv := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+	})
+
+	dir := t.TempDir()
+	kubeconfig := filepath.Join(dir, "kubeconfig")
+	if err := os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: %s
+  name: test
+contexts:
+- context:
+    cluster: test
+    user: test
+  name: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, srv.URL)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", kubeconfig)
+
+	meshconfig := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(meshconfig, []byte(`contexts:
+  local:
+    endpoint: http://127.0.0.1:1
+    platform: kubernetes
+    token: default
+    channel: stable
+    version: latest
+current-context: local
+tokens:
+  - name: default
+    location: auth.json
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viper.SetConfigFile(meshconfig)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	origDefault := utils.DefaultConfigPath
+	utils.DefaultConfigPath = meshconfig
+	origTemp := tempContext
+	tempContext = ""
+	origFlags := dashboardCmdFlags
+	dashboardCmdFlags = cmdDashboardFlags{SkipBrowser: true}
+	t.Cleanup(func() {
+		utils.DefaultConfigPath = origDefault
+		tempContext = origTemp
+		dashboardCmdFlags = origFlags
+		viper.Reset()
+	})
+
+	return meshconfig
+}
+
+// TestDashboardEndpointLookupContext verifies that cancelling cmd.Context()
+// aborts the Kubernetes endpoint lookup in dashboardCmd.RunE, and that calling
+// dashboardCmd.RunE(nil, nil) (as system start does) does not panic.
+func TestDashboardEndpointLookupContext(t *testing.T) {
+	t.Run("cancelling command context cancels Kubernetes service lookup", func(t *testing.T) {
+		lookupStarted := make(chan struct{})
+		var lookupOnce sync.Once
+		lookupCanceled := make(chan error, 1)
+
+		setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/namespaces/meshery/services/meshery" {
+				lookupOnce.Do(func() { close(lookupStarted) })
+				<-r.Context().Done()
+				select {
+				case lookupCanceled <- r.Context().Err():
+				default:
+				}
+				return
+			}
+			http.NotFound(w, r)
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		origCtx := dashboardCmd.Context()
+		dashboardCmd.SetContext(ctx)
+		t.Cleanup(func() { dashboardCmd.SetContext(origCtx) })
+
+		go func() {
+			select {
+			case <-lookupStarted:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+
+		err := dashboardCmd.RunE(dashboardCmd, nil)
+		if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+			t.Fatalf("expected error containing %q, got: %v", context.Canceled.Error(), err)
+		}
+
+		select {
+		case srvErr := <-lookupCanceled:
+			if !errors.Is(srvErr, context.Canceled) {
+				t.Fatalf("expected server request context.Canceled, got: %v", srvErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Kubernetes API server did not observe request context cancellation")
+		}
+	})
+
+	t.Run("nil command falls back safely without panicking", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+		uiPort := ln.Addr().(*net.TCPAddr).Port
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.Close()
+			}
+		}()
+
+		meshconfig := setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/namespaces/meshery/services/meshery" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"meshery","namespace":"meshery"},"spec":{"clusterIP":"127.0.0.1","ports":[{"name":"http","port":%d,"nodePort":%d}]},"status":{"loadBalancer":{"ingress":[{"ip":"127.0.0.1"}]}}}`, uiPort, uiPort)
+				return
+			}
+			http.NotFound(w, r)
+		})
+
+		if err := dashboardCmd.RunE(nil, nil); err != nil {
+			t.Fatalf("expected RunE(nil, nil) to succeed without panicking, got: %v", err)
+		}
+
+		updated, err := os.ReadFile(meshconfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEndpoint := fmt.Sprintf("http://127.0.0.1:%d", uiPort)
+		if !strings.Contains(string(updated), wantEndpoint) {
+			t.Fatalf("expected updated meshconfig to contain %q, got:\n%s", wantEndpoint, string(updated))
+		}
+	})
+}
